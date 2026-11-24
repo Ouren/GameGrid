@@ -5,7 +5,7 @@
  * Smoke mode (GG_SMOKE_OUT=<file>): no window; does a Payload write/read round trip over HTTP,
  * writes the result as JSON to that file, and quits. Used by scripts/smoke-packaged.mjs.
  */
-import { app, BrowserWindow, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -17,6 +17,33 @@ const smokeOut = process.env.GG_SMOKE_OUT
 if (process.env.GG_USER_DATA) app.setPath('userData', path.resolve(process.env.GG_USER_DATA))
 
 let server: UtilityProcess | null = null
+
+/**
+ * GitHub tokens: encrypted with safeStorage (OS keychain-backed) in userData/github-token.bin.
+ * They never go to SQLite, logs or plain files. If the OS can't encrypt, nothing is stored.
+ */
+const tokenFile = () => path.join(app.getPath('userData'), 'github-token.bin')
+type TokenMsg = { channel: 'gamegrid'; id: number; op: 'tokens.get' | 'tokens.set' | 'tokens.clear'; tokens?: unknown }
+
+function handleTokenMessage(msg: TokenMsg): { ok: boolean; result?: unknown; error?: string } {
+  try {
+    if (msg.op === 'tokens.clear') {
+      fs.rmSync(tokenFile(), { force: true })
+      return { ok: true }
+    }
+    if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'os-encryption-unavailable' }
+    if (msg.op === 'tokens.get') {
+      if (!fs.existsSync(tokenFile())) return { ok: true, result: null }
+      return { ok: true, result: JSON.parse(safeStorage.decryptString(fs.readFileSync(tokenFile()))) }
+    }
+    const t = msg.tokens as { accessToken?: unknown } | undefined
+    if (!t || typeof t.accessToken !== 'string' || !t.accessToken) return { ok: false, error: 'bad-tokens' }
+    fs.writeFileSync(tokenFile(), safeStorage.encryptString(JSON.stringify(t)), { mode: 0o600 })
+    return { ok: true }
+  } catch {
+    return { ok: false, error: 'token-store-error' } // never echo token contents
+  }
+}
 
 function serverDir(): string {
   // Packaged: resources/server (extraResources). Unpackaged dev run: .next/standalone.
@@ -84,13 +111,22 @@ async function startServer(): Promise<string> {
       PAYLOAD_SECRET: payloadSecret(userData),
       // Thumbnails and other derived files live here, never inside a user's folders.
       GG_CACHE_DIR: path.join(userData, 'cache'),
+      // The indexer never watches the app's own data (DB, cache, logs), even inside a watched folder.
+      GG_USER_DATA_DIR: userData,
       // Start indexing and analysis jobs in the server (src/runtime). Tests leave it unset.
       GG_AUTOSTART: '1',
+      // Worker-thread bundles (FBX scan) built by scripts/prepare-standalone.mjs.
+      GG_WORKER_DIR: path.join(dir, 'workers'),
       NEXT_TELEMETRY_DISABLED: '1',
     },
   })
   server.stdout?.pipe(log)
   server.stderr?.pipe(log)
+  server.on('message', (msg: unknown) => {
+    const m = msg as TokenMsg
+    if (!m || m.channel !== 'gamegrid' || typeof m.id !== 'number' || !String(m.op).startsWith('tokens.')) return
+    server?.postMessage({ channel: 'gamegrid', id: m.id, ...handleTokenMessage(m) })
+  })
   server.on('exit', (code) => {
     log.write(`[main] server exited with code ${code}\n`)
     server = null
@@ -123,13 +159,88 @@ async function smoke(base: string): Promise<void> {
   fs.writeFileSync(smokeOut!, JSON.stringify(result, null, 2))
 }
 
+/**
+ * Background 3D posters (backlog B5). One hidden window renders one model at a time on
+ * /posters/<id>; that page uploads the WebP to the server and sets document.title to
+ * "poster:done" or "poster:failed:<reason>". The server decides what is pending and returns
+ * paused: true while the user is busy, so this loop never competes with the user.
+ */
+function startPosterLoop(base: string): void {
+  const IDLE_MS = 30_000
+  const BUSY_MS = 2_000
+  const PER_POSTER_MS = 60_000
+  let win: BrowserWindow | null = null
+  let stopped = false
+  app.on('before-quit', () => {
+    stopped = true
+    win?.destroy()
+  })
+
+  const ensureWindow = () => {
+    if (win && !win.isDestroyed()) return win
+    win = new BrowserWindow({
+      show: false,
+      width: 512,
+      height: 512,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    })
+    win.webContents.on('will-navigate', (e, url) => {
+      if (!url.startsWith(base)) e.preventDefault()
+    })
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    return win
+  }
+
+  const renderOne = (id: string | number): Promise<string> =>
+    new Promise((resolve) => {
+      const w = ensureWindow()
+      const done = (result: string) => {
+        clearTimeout(timer)
+        w.webContents.removeListener('page-title-updated', onTitle)
+        resolve(result)
+      }
+      const onTitle = (_e: unknown, title: string) => {
+        if (title.startsWith('poster:')) done(title)
+      }
+      const timer = setTimeout(() => done('poster:failed:timeout'), PER_POSTER_MS)
+      w.webContents.on('page-title-updated', onTitle)
+      w.webContents.once('render-process-gone', () => done('poster:failed:renderer-gone'))
+      void w.loadURL(`${base}/posters/${encodeURIComponent(String(id))}`).catch(() => done('poster:failed:load'))
+    })
+
+  const tick = async () => {
+    if (stopped) return
+    let wait = IDLE_MS
+    try {
+      const res = await fetch(`${base}/runtime/posters/pending?limit=1`)
+      if (res.ok) {
+        const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean }
+        if (body.paused) wait = BUSY_MS * 5
+        else if (body.items && body.items.length > 0) {
+          await renderOne(body.items[0].fileRecordId)
+          wait = BUSY_MS
+        }
+      }
+    } catch {
+      wait = IDLE_MS // server not ready or route missing: try again later
+    }
+    if (!stopped) setTimeout(() => void tick(), wait)
+  }
+  setTimeout(() => void tick(), BUSY_MS)
+}
+
 function createWindow(base: string): void {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 1024,
     title: 'GameGrid',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
   })
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
@@ -150,6 +261,15 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('window-all-closed', () => app.quit())
+
+  // Native folder picker for "Add folder" (window.gamegrid.pickFolder in electron/preload.ts).
+  // Only the GameGrid window may ask, and only for a folder; the user's own choice is returned.
+  ipcMain.handle('gamegrid:pick-folder', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || !event.senderFrame?.url.startsWith('http://127.0.0.1:')) return null
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Add a folder to GameGrid' })
+    return r.canceled || r.filePaths.length === 0 ? null : { path: r.filePaths[0] }
+  })
   app.on('before-quit', () => {
     server?.kill()
   })
@@ -164,6 +284,7 @@ if (!app.requestSingleInstanceLock()) {
       }
       await waitForHealth(base)
       createWindow(base)
+      startPosterLoop(base)
     } catch (err) {
       if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err) }, null, 2))
       console.error(err)

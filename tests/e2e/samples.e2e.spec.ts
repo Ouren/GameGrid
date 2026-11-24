@@ -19,6 +19,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+import { ensureProfile } from '../helpers/e2eApp'
+
 import { distinctColors } from '../helpers/fixturesPreview'
 
 const SAMPLES = process.env.GG_SAMPLES_DIR
@@ -98,6 +100,7 @@ test.describe('real samples in the packaged app', () => {
     })
     await expect.poll(() => page.url(), { timeout: 120_000 }).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
     base = new URL(page.url()).origin
+    await ensureProfile(page, base, 'Tester') // the profile gate blocks every page until one is chosen
 
     await page.goto(`${base}/sources`)
     const name = 'samples-real-models'

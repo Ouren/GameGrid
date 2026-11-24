@@ -26,3 +26,6 @@ export {
 export type { FileAccess, FileDoc } from './fileAccess'
 export { createCacheStore, InvalidCacheKeyError } from './cacheStore'
 export type { CacheStore } from './cacheStore'
+export { gitFs } from './gitFs'
+export type { GitFs } from './gitFs'
+export { APP_DATA_MESSAGE, rootHoldsAppData } from './appData'

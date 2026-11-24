@@ -1,0 +1,221 @@
+'use client'
+
+import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
+import React, { useReducer, useState, useSyncExternalStore } from 'react'
+
+import { GithubConnect } from './GithubConnect'
+import { getSkipPicker, setSkipPicker } from './ProfileGate'
+import { usePrefs } from '@/prefs/PrefsProvider'
+import { LENGTH_UNITS } from '@/prefs/schema'
+import type { PrefsSection } from '@/prefs/schema'
+import { LIGHTING_PRESETS, PRESET_LABELS, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES } from '@/preview/viewport'
+
+function Section({ id, title, onReset, children }: { id: PrefsSection; title: string; onReset: () => void; children: React.ReactNode }) {
+  return (
+    <section aria-labelledby={`h-${id}`} data-testid={`settings-${id}`}>
+      <Group justify="space-between" mb="xs">
+        <Title order={2} size="h3" id={`h-${id}`}>
+          {title}
+        </Title>
+        <Button size="compact-sm" variant="default" onClick={onReset} aria-label={`Reset ${title} to defaults`}>
+          Reset
+        </Button>
+      </Group>
+      <Stack gap="sm" maw={560}>
+        {children}
+      </Stack>
+    </section>
+  )
+}
+
+const seg = (values: readonly string[], labels?: Record<string, string>) =>
+  values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
+
+export function SettingsForm() {
+  const { prefs, set, reset, replaceAll, saveError, ready, profileId } = usePrefs()
+  const [importText, setImportText] = useState('')
+  const [note, setNote] = useState<string | null>(null)
+  const v = prefs.viewport
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
+  const skipPicker = useSyncExternalStore(() => () => undefined, getSkipPicker, () => false)
+
+  const setVp = (patch: Record<string, unknown>) => set('viewport', patch as never)
+  const setLight = (patch: Record<string, unknown>) => set('viewport', { lighting: { ...v.lighting, ...patch } } as never)
+
+  return (
+    <Stack gap="xl">
+      <Text size="sm" c="dimmed">
+        Saved for profile &ldquo;{profileId}&rdquo;. Changes apply immediately.
+      </Text>
+      {!ready ? <Text role="status">Loading your settings&hellip;</Text> : null}
+      {saveError ? (
+        <Alert color="orange" role="alert" title="Could not save">
+          Your change is kept for this session. It will be retried on the next change.
+        </Alert>
+      ) : null}
+
+      <section aria-labelledby="h-prof" data-testid="settings-profiles">
+        <Title order={2} size="h3" id="h-prof" mb="xs">
+          Profiles
+        </Title>
+        <Switch
+          label="Ask who is using GameGrid at launch"
+          description="Only asks when there are two or more profiles."
+          checked={!skipPicker}
+          data-testid="pref-ask-profile"
+          onChange={(e) => {
+            setSkipPicker(!e.currentTarget.checked)
+            rerender()
+          }}
+        />
+      </section>
+
+      <Section id="appearance" title="Appearance" onReset={() => reset('appearance')}>
+        <div>
+          <Text id="lbl-theme" size="sm" fw={500} mb={4}>
+            Theme
+          </Text>
+          <SegmentedControl
+            aria-labelledby="lbl-theme"
+            data-testid="pref-theme"
+            value={prefs.appearance.theme}
+            onChange={(x) => set('appearance', { theme: x as 'light' | 'dark' | 'system' })}
+            data={seg(['system', 'light', 'dark'])}
+          />
+        </div>
+      </Section>
+
+      <Section id="density" title="Density" onReset={() => reset('density')}>
+        <SegmentedControl
+          aria-label="Density"
+          data-testid="pref-density"
+          value={prefs.density}
+          onChange={(x) => set('density', x as typeof prefs.density)}
+          data={seg(['compact', 'comfortable', 'spacious'])}
+        />
+      </Section>
+
+      <Section id="motion" title="Motion" onReset={() => reset('motion')}>
+        <SegmentedControl
+          aria-label="Motion"
+          data-testid="pref-motion"
+          value={prefs.motion}
+          onChange={(x) => set('motion', x as typeof prefs.motion)}
+          data={seg(['system', 'reduce', 'allow'], { system: 'Follow system', reduce: 'Reduce', allow: 'Allow' })}
+        />
+        <Text size="xs" c="dimmed">
+          Reduce stops sprite hover-play and animated loading effects. Play buttons always work.
+        </Text>
+      </Section>
+
+      <Section id="units" title="Units" onReset={() => reset('units')}>
+        <NativeSelect label="Model length" data={[...LENGTH_UNITS]} value={prefs.units.length} onChange={(e) => set('units', { length: e.currentTarget.value as (typeof LENGTH_UNITS)[number] })} />
+        <NativeSelect
+          label="File sizes"
+          data={[
+            { value: 'iec', label: 'KiB / MiB (1024)' },
+            { value: 'si', label: 'kB / MB (1000)' },
+          ]}
+          value={prefs.units.fileSize}
+          onChange={(e) => set('units', { fileSize: e.currentTarget.value as 'iec' | 'si' })}
+        />
+      </Section>
+
+      <Section id="fileBrowser" title="File browser" onReset={() => reset('fileBrowser')}>
+        <SegmentedControl aria-label="Default layout" value={prefs.fileBrowser.layout} onChange={(x) => set('fileBrowser', { layout: x as 'grid' | 'list' })} data={seg(['list', 'grid'])} />
+        <div>
+          <Text id="lbl-thumb" size="sm" fw={500}>
+            Thumbnail size: {prefs.fileBrowser.thumbSize}px
+          </Text>
+          <Slider aria-labelledby="lbl-thumb" min={96} max={320} step={16} value={prefs.fileBrowser.thumbSize} onChange={(n) => set('fileBrowser', { thumbSize: n })} />
+        </div>
+        <Switch label="Show the folder tree" checked={prefs.fileBrowser.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
+      </Section>
+
+      <Section id="viewport" title="3D viewport" onReset={() => reset('viewport')}>
+        {(['orbitSpeed', 'panSpeed', 'zoomSpeed'] as const).map((k) => (
+          <div key={k}>
+            <Text id={`lbl-${k}`} size="sm" fw={500}>
+              {k === 'orbitSpeed' ? 'Orbit speed' : k === 'panSpeed' ? 'Pan speed' : 'Zoom speed'}: {v[k].toFixed(1)}
+            </Text>
+            <Slider aria-labelledby={`lbl-${k}`} min={0.1} max={5} step={0.1} value={v[k]} onChange={(n) => setVp({ [k]: n })} />
+          </div>
+        ))}
+        <Group>
+          <Switch label="Invert orbit" checked={v.invertOrbit} onChange={(e) => setVp({ invertOrbit: e.currentTarget.checked })} />
+          <Switch label="Invert pan" checked={v.invertPan} onChange={(e) => setVp({ invertPan: e.currentTarget.checked })} />
+          <Switch label="Invert zoom" checked={v.invertZoom} onChange={(e) => setVp({ invertZoom: e.currentTarget.checked })} />
+        </Group>
+        <Group>
+          <Switch label="Grid" checked={v.grid} onChange={(e) => setVp({ grid: e.currentTarget.checked })} />
+          <Switch label="Axes" checked={v.axes} onChange={(e) => setVp({ axes: e.currentTarget.checked })} />
+        </Group>
+        <NativeSelect label="View mode" data={[...VIEW_MODES]} value={v.viewMode} onChange={(e) => setVp({ viewMode: e.currentTarget.value })} />
+        <div>
+          <Text id="lbl-fov" size="sm" fw={500}>
+            Field of view: {v.fov}&deg;
+          </Text>
+          <Slider aria-labelledby="lbl-fov" min={15} max={100} step={1} value={v.fov} onChange={(n) => setVp({ fov: n })} />
+        </div>
+        <div>
+          <Text id="lbl-exp" size="sm" fw={500}>
+            Exposure: {v.exposure.toFixed(1)}
+          </Text>
+          <Slider aria-labelledby="lbl-exp" min={0.1} max={4} step={0.1} value={v.exposure} onChange={(n) => setVp({ exposure: n })} />
+        </div>
+        <NativeSelect label="Tone mapping" data={[...TONE_MAPPINGS]} value={v.toneMapping} onChange={(e) => setVp({ toneMapping: e.currentTarget.value })} />
+        <NativeSelect
+          label="Lighting preset"
+          data={LIGHTING_PRESETS.map((p) => ({ value: p, label: PRESET_LABELS[p] }))}
+          value={v.lighting.preset}
+          onChange={(e) => setLight({ preset: e.currentTarget.value })}
+        />
+        <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
+        <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
+      </Section>
+
+      <section aria-labelledby="h-gh" data-testid="settings-github">
+        <Title order={2} size="h3" id="h-gh" mb="xs">
+          GitHub
+        </Title>
+        <GithubConnect />
+      </section>
+
+      <section aria-labelledby="h-io">
+        <Title order={2} size="h3" id="h-io" mb="xs">
+          Export and import
+        </Title>
+        <Stack gap="sm" maw={560}>
+          <Textarea label="Settings as JSON" readOnly autosize minRows={3} maxRows={8} value={JSON.stringify(prefs, null, 2)} />
+          <Textarea label="Paste settings to import" autosize minRows={3} maxRows={8} value={importText} onChange={(e) => setImportText(e.currentTarget.value)} />
+          <Group>
+            <Button
+              disabled={!importText.trim()}
+              onClick={() => {
+                replaceAll(importText.length > 200_000 ? {} : importText)
+                setImportText('')
+                setNote('Imported. Anything invalid was replaced by its default.')
+              }}
+            >
+              Import
+            </Button>
+            <Button
+              variant="default"
+              onClick={() => {
+                replaceAll({})
+                setNote('All settings reset to defaults.')
+              }}
+            >
+              Reset everything
+            </Button>
+          </Group>
+          {note ? (
+            <Text size="sm" role="status">
+              {note}
+            </Text>
+          ) : null}
+        </Stack>
+      </section>
+    </Stack>
+  )
+}

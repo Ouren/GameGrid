@@ -21,6 +21,21 @@ export interface ReconcileReport {
   durationMs: number
 }
 
+/** One thing the indexer did to one file, for live updates. Paths are root-relative. */
+export interface IndexerChange {
+  type: 'added' | 'changed' | 'removed' | 'moved' | 'restored'
+  fileId: string | number
+  relPath: string
+  fromPath?: string
+}
+
+export interface ScanProgress {
+  /** Files (not folders) found so far in this scan. */
+  filesSeen: number
+  /** Files known from the last scan; null on a first scan. */
+  filesTotal: number | null
+}
+
 export const BATCH_SIZE = 500
 export const HASH_CONCURRENCY = 4
 /** Delete more than this share of a root's records and the run is refused. */
@@ -129,14 +144,20 @@ export async function reconcileRoot(opts: {
   payload: Payload
   root: MountedRoot
   signal?: AbortSignal
+  onProgress?: (p: ScanProgress) => void
+  onChanges?: (changes: IndexerChange[]) => void
 }): Promise<ReconcileReport> {
-  const { payload, root, signal } = opts
+  const { payload, root, signal, onProgress, onChanges } = opts
   const started = Date.now()
   const sourceId = root.source.id
   const key = (rel: string) => identityKey(rel, root.caseSensitive)
   const report: ReconcileReport = { added: 0, changed: 0, removed: 0, moved: 0, restored: 0, errors: 0, guarded: false, durationMs: 0 }
 
   // 1. The disk.
+  const known = (await payload.count({ collection: 'files', where: { sourceId: { equals: sourceId } } })).totalDocs
+  const filesTotal = known > 0 ? known : null
+  let seen = 0
+  onProgress?.({ filesSeen: 0, filesTotal })
   const isIgnored = await loadIgnoreMatcher(root)
   const disk = new Map<string, FileStat>()
   const unreadable: string[] = []
@@ -148,8 +169,11 @@ export async function reconcileRoot(opts: {
       report.errors++
     },
   })) {
-    if (st.kind !== 'dir') disk.set(key(st.rel), st)
+    if (st.kind === 'dir') continue
+    disk.set(key(st.rel), st)
+    if (++seen % 250 === 0) onProgress?.({ filesSeen: seen, filesTotal })
   }
+  onProgress?.({ filesSeen: seen, filesTotal })
   if (unreadable.includes('' as RelPath)) throw new RootUnavailableError(sourceId, 'the root folder cannot be read')
   // Files under a folder we could not read are left alone: they are unknown, not deleted.
   const underUnreadable = (rel: string) => unreadable.some((u) => rel === u || rel.startsWith(u + '/'))
@@ -226,8 +250,11 @@ export async function reconcileRoot(opts: {
     for (let i = adds.length - 1; i >= 0; i--) if (sts.has(adds[i])) adds.splice(i, 1)
     pairs.push(...matches)
   }
-  const idKey = (fileId: string | null | undefined, size: number) => (fileId ? `${fileId}|${size}` : null)
-  take(matchUnique(vanished, adds, (r) => idKey(r.fileId, r.size), (s) => idKey(s.fileId, s.size)))
+  // A rename or move keeps the file's identity AND its modified time. File identities can be reused
+  // by the OS for a brand-new file right after a delete, so identity and size alone are not proof:
+  // a fresh copy has a new modified time and must not inherit a deleted original's record.
+  const idKey = (fileId: string | null | undefined, size: number, mtimeMs: number) => (fileId ? `${fileId}|${size}|${mtimeMs}` : null)
+  take(matchUnique(vanished, adds, (r) => idKey(r.fileId, r.size, r.mtimeMs), (s) => idKey(s.fileId, s.size, s.mtimeMs)))
 
   // 4. Hash what is new or changed, plus files moved by identity whose content may have changed.
   const hashed = new Map<FileStat, Hashed>()
@@ -292,6 +319,7 @@ export async function reconcileRoot(opts: {
   }
 
   // 8. Write in batches of about 500 rows, each in one transaction.
+  const changes: IndexerChange[] = []
   for (let i = 0; i < ops.length; i += BATCH_SIZE) {
     signal?.throwIfAborted()
     const batch = ops.slice(i, i + BATCH_SIZE)
@@ -302,6 +330,12 @@ export async function reconcileRoot(opts: {
             ? await payload.update({ collection: 'files', id: op.id, data: op.data, req, depth: 0 })
             : await payload.create({ collection: 'files', data: op.data as never, req, depth: 0 })
         if (!op.event) continue
+        changes.push({
+          type: op.event.type,
+          fileId: rec.id,
+          relPath: op.event.toPath ?? op.event.fromPath ?? '',
+          ...(op.event.type === 'moved' && op.event.fromPath ? { fromPath: op.event.fromPath } : {}),
+        })
         await payload.create({
           collection: 'file-events',
           data: { fileRecordId: String(rec.id), type: op.event.type, fromPath: op.event.fromPath, toPath: op.event.toPath, at: stamp },
@@ -312,6 +346,7 @@ export async function reconcileRoot(opts: {
     })
   }
 
+  if (changes.length) onChanges?.(changes)
   report.durationMs = Date.now() - started
   return report
 }

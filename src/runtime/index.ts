@@ -6,16 +6,27 @@
  */
 import type { CollectionAfterChangeHook, CollectionAfterDeleteHook, Payload } from 'payload'
 
-import { analyzePending, defaultAnalyzers } from '../analysis'
+import { defaultAnalyzers } from '../analysis'
+import { syncSourceDoc } from '../git'
 import { createIndexer } from '../indexer'
+import { getJobQueue } from '../jobs'
+import { enqueueAnalysisPending } from '../jobs/analysis'
+import type { JobHandle } from '../jobs'
 import { toStorageSource } from '../model/folderSources'
 import { createCacheStore, localAdapter } from '../storage'
+import { publishRuntimeEvent } from './events'
+import type { RuntimeEventName } from './events'
 import { resetSharedFileAccess, sharedFileAccess } from './shared'
 import { getRuntime, setRuntime } from './state'
 import type { Runtime, SourceEntry } from './state'
 
-export { getRuntimeStatus } from './state'
-export type { RuntimeStatus, SourceState, SourceStatus } from './state'
+export { getRuntimeStatus, rescanSource } from './state'
+export type { RuntimeStatus, SourcePhase, SourceState, SourceStatus } from './state'
+export { publishRuntimeEvent, runtimeSubscriberCount, subscribeRuntimeEvents } from './events'
+export type { RuntimeEvent, RuntimeEventName } from './events'
+
+/** More changes than this in one scan are announced as one summary event; the client refetches. */
+export const MAX_PER_FILE_EVENTS = 200
 
 const log = (what: string, e: unknown) => console.error(`[runtime] ${what}:`, e instanceof Error ? e.name : 'unknown error')
 
@@ -30,7 +41,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   const id = String(doc.id)
   await stopSource(rt, id)
   let stopped = false
-  const entry: SourceEntry = { status: { id, state: 'starting', pendingAnalysis: 0 }, stop: async () => void (stopped = true) }
+  const entry: SourceEntry = { status: { id, state: 'starting', pendingAnalysis: 0, phase: 'idle', filesSeen: 0, filesTotal: null, analysisDone: 0, analysisTotal: 0, git: { repo: false } }, stop: async () => void (stopped = true) }
   rt.entries.set(id, entry)
   const status = entry.status
 
@@ -47,13 +58,22 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   entry.indexer = indexer
   entry.stop = async () => {
     stopped = true
+    for (const h of outstanding) h.cancel()
     await indexer.stop()
   }
 
+  const publishStatus = () =>
+    publishRuntimeEvent({
+      name: 'sourceStatus',
+      data: { sourceId: id, state: status.state, phase: status.phase, pendingAnalysis: status.pendingAnalysis },
+    })
+
+  const outstanding = new Set<JobHandle<unknown>>()
   let analyzing = false
   let again = false
   const analyze = async () => {
-    if (!rt.analysis || stopped) return
+    const deps = rt.analysis
+    if (!deps || stopped) return
     if (analyzing) {
       again = true
       return
@@ -62,29 +82,109 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     try {
       do {
         again = false
-        const { totalDocs } = await rt.payload.count({
-          collection: 'files',
-          where: { and: [{ sourceId: { equals: id } }, { status: { equals: 'present' } }, { class: { not_equals: 'code' } }] },
-        })
-        status.pendingAnalysis = totalDocs
-        await analyzePending(rt.analysis, { sourceId: id })
+        // The job queue decides when each file runs (visible items first, CPU limits, pauses).
+        const handles = await enqueueAnalysisPending(deps, { sourceId: id })
+        if (stopped) {
+          for (const h of handles) h.cancel()
+          break
+        }
+        status.phase = 'analyzing'
+        status.analysisDone = 0
+        status.analysisTotal = handles.length
+        status.pendingAnalysis = handles.length
+        publishStatus()
+        await Promise.allSettled(
+          handles.map((h) => {
+            outstanding.add(h)
+            const finished = () => {
+              outstanding.delete(h)
+              status.analysisDone++
+              status.pendingAnalysis = Math.max(0, handles.length - status.analysisDone)
+            }
+            return h.promise.then(
+              (report) => {
+                finished()
+                const ran = (report as { ran?: string[] } | undefined)?.ran
+                if (ran?.length) publishRuntimeEvent({ name: 'analysisDone', data: { sourceId: id, fileId: /^\d+$/.test(h.key) ? Number(h.key) : h.key } })
+              },
+              () => finished(), // a failed or cancelled analysis is recorded by the runner, not fatal here
+            )
+          }),
+        )
       } while (again && !stopped)
     } catch (e) {
       log('analysis', e)
     } finally {
       status.pendingAnalysis = 0
       analyzing = false
+      if (!stopped) {
+        status.phase = 'idle'
+        publishStatus()
+      }
     }
   }
 
+  /** Git scan at the lowest priority, in its own lane so it never delays analysis. */
+  const syncGit = () => {
+    if (stopped) return
+    const handle = getJobQueue().enqueue('git-poll', { key: `git:${id}`, priority: 2 }, async () => {
+      if (stopped) return
+      const results = await syncSourceDoc(rt.payload, doc as Parameters<typeof syncSourceDoc>[1])
+      status.git = {
+        repo: results.length > 0,
+        lastScanAt: new Date().toISOString(),
+        ...(results.some((r) => r.error) ? { error: 'a repository could not be read' } : {}),
+      }
+    })
+    outstanding.add(handle)
+    handle.promise.then(
+      () => outstanding.delete(handle),
+      () => outstanding.delete(handle),
+    )
+  }
+
+  indexer.on('progress', (p) => {
+    if (stopped) return
+    const first = status.phase !== 'scanning'
+    status.phase = 'scanning'
+    status.filesSeen = p.filesSeen
+    status.filesTotal = p.filesTotal
+    if (first) publishStatus()
+  })
+  indexer.on('changes', ({ changes }) => {
+    if (stopped) return
+    const kind: Record<string, RuntimeEventName> = { added: 'fileAdded', restored: 'fileChanged', changed: 'fileChanged', removed: 'fileRemoved', moved: 'fileMoved' }
+    if (changes.length > MAX_PER_FILE_EVENTS) {
+      // A big scan: one summary per kind instead of thousands of events. The client refetches.
+      const counts: Record<string, number> = {}
+      for (const c of changes) counts[kind[c.type]] = (counts[kind[c.type]] ?? 0) + 1
+      for (const [name, count] of Object.entries(counts)) {
+        publishRuntimeEvent({ name: name as RuntimeEventName, data: { sourceId: id, overflow: true, count } })
+      }
+      return
+    }
+    for (const c of changes) {
+      publishRuntimeEvent({
+        name: kind[c.type],
+        data: { sourceId: id, fileId: c.fileId, relPath: c.relPath, ...(c.fromPath ? { fromPath: c.fromPath } : {}) },
+      })
+    }
+  })
   indexer.on('reconciled', (report) => {
     if (stopped) return
     status.lastReconcile = report
     if (status.state !== 'offline') status.state = 'watching'
+    status.phase = 'idle'
+    publishStatus()
     void analyze()
+    syncGit()
   })
   indexer.on('rootLost', () => {
-    if (!stopped) status.state = 'offline'
+    if (!stopped) {
+      status.state = 'offline'
+      status.phase = 'idle'
+      publishStatus()
+    }
   })
   indexer.on('rootRestored', () => {
     if (!stopped) status.state = 'starting' // becomes 'watching' after the next scan
@@ -103,6 +203,10 @@ export async function startRuntime(payload: Payload): Promise<void> {
   if (getRuntime()) return
   const rt: Runtime = { payload, entries: new Map() }
   setRuntime(rt) // set first so a second call during start-up is a no-op
+  // Counts only: how busy the background queue is (never file names or paths).
+  rt.stopQueueFeed = getJobQueue().subscribe((q) =>
+    publishRuntimeEvent({ name: 'queueStatus', data: { sourceId: '*', queued: q.queued, running: q.running, paused: q.paused } }),
+  )
   try {
     try {
       rt.analysis = { payload, access: sharedFileAccess(payload), cache: createCacheStore(), analyzers: defaultAnalyzers }
@@ -120,6 +224,7 @@ export async function startRuntime(payload: Payload): Promise<void> {
 export async function stopRuntime(): Promise<void> {
   const rt = getRuntime()
   setRuntime(undefined)
+  rt?.stopQueueFeed?.()
   if (rt) await Promise.all([...rt.entries.keys()].map((id) => stopSource(rt, id)))
   await resetSharedFileAccess()
 }

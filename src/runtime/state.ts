@@ -9,13 +9,24 @@ import type { AnalysisDeps } from '../analysis/types'
 import type { Indexer, ReconcileReport } from '../indexer'
 
 export type SourceState = 'starting' | 'watching' | 'offline' | 'error'
+export type SourcePhase = 'idle' | 'scanning' | 'analyzing'
 
 export interface SourceStatus {
   id: string
   state: SourceState
   lastReconcile?: ReconcileReport
-  /** Files being analyzed after the last scan; 0 when idle. */
+  /** Files still waiting to be analyzed after the last scan; 0 when idle. */
   pendingAnalysis: number
+  phase: SourcePhase
+  /** Entries walked so far in the current (or last) scan. */
+  filesSeen: number
+  /** Files known from the previous scan; null until there is one (a first scan). */
+  filesTotal: number | null
+  /** Analysis progress for the current pass: done of total. */
+  analysisDone: number
+  analysisTotal: number
+  /** Local git state of this source (src/git). */
+  git: { repo: boolean; lastScanAt?: string; error?: string }
 }
 
 export interface RuntimeStatus {
@@ -33,6 +44,8 @@ export interface Runtime {
   entries: Map<string, SourceEntry>
   /** Missing when no cache folder is configured: scanning still works, analysis is skipped. */
   analysis?: AnalysisDeps
+  /** Stops the job-queue status feed. */
+  stopQueueFeed?: () => void
 }
 
 const G = globalThis as unknown as { __ggRuntime?: Runtime }
@@ -47,4 +60,17 @@ export function getRuntimeStatus(): RuntimeStatus {
   const rt = G.__ggRuntime
   const sources = rt ? [...rt.entries.values()].map((e) => ({ ...e.status })) : []
   return { sources: sources.sort((a, b) => Number(a.id) - Number(b.id) || a.id.localeCompare(b.id)) }
+}
+
+/**
+ * Starts a scan of one source now. null = no such source; started=false = a scan is already running
+ * (or the source cannot scan, e.g. its settings are invalid).
+ */
+export function rescanSource(id: string): { started: boolean } | null {
+  const entry = getRuntime()?.entries.get(id)
+  if (!entry) return null
+  if (!entry.indexer || entry.status.phase === 'scanning' || entry.status.state === 'error') return { started: false }
+  entry.status.phase = 'scanning'
+  entry.indexer.reconcile().catch(() => undefined) // failures show up as source states, never as a crash
+  return { started: true }
 }

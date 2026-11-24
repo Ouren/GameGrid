@@ -134,31 +134,55 @@ export async function setTagOverride(
   })
 }
 
-/** Derived tags plus 'add' overrides, minus 'remove' overrides, sorted by name. */
-export async function effectiveTags(payload: Payload, target: TagTarget): Promise<EffectiveTag[]> {
-  const targetKey = targetKeyOf(target)
-  const [assigned, overrides] = await Promise.all([
-    payload.find({ collection: 'tag-assignments', where: { targetKey: { equals: targetKey } }, limit: 0, pagination: false, depth: 1 }),
-    payload.find({ collection: 'tag-overrides', where: { targetKey: { equals: targetKey } }, limit: 0, pagination: false, depth: 1 }),
-  ])
-  const out = new Map<string, EffectiveTag>()
-  for (const a of assigned.docs) {
-    if (typeof a.tag !== 'object' || !a.tag) continue
-    const e = out.get(a.tag.name) ?? { name: a.tag.name, source: 'derived' as const, analyzers: [], overridden: false }
-    if (!e.analyzers.includes(a.analyzer)) e.analyzers.push(a.analyzer)
-    out.set(e.name, e)
-  }
-  for (const o of overrides.docs) {
-    if (typeof o.tag !== 'object' || !o.tag) continue
-    const name = o.tag.name
-    if (o.action === 'remove') out.delete(name)
-    else {
-      const e = out.get(name) ?? { name, source: 'manual' as const, analyzers: [], overridden: false }
-      e.overridden = true
-      out.set(name, e)
+const TARGET_CHUNK = 400
+
+/**
+ * Effective tags for many targets at once: derived tags plus 'add' overrides, minus 'remove'
+ * overrides, sorted by name. Two queries per chunk of ${TARGET_CHUNK} targets, however many targets
+ * there are. The Map is keyed by targetKeyOf(target) ("files:12"); every requested target has an
+ * entry (an empty list when it has no tags). This is the one implementation of the rule.
+ */
+export async function effectiveTagsMany(payload: Payload, targets: readonly TagTarget[]): Promise<Map<string, EffectiveTag[]>> {
+  const keys = [...new Set(targets.map(targetKeyOf))]
+  const perTarget = new Map<string, Map<string, EffectiveTag>>(keys.map((k) => [k, new Map()]))
+  for (let i = 0; i < keys.length; i += TARGET_CHUNK) {
+    const where = { targetKey: { in: keys.slice(i, i + TARGET_CHUNK) } }
+    const [assigned, overrides] = await Promise.all([
+      payload.find({ collection: 'tag-assignments', where, limit: 0, pagination: false, depth: 1 }),
+      payload.find({ collection: 'tag-overrides', where, limit: 0, pagination: false, depth: 1 }),
+    ])
+    for (const a of assigned.docs) {
+      const out = perTarget.get(a.targetKey)
+      if (!out || typeof a.tag !== 'object' || !a.tag) continue
+      const e = out.get(a.tag.name) ?? { name: a.tag.name, source: 'derived' as const, analyzers: [], overridden: false }
+      if (!e.analyzers.includes(a.analyzer)) e.analyzers.push(a.analyzer)
+      out.set(e.name, e)
+    }
+    for (const o of overrides.docs) {
+      const out = perTarget.get(o.targetKey)
+      if (!out || typeof o.tag !== 'object' || !o.tag) continue
+      const name = o.tag.name
+      if (o.action === 'remove') out.delete(name)
+      else {
+        const e = out.get(name) ?? { name, source: 'manual' as const, analyzers: [], overridden: false }
+        e.overridden = true
+        out.set(name, e)
+      }
     }
   }
-  return [...out.values()]
-    .map((e) => ({ ...e, analyzers: [...e.analyzers].sort() }))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  const result = new Map<string, EffectiveTag[]>()
+  for (const [k, out] of perTarget) {
+    result.set(
+      k,
+      [...out.values()]
+        .map((e) => ({ ...e, analyzers: [...e.analyzers].sort() }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+    )
+  }
+  return result
+}
+
+/** Derived tags plus 'add' overrides, minus 'remove' overrides, sorted by name. */
+export async function effectiveTags(payload: Payload, target: TagTarget): Promise<EffectiveTag[]> {
+  return (await effectiveTagsMany(payload, [target])).get(targetKeyOf(target)) ?? []
 }

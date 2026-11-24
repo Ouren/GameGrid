@@ -2,7 +2,14 @@
 
 import { Alert, Button, Stack, TextInput } from '@mantine/core'
 import { useRouter } from 'next/navigation'
-import React, { useState } from 'react'
+import React, { useState, useSyncExternalStore } from 'react'
+
+declare global {
+  interface Window {
+    /** Set by the Electron preload. Absent in a plain browser and in tests. */
+    gamegrid?: { pickFolder(): Promise<{ path: string } | null> }
+  }
+}
 
 const OS_LABEL: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
 
@@ -13,6 +20,24 @@ export function AddSourceForm({ os }: { os: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
+
+  const canPick = useSyncExternalStore(
+    () => () => undefined,
+    () => typeof window.gamegrid?.pickFolder === 'function',
+    () => false,
+  )
+
+  async function pick() {
+    try {
+      const r = await window.gamegrid?.pickFolder()
+      if (r?.path) {
+        setPath(r.path)
+        if (!name.trim()) setName(r.path.split(/[\\/]/).filter(Boolean).pop() ?? '')
+      }
+    } catch {
+      setError('Could not open the folder picker. Type the path instead.')
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -46,7 +71,6 @@ export function AddSourceForm({ os }: { os: string }) {
       <Stack gap="sm" maw={560}>
         <TextInput
           label="Name"
-          aria-label="Source name"
           data-testid="add-source-name"
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
@@ -54,13 +78,17 @@ export function AddSourceForm({ os }: { os: string }) {
         />
         <TextInput
           label={`Folder path (${OS_LABEL[os] ?? os})`}
-          aria-label="Folder path"
-          description="Type the full path of the folder. A native folder picker comes later."
+          description={canPick ? 'Choose a folder, or type its full path.' : 'Type the full path of the folder. A native folder picker is available in the desktop app.'}
           data-testid="add-source-path"
           value={path}
           onChange={(e) => setPath(e.currentTarget.value)}
           required
         />
+        {canPick ? (
+          <Button variant="default" onClick={() => void pick()} data-testid="add-source-pick" w="fit-content">
+            Choose folder&hellip;
+          </Button>
+        ) : null}
         {error ? (
           <Alert color="red" role="alert" title="Not added" data-testid="source-error">
             {error}

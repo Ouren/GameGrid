@@ -17,6 +17,7 @@ import {
   fetchEvents,
   fetchFiles,
   findRec,
+  listDisk,
   makeEnv,
   mv,
   probeWatcher,
@@ -226,7 +227,23 @@ describe('overflow', () => {
         fs.mkdirSync(`${env.root}/bulk/d${d}`, { recursive: true })
         for (let f = 0; f < 100; f++) fs.writeFileSync(`${env.root}/bulk/d${d}/f${f}.png`, `${d}:${f}`)
       }
-      await waitFor(() => seen.overflow > 0, { timeoutMs: 120_000, intervalMs: 100, description: 'the overflow event' })
+      const overflowed = await waitFor(() => seen.overflow > 0, { timeoutMs: 90_000, intervalMs: 100, description: 'the overflow event' }).then(
+        () => true,
+        () => false,
+      )
+      if (!overflowed) {
+        // Under heavy load this once timed out in a full-suite run. Say what happened instead of just timing out:
+        // events lost by the OS watcher (index never catches up) are a product gap; slow processing is not.
+        const onDisk = listDisk(env.root).size
+        const indexed = (await fetchFiles(payload, env.sourceId)).filter((r) => r.status === 'present').length
+        const caughtUp = await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 60_000 }).then(
+          () => true,
+          () => false,
+        )
+        throw new Error(
+          `no overflow event within 90 s: ${indexed} of ${onDisk} files were indexed at that point; the index ${caughtUp ? 'did' : 'did NOT'} catch up within a further 60 s; reconciles since the files were written: ${seen.reconciled - reconciledBefore}`,
+        )
+      }
       await waitFor(() => seen.reconciled > reconciledBefore, { timeoutMs: 120_000, intervalMs: 100, description: 'the reconcile after overflow' })
       await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 150_000 })
       expect((await fetchFiles(payload, env.sourceId)).length).toBeGreaterThanOrEqual(10_010)

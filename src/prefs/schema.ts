@@ -1,0 +1,106 @@
+/**
+ * User preferences (B1). One JSON document per profile. Pure module: no fs, no DOM, safe on the
+ * server and the client.
+ *
+ * Every field has a default and a `.catch`, so a bad or missing value falls back to its default and
+ * the rest of the document survives. Unknown keys are stripped. Nothing here may hold a path, token
+ * or secret. The `viewport` section is Rendering's (`src/preview/viewport.ts`) and parses itself.
+ */
+import { z } from 'zod'
+
+import { defaultViewport, parseViewport } from '@/preview/viewport'
+import type { ViewportPrefs } from '@/preview/viewport'
+
+export type { ViewportPrefs } from '@/preview/viewport'
+
+export const PREFS_VERSION = 1
+
+export const THEMES = ['light', 'dark', 'system'] as const
+export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const
+export const MOTIONS = ['system', 'reduce', 'allow'] as const
+export const SORT_KEYS = ['name', 'relPath', 'size', 'assetType', 'mtimeMs'] as const
+export const LENGTH_UNITS = ['m', 'cm', 'mm', 'in', 'ft'] as const
+
+const clampInt = (min: number, max: number, def: number) =>
+  z
+    .number()
+    .transform((n) => Math.min(max, Math.max(min, Math.round(n))))
+    .catch(def)
+
+const appearance = z.object({ theme: z.enum(THEMES).catch('system') }).catch({ theme: 'system' })
+
+const units = z
+  .object({
+    /** Length unit shown for model bounds. */
+    length: z.enum(LENGTH_UNITS).catch('m'),
+    /** 'iec' = KiB/MiB (1024), 'si' = kB/MB (1000). */
+    fileSize: z.enum(['iec', 'si']).catch('iec'),
+  })
+  .catch({ length: 'm', fileSize: 'iec' })
+
+const fileBrowser = z
+  .object({
+    layout: z.enum(['grid', 'list']).catch('list'),
+    thumbSize: clampInt(96, 320, 160),
+    sortKey: z.enum(SORT_KEYS).catch('name'),
+    sortDir: z.enum(['asc', 'desc']).catch('asc'),
+    showTree: z.boolean().catch(true),
+  })
+  .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true })
+
+export const prefsSchema = z.object({
+  version: z.number().catch(1),
+  appearance,
+  density: z.enum(DENSITIES).catch('comfortable'),
+  motion: z.enum(MOTIONS).catch('system'),
+  units,
+  fileBrowser,
+  viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),
+})
+
+export type Prefs = z.infer<typeof prefsSchema>
+export type PrefsSection = Exclude<keyof Prefs, 'version'>
+
+export const DEFAULT_PREFS: Prefs = { ...prefsSchema.parse({}), version: PREFS_VERSION, viewport: defaultViewport() }
+
+/** Never throws. Anything that is not an object (or JSON text of one) gives the defaults. */
+export function parsePrefs(raw: unknown): Prefs {
+  let value: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      return DEFAULT_PREFS
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_PREFS
+  return { ...prefsSchema.parse(value), version: PREFS_VERSION }
+}
+
+/** Same schema, exported under the name File IO's profiles hook uses. */
+export const preferencesSchema = prefsSchema
+
+const MAX_PREFS_BYTES = 64 * 1024
+
+/**
+ * For the `profiles` collection hook. Throws on input that cannot be a preferences document (not a
+ * plain object, or over 64 KB). Otherwise returns the normalized document: defaults filled in,
+ * invalid fields reset to their default, unknown keys dropped.
+ */
+export function validatePreferences(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('preferences must be a JSON object')
+  if (JSON.stringify(input).length > MAX_PREFS_BYTES) throw new Error('preferences are too large (64 KB limit)')
+  return parsePrefs(input) as unknown as Record<string, unknown>
+}
+
+/** Replaces one section with its default. */
+export function resetSection(prefs: Prefs, section: PrefsSection): Prefs {
+  return { ...prefs, [section]: DEFAULT_PREFS[section] }
+}
+
+/** Sets one top-level value, or shallow-merges into an object section, then re-validates everything. */
+export function setPref<K extends PrefsSection>(prefs: Prefs, section: K, value: Prefs[K] extends object ? Partial<Prefs[K]> : Prefs[K]): Prefs {
+  const cur = prefs[section]
+  const next = typeof cur === 'object' && cur !== null ? { ...cur, ...(value as object) } : value
+  return parsePrefs({ ...prefs, [section]: next })
+}

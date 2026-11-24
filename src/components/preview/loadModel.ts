@@ -1,0 +1,84 @@
+/** Loads a GLB/glTF/FBX through the app's own routes into a staged scene (shared by the viewer and the poster renderer). */
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+
+import { wrapFbxForDisplay } from '@/preview/fbxDisplay'
+import type { PreviewSource } from '@/preview/types'
+import { mapFbxUri, mapGltfUri } from '@/preview/uri'
+
+export type MeshSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>
+export interface Loaded {
+  /** The model centred on the origin with its lowest point at y = 0. */
+  scene: THREE.Object3D
+  /** The loaded content inside `scene`: the root animations are bound to. */
+  content: THREE.Object3D
+  clips: THREE.AnimationClip[]
+  radius: number
+}
+
+export function disposeObject(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    mesh.geometry?.dispose()
+    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+    for (const m of mats) {
+      for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
+      m.dispose()
+    }
+  })
+}
+
+/** Puts the model on the ground at the origin so ground, grid, lights and shadows can be fixed in place. */
+function stage(content: THREE.Object3D, clips: THREE.AnimationClip[]): Loaded {
+  content.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(content)
+  const root = new THREE.Group()
+  root.add(content)
+  let radius = 1
+  if (!box.isEmpty()) {
+    const c = box.getCenter(new THREE.Vector3())
+    root.position.set(-c.x, -box.min.y, -c.z)
+    radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-3)
+  }
+  root.updateMatrixWorld(true)
+  return { scene: root, content, clips, radius }
+}
+
+/** Fetches the model through the app's own routes. Sub-resources go through the URI policy. */
+export async function loadModel(source: MeshSource, signal: AbortSignal): Promise<Loaded> {
+  const mainUrl = source.kind === 'fbx' ? source.url : source.glbUrl
+  const res = await fetch(mainUrl, { signal })
+  if (!res.ok) throw new Error('model failed to load')
+  const data = await res.arrayBuffer()
+  const manager = new THREE.LoadingManager()
+  const mapUri = source.kind === 'fbx' ? mapFbxUri : mapGltfUri
+  manager.setURLModifier((url) => mapUri(url, source.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
+  if (source.kind === 'fbx') {
+    const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
+    const model = new FBXLoader(manager).parse(data, '')
+    // Display only. FBXLoader already rotates Z-up scenes, so the wrapper must not rotate them again.
+    return stage(wrapFbxForDisplay(model, source.unitScaleCm, source.upAxis), []) // FBX animation playback is out of v1
+  }
+  const loader = new GLTFLoader(manager)
+  const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
+  return stage(gltf.scene, gltf.animations)
+}
+
+
+/** Auto-fits the camera to the model bounds (a plain function: it mutates the three.js camera). */
+export function fitCamera(cam: THREE.PerspectiveCamera, scene: THREE.Object3D, controls: { target: THREE.Vector3; update(): void } | null): void {
+  const box = new THREE.Box3().setFromObject(scene)
+  if (box.isEmpty()) return
+  const size = box.getSize(new THREE.Vector3())
+  const center = box.getCenter(new THREE.Vector3())
+  const radius = Math.max(size.length() / 2, 1e-3)
+  const dist = radius / Math.sin((cam.fov * Math.PI) / 360)
+  cam.position.copy(center).add(new THREE.Vector3(1, 0.7, 1).normalize().multiplyScalar(dist * 1.1))
+  cam.near = dist / 100
+  cam.far = dist * 100
+  cam.updateProjectionMatrix()
+  if (controls) {
+    controls.target.copy(center)
+    controls.update()
+  }
+}

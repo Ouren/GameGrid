@@ -18,6 +18,15 @@ describe('built-in defaults', () => {
     expect(m(rel('proj/.godot/imported/a.png'), 'file')).toBe(true)
     expect(m(rel('Game/Intermediate'), 'dir')).toBe(true)
   })
+  it('ignores .git whether it is a folder or the file a linked worktree has', () => {
+    expect(m(rel('repo/.git'), 'file')).toBe(true)
+    expect(m(rel('repo-feature/.git'), 'file')).toBe(true)
+    expect(m(rel('.git'), 'file')).toBe(true)
+    expect(m(rel('repo/.git/HEAD'), 'file')).toBe(true)
+    expect(m(rel('repo/.gitignore'), 'file')).toBe(false)
+    expect(m(rel('repo/.github/x.png'), 'file')).toBe(false)
+    expect(m(rel('my.git/a.png'), 'file')).toBe(false)
+  })
   it('ignores OS junk and temp files', () => {
     for (const f of ['Thumbs.db', 'x/.DS_Store', 'x/._a.png', 'a.tmp', 'a.psd~', '~$doc.png', 'x.blend1']) expect(m(rel(f), 'file')).toBe(true)
   })

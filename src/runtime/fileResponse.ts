@@ -12,7 +12,7 @@ import {
   RootUnavailableError,
 } from '../storage'
 import type { FileAccess, FileDoc } from '../storage'
-import { sharedFileAccess } from './shared'
+import { sharedCache, sharedFileAccess } from './shared'
 
 const TYPES: Record<string, string> = {
   glb: 'model/gltf-binary',
@@ -131,6 +131,44 @@ export async function handleSibling(payload: Payload, rawId: string, req: Reques
     const sibling = await access.resolveSibling(id, ref)
     if (!sibling) return fail(404, 'not found')
     return await serveFileDoc(access, sibling, req)
+  } catch (e) {
+    return errorResponse(e)
+  }
+}
+
+/** Where step 5 stores a file's 256px WebP thumbnail, and where 3D posters will land too. */
+export const thumbnailKeyFor = (checksum: string): string | null => {
+  const m = /^sha256:([0-9a-f]{64})$/.exec(checksum)
+  return m ? `thumbnails/${m[1]}-256.webp` : null
+}
+
+/** GET /files/:id/thumbnail: the cached WebP, or 404. It never generates anything on request. */
+export async function handleThumbnail(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  const id = parseId(rawId)
+  if (id === null) return fail(404, 'not found')
+  try {
+    const doc = await sharedFileAccess(payload).get(id) // refuses code files (403) and files that are not present (404)
+    if (!doc) return fail(404, 'not found')
+    const key = doc.checksum ? thumbnailKeyFor(doc.checksum) : null
+    const cache = sharedCache()
+    if (!key || !cache) return fail(404, 'no thumbnail')
+    const bytes = await cache.get(key)
+    if (!bytes) return fail(404, 'no thumbnail')
+    const etag = `"${doc.checksum}-256"`
+    const headers: Record<string, string> = {
+      'Content-Type': 'image/webp',
+      'Content-Length': String(bytes.length),
+      'Cache-Control': 'private, max-age=0, must-revalidate',
+      ETag: etag,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': 'inline',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    }
+    if (req.headers.get('if-none-match')?.split(',').some((t) => t.trim() === etag)) {
+      return new Response(null, { status: 304, headers: { ...headers, 'Content-Length': '0' } })
+    }
+    return new Response(bytes as BodyInit, { status: 200, headers })
   } catch (e) {
     return errorResponse(e)
   }

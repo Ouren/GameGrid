@@ -1,50 +1,101 @@
 'use client'
 
-import { Badge, Text } from '@mantine/core'
-import React, { useEffect, useState } from 'react'
+import { Badge, Button, Progress, Text } from '@mantine/core'
+import React, { useCallback, useEffect, useState } from 'react'
 
-interface StatusResponse {
-  sources: { id: string | number; state: string; pendingAnalysis: number }[]
+import { useRuntimeEvents } from './useRuntimeEvents'
+
+interface SourceStatus {
+  id: string | number
+  state: string
+  phase?: 'idle' | 'scanning' | 'analyzing'
+  pendingAnalysis: number
+  filesSeen?: number
+  filesTotal?: number | null
+  analysisDone?: number
+  analysisTotal?: number
 }
 
-/** Polls File IO's GET /runtime/status and shows one source's state. */
+/** One source's state, first-scan progress and a Rescan button (File IO: /runtime/status, /runtime/sources/:id/rescan). */
 export function RuntimeStatus({ sourceId }: { sourceId: string }) {
-  const [state, setState] = useState<string>('unknown')
-  const [pending, setPending] = useState<number | null>(null)
+  const [s, setS] = useState<SourceStatus | null>(null)
+  const [reached, setReached] = useState(true)
+  const [note, setNote] = useState<string | null>(null)
 
-  useEffect(() => {
-    let stop = false
-    const tick = async () => {
-      try {
-        const res = await fetch('/runtime/status', { cache: 'no-store' })
-        if (!res.ok) throw new Error('status')
-        const body = (await res.json()) as StatusResponse
-        const mine = body.sources?.find((s) => String(s.id) === sourceId)
-        if (!stop) {
-          setState(mine?.state ?? 'not started')
-          setPending(mine?.pendingAnalysis ?? null)
-        }
-      } catch {
-        if (!stop) setState('unknown')
-      }
-    }
-    void tick()
-    const t = setInterval(tick, 3000)
-    return () => {
-      stop = true
-      clearInterval(t)
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch('/runtime/status', { cache: 'no-store' })
+      if (!res.ok) throw new Error('status')
+      const body = (await res.json()) as { sources?: SourceStatus[] }
+      setS(body.sources?.find((x) => String(x.id) === sourceId) ?? null)
+      setReached(true)
+    } catch {
+      setReached(false)
     }
   }, [sourceId])
 
-  const color = state === 'watching' ? 'green' : state === 'error' || state === 'offline' ? 'red' : 'gray'
+  useEffect(() => {
+    const first = setTimeout(() => void load(), 0)
+    const t = setInterval(() => void load(), 3000)
+    return () => {
+      clearTimeout(first)
+      clearInterval(t)
+    }
+  }, [load])
+
+  useRuntimeEvents((e) => {
+    if (e.name === 'reconnected' || (e.name === 'sourceStatus' && String(e.data?.sourceId) === sourceId)) void load()
+  })
+
+  const state = !reached ? 'unknown' : (s?.state ?? 'not started')
+  const phase = s?.phase ?? 'idle'
+  const busy = phase !== 'idle'
+  const color = state === 'watching' ? 'green' : state === 'error' ? 'red' : state === 'offline' ? 'orange' : 'gray'
+
+  let progress: { label: string; value: number | null } | null = null
+  if (phase === 'scanning') {
+    const total = s?.filesTotal ?? null
+    progress = { label: `Scanning: ${s?.filesSeen ?? 0}${total ? ` of ${total}` : ''} files`, value: total ? ((s?.filesSeen ?? 0) / total) * 100 : null }
+  } else if (phase === 'analyzing') {
+    const total = s?.analysisTotal ?? 0
+    progress = { label: `Analyzing: ${s?.analysisDone ?? 0} of ${total}`, value: total ? ((s?.analysisDone ?? 0) / total) * 100 : null }
+  }
+
+  async function rescan() {
+    setNote(null)
+    try {
+      const res = await fetch(`/runtime/sources/${encodeURIComponent(sourceId)}/rescan`, { method: 'POST' })
+      const body = (await res.json().catch(() => ({}))) as { started?: boolean }
+      setNote(!res.ok ? 'Could not start a rescan.' : body.started === false ? 'A scan is already running.' : 'Rescan started.')
+      void load()
+    } catch {
+      setNote('Could not start a rescan.')
+    }
+  }
+
   return (
-    <span data-testid="runtime-status" data-state={state}>
+    <span data-testid="runtime-status" data-state={state} data-phase={phase}>
       <Badge color={color} variant="light" aria-label={`Source status: ${state}`}>
         {state}
       </Badge>
-      {pending ? (
+      {progress ? (
+        <span data-testid="scan-progress" style={{ display: 'inline-block', minWidth: 220, marginLeft: 8, verticalAlign: 'middle' }}>
+          <Text size="xs" role="status" aria-live="polite">
+            {progress.label}
+          </Text>
+          <Progress value={progress.value ?? 100} animated={progress.value === null} aria-label={progress.label} size="sm" />
+        </span>
+      ) : s?.pendingAnalysis ? (
         <Text span size="sm" ml="xs">
-          {pending} waiting for analysis
+          {s.pendingAnalysis} waiting for analysis
+        </Text>
+      ) : null}
+      <Button size="compact-sm" variant="default" ml="xs" onClick={() => void rescan()} disabled={busy || !reached} data-testid="rescan" aria-label="Rescan this folder">
+        Rescan
+      </Button>
+      {note ? (
+        <Text span size="xs" ml="xs" role="status">
+          {note}
         </Text>
       ) : null}
     </span>

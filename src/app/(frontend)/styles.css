@@ -26,3 +26,26 @@ body {
   padding: 4px 8px;
   background: var(--mantine-color-body);
 }
+
+/* Density (Settings > Density). Rows and gaps read these. */
+:root {
+  --gg-row-h: 36px;
+  --gg-gap: 10px;
+}
+
+:root[data-density='compact'] {
+  --gg-row-h: 28px;
+  --gg-gap: 6px;
+}
+
+:root[data-density='spacious'] {
+  --gg-row-h: 44px;
+  --gg-gap: 14px;
+}
+
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}

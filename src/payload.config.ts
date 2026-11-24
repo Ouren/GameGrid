@@ -7,8 +7,12 @@ import { fileURLToPath } from 'url'
 import { FileEvents } from './collections/FileEvents'
 import { FileMetadata } from './collections/FileMetadata'
 import { Files } from './collections/Files'
+import { GitCommits, GitRepos } from './collections/Git'
 import { modelCollections } from './collections/Model'
+import { createIpcTokenStore, hasDesktopParent } from './desktop/ipcTokenStore'
+import { startGithubPolling } from './github'
 import { folderSourceHooks, startRuntime } from './runtime'
+import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { migrations } from './migrations'
@@ -38,7 +42,7 @@ export default buildConfig({
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
   },
-  collections: [Users, Projects, Files, FileEvents, FileMetadata, ...modelCollections.map(withRuntimeHooks)],
+  collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...modelCollections.map(withRuntimeHooks)],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
@@ -59,6 +63,10 @@ export default buildConfig({
     // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
     await payload.db.migrate({ migrations: migrations as unknown as Migration[] })
     // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.
-    if (process.env.GG_AUTOSTART === '1') await startRuntime(payload)
+    if (process.env.GG_AUTOSTART === '1') {
+      await startRuntime(payload)
+      // GitHub polling (step 8): tokens come from the Electron main process over IPC.
+      if (hasDesktopParent()) startGithubPolling(payload, { tokens: createIpcTokenStore() })
+    }
   },
 })
