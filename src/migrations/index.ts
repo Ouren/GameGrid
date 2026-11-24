@@ -3,6 +3,7 @@ import * as migration_20261124_041644_files from './20261124_041644_files';
 import * as migration_20261124_043741_model from './20261124_043741_model';
 import * as migration_20261124_044919_analysis from './20261124_044919_analysis';
 import * as migration_20261124_080211_git_profiles from './20261124_080211_git_profiles';
+import * as migration_20261124_165753_review_publish from './20261124_165753_review_publish';
 
 export const migrations = [
   {
@@ -28,6 +29,11 @@ export const migrations = [
   {
     up: migration_20261124_080211_git_profiles.up,
     down: migration_20261124_080211_git_profiles.down,
-    name: '20261124_080211_git_profiles'
+    name: '20261124_080211_git_profiles',
+  },
+  {
+    up: migration_20261124_165753_review_publish.up,
+    down: migration_20261124_165753_review_publish.down,
+    name: '20261124_165753_review_publish'
   },
 ];

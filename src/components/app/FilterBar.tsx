@@ -1,0 +1,160 @@
+'use client'
+
+import { Button, Checkbox, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core'
+import React, { useState } from 'react'
+
+import { FIELD_LABEL, FILTER_FIELDS, OP_LABEL, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, isNegated, negate, opsFor } from '@/prefs/filterState'
+import { MAX_FILTER_CLAUSES as MAX_CLAUSES } from '@/model/filterSchema'
+import type { FilterClause, FilterField, FilterGroup, FilterOp } from '@/prefs/filterState'
+
+/** Allowed values for the fields that only take a fixed list. */
+const FIXED: Partial<Record<FilterField, readonly string[]>> = { review: REVIEW_FILTER_VALUES, published: PUBLISHED_FILTER_VALUES }
+
+const nice = (v: string) => v.replace(/-/g, ' ')
+
+/**
+ * Chip text. Files in no version match "review is not X" and "published is not X" and never match
+ * "is", so the wording says so instead of leaving it to be guessed.
+ */
+function describe(c: FilterClause): string {
+  const not = c.op === 'is-not'
+  if (c.field === 'review') {
+    if (c.value === 'none') return not ? 'Review: in a version' : 'Review: not in any version'
+    return not ? `Review is not ${nice(c.value)} (includes files in no version)` : `Review is ${nice(c.value)}`
+  }
+  if (c.field === 'published') {
+    if (c.value === 'yes') return not ? 'Not published (includes files in no version)' : 'Published'
+    return not ? 'Not changed since publish (includes never published)' : 'Changed since publish'
+  }
+  return `${FIELD_LABEL[c.field]} ${OP_LABEL[c.op]} ${c.value}`
+}
+
+/**
+ * Stacked filters (contract §2): removable chips, an all/any switch, a "not" toggle per chip. The
+ * parent keeps the group in the URL. Everything here is reachable and operable by keyboard.
+ */
+export function FilterBar({ group, onChange, ignored = 0 }: { group: FilterGroup; onChange: (next: FilterGroup) => void; ignored?: number }) {
+  const [open, setOpen] = useState(false)
+  const [field, setField] = useState<FilterField>('tag')
+  const [op, setOp] = useState<'is' | 'contains'>('is')
+  const [not, setNot] = useState(false)
+  const [value, setValue] = useState('')
+
+  const fixed = FIXED[field]
+  const allowed = opsFor(field)
+  const canContains = allowed.includes('contains')
+  const full = group.clauses.length >= MAX_CLAUSES
+
+  const apply = () => {
+    const v = (fixed ? value || fixed[0] : value).trim()
+    if (!v) return
+    const base: 'is' | 'contains' = canContains ? op : 'is'
+    const finalOp: FilterOp = not ? negate(base) : base
+    onChange({ ...group, clauses: [...group.clauses, { field, op: finalOp, value: v }] })
+    setValue('')
+    setNot(false)
+    setOpen(false)
+  }
+  const update = (i: number, patch: Partial<FilterClause>) => onChange({ ...group, clauses: group.clauses.map((c, k) => (k === i ? { ...c, ...patch } : c)) })
+
+  return (
+    <div data-testid="filter-bar" role="group" aria-label="Filters">
+      <Group gap="xs" align="center" mb={open ? 'xs' : 0}>
+        <Button variant="default" size="compact-sm" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={full} data-testid="filter-add">
+          Add filter
+        </Button>
+        {group.clauses.length > 1 ? (
+          <SegmentedControl
+            size="xs"
+            aria-label="Match all or any of the filters"
+            data-testid="filter-mode"
+            data-mode={group.mode}
+            value={group.mode}
+            onChange={(m) => onChange({ ...group, mode: m === 'any' ? 'any' : 'all' })}
+            data={[
+              { value: 'all', label: 'Match all' },
+              { value: 'any', label: 'Match any' },
+            ]}
+          />
+        ) : null}
+        <Group gap={6} role="list" aria-label="Active filters">
+          {group.clauses.map((c, i) => (
+            <span
+              key={`${c.field}:${c.op}:${c.value}:${i}`}
+              role="listitem"
+              data-testid="filter-chip"
+              data-field={c.field}
+              data-op={c.op}
+              data-value={c.value}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 2, border: `1px ${isNegated(c.op) ? 'dashed' : 'solid'} var(--mantine-color-default-border)`, borderRadius: 4, padding: '0 2px 0 8px' }}
+            >
+              <Text span size="sm">
+                {isNegated(c.op) ? <strong>not </strong> : null}
+                {describe(c)}
+              </Text>
+              <Button size="compact-sm" variant="subtle" data-testid="filter-chip-not" aria-pressed={isNegated(c.op)} aria-label={`Negate filter: ${describe(c)}`} onClick={() => update(i, { op: negate(c.op) })}>
+                not
+              </Button>
+              <Button size="compact-sm" variant="subtle" data-testid="filter-chip-remove" aria-label={`Remove filter: ${describe(c)}`} onClick={() => onChange({ ...group, clauses: group.clauses.filter((_, k) => k !== i) })}>
+                Remove
+              </Button>
+            </span>
+          ))}
+        </Group>
+        {group.clauses.length > 0 ? (
+          <Button size="compact-sm" variant="subtle" onClick={() => onChange({ ...group, clauses: [] })} data-testid="filter-clear">
+            Clear filters
+          </Button>
+        ) : null}
+        {full ? (
+          <Text size="xs" data-testid="filter-limit-hint">
+            Up to {MAX_CLAUSES} filters
+          </Text>
+        ) : null}
+        {ignored > 0 ? (
+          <Text size="xs" role="status" data-testid="filter-ignored-note">
+            {ignored} filter{ignored === 1 ? '' : 's'} in this link {ignored === 1 ? 'was' : 'were'} not valid or over the limit of {MAX_CLAUSES}, so {ignored === 1 ? 'it was' : 'they were'} left out.
+          </Text>
+        ) : null}
+      </Group>
+
+      {open ? (
+        <form
+          aria-label="New filter"
+          onSubmit={(e) => {
+            e.preventDefault()
+            apply()
+          }}
+        >
+          <Group align="flex-end" gap="xs">
+            <NativeSelect
+              label="Field"
+              data-testid="filter-field"
+              value={field}
+              onChange={(e) => {
+                const f = e.currentTarget.value as FilterField
+                setField(f)
+                setValue('')
+                if (!opsFor(f).includes('contains')) setOp('is')
+              }}
+              data={FILTER_FIELDS.map((f) => ({ value: f, label: FIELD_LABEL[f] }))}
+            />
+            <NativeSelect label="Test" data-testid="filter-op" value={canContains ? op : 'is'} disabled={!canContains} onChange={(e) => setOp(e.currentTarget.value as 'is' | 'contains')} data={[{ value: 'is', label: 'is' }, ...(canContains ? [{ value: 'contains', label: 'contains' }] : [])]} />
+            {fixed ? (
+              <NativeSelect label="Value" data-testid="filter-value" value={value || fixed[0]} onChange={(e) => setValue(e.currentTarget.value)} data={[...fixed]} />
+            ) : (
+              <TextInput label="Value" data-testid="filter-value" value={value} onChange={(e) => setValue(e.currentTarget.value)} maxLength={200} />
+            )}
+            <Checkbox label="Not" data-testid="filter-not" checked={not} onChange={(e) => setNot(e.currentTarget.checked)} />
+            <Button type="submit" data-testid="filter-apply" disabled={!fixed && !value.trim()}>
+              Apply
+            </Button>
+          </Group>
+        </form>
+      ) : null}
+      <Text size="xs" role="status" aria-live="polite" style={{ position: 'absolute', left: -9999 }}>
+        {group.clauses.length} filter{group.clauses.length === 1 ? '' : 's'} active
+      </Text>
+    </div>
+  )
+}

@@ -123,6 +123,15 @@ export const Versions: CollectionConfig = {
     { name: 'files', type: 'relationship', relationTo: 'files', hasMany: true },
     { name: 'thumbnail', type: 'relationship', relationTo: 'files' },
     { name: 'description', type: 'text' },
+    {
+      name: 'reviewStatus',
+      type: 'select',
+      options: ['pending', 'needs-changes', 'approved'],
+      defaultValue: 'pending',
+      required: true,
+      // Changed only through setReviewStatus (src/model/review.ts), which also writes the history.
+      access: { create: () => false, update: () => false },
+    },
     customFields,
   ],
 }

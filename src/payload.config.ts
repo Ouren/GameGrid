@@ -14,6 +14,7 @@ import { startGithubPolling } from './github'
 import { folderSourceHooks, startRuntime } from './runtime'
 import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
+import { reviewCollections } from './collections/Review'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { migrations } from './migrations'
 import { Users } from './collections/Users'
@@ -42,7 +43,7 @@ export default buildConfig({
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
   },
-  collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...modelCollections.map(withRuntimeHooks)],
+  collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...reviewCollections, ...modelCollections.map(withRuntimeHooks)],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },

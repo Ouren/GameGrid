@@ -12,6 +12,7 @@ const NAV = [
   { href: '/', label: 'Overview' },
   { href: '/sources', label: 'Sources' },
   { href: '/files', label: 'Files' },
+  { href: '/versions', label: 'Versions' },
   { href: '/settings', label: 'Settings' },
 ]
 

@@ -1,0 +1,90 @@
+/**
+ * How a stacked filter is kept in the URL, plus the saved-view shape. The filter language itself
+ * (fields, operators, the Zod schema) is File IO's pure module `src/model/filterSchema.ts`; the
+ * evaluator that uses it on the server is `src/model/filters.ts`.
+ */
+import { z } from 'zod'
+
+import { FILTER_FIELDS, FILTER_OPS, MAX_FILTER_CLAUSES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema } from '@/model/filterSchema'
+import type { FilterClause, FilterField, FilterGroup, FilterOp } from '@/model/filterSchema'
+
+export { FILTER_FIELDS, FILTER_OPS, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema }
+export type { FilterClause, FilterField, FilterGroup, FilterOp }
+
+export const EMPTY_FILTER: FilterGroup = { mode: 'all', clauses: [] }
+
+/** The ops a field can use (review and published only know is / is-not). */
+export function opsFor(field: FilterField): readonly FilterOp[] {
+  return field === 'review' || field === 'published' ? ['is', 'is-not'] : FILTER_OPS
+}
+
+/** `is`/`contains` and their negations: the "not" toggle flips between them. */
+export const negate = (op: FilterOp): FilterOp => (op === 'is' ? 'is-not' : op === 'is-not' ? 'is' : op === 'contains' ? 'not-contains' : 'contains')
+export const isNegated = (op: FilterOp): boolean => op === 'is-not' || op === 'not-contains'
+
+/** `mode=any&c=tag:is:wip&c=path:contains:enemies` (repeatable `c`, split on the first two colons). */
+export function writeFilter(params: URLSearchParams, group: FilterGroup): void {
+  params.delete('c')
+  params.delete('mode')
+  for (const c of group.clauses) params.append('c', `${c.field}:${c.op}:${c.value}`)
+  if (group.clauses.length > 0 && group.mode === 'any') params.set('mode', 'any')
+}
+
+/** Reads the filter from the URL. Anything invalid is dropped, never thrown. */
+export function readFilter(params: URLSearchParams): FilterGroup {
+  const clauses: FilterClause[] = []
+  for (const raw of params.getAll('c')) {
+    const i = raw.indexOf(':')
+    const j = raw.indexOf(':', i + 1)
+    if (i < 0 || j < 0) continue
+    const parsed = filterGroupSchema.safeParse({ mode: 'all', clauses: [{ field: raw.slice(0, i), op: raw.slice(i + 1, j), value: raw.slice(j + 1) }] })
+    if (parsed.success && clauses.length < MAX_FILTER_CLAUSES) clauses.push(parsed.data.clauses[0])
+  }
+  return { mode: params.get('mode') === 'any' ? 'any' : 'all', clauses }
+}
+
+export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+export const FIELD_LABEL: Record<FilterField, string> = {
+  name: 'Name',
+  path: 'Path',
+  type: 'Type',
+  class: 'Class',
+  tag: 'Tag',
+  status: 'File status',
+  review: 'Review',
+  published: 'Published',
+  source: 'Source',
+}
+export const OP_LABEL: Record<FilterOp, string> = { is: 'is', 'is-not': 'is not', contains: 'contains', 'not-contains': 'does not contain' }
+
+/** Saved views (profile preferences): the browser's layout, sort, filter and folder under a name. */
+export const MAX_VIEWS = 50
+export const savedViewSchema = z.strictObject({
+  id: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(60),
+  layout: z.enum(['grid', 'list']),
+  sort: z.strictObject({ key: z.enum(['name', 'relPath', 'size', 'assetType', 'mtimeMs']), dir: z.enum(['asc', 'desc']) }),
+  filters: filterGroupSchema,
+  folder: z.string().max(500).optional(),
+})
+export type SavedView = z.infer<typeof savedViewSchema>
+
+/** Keeps the valid views, drops duplicate names (case-insensitive, first wins) and caps the list at 50. */
+export function cleanViews(raw: unknown): SavedView[] {
+  if (!Array.isArray(raw)) return []
+  const seenName = new Set<string>()
+  const seenId = new Set<string>()
+  const out: SavedView[] = []
+  for (const item of raw) {
+    const p = savedViewSchema.safeParse(item)
+    if (!p.success) continue
+    const key = p.data.name.toLowerCase()
+    if (seenName.has(key) || seenId.has(p.data.id)) continue
+    seenName.add(key)
+    seenId.add(p.data.id)
+    out.push(p.data)
+    if (out.length >= MAX_VIEWS) break
+  }
+  return out
+}

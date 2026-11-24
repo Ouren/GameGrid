@@ -7,7 +7,7 @@
  */
 import { getPayload } from 'payload'
 
-import { effectiveTagsMany, targetKeyOf } from '@/model'
+import { effectiveTagsMany, filterFiles, filterGroupSchema, getPublishState, reviewStatusForFiles, targetKeyOf } from '@/model'
 import config from '@/payload.config'
 
 export interface BrowserRow {
@@ -17,6 +17,7 @@ export interface BrowserRow {
   relPath: string
   ext: string
   assetType: string
+  class: string
   status: string
   size: number
   mtimeMs: number
@@ -35,6 +36,8 @@ export interface BrowserQuery {
   status?: string
   /** `${sourceId}:${dir}`; empty dir is the source root (everything under it). */
   folder?: string
+  /** A stacked filter group (File IO's `filterGroupSchema`); invalid input is ignored. Evaluated by `matchesFilter`. */
+  filters?: unknown
   sortKey?: 'name' | 'relPath' | 'size' | 'assetType' | 'mtimeMs'
   sortDir?: 'asc' | 'desc'
   offset?: number
@@ -44,7 +47,7 @@ export interface BrowserQuery {
 export interface BrowserPage {
   total: number
   offset: number
-  rows: (BrowserRow & { tags: BrowserTag[] })[]
+  rows: (BrowserRow & { tags: BrowserTag[]; review?: { status: string; versionId: number | string }; publish?: 'published' | 'changed' })[]
   facets: { types: string[]; statuses: string[] }
 }
 
@@ -70,7 +73,7 @@ async function loadRows(payload: P, force: boolean): Promise<BrowserRow[]> {
       limit: 0,
       pagination: false,
       depth: 0,
-      select: { sourceId: true, name: true, relPath: true, ext: true, assetType: true, status: true, size: true, mtimeMs: true },
+      select: { sourceId: true, name: true, relPath: true, ext: true, assetType: true, class: true, status: true, size: true, mtimeMs: true },
     })
     const rows: BrowserRow[] = res.docs.map((d) => ({
       id: Number(d.id),
@@ -79,6 +82,7 @@ async function loadRows(payload: P, force: boolean): Promise<BrowserRow[]> {
       relPath: String(d.relPath),
       ext: String(d.ext ?? ''),
       assetType: String(d.assetType ?? ''),
+      class: String(d.class ?? ''),
       status: String(d.status ?? ''),
       size: Number(d.size ?? 0),
       mtimeMs: Number(d.mtimeMs ?? 0),
@@ -148,6 +152,10 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
     return true
   })
 
+  // Stacked filters: File IO's evaluator, with facts loaded in batches only for the fields in use.
+  const group = filterGroupSchema.safeParse(query.filters)
+  if (group.success && group.data.clauses.length > 0) rows = await filterFiles(payload, rows, group.data)
+
   const key = query.sortKey ?? 'name'
   const dir = query.sortDir === 'desc' ? -1 : 1
   rows = [...rows].sort((a, b) => {
@@ -160,12 +168,21 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   const offset = Math.max(0, Math.floor(query.offset ?? 0))
   const limit = Math.min(200, Math.max(1, Math.floor(query.limit ?? 60)))
   const slice = rows.slice(offset, offset + limit)
-  const tagMap = await effectiveTagsMany(payload, slice.map((r) => ({ relationTo: 'files' as const, value: r.id })))
+  const [tagMap, reviews, publishes] = await Promise.all([
+    effectiveTagsMany(payload, slice.map((r) => ({ relationTo: 'files' as const, value: r.id }))),
+    reviewStatusForFiles(payload, slice.map((r) => r.id)),
+    getPublishState(payload, slice.map((r) => r.id)),
+  ])
 
   return {
     total: rows.length,
     offset,
-    rows: slice.map((r) => ({ ...r, tags: (tagMap.get(targetKeyOf({ relationTo: 'files', value: r.id })) ?? []).map((t) => ({ name: t.name, source: t.source, overridden: t.overridden })) })),
+    rows: slice.map((r) => ({
+      ...r,
+      review: reviews.get(String(r.id)),
+      publish: publishes.get(String(r.id))?.published ? (publishes.get(String(r.id))?.changedSincePublish ? ('changed' as const) : ('published' as const)) : undefined,
+      tags: (tagMap.get(targetKeyOf({ relationTo: 'files', value: r.id })) ?? []).map((t) => ({ name: t.name, source: t.source, overridden: t.overridden })),
+    })),
     facets: {
       types: [...new Set(all.map((r) => r.assetType))].sort(),
       statuses: [...new Set(all.map((r) => r.status))].sort(),

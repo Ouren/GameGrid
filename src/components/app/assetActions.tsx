@@ -1,0 +1,133 @@
+'use server'
+
+/**
+ * Create assets and versions from files, and change which files a version holds. Plain server
+ * actions on the local API; the collections' own hooks assign version numbers and validate fields.
+ * Code files can never be added (they are not tracked as content).
+ */
+import { revalidatePath } from 'next/cache'
+import { getPayload } from 'payload'
+
+import config from '@/payload.config'
+
+export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
+
+const ASSET_TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other'] as const
+type AssetType = (typeof ASSET_TYPES)[number]
+const MAX_FILES = 500
+
+type P = Awaited<ReturnType<typeof getPayload>>
+
+const asIds = (v: unknown): number[] =>
+  Array.isArray(v) ? [...new Set(v.filter((x): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0))].slice(0, MAX_FILES) : []
+
+/** Only real, non-code file records can go into a version. */
+async function usableFileIds(payload: P, ids: number[]): Promise<number[]> {
+  if (!ids.length) return []
+  const found = await payload.find({ collection: 'files', where: { and: [{ id: { in: ids } }, { class: { not_equals: 'code' } }] }, limit: 0, pagination: false, depth: 0, select: { name: true } })
+  const ok = new Set(found.docs.map((d) => Number(d.id)))
+  return ids.filter((i) => ok.has(i))
+}
+
+async function ensureProject(payload: P): Promise<number> {
+  const first = (await payload.find({ collection: 'projects', limit: 1, sort: 'id', depth: 0 })).docs[0]
+  if (first) return Number(first.id)
+  return Number((await payload.create({ collection: 'projects', data: { name: 'My project' }, depth: 0 })).id)
+}
+
+export async function listAssets(): Promise<{ id: number; name: string }[]> {
+  const payload = await getPayload({ config: await config })
+  const res = await payload.find({ collection: 'assets', sort: 'name', limit: 500, depth: 0, select: { name: true } })
+  return res.docs.map((a) => ({ id: Number(a.id), name: String(a.name) }))
+}
+
+/** A new asset holding these files, with its first version. */
+export async function createAssetFromFiles(name: string, assetType: string, fileIds: number[]): Promise<Result<{ assetId: number; versionId: number }>> {
+  const n = String(name ?? '').trim()
+  if (!n) return { ok: false, error: 'Give the asset a name.' }
+  if (n.length > 120) return { ok: false, error: 'Use at most 120 characters for the name.' }
+  const type: AssetType = (ASSET_TYPES as readonly string[]).includes(assetType) ? (assetType as AssetType) : 'other'
+  try {
+    const payload = await getPayload({ config: await config })
+    const ids = await usableFileIds(payload, asIds(fileIds))
+    if (!ids.length) return { ok: false, error: 'Select at least one file that is not a code file.' }
+    const project = await ensureProject(payload)
+    const asset = await payload.create({ collection: 'assets', data: { project, name: n, assetType: type, status: 'todo', files: ids }, depth: 0 })
+    const version = await payload.create({ collection: 'versions', data: { asset: asset.id, files: ids, reviewStatus: 'pending' }, depth: 0 })
+    revalidatePath('/versions')
+    revalidatePath('/files')
+    return { ok: true, assetId: Number(asset.id), versionId: Number(version.id) }
+  } catch {
+    return { ok: false, error: 'Could not create the asset.' }
+  }
+}
+
+/** A new version of an existing asset. The number is assigned by the collection. */
+export async function addVersionToAsset(assetId: number, fileIds: number[], description: string): Promise<Result<{ versionId: number }>> {
+  try {
+    const payload = await getPayload({ config: await config })
+    const asset = await payload.findByID({ collection: 'assets', id: Number(assetId), depth: 0 }).catch(() => null)
+    if (!asset) return { ok: false, error: 'Pick an asset.' }
+    const ids = await usableFileIds(payload, asIds(fileIds))
+    if (!ids.length) return { ok: false, error: 'Select at least one file that is not a code file.' }
+    const version = await payload.create({ collection: 'versions', data: { asset: asset.id, files: ids, reviewStatus: 'pending', description: String(description ?? '').trim().slice(0, 200) || undefined }, depth: 0 })
+    revalidatePath('/versions')
+    revalidatePath('/files')
+    return { ok: true, versionId: Number(version.id) }
+  } catch {
+    return { ok: false, error: 'Could not create the version.' }
+  }
+}
+
+const filesOf = (v: { files?: unknown }): number[] => ((v.files ?? []) as unknown[]).map((f) => Number(f && typeof f === 'object' ? (f as { id: number }).id : f))
+
+export async function addFilesToVersion(versionId: number, fileIds: number[]): Promise<Result> {
+  try {
+    const payload = await getPayload({ config: await config })
+    const version = await payload.findByID({ collection: 'versions', id: Number(versionId), depth: 0 }).catch(() => null)
+    if (!version) return { ok: false, error: 'That version does not exist.' }
+    const add = await usableFileIds(payload, asIds(fileIds))
+    if (!add.length) return { ok: false, error: 'Pick a file that is not a code file.' }
+    const next = [...new Set([...filesOf(version), ...add])]
+    if (next.length > MAX_FILES) return { ok: false, error: `A version can hold up to ${MAX_FILES} files.` }
+    await payload.update({ collection: 'versions', id: version.id, data: { files: next }, depth: 0 })
+    revalidatePath(`/versions/${version.id}`)
+    revalidatePath('/files')
+    return { ok: true }
+  } catch {
+    return { ok: false, error: 'Could not add the file.' }
+  }
+}
+
+export async function removeFileFromVersion(versionId: number, fileId: number): Promise<Result> {
+  try {
+    const payload = await getPayload({ config: await config })
+    const version = await payload.findByID({ collection: 'versions', id: Number(versionId), depth: 0 }).catch(() => null)
+    if (!version) return { ok: false, error: 'That version does not exist.' }
+    // A file with a current publish stays: removing it would orphan the publish record.
+    const pub = await payload.count({ collection: 'publishes', where: { and: [{ version: { equals: version.id } }, { file: { equals: Number(fileId) } }, { status: { equals: 'current' } }] } })
+    if (pub.totalDocs > 0) return { ok: false, error: 'This file is published from this version, so it stays in it.' }
+    await payload.update({ collection: 'versions', id: version.id, data: { files: filesOf(version).filter((f) => f !== Number(fileId)) }, depth: 0 })
+    revalidatePath(`/versions/${version.id}`)
+    revalidatePath('/files')
+    return { ok: true }
+  } catch {
+    return { ok: false, error: 'Could not remove the file.' }
+  }
+}
+
+/** Name search for the "add files" box on the version page (non-code, present files only). */
+export async function searchFilesToAdd(q: string): Promise<{ id: number; name: string; relPath: string }[]> {
+  const text = String(q ?? '').trim()
+  if (!text) return []
+  const payload = await getPayload({ config: await config })
+  const res = await payload.find({
+    collection: 'files',
+    where: { and: [{ class: { not_equals: 'code' } }, { status: { equals: 'present' } }, { name: { contains: text } }] },
+    sort: 'name',
+    limit: 20,
+    depth: 0,
+    select: { name: true, relPath: true },
+  })
+  return res.docs.map((f) => ({ id: Number(f.id), name: String(f.name), relPath: String(f.relPath) }))
+}

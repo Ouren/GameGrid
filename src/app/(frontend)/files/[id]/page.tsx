@@ -4,10 +4,11 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
 import { TagEditor } from '@/components/app/TagEditor'
 import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
-import { effectiveTags } from '@/model'
+import { effectiveTags, versionsForFile } from '@/model'
 import config from '@/payload.config'
 import { getPreviewSource } from '@/preview'
 
@@ -25,7 +26,9 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   if (!file) notFound()
 
   const isCode = file.class === 'code'
-  const [tags, hiddenOverrides, metadata, source] = await Promise.all([
+
+  const [versions, tags, hiddenOverrides, metadata, source] = await Promise.all([
+    versionsForFile(payload, id),
     effectiveTags(payload, { relationTo: 'files', value: id }),
     payload.find({
       collection: 'tag-overrides',
@@ -37,6 +40,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
     isCode ? Promise.resolve(null) : getPreviewSource(payload, id),
   ])
+  const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
+  const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
 
   return (
@@ -57,6 +62,26 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           Preview
         </Title>
         {source ? <PreviewWithPrefs source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
+      </section>
+
+      <section aria-labelledby="ver-h">
+        <Title order={2} size="h3" id="ver-h" mb="xs">
+          Versions
+        </Title>
+        {versions.length === 0 ? (
+          <Text size="sm">This file is not part of any version.</Text>
+        ) : (
+          <ul data-testid="file-versions" style={{ margin: 0, paddingLeft: 18 }}>
+            {versions.slice(0, 50).map((v) => (
+              <li key={v.id}>
+                <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
+                  {assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? 'Asset'} v{v.number}
+                </Link>{' '}
+                <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section aria-labelledby="tags-h">

@@ -169,33 +169,41 @@ test.describe('B4 file browser', () => {
     await expect.poll(count, { timeout: 15_000 }).toBe(all)
   })
 
-  test('tag, type and status filters change the result set', async () => {
+  test('tag, type and status filters (as filter chips) change the result set', async () => {
     await openFiles()
     const all = await count()
-    await page.getByTestId('files-filter-tag').fill('no-such-tag-anywhere')
-    await expect.poll(count, { timeout: 15_000 }).toBe(0)
-    await page.getByTestId('files-filter-tag').fill('animated') // the GameMaker sprite is animated
-    await expect.poll(count, { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
-    expect(await count()).toBeLessThan(all)
-    await page.getByTestId('files-filter-tag').fill('')
-    await expect.poll(count, { timeout: 15_000 }).toBe(all)
-
-    const typeSelect = page.getByTestId('files-filter-type')
-    const types = await typeSelect.locator('option').evaluateAll((os) => (os as HTMLOptionElement[]).map((o) => o.value).filter(Boolean))
-    expect(types.length, 'asset type options').toBeGreaterThan(0)
-    await typeSelect.selectOption(types[0]!)
-    await expect.poll(count, { timeout: 15_000 }).toBeLessThanOrEqual(all)
-    await typeSelect.selectOption('')
-    await expect.poll(count, { timeout: 15_000 }).toBe(all)
-
-    const statusSelect = page.getByTestId('files-filter-status')
-    const statuses = await statusSelect.locator('option').evaluateAll((os) => (os as HTMLOptionElement[]).map((o) => o.value).filter(Boolean))
-    const missing = statuses.find((s) => /missing/i.test(s))
-    if (missing) {
-      await statusSelect.selectOption(missing)
-      await expect.poll(count, { timeout: 15_000 }).toBe(0) // nothing is missing in a fresh fixture
-      await statusSelect.selectOption('')
+    const addChip = async (field: string, op: 'is' | 'contains', value: string) => {
+      await page.getByTestId('filter-add').click()
+      await page.getByTestId('filter-field').selectOption(field)
+      const opSel = page.getByTestId('filter-op')
+      if (await opSel.isEnabled()) await opSel.selectOption(op)
+      const val = page.getByTestId('filter-value')
+      if ((await val.evaluate((e) => e.tagName)) === 'SELECT') await val.selectOption(value)
+      else await val.fill(value)
+      await page.getByTestId('filter-apply').click()
     }
+    const removeAll = async () => {
+      while ((await page.getByTestId('filter-chip').count()) > 0) await page.getByTestId('filter-chip-remove').first().click({ timeout: 3000 }).catch(() => undefined)
+    }
+    await addChip('tag', 'is', 'no-such-tag-anywhere')
+    await expect.poll(count, { timeout: 15_000 }).toBe(0)
+    await removeAll()
+    await expect.poll(count, { timeout: 15_000 }).toBe(all)
+
+    await addChip('tag', 'is', 'animated') // the GameMaker sprite is animated
+    await expect.poll(async () => { const n = await count(); return n >= 1 && n < all }, { timeout: 15_000, message: 'the filter narrows the list' }).toBe(true)
+    await removeAll()
+    await expect.poll(count, { timeout: 15_000 }).toBe(all)
+
+    await addChip('type', 'is', 'png')
+    await expect.poll(async () => { const n = await count(); return n >= 1 && n < all }, { timeout: 15_000, message: 'the filter narrows the list' }).toBe(true)
+    await removeAll()
+    await expect.poll(count, { timeout: 15_000 }).toBe(all)
+
+    await addChip('status', 'is', 'missing') // nothing is missing in a fresh fixture
+    await expect.poll(count, { timeout: 15_000 }).toBe(0)
+    await removeAll()
+    await expect.poll(count, { timeout: 15_000 }).toBe(all)
   })
 
   test('grid and list views both work, and the grid lays rows out as cards', async () => {
