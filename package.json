@@ -68,5 +68,8 @@
     "asar": true,
     "npmRebuild": false,
     "afterPack": "scripts/after-pack.mjs"
+  },
+  "overrides": {
+    "promise-limit": "file:./vendor/promise-limit"
   }
 }

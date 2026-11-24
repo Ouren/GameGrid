@@ -34,17 +34,5 @@
     "license": "MIT",
     "reason": "React marker package (facebook/react), ships no license file; the React repo is MIT.",
     "decision": "verified-upstream"
-  },
-  {
-    "package": "promise-limit",
-    "license": "ISC",
-    "reason": "Declared ISC in package.json only; neither the npm package nor the featurist/promise-limit repo has a license file. Transitive dependency of @libsql/client.",
-    "decision": "PENDING owner: accept a license declared only in package.json?"
-  },
-  {
-    "package": "stackback",
-    "license": "MIT",
-    "reason": "Declared MIT in package.json only; neither the npm package nor the upstream repo has a license file. Transitive dependency of pino (Payload's logger).",
-    "decision": "PENDING owner: accept a license declared only in package.json?"
   }
 ]

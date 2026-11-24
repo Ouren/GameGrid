@@ -11,6 +11,11 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   outputFileTracingRoot: path.resolve(dirname),
   serverExternalPackages: ['@libsql/client', 'libsql'],
+  // Packages' own test files must not ship. pino's thread-stream publishes tests that require
+  // why-is-node-running -> stackback (a dev-only tool with no license file), which the tracer follows.
+  outputFileTracingExcludes: {
+    '*': ['node_modules/**/test/**', 'node_modules/**/tests/**', 'node_modules/why-is-node-running/**', 'node_modules/stackback/**'],
+  },
   webpack: (webpackConfig) => {
     webpackConfig.resolve.extensionAlias = {
       '.cjs': ['.cts', '.cjs'],
