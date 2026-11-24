@@ -1,0 +1,58 @@
+// Launches the packaged (unpacked --dir) app in smoke mode with a throwaway userData folder,
+// then checks that it served Next, did a Payload write/read round trip, and runs with WAL
+// and busy_timeout. Exit code 0 means the step-1 packaging gate passed.
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+const latest = path.resolve('release', 'latest.txt')
+const release = fs.existsSync(latest) ? fs.readFileSync(latest, 'utf8').trim() : path.resolve('release')
+const exe = {
+  win32: () => path.join(release, 'win-unpacked', 'GameGrid.exe'),
+  darwin: () => {
+    const dir = fs.readdirSync(release).find((d) => d.startsWith('mac'))
+    return path.join(release, dir ?? 'mac', 'GameGrid.app', 'Contents', 'MacOS', 'GameGrid')
+  },
+  linux: () => path.join(release, 'linux-unpacked', 'gamegrid'),
+}[process.platform]?.()
+
+if (!exe || !fs.existsSync(exe)) {
+  console.error(`smoke: packaged app not found at ${exe}. Run "npm run package:dir" first.`)
+  process.exit(1)
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-smoke-'))
+const out = path.join(tmp, 'result.json')
+const child = spawn(exe, [], {
+  env: { ...process.env, GG_SMOKE_OUT: out, GG_USER_DATA: path.join(tmp, 'userData') },
+  stdio: 'inherit',
+})
+const timer = setTimeout(() => {
+  console.error('smoke: timed out after 120 s')
+  child.kill()
+}, 120_000)
+child.on('exit', () => {
+  clearTimeout(timer)
+  if (!fs.existsSync(out)) {
+    const log = path.join(tmp, 'userData', 'logs', 'server.log')
+    console.error('smoke: no result written.')
+    if (fs.existsSync(log)) console.error(fs.readFileSync(log, 'utf8').slice(-4000))
+    process.exit(1)
+  }
+  const r = JSON.parse(fs.readFileSync(out, 'utf8'))
+  console.log(JSON.stringify(r, null, 2))
+  const checks = {
+    'round trip': r.ok === true,
+    'WAL on': String(r.health?.journalMode).toLowerCase() === 'wal',
+    'busy_timeout > 0': Number(r.health?.busyTimeout) > 0,
+    'bound to 127.0.0.1': String(r.boundTo).startsWith('http://127.0.0.1:'),
+    packaged: r.packaged === true,
+  }
+  let failed = false
+  for (const [k, v] of Object.entries(checks)) {
+    console.log(`${v ? 'PASS' : 'FAIL'}  ${k}`)
+    if (!v) failed = true
+  }
+  process.exit(failed ? 1 : 0)
+})

@@ -1,0 +1,9 @@
+{
+  "name": "promise-limit",
+  "version": "2.7.0-gamegrid.1",
+  "description": "GameGrid's MIT drop-in for promise-limit (same API), used via npm overrides because the original declares its license only in package.json.",
+  "license": "MIT",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "LICENSE"]
+}

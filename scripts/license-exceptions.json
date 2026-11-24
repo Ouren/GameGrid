@@ -1,0 +1,38 @@
+[
+  {
+    "package": "@img/sharp-(win32|darwin|linux|linuxmusl)-[a-z0-9]+",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later",
+    "reason": "sharp's prebuilt binary bundles libvips (LGPL-3.0-or-later) as a separate, replaceable shared library. Pulled in by Payload. Ship its license notice in THIRD_PARTY_NOTICES before any release.",
+    "decision": "Owner accepted A2 (docs/areas/open-questions.md) on 2026-11-23."
+  },
+  {
+    "package": "@libsql/(client|core)",
+    "license": "MIT",
+    "reason": "npm package ships no license file. Upstream tursodatabase/libsql-client-ts LICENSE is MIT (GitHub license API, 2026-11-23).",
+    "decision": "verified-upstream"
+  },
+  {
+    "package": "@libsql/isomorphic-(fetch|ws)",
+    "license": "MIT",
+    "reason": "npm package ships no license file. Upstream libsql/isomorphic-ts LICENSE is MIT (GitHub license API, 2026-11-23).",
+    "decision": "verified-upstream"
+  },
+  {
+    "package": "@libsql/(win32-x64-msvc|darwin-x64|darwin-arm64|linux-x64-gnu|linux-x64-musl|linux-arm64-gnu|linux-arm64-musl)",
+    "license": "MIT",
+    "reason": "Native binary package ships no license file. Upstream tursodatabase/libsql-js LICENSE is MIT (GitHub license API, 2026-11-23).",
+    "decision": "verified-upstream"
+  },
+  {
+    "package": "@next/env",
+    "license": "MIT",
+    "reason": "npm package ships no license file. Upstream vercel/next.js license.md is MIT (GitHub license API, 2026-11-23).",
+    "decision": "verified-upstream"
+  },
+  {
+    "package": "client-only",
+    "license": "MIT",
+    "reason": "React marker package (facebook/react), ships no license file; the React repo is MIT.",
+    "decision": "verified-upstream"
+  }
+]
