@@ -16,3 +16,6 @@ next-env.d.ts
 *.tsbuildinfo
 test-results/
 playwright-report/
+
+# Owner sample assets: real files with unknown licenses, never committed.
+samples/

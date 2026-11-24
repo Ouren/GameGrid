@@ -1,13 +1,14 @@
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import path from 'path'
-import { buildConfig, type Migration } from 'payload'
+import { buildConfig, type CollectionConfig, type Migration } from 'payload'
 import { fileURLToPath } from 'url'
 
 import { FileEvents } from './collections/FileEvents'
 import { FileMetadata } from './collections/FileMetadata'
 import { Files } from './collections/Files'
 import { modelCollections } from './collections/Model'
+import { folderSourceHooks, startRuntime } from './runtime'
 import { Projects } from './collections/Projects'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { migrations } from './migrations'
@@ -19,12 +20,25 @@ const dirname = path.dirname(filename)
 /** busy_timeout in ms. The adapter's default is 0, which fails at once on a locked DB. */
 export const SQLITE_BUSY_TIMEOUT_MS = 5000
 
+/** Adding, editing or removing a folder source updates the running indexers without a restart. */
+function withRuntimeHooks(c: CollectionConfig): CollectionConfig {
+  if (c.slug !== 'folder-sources') return c
+  return {
+    ...c,
+    hooks: {
+      ...c.hooks,
+      afterChange: [...(c.hooks?.afterChange ?? []), folderSourceHooks.afterChange],
+      afterDelete: [...(c.hooks?.afterDelete ?? []), folderSourceHooks.afterDelete],
+    },
+  }
+}
+
 export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
   },
-  collections: [Users, Projects, Files, FileEvents, FileMetadata, ...modelCollections],
+  collections: [Users, Projects, Files, FileEvents, FileMetadata, ...modelCollections.map(withRuntimeHooks)],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
@@ -44,5 +58,7 @@ export default buildConfig({
     keepBusyTimeout((payload.db as unknown as { client: Parameters<typeof keepBusyTimeout>[0] }).client, SQLITE_BUSY_TIMEOUT_MS)
     // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
     await payload.db.migrate({ migrations: migrations as unknown as Migration[] })
+    // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.
+    if (process.env.GG_AUTOSTART === '1') await startRuntime(payload)
   },
 })

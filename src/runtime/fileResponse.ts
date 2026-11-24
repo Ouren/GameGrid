@@ -1,0 +1,137 @@
+/**
+ * Builds HTTP responses for file bytes (contract step 7 §2). Used by the /files/:id/raw and
+ * /files/:id/sibling routes. Nothing here puts an absolute path, a folder name or an OS error
+ * message into a response: failures map to fixed, generic bodies.
+ */
+import type { Payload } from 'payload'
+
+import {
+  CodeFileExcludedError,
+  FileNotFoundError,
+  OffLimitsRefError,
+  RootUnavailableError,
+} from '../storage'
+import type { FileAccess, FileDoc } from '../storage'
+import { sharedFileAccess } from './shared'
+
+const TYPES: Record<string, string> = {
+  glb: 'model/gltf-binary',
+  gltf: 'model/gltf+json',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+}
+
+/** Anything not listed (SVG, HTML, scripts, ...) is served as opaque bytes so a browser never runs it. */
+export const contentTypeFor = (ext: string): string => TYPES[ext.toLowerCase()] ?? 'application/octet-stream'
+
+const fail = (status: number, error: string, extra: HeadersInit = {}) =>
+  Response.json({ error }, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } })
+
+/** Maps any error to a fixed response. The error text is never forwarded. */
+export function errorResponse(e: unknown): Response {
+  if (e instanceof CodeFileExcludedError) return fail(403, 'code files are not served')
+  if (e instanceof OffLimitsRefError) return fail(400, 'that reference is not allowed')
+  if (e instanceof FileNotFoundError) return fail(404, 'not found')
+  if (e instanceof RootUnavailableError) return fail(503, 'the folder is not available')
+  console.error('[files] unexpected error while serving a file:', e instanceof Error ? e.name : 'unknown')
+  return fail(500, 'could not read the file')
+}
+
+export const parseId = (raw: string): number | null => (/^\d{1,15}$/.test(raw) ? Number(raw) : null)
+
+/** `bytes=a-b`, `bytes=a-`, `bytes=-n`. null = no usable Range header (serve everything); 'invalid' = 416. */
+export function parseRange(header: string | null, size: number): { start: number; end: number } | 'invalid' | null {
+  if (!header) return null
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
+  if (!m) return null // other units and multiple ranges: ignored, whole file is sent
+  const [, a, b] = m
+  if (size <= 0 || (a === '' && b === '')) return 'invalid'
+  if (a === '') {
+    const n = Number(b)
+    if (n === 0) return 'invalid'
+    return { start: Math.max(0, size - n), end: size - 1 }
+  }
+  const start = Number(a)
+  const end = b === '' ? size - 1 : Math.min(Number(b), size - 1)
+  return start >= size || end < start ? 'invalid' : { start, end }
+}
+
+/** Passes through at most `length` bytes, and fails the stream if the file turned out shorter than promised. */
+function exactly(length: number): TransformStream<Uint8Array, Uint8Array> {
+  let seen = 0
+  return new TransformStream({
+    transform(chunk, controller) {
+      const room = length - seen
+      if (room <= 0) return
+      const part = chunk.length > room ? chunk.subarray(0, room) : chunk
+      seen += part.length
+      controller.enqueue(part)
+    },
+    flush(controller) {
+      if (seen < length) controller.error(new Error('file shorter than expected'))
+    },
+  })
+}
+
+/** Streams one indexed file, honouring a single Range and If-None-Match. */
+export async function serveFileDoc(access: FileAccess, doc: FileDoc, req: Request): Promise<Response> {
+  if (doc.class === 'code') return fail(403, 'code files are not served')
+  const size = doc.size
+  const etag = doc.checksum ? `"${doc.checksum}"` : null
+  const headers: Record<string, string> = {
+    'Content-Type': contentTypeFor(doc.ext ?? ''),
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, max-age=0, must-revalidate',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': 'inline',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  }
+  if (etag) headers.ETag = etag
+  if (etag && req.headers.get('if-none-match')?.split(',').some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers })
+
+  const range = parseRange(req.headers.get('range'), size)
+  if (range === 'invalid') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } })
+
+  const part = range ?? { start: 0, end: size - 1 }
+  const length = size === 0 ? 0 : part.end - part.start + 1
+  headers['Content-Length'] = String(length)
+  if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${size}`
+  if (length === 0) return new Response(null, { status: 200, headers })
+
+  const stream = await access.openRead(doc.id, range ? { start: range.start, end: range.end } : undefined)
+  return new Response(stream.pipeThrough(exactly(length)), { status: range ? 206 : 200, headers })
+}
+
+/** GET /files/:id/raw */
+export async function handleRaw(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  const id = parseId(rawId)
+  if (id === null) return fail(404, 'not found')
+  try {
+    const access = sharedFileAccess(payload)
+    const doc = await access.get(id)
+    if (!doc) return fail(404, 'not found')
+    return await serveFileDoc(access, doc, req)
+  } catch (e) {
+    return errorResponse(e)
+  }
+}
+
+/** GET /files/:id/sibling?ref=<uri> */
+export async function handleSibling(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  const id = parseId(rawId)
+  if (id === null) return fail(404, 'not found')
+  const ref = new URL(req.url).searchParams.get('ref')
+  if (!ref) return fail(400, 'a ref is required')
+  try {
+    const access = sharedFileAccess(payload)
+    const sibling = await access.resolveSibling(id, ref)
+    if (!sibling) return fail(404, 'not found')
+    return await serveFileDoc(access, sibling, req)
+  } catch (e) {
+    return errorResponse(e)
+  }
+}

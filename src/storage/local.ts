@@ -69,7 +69,7 @@ async function probeCaseSensitive(root: string): Promise<boolean> {
   const platformDefault = process.platform === 'linux'
   if (!name || flipped === name) return platformDefault
   try {
-    const [a, b] = await Promise.all([fs.promises.stat(root), fs.promises.stat(path.join(path.dirname(root), flipped))])
+    const [a, b] = await Promise.all([fs.promises.stat(/* turbopackIgnore: true */ root), fs.promises.stat(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ path.dirname(/* turbopackIgnore: true */ root), flipped))])
     return !(a.dev === b.dev && a.ino === b.ino)
   } catch (e) {
     return isNotFound(e) ? true : platformDefault
@@ -90,8 +90,8 @@ class LocalRoot implements MountedRoot {
 
   /** Resolves links and refuses anything whose real location is outside the root. */
   private async contained(rel: RelPath): Promise<string> {
-    const real = await fs.promises.realpath(this.abs(rel))
-    const r = path.relative(this.realRoot, real)
+    const real = await fs.promises.realpath(/* turbopackIgnore: true */ this.abs(rel))
+    const r = path.relative(/* turbopackIgnore: true */ this.realRoot, real)
     if (r === '..' || r.startsWith('..' + path.sep) || path.isAbsolute(r)) throw new OutsideRootError(rel)
     return real
   }
@@ -99,10 +99,10 @@ class LocalRoot implements MountedRoot {
   /** A regular file inside the root that may be read. */
   private async readable(rel: RelPath, allowCode: boolean): Promise<{ real: string; size: number }> {
     if (!allowCode && isCodeFile(rel)) throw new CodeFileRefusedError(rel)
-    const own = await fs.promises.lstat(this.abs(rel))
+    const own = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel))
     if (own.isSymbolicLink()) throw new NotAFileError(rel, 'link; links are not followed')
     const real = await this.contained(rel)
-    const s = await fs.promises.stat(real)
+    const s = await fs.promises.stat(/* turbopackIgnore: true */ real)
     if (!s.isFile()) throw new NotAFileError(rel, s.isDirectory() ? 'folder' : 'special file')
     return { real, size: s.size }
   }
@@ -112,7 +112,7 @@ class LocalRoot implements MountedRoot {
     const walk = async function* (this: LocalRoot, dirRel: string): AsyncGenerator<FileStat> {
       let dir: fs.Dir
       try {
-        dir = await fs.promises.opendir(dirRel ? this.abs(dirRel as RelPath) : this.root)
+        dir = await fs.promises.opendir(/* turbopackIgnore: true */ dirRel ? this.abs(dirRel as RelPath) : this.root)
       } catch (e) {
         onError?.(dirRel as RelPath, e as Error)
         return
@@ -122,7 +122,7 @@ class LocalRoot implements MountedRoot {
         const rel = assertRelPath((dirRel ? `${dirRel}/` : '') + entry.name)
         let s: fs.Stats
         try {
-          s = await fs.promises.lstat(this.abs(rel))
+          s = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel))
         } catch (e) {
           if (!isNotFound(e)) onError?.(rel, e as Error) // vanished mid-scan: just skip it
           continue
@@ -140,7 +140,7 @@ class LocalRoot implements MountedRoot {
 
   async stat(rel: RelPath): Promise<FileStat | null> {
     try {
-      return toFileStat(assertRelPath(rel), await fs.promises.lstat(this.abs(rel)))
+      return toFileStat(assertRelPath(rel), await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel)))
     } catch (e) {
       if (isNotFound(e)) return null
       throw e
@@ -149,14 +149,14 @@ class LocalRoot implements MountedRoot {
 
   async openRead(rel: RelPath, range?: { start: number; end?: number }): Promise<ReadableStream<Uint8Array>> {
     const { real } = await this.readable(rel, false)
-    const stream = fs.createReadStream(real, range ? { start: range.start, end: range.end } : undefined)
+    const stream = fs.createReadStream(/* turbopackIgnore: true */ real, range ? { start: range.start, end: range.end } : undefined)
     return Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>
   }
 
   async readBytes(rel: RelPath, maxBytes = DEFAULT_MAX_READ_BYTES): Promise<Uint8Array> {
     const { real, size } = await this.readable(rel, false)
     if (size > maxBytes) throw new FileTooLargeError(rel, size, maxBytes)
-    const buf = await fs.promises.readFile(real)
+    const buf = await fs.promises.readFile(/* turbopackIgnore: true */ real)
     if (buf.length > maxBytes) throw new FileTooLargeError(rel, buf.length, maxBytes) // grew since stat
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.length)
   }
@@ -164,7 +164,7 @@ class LocalRoot implements MountedRoot {
   async hash(rel: RelPath, signal?: AbortSignal): Promise<string> {
     const { real } = await this.readable(rel, true)
     const h = createHash('sha256')
-    await pipeline(fs.createReadStream(real), h, { signal })
+    await pipeline(fs.createReadStream(/* turbopackIgnore: true */ real), h, { signal })
     return `sha256:${h.digest('hex')}`
   }
 
@@ -172,7 +172,7 @@ class LocalRoot implements MountedRoot {
 
   async rootIdentity(): Promise<string | null> {
     try {
-      const s = await fs.promises.stat(this.root)
+      const s = await fs.promises.stat(/* turbopackIgnore: true */ this.root)
       return s.isDirectory() ? `${s.dev}:${s.ino}` : null
     } catch {
       return null
@@ -232,12 +232,12 @@ export const localAdapter: StorageAdapter = {
     const root = rootFor(source, currentOs())
     let s: fs.Stats
     try {
-      s = await fs.promises.stat(root)
+      s = await fs.promises.stat(/* turbopackIgnore: true */ root)
     } catch (e) {
       throw new RootUnavailableError(source.id, `${root} cannot be opened (${(e as NodeJS.ErrnoException).code ?? e})`)
     }
     if (!s.isDirectory()) throw new RootUnavailableError(source.id, `${root} is not a folder`)
     const caseSensitive = source.caseSensitive === 'auto' ? await probeCaseSensitive(root) : source.caseSensitive
-    return new LocalRoot(source, caseSensitive, root, await fs.promises.realpath(root))
+    return new LocalRoot(source, caseSensitive, root, await fs.promises.realpath(/* turbopackIgnore: true */ root))
   },
 }
