@@ -16,3 +16,13 @@ export {
   NotAFileError,
   RootUnavailableError,
 } from './local'
+export {
+  CodeFileExcludedError,
+  createFileAccess,
+  FileNotFoundError,
+  OffLimitsRefError,
+  resolveRef,
+} from './fileAccess'
+export type { FileAccess, FileDoc } from './fileAccess'
+export { createCacheStore, InvalidCacheKeyError } from './cacheStore'
+export type { CacheStore } from './cacheStore'

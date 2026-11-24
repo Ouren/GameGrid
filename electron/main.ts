@@ -82,6 +82,8 @@ async function startServer(): Promise<string> {
       HOSTNAME: HOST,
       DATABASE_URL: `file:${dbFile}`,
       PAYLOAD_SECRET: payloadSecret(userData),
+      // Thumbnails and other derived files live here, never inside a user's folders.
+      GG_CACHE_DIR: path.join(userData, 'cache'),
       NEXT_TELEMETRY_DISABLED: '1',
     },
   })

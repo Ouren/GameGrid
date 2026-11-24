@@ -5,6 +5,7 @@ import { buildConfig, type Migration } from 'payload'
 import { fileURLToPath } from 'url'
 
 import { FileEvents } from './collections/FileEvents'
+import { FileMetadata } from './collections/FileMetadata'
 import { Files } from './collections/Files'
 import { modelCollections } from './collections/Model'
 import { Projects } from './collections/Projects'
@@ -23,7 +24,7 @@ export default buildConfig({
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
   },
-  collections: [Users, Projects, Files, FileEvents, ...modelCollections],
+  collections: [Users, Projects, Files, FileEvents, FileMetadata, ...modelCollections],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
