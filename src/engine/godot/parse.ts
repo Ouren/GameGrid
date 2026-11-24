@@ -1,0 +1,365 @@
+/**
+ * Godot 4 text scene/resource parser (.tscn, .tres). Our own reader: no evaluation of values, and
+ * embedded code (GDScript/Shader bodies) is skipped without being decoded or stored.
+ * Contract: docs/contracts/step-6-engine.md §2.
+ */
+import { EngineParseError } from '../errors'
+import { assertTextWithinLimits, LIMITS } from '../limits'
+
+export type GodotValue =
+  | string
+  | number
+  | boolean
+  | null
+  | GodotValue[]
+  | { [key: string]: GodotValue }
+  | { ref: 'ext' | 'sub'; id: string }
+  | { opaque: string }
+
+export interface GodotExtResource {
+  id: string
+  type: string
+  path: string
+  uid?: string
+}
+export interface GodotSubResource {
+  id: string
+  type: string
+  skippedCode?: true
+}
+export interface GodotNode {
+  name: string
+  type?: string
+  parent?: string
+  /** ExtResource id of the instanced scene. */
+  instance?: string
+}
+export interface GodotDoc {
+  kind: 'scene' | 'resource'
+  format?: number
+  uid?: string
+  /** `type` of a gd_resource header. */
+  resourceType?: string
+  /** Type of the `[resource]` section's resource (same as the header's for .tres). */
+  resourceSectionType?: string
+  extResources: GodotExtResource[]
+  subResources: GodotSubResource[]
+  nodes: GodotNode[]
+  /** Code-bearing sub-resources and properties whose bodies were consumed and discarded. */
+  embeddedCodeSkipped: number
+}
+
+const CODE_TYPES = new Set(['GDScript', 'Shader', 'ShaderInclude', 'CSharpScript'])
+const CODE_KEYS = new Set(['script/source', 'code', 'source_code', 'expression', 'custom_code'])
+const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y
+const IDENT = /[A-Za-z_][A-Za-z0-9_]*/y
+const ATTR = /[A-Za-z0-9_/.:-]+/y
+
+type Attrs = Record<string, GodotValue>
+
+class Parser {
+  i = 0
+  sections = 0
+  readonly s: string
+  constructor(s: string) {
+    this.s = s
+  }
+
+  fail(msg: string): never {
+    throw new EngineParseError('godot', msg, this.i)
+  }
+
+  ws(): void {
+    const s = this.s
+    for (;;) {
+      const c = s.charCodeAt(this.i)
+      if (c === 32 || c === 9 || c === 10 || c === 13) this.i++
+      else if (c === 59) {
+        while (this.i < s.length && s.charCodeAt(this.i) !== 10) this.i++
+      } else break
+    }
+  }
+
+  match(re: RegExp): string | null {
+    re.lastIndex = this.i
+    const m = re.exec(this.s)
+    if (!m) return null
+    this.i += m[0].length
+    return m[0]
+  }
+
+  /** A quoted string. With keep=false the body is skipped and never decoded. */
+  string(keep: boolean): string {
+    const s = this.s
+    this.i++ // opening quote
+    let out = ''
+    for (;;) {
+      if (this.i >= s.length) this.fail('unterminated string')
+      const c = s[this.i]
+      if (c === '"') {
+        this.i++
+        return out
+      }
+      if (c === '\\') {
+        const n = s[this.i + 1]
+        if (n === undefined) this.fail('unterminated string')
+        if (keep) {
+          if (n === 'n') out += '\n'
+          else if (n === 't') out += '\t'
+          else if (n === 'r') out += '\r'
+          else if (n === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(this.i + 2, this.i + 6))) {
+            out += String.fromCharCode(parseInt(s.slice(this.i + 2, this.i + 6), 16))
+            this.i += 4
+          } else out += n
+        }
+        this.i += 2
+      } else {
+        if (keep) out += c
+        this.i++
+      }
+    }
+  }
+
+  /** Skips a balanced (...) group, string-aware, without evaluating it. */
+  skipParens(): void {
+    const s = this.s
+    let depth = 0
+    while (this.i < s.length) {
+      const c = s[this.i]
+      if (c === '"') {
+        this.string(false)
+        continue
+      }
+      if (c === '(' || c === '[' || c === '{') {
+        if (++depth > LIMITS.depth) this.fail('nesting is too deep')
+      } else if (c === ')' || c === ']' || c === '}') {
+        depth--
+        if (depth < 0) this.fail('unbalanced brackets')
+        if (depth === 0) {
+          this.i++
+          return
+        }
+      }
+      this.i++
+    }
+    this.fail('unterminated constructor')
+  }
+
+  /** With keep=false the value is validated and consumed, not built. */
+  value(depth: number, keep: boolean): GodotValue {
+    if (depth > LIMITS.depth) this.fail('nesting is too deep')
+    this.ws()
+    const s = this.s
+    const c = s[this.i]
+    if (c === undefined) this.fail('unexpected end of file')
+    if (c === '"') return keep ? this.string(true) : (this.string(false), null)
+    if ((c === '&' || c === '^') && s[this.i + 1] === '"') {
+      this.i++
+      return keep ? this.string(true) : (this.string(false), null)
+    }
+    if (c === '[') {
+      this.i++
+      const arr: GodotValue[] = []
+      for (;;) {
+        this.ws()
+        if (s[this.i] === ']') {
+          this.i++
+          return arr
+        }
+        const v = this.value(depth + 1, keep)
+        if (keep) arr.push(v)
+        this.ws()
+        if (s[this.i] === ',') this.i++
+        else if (s[this.i] !== ']') this.fail('expected "," or "]"')
+      }
+    }
+    if (c === '{') {
+      this.i++
+      const obj: { [key: string]: GodotValue } = Object.create(null) as { [key: string]: GodotValue }
+      for (;;) {
+        this.ws()
+        if (s[this.i] === '}') {
+          this.i++
+          return obj
+        }
+        const k = this.value(depth + 1, keep)
+        this.ws()
+        if (s[this.i] !== ':') this.fail('expected ":" in dictionary')
+        this.i++
+        const v = this.value(depth + 1, keep)
+        if (keep && typeof k === 'string') obj[k] = v
+        this.ws()
+        if (s[this.i] === ',') this.i++
+        else if (s[this.i] !== '}') this.fail('expected "," or "}"')
+      }
+    }
+    const num = this.match(NUMBER)
+    if (num !== null) return Number(num)
+    if (c === '-') {
+      this.i++
+      const word = this.match(IDENT)
+      if (word === 'inf' || word === 'nan') return null
+      this.fail('unexpected "-"')
+    }
+    const id = this.match(IDENT)
+    if (id === null) this.fail(`unexpected ${charClass(c)} character`)
+    if (id === 'true') return true
+    if (id === 'false') return false
+    if (id === 'null' || id === 'inf' || id === 'nan') return null
+    // Typed containers: Array[int](...), Dictionary[String,int](...). Kept as an opaque token.
+    const typed = s[this.i] === '['
+    if (typed) this.skipParens()
+    if (s[this.i] !== '(') this.fail('unexpected identifier')
+    if (typed) {
+      this.skipParens()
+      return { opaque: id }
+    }
+    if (id === 'ExtResource' || id === 'SubResource') {
+      this.i++
+      this.ws()
+      let rid: string
+      if (s[this.i] === '"') rid = this.string(true)
+      else {
+        const n = this.match(NUMBER)
+        if (n === null) this.fail('expected a resource id')
+        rid = String(Number(n))
+      }
+      this.ws()
+      if (s[this.i] !== ')') this.fail('expected ")"')
+      this.i++
+      return { ref: id === 'ExtResource' ? 'ext' : 'sub', id: rid }
+    }
+    this.skipParens()
+    return { opaque: id }
+  }
+
+  run(): GodotDoc {
+    const doc: GodotDoc = { kind: 'scene', extResources: [], subResources: [], nodes: [], embeddedCodeSkipped: 0 }
+    let first = true
+    const s = this.s
+    this.ws()
+    while (this.i < s.length) {
+      if (s[this.i] !== '[') this.fail('expected a section header')
+      if (++this.sections > LIMITS.sections) this.fail('too many sections')
+      this.i++
+      this.ws()
+      const tag = this.match(IDENT)
+      if (tag === null) this.fail('expected a section name')
+      const attrs = this.attrs()
+      if (first) {
+        if (tag !== 'gd_scene' && tag !== 'gd_resource') this.fail('not a Godot scene or resource file')
+        doc.kind = tag === 'gd_scene' ? 'scene' : 'resource'
+        if (typeof attrs.format === 'number') doc.format = attrs.format
+        if (typeof attrs.uid === 'string') doc.uid = attrs.uid
+        if (typeof attrs.type === 'string') doc.resourceType = attrs.type
+        first = false
+      } else if (tag === 'gd_scene' || tag === 'gd_resource') {
+        this.fail('duplicate file header')
+      }
+      let codeSection = false
+      let subIndex = -1
+      if (tag === 'ext_resource') {
+        const path = text(attrs.path)
+        const id = text(attrs.id)
+        if (path === undefined || id === undefined) this.fail('ext_resource needs id and path')
+        const e: GodotExtResource = { id, type: text(attrs.type) ?? '', path }
+        if (typeof attrs.uid === 'string') e.uid = attrs.uid
+        doc.extResources.push(e)
+      } else if (tag === 'sub_resource') {
+        const id = text(attrs.id)
+        if (id === undefined) this.fail('sub_resource needs an id')
+        const type = text(attrs.type) ?? ''
+        subIndex = doc.subResources.push({ id, type }) - 1
+        if (CODE_TYPES.has(type)) {
+          codeSection = true
+          doc.subResources[subIndex].skippedCode = true
+          doc.embeddedCodeSkipped++
+        }
+      } else if (tag === 'node') {
+        const name = text(attrs.name)
+        if (name === undefined) this.fail('node needs a name')
+        const n: GodotNode = { name }
+        if (typeof attrs.type === 'string') n.type = attrs.type
+        if (typeof attrs.parent === 'string') n.parent = attrs.parent
+        const inst = attrs.instance
+        if (inst && typeof inst === 'object' && !Array.isArray(inst) && 'ref' in inst && inst.ref === 'ext' && typeof inst.id === 'string') n.instance = inst.id
+        doc.nodes.push(n)
+      } else if (tag === 'resource') {
+        doc.resourceSectionType = doc.resourceType
+      }
+      this.body(doc, codeSection, subIndex)
+    }
+    if (first) this.fail('empty file')
+    return doc
+  }
+
+  /** `key = value` lines up to the next section header. Values are consumed, never kept. */
+  body(doc: GodotDoc, codeSection: boolean, subIndex: number): void {
+    const s = this.s
+    for (;;) {
+      this.ws()
+      if (this.i >= s.length || s[this.i] === '[') return
+      let key: string
+      if (s[this.i] === '"') key = this.string(true)
+      else {
+        const start = this.i
+        while (this.i < s.length && s[this.i] !== '=' && s[this.i] !== '\n') this.i++
+        key = s.slice(start, this.i).trim()
+        if (key === '') this.fail('expected a property name')
+      }
+      this.ws()
+      if (s[this.i] !== '=') this.fail('expected "=" after property name')
+      this.i++
+      this.value(0, false)
+      if (!codeSection && CODE_KEYS.has(key)) {
+        doc.embeddedCodeSkipped++
+        if (subIndex >= 0) doc.subResources[subIndex].skippedCode = true
+      }
+    }
+  }
+
+  attrs(): Attrs {
+    const out: Attrs = Object.create(null) as Attrs
+    const s = this.s
+    for (;;) {
+      this.ws()
+      if (s[this.i] === ']') {
+        this.i++
+        return out
+      }
+      const name = this.match(ATTR)
+      if (name === null) this.fail('expected an attribute name or "]"')
+      this.ws()
+      if (s[this.i] !== '=') this.fail('expected "=" after attribute name')
+      this.i++
+      out[name] = this.value(0, true)
+    }
+  }
+}
+
+/** A coarse class for an offending character, so error reasons never echo file content. */
+function charClass(c: string): string {
+  if (/[A-Za-z]/.test(c)) return 'letter'
+  if (/[0-9]/.test(c)) return 'digit'
+  if (c.charCodeAt(0) < 0x20) return 'control'
+  if (c.charCodeAt(0) < 0x80) return 'punctuation'
+  return 'non-ASCII'
+}
+
+function text(v: GodotValue | undefined): string | undefined {
+  if (typeof v === 'string') return v
+  if (typeof v === 'number') return String(v)
+  return undefined
+}
+
+/** Parses a .tscn/.tres text. Throws EngineParseError and nothing else. */
+export function parseGodotText(input: string): GodotDoc {
+  try {
+    const src = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input
+    assertTextWithinLimits('godot', src)
+    return new Parser(src).run()
+  } catch (e) {
+    if (e instanceof EngineParseError) throw e
+    throw new EngineParseError('godot', 'could not be parsed')
+  }
+}
