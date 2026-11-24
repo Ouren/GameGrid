@@ -4,6 +4,7 @@ import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Sw
 import React, { useReducer, useState, useSyncExternalStore } from 'react'
 
 import { GithubConnect } from './GithubConnect'
+import { HighlightsSettings } from './HighlightsSettings'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { LENGTH_UNITS } from '@/prefs/schema'
@@ -173,6 +174,8 @@ export function SettingsForm() {
         <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>
+
+      <HighlightsSettings />
 
       <section aria-labelledby="h-gh" data-testid="settings-github">
         <Title order={2} size="h3" id="h-gh" mb="xs">

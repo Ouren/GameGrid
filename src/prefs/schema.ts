@@ -8,6 +8,8 @@
  */
 import { z } from 'zod'
 
+import { highlightRuleSchema, MAX_HIGHLIGHT_RULES } from '@/model/highlightSchema'
+import type { HighlightRule } from '@/model/highlightSchema'
 import { cleanViews } from '@/prefs/filterState'
 import { defaultViewport, parseViewport } from '@/preview/viewport'
 import type { ViewportPrefs } from '@/preview/viewport'
@@ -51,6 +53,21 @@ const fileBrowser = z
   })
   .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true, savedViews: [] })
 
+/** Keeps the valid rules with unique ids, at most 20 (the settings editor refuses a 21st; File IO refuses an over-limit save). */
+function cleanHighlights(raw: unknown): HighlightRule[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: HighlightRule[] = []
+  for (const item of raw) {
+    const p = highlightRuleSchema.safeParse(item)
+    if (!p.success || seen.has(p.data.id)) continue
+    seen.add(p.data.id)
+    out.push(p.data)
+    if (out.length >= MAX_HIGHLIGHT_RULES) break
+  }
+  return out
+}
+
 export const prefsSchema = z.object({
   version: z.number().catch(1),
   appearance,
@@ -58,6 +75,8 @@ export const prefsSchema = z.object({
   motion: z.enum(MOTIONS).catch('system'),
   units,
   fileBrowser,
+  /** Conditional highlights (contract section 8): evaluated in order, the first match wins. */
+  highlights: z.unknown().optional().transform((v) => cleanHighlights(v)),
   viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),
 })
 
@@ -104,6 +123,6 @@ export function resetSection(prefs: Prefs, section: PrefsSection): Prefs {
 /** Sets one top-level value, or shallow-merges into an object section, then re-validates everything. */
 export function setPref<K extends PrefsSection>(prefs: Prefs, section: K, value: Prefs[K] extends object ? Partial<Prefs[K]> : Prefs[K]): Prefs {
   const cur = prefs[section]
-  const next = typeof cur === 'object' && cur !== null ? { ...cur, ...(value as object) } : value
+  const next = typeof cur === 'object' && cur !== null && !Array.isArray(cur) ? { ...cur, ...(value as object) } : value
   return parsePrefs({ ...prefs, [section]: next })
 }

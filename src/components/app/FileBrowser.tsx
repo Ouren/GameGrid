@@ -8,13 +8,15 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
-import { readFilter, sameFilter, writeFilter } from '@/prefs/filterState'
+import { GROUP_BYS, GROUP_LABEL, readFilter, readGroupBy, sameFilter, writeFilter } from '@/prefs/filterState'
+import type { GroupBy } from '@/prefs/filterState'
 import type { FilterGroup, SavedView } from '@/prefs/filterState'
 import { SORT_KEYS } from '@/prefs/schema'
 
 import { browserInvalidate, browserQuery, browserTree } from './browserActions'
-import type { BrowserPage, BrowserQuery, TreeDir } from './browserActions'
+import type { BrowserGroup, BrowserPage, BrowserQuery, TreeDir } from './browserActions'
 import { FilterBar } from './FilterBar'
+import { HighlightBadge } from './HighlightBadge'
 import { PublishBadge, ReviewBadge } from './ReviewBadge'
 import { SavedViews } from './SavedViews'
 import { SelectionBar } from './SelectionBar'
@@ -69,6 +71,7 @@ export function FileBrowser() {
   const folder = sp.get('folder') ?? ''
   const group = useMemo<FilterGroup>(() => readFilter(new URLSearchParams(sp.toString())), [sp])
   const activeView = sp.get('view')
+  const groupBy: GroupBy = readGroupBy(sp)
   const urlWith = useCallback(
     (mutate: (p: URLSearchParams) => void) => {
       const p = new URLSearchParams(sp.toString())
@@ -96,6 +99,16 @@ export function FileBrowser() {
     router.replace(qs ? `/files?${qs}` : '/files', { scroll: false })
   }, [sp, router])
   const setFolder = (f: string) => urlWith((p) => { if (f) p.set('folder', f); else p.delete('folder'); p.delete('view') })
+  const [collapsed, setCollapsed] = useState<string[]>([])
+  const [groups, setGroups] = useState<BrowserGroup[] | undefined>(undefined)
+  const setGroupBy = (g: GroupBy) => {
+    setCollapsed([])
+    urlWith((p) => {
+      if (g !== 'none') p.set('group', g)
+      else p.delete('group')
+      p.delete('view')
+    })
+  }
   const setGroup = (g: FilterGroup) => urlWith((p) => { writeFilter(p, g); p.delete('view') })
   const [dq] = useDebouncedValue(q, 250)
 
@@ -113,8 +126,8 @@ export function FileBrowser() {
   const { ref: sizeRef, width } = useElementSize()
 
   const query = useCallback(
-    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, offset: page * PAGE, limit: PAGE }),
-    [dq, folder, group, fb.sortKey, fb.sortDir],
+    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, offset: page * PAGE, limit: PAGE }),
+    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir],
   )
 
   const fetchPage = useCallback(
@@ -127,6 +140,7 @@ export function FileBrowser() {
         if (g !== gen.current) return
         pages.current.set(page, res.rows)
         setTotal(res.total)
+        setGroups(res.groups)
         setError(false)
         bump()
       } catch {
@@ -177,26 +191,71 @@ export function FileBrowser() {
   }, [refresh])
 
   const cols = fb.layout === 'grid' ? Math.max(1, Math.floor((width || 800) / (fb.thumbSize + 16))) : 1
-  const count = total === null ? 0 : fb.layout === 'grid' ? Math.ceil(total / cols) : total
   const itemSize = fb.layout === 'grid' ? fb.thumbSize + 64 : rowH
 
-  const virt = useVirtualizer({ count, getScrollElement: () => scroller.current, estimateSize: () => itemSize, overscan: 6 })
+  // The virtual list is a list of entries: a group header, or a run of up to `cols` files. File numbers
+  // (f) count only the files that are shown, so a collapsed group takes up just its header.
+  type Entry = { h: number } | { f: number; n: number }
+  const grouped = groupBy !== 'none' && groups !== undefined
+  const entries = useMemo<Entry[] | null>(() => {
+    if (!grouped || !groups) return null
+    const out: Entry[] = []
+    let off = 0
+    groups.forEach((g, gi) => {
+      out.push({ h: gi })
+      if (g.collapsed) return
+      for (let i = 0; i < g.count; i += cols) out.push({ f: off + i, n: Math.min(cols, g.count - i) })
+      off += g.count
+    })
+    return out
+  }, [grouped, groups, cols])
+  const entryAt = (i: number): Entry => entries?.[i] ?? { f: i * cols, n: Math.min(cols, Math.max(0, (total ?? 0) - i * cols)) }
+  const count = total === null ? 0 : entries ? entries.length : fb.layout === 'grid' ? Math.ceil(total / cols) : total
+  const HEADER_H = 40
+
+  const virt = useVirtualizer({
+    count,
+    getScrollElement: () => scroller.current,
+    estimateSize: (i) => (entries && entries[i] && 'h' in entries[i] ? HEADER_H : itemSize),
+    overscan: 6,
+  })
   useEffect(() => {
     virt.measure()
-  }, [virt, itemSize, cols])
+  }, [virt, itemSize, cols, entries])
 
   const items = virt.getVirtualItems()
   useEffect(() => {
     for (const it of items) {
-      const first = it.index * cols
-      const last = Math.min((total ?? 1) - 1, first + cols - 1)
-      for (const p of new Set([Math.floor(first / PAGE), Math.floor(Math.max(first, last) / PAGE)])) void fetchPage(p)
+      const e = entries ? entries[it.index] : { f: it.index * cols, n: cols }
+      if (!e || 'h' in e) continue
+      const last = Math.min((total ?? 1) - 1, e.f + e.n - 1)
+      for (const p of new Set([Math.floor(e.f / PAGE), Math.floor(Math.max(e.f, last) / PAGE)])) void fetchPage(p)
     }
-  }, [items, cols, total, fetchPage])
+  }, [items, entries, cols, total, fetchPage])
+
+  /** The virtual row that shows file number i. */
+  const rowOfFile = (i: number): number => (entries ? Math.max(0, entries.findIndex((e) => 'f' in e && i >= e.f && i < e.f + e.n)) : Math.floor(i / cols))
+  /** The group a shown file number belongs to (shown files only, in group order). */
+  const groupOfFile = (i: number): BrowserGroup | undefined => {
+    let off = 0
+    for (const g of groups ?? []) {
+      if (g.collapsed) continue
+      if (i < off + g.count) return g
+      off += g.count
+    }
+    return undefined
+  }
+  const toggleGroup = (key: string) => setCollapsed((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
 
   const rowAt = (i: number): Row | undefined => pages.current.get(Math.floor(i / PAGE))?.[i % PAGE]
 
-  const visibleIds = total === null ? null : items.flatMap((it) => Array.from({ length: cols }, (_, c) => rowAt(it.index * cols + c)?.id).filter((x): x is number => x !== undefined))
+  const visibleIds =
+    total === null
+      ? null
+      : items.flatMap((it) => {
+          const e = entryAt(it.index)
+          return 'h' in e ? [] : Array.from({ length: e.n }, (_, c) => rowAt(e.f + c)?.id).filter((x): x is number => x !== undefined)
+        })
   useVisibleFiles(visibleIds)
 
   const toggle = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
@@ -205,9 +264,11 @@ export function FileBrowser() {
     if (total === null || total === 0) return
     const next = Math.max(0, Math.min(total - 1, to))
     setActive(next)
-    virt.scrollToIndex(Math.floor(next / cols), { align: 'auto' })
+    virt.scrollToIndex(rowOfFile(next), { align: 'auto' })
   }
   const onKey = (e: React.KeyboardEvent) => {
+    // Keys pressed on a button, checkbox or link inside the list belong to that control (a group header, a file checkbox).
+    if (e.target !== e.currentTarget) return
     const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 300) / itemSize)) * cols
     switch (e.key) {
       case 'ArrowDown':
@@ -222,7 +283,11 @@ export function FileBrowser() {
         break
       case 'ArrowLeft':
         if (cols > 1) move(active - 1)
-        else return
+        else if (grouped) {
+          // In a grouped list, Left collapses the group of the active file.
+          const g = groupOfFile(active)
+          if (g) toggleGroup(g.key)
+        } else return
         break
       case 'PageDown':
         move(active + page)
@@ -282,6 +347,7 @@ export function FileBrowser() {
             {r.status !== 'present' ? ` · ${r.status}` : ''}
           </Text>
           <Group gap={4}>
+            {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
             {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
             {r.publish ? <PublishBadge state={r.publish} /> : null}
           </Group>
@@ -315,6 +381,7 @@ export function FileBrowser() {
         <span role="gridcell">{r.assetType}</span>
         <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
         <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', gap: 4, alignItems: 'center' }}>
+          {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
           {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
           {r.publish ? <PublishBadge state={r.publish} /> : null}
           <TagChips tags={r.tags} />
@@ -332,6 +399,17 @@ export function FileBrowser() {
           {fb.sortDir === 'asc' ? 'A to Z' : 'Z to A'}
         </Button>
         <SegmentedControl aria-label="Layout" data-testid="files-layout" value={fb.layout} onChange={(v) => set('fileBrowser', { layout: v as 'grid' | 'list' })} data={[{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }]} />
+        <NativeSelect label="Group by" data-testid="group-by" value={groupBy} onChange={(e) => setGroupBy(e.currentTarget.value as GroupBy)} data={GROUP_BYS.map((g) => ({ value: g, label: GROUP_LABEL[g] }))} />
+        {grouped ? (
+          <>
+            <Button variant="default" onClick={() => setCollapsed((groups ?? []).map((g) => g.key))} data-testid="group-collapse-all">
+              Collapse all
+            </Button>
+            <Button variant="default" onClick={() => setCollapsed([])} data-testid="group-expand-all">
+              Expand all
+            </Button>
+          </>
+        ) : null}
         <Switch label="Folders" checked={fb.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
         <Button variant="default" onClick={refresh} data-testid="files-refresh">
           Refresh
@@ -343,7 +421,7 @@ export function FileBrowser() {
       <SavedViews
         views={fb.savedViews}
         activeId={activeView && fb.savedViews.some((v) => v.id === activeView) && sameFilter(group, fb.savedViews.find((v) => v.id === activeView)!.filters) ? activeView : null}
-        snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined })}
+        snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined, groupBy: groupBy !== 'none' ? groupBy : undefined })}
         onChange={(next) => set('fileBrowser', { savedViews: next })}
         onApply={(v: SavedView) => {
           set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir })
@@ -351,6 +429,8 @@ export function FileBrowser() {
             writeFilter(p, v.filters)
             if (v.folder) p.set('folder', v.folder)
             else p.delete('folder')
+            if (v.groupBy && v.groupBy !== 'none') p.set('group', v.groupBy)
+            else p.delete('group')
             p.set('view', v.id)
           })
         }}
@@ -381,19 +461,33 @@ export function FileBrowser() {
           >
             {total === 0 ? <Text p="md">No files match.</Text> : null}
             <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
-              {items.map((it) => (
-                <div key={it.key} role={fb.layout === 'grid' ? 'row' : 'presentation'} aria-rowindex={it.index + 1} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: it.size, transform: `translateY(${it.start}px)`, display: fb.layout === 'grid' ? 'flex' : 'block', gap: 8 }}>
-                  {fb.layout === 'grid'
-                    ? Array.from({ length: cols }, (_, c) => it.index * cols + c)
-                        .filter((i) => i < (total ?? 0))
-                        .map((i) => renderRow(rowAt(i), i, fb.thumbSize, true))
-                    : renderRow(rowAt(it.index), it.index, 24, false)}
-                </div>
-              ))}
+              {items.map((it) => {
+                const e = entryAt(it.index)
+                const box: React.CSSProperties = { position: 'absolute', top: 0, left: 0, right: 0, height: it.size, transform: `translateY(${it.start}px)`, display: fb.layout === 'grid' ? 'flex' : 'block', gap: 8 }
+                if ('h' in e) {
+                  const g = groups![e.h]
+                  return (
+                    <div key={it.key} role="row" aria-rowindex={it.index + 1} data-testid="group-header" data-group={g.label} aria-expanded={!g.collapsed} data-collapsed={g.collapsed ? 'true' : 'false'} style={{ ...box, display: 'flex', alignItems: 'center', background: 'var(--mantine-color-default-hover)', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+                      <span role="gridcell" style={{ display: 'contents' }}>
+                        <Button size="compact-sm" variant="subtle" data-testid="group-toggle" aria-expanded={!g.collapsed} aria-label={`${g.label}, ${g.count} file${g.count === 1 ? '' : 's'}, ${g.collapsed ? 'collapsed' : 'expanded'}`} onClick={() => toggleGroup(g.key)}>
+                          <span aria-hidden="true">{g.collapsed ? '\u25B8' : '\u25BE'}</span>&nbsp;{g.label}&nbsp;<span data-testid="group-count">({g.count})</span>
+                        </Button>
+                      </span>
+                    </div>
+                  )
+                }
+                return (
+                  <div key={it.key} role={fb.layout === 'grid' ? 'row' : 'presentation'} aria-rowindex={it.index + 1} style={box}>
+                    {fb.layout === 'grid'
+                      ? Array.from({ length: e.n }, (_, c) => e.f + c).map((i) => renderRow(rowAt(i), i, fb.thumbSize, true))
+                      : renderRow(rowAt(e.f), e.f, 24, false)}
+                  </div>
+                )
+              })}
             </div>
           </div>
           <Text size="xs" c="dimmed" mt={4}>
-            Arrow keys move, Space selects, Enter opens{activeRow ? `: ${activeRow.name}` : ''}.
+            Arrow keys move, Space selects, Enter opens{grouped ? ', Left collapses the group' : ''}{activeRow ? `: ${activeRow.name}` : ''}.
           </Text>
         </div>
       </div>

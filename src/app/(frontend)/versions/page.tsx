@@ -1,22 +1,49 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Button, Group, NativeSelect, TextInput, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { getPayload } from 'payload'
+import type { Where } from 'payload'
 import React from 'react'
 
+import { ExportSummary } from '@/components/app/ExportSummary'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import config from '@/payload.config'
 
 export const dynamic = 'force-dynamic'
 
-export default async function VersionsPage() {
+const REVIEWS = ['pending', 'needs-changes', 'approved'] as const
+const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? ''
+
+export default async function VersionsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const sp = await searchParams
+  const review = (REVIEWS as readonly string[]).includes(first(sp.review)) ? first(sp.review) : ''
+  const q = first(sp.q).trim().slice(0, 100)
   const payload = await getPayload({ config: await config })
-  const res = await payload.find({ collection: 'versions', sort: '-id', limit: 200, depth: 1 })
+  const and: Where[] = []
+  if (review) and.push({ reviewStatus: { equals: review } })
+  if (q) {
+    const assets = await payload.find({ collection: 'assets', where: { name: { contains: q } }, limit: 0, pagination: false, depth: 0, select: { name: true } })
+    and.push({ asset: { in: assets.docs.length ? assets.docs.map((a) => a.id) : [0] } })
+  }
+  const res = await payload.find({ collection: 'versions', where: and.length ? { and } : {}, sort: '-id', limit: 200, depth: 1 })
 
   return (
     <>
       <Title order={1} mb="md">
         Versions
       </Title>
+      <form method="get" action="/versions" role="search" aria-label="Filter versions">
+        <Group align="flex-end" gap="sm" mb="sm">
+          <TextInput label="Asset name" name="q" defaultValue={q} data-testid="versions-filter-q" />
+          <NativeSelect label="Review" name="review" defaultValue={review} data-testid="versions-filter-review" data={[{ value: '', label: 'Any review status' }, ...REVIEWS.map((r) => ({ value: r, label: r.replace('-', ' ') }))]} />
+          <Button type="submit" data-testid="versions-filter-apply">
+            Filter
+          </Button>
+        </Group>
+      </form>
+      <ExportSummary review={review || undefined} q={q || undefined} />
+      <Text size="sm" mt="xs" mb="xs" data-testid="versions-count">
+        {res.totalDocs} version{res.totalDocs === 1 ? '' : 's'}{res.totalDocs > res.docs.length ? ` (showing the newest ${res.docs.length})` : ''}
+      </Text>
       {res.docs.length === 0 ? (
         <Text>No versions yet. A version groups the files of one revision of an asset.</Text>
       ) : (

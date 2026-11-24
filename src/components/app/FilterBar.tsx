@@ -33,7 +33,8 @@ function describe(c: FilterClause): string {
  * Stacked filters (contract §2): removable chips, an all/any switch, a "not" toggle per chip. The
  * parent keeps the group in the URL. Everything here is reachable and operable by keyboard.
  */
-export function FilterBar({ group, onChange, ignored = 0 }: { group: FilterGroup; onChange: (next: FilterGroup) => void; ignored?: number }) {
+export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { group: FilterGroup; onChange: (next: FilterGroup) => void; ignored?: number; idPrefix?: string }) {
+  const t = (name: string) => `${idPrefix}${name}`
   const [open, setOpen] = useState(false)
   const [field, setField] = useState<FilterField>('tag')
   const [op, setOp] = useState<'is' | 'contains'>('is')
@@ -58,16 +59,16 @@ export function FilterBar({ group, onChange, ignored = 0 }: { group: FilterGroup
   const update = (i: number, patch: Partial<FilterClause>) => onChange({ ...group, clauses: group.clauses.map((c, k) => (k === i ? { ...c, ...patch } : c)) })
 
   return (
-    <div data-testid="filter-bar" role="group" aria-label="Filters">
+    <div data-testid={t('filter-bar')} role="group" aria-label="Filters">
       <Group gap="xs" align="center" mb={open ? 'xs' : 0}>
-        <Button variant="default" size="compact-sm" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={full} data-testid="filter-add">
+        <Button variant="default" size="compact-sm" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={full} data-testid={t('filter-add')}>
           Add filter
         </Button>
         {group.clauses.length > 1 ? (
           <SegmentedControl
             size="xs"
             aria-label="Match all or any of the filters"
-            data-testid="filter-mode"
+            data-testid={t('filter-mode')}
             data-mode={group.mode}
             value={group.mode}
             onChange={(m) => onChange({ ...group, mode: m === 'any' ? 'any' : 'all' })}
@@ -82,7 +83,7 @@ export function FilterBar({ group, onChange, ignored = 0 }: { group: FilterGroup
             <span
               key={`${c.field}:${c.op}:${c.value}:${i}`}
               role="listitem"
-              data-testid="filter-chip"
+              data-testid={t('filter-chip')}
               data-field={c.field}
               data-op={c.op}
               data-value={c.value}
@@ -92,27 +93,27 @@ export function FilterBar({ group, onChange, ignored = 0 }: { group: FilterGroup
                 {isNegated(c.op) ? <strong>not </strong> : null}
                 {describe(c)}
               </Text>
-              <Button size="compact-sm" variant="subtle" data-testid="filter-chip-not" aria-pressed={isNegated(c.op)} aria-label={`Negate filter: ${describe(c)}`} onClick={() => update(i, { op: negate(c.op) })}>
+              <Button size="compact-sm" variant="subtle" data-testid={t('filter-chip-not')} aria-pressed={isNegated(c.op)} aria-label={`Negate filter: ${describe(c)}`} onClick={() => update(i, { op: negate(c.op) })}>
                 not
               </Button>
-              <Button size="compact-sm" variant="subtle" data-testid="filter-chip-remove" aria-label={`Remove filter: ${describe(c)}`} onClick={() => onChange({ ...group, clauses: group.clauses.filter((_, k) => k !== i) })}>
+              <Button size="compact-sm" variant="subtle" data-testid={t('filter-chip-remove')} aria-label={`Remove filter: ${describe(c)}`} onClick={() => onChange({ ...group, clauses: group.clauses.filter((_, k) => k !== i) })}>
                 Remove
               </Button>
             </span>
           ))}
         </Group>
         {group.clauses.length > 0 ? (
-          <Button size="compact-sm" variant="subtle" onClick={() => onChange({ ...group, clauses: [] })} data-testid="filter-clear">
+          <Button size="compact-sm" variant="subtle" onClick={() => onChange({ ...group, clauses: [] })} data-testid={t('filter-clear')}>
             Clear filters
           </Button>
         ) : null}
         {full ? (
-          <Text size="xs" data-testid="filter-limit-hint">
+          <Text size="xs" data-testid={t('filter-limit-hint')}>
             Up to {MAX_CLAUSES} filters
           </Text>
         ) : null}
         {ignored > 0 ? (
-          <Text size="xs" role="status" data-testid="filter-ignored-note">
+          <Text size="xs" role="status" data-testid={t('filter-ignored-note')}>
             {ignored} filter{ignored === 1 ? '' : 's'} in this link {ignored === 1 ? 'was' : 'were'} not valid or over the limit of {MAX_CLAUSES}, so {ignored === 1 ? 'it was' : 'they were'} left out.
           </Text>
         ) : null}
@@ -129,7 +130,7 @@ export function FilterBar({ group, onChange, ignored = 0 }: { group: FilterGroup
           <Group align="flex-end" gap="xs">
             <NativeSelect
               label="Field"
-              data-testid="filter-field"
+              data-testid={t('filter-field')}
               value={field}
               onChange={(e) => {
                 const f = e.currentTarget.value as FilterField
@@ -139,14 +140,14 @@ export function FilterBar({ group, onChange, ignored = 0 }: { group: FilterGroup
               }}
               data={FILTER_FIELDS.map((f) => ({ value: f, label: FIELD_LABEL[f] }))}
             />
-            <NativeSelect label="Test" data-testid="filter-op" value={canContains ? op : 'is'} disabled={!canContains} onChange={(e) => setOp(e.currentTarget.value as 'is' | 'contains')} data={[{ value: 'is', label: 'is' }, ...(canContains ? [{ value: 'contains', label: 'contains' }] : [])]} />
+            <NativeSelect label="Test" data-testid={t('filter-op')} value={canContains ? op : 'is'} disabled={!canContains} onChange={(e) => setOp(e.currentTarget.value as 'is' | 'contains')} data={[{ value: 'is', label: 'is' }, ...(canContains ? [{ value: 'contains', label: 'contains' }] : [])]} />
             {fixed ? (
-              <NativeSelect label="Value" data-testid="filter-value" value={value || fixed[0]} onChange={(e) => setValue(e.currentTarget.value)} data={[...fixed]} />
+              <NativeSelect label="Value" data-testid={t('filter-value')} value={value || fixed[0]} onChange={(e) => setValue(e.currentTarget.value)} data={[...fixed]} />
             ) : (
-              <TextInput label="Value" data-testid="filter-value" value={value} onChange={(e) => setValue(e.currentTarget.value)} maxLength={200} />
+              <TextInput label="Value" data-testid={t('filter-value')} value={value} onChange={(e) => setValue(e.currentTarget.value)} maxLength={200} />
             )}
-            <Checkbox label="Not" data-testid="filter-not" checked={not} onChange={(e) => setNot(e.currentTarget.checked)} />
-            <Button type="submit" data-testid="filter-apply" disabled={!fixed && !value.trim()}>
+            <Checkbox label="Not" data-testid={t('filter-not')} checked={not} onChange={(e) => setNot(e.currentTarget.checked)} />
+            <Button type="submit" data-testid={t('filter-apply')} disabled={!fixed && !value.trim()}>
               Apply
             </Button>
           </Group>

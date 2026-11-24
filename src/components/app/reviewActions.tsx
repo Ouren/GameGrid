@@ -8,8 +8,9 @@
 import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
 import { getPayload } from 'payload'
+import type { Where } from 'payload'
 
-import { PublishError, ReviewError, isReviewStatus, publishFile, setReviewStatus } from '@/model'
+import { ExportLimitError, MAX_EXPORT_VERSIONS, PublishError, ReviewError, buildReviewSummary, isReviewStatus, publishFile, setReviewStatus } from '@/model'
 import config from '@/payload.config'
 import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
 
@@ -56,5 +57,36 @@ export async function markPublished(versionId: number, fileId: number, note: str
     return { ok: true, changed: true }
   } catch (e) {
     return { ok: false, error: e instanceof PublishError ? e.message : 'Could not publish the file.' }
+  }
+}
+
+export type SummaryResult = { ok: true; markdown: string; filename: string; count: number } | { ok: false; error: string }
+
+/**
+ * The review summary (Markdown) for the versions in the current list view: the same review status and
+ * asset-name filter as the page. Nothing is written on the server; the page downloads the text.
+ */
+export async function exportSummary(opts: { review?: string; q?: string; includeHistory?: boolean; includeNotes?: boolean }): Promise<SummaryResult> {
+  try {
+    const payload = await getPayload({ config: await config })
+    const and: Where[] = []
+    if (opts.review) {
+      if (!isReviewStatus(opts.review)) return { ok: false, error: 'Unknown review status.' }
+      and.push({ reviewStatus: { equals: opts.review } })
+    }
+    const q = String(opts.q ?? '').trim()
+    if (q) {
+      const assets = await payload.find({ collection: 'assets', where: { name: { contains: q } }, limit: 0, pagination: false, depth: 0, select: { name: true } })
+      if (assets.docs.length === 0) return { ok: false, error: 'No versions match this view.' }
+      and.push({ asset: { in: assets.docs.map((a) => a.id) } })
+    }
+    // One more than the limit, so "too many" is detected and refused instead of silently cut.
+    const found = await payload.find({ collection: 'versions', where: and.length ? { and } : {}, sort: '-id', limit: MAX_EXPORT_VERSIONS + 1, pagination: false, depth: 0, select: { number: true } })
+    if (found.docs.length === 0) return { ok: false, error: 'No versions match this view.' }
+    const markdown = await buildReviewSummary(payload, found.docs.map((v) => v.id), { includeHistory: Boolean(opts.includeHistory), includeNotes: Boolean(opts.includeNotes) })
+    const day = new Date().toISOString().slice(0, 10)
+    return { ok: true, markdown, filename: `review-summary-${day}.md`, count: found.docs.length }
+  } catch (e) {
+    return { ok: false, error: e instanceof ExportLimitError ? e.message : 'Could not build the summary.' }
   }
 }

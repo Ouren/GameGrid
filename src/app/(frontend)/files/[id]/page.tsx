@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { OpenReveal } from '@/components/app/OpenReveal'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
 import { TagEditor } from '@/components/app/TagEditor'
@@ -55,6 +56,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           {file.name}
         </Title>
         <Text c="dimmed">{file.relPath}</Text>
+        <OpenReveal fileId={id} isCode={isCode} />
       </div>
 
       <section aria-labelledby="preview-h">
