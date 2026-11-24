@@ -25,7 +25,7 @@ export class EngineParseError extends Error {          // the only error parsers
 }
 export const LIMITS = {
   textBytes: 32 * 1024 * 1024,   // .tscn/.tres/.yy/.yyp read cap
-  lineChars: 1_000_000,
+  lineChars: 1_000_000,          // Godot text only; GameMaker .yy can be one long line (textBytes still caps it)
   depth: 64,                     // nesting of arrays/dicts/JSON
   sections: 200_000,             // Godot sections, GM array items
   unrealHeaderBytes: 8 * 1024 * 1024,

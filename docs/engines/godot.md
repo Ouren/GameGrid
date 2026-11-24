@@ -1,0 +1,127 @@
+# Godot 4 formats: reference and review notes
+
+Author: Godot Engine specialist session. Audience: the Engine-specific File Types session (parser owner) and reviewers.
+Written from memory of Godot 4.x source and docs; **no real Godot export was read** (A9 is open). Everything marked **(unverified)** must be checked against a real file or the Godot source (`resource_format_text.cpp`, `variant_parser.cpp`) before code depends on it.
+Contract: `docs/contracts/step-6-engine.md` §2. Scope: `docs/areas/engine-file-types.md`.
+
+## 1. File types
+
+| File | What it holds | GameGrid v1 |
+|---|---|---|
+| `.tscn` | Text scene: header, `ext_resource`, `sub_resource`, `node`, `connection`, `editable` sections | Parse |
+| `.tres` | Text resource (materials, SpriteFrames, themes, Animation, etc.): header, ext/sub resources, one `[resource]` section | Parse |
+| `.scn`, `.res` | Binary forms of the above (magic `RSRC`, or `RSCC` when compressed) **(unverified magic)** | Track as File only; no parse. Should return a clean "binary, unsupported" result, not an error. |
+| `.import` | Sidecar next to each imported source file (e.g. `foo.png.import`). INI-like (ConfigFile): `[remap]` with `importer`, `type`, `uid`, `path="res://.godot/imported/foo.png-<md5>.ctex"`; `[deps]` with `source_file`; `[params]`. | Out of v1 beyond optional source/uid read. Never trust `path`. |
+| `.uid` | Godot 4.4+: sidecar for scripts/shaders (`foo.gd.uid`), a single line `uid://...`. Not for scenes/resources (their uid is in the header). **(unverified exact version)** | Optional: read as plain text, one line, for uid resolution. |
+| `project.godot` | ConfigFile (INI-like) with `config_version`, `[application]` (`config/name`, `run/main_scene`, `config/features`), `[autoload]`, `[input]`, etc. `config_version=5` is Godot 4. | Used to locate the project root (`res://`). May read `config/name`, `config_version`, `config/features` (contains the engine version e.g. `PackedStringArray("4.3", "Forward Plus")`). Values use variant syntax, but there are no section header attributes. |
+| `.godot/` | Editor cache: `imported/` (converted textures/meshes, `.ctex`, `.mesh`, `.md5`), `uid_cache.bin`, `global_script_class_cache.cfg`, `editor/`, `shader_cache/`. Regenerated; normally git-ignored. | **Skip entirely.** Scanner should exclude the folder (derived, large, binary, may be stale). Never follow `.import` `path=` into it. |
+| `.gd`, `.gdshader`, `.gdshaderinc`, `.cs` | Code | Never read (hard rule). Their `.uid` files are fine. |
+
+Other files share the text format (`.theme`, `.material`, `.anim`, all `gd_resource`), but **only `.tscn`/`.tres` are in the v1 contract.** `.tres` resources can contain embedded sub_resources of any type (e.g. a `ShaderMaterial` embeds a `Shader` with a `code` property).
+
+## 2. How `res://` and `uid://` resolve
+
+- `res://` = the folder containing `project.godot`. A scene at `res://levels/a.tscn` referencing `res://models/x.glb` means `<root>/models/x.glb`, **not** relative to the scene. The contract says to resolve through `resolveSibling` with a path relative to the scene's folder: compute `relative(sceneDir, root + path)` after normalising; this is correct as long as the result never leaves the source root.
+- No `project.godot` found: all `res://` refs stay unresolved (`fileRecordId: null`). Not an error. Nested projects: nearest ancestor wins (a subfolder with its own `project.godot` is a separate project).
+- `user://` = per-user app data, outside the project. Always unresolved.
+- `uid://` strings look like `uid://c8k2xq3v4n5ab` (lowercase alphanumerics after the prefix; exact alphabet **unverified**). A UID is a stable ID for a resource: the scene/resource header carries its own (`uid="uid://..."`), and `ext_resource` carries `uid` **plus** `path`. Godot prefers the uid and falls back to `path` if the uid is unknown (and repairs the path on save). For imported source files (png/glb) the uid lives in `<file>.import` `[remap] uid=`. For scripts in 4.4+, in `<file>.uid`.
+- v1 policy (contract): resolve by `path` only; `uid://` stays unresolved. Consequence: a file moved outside the editor keeps a valid uid but a stale path, which shows as unresolved. Present it as "missing", not "broken".
+- An `ext_resource` with only `uid` and no `path` may occur in hand-edited files **(unverified)**; handle as unresolved.
+- Godot paths are case-sensitive in packs (the Windows editor is lenient). Try exact match first; do not silently case-fold.
+
+## 3. Text format details
+
+### Lines and sections
+- UTF-8 (tolerate BOM). Line endings `\n`; tolerate `\r\n`.
+- First non-empty line is the header: `[gd_scene load_steps=4 format=3 uid="uid://abc"]` or `[gd_resource type="StandardMaterial3D" load_steps=2 format=3 uid="uid://..."]`.
+- Sections: `[ext_resource type="PackedScene" uid="uid://x" path="res://a.tscn" id="1_ab12c"]`, `[sub_resource type="BoxMesh" id="BoxMesh_x1"]`, `[node name="Root" type="Node3D"]`, `[node name="Mesh" type="MeshInstance3D" parent="."]`, `[node name="Inst" parent="." instance=ExtResource("1_ab12c")]`, `[connection signal="..." from="..." to="..." method="..."]`, `[editable path="Inst"]`, and in `.tres` `[resource]`.
+- Header attributes are `key=value` pairs separated by spaces inside one `[...]`. A header can contain `]` inside a quoted string or an array value (`groups=["a", "b"]`). **Find the closing bracket with a quote- and nesting-aware scan, never `indexOf("]")` or `[^\]]*`.**
+- After a header come `property = value` lines until the next header at the start of a line. Property names may contain `/` (`metadata/foo`, `script/source`, `shader_parameter/color`, `surface_material_override/0`).
+- Nodes: no `parent` = scene root (first node). `parent="."` = child of root; otherwise a path from root (`"A/B"`). Instanced scenes: `instance=ExtResource("id")` and no `type`. `owner`, `index`, `groups`, `unique_id` (4.4+, **unverified**) may appear.
+- `;` starts a line comment outside strings **(unverified in all contexts)**.
+
+### Values
+- Literals: `null`, `true`, `false`, ints, floats (`1.5`, `-3e-4`, `inf`, `-inf`, `nan`), strings, `&"StringName"`, `^"NodePath"`, arrays, `{ dict }`.
+- Constructors: `Vector2(1, 2)`, `Color(...)`, `Transform3D(...)`, `PackedByteArray(...)`, `PackedVector3Array(...)`, `Object(Type, "prop": value, ...)`, `ExtResource("id")`, `SubResource("id")`. They nest and contain commas, parens and strings. Opaque skip = balanced-paren scan, string-aware.
+- Typed arrays `Array[int]([1, 2])`, `Array[ExtResource("1_x")]([...])` and typed dictionaries (4.4+) **(unverified exact forms)**. `PackedByteArray("base64...")` also exists **(unverified)**.
+- Arrays, dicts and Packed arrays may span multiple lines in `.tres`. Real meshes produce single lines of megabytes (`LIMITS.lineChars` matters).
+- Whether trailing commas are legal in dicts/arrays is **unverified**; accept both.
+
+### Strings and escaping
+- Double-quoted only. Escapes: `\"`, `\\`, `\n`, `\t`, `\r`, `\b`, `\f`, `\a`, `\v`, `\uXXXX`, `\UXXXXXX`. Unknown escape: Godot likely keeps the character **(unverified)**; do not throw.
+- **Strings may contain raw newlines** (no triple quotes; a literal line break inside the quotes). This is the main trap: built-in `script/source` and shader `code` are emitted as real multi-line strings, and lines like `[node name="x"]` can appear at line start *inside* the string. A line-based splitter mis-parses. The tokenizer must carry "in string" across lines.
+- `\"` never ends a string; `\\"` does. Consume escape pairs left to right, never look back.
+- Unterminated string at EOF → `EngineParseError`.
+
+### Format versions
+- **Godot 3.x**: `format=2`, integer ids (`ExtResource( 1 )` with inner spaces), `Resource("res://x")`, no `uid`, `PoolVector3Array`, node types such as `Spatial`; `config_version=4`.
+- **Godot 4.x**: `format=3`, `uid` in header and ext_resource, string ids (`"1_abc12"`, `"BoxMesh_x1"`), `Packed*Array`. `load_steps` is advisory and absent in newer builds (4.4+, **unverified**): never require or trust it.
+- **Format 4: unverified.** I believe 4.x writes `format=3`; `format=4` may exist in dev builds. Treat formats outside {2,3} as best-effort parse, record the number, and flag it in metadata. Do not reject.
+- Inherited scenes: root node has `instance=` and no `type`, so `rootType` can be undefined.
+
+### IDs
+- ids are strings, unique per file. Duplicates or undefined references in corrupt files must not crash (pick first-wins or last-wins and test it). Do not require definition order.
+
+## 4. Where code can hide (parser must skip the bodies)
+
+1. `[sub_resource type="GDScript"]` with `script/source = "<code>"` (built-in scripts): multi-line, with `[`, `]`, escaped quotes, header-lookalike lines.
+2. `[sub_resource type="Shader"]` / `ShaderInclude` with `code = "<shader>"`; referenced from a `ShaderMaterial`.
+3. `VisualShaderNodeExpression` (`expression = "<code>"`) and VisualShader custom code **(unverified property names)**.
+4. A `[resource]` section whose type is `GDScript`/`Shader` in a `.tres` (rare).
+5. `script = ExtResource("...")` on nodes is a path only. Record it as a script ref, never open it. C# scripts appear as `CSharpScript` ext resources, same rule.
+6. Skip by **property name regardless of resource type**: `script/source`, `code`, `source_code`, `expression`, `custom_code`. Also never store any string value over a size cap in metadata.
+7. "Skip" means consume the string token and store nothing, not decode-then-discard. Never log it, and never put it in `EngineParseError.reason` (offsets are fine).
+
+Test point: the marker string must be absent from metadata, tags, error messages, logs, and Zod output.
+
+## 5. Edge cases for step-6 fixtures (synthetic only)
+
+Valid or tricky:
+1. Header only; one root node; zero nodes; empty file; `.tres` with no `[resource]`.
+2. Header with and without `uid` and `load_steps`; `format=2` with `ExtResource( 1 )`.
+3. MeshInstance3D + `.glb` ext resource resolving to a File record; stale path with valid uid (unresolved).
+4. Inherited scene (root `instance=`, no `type`); instanced child scene.
+5. GDScript `script/source` multi-line containing `[node name="Fake"]` at line start, `\"`, `\\"`, `]`, and the marker string.
+6. Shader `code` likewise, plus a `ShaderMaterial` referencing it.
+7. Non-code multi-line string (`text = "a` newline `b"`).
+8. Header with `]` inside a quoted value and inside an array (`groups=["x]", "y"]`).
+9. `SpriteFrames` `.tres` with nested arrays/dicts (`&"default"`, `ExtResource` textures, floats).
+10. Typed arrays, `Object(...)`, a multi-MB single-line `PackedVector3Array`, a multi-line array.
+11. Numbers: `inf`, `-inf`, `nan`, `1e-5`, `-0`, ints above 2^53.
+12. `;` comments, blank lines, `\r\n`, BOM, no trailing newline.
+13. Unicode and space-containing node names and paths.
+14. Duplicate ids; `ExtResource` to an undefined id; `parent` pointing at a missing node; node named `__proto__` or `constructor`.
+15. Binary `.scn` renamed `.tscn` (`RSRC`, NUL bytes) → `EngineParseError`.
+
+Hostile paths (all give `fileRecordId: null`, never throw, never escape): `res://../../x.glb`, `res://a/../../x`, `res:///abs`, `res://C:/x`, `res://\\server\share`, `file:///...`, `user://x`, backslashes, NUL in path, 10k-char path, sibling-prefix trick (`/proj` vs `/proj-evil`), no `project.godot`, nested `project.godot`.
+
+Hostile structure: 10k nested `[`/`(`/`{`; 300k sections; one line over `lineChars`; unterminated string/header; stray `]`; `[` mid-line; 1M escapes; invalid `\u` hex and surrogates; truncation at every offset; random byte flips. Check linear time (no nested-quantifier regexes).
+
+## 6. Review checklist: mistakes to watch for
+
+- Splitting on `\n` first and parsing per line (breaks multi-line strings, leaks code lines as fake sections). Use an index scanner over the whole text.
+- Treating `line.startsWith("[")` as a section start while a string or multi-line array/dict is open.
+- Closing the header at the first `]`; parsing attributes with `split(" ")` or `split("=")`.
+- Nested-quantifier regexes on untrusted text (ReDoS); `JSON.parse`, `eval` or `Function` on Godot values (not JSON: raw newlines, `\U`, `&""`, `^""`).
+- Recursion without an explicit depth counter, or counting depth only for arrays and not constructors, dicts and `Object(...)`.
+- Decoding code strings before skipping them; skipping only `GDScript`/`Shader` types and missing `ShaderInclude`, expression nodes, or `script/source` on other types.
+- Echoing source text in `EngineParseError.reason`, in Zod error messages (they can include received values), or via `JSON.stringify(doc)` in logs.
+- Resolving `res://` relative to the scene file instead of the project root; not normalising `..` before the escape check; `startsWith(root)` without a separator; accepting backslash or drive forms; double percent-decoding.
+- Following `.import` `path=` (points into `.godot/`) or treating `uid://` as a file path.
+- Requiring `type` on nodes (inherited scenes), `uid`, or trusting `format`/`load_steps`; throwing on an unknown constructor instead of an opaque skip.
+- `has-mesh` coverage: the contract lists `.glb/.gltf/.mesh/.res`. Godot also imports `.obj`, `.fbx`, `.dae`, `.blend` as `PackedScene` and `.obj` as `ArrayMesh` **(unverified)**. Extension match must be case-insensitive.
+- `animated` tag inferred from names or strings instead of node/resource types.
+- Plain-object maps keyed by untrusted names (`__proto__`, `constructor`) for `nodeTypes` and id tables: use `Map` or `Object.create(null)`. Nodes without `type` must not count under "undefined".
+- Non-deterministic output (key order, reordered ids); `parseInt` on `format` yielding NaN stored as `null`.
+- Quadratic performance on 30 MB input: char-by-char concatenation, backward scans for escapes, giant `split` arrays.
+- The scanner or analyzer reading `.godot/` or code files; `.uid` files mistaken for code (they are one line of text).
+
+## 7. Open questions for the owner
+
+1. Support Godot 3 (`format=2`, `config_version=4`) in v1, or Godot 4 only? Tolerating it is cheap.
+2. Resolve `uid://` in v1 via headers, `.import` and `.uid`? The contract says no, so moved-but-valid references show as unresolved.
+3. Exclude `.godot/` from scanning entirely? Show `.import` and `.uid` as plain tracked Files, or hide them?
+4. List `.scn`/`.res` as tracked Files with an "unsupported binary" note and no tags?
+5. A9: Godot is MIT, so a tiny real project from your own install is probably fine to commit once the assets are yours. Can you provide one? It would settle every unverified point above (format numbers, typed-array forms, `load_steps` in 4.4+).
+6. Which Godot 4.x versions must v1 support? Fixtures should cover the oldest and newest.
+7. Extend `has-mesh`/`has-sprite` to `.obj`/`.fbx`/`.dae`/`.blend` references and `ArrayMesh`/`Texture2D` ext resources?
