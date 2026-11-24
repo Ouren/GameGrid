@@ -1,7 +1,7 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { PreviewSource } from '@/preview/types'
 
@@ -18,6 +18,17 @@ const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 
  */
 export function PreviewPanel({ source }: { source: PreviewSource }) {
   return <PanelBody key={JSON.stringify(source)} source={source} />
+}
+
+/** A viewer that throws while rendering shows a message instead of taking the page down. */
+class PreviewErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? <p role="alert">Could not preview this file.</p> : this.props.children
+  }
 }
 
 /** The <img> is server-rendered and may finish loading before hydration, so onLoad can be missed: check `complete` too. */
@@ -55,8 +66,10 @@ function PanelBody({ source }: { source: PreviewSource }) {
       {...(source.kind === 'sprite' ? { 'data-frame': String(frame) } : {})}
       style={{ width: '100%' }}
     >
-      {source.kind === 'mesh' && <MeshViewer source={source} onRendered={onRendered} />}
-      {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
+      <PreviewErrorBoundary>
+        {(source.kind === 'mesh' || source.kind === 'fbx') && <MeshViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
+      </PreviewErrorBoundary>
       {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}
       {source.kind === 'none' && <p role="status">{source.reason === 'excluded (code)' ? 'excluded (code)' : `No preview: ${source.reason}`}</p>}
     </div>

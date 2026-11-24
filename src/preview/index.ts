@@ -16,7 +16,11 @@ interface FileRow {
   ext?: string | null
   class: string
   status: string
+  size?: number
 }
+
+/** FBX files above this size are not loaded in the browser (contract: docs/contracts/fbx-support.md §3). */
+export const FBX_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const MESH_EXTS = new Set(['glb', 'gltf'])
@@ -119,6 +123,18 @@ async function godot(payload: Payload, file: FileRow): Promise<PreviewSource> {
   return none('no preview for this Godot resource')
 }
 
+async function fbx(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  if (typeof file.size === 'number' && file.size > FBX_PREVIEW_MAX_BYTES) return none('too large to preview (over 128 MB)')
+  const out: PreviewSource = { kind: 'fbx', url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, fileRecordId: file.id }
+  // Units and up axis come from the analyzer when it has run; without them the viewer shows the file as is.
+  const meta = await getMetadata(payload, file.id, 'fbx').catch(() => null)
+  if (meta) {
+    if (typeof meta.unitScaleCm === 'number' && Number.isFinite(meta.unitScaleCm) && meta.unitScaleCm > 0) out.unitScaleCm = meta.unitScaleCm
+    if (typeof meta.upAxis === 'number' && Number.isInteger(meta.upAxis) && meta.upAxis >= 0 && meta.upAxis <= 2) out.upAxis = meta.upAxis
+  }
+  return out
+}
+
 export async function getPreviewSource(payload: Payload, fileRecordId: Id): Promise<PreviewSource> {
   const file = await getFile(payload, fileRecordId)
   if (!file) return none('file not found')
@@ -128,6 +144,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id): Prom
   if (MESH_EXTS.has(ext)) return meshSource(file)
   if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
   try {
+    if (ext === 'fbx') return await fbx(payload, file)
     if (ext === 'yy') return await gamemaker(payload, file)
     if (ext === 'tscn' || ext === 'tres') return await godot(payload, file)
   } catch {

@@ -3,9 +3,13 @@
  * stand-in for the two collections it reads, so no database is needed.
  */
 import type { Payload } from 'payload'
+import * as THREE from 'three'
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { describe, expect, it } from 'vitest'
 
 import { getPreviewSource, mapGltfUri } from '@/preview'
+import { usableUnitScaleCm, wrapFbxForDisplay } from '@/preview/fbxDisplay'
+import { mapFbxUri } from '@/preview/uri'
 
 interface F {
   id: number
@@ -13,6 +17,7 @@ interface F {
   ext: string
   class: 'asset' | 'code' | 'engine-binary'
   status: 'present' | 'missing'
+  size?: number
 }
 interface M {
   fileRecordId: string
@@ -52,6 +57,33 @@ describe('getPreviewSource', () => {
     expect((await getPreviewSource(p, 2)).kind).toBe('none')
     expect((await getPreviewSource(p, 3)).kind).toBe('none')
     expect((await getPreviewSource(p, 99)).kind).toBe('none')
+  })
+
+  it('maps fbx files, with units and up axis from the analyzer when present', async () => {
+    const p = fake([f(40, 'a.fbx', { size: 1000 }), f(41, 'b.fbx', { size: 1000 }), f(42, 'c.FBX', { ext: 'FBX', size: 1000 })], [
+      { fileRecordId: '41', analyzer: 'fbx', data: { unitScaleCm: 0.01, upAxis: 2 } },
+    ])
+    const base = (id: number) => ({ kind: 'fbx', url: `/files/${id}/raw`, resolveBase: `/files/${id}/sibling?ref=`, fileRecordId: id })
+    expect(await getPreviewSource(p, 40)).toEqual(base(40)) // no metadata row: no scaling
+    expect(await getPreviewSource(p, 41)).toEqual({ ...base(41), unitScaleCm: 0.01, upAxis: 2 })
+    expect((await getPreviewSource(p, 42)).kind).toBe('fbx')
+  })
+
+  it('ignores bad fbx metadata values and failed analysis rows', async () => {
+    const p = fake([f(40, 'a.fbx', { size: 10 }), f(41, 'b.fbx', { size: 10 })], [
+      { fileRecordId: '40', analyzer: 'fbx', data: { unitScaleCm: -1, upAxis: 7 } },
+      { fileRecordId: '41', analyzer: 'fbx', data: null, error: 'unsupported ASCII FBX' },
+    ])
+    expect(await getPreviewSource(p, 40)).not.toHaveProperty('unitScaleCm')
+    expect(await getPreviewSource(p, 40)).not.toHaveProperty('upAxis')
+    expect((await getPreviewSource(p, 41)).kind).toBe('fbx')
+  })
+
+  it('refuses fbx files over 128 MiB and allows exactly 128 MiB', async () => {
+    const lim = 128 * 1024 * 1024
+    const p = fake([f(50, 'big.fbx', { size: lim + 1 }), f(51, 'edge.fbx', { size: lim }), f(52, 'x.fbx', { size: 1, class: 'code' })], [])
+    expect(await getPreviewSource(p, 50)).toEqual({ kind: 'none', reason: 'too large to preview (over 128 MB)' })
+    expect((await getPreviewSource(p, 51)).kind).toBe('fbx')
   })
 
   const gm = (data: Record<string, unknown>): M => ({ fileRecordId: '10', analyzer: 'gamemaker', data })
@@ -126,5 +158,74 @@ describe('mapGltfUri', () => {
   })
   it('blocks every external ref for a .glb (no resolve base)', () => {
     expect(mapGltfUri('tex.png', '', main)).toBeNull()
+  })
+})
+
+describe('mapFbxUri (texture refs)', () => {
+  const base = '/files/7/sibling?ref='
+  const main = '/files/7/raw'
+  it('maps Windows and POSIX absolute paths to their base name beside the model', () => {
+    const want = base + encodeURIComponent('tex.png')
+    expect(mapFbxUri('tex.png', base, main)).toBe(want) // what FBXLoader gives for C:\Users\x\tex.png
+    expect(mapFbxUri(String.raw`C:\Users\x\tex.png`, base, main)).toBe(want)
+    expect(mapFbxUri('C:/Users/x/tex.png', base, main)).toBe(want)
+    expect(mapFbxUri('/home/x/tex.png', base, main)).toBe(want)
+  })
+  it.each(['https://evil.test/t.png', 'file:///C:/t.png', 'javascript:alert(1)', '//evil/t.png', 'C:\\Users\\x\\', '/home/x/..', ''])('still blocks %s', (u) => {
+    expect(mapFbxUri(u, base, main)).toBeNull()
+  })
+  it('blocks everything external when there is no resolve base', () => {
+    expect(mapFbxUri(String.raw`C:\a\tex.png`, '', main)).toBeNull()
+  })
+})
+
+describe('FBX display', () => {
+  it('ignores unusable unit scales and clamps the rest', () => {
+    for (const bad of [undefined, null, NaN, Infinity, -100, 0, '5']) expect(usableUnitScaleCm(bad)).toBeUndefined()
+    expect(usableUnitScaleCm(2.54)).toBe(2.54)
+    expect(usableUnitScaleCm(1e9)).toBe(1e4)
+    expect(usableUnitScaleCm(1e-9)).toBe(1e-4)
+    const w = wrapFbxForDisplay(new THREE.Group(), -100, 1)
+    expect(w.scale.toArray()).toEqual([1, 1, 1]) // a negative scale must not flip the model
+    expect(wrapFbxForDisplay(new THREE.Group(), 100, 1).scale.x).toBe(1)
+    expect(wrapFbxForDisplay(new THREE.Group(), 1, 1).scale.x).toBeCloseTo(0.01)
+  })
+
+  // A document with only GlobalSettings: the real FBXLoader decides the Z-up rotation, we must not add a second.
+  const ascii = (up: number) => `; FBX 7.3.0 project file
+FBXHeaderExtension:  {
+	FBXVersion: 7300
+}
+GlobalSettings:  {
+	Version: 1000
+	Properties70:  {
+		P: "UpAxis", "int", "Integer", "",${up}
+		P: "UnitScaleFactor", "double", "Number", "",1
+	}
+}
+Objects:  {
+	NodeAttribute: 1, "NodeAttribute::", "Null" {
+		TypeFlags: "Null"
+	}
+}
+Connections:  {
+	C: "OO",1,0
+}
+`
+  const heightOf = (up: number) => {
+    const bytes = new TextEncoder().encode(ascii(up))
+    const model = new FBXLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, '')
+    model.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 10))) // tall along the file's Z
+    const box = new THREE.Box3().setFromObject(wrapFbxForDisplay(model, 100, up))
+    return box.getSize(new THREE.Vector3())
+  }
+  it('renders a Z-up tall box with its long axis on +Y (rotated once, not twice)', () => {
+    const s = heightOf(2)
+    expect(s.y).toBeCloseTo(10)
+    expect(s.z).toBeCloseTo(1)
+  })
+  it('keeps a Y-up file as it is', () => {
+    const s = heightOf(1)
+    expect(s.z).toBeCloseTo(10)
   })
 })
