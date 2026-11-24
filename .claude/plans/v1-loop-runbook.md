@@ -60,7 +60,7 @@ The loop stops when **all eight steps below are done** and each one's gate passe
 | # | Status | Notes |
 |---|---|---|
 | 1 | **done** | Merged to `main`. Full gate PASS: typecheck, lint, 8 tests, no-code-parsing, licenses (51 shipped packages), package --dir, packaged smoke. Fixes: libSQL dropping busy_timeout after transactions (`src/lib/sqliteBusyTimeout.ts`); schema from committed migrations (push off). License: promise-limit replaced by MIT drop-in `vendor/promise-limit` (npm overrides); stackback no longer ships (test files excluded from tracing). Dev Node 24.20 < Payload's ^24.22.3 (warning only; Electron ships 24.22.3). |
-| 2 | pending | |
+| 2 | **done** | Merged to `main`. `src/storage/`: adapter types, per-OS path mapping (pure, tested for win32/darwin/linux on any OS: UNC, `\?\`, NFC, drive roots, escapes), read-only local adapter (list/stat/openRead/readBytes/hash; links reported, never followed; real-path containment; code files hash-only). New gate `check:fs-boundary`. 49 tests. Local-adapter tests ran on Windows only; macOS/Linux unverified until CI. Watching and ignore rules are step 3. |
 | 3 | pending | |
 | 4 | pending | |
 | 5 | pending | |
