@@ -28,6 +28,10 @@ Runs alongside runbook step 8 on one integration branch with strict file ownersh
 
 Research from public sources only: Autodesk's public product docs, help pages, release notes, and publicly posted screenshots and videos. Output is a **feature gap list** (what ShotGrid lets users do that GameGrid doesn't) and our own UX proposals. Never copy ShotGrid's or Shotgun Toolkit's code, UI layout, icons, names, branding or text; describe features in our own words. Store findings in `docs/research/shotgrid-gaps.md` (links to sources, no copied images).
 
+## Status (2026-11-24)
+
+B1–B9 built and merged with step 8: preferences per profile (server is the source of truth), named profiles with a launch picker for 2+ profiles, viewport settings and five procedural lighting presets (tuned by Rendering with Materials' ranges), virtualised file browser, image thumbnails and background 3D posters (hidden Electron window), native folder picker, live updates over SSE, rescan with progress, job queue with priorities and pause-while-busy, FBX scans on a worker thread. B10: `docs/research/shotgrid-gaps.md` (35 gaps, 9 ranked proposals), none built yet; owner to choose. Guards added: the indexer never watches GameGrid's own data; every mutating route requires same-origin. Test workers capped at 4 (Windows native-addon startup crash).
+
 ## Gates
 
 Each item lands with tests in the area's usual style plus, for UI items, a Playwright check in the packaged app (Bug Fixing). Licenses checked for anything new. Thumbnails and posters: never written inside user folders.

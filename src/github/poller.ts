@@ -1,0 +1,204 @@
+/**
+ * Periodic GitHub polling (no webhooks in v1). Runs only while the app is open: the timer lives
+ * in the server process. Polls the default branch of each local repo the user linked to
+ * "owner/name", stores new commits as source 'github', and never hammers: ETag, rate-limit and
+ * Retry-After waits, and a pause after repeated failures.
+ */
+import type { Payload } from 'payload'
+
+import { explicitRefs } from '../git/scan'
+import { storeCommitsForRepo } from '../git/sync'
+import { GitHubError } from './types'
+import type { GitHostAdapter } from './types'
+
+export const DEFAULT_POLL_MS = 5 * 60 * 1000
+const MAX_FAILURES = 3
+
+export type PollerState = 'idle' | 'polling' | 'needs-signin' | 'not-configured' | 'paused'
+
+export interface PollerStatus {
+  state: PollerState
+  lastRunAt?: string
+  /** Per repo id: when polling may resume after a rate limit or error. */
+  waitingUntil: Record<string, string>
+  failures: Record<string, number>
+}
+
+export interface PollerDeps {
+  payload: Payload
+  adapter: GitHostAdapter
+  intervalMs?: number
+  now?: () => Date
+  /** Injected for tests; defaults to setTimeout. Must return a cancel function. */
+  schedule?: (fn: () => void, ms: number) => () => void
+}
+
+interface RepoRow {
+  id: string
+  githubRepo: string
+  sourceId: string
+  rootRelPath: string
+  etag?: string
+  lastSha?: string
+}
+
+interface Loose {
+  find(a: Record<string, unknown>): Promise<{ docs: Record<string, any>[] }>
+  update(a: Record<string, unknown>): Promise<unknown>
+}
+
+export function createGithubPoller(deps: PollerDeps) {
+  const now = deps.now ?? (() => new Date())
+  const intervalMs = deps.intervalMs ?? DEFAULT_POLL_MS
+  const schedule =
+    deps.schedule ??
+    ((fn, ms) => {
+      const t = setTimeout(fn, ms)
+      t.unref?.()
+      return () => clearTimeout(t)
+    })
+  const db = deps.payload as unknown as Loose
+  const status: PollerStatus = { state: 'idle', waitingUntil: {}, failures: {} }
+  let cancel: (() => void) | undefined
+  let running = false
+  let running_tick: Promise<void> | undefined
+
+  async function linkedRepos(): Promise<RepoRow[]> {
+    const res = await db.find({ collection: 'git-repos', where: { githubRepo: { exists: true } }, limit: 0, pagination: false, depth: 0 })
+    return res.docs
+      .filter((d) => typeof d.githubRepo === 'string' && d.githubRepo)
+      .map((d) => ({
+        id: String(d.id),
+        githubRepo: String(d.githubRepo),
+        sourceId: String(d.sourceId),
+        rootRelPath: String(d.rootRelPath ?? ''),
+        etag: d.githubEtag ?? undefined,
+        lastSha: d.githubLastSha ?? undefined,
+      }))
+  }
+
+  async function pollRepo(r: RepoRow): Promise<void> {
+    const page = await deps.adapter.listCommits(r.githubRepo, { etag: r.etag, untilOid: r.lastSha })
+    const stamp = now().toISOString()
+    if (page.notModified) {
+      await db.update({ collection: 'git-repos', id: r.id, data: { githubLastPollAt: stamp } })
+    } else {
+      await storeCommitsForRepo(
+        deps.payload,
+        r.id,
+        r.sourceId,
+        r.rootRelPath,
+        page.commits.map((c) => ({
+          oid: c.oid,
+          message: c.message,
+          authorName: c.authorName,
+          authoredAt: c.authoredAt,
+          parents: c.parents,
+          changedPaths: [], // the list-commits endpoint doesn't include files
+          explicitRefs: explicitRefs(c.message),
+        })),
+        'github',
+      )
+      await db.update({
+        collection: 'git-repos',
+        id: r.id,
+        data: { githubEtag: page.etag ?? null, githubLastSha: page.commits[0]?.oid ?? r.lastSha ?? null, githubLastPollAt: stamp },
+      })
+    }
+    delete status.failures[r.id]
+    delete status.waitingUntil[r.id]
+    // Remaining 0 on a good response: wait for the reset before the next call.
+    if (page.rateRemaining === 0 && page.rateResetAt) status.waitingUntil[r.id] = page.rateResetAt.toISOString()
+  }
+
+  /** One pass over every linked repo. Safe to call by hand ("refresh now"). */
+  async function tick(): Promise<PollerStatus> {
+    if (status.state === 'paused' || status.state === 'needs-signin' || status.state === 'not-configured') return status
+    if (running_tick) {
+      await running_tick
+      return status
+    }
+    const run = (async () => {
+      status.state = 'polling'
+      status.lastRunAt = now().toISOString()
+      try {
+        if (!(await deps.adapter.isConfigured())) {
+          status.state = 'not-configured'
+          return
+        }
+        for (const r of await linkedRepos()) {
+          const wait = status.waitingUntil[r.id]
+          if (wait && new Date(wait) > now()) continue
+          try {
+            await pollRepo(r)
+          } catch (e) {
+            const kind = e instanceof GitHubError ? e.kind : 'network'
+            if (kind === 'unauthorized') {
+              status.state = 'needs-signin'
+              return
+            }
+            if (kind === 'not_configured') {
+              status.state = 'not-configured'
+              return
+            }
+            if (e instanceof GitHubError && kind === 'rate_limited' && e.retryAt) {
+              status.waitingUntil[r.id] = e.retryAt.toISOString() // waiting is not a failure
+              continue
+            }
+            const n = (status.failures[r.id] ?? 0) + 1
+            status.failures[r.id] = n
+            // Back off 1, 2, 4 ... intervals for this repo.
+            status.waitingUntil[r.id] = new Date(now().getTime() + intervalMs * 2 ** (n - 1)).toISOString()
+            if (n >= MAX_FAILURES) {
+              status.state = 'paused'
+              return
+            }
+          }
+        }
+        status.state = 'idle'
+      } finally {
+        if (status.state === 'polling') status.state = 'idle'
+      }
+    })()
+    running_tick = run
+    try {
+      await run
+    } finally {
+      running_tick = undefined
+    }
+    return status
+  }
+
+  function loop() {
+    if (!running) return
+    cancel = schedule(() => {
+      void tick()
+        .catch(() => undefined)
+        .finally(loop)
+    }, intervalMs)
+  }
+
+  return {
+    tick,
+    getStatus: (): PollerStatus => ({ ...status, waitingUntil: { ...status.waitingUntil }, failures: { ...status.failures } }),
+    /** Starts the timer. The first poll runs after one interval; call tick() for an immediate one. */
+    start() {
+      if (running) return
+      running = true
+      loop()
+    },
+    stop() {
+      running = false
+      cancel?.()
+      cancel = undefined
+    },
+    /** After the user signs in again, fixes the settings, or wants to retry a paused poller. */
+    resume() {
+      status.state = 'idle'
+      status.failures = {}
+      status.waitingUntil = {}
+    },
+  }
+}
+
+export type GithubPoller = ReturnType<typeof createGithubPoller>

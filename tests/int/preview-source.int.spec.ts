@@ -9,7 +9,10 @@ import { describe, expect, it } from 'vitest'
 
 import { getPreviewSource, mapGltfUri } from '@/preview'
 import { usableUnitScaleCm, wrapFbxForDisplay } from '@/preview/fbxDisplay'
+import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
+import { isPosterable, posterCacheKey } from '@/preview/poster'
 import { mapFbxUri } from '@/preview/uri'
+import { defaultViewport, LIGHTING_PRESETS, parseViewport, PRESET_LABELS, viewportSchema } from '@/preview/viewport'
 
 interface F {
   id: number
@@ -227,5 +230,62 @@ Connections:  {
   it('keeps a Y-up file as it is', () => {
     const s = heightOf(1)
     expect(s.z).toBeCloseTo(10)
+  })
+})
+
+describe('viewport preferences', () => {
+  it('defaults when stored values are missing, wrong or hostile', () => {
+    const d = defaultViewport()
+    expect(parseViewport(undefined)).toEqual(d)
+    expect(parseViewport(null)).toEqual(d)
+    expect(parseViewport([1, 2])).toEqual(d)
+    expect(parseViewport('x')).toEqual(d)
+    expect(parseViewport({ orbitSpeed: 'fast', fov: 500, exposure: -1, toneMapping: 'bogus', viewMode: 7, background: 5, lighting: { preset: 'nope', rotationDeg: 999 } })).toEqual(d)
+    expect(() => parseViewport({ __proto__: { x: 1 }, lighting: { constructor: 1 } })).not.toThrow()
+  })
+  it('keeps valid fields and fills the rest', () => {
+    const p = parseViewport({ orbitSpeed: 2.5, grid: false, invertZoom: true, background: { mode: 'solid', color: '#112233' }, lighting: { preset: 'rim', shadows: 'soft', rotationDeg: 90 } })
+    expect(p).toMatchObject({ orbitSpeed: 2.5, grid: false, invertZoom: true, panSpeed: 1, fov: 45 })
+    expect(p.background).toEqual({ mode: 'solid', color: '#112233', color2: '#14161a' })
+    expect(p.lighting).toMatchObject({ preset: 'rim', shadows: 'soft', rotationDeg: 90, ground: true })
+  })
+  it('the schema accepts every default and every preset', () => {
+    expect(viewportSchema.safeParse(defaultViewport()).success).toBe(true)
+    for (const id of LIGHTING_PRESETS) {
+      expect(LIGHTING_PRESET_DATA[id].id).toBe(id)
+      expect(PRESET_LABELS[id]).toBeTruthy()
+      expect(parseViewport({ lighting: { preset: id } }).lighting.preset).toBe(id)
+    }
+  })
+  it('presets use only local, procedural lights', () => {
+    for (const p of Object.values(LIGHTING_PRESET_DATA)) {
+      expect(p.room || p.forms.length > 0).toBe(true)
+      for (const f of p.forms) {
+        expect(f.color).toMatch(/^#[0-9a-f]{6}$/i)
+        expect(f.intensity).toBeGreaterThan(0)
+      }
+      expect(p.key.intensity).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('poster cache key', () => {
+  const sum = 'a'.repeat(64)
+  it('uses thumbnails/<checksum>-poster-512.webp', () => {
+    expect(posterCacheKey(sum)).toBe(`thumbnails/${sum}-poster-512.webp`)
+    expect(posterCacheKey(sum.toUpperCase())).toBe(`thumbnails/${sum}-poster-512.webp`)
+    expect(posterCacheKey(sum, 256)).toBe(`thumbnails/${sum}-poster-256.webp`)
+  })
+  it.each(['', '../x', 'a/b', 'zz'.repeat(20), 'abc', 'a'.repeat(200)])('refuses checksum %s', (c) => {
+    expect(posterCacheKey(c)).toBeNull()
+  })
+  it('refuses silly sizes and knows which sources can have a poster', () => {
+    expect(posterCacheKey(sum, 0)).toBeNull()
+    expect(posterCacheKey(sum, 99999)).toBeNull()
+    expect(posterCacheKey(sum, 12.5)).toBeNull()
+    expect(isPosterable({ kind: 'fbx', url: '', resolveBase: '', fileRecordId: 1 })).toBe(true)
+    expect(isPosterable({ kind: 'mesh', glbUrl: '', resolveBase: '', fileRecordId: 1 })).toBe(true)
+    expect(isPosterable({ kind: 'image', url: '' })).toBe(false)
+    expect(isPosterable({ kind: 'none', reason: 'x' })).toBe(false)
   })
 })

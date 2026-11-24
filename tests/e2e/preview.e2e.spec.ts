@@ -15,6 +15,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+import { ensureProfile } from '../helpers/e2eApp'
+
 import {
   CODE_MARKER,
   CUBE_COLOR,
@@ -107,6 +109,7 @@ test.beforeAll(async () => {
     /^http:\/\/127\.0\.0\.1:\d+/,
   )
   base = new URL(page.url()).origin
+  await ensureProfile(page, base, 'Tester') // the profile gate blocks every page until one is chosen
 
   // Add the folder through the /sources form.
   await page.goto(`${base}/sources`)

@@ -3,8 +3,8 @@
 // EngineParseError, which the runner records as an analysis error row. Never uses the Autodesk
 // FBX SDK. No thumbnail.
 
-import { scanFbx } from '@/engine/fbx'
 import { capText } from '@/engine/limits'
+import { offloadFbxScan } from '@/jobs/offload'
 
 import type { AnalysisResult, Analyzer } from './types'
 
@@ -23,7 +23,9 @@ export const fbxAnalyzer: Analyzer = {
     const bytes = await access.readBytes(file.id, FBX_MAX_BYTES)
     if (signal?.aborted) throw new Error('FBX analysis aborted')
     if (bytes.byteLength > FBX_MAX_BYTES) throw new Error('FBX file exceeds the 400 MiB analysis cap')
-    const s = scanFbx(bytes)
+    // The scan runs on a worker thread when GG_WORKER_DIR is set (in-thread otherwise). The buffer may
+    // be transferred, so `bytes` is not used after this call. Errors keep their name (EngineParseError).
+    const s = await offloadFbxScan(bytes, signal)
     if (signal?.aborted) throw new Error('FBX analysis aborted')
 
     const tags = ['fbx']

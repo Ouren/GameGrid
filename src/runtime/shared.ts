@@ -4,11 +4,12 @@
  */
 import type { Payload } from 'payload'
 
-import { createFileAccess, localAdapter } from '../storage'
-import type { FileAccess } from '../storage'
+import { createCacheStore, createFileAccess, localAdapter } from '../storage'
+import type { CacheStore, FileAccess } from '../storage'
 
 interface Shared {
   __ggFileAccess?: FileAccess
+  __ggCache?: { dir: string; store: CacheStore }
 }
 const G = globalThis as unknown as Shared
 
@@ -22,4 +23,12 @@ export async function resetSharedFileAccess(): Promise<void> {
   const a = G.__ggFileAccess
   G.__ggFileAccess = undefined
   await a?.close().catch(() => undefined)
+}
+
+/** The cache folder (GG_CACHE_DIR), or null when none is configured. Re-created if the setting changes. */
+export function sharedCache(): CacheStore | null {
+  const dir = process.env.GG_CACHE_DIR
+  if (!dir) return null
+  if (G.__ggCache?.dir !== dir) G.__ggCache = { dir, store: createCacheStore({ dir }) }
+  return G.__ggCache.store
 }

@@ -3,6 +3,7 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { AddSourceForm } from '@/components/app/AddSourceForm'
+import { GitRepos } from '@/components/app/GitRepos'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import config from '@/payload.config'
 import { currentOs } from '@/storage/paths'
@@ -50,6 +51,10 @@ export default async function SourcesPage() {
         Add folder
       </Title>
       <AddSourceForm os={os} />
+      <Title order={2} size="h3" mt="xl" mb="sm">
+        Git repositories
+      </Title>
+      <GitRepos />
     </>
   )
 }

@@ -27,11 +27,11 @@ export function TagEditor({ fileId, tags, hidden }: { fileId: number; tags: Edit
               {t.source === 'derived' ? 'derived from the file' : 'added by you'}
             </Text>
             {t.source === 'manual' ? (
-              <Button size="compact-xs" variant="default" disabled={pending} aria-label={`Remove tag ${t.name}`} onClick={() => start(() => resetTag(fileId, t.name))}>
+              <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Remove tag ${t.name}`} onClick={() => start(() => resetTag(fileId, t.name))}>
                 Remove
               </Button>
             ) : (
-              <Button size="compact-xs" variant="default" disabled={pending} aria-label={`Hide tag ${t.name}`} onClick={() => start(() => hideTag(fileId, t.name))}>
+              <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Hide tag ${t.name}`} onClick={() => start(() => hideTag(fileId, t.name))}>
                 Hide
               </Button>
             )}
@@ -49,7 +49,7 @@ export function TagEditor({ fileId, tags, hidden }: { fileId: number; tags: Edit
               <Text span td="line-through">
                 {h}
               </Text>
-              <Button size="compact-xs" variant="default" disabled={pending} aria-label={`Restore tag ${h}`} onClick={() => start(() => resetTag(fileId, h))}>
+              <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Restore tag ${h}`} onClick={() => start(() => resetTag(fileId, h))}>
                 Restore
               </Button>
             </Group>

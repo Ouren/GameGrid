@@ -4,102 +4,129 @@ import { OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
-import { wrapFbxForDisplay } from '@/preview/fbxDisplay'
-import { mapFbxUri, mapGltfUri } from '@/preview/uri'
 import type { PreviewSource } from '@/preview/types'
+import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
+import { defaultViewport, type ToneMappingName, type ViewportPrefs } from '@/preview/viewport'
+
+import { Lighting } from './Lighting'
+import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
+import { ViewportControls } from './ViewportControls'
 
 type MeshSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>
-interface Loaded {
-  scene: THREE.Object3D
-  clips: THREE.AnimationClip[]
+
+const TONE: Record<ToneMappingName, THREE.ToneMapping> = {
+  none: THREE.NoToneMapping,
+  linear: THREE.LinearToneMapping,
+  reinhard: THREE.ReinhardToneMapping,
+  cineon: THREE.CineonToneMapping,
+  aces: THREE.ACESFilmicToneMapping,
+  agx: THREE.AgXToneMapping,
+  neutral: THREE.NeutralToneMapping,
 }
 
-function disposeObject(root: THREE.Object3D): void {
+/** Renderer and camera settings that change live (plain function: mutates three.js objects). */
+function applyRenderSettings(gl: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera, prefs: ViewportPrefs): void {
+  gl.toneMapping = TONE[prefs.toneMapping]
+  gl.toneMappingExposure = prefs.exposure * LIGHTING_PRESET_DATA[prefs.lighting.preset].exposure
+  if (cam.fov !== prefs.fov) {
+    cam.fov = prefs.fov
+    cam.updateProjectionMatrix()
+  }
+}
+
+/** Test hooks on the canvas: the settings last applied (data-applied) and a frame counter (data-frames). */
+function stampCanvas(gl: THREE.WebGLRenderer, key: string | null): void {
+  const d = gl.domElement.dataset
+  if (key !== null) d.applied = key
+  else d.frames = String(Number(d.frames ?? '0') + 1)
+}
+
+function makeChecker(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 512
+  const g = c.getContext('2d')!
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    g.fillStyle = (x + y) % 2 ? '#f2f2f2' : '#3a3a3a'
+    g.fillRect(x * 64, y * 64, 64, 64)
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  return t
+}
+
+function setWireframe(root: THREE.Object3D, on: boolean): void {
   root.traverse((o) => {
-    const mesh = o as THREE.Mesh
-    mesh.geometry?.dispose()
-    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
-    for (const m of mats) {
-      for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
-      m.dispose()
-    }
+    const mats = (o as THREE.Mesh).material
+    for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) (m as THREE.MeshBasicMaterial).wireframe = on
   })
 }
 
-/** Fetches the model through the app's own routes. Sub-resources go through the URI policy. */
-async function loadModel(source: MeshSource, signal: AbortSignal): Promise<Loaded> {
-  const mainUrl = source.kind === 'fbx' ? source.url : source.glbUrl
-  const res = await fetch(mainUrl, { signal })
-  if (!res.ok) throw new Error('model failed to load')
-  const data = await res.arrayBuffer()
-  const manager = new THREE.LoadingManager()
-  const mapUri = source.kind === 'fbx' ? mapFbxUri : mapGltfUri
-  manager.setURLModifier((url) => mapUri(url, source.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
-  if (source.kind === 'fbx') {
-    const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
-    const model = new FBXLoader(manager).parse(data, '')
-    // Display only. FBXLoader already rotates Z-up scenes, so the wrapper must not rotate them again.
-    const wrapper = wrapFbxForDisplay(model, source.unitScaleCm, source.upAxis)
-    return { scene: wrapper, clips: [] } // FBX animation playback is out of v1
-  }
-  const loader = new GLTFLoader(manager)
-  const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
-  return { scene: gltf.scene, clips: gltf.animations }
+function setShadowCasting(root: THREE.Object3D, on: boolean): void {
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) o.castShadow = on
+  })
 }
 
-/** Auto-fits the camera to the model bounds (a plain function: it mutates the three.js camera). */
-function fitCamera(cam: THREE.PerspectiveCamera, scene: THREE.Object3D, controls: { target: THREE.Vector3; update(): void } | null): void {
-  const box = new THREE.Box3().setFromObject(scene)
-  if (box.isEmpty()) return
-  const size = box.getSize(new THREE.Vector3())
-  const center = box.getCenter(new THREE.Vector3())
-  const radius = Math.max(size.length() / 2, 1e-3)
-  const dist = radius / Math.sin((cam.fov * Math.PI) / 360)
-  cam.position.copy(center).add(new THREE.Vector3(1, 0.7, 1).normalize().multiplyScalar(dist * 1.1))
-  cam.near = dist / 100
-  cam.far = dist * 100
-  cam.updateProjectionMatrix()
-  if (controls) {
-    controls.target.copy(center)
-    controls.update()
-  }
+/** Shaded and wireframe use the model's own materials; normals and the UV checker override them. */
+function applyViewMode(scene: THREE.Scene, root: THREE.Object3D, mode: ViewportPrefs['viewMode']): THREE.Material | null {
+  setWireframe(root, mode === 'wireframe')
+  let override: THREE.Material | null = null
+  if (mode === 'normals') override = new THREE.MeshNormalMaterial()
+  else if (mode === 'uv') override = new THREE.MeshBasicMaterial({ map: makeChecker() })
+  scene.overrideMaterial = override
+  return override
 }
 
-function Model({ loaded, clip, playing, wireframe, onFirstFrame }: { loaded: Loaded; clip: number; playing: boolean; wireframe: boolean; onFirstFrame: () => void }) {
-  const { camera, invalidate } = useThree()
+function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame }: { loaded: Loaded; clip: number; playing: boolean; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void }) {
+  const { camera, gl, scene, invalidate } = useThree()
   const controls = useRef<{ target: THREE.Vector3; update(): void } | null>(null)
   const mixer = useRef<THREE.AnimationMixer | null>(null)
   const drawn = useRef(false)
+  const lift = loaded.radius * 0.002
 
   useEffect(() => {
     fitCamera(camera as THREE.PerspectiveCamera, loaded.scene, controls.current)
-  }, [loaded, camera])
+  }, [loaded, camera, resetTick])
 
   useEffect(() => {
-    loaded.scene.traverse((o) => {
-      const mats = (o as THREE.Mesh).material
-      for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) (m as THREE.MeshBasicMaterial).wireframe = wireframe
-    })
+    applyRenderSettings(gl, camera as THREE.PerspectiveCamera, prefs)
+    stampCanvas(gl, JSON.stringify([prefs.lighting, prefs.viewMode, prefs.exposure, prefs.fov, prefs.toneMapping, prefs.grid, prefs.axes, prefs.background]))
     invalidate()
-  }, [loaded, wireframe, invalidate])
+  }, [gl, camera, prefs, invalidate])
+
+  useEffect(() => {
+    const override = applyViewMode(scene, loaded.scene, prefs.viewMode)
+    invalidate()
+    return () => {
+      scene.overrideMaterial = null
+      const m = override as THREE.MeshBasicMaterial | null
+      m?.map?.dispose()
+      override?.dispose()
+    }
+  }, [scene, loaded, prefs.viewMode, invalidate])
+
+  useEffect(() => {
+    setShadowCasting(loaded.scene, prefs.lighting.shadows === 'soft')
+  }, [loaded, prefs.lighting.shadows])
 
   useEffect(() => {
     mixer.current?.stopAllAction()
     mixer.current = null
     const c = loaded.clips[clip]
     if (!c) return
-    const m = new THREE.AnimationMixer(loaded.scene)
+    const m = new THREE.AnimationMixer(loaded.content)
     m.clipAction(c).play()
     mixer.current = m
     return () => {
       m.stopAllAction()
-      m.uncacheRoot(loaded.scene)
+      m.uncacheRoot(loaded.content)
     }
   }, [loaded, clip])
 
   useFrame((_, dt) => {
+    stampCanvas(gl, null)
     if (playing) mixer.current?.update(dt)
     if (!drawn.current) {
       drawn.current = true
@@ -110,19 +137,49 @@ function Model({ loaded, clip, playing, wireframe, onFirstFrame }: { loaded: Loa
   return (
     <>
       <primitive object={loaded.scene} />
-      <OrbitControls ref={controls as never} makeDefault enableDamping={false} />
+      <Lighting prefs={prefs} radius={loaded.radius} />
+      {prefs.grid && <gridHelper args={[loaded.radius * 8, 16, '#777777', '#444444']} position-y={lift} />}
+      {prefs.axes && <axesHelper args={[loaded.radius * 1.2]} position-y={lift * 2} />}
+      <OrbitControls
+        ref={controls as never}
+        makeDefault
+        enableDamping={false}
+        rotateSpeed={prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1)}
+        panSpeed={prefs.panSpeed * (prefs.invertPan ? -1 : 1)}
+        zoomSpeed={prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1)}
+      />
     </>
   )
 }
 
-export function MeshViewer({ source, onRendered }: { source: MeshSource; onRendered: () => void }) {
+const backgroundCss = (b: ViewportPrefs['background']) => (b.mode === 'solid' ? b.color : `linear-gradient(180deg, ${b.color}, ${b.color2})`)
+
+/**
+ * `viewport` is the user's saved preference; quick changes in the panel are applied live, reported
+ * through `onViewportChange`, and replaced whenever a new `viewport` object arrives.
+ */
+export function MeshViewer({ source, onRendered, viewport, onViewportChange }: { source: MeshSource; onRendered: () => void; viewport?: ViewportPrefs; onViewportChange?: (next: ViewportPrefs) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [clip, setClip] = useState(0)
   const [playing, setPlaying] = useState(true)
-  const [wireframe, setWireframe] = useState(false)
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
+  const [resetTick, setResetTick] = useState(0)
+
+  const [base, setBase] = useState(() => viewport ?? defaultViewport())
+  const [seen, setSeen] = useState(viewport)
+  const [local, setLocal] = useState<ViewportPrefs | null>(null)
+  if (viewport !== seen) {
+    setSeen(viewport)
+    setBase(viewport ?? defaultViewport())
+    setLocal(null)
+  }
+  const prefs = local ?? base
+  const change = (next: ViewportPrefs) => {
+    setLocal(next)
+    onViewportChange?.(next)
+  }
 
   useEffect(() => {
     const abort = new AbortController()
@@ -144,8 +201,8 @@ export function MeshViewer({ source, onRendered }: { source: MeshSource; onRende
 
   if (error) return <p role="alert">{error}</p>
   return (
-    <div>
-      <div style={{ height: 400, background: '#2b2f36', position: 'relative' }}>
+    <div data-viewport-preset={prefs.lighting.preset} data-view-mode={prefs.viewMode}>
+      <div style={{ height: 400, background: backgroundCss(prefs.background), position: 'relative' }}>
         {contextLost ? (
           <div role="alert" style={{ color: 'white', padding: 16 }}>
             Preview paused: the graphics context was lost.{' '}
@@ -163,8 +220,9 @@ export function MeshViewer({ source, onRendered }: { source: MeshSource; onRende
           <Canvas
             key={canvasKey}
             frameloop="always"
-            camera={{ fov: 45, position: [2, 2, 2] }}
-            gl={{ preserveDrawingBuffer: true, antialias: true }}
+            shadows
+            camera={{ fov: prefs.fov, position: [2, 2, 2] }}
+            gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
             onCreated={({ gl }) => {
               gl.domElement.addEventListener('webglcontextlost', (e) => {
                 e.preventDefault()
@@ -172,15 +230,19 @@ export function MeshViewer({ source, onRendered }: { source: MeshSource; onRende
               })
             }}
           >
-            <hemisphereLight args={['#ffffff', '#555566', 1.2]} />
-            <directionalLight position={[3, 5, 4]} intensity={2} />
-            {loaded && <Model loaded={loaded} clip={clip} playing={playing} wireframe={wireframe} onFirstFrame={onRendered} />}
+            {loaded && <Model loaded={loaded} clip={clip} playing={playing} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} />}
           </Canvas>
         )}
       </div>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
         <label>
-          <input type="checkbox" checked={wireframe} onChange={(e) => setWireframe(e.target.checked)} aria-label="Wireframe" /> Wireframe
+          <input
+            type="checkbox"
+            checked={prefs.viewMode === 'wireframe'}
+            onChange={(e) => change({ ...prefs, viewMode: e.target.checked ? 'wireframe' : 'shaded' })}
+            aria-label="Wireframe"
+          />{' '}
+          Wireframe
         </label>
         {loaded && loaded.clips.length > 0 && (
           <>
@@ -200,6 +262,7 @@ export function MeshViewer({ source, onRendered }: { source: MeshSource; onRende
           </>
         )}
       </div>
+      <ViewportControls prefs={prefs} onChange={change} onResetView={() => setResetTick((t) => t + 1)} />
     </div>
   )
 }

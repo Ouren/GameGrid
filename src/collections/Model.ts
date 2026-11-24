@@ -9,6 +9,7 @@ import { ValidationError } from 'payload'
 import { customFieldsHook, fieldDefinitionHook } from '../model/customFields'
 import { ignoreSchema, mappingsSchema } from '../model/folderSources'
 import { normalizeTagName, targetKeyOf } from '../model/tags'
+import { APP_DATA_MESSAGE, currentOs, rootHoldsAppData } from '../storage'
 import type { TagTarget } from '../model/tags'
 
 const open = { read: () => true, create: () => true, update: () => true, delete: () => true }
@@ -35,12 +36,16 @@ export const FolderSources: CollectionConfig = {
   access: open,
   hooks: {
     beforeValidate: [
-      ({ data, originalDoc }) => {
+      async ({ data, originalDoc }) => {
         const m = { ...(originalDoc ?? {}), ...(data ?? {}) }
         const maps = mappingsSchema.safeParse(m.mappings)
         if (!maps.success) throw fail('folder-sources', 'mappings', maps.error.issues.map((i) => i.message).join('; '))
         const ig = ignoreSchema.safeParse(m.ignore ?? [])
         if (!ig.success) throw fail('folder-sources', 'ignore', 'must be a list of text patterns')
+        // A folder that is, or sits inside, GameGrid's own data would index the app's database and loop.
+        // (A folder that merely CONTAINS it is fine: the indexer leaves the app's data out.)
+        const mine = maps.data[currentOs()]
+        if (mine && (await rootHoldsAppData(mine))) throw fail('folder-sources', 'mappings', APP_DATA_MESSAGE)
         return data
       },
     ],

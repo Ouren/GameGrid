@@ -72,6 +72,9 @@ export interface Config {
     files: File;
     'file-events': FileEvent;
     'file-metadata': FileMetadatum;
+    profiles: Profile;
+    'git-repos': GitRepo;
+    'git-commits': GitCommit;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -93,6 +96,9 @@ export interface Config {
     files: FilesSelect<false> | FilesSelect<true>;
     'file-events': FileEventsSelect<false> | FileEventsSelect<true>;
     'file-metadata': FileMetadataSelect<false> | FileMetadataSelect<true>;
+    profiles: ProfilesSelect<false> | ProfilesSelect<true>;
+    'git-repos': GitReposSelect<false> | GitReposSelect<true>;
+    'git-commits': GitCommitsSelect<false> | GitCommitsSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -258,6 +264,125 @@ export interface FileMetadatum {
   thumbnailKey?: string | null;
   error?: string | null;
   analyzedAt: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "profiles".
+ */
+export interface Profile {
+  id: number;
+  name: string;
+  color?: string | null;
+  preferences?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  recentItems?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "git-repos".
+ */
+export interface GitRepo {
+  id: number;
+  sourceId: string;
+  rootRelPath?: string | null;
+  defaultBranch?: string | null;
+  headOid?: string | null;
+  refsHash?: string | null;
+  branches?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  tags?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  truncated?: boolean | null;
+  lastScanAt?: string | null;
+  githubRepo?: string | null;
+  originSuggestion?: string | null;
+  githubEtag?: string | null;
+  githubLastPollAt?: string | null;
+  githubLastSha?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "git-commits".
+ */
+export interface GitCommit {
+  id: number;
+  repo: number | GitRepo;
+  oid: string;
+  message?: string | null;
+  authorName?: string | null;
+  authoredAt?: string | null;
+  parents?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  changedPaths?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  linkedFiles?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  explicitRefs?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  source: 'local' | 'github';
   updatedAt: string;
   createdAt: string;
 }
@@ -523,6 +648,18 @@ export interface PayloadLockedDocument {
         value: number | FileMetadatum;
       } | null)
     | ({
+        relationTo: 'profiles';
+        value: number | Profile;
+      } | null)
+    | ({
+        relationTo: 'git-repos';
+        value: number | GitRepo;
+      } | null)
+    | ({
+        relationTo: 'git-commits';
+        value: number | GitCommit;
+      } | null)
+    | ({
         relationTo: 'folder-sources';
         value: number | FolderSource;
       } | null)
@@ -686,6 +823,58 @@ export interface FileMetadataSelect<T extends boolean = true> {
   thumbnailKey?: T;
   error?: T;
   analyzedAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "profiles_select".
+ */
+export interface ProfilesSelect<T extends boolean = true> {
+  name?: T;
+  color?: T;
+  preferences?: T;
+  recentItems?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "git-repos_select".
+ */
+export interface GitReposSelect<T extends boolean = true> {
+  sourceId?: T;
+  rootRelPath?: T;
+  defaultBranch?: T;
+  headOid?: T;
+  refsHash?: T;
+  branches?: T;
+  tags?: T;
+  truncated?: T;
+  lastScanAt?: T;
+  githubRepo?: T;
+  originSuggestion?: T;
+  githubEtag?: T;
+  githubLastPollAt?: T;
+  githubLastSha?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "git-commits_select".
+ */
+export interface GitCommitsSelect<T extends boolean = true> {
+  repo?: T;
+  oid?: T;
+  message?: T;
+  authorName?: T;
+  authoredAt?: T;
+  parents?: T;
+  changedPaths?: T;
+  linkedFiles?: T;
+  explicitRefs?: T;
+  source?: T;
   updatedAt?: T;
   createdAt?: T;
 }

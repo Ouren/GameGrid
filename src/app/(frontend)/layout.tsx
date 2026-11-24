@@ -1,26 +1,51 @@
 import '@mantine/core/styles.css'
 import './styles.css'
 
-import { ColorSchemeScript, MantineProvider, mantineHtmlProps } from '@mantine/core'
+import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core'
+import { cookies } from 'next/headers'
+import { getPayload } from 'payload'
 import React from 'react'
 
 import { AppFrame } from '@/components/app/AppFrame'
+import config from '@/payload.config'
+import { PrefsProvider } from '@/prefs/PrefsProvider'
+import { parsePrefs } from '@/prefs/schema'
+import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
 
 export const metadata = {
   description: 'Local-first production tracker for games.',
   title: 'GameGrid',
 }
 
-export default function RootLayout(props: { children: React.ReactNode }) {
+// The stored preferences are read on every request, so the first paint already has the right theme.
+export const dynamic = 'force-dynamic'
+
+export default async function RootLayout(props: { children: React.ReactNode }) {
+  let profileId = 'default'
+  let raw: unknown = {}
+  try {
+    const jar = await cookies()
+    const wanted = jar.get(PROFILE_COOKIE)?.value
+    const payload = await getPayload({ config: await config })
+    const profile = await getCurrentProfile({ headers: new Headers(wanted ? { cookie: `${PROFILE_COOKIE}=${encodeURIComponent(wanted)}` } : {}) }, payload)
+    profileId = String(profile.id)
+    raw = profile.preferences
+  } catch {
+    // Preferences must never stop the app from starting: fall back to the defaults.
+  }
+  const prefs = parsePrefs(raw)
+  const theme = prefs.appearance.theme
+  const force = theme === 'system' ? undefined : theme
+
   return (
-    <html lang="en" {...mantineHtmlProps}>
+    <html lang="en" {...mantineHtmlProps} data-mantine-color-scheme={force} data-density={prefs.density} data-motion={prefs.motion === 'reduce' ? 'reduce' : undefined}>
       <head>
-        <ColorSchemeScript defaultColorScheme="auto" />
+        <ColorSchemeScript defaultColorScheme="auto" forceColorScheme={force} />
       </head>
       <body>
-        <MantineProvider defaultColorScheme="auto">
+        <PrefsProvider initialPrefs={prefs} profileId={profileId}>
           <AppFrame>{props.children}</AppFrame>
-        </MantineProvider>
+        </PrefsProvider>
       </body>
     </html>
   )

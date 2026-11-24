@@ -1,11 +1,17 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { deflateSync } from 'node:zlib'
 
-import { describe, expect, it } from 'vitest'
+import { build } from 'esbuild'
+
+import { afterAll, describe, expect, it } from 'vitest'
 
 import type { FileDoc } from '@/analysis'
 import { fbxAnalyzer } from '@/analysis/fbx'
 import { EngineParseError } from '@/engine/errors'
 import { FBX_LIMITS, scanFbx } from '@/engine/fbx'
+import { closeWorkers } from '@/jobs/offload'
 
 // A tiny byte builder, local to this spec, for exact-count tests. No real assets.
 
@@ -448,4 +454,38 @@ describe('fbxAnalyzer', () => {
     ac.abort()
     await expect(fbxAnalyzer.analyze({ file: doc('fbx'), access: access(fbx([objects(TRI)])), signal: ac.signal })).rejects.toThrow(/aborted/)
   })
+})
+
+describe('fbxAnalyzer on a worker thread (GG_WORKER_DIR)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-fbx-worker-'))
+  const prev = process.env.GG_WORKER_DIR
+  afterAll(async () => {
+    await closeWorkers()
+    if (prev === undefined) delete process.env.GG_WORKER_DIR
+    else process.env.GG_WORKER_DIR = prev
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('gives the same result as in-thread, and parse errors keep the EngineParseError name', async () => {
+    await build({
+      entryPoints: [path.join(process.cwd(), 'src/jobs/workers/fbxScan.worker.ts')],
+      outfile: path.join(dir, 'fbxScan.worker.cjs'),
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      logLevel: 'silent',
+    })
+    const doc = { id: 1, ext: 'fbx' } as unknown as FileDoc
+    const access = (b: Uint8Array) => ({ async readBytes() { return b.slice() } }) as never
+    const good = fbx([objects(TRI, mesh(2, [1, 2, 3, 4, 5, 6, 7, 8, 9], [0, 1, -3]))])
+    const inThread = await fbxAnalyzer.analyze({ file: doc, access: access(good) })
+    process.env.GG_WORKER_DIR = dir
+    const viaWorker = await fbxAnalyzer.analyze({ file: doc, access: access(good) })
+    expect(viaWorker).toEqual(inThread)
+    // name, not instanceof: the error was rebuilt on this side of the worker boundary
+    const bad = await fbxAnalyzer.analyze({ file: doc, access: access(new TextEncoder().encode('; FBX 7.3.0\n')) }).catch((e: Error) => e)
+    expect(bad).toBeInstanceOf(Error)
+    expect((bad as Error).name).toBe('EngineParseError')
+    expect((bad as Error).message).toMatch(/ascii fbx unsupported/)
+  }, 30_000)
 })

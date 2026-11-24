@@ -1,9 +1,12 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { PreviewSource } from '@/preview/types'
+import { parseViewport, type ViewportPrefs } from '@/preview/viewport'
+
+import { useViewportPrefs } from './useViewportPrefs'
 
 // Viewers touch WebGL, so they load on the client only.
 const MeshViewer = dynamic(() => import('./MeshViewer').then((m) => m.MeshViewer), { ssr: false })
@@ -16,8 +19,8 @@ const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 
  * data-testid="preview", data-kind, data-rendered ("true" after the first frame with content),
  * data-frame (sprites: current frame index). A new source remounts the body, which resets them.
  */
-export function PreviewPanel({ source }: { source: PreviewSource }) {
-  return <PanelBody key={JSON.stringify(source)} source={source} />
+export function PreviewPanel({ source, viewport, onViewportChange }: { source: PreviewSource; viewport?: unknown; onViewportChange?: (next: ViewportPrefs) => void }) {
+  return <PanelBody key={JSON.stringify(source)} source={source} viewport={viewport} onViewportChange={onViewportChange} />
 }
 
 /** A viewer that throws while rendering shows a message instead of taking the page down. */
@@ -52,7 +55,15 @@ function ImagePreview({ url, onRendered }: { url: string; onRendered: () => void
   )
 }
 
-function PanelBody({ source }: { source: PreviewSource }) {
+function PanelBody({ source, viewport, onViewportChange }: { source: PreviewSource; viewport?: unknown; onViewportChange?: (next: ViewportPrefs) => void }) {
+  // `viewport` is the stored `viewport` preference (any shape): invalid parts fall back to defaults.
+  // Keyed by the serialized value, so a new object with equal content does not reset the viewer.
+  // An explicit `viewport` prop wins; otherwise the user's saved preference from PrefsProvider (if any).
+  const stored = useViewportPrefs()
+  const effective = viewport ?? stored.viewport
+  const onChange = onViewportChange ?? stored.save
+  const viewportKey = JSON.stringify(effective ?? null)
+  const prefs = useMemo(() => parseViewport(JSON.parse(viewportKey)), [viewportKey])
   const [rendered, setRendered] = useState(false)
   const [frame, setFrame] = useState(0)
   const onRendered = useCallback(() => setRendered(true), [])
@@ -67,7 +78,7 @@ function PanelBody({ source }: { source: PreviewSource }) {
       style={{ width: '100%' }}
     >
       <PreviewErrorBoundary>
-        {(source.kind === 'mesh' || source.kind === 'fbx') && <MeshViewer source={source} onRendered={onRendered} />}
+        {(source.kind === 'mesh' || source.kind === 'fbx') && <MeshViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} />}
         {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
       </PreviewErrorBoundary>
       {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}

@@ -20,6 +20,9 @@ export function TagChips({ tags }: { tags: TagChipData[] }) {
           aria-label={`${t.name}, ${t.source === 'derived' ? 'derived' : 'added by you'}${t.overridden && t.source === 'derived' ? ', kept by you' : ''}`}
         >
           {t.name}
+          <span aria-hidden="true" style={{ opacity: 0.8, marginLeft: 4 }}>
+            {t.source === 'derived' ? (t.overridden ? '· kept' : '· auto') : '· you'}
+          </span>
         </Badge>
       ))}
     </Group>

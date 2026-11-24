@@ -16,6 +16,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 import { isCodeFile } from '../lib/codeFiles'
+import { APP_DATA_MESSAGE, ownedMatcher, resolveAppOwned, rootHoldsAppData } from './appData'
 import { assertRelPath, currentOs, OutsideRootError, rootFor, toAbs, toRel } from './paths'
 import type {
   FileStat, FolderSource, ListOptions, MountedRoot, RelPath, StorageAdapter, WatchEvent, WatchHandle, WatchOptions,
@@ -82,6 +83,8 @@ class LocalRoot implements MountedRoot {
     readonly caseSensitive: boolean,
     private readonly root: string,
     private readonly realRoot: string,
+    /** GameGrid's own folders and database inside this root: never listed, never watched. */
+    private readonly isAppOwned: (rel: string) => boolean = () => false,
   ) {}
 
   private abs(rel: RelPath): string {
@@ -129,7 +132,7 @@ class LocalRoot implements MountedRoot {
         }
         signal?.throwIfAborted()
         const st = toFileStat(rel, s)
-        if (exclude?.(rel, st.kind)) continue // pruned: an excluded folder is never entered
+        if (this.isAppOwned(rel) || exclude?.(rel, st.kind)) continue // pruned: an excluded folder is never entered
         yield st
         if (s.isDirectory()) yield* walk.call(this, rel)
       }
@@ -197,7 +200,9 @@ class LocalRoot implements MountedRoot {
       awaitWriteFinish: writeFinishMs > 0 ? { stabilityThreshold: writeFinishMs, pollInterval: Math.max(10, Math.min(100, writeFinishMs / 2)) } : false,
       ignored: (p: string, stats?: fs.Stats) => {
         const rel = toRelOrNull(p)
-        if (rel === null || rel === '' || !opts.exclude) return false
+        if (rel === null || rel === '') return false
+        if (this.isAppOwned(rel)) return true
+        if (!opts.exclude) return false
         // Without stats, assume a file; a folder pattern still matches through its parent path.
         return opts.exclude(rel, stats?.isDirectory() ? 'dir' : 'file')
       },
@@ -238,6 +243,10 @@ export const localAdapter: StorageAdapter = {
     }
     if (!s.isDirectory()) throw new RootUnavailableError(source.id, `${root} is not a folder`)
     const caseSensitive = source.caseSensitive === 'auto' ? await probeCaseSensitive(root) : source.caseSensitive
-    return new LocalRoot(source, caseSensitive, root, await fs.promises.realpath(/* turbopackIgnore: true */ root))
+    const realRoot = await fs.promises.realpath(/* turbopackIgnore: true */ root)
+    // The app's own data folders can never be a source, or be inside one.
+    if (await rootHoldsAppData(realRoot)) throw new RootUnavailableError(source.id, APP_DATA_MESSAGE)
+    const isAppOwned = ownedMatcher(await resolveAppOwned(), realRoot, caseSensitive)
+    return new LocalRoot(source, caseSensitive, root, realRoot, isAppOwned)
   },
 }

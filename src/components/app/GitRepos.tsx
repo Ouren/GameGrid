@@ -1,0 +1,199 @@
+'use client'
+
+import { Alert, Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core'
+import React, { useCallback, useEffect, useState } from 'react'
+
+import { useModalPause } from './runtimeActivity'
+
+interface Repo {
+  id: number | string
+  sourceId: string
+  rootRelPath?: string | null
+  defaultBranch?: string | null
+  githubRepo?: string | null
+  originSuggestion?: string | null
+  lastScanAt?: string | null
+}
+interface Commit {
+  id: number | string
+  oid: string
+  message?: string | null
+  authorName?: string | null
+  authoredAt?: string | null
+  source: 'local' | 'github'
+}
+
+const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+async function setLink(id: Repo['id'], githubRepo: string | null): Promise<string | null> {
+  try {
+    const res = await fetch(`/git/repos/${encodeURIComponent(String(id))}/github`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ githubRepo }),
+    })
+    if (res.ok) return null
+    const b = (await res.json().catch(() => ({}))) as { error?: string }
+    return b.error === 'not owner/name' ? 'Use the form owner/name.' : b.error === 'no such repo' ? 'That repository is no longer indexed.' : 'Could not save the link.'
+  } catch {
+    return 'Could not save the link.'
+  }
+}
+
+function Commits({ repoId }: { repoId: Repo['id'] }) {
+  const [rows, setRows] = useState<Commit[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let stop = false
+    void fetch(`/api/git-commits?where[repo][equals]=${encodeURIComponent(String(repoId))}&sort=-authoredAt&limit=20&depth=0`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('bad'))))
+      .then((b: { docs: Commit[] }) => !stop && setRows(b.docs))
+      .catch(() => !stop && setFailed(true))
+    return () => {
+      stop = true
+    }
+  }, [repoId])
+  if (failed) return <Text size="sm">Could not load commits.</Text>
+  if (!rows) return <Text size="sm">Loading commits&hellip;</Text>
+  if (rows.length === 0) return <Text size="sm">No commits found.</Text>
+  return (
+    <ul style={{ margin: 0, paddingLeft: 18 }} aria-label="Recent commits" data-testid="git-commits">
+      {rows.map((c) => (
+        <li key={c.id}>
+          <Text span size="sm">
+            {(c.message ?? '').split('\n')[0] || '(no message)'}
+          </Text>{' '}
+          <Text span size="xs" c="dimmed">
+            {c.oid.slice(0, 7)} &middot; {c.authorName ?? 'unknown'} &middot; {c.authoredAt ? new Date(c.authoredAt).toLocaleDateString() : ''} &middot; {c.source}
+          </Text>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function RepoCard({ repo, onChanged }: { repo: Repo; onChanged: () => void }) {
+  const [confirming, setConfirming] = useState<null | { kind: 'link'; value: string } | { kind: 'unlink' }>(null)
+  const [manual, setManual] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [showCommits, setShowCommits] = useState(false)
+  const place = repo.rootRelPath ? repo.rootRelPath : '(source root)'
+  useModalPause(confirming !== null)
+
+  async function apply() {
+    if (!confirming) return
+    const err = await setLink(repo.id, confirming.kind === 'link' ? confirming.value : null)
+    setError(err)
+    if (!err) {
+      setConfirming(null)
+      setManual('')
+      onChanged()
+    }
+  }
+
+  return (
+    <Stack gap="xs" data-testid="git-repo" p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4 }}>
+      <Group gap="xs">
+        <Text fw={600}>{place}</Text>
+        {repo.defaultBranch ? <Badge variant="light">{repo.defaultBranch}</Badge> : null}
+        {repo.githubRepo ? (
+          <Badge variant="light" color="green" aria-label={`Linked to GitHub repository ${repo.githubRepo}`}>
+            GitHub: {repo.githubRepo}
+          </Badge>
+        ) : (
+          <Badge variant="outline" color="gray">
+            Not linked to GitHub
+          </Badge>
+        )}
+      </Group>
+
+      {confirming ? (
+        <Alert role="alertdialog" aria-label="Confirm GitHub link" title={confirming.kind === 'link' ? `Link this folder to ${confirming.value}?` : `Remove the link to ${repo.githubRepo}?`} data-testid="git-confirm">
+          <Text size="sm" mb="xs">
+            {confirming.kind === 'link' ? 'GameGrid will then check that repository on GitHub for new commits. You can unlink it at any time.' : 'GameGrid will stop checking GitHub for this folder. Local commits stay.'}
+          </Text>
+          <Group>
+            <Button size="compact-sm" onClick={() => void apply()} data-testid="git-confirm-yes">
+              {confirming.kind === 'link' ? 'Link' : 'Unlink'}
+            </Button>
+            <Button size="compact-sm" variant="default" onClick={() => setConfirming(null)}>
+              Cancel
+            </Button>
+          </Group>
+        </Alert>
+      ) : (
+        <Group gap="xs" align="flex-end">
+          {!repo.githubRepo && repo.originSuggestion ? (
+            <Button size="compact-sm" variant="default" onClick={() => setConfirming({ kind: 'link', value: repo.originSuggestion! })} data-testid="git-suggest">
+              Link to {repo.originSuggestion} (suggested from the git remote)
+            </Button>
+          ) : null}
+          {repo.githubRepo ? (
+            <Button size="compact-sm" variant="default" onClick={() => setConfirming({ kind: 'unlink' })} data-testid="git-unlink">
+              Unlink
+            </Button>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!OWNER_NAME.test(manual.trim())) setError('Use the form owner/name.')
+                else {
+                  setError(null)
+                  setConfirming({ kind: 'link', value: manual.trim() })
+                }
+              }}
+            >
+              <Group gap="xs" align="flex-end">
+                <TextInput size="xs" label="Or type owner/name" value={manual} onChange={(e) => setManual(e.currentTarget.value)} data-testid="git-manual" />
+                <Button size="compact-sm" type="submit" variant="default">
+                  Review
+                </Button>
+              </Group>
+            </form>
+          )}
+          <Button size="compact-sm" variant="subtle" onClick={() => setShowCommits((v) => !v)} aria-expanded={showCommits}>
+            {showCommits ? 'Hide commits' : 'Show commits'}
+          </Button>
+        </Group>
+      )}
+      {error ? (
+        <Text size="sm" c="red" role="alert">
+          {error}
+        </Text>
+      ) : null}
+      {showCommits ? <Commits repoId={repo.id} /> : null}
+    </Stack>
+  )
+}
+
+/** Git repositories found inside the folder sources, with the confirm step for linking one to GitHub. */
+export function GitRepos() {
+  const [repos, setRepos] = useState<Repo[] | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch('/api/git-repos?limit=100&depth=0&sort=rootRelPath', { cache: 'no-store' })
+      if (!res.ok) throw new Error('bad')
+      setRepos(((await res.json()) as { docs: Repo[] }).docs)
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    }
+  }, [])
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 0)
+    return () => clearTimeout(t)
+  }, [load])
+
+  if (failed) return <Text size="sm">Git repositories are not available.</Text>
+  if (!repos) return <Text size="sm">Loading repositories&hellip;</Text>
+  if (repos.length === 0) return <Text size="sm">No git repositories found in your folders.</Text>
+  return (
+    <Stack gap="sm" data-testid="git-repos">
+      {repos.map((r) => (
+        <RepoCard key={r.id} repo={r} onChanged={() => void load()} />
+      ))}
+    </Stack>
+  )
+}

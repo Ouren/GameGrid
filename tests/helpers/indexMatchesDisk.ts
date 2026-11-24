@@ -448,4 +448,11 @@ export async function probeWatcher(payload: Payload, env: Env, timeoutMs = 30_00
     },
     { timeoutMs, intervalMs: 50, description: 'the watcher to deliver its first event' },
   )
+  // Earlier probes can still be in flight: wait until every probe written is indexed, so a snapshot
+  // taken right after this returns is stable (a late probe landing after it caused 12 != 11 under load).
+  await waitFor(async () => (await fetchFiles(payload, env.sourceId)).filter((r) => r.relPath.startsWith('probe/')).length >= i, {
+    timeoutMs,
+    intervalMs: 50,
+    description: 'all probe files to be indexed',
+  })
 }

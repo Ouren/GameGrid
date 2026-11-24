@@ -1,11 +1,12 @@
-import { Code, Divider, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Code, Divider, Stack, Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { FocusReporter } from '@/components/app/runtimeActivity'
 import { TagEditor } from '@/components/app/TagEditor'
-import { PreviewPanel } from '@/components/preview/PreviewPanel'
+import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { effectiveTags } from '@/model'
 import config from '@/payload.config'
 import { getPreviewSource } from '@/preview'
@@ -40,6 +41,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
 
   return (
     <Stack gap="lg">
+      <FocusReporter fileId={id} />
       <div>
         <Link className="gg-link" href="/files">
           Back to files
@@ -54,7 +56,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <Title order={2} size="h3" id="preview-h" mb="xs">
           Preview
         </Title>
-        {source ? <PreviewPanel source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
+        {source ? <PreviewWithPrefs source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
       </section>
 
       <section aria-labelledby="tags-h">

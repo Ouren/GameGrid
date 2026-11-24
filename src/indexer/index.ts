@@ -7,9 +7,9 @@ import type { Payload } from 'payload'
 
 import type { FolderSource, MountedRoot, StorageAdapter, WatchHandle } from '../storage'
 import { markOffline, reconcileRoot } from './reconcile'
-import type { ReconcileReport } from './reconcile'
+import type { IndexerChange, ReconcileReport, ScanProgress } from './reconcile'
 
-export type { ReconcileReport } from './reconcile'
+export type { IndexerChange, ReconcileReport, ScanProgress } from './reconcile'
 
 export interface IndexerOptions {
   payload: Payload
@@ -33,6 +33,10 @@ export interface IndexerEvents {
   rootLost: { reason: string }
   rootRestored: Record<string, never>
   overflow: { queued: number }
+  /** While a scan runs: how far it is. */
+  progress: ScanProgress
+  /** After a scan that changed the index: what changed, per file. */
+  changes: { changes: IndexerChange[] }
 }
 export type IndexerEventName = keyof IndexerEvents
 
@@ -182,7 +186,13 @@ export function createIndexer(opts: IndexerOptions): Indexer {
       if (!(await ensureMounted())) return emptyReport(1)
       let report: ReconcileReport
       try {
-        report = await reconcileRoot({ payload, root: root!, signal: abort.signal })
+        report = await reconcileRoot({
+          payload,
+          root: root!,
+          signal: abort.signal,
+          onProgress: (p) => emit('progress', p),
+          onChanges: (changes) => emit('changes', { changes }),
+        })
       } catch (e) {
         if (abort.signal.aborted) throw e
         // The root vanished mid-scan (or cannot be read): treat it as lost, not as an empty folder.

@@ -1,0 +1,81 @@
+/**
+ * Shared helpers for the packaged-app Playwright specs (UX backlog checks): find the packaged
+ * executable from release/latest.txt, launch it with a given GG_USER_DATA, add a folder through
+ * the /sources form, and wait for /runtime/status to settle. Every wait is a wait-for-condition.
+ */
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test'
+import fs from 'fs'
+import path from 'path'
+
+export function packagedExecutable(): string {
+  const latest = path.resolve('release', 'latest.txt')
+  const release = fs.existsSync(latest) ? fs.readFileSync(latest, 'utf8').trim() : path.resolve('release')
+  const exe = {
+    win32: () => path.join(release, 'win-unpacked', 'GameGrid.exe'),
+    darwin: () => {
+      const dir = fs.readdirSync(release).find((d) => d.startsWith('mac'))
+      return path.join(release, dir ?? 'mac', 'GameGrid.app', 'Contents', 'MacOS', 'GameGrid')
+    },
+    linux: () => path.join(release, 'linux-unpacked', 'gamegrid'),
+  }[process.platform as 'win32' | 'darwin' | 'linux']?.()
+  if (!exe || !fs.existsSync(exe)) throw new Error(`Packaged app not found at ${exe}. Run "npm run package:dir" first.`)
+  return exe
+}
+
+export interface Launched {
+  app: ElectronApplication
+  page: Page
+  base: string
+}
+
+/** Launches the packaged app on `userData` (reuse the same folder to test a restart). */
+export async function launchApp(userData: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
+  const app = await electron.launch({
+    executablePath: packagedExecutable(),
+    // WebGL must work without a real GPU: let Chromium fall back to SwiftShader.
+    args: ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],
+    env: { ...process.env, ...extraEnv, GG_USER_DATA: userData } as Record<string, string>,
+    timeout: 120_000,
+  })
+  const page = await app.firstWindow()
+  await expect.poll(() => page.url(), { timeout: 120_000, message: 'the window to load the local server' }).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
+  return { app, page, base: new URL(page.url()).origin }
+}
+
+/** Adds a folder through the /sources form. */
+export async function addFolder(page: Page, base: string, name: string, folder: string): Promise<void> {
+  await page.goto(`${base}/sources`)
+  await page.getByTestId('add-source-name').or(page.getByLabel(/name/i)).first().fill(name)
+  await page.getByTestId('add-source-path').or(page.getByLabel(/path/i)).first().fill(folder)
+  await page.getByTestId('add-source-submit').or(page.getByRole('button', { name: /add folder/i })).first().click()
+  await expect(page.getByTestId('source-row').filter({ hasText: name }).or(page.getByText(name)).first()).toBeVisible()
+}
+
+/** Waits until every source is watching with nothing pending. */
+export async function waitSettled(page: Page, base: string, timeout = 180_000): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const res = await page.request.get(`${base}/runtime/status`)
+        if (!res.ok()) return false
+        const sources = ((await res.json()) as { sources?: { state: string; lastReconcile?: unknown; pendingAnalysis: number }[] }).sources ?? []
+        return sources.length > 0 && sources.every((s) => s.state === 'watching' && !!s.lastReconcile && s.pendingAnalysis === 0)
+      },
+      { timeout, intervals: [500, 1000], message: '/runtime/status to settle' },
+    )
+    .toBe(true)
+}
+
+/** Creates the first profile when the "Create your profile" gate is showing. */
+export async function ensureProfile(page: Page, base: string, name: string): Promise<void> {
+  await page.goto(base)
+  const gate = page.getByTestId('profile-gate')
+  if (await gate.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await page.getByTestId('profile-new-name').fill(name)
+    await page.getByTestId('profile-create').click()
+    await expect(gate).toBeHidden({ timeout: 30_000 })
+  }
+}
+
+/** The Mantine colour scheme currently applied to <html>. */
+export const colorScheme = (page: Page) => page.evaluate(() => document.documentElement.getAttribute('data-mantine-color-scheme'))
