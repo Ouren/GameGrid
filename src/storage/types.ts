@@ -1,0 +1,60 @@
+/**
+ * Storage adapter contract (docs/areas/file-io.md §2). Everything above src/storage sees only
+ * these types: root-relative paths, async and streamed, with no OS paths, file descriptors or
+ * Node fs.Stats, so a cloud backend can implement the same interface later.
+ *
+ * v1 is read-only: GameGrid tracks files, it never writes, renames or deletes inside user roots.
+ */
+
+/** Root-relative path: POSIX separators, NFC, no leading "/", no "." or ".." segments. "" is the root. */
+export type RelPath = string & { readonly __brand: 'RelPath' }
+
+export type OsKey = 'win32' | 'darwin' | 'linux'
+
+export interface FolderSource {
+  /** Stable id, stored on every file record. */
+  id: string
+  name: string
+  /** Where this root lives on each OS, e.g. { win32: 'D:\\Art', darwin: '/Volumes/Art' }. */
+  mappings: Partial<Record<OsKey, string>>
+  /** 'auto' probes the filesystem when the root is mounted. */
+  caseSensitive: 'auto' | boolean
+}
+
+export interface FileStat {
+  rel: RelPath
+  /** Links (symlinks, junctions) are reported but never followed in v1. */
+  kind: 'file' | 'dir' | 'link'
+  size: number
+  mtimeMs: number
+  /** Platform file identity when available (dev:ino), for rename detection. */
+  fileId?: string
+}
+
+export interface ListOptions {
+  signal?: AbortSignal
+  /** Called for folders that can't be read (permissions, vanished mid-scan); listing goes on. */
+  onError?: (rel: RelPath, error: Error) => void
+}
+
+export interface MountedRoot {
+  readonly source: FolderSource
+  /** Resolved from source.caseSensitive at mount time. */
+  readonly caseSensitive: boolean
+  /** Depth-first, streamed, so huge trees never sit in memory. Does not descend into links. */
+  list(opts?: ListOptions): AsyncIterable<FileStat>
+  stat(rel: RelPath): Promise<FileStat | null>
+  /** Streams a file for parsers. Refuses code files and anything resolving outside the root. */
+  openRead(rel: RelPath, range?: { start: number; end?: number }): Promise<ReadableStream<Uint8Array>>
+  /** Whole small file, with a hard cap. Same refusals as openRead. */
+  readBytes(rel: RelPath, maxBytes?: number): Promise<Uint8Array>
+  /** Content hash as "sha256:<hex>". Allowed for code files: bytes are hashed, never parsed. */
+  hash(rel: RelPath, signal?: AbortSignal): Promise<string>
+  unmount(): Promise<void>
+}
+
+export interface StorageAdapter {
+  readonly kind: 'local'
+  readonly capabilities: { watch: boolean; fileIds: boolean; rangeReads: boolean }
+  mount(source: FolderSource): Promise<MountedRoot>
+}

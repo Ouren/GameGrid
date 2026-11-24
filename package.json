@@ -22,7 +22,9 @@
     "test": "cross-env NODE_OPTIONS=--no-deprecation vitest run --config ./vitest.config.mts",
     "check:licenses": "node scripts/check-licenses.mjs",
     "check:no-code-parsing": "node scripts/check-no-code-parsing.mjs",
-    "gate:step1": "npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:licenses && npm run package:dir && npm run smoke:packaged"
+    "gate:step1": "npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:licenses && npm run package:dir && npm run smoke:packaged",
+    "check:fs-boundary": "node scripts/check-fs-boundary.mjs",
+    "gate:step2": "npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:fs-boundary && npm run check:licenses"
   },
   "dependencies": {
     "@payloadcms/db-sqlite": "3.94.1",
