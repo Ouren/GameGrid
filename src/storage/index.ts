@@ -1,6 +1,12 @@
 // Public surface of the storage layer. Code outside src/storage imports from here only.
 // toAbs is deliberately not exported: OS paths stay inside the adapter.
-export type { FileStat, FolderSource, ListOptions, MountedRoot, OsKey, RelPath, StorageAdapter } from './types'
+export type {
+  FileStat, FolderSource, ListOptions, MountedRoot, OsKey, RelPath, StorageAdapter, WatchEvent, WatchEventType, WatchHandle, WatchOptions,
+} from './types'
+export { classify } from './classify'
+export type { Classification, FileClass } from './classify'
+export { buildIgnoreMatcher, DEFAULT_IGNORE, loadIgnoreMatcher } from './ignore'
+export type { IgnoreMatcher } from './ignore'
 export { assertRelPath, currentOs, identityKey, InvalidRelPathError, NoMappingError, OutsideRootError, windowsNameIssues } from './paths'
 export {
   CodeFileRefusedError,

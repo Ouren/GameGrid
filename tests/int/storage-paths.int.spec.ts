@@ -82,9 +82,12 @@ describe('toRel', () => {
     expect(toRel(src, '\\\\?\\D:\\Art\\deep\\file.png', 'win32')).toBe('deep/file.png')
   })
 
-  it('returns NFC, so macOS NFD names match', () => {
+  it('keeps the real on-disk name; identityKey makes NFD and NFC spellings match', () => {
     const nfd = '/Volumes/Art/Cafe\u0301.png' // e + combining acute
-    expect(toRel(src, nfd, 'darwin')).toBe('Caf\u00e9.png')
+    const rel = toRel(src, nfd, 'darwin')
+    expect(rel).toBe('Cafe\u0301.png')
+    expect(identityKey(rel, true)).toBe(identityKey('Caf\u00e9.png', true))
+    expect(identityKey(rel, false)).toBe(identityKey('CAF\u00c9.png', false))
   })
 })
 

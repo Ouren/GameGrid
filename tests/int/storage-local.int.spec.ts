@@ -67,7 +67,7 @@ describe('mount', () => {
   })
 
   it('declares read-only capabilities and has no write methods', () => {
-    expect(localAdapter.capabilities.watch).toBe(false) // watching arrives in step 3
+    expect(localAdapter.capabilities.watch).toBe(true) // watching arrives in step 3
     for (const m of ['write', 'writeFile', 'rename', 'unlink', 'delete', 'mkdir', 'rm']) {
       expect((mounted as unknown as Record<string, unknown>)[m]).toBeUndefined()
     }

@@ -9,7 +9,7 @@ export const CODE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   // C and C++
   '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl',
   // shader source
-  '.gdshader', '.gdshaderinc', '.glsl', '.vert', '.frag', '.hlsl', '.hlsli', '.usf', '.ush', '.shader', '.cginc', '.wgsl', '.metal',
+  '.gdshader', '.gdshaderinc', '.glsl', '.vert', '.frag', '.hlsl', '.hlsli', '.usf', '.ush', '.shader', '.cginc', '.wgsl', '.metal', '.comp', '.fx', '.shadergraph', '.shadersubgraph',
 ])
 
 export function isCodeFile(fileName: string): boolean {

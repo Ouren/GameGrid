@@ -46,7 +46,7 @@ function normalizeAbs(p: string, os: OsKey): string {
   let n = f.normalize(os === 'win32' ? stripLongPrefix(p) : p)
   // Drop a trailing separator, but keep the bare roots "D:\" and "/" (a UNC share loses its slash).
   if (n.length > 1 && (n.endsWith('/') || n.endsWith('\\')) && !/^[a-zA-Z]:\\$/.test(n)) n = n.slice(0, -1)
-  return n.normalize('NFC')
+  return n
 }
 
 /** The source's root on the given OS (default: this one). */
@@ -70,7 +70,7 @@ export function toRel(source: FolderSource, abs: string, os: OsKey = currentOs()
   const rel = f.relative(root, target)
   if (rel === '') return '' as RelPath
   if (rel === '..' || rel.startsWith('..' + f.sep) || f.isAbsolute(rel)) throw new OutsideRootError(abs)
-  return rel.split(f.sep).join('/').normalize('NFC') as RelPath
+  return rel.split(f.sep).join('/') as RelPath
 }
 
 /** RelPath -> OS absolute path. Only for use inside src/storage. */
@@ -91,12 +91,13 @@ export function assertRelPath(rel: string): RelPath {
     if (seg === '') throw new InvalidRelPathError(rel, 'has an empty segment')
     if (seg === '.' || seg === '..') throw new InvalidRelPathError(rel, `has a "${seg}" segment`)
   }
-  return rel.normalize('NFC') as RelPath
+  return rel as RelPath
 }
 
 /** Key for file identity: case-folded on case-insensitive roots. The stored path keeps real casing. */
 export function identityKey(rel: string, caseSensitive: boolean): string {
-  return caseSensitive ? rel : rel.toLowerCase()
+  const nfc = rel.normalize('NFC')
+  return caseSensitive ? nfc : nfc.toLowerCase()
 }
 
 export type WindowsNameIssue = 'reserved' | 'trailing-dot-or-space' | 'invalid-char'

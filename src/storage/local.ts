@@ -11,12 +11,15 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import chokidar from 'chokidar'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 import { isCodeFile } from '../lib/codeFiles'
-import { assertRelPath, currentOs, OutsideRootError, rootFor, toAbs } from './paths'
-import type { FileStat, FolderSource, ListOptions, MountedRoot, RelPath, StorageAdapter } from './types'
+import { assertRelPath, currentOs, OutsideRootError, rootFor, toAbs, toRel } from './paths'
+import type {
+  FileStat, FolderSource, ListOptions, MountedRoot, RelPath, StorageAdapter, WatchEvent, WatchHandle, WatchOptions,
+} from './types'
 
 export const DEFAULT_MAX_READ_BYTES = 64 * 1024 * 1024
 
@@ -105,7 +108,7 @@ class LocalRoot implements MountedRoot {
   }
 
   async *list(opts: ListOptions = {}): AsyncIterable<FileStat> {
-    const { signal, onError } = opts
+    const { signal, onError, exclude } = opts
     const walk = async function* (this: LocalRoot, dirRel: string): AsyncGenerator<FileStat> {
       let dir: fs.Dir
       try {
@@ -116,7 +119,7 @@ class LocalRoot implements MountedRoot {
       }
       for await (const entry of dir) {
         signal?.throwIfAborted()
-        const rel = assertRelPath((dirRel ? `${dirRel}/` : '') + entry.name.normalize('NFC'))
+        const rel = assertRelPath((dirRel ? `${dirRel}/` : '') + entry.name)
         let s: fs.Stats
         try {
           s = await fs.promises.lstat(this.abs(rel))
@@ -125,7 +128,9 @@ class LocalRoot implements MountedRoot {
           continue
         }
         signal?.throwIfAborted()
-        yield toFileStat(rel, s)
+        const st = toFileStat(rel, s)
+        if (exclude?.(rel, st.kind)) continue // pruned: an excluded folder is never entered
+        yield st
         if (s.isDirectory()) yield* walk.call(this, rel)
       }
     }
@@ -163,14 +168,66 @@ class LocalRoot implements MountedRoot {
     return `sha256:${h.digest('hex')}`
   }
 
+  private readonly watchers = new Set<WatchHandle>()
+
+  async rootIdentity(): Promise<string | null> {
+    try {
+      const s = await fs.promises.stat(this.root)
+      return s.isDirectory() ? `${s.dev}:${s.ino}` : null
+    } catch {
+      return null
+    }
+  }
+
+  async watch(onEvent: (e: WatchEvent) => void, opts: WatchOptions): Promise<WatchHandle> {
+    const toRelOrNull = (abs: string): RelPath | null => {
+      try {
+        return toRel(this.source, abs)
+      } catch {
+        return null
+      }
+    }
+    const writeFinishMs = opts.writeFinishMs ?? 2000
+    const watcher = chokidar.watch(this.root, {
+      persistent: true,
+      ignoreInitial: true,
+      followSymlinks: false,
+      backend: opts.mode === 'poll' ? 'polling' : 'auto',
+      ...(opts.mode === 'poll' ? { pollingInterval: opts.pollIntervalMs ?? 5000, pollingBinaryInterval: opts.pollIntervalMs ?? 5000 } : {}),
+      awaitWriteFinish: writeFinishMs > 0 ? { stabilityThreshold: writeFinishMs, pollInterval: Math.max(10, Math.min(100, writeFinishMs / 2)) } : false,
+      ignored: (p: string, stats?: fs.Stats) => {
+        const rel = toRelOrNull(p)
+        if (rel === null || rel === '' || !opts.exclude) return false
+        // Without stats, assume a file; a folder pattern still matches through its parent path.
+        return opts.exclude(rel, stats?.isDirectory() ? 'dir' : 'file')
+      },
+    })
+    watcher.on('all', (type: string, p: string) => {
+      if (!['add', 'change', 'unlink', 'addDir', 'unlinkDir'].includes(type)) return
+      const rel = toRelOrNull(p)
+      if (rel !== null && rel !== '') onEvent({ type: type as WatchEvent['type'], rel })
+    })
+    watcher.on('error', (e: unknown) => opts.onError?.(e instanceof Error ? e : new Error(String(e))))
+    await new Promise<void>((resolve) => watcher.once('ready', () => resolve()))
+    const handle: WatchHandle = {
+      mode: opts.mode,
+      close: async () => {
+        this.watchers.delete(handle)
+        await watcher.close()
+      },
+    }
+    this.watchers.add(handle)
+    return handle
+  }
+
   async unmount(): Promise<void> {
-    // Nothing held open yet; watchers (step 3) will be closed here.
+    await Promise.all([...this.watchers].map((w) => w.close()))
   }
 }
 
 export const localAdapter: StorageAdapter = {
   kind: 'local',
-  capabilities: { watch: false, fileIds: true, rangeReads: true },
+  capabilities: { watch: true, fileIds: true, rangeReads: true },
   async mount(source: FolderSource): Promise<MountedRoot> {
     const root = rootFor(source, currentOs())
     let s: fs.Stats

@@ -1,0 +1,24 @@
+/**
+ * Extension tables for the classifier (docs/areas/file-io.md §9). Code extensions are NOT here:
+ * src/lib/codeFiles.ts is the single list of those. Keys are lowercase, without the dot.
+ * Starred entries in the brief (tracked and hashed, no parser or preview in v1) are plain assets.
+ */
+
+/** Visual and engine-text assets -> assetType. */
+export const ASSET_TYPES: Readonly<Record<string, string>> = {
+  // 3D
+  glb: 'gltf', gltf: 'gltf', bin: 'bin', fbx: 'fbx', obj: 'obj', mtl: 'mtl', stl: 'stl', ply: 'ply', blend: 'blend',
+  // 2D
+  png: 'png', jpg: 'jpg', jpeg: 'jpg', webp: 'webp', gif: 'gif', tga: 'tga', bmp: 'bmp',
+  psd: 'psd', kra: 'kra', aseprite: 'aseprite', exr: 'exr', hdr: 'hdr', svg: 'svg',
+  // engine text files
+  tscn: 'tscn', tres: 'tres', scn: 'scn', yy: 'yy', yyp: 'yyp',
+  // tracked only
+  wav: 'audio', ogg: 'audio', mp3: 'audio', mp4: 'video',
+}
+
+/** Engine binaries: hashed and indexed, metadata only. */
+export const ENGINE_BINARY_TYPES: Readonly<Record<string, string>> = {
+  uasset: 'uasset',
+  umap: 'umap',
+}
