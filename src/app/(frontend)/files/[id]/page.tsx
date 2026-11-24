@@ -1,0 +1,117 @@
+import { Code, Divider, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import Link from 'next/link'
+import { notFound } from 'next/navigation'
+import { getPayload } from 'payload'
+import React from 'react'
+
+import { TagEditor } from '@/components/app/TagEditor'
+import { PreviewPanel } from '@/components/preview/PreviewPanel'
+import { effectiveTags } from '@/model'
+import config from '@/payload.config'
+import { getPreviewSource } from '@/preview'
+
+export const dynamic = 'force-dynamic'
+
+const formatSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`)
+
+export default async function FileDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: rawId } = await params
+  if (!/^\d+$/.test(rawId)) notFound()
+  const id = Number(rawId)
+
+  const payload = await getPayload({ config: await config })
+  const file = await payload.findByID({ collection: 'files', id, depth: 0 }).catch(() => null)
+  if (!file) notFound()
+
+  const isCode = file.class === 'code'
+  const [tags, hiddenOverrides, metadata, source] = await Promise.all([
+    effectiveTags(payload, { relationTo: 'files', value: id }),
+    payload.find({
+      collection: 'tag-overrides',
+      where: { and: [{ targetKey: { equals: `files:${id}` } }, { action: { equals: 'remove' } }] },
+      limit: 0,
+      pagination: false,
+      depth: 1,
+    }),
+    payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
+    isCode ? Promise.resolve(null) : getPreviewSource(payload, id),
+  ])
+  const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
+
+  return (
+    <Stack gap="lg">
+      <div>
+        <Link className="gg-link" href="/files">
+          Back to files
+        </Link>
+        <Title order={1} mt="xs" data-testid="file-title">
+          {file.name}
+        </Title>
+        <Text c="dimmed">{file.relPath}</Text>
+      </div>
+
+      <section aria-labelledby="preview-h">
+        <Title order={2} size="h3" id="preview-h" mb="xs">
+          Preview
+        </Title>
+        {source ? <PreviewPanel source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
+      </section>
+
+      <section aria-labelledby="tags-h">
+        <Title order={2} size="h3" id="tags-h" mb="xs">
+          Tags
+        </Title>
+        <TagEditor fileId={id} tags={tags} hidden={hidden} />
+      </section>
+
+      <section aria-labelledby="info-h">
+        <Title order={2} size="h3" id="info-h" mb="xs">
+          Details
+        </Title>
+        <Table aria-label="File details" maw={640}>
+          <TableTbody>
+            <TableTr>
+              <TableTh scope="row">Type</TableTh>
+              <TableTd>{isCode ? 'excluded (code)' : file.assetType}</TableTd>
+            </TableTr>
+            <TableTr>
+              <TableTh scope="row">Size</TableTh>
+              <TableTd>{formatSize(file.size)}</TableTd>
+            </TableTr>
+            <TableTr>
+              <TableTh scope="row">Status</TableTh>
+              <TableTd>{file.status}</TableTd>
+            </TableTr>
+            <TableTr>
+              <TableTh scope="row">Checksum</TableTh>
+              <TableTd>{file.checksum ?? 'not computed yet'}</TableTd>
+            </TableTr>
+          </TableTbody>
+        </Table>
+      </section>
+
+      {metadata.docs.length > 0 ? (
+        <section aria-labelledby="meta-h">
+          <Divider mb="sm" />
+          <Title order={2} size="h3" id="meta-h" mb="xs">
+            Analysis
+          </Title>
+          <Stack gap="sm">
+            {metadata.docs.map((m) => (
+              <div key={m.id} data-testid="metadata-block">
+                <Text fw={600}>{m.analyzer}</Text>
+                {m.error ? (
+                  <Text c="red">Could not read this file: {m.error}</Text>
+                ) : (
+                  <Code block aria-label={`${m.analyzer} metadata`}>
+                    {JSON.stringify(m.data ?? {}, null, 2)}
+                  </Code>
+                )}
+              </div>
+            ))}
+          </Stack>
+        </section>
+      ) : null}
+    </Stack>
+  )
+}

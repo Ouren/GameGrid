@@ -1,0 +1,64 @@
+'use client'
+
+import dynamic from 'next/dynamic'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import type { PreviewSource } from '@/preview/types'
+
+// Viewers touch WebGL, so they load on the client only.
+const MeshViewer = dynamic(() => import('./MeshViewer').then((m) => m.MeshViewer), { ssr: false })
+const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.SpritePlayer), { ssr: false })
+
+const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 16px 16px'
+
+/**
+ * Switches on the source kind. The root carries the test hooks Bug Fixing's screenshot gate uses:
+ * data-testid="preview", data-kind, data-rendered ("true" after the first frame with content),
+ * data-frame (sprites: current frame index). A new source remounts the body, which resets them.
+ */
+export function PreviewPanel({ source }: { source: PreviewSource }) {
+  return <PanelBody key={JSON.stringify(source)} source={source} />
+}
+
+/** The <img> is server-rendered and may finish loading before hydration, so onLoad can be missed: check `complete` too. */
+function ImagePreview({ url, onRendered }: { url: string; onRendered: () => void }) {
+  const ref = useRef<HTMLImageElement>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (el?.complete) {
+      if (el.naturalWidth > 0) onRendered()
+      else setFailed(true)
+    }
+  }, [onRendered])
+  if (failed) return <p role="alert">This image could not be loaded.</p>
+  return (
+    <div style={{ background: CHECKER, display: 'flex', justifyContent: 'center', padding: 8 }}>
+      {/* Raw bytes route; never an inline SVG. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img ref={ref} src={url} alt="Image preview" style={{ maxWidth: '100%', maxHeight: 480, imageRendering: 'pixelated' }} onLoad={onRendered} onError={() => setFailed(true)} />
+    </div>
+  )
+}
+
+function PanelBody({ source }: { source: PreviewSource }) {
+  const [rendered, setRendered] = useState(false)
+  const [frame, setFrame] = useState(0)
+  const onRendered = useCallback(() => setRendered(true), [])
+  const onFrame = useCallback((i: number) => setFrame(i), [])
+
+  return (
+    <div
+      data-testid="preview"
+      data-kind={source.kind}
+      data-rendered={rendered ? 'true' : 'false'}
+      {...(source.kind === 'sprite' ? { 'data-frame': String(frame) } : {})}
+      style={{ width: '100%' }}
+    >
+      {source.kind === 'mesh' && <MeshViewer source={source} onRendered={onRendered} />}
+      {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
+      {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}
+      {source.kind === 'none' && <p role="status">{source.reason === 'excluded (code)' ? 'excluded (code)' : `No preview: ${source.reason}`}</p>}
+    </div>
+  )
+}

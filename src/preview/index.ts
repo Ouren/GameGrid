@@ -1,0 +1,137 @@
+/**
+ * getPreviewSource: decides what to draw for a file record, from `files` and `file-metadata` rows.
+ * Never reads file bytes and never touches code files. Contract: docs/contracts/step-7-preview.md §3.
+ */
+import type { Payload } from 'payload'
+
+import type { PreviewSource } from './types'
+
+export type { PreviewSource } from './types'
+export { mapGltfUri } from './uri'
+
+type Id = string | number
+interface FileRow {
+  id: Id
+  name: string
+  ext?: string | null
+  class: string
+  status: string
+}
+
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
+const MESH_EXTS = new Set(['glb', 'gltf'])
+const DEFAULT_GM_FPS = 15
+const DEFAULT_GODOT_FPS = 5
+const MAX_FRAMES = 1024
+
+const rawUrl = (id: Id) => `/files/${id}/raw`
+const none = (reason: string): PreviewSource => ({ kind: 'none', reason })
+const extOf = (f: FileRow) => (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+function meshSource(f: FileRow): PreviewSource {
+  return { kind: 'mesh', glbUrl: rawUrl(f.id), resolveBase: extOf(f) === 'gltf' ? `/files/${f.id}/sibling?ref=` : '', fileRecordId: f.id }
+}
+
+async function getFile(payload: Payload, id: Id): Promise<FileRow | null> {
+  const res = await payload.find({ collection: 'files', where: { id: { equals: id } }, depth: 0, limit: 1, overrideAccess: true })
+  return (res.docs[0] as unknown as FileRow | undefined) ?? null
+}
+
+async function getMetadata(payload: Payload, id: Id, analyzer: string): Promise<Record<string, unknown> | null> {
+  const res = await payload.find({
+    collection: 'file-metadata',
+    where: { fileRecordId: { equals: String(id) } },
+    depth: 0,
+    limit: 0,
+    pagination: false,
+    overrideAccess: true,
+  })
+  const row = (res.docs as unknown as { analyzer: string; data?: unknown; error?: string | null }[]).find((r) => r.analyzer === analyzer)
+  if (!row || row.error || !isObj(row.data)) return null
+  return row.data
+}
+
+const usable = (f: FileRow | null): f is FileRow => !!f && f.status === 'present' && f.class !== 'code'
+
+/** A referenced file that exists, is present, is not code, and has one of the wanted extensions. */
+async function usableRef(payload: Payload, id: unknown, exts: Set<string>): Promise<FileRow | null> {
+  if (typeof id !== 'string' && typeof id !== 'number') return null
+  const f = await getFile(payload, id)
+  return usable(f) && exts.has(extOf(f)) ? f : null
+}
+
+const clampFps = (n: number) => Math.min(60, Math.max(1, n))
+
+async function gamemaker(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  const meta = await getMetadata(payload, file.id, 'gamemaker')
+  if (!meta) return none('not analyzed yet')
+  if (meta.resourceType === 'room') return none('GameMaker rooms are not previewed in v1')
+  if (meta.resourceType !== 'sprite') return none('only GameMaker sprites are previewed')
+  const entries = Array.isArray(meta.frameFiles) ? meta.frameFiles.slice(0, MAX_FRAMES) : []
+  const frames: string[] = []
+  for (const e of entries) {
+    if (!isObj(e)) continue
+    const f = await usableRef(payload, e.fileRecordId, IMAGE_EXTS)
+    if (f) frames.push(rawUrl(f.id))
+  }
+  if (!frames.length) return none('sprite has no resolvable frames')
+  const speed = meta.playbackSpeed
+  const type = meta.playbackSpeedType
+  const perSecond = type === 0 || type === '0'
+  const fps = perSecond && typeof speed === 'number' && Number.isFinite(speed) ? clampFps(speed) : DEFAULT_GM_FPS
+  const out: PreviewSource = { kind: 'sprite', frames, fps }
+  if (typeof meta.width === 'number' && meta.width > 0) out.width = meta.width
+  if (typeof meta.height === 'number' && meta.height > 0) out.height = meta.height
+  return out
+}
+
+async function godot(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  const meta = await getMetadata(payload, file.id, 'godot')
+  if (!meta) return none('not analyzed yet')
+  const ext = Array.isArray(meta.extResources) ? meta.extResources.filter(isObj) : []
+
+  // Scene with a mesh: the first resolved .glb/.gltf resource.
+  if (extOf(file) === 'tscn') {
+    for (const e of ext) {
+      if (typeof e.path !== 'string' || !/\.(glb|gltf)$/i.test(e.path)) continue
+      const f = await usableRef(payload, e.fileRecordId, MESH_EXTS)
+      if (f) return meshSource(f)
+    }
+  }
+
+  // SpriteFrames (first animation only: textures in file order) or a sprite scene.
+  const isSpriteFrames = meta.resourceType === 'SpriteFrames'
+  const nodeTypes = isObj(meta.nodeTypes) ? Object.keys(meta.nodeTypes) : []
+  const hasSpriteNode = nodeTypes.some((t) => t === 'Sprite2D' || t === 'Sprite3D' || t === 'AnimatedSprite2D' || t === 'AnimatedSprite3D')
+  if (isSpriteFrames || hasSpriteNode) {
+    const urls: string[] = []
+    for (const e of ext) {
+      if (e.type !== 'Texture2D' || urls.length >= MAX_FRAMES) continue
+      const f = await usableRef(payload, e.fileRecordId, IMAGE_EXTS)
+      if (f) urls.push(rawUrl(f.id))
+    }
+    if (urls.length > 1 && (isSpriteFrames || nodeTypes.some((t) => t.startsWith('AnimatedSprite')))) return { kind: 'sprite', frames: urls, fps: DEFAULT_GODOT_FPS }
+    if (urls.length >= 1) return { kind: 'image', url: urls[0]! }
+    return none('no resolvable texture')
+  }
+  if (extOf(file) === 'tscn') return none('Godot scene composition is not previewed in v1')
+  return none('no preview for this Godot resource')
+}
+
+export async function getPreviewSource(payload: Payload, fileRecordId: Id): Promise<PreviewSource> {
+  const file = await getFile(payload, fileRecordId)
+  if (!file) return none('file not found')
+  if (file.class === 'code') return none('excluded (code)')
+  if (file.status !== 'present') return none('file is not present')
+  const ext = extOf(file)
+  if (MESH_EXTS.has(ext)) return meshSource(file)
+  if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
+  try {
+    if (ext === 'yy') return await gamemaker(payload, file)
+    if (ext === 'tscn' || ext === 'tres') return await godot(payload, file)
+  } catch {
+    return none('preview unavailable')
+  }
+  return none('no preview for this file type')
+}

@@ -13,8 +13,36 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ['@libsql/client', 'libsql'],
   // Packages' own test files must not ship. pino's thread-stream publishes tests that require
   // why-is-node-running -> stackback (a dev-only tool with no license file), which the tracer follows.
+  // The tracer keeps sharp's .node file but drops the libvips DLL/dylib/so next to it, so
+  // sharp fails to load in the packaged app. Include the whole platform package.
+  outputFileTracingIncludes: {
+    '*': ['node_modules/@img/sharp-*/**/*'],
+  },
+  // Build and test output must never be traced either: the cache store resolves a runtime folder,
+  // which makes the tracer pull in the project root, and release/ holds whole packaged apps.
   outputFileTracingExcludes: {
-    '*': ['node_modules/**/test/**', 'node_modules/**/tests/**', 'node_modules/why-is-node-running/**', 'node_modules/stackback/**'],
+    '*': [
+      'node_modules/**/test/**',
+      'node_modules/**/tests/**',
+      'node_modules/why-is-node-running/**',
+      'node_modules/stackback/**',
+      'release/**',
+      'dist-electron/**',
+      'test-results/**',
+      'playwright-report/**',
+      '.git/**',
+      'docs/**',
+      'tests/**',
+      'electron/**',
+      'scripts/**',
+      'src/**',
+      '*.config.{ts,mts,mjs,js}',
+      'tsconfig*.json',
+      'tsconfig.tsbuildinfo',
+      'vitest.setup.ts',
+      'package-lock.json',
+      'vendor/**/test/**',
+    ],
   },
   webpack: (webpackConfig) => {
     webpackConfig.resolve.extensionAlias = {

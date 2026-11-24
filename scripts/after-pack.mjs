@@ -1,7 +1,36 @@
 // electron-builder afterPack hook. extraResources skips node_modules and dot-folders, and the
 // Next standalone server needs both (.next/ and its traced node_modules/). Copy it in whole.
+//
+// The standalone output contains symlinks (Turbopack's hashed external modules in
+// .next/node_modules point at ../../node_modules/<pkg>). fs.cpSync turns those into ABSOLUTE
+// links back into this repo, so a packaged app only worked on the machine that built it.
+// So: copy real files only, replacing every link with a copy of what it points to, and refuse
+// to finish if any link is left in the packaged server.
 import fs from 'node:fs'
 import path from 'node:path'
+
+function copyResolved(from, to) {
+  const st = fs.lstatSync(from)
+  if (st.isSymbolicLink()) {
+    copyResolved(fs.realpathSync(from), to)
+    return
+  }
+  if (st.isDirectory()) {
+    fs.mkdirSync(to, { recursive: true })
+    for (const name of fs.readdirSync(from)) copyResolved(path.join(from, name), path.join(to, name))
+    return
+  }
+  fs.copyFileSync(from, to)
+}
+
+function findLinks(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name)
+    if (e.isSymbolicLink()) out.push(p)
+    else if (e.isDirectory()) findLinks(p, out)
+  }
+  return out
+}
 
 export default async function afterPack(context) {
   const src = path.join(context.packager.projectDir, '.next', 'standalone')
@@ -11,9 +40,14 @@ export default async function afterPack(context) {
       : path.join(context.appOutDir, 'resources')
   const dest = path.join(resources, 'server')
   fs.rmSync(dest, { recursive: true, force: true })
-  fs.cpSync(src, dest, { recursive: true, dereference: true })
+  copyResolved(src, dest)
+
   if (!fs.existsSync(path.join(dest, 'node_modules', 'next'))) {
     throw new Error('after-pack: server/node_modules/next missing after copy')
   }
-  console.log(`  • after-pack: copied Next standalone server to ${dest}`)
+  const links = findLinks(dest)
+  if (links.length) {
+    throw new Error(`after-pack: ${links.length} link(s) left in the packaged server, e.g. ${links[0]}`)
+  }
+  console.log(`  • after-pack: copied Next standalone server (no links) to ${dest}`)
 }

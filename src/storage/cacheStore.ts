@@ -43,11 +43,11 @@ const isNotFound = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.E
 export function createCacheStore(opts: { dir?: string } = {}): CacheStore {
   const dir = opts.dir ?? process.env.GG_CACHE_DIR
   if (!dir) throw new Error('CacheStore needs a folder: pass { dir } or set GG_CACHE_DIR')
-  const base = path.resolve(dir)
+  const base = path.resolve(/* turbopackIgnore: true */ dir)
 
   const abs = (key: string): string => {
-    const p = path.resolve(base, ...segmentsOf(key))
-    const r = path.relative(base, p)
+    const p = path.resolve(/* turbopackIgnore: true */ base, ...segmentsOf(key))
+    const r = path.relative(/* turbopackIgnore: true */ base, p)
     if (r === '' || r.startsWith('..') || path.isAbsolute(r)) throw new InvalidCacheKeyError(key, 'leaves the cache folder')
     return p
   }
@@ -55,21 +55,21 @@ export function createCacheStore(opts: { dir?: string } = {}): CacheStore {
   return {
     async put(key, bytes) {
       const p = abs(key)
-      await fs.promises.mkdir(path.dirname(p), { recursive: true })
+      await fs.promises.mkdir(/* turbopackIgnore: true */ path.dirname(/* turbopackIgnore: true */ p), { recursive: true })
       // Write beside the target, then rename: readers never see a half-written file.
       const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
       try {
-        await fs.promises.writeFile(tmp, bytes)
-        await fs.promises.rename(tmp, p)
+        await fs.promises.writeFile(/* turbopackIgnore: true */ tmp, bytes)
+        await fs.promises.rename(/* turbopackIgnore: true */ tmp, p)
       } catch (e) {
-        await fs.promises.rm(tmp, { force: true }).catch(() => undefined)
+        await fs.promises.rm(/* turbopackIgnore: true */ tmp, { force: true }).catch(() => undefined)
         throw e
       }
     },
     async get(key) {
       const p = abs(key)
       try {
-        const buf = await fs.promises.readFile(p)
+        const buf = await fs.promises.readFile(/* turbopackIgnore: true */ p)
         return new Uint8Array(buf.buffer, buf.byteOffset, buf.length)
       } catch (e) {
         if (isNotFound(e) || (e as NodeJS.ErrnoException).code === 'EISDIR') return null
@@ -78,14 +78,14 @@ export function createCacheStore(opts: { dir?: string } = {}): CacheStore {
     },
     async has(key) {
       try {
-        return (await fs.promises.stat(abs(key))).isFile()
+        return (await fs.promises.stat(/* turbopackIgnore: true */ abs(key))).isFile()
       } catch (e) {
         if (isNotFound(e)) return false
         throw e
       }
     },
     async delete(key) {
-      await fs.promises.rm(abs(key), { force: true })
+      await fs.promises.rm(/* turbopackIgnore: true */ abs(key), { force: true })
     },
   }
 }
