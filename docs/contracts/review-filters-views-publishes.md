@@ -17,7 +17,8 @@ No commits, no branch switching, no npm install. Same-origin guard (`assertSameO
 - `versions` gains `reviewStatus`: `'pending' | 'needs-changes' | 'approved'`, default `pending`.
 - New collection `version-reviews` (append-only history): `version` (rel), `status`, `note` (text, capped at 4,000 chars), `profile` (rel, nullable), `at`. REST read-only; written only through the model.
 - `setReviewStatus(payload, versionId, status, { note?, profileId? })` writes a history row and updates `versions.reviewStatus` in one transaction. It is a no-op (no row) if the status and note are unchanged.
-- A file's review status in the browser is the status of the newest version that includes that file; files in no version have none.
+- A file's review status in the browser is the status of the newest version that includes that file (most recently created across all assets; ties go to the higher version number). Files in no version have none: for `review` and `published`, `is` and `contains` never match them, and `is-not` and `not-contains` always do.
+- Limits are refused with a typed error, never silently dropped: a 51st saved view, a 21st filter clause.
 - UI: status shown as icon + word + colour (never colour alone), set from the version detail, history listed newest first.
 
 ## 2. Stacked filters with all/any and "not" (proposal 2)
@@ -40,7 +41,7 @@ interface FilterGroup { mode: 'all' | 'any'; clauses: FilterClause[] }   // max 
 ## 4. Published-output record (proposal 4; the lead's data-model decision)
 
 - New collection `publishes`: `version` (rel), `file` (rel `files`), `note` (capped at 4,000), `profile` (rel, nullable), `publishedAt`, `checksumAtPublish` (the file's checksum at publish time), `supersedes` (rel `publishes`, nullable), `status`: `'current' | 'superseded'`. REST read-only; written only through the model. Never deleted.
-- `publishFile(payload, { versionId, fileId, note?, profileId? })`: the file must belong to the version, be present and have a checksum. Publishing a file for a version that already has a current publish of the same file name supersedes it: the old row becomes `superseded` and the new row points to it. One transaction.
+- `publishFile(payload, { versionId, fileId, note?, profileId? })`: the file must belong to the version, be present and have a checksum. Publishing a file for a version that already has a current publish of the same file (same `sourceId` + `identityKey`; never matched by basename) supersedes it: the old row becomes `superseded` and the new row points to it. One transaction.
 - `getPublishState(payload, fileIds)` returns per file `{ published: boolean, current?: publishId, changedSincePublish: boolean }`, where `changedSincePublish` is true when the file's checksum now differs from `checksumAtPublish` or the file is missing.
 - UI: "Mark as published" on the version detail (with a note); a badge in the browser ("published", or "changed since publish" as a warning); publish history on the version page. The `published` filter field supports `is`/`is-not` with values `yes` and `changed`.
 

@@ -5,19 +5,25 @@ import { useDebouncedValue, useElementSize } from '@mantine/hooks'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
+import { readFilter, sameFilter, writeFilter } from '@/prefs/filterState'
+import type { FilterGroup, SavedView } from '@/prefs/filterState'
 import { SORT_KEYS } from '@/prefs/schema'
 
 import { browserInvalidate, browserQuery, browserTree } from './browserActions'
-import type { BrowserPage, BrowserQuery, BrowserRow, BrowserTag, TreeDir } from './browserActions'
+import type { BrowserPage, BrowserQuery, TreeDir } from './browserActions'
+import { FilterBar } from './FilterBar'
+import { PublishBadge, ReviewBadge } from './ReviewBadge'
+import { SavedViews } from './SavedViews'
+import { SelectionBar } from './SelectionBar'
 import { FolderTree } from './FolderTree'
 import { TagChips } from './TagChips'
 import { useVisibleFiles } from './runtimeActivity'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
-type Row = BrowserRow & { tags: BrowserTag[] }
+type Row = BrowserPage['rows'][number]
 
 const PAGE = 60
 const SORT_LABELS: Record<(typeof SORT_KEYS)[number], string> = { name: 'Name', relPath: 'Path', size: 'Size', assetType: 'Type', mtimeMs: 'Modified' }
@@ -59,15 +65,42 @@ export function FileBrowser() {
   const rowH = ROW_H[prefs.density]
 
   const [q, setQ] = useState(sp.get('q') ?? '')
-  const [tag, setTag] = useState(sp.get('tag') ?? '')
-  const [assetType, setAssetType] = useState('')
-  const [status, setStatus] = useState('')
-  const [folder, setFolder] = useState('')
+  // Folder and stacked filters live in the URL, so a reload (or a saved view) restores them.
+  const folder = sp.get('folder') ?? ''
+  const group = useMemo<FilterGroup>(() => readFilter(new URLSearchParams(sp.toString())), [sp])
+  const activeView = sp.get('view')
+  const urlWith = useCallback(
+    (mutate: (p: URLSearchParams) => void) => {
+      const p = new URLSearchParams(sp.toString())
+      mutate(p)
+      const qs = p.toString()
+      router.replace(qs ? `/files?${qs}` : '/files', { scroll: false })
+    },
+    [router, sp],
+  )
+  // Old links used ?tag=, ?type= and ?status= (the removed inputs). They become filter chips.
+  useEffect(() => {
+    const p = new URLSearchParams(sp.toString())
+    const g = readFilter(p)
+    let changed = false
+    for (const [param, field] of [['tag', 'tag'], ['type', 'type'], ['status', 'status']] as const) {
+      const v = p.get(param)?.trim()
+      if (v === undefined) continue
+      if (v && !g.clauses.some((c) => c.field === field && c.op === 'is' && c.value === v)) g.clauses.push({ field, op: 'is', value: v.slice(0, 200) })
+      p.delete(param)
+      changed = true
+    }
+    if (!changed) return
+    writeFilter(p, g)
+    const qs = p.toString()
+    router.replace(qs ? `/files?${qs}` : '/files', { scroll: false })
+  }, [sp, router])
+  const setFolder = (f: string) => urlWith((p) => { if (f) p.set('folder', f); else p.delete('folder'); p.delete('view') })
+  const setGroup = (g: FilterGroup) => urlWith((p) => { writeFilter(p, g); p.delete('view') })
   const [dq] = useDebouncedValue(q, 250)
-  const [dtag] = useDebouncedValue(tag, 250)
 
   const [total, setTotal] = useState<number | null>(null)
-  const [facets, setFacets] = useState<BrowserPage['facets']>({ types: [], statuses: [] })
+  const [selected, setSelected] = useState<number[]>([])
   const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[] }>({ sources: [], dirs: [] })
   const [error, setError] = useState(false)
   const [active, setActive] = useState(0)
@@ -80,8 +113,8 @@ export function FileBrowser() {
   const { ref: sizeRef, width } = useElementSize()
 
   const query = useCallback(
-    (page: number): BrowserQuery => ({ q: dq, tag: dtag, assetType, status, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, offset: page * PAGE, limit: PAGE }),
-    [dq, dtag, assetType, status, folder, fb.sortKey, fb.sortDir],
+    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, offset: page * PAGE, limit: PAGE }),
+    [dq, folder, group, fb.sortKey, fb.sortDir],
   )
 
   const fetchPage = useCallback(
@@ -94,7 +127,6 @@ export function FileBrowser() {
         if (g !== gen.current) return
         pages.current.set(page, res.rows)
         setTotal(res.total)
-        setFacets(res.facets)
         setError(false)
         bump()
       } catch {
@@ -167,6 +199,8 @@ export function FileBrowser() {
   const visibleIds = total === null ? null : items.flatMap((it) => Array.from({ length: cols }, (_, c) => rowAt(it.index * cols + c)?.id).filter((x): x is number => x !== undefined))
   useVisibleFiles(visibleIds)
 
+  const toggle = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+
   const move = (to: number) => {
     if (total === null || total === 0) return
     const next = Math.max(0, Math.min(total - 1, to))
@@ -202,6 +236,11 @@ export function FileBrowser() {
       case 'End':
         move((total ?? 1) - 1)
         break
+      case ' ': {
+        const r = rowAt(active)
+        if (r) toggle(r.id)
+        break
+      }
       case 'Enter': {
         const r = rowAt(active)
         if (r) router.push(`/files/${r.id}`)
@@ -230,6 +269,10 @@ export function FileBrowser() {
     if (card) {
       return (
         <div key={r.id} role="gridcell" data-testid="file-row" data-file-id={r.id} {...common} style={{ width: thumb + 8, outline, borderRadius: 6, padding: 4 }}>
+          <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            <input type="checkbox" data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
+            <span className="gg-sr">Select</span>
+          </label>
           <Thumb id={r.id} ext={r.ext} size={thumb} />
           <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.name}
@@ -238,6 +281,10 @@ export function FileBrowser() {
             {r.assetType} &middot; {formatSize(r.size, sizeMode)}
             {r.status !== 'present' ? ` · ${r.status}` : ''}
           </Text>
+          <Group gap={4}>
+            {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
+            {r.publish ? <PublishBadge state={r.publish} /> : null}
+          </Group>
         </div>
       )
     }
@@ -248,8 +295,11 @@ export function FileBrowser() {
         data-testid="file-row"
         data-file-id={r.id}
         {...common}
-        style={{ display: 'grid', gridTemplateColumns: '28px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(100px,2fr)', gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
+        style={{ display: 'grid', gridTemplateColumns: '24px 28px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(100px,2fr)', gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
       >
+        <span role="gridcell">
+          <input type="checkbox" data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
+        </span>
         <span role="gridcell">
           <Thumb id={r.id} ext={r.ext} size={Math.min(24, rowH - 4)} />
         </span>
@@ -264,7 +314,9 @@ export function FileBrowser() {
         </span>
         <span role="gridcell">{r.assetType}</span>
         <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
-        <span role="gridcell" style={{ overflow: 'hidden' }}>
+        <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', gap: 4, alignItems: 'center' }}>
+          {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
+          {r.publish ? <PublishBadge state={r.publish} /> : null}
           <TagChips tags={r.tags} />
         </span>
       </div>
@@ -275,9 +327,6 @@ export function FileBrowser() {
     <div>
       <Group align="flex-end" gap="sm" mb="sm" role="search" aria-label="Filter files">
         <TextInput label="Search" aria-label="Search by name or path" data-testid="files-filter-q" value={q} onChange={(e) => setQ(e.currentTarget.value)} />
-        <TextInput label="Tag" aria-label="Filter by tag" data-testid="files-filter-tag" value={tag} onChange={(e) => setTag(e.currentTarget.value)} w={140} />
-        <NativeSelect label="Type" data-testid="files-filter-type" value={assetType} onChange={(e) => setAssetType(e.currentTarget.value)} data={[{ value: '', label: 'All types' }, ...facets.types.map((t) => ({ value: t, label: t }))]} />
-        <NativeSelect label="Status" data-testid="files-filter-status" value={status} onChange={(e) => setStatus(e.currentTarget.value)} data={[{ value: '', label: 'Any status' }, ...facets.statuses.map((t) => ({ value: t, label: t }))]} />
         <NativeSelect label="Sort by" value={fb.sortKey} onChange={(e) => set('fileBrowser', { sortKey: e.currentTarget.value as (typeof SORT_KEYS)[number] })} data={SORT_KEYS.map((k) => ({ value: k, label: SORT_LABELS[k] }))} />
         <Button variant="default" onClick={() => set('fileBrowser', { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' })} aria-label={`Sort order: ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}. Activate to reverse`}>
           {fb.sortDir === 'asc' ? 'A to Z' : 'Z to A'}
@@ -288,6 +337,24 @@ export function FileBrowser() {
           Refresh
         </Button>
       </Group>
+
+      <FilterBar group={group} onChange={setGroup} ignored={Math.max(0, sp.getAll('c').length - group.clauses.length)} />
+      <SelectionBar selected={selected} onClear={() => setSelected([])} />
+      <SavedViews
+        views={fb.savedViews}
+        activeId={activeView && fb.savedViews.some((v) => v.id === activeView) && sameFilter(group, fb.savedViews.find((v) => v.id === activeView)!.filters) ? activeView : null}
+        snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined })}
+        onChange={(next) => set('fileBrowser', { savedViews: next })}
+        onApply={(v: SavedView) => {
+          set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir })
+          urlWith((p) => {
+            writeFilter(p, v.filters)
+            if (v.folder) p.set('folder', v.folder)
+            else p.delete('folder')
+            p.set('view', v.id)
+          })
+        }}
+      />
 
       <Text size="sm" role="status" aria-live="polite" data-testid="files-count" mb="xs">
         {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
@@ -326,7 +393,7 @@ export function FileBrowser() {
             </div>
           </div>
           <Text size="xs" c="dimmed" mt={4}>
-            Arrow keys move, Enter opens{activeRow ? `: ${activeRow.name}` : ''}.
+            Arrow keys move, Space selects, Enter opens{activeRow ? `: ${activeRow.name}` : ''}.
           </Text>
         </div>
       </div>

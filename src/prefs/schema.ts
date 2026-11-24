@@ -8,6 +8,7 @@
  */
 import { z } from 'zod'
 
+import { cleanViews } from '@/prefs/filterState'
 import { defaultViewport, parseViewport } from '@/preview/viewport'
 import type { ViewportPrefs } from '@/preview/viewport'
 
@@ -45,8 +46,10 @@ const fileBrowser = z
     sortKey: z.enum(SORT_KEYS).catch('name'),
     sortDir: z.enum(['asc', 'desc']).catch('asc'),
     showTree: z.boolean().catch(true),
+    /** Named browser views (contract §3): at most 50, names 1-60 characters, unique per profile. Invalid ones are dropped. */
+    savedViews: z.unknown().optional().transform((v) => cleanViews(v)),
   })
-  .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true })
+  .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true, savedViews: [] })
 
 export const prefsSchema = z.object({
   version: z.number().catch(1),

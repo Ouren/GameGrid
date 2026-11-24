@@ -138,36 +138,59 @@ const TARGET_CHUNK = 400
 
 /**
  * Effective tags for many targets at once: derived tags plus 'add' overrides, minus 'remove'
- * overrides, sorted by name. Two queries per chunk of ${TARGET_CHUNK} targets, however many targets
+ * overrides, sorted by name. Two queries per chunk of ${TARGET_CHUNK} targets (plus one batched lookup of tag names), however many targets
  * there are. The Map is keyed by targetKeyOf(target) ("files:12"); every requested target has an
  * entry (an empty list when it has no tags). This is the one implementation of the rule.
  */
 export async function effectiveTagsMany(payload: Payload, targets: readonly TagTarget[]): Promise<Map<string, EffectiveTag[]>> {
   const keys = [...new Set(targets.map(targetKeyOf))]
   const perTarget = new Map<string, Map<string, EffectiveTag>>(keys.map((k) => [k, new Map()]))
+  const idOf = (v: unknown): string => String(v && typeof v === 'object' ? (v as { id: string | number }).id : v)
+
+  // Depth 0: no relationship population (it would fetch every target file too). Tag names come
+  // from one batched lookup afterwards.
+  const assignments: { targetKey: string; tag: string; analyzer: string }[] = []
+  const overrides: { targetKey: string; tag: string; action: string }[] = []
   for (let i = 0; i < keys.length; i += TARGET_CHUNK) {
     const where = { targetKey: { in: keys.slice(i, i + TARGET_CHUNK) } }
-    const [assigned, overrides] = await Promise.all([
-      payload.find({ collection: 'tag-assignments', where, limit: 0, pagination: false, depth: 1 }),
-      payload.find({ collection: 'tag-overrides', where, limit: 0, pagination: false, depth: 1 }),
+    const [a, o] = await Promise.all([
+      payload.find({ collection: 'tag-assignments', where, limit: 0, pagination: false, depth: 0 }),
+      payload.find({ collection: 'tag-overrides', where, limit: 0, pagination: false, depth: 0 }),
     ])
-    for (const a of assigned.docs) {
-      const out = perTarget.get(a.targetKey)
-      if (!out || typeof a.tag !== 'object' || !a.tag) continue
-      const e = out.get(a.tag.name) ?? { name: a.tag.name, source: 'derived' as const, analyzers: [], overridden: false }
-      if (!e.analyzers.includes(a.analyzer)) e.analyzers.push(a.analyzer)
-      out.set(e.name, e)
-    }
-    for (const o of overrides.docs) {
-      const out = perTarget.get(o.targetKey)
-      if (!out || typeof o.tag !== 'object' || !o.tag) continue
-      const name = o.tag.name
-      if (o.action === 'remove') out.delete(name)
-      else {
-        const e = out.get(name) ?? { name, source: 'manual' as const, analyzers: [], overridden: false }
-        e.overridden = true
-        out.set(name, e)
-      }
+    for (const x of a.docs) assignments.push({ targetKey: x.targetKey, tag: idOf(x.tag), analyzer: x.analyzer })
+    for (const x of o.docs) overrides.push({ targetKey: x.targetKey, tag: idOf(x.tag), action: x.action })
+  }
+
+  const tagIds = [...new Set([...assignments.map((x) => x.tag), ...overrides.map((x) => x.tag)])]
+  const names = new Map<string, string>()
+  for (let i = 0; i < tagIds.length; i += TARGET_CHUNK) {
+    const found = await payload.find({
+      collection: 'tags',
+      where: { id: { in: tagIds.slice(i, i + TARGET_CHUNK) } },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    })
+    for (const t of found.docs) names.set(String(t.id), t.name)
+  }
+
+  for (const a of assignments) {
+    const out = perTarget.get(a.targetKey)
+    const name = names.get(a.tag)
+    if (!out || !name) continue
+    const e = out.get(name) ?? { name, source: 'derived' as const, analyzers: [], overridden: false }
+    if (!e.analyzers.includes(a.analyzer)) e.analyzers.push(a.analyzer)
+    out.set(name, e)
+  }
+  for (const o of overrides) {
+    const out = perTarget.get(o.targetKey)
+    const name = names.get(o.tag)
+    if (!out || !name) continue
+    if (o.action === 'remove') out.delete(name)
+    else {
+      const e = out.get(name) ?? { name, source: 'manual' as const, analyzers: [], overridden: false }
+      e.overridden = true
+      out.set(name, e)
     }
   }
   const result = new Map<string, EffectiveTag[]>()
@@ -176,7 +199,7 @@ export async function effectiveTagsMany(payload: Payload, targets: readonly TagT
       k,
       [...out.values()]
         .map((e) => ({ ...e, analyzers: [...e.analyzers].sort() }))
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+        .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0)),
     )
   }
   return result
@@ -185,4 +208,52 @@ export async function effectiveTagsMany(payload: Payload, targets: readonly TagT
 /** Derived tags plus 'add' overrides, minus 'remove' overrides, sorted by name. */
 export async function effectiveTags(payload: Payload, target: TagTarget): Promise<EffectiveTag[]> {
   return (await effectiveTagsMany(payload, [target])).get(targetKeyOf(target)) ?? []
+}
+
+/**
+ * Effective tags for the whole library, but ONLY for the tags a filter can match: the tags whose
+ * name equals or contains one of `needles` (lower-case). Instead of asking about every file, it
+ * reads the assignments and overrides of those few tags, so the cost follows the number of tagged
+ * files, not the size of the library. Returns targetKey ("files:12") -> matching effective tag
+ * names. Same rule as effectiveTagsMany: derived + 'add' - 'remove'.
+ */
+export async function effectiveTagNamesFor(
+  payload: Payload,
+  needles: readonly { value: string; exact: boolean }[],
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  if (!needles.length) return out
+  const idOf = (v: unknown): string => String(v && typeof v === 'object' ? (v as { id: string | number }).id : v)
+  const tags = (
+    await payload.find({
+      collection: 'tags',
+      where: { or: needles.map((n) => ({ name: { [n.exact ? 'equals' : 'contains']: n.value } })) },
+      select: { name: true },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    })
+  ).docs
+  if (!tags.length) return out
+  const names = new Map(tags.map((t) => [String(t.id), t.name]))
+  const state = new Map<string, Map<string, { derived: boolean; add: boolean; remove: boolean }>>()
+  const slot = (key: string, tag: string) => {
+    const m = state.get(key) ?? state.set(key, new Map()).get(key)!
+    return m.get(tag) ?? m.set(tag, { derived: false, add: false, remove: false }).get(tag)!
+  }
+  for (let i = 0; i < tags.length; i += TARGET_CHUNK) {
+    const where = { tag: { in: tags.slice(i, i + TARGET_CHUNK).map((t) => t.id) } }
+    const [a, o] = await Promise.all([
+      payload.find({ collection: 'tag-assignments', where, select: { tag: true, targetKey: true }, limit: 0, pagination: false, depth: 0 }),
+      payload.find({ collection: 'tag-overrides', where, select: { tag: true, targetKey: true, action: true }, limit: 0, pagination: false, depth: 0 }),
+    ])
+    for (const x of a.docs) slot(x.targetKey, idOf(x.tag)).derived = true
+    for (const x of o.docs) slot(x.targetKey, idOf(x.tag))[x.action === 'remove' ? 'remove' : 'add'] = true
+  }
+  for (const [key, perTag] of state) {
+    const list: string[] = []
+    for (const [tag, s] of perTag) if ((s.derived || s.add) && !s.remove) list.push(names.get(tag)!)
+    if (list.length) out.set(key, list)
+  }
+  return out
 }

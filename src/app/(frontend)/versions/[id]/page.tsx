@@ -1,0 +1,148 @@
+import { Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import Link from 'next/link'
+import { notFound } from 'next/navigation'
+import { getPayload } from 'payload'
+import React from 'react'
+
+import { PublishBadge, ReviewBadge } from '@/components/app/ReviewBadge'
+import { PublishPanel, ReviewPanel } from '@/components/app/VersionPanels'
+import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
+import { getPublishState, publishHistory, reviewHistory } from '@/model'
+import config from '@/payload.config'
+
+export const dynamic = 'force-dynamic'
+
+const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
+const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '')
+
+export default async function VersionPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: raw } = await params
+  if (!/^\d{1,15}$/.test(raw)) notFound()
+  const id = Number(raw)
+  const payload = await getPayload({ config: await config })
+  const version = await payload.findByID({ collection: 'versions', id, depth: 1 }).catch(() => null)
+  if (!version) notFound()
+
+  const fileIds = (version.files ?? []).map(idOf)
+  const [files, reviews, pubs, states] = await Promise.all([
+    fileIds.length ? payload.find({ collection: 'files', where: { id: { in: fileIds } }, limit: 0, pagination: false, depth: 0 }) : { docs: [] },
+    reviewHistory(payload, id),
+    publishHistory(payload, id),
+    getPublishState(payload, fileIds),
+  ])
+  const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))
+  const asset = typeof version.asset === 'object' && version.asset ? version.asset.name : `Asset ${idOf(version.asset)}`
+  const status = version.reviewStatus ?? 'pending'
+
+  return (
+    <Stack gap="lg">
+      <div>
+        <Link className="gg-link" href="/versions">
+          Back to versions
+        </Link>
+        <Title order={1} mt="xs" data-testid="version-title">
+          {asset} v{version.number}
+        </Title>
+        {version.description ? <Text c="dimmed">{version.description}</Text> : null}
+      </div>
+
+      <section aria-labelledby="rv-h">
+        <Group gap="sm" mb="xs">
+          <Title order={2} size="h3" id="rv-h">
+            Review
+          </Title>
+          <ReviewBadge status={status} />
+        </Group>
+        <ReviewPanel versionId={id} status={status} />
+        <Title order={3} size="h4" mt="md" mb={4}>
+          Review history
+        </Title>
+        {reviews.length === 0 ? (
+          <Text size="sm">No review changes yet.</Text>
+        ) : (
+          <ul data-testid="review-history" aria-label="Review history, newest first" style={{ margin: 0, paddingLeft: 18 }}>
+            {reviews.map((r) => (
+              <li key={r.id} data-testid="review-history-item" data-status={r.status}>
+                <ReviewBadge status={r.status} testId="review-history-status" /> <Text span size="xs" c="dimmed">{when(r.at)}</Text>
+                {r.note ? <Text size="sm">{r.note}</Text> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="files-h">
+        <Title order={2} size="h3" id="files-h" mb="xs">
+          Files in this version
+        </Title>
+        {files.docs.length === 0 ? (
+          <Text size="sm">No files in this version.</Text>
+        ) : (
+          <Table aria-label="Files in this version" maw={720}>
+            <TableThead>
+              <TableTr>
+                <TableTh scope="col">Name</TableTh>
+                <TableTh scope="col">Path</TableTh>
+                <TableTh scope="col">Published</TableTh>
+                <TableTh scope="col">Actions</TableTh>
+              </TableTr>
+            </TableThead>
+            <TableTbody>
+              {files.docs.map((f) => {
+                const s = states.get(String(f.id))
+                return (
+                  <TableTr key={f.id} data-testid="version-file">
+                    <TableTd>
+                      <Link className="gg-link" href={`/files/${f.id}`}>
+                        {f.name}
+                      </Link>
+                    </TableTd>
+                    <TableTd>{f.relPath}</TableTd>
+                    <TableTd>{s?.published ? <PublishBadge state={s.changedSincePublish ? 'changed' : 'published'} /> : 'not published'}</TableTd>
+                    <TableTd>
+                      <RemoveFileButton versionId={id} fileId={Number(f.id)} name={f.name} />
+                    </TableTd>
+                  </TableTr>
+                )
+              })}
+            </TableTbody>
+          </Table>
+        )}
+        <Title order={3} size="h4" mt="md" mb={4}>
+          Add files
+        </Title>
+        <AddFilesBox versionId={id} />
+      </section>
+
+      <section aria-labelledby="pub-h">
+        <Title order={2} size="h3" id="pub-h" mb="xs">
+          Published outputs
+        </Title>
+        <PublishPanel versionId={id} files={files.docs.filter((f) => f.status === 'present').map((f) => ({ id: Number(f.id), name: f.name }))} />
+        <Title order={3} size="h4" mt="md" mb={4}>
+          Publish history
+        </Title>
+        {pubs.length === 0 ? (
+          <Text size="sm">Nothing published yet.</Text>
+        ) : (
+          <ul data-testid="publish-history" aria-label="Publish history, newest first" style={{ margin: 0, paddingLeft: 18 }}>
+            {pubs.map((p) => (
+              <li key={p.id} data-testid="publish-item" data-status={p.status}>
+                <Text span fw={600}>
+                  {nameOf.get(idOf(p.file)) ?? `File ${idOf(p.file)}`}
+                </Text>{' '}
+                <Text span size="sm">
+                  ({p.status === 'current' ? 'current' : 'superseded'})
+                </Text>{' '}
+                <Text span size="xs" c="dimmed">
+                  {when(p.publishedAt)}
+                </Text>
+                {p.note ? <Text size="sm">{p.note}</Text> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </Stack>
+  )
+}

@@ -1,6 +1,7 @@
 import type { CollectionConfig } from 'payload'
 import { ValidationError } from 'payload'
 
+import { assertViewLimits } from '../model/limits'
 import { validatePreferences as normalizePreferences } from '../prefs/schema'
 
 /**
@@ -37,6 +38,8 @@ export const Profiles: CollectionConfig = {
           if (!data.name || data.name.length > MAX_NAME) throw fail('name', `must be 1 to ${MAX_NAME} characters`)
         }
         if ('preferences' in data) {
+          // Limits first, on the raw input: over the limit is refused, never reset or dropped by the schema.
+          assertViewLimits(data.preferences)
           // UX/UI's schema: throws on a non-object or >64 KB, otherwise returns the normalized document.
           try {
             data.preferences = normalizePreferences(data.preferences ?? {})

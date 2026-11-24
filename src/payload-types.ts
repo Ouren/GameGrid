@@ -75,6 +75,8 @@ export interface Config {
     profiles: Profile;
     'git-repos': GitRepo;
     'git-commits': GitCommit;
+    'version-reviews': VersionReview;
+    publishes: Publish;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -99,6 +101,8 @@ export interface Config {
     profiles: ProfilesSelect<false> | ProfilesSelect<true>;
     'git-repos': GitReposSelect<false> | GitReposSelect<true>;
     'git-commits': GitCommitsSelect<false> | GitCommitsSelect<true>;
+    'version-reviews': VersionReviewsSelect<false> | VersionReviewsSelect<true>;
+    publishes: PublishesSelect<false> | PublishesSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -388,13 +392,31 @@ export interface GitCommit {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "folder-sources".
+ * via the `definition` "version-reviews".
  */
-export interface FolderSource {
+export interface VersionReview {
   id: number;
-  project?: (number | null) | Project;
-  name: string;
-  mappings:
+  version: number | Version;
+  status: 'pending' | 'needs-changes' | 'approved';
+  note?: string | null;
+  profile?: (number | null) | Profile;
+  at: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "versions".
+ */
+export interface Version {
+  id: number;
+  asset: number | Asset;
+  number?: number | null;
+  files?: (number | File)[] | null;
+  thumbnail?: (number | null) | File;
+  description?: string | null;
+  reviewStatus: 'pending' | 'needs-changes' | 'approved';
+  customFields?:
     | {
         [k: string]: unknown;
       }
@@ -403,17 +425,6 @@ export interface FolderSource {
     | number
     | boolean
     | null;
-  caseSensitive: 'auto' | 'true' | 'false';
-  ignore?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  gitignore?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -442,16 +453,30 @@ export interface Asset {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "versions".
+ * via the `definition` "publishes".
  */
-export interface Version {
+export interface Publish {
   id: number;
-  asset: number | Asset;
-  number?: number | null;
-  files?: (number | File)[] | null;
-  thumbnail?: (number | null) | File;
-  description?: string | null;
-  customFields?:
+  version: number | Version;
+  file: number | File;
+  note?: string | null;
+  profile?: (number | null) | Profile;
+  publishedAt: string;
+  checksumAtPublish: string;
+  supersedes?: (number | null) | Publish;
+  status: 'current' | 'superseded';
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "folder-sources".
+ */
+export interface FolderSource {
+  id: number;
+  project?: (number | null) | Project;
+  name: string;
+  mappings:
     | {
         [k: string]: unknown;
       }
@@ -460,6 +485,17 @@ export interface Version {
     | number
     | boolean
     | null;
+  caseSensitive: 'auto' | 'true' | 'false';
+  ignore?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  gitignore?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -658,6 +694,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'git-commits';
         value: number | GitCommit;
+      } | null)
+    | ({
+        relationTo: 'version-reviews';
+        value: number | VersionReview;
+      } | null)
+    | ({
+        relationTo: 'publishes';
+        value: number | Publish;
       } | null)
     | ({
         relationTo: 'folder-sources';
@@ -880,6 +924,35 @@ export interface GitCommitsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "version-reviews_select".
+ */
+export interface VersionReviewsSelect<T extends boolean = true> {
+  version?: T;
+  status?: T;
+  note?: T;
+  profile?: T;
+  at?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "publishes_select".
+ */
+export interface PublishesSelect<T extends boolean = true> {
+  version?: T;
+  file?: T;
+  note?: T;
+  profile?: T;
+  publishedAt?: T;
+  checksumAtPublish?: T;
+  supersedes?: T;
+  status?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "folder-sources_select".
  */
 export interface FolderSourcesSelect<T extends boolean = true> {
@@ -916,6 +989,7 @@ export interface VersionsSelect<T extends boolean = true> {
   files?: T;
   thumbnail?: T;
   description?: T;
+  reviewStatus?: T;
   customFields?: T;
   updatedAt?: T;
   createdAt?: T;
