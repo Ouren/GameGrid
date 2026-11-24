@@ -1,0 +1,18 @@
+/**
+ * Code files GameGrid never parses or previews (context package §9). They may be tracked as
+ * opaque files (path, size, checksum) only. This is the ONE place these extensions may appear in
+ * the source; scripts/check-no-code-parsing.mjs fails the gate if they show up anywhere else.
+ */
+export const CODE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  // scripts
+  '.gd', '.gml', '.lua', '.py', '.cs', '.js', '.ts',
+  // C and C++
+  '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl',
+  // shader source
+  '.gdshader', '.gdshaderinc', '.glsl', '.vert', '.frag', '.hlsl', '.hlsli', '.usf', '.ush', '.shader', '.cginc', '.wgsl', '.metal',
+])
+
+export function isCodeFile(fileName: string): boolean {
+  const dot = fileName.lastIndexOf('.')
+  return dot >= 0 && CODE_FILE_EXTENSIONS.has(fileName.slice(dot).toLowerCase())
+}

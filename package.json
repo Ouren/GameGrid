@@ -1,0 +1,72 @@
+{
+  "name": "gamegrid",
+  "productName": "GameGrid",
+  "version": "0.1.0",
+  "description": "Local-first production tracker for games",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev",
+    "build:next": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=8000\" next build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build": "npm run build:next && node scripts/prepare-standalone.mjs && npm run build:electron",
+    "package:dir": "npm run build && node scripts/package-dir.mjs",
+    "smoke:packaged": "node scripts/smoke-packaged.mjs",
+    "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
+    "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
+    "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
+    "typecheck": "tsc --noEmit",
+    "lint": "cross-env NODE_OPTIONS=--no-deprecation eslint src electron scripts tests",
+    "test": "cross-env NODE_OPTIONS=--no-deprecation vitest run --config ./vitest.config.mts",
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "check:no-code-parsing": "node scripts/check-no-code-parsing.mjs",
+    "gate:step1": "npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:licenses && npm run package:dir && npm run smoke:packaged"
+  },
+  "dependencies": {
+    "@payloadcms/db-sqlite": "3.94.1",
+    "@payloadcms/next": "3.94.1",
+    "@payloadcms/richtext-lexical": "3.94.1",
+    "@payloadcms/ui": "3.94.1",
+    "drizzle-orm": "0.45.2",
+    "graphql": "^16.8.1",
+    "next": "16.4.6",
+    "payload": "3.94.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "4.5.2",
+    "cross-env": "10.1.0",
+    "dotenv": "16.4.7",
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.25.0",
+    "eslint": "^9.16.0",
+    "eslint-config-next": "16.4.6",
+    "jsdom": "28.0.0",
+    "typescript": "6.0.3",
+    "vite-tsconfig-paths": "6.0.5",
+    "vitest": "5.0.1"
+  },
+  "build": {
+    "appId": "dev.gamegrid.app",
+    "productName": "GameGrid",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist-electron/**",
+      "package.json",
+      "LICENSE",
+      "!**/node_modules/**"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "afterPack": "scripts/after-pack.mjs"
+  }
+}

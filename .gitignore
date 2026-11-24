@@ -10,3 +10,7 @@ build/
 !.env.example
 tests/fixtures/engine-real/
 .claude/settings.local.json
+release/
+dist-electron/
+next-env.d.ts
+*.tsbuildinfo

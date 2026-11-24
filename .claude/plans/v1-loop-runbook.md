@@ -59,7 +59,7 @@ The loop stops when **all eight steps below are done** and each one's gate passe
 
 | # | Status | Notes |
 |---|---|---|
-| 1 | pending | |
+| 1 | gate green except licenses | Branch `v1/step-1-scaffold`. typecheck, lint, tests (3), no-code-parsing, package --dir and packaged smoke all PASS. License gate fails only on 2 PENDING owner decisions (promise-limit, stackback: license declared in package.json only). Fixed: libSQL drops busy_timeout after each transaction (`src/lib/sqliteBusyTimeout.ts` + regression test); packaged DB had no tables (schema now from committed migrations, push off). Dev Node 24.20 < Payload's ^24.22.3 (warning only; Electron ships 24.22.3). |
 | 2 | pending | |
 | 3 | pending | |
 | 4 | pending | |
@@ -71,3 +71,4 @@ The loop stops when **all eight steps below are done** and each one's gate passe
 ## Blockers
 
 - A9 (engine fixtures, EULA) open; does not block steps 1–5.
+- Step 1 license gate: owner to accept or reject promise-limit (ISC) and stackback (MIT), whose licenses are declared only in package.json (`scripts/license-exceptions.json`).
