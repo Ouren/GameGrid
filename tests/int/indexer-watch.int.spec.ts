@@ -1,0 +1,236 @@
+/**
+ * Step-3 gate: the watcher side of the indexer (docs/areas/file-io.md §4, §12).
+ * Real filesystem events in native mode and in forced-poll mode, root lost and restored, and
+ * overflow. Every wait is a wait-for-condition; debounce, health and poll intervals are short
+ * options, and timeouts are generous because CI disks and watchers are slow.
+ */
+import fs from 'fs'
+import type { Payload } from 'payload'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+
+import { createIndexer } from '@/indexer'
+import { localAdapter } from '@/storage'
+
+import {
+  bootPayload,
+  bytes,
+  fetchEvents,
+  fetchFiles,
+  findRec,
+  makeEnv,
+  mv,
+  probeWatcher,
+  rewriteSameSize,
+  rm,
+  seedTree,
+  sha256,
+  waitFor,
+  waitForIndexMatchesDisk,
+  write,
+  type Env,
+} from '../helpers/indexMatchesDisk'
+
+const WATCH_TIMEOUT = 180_000
+
+let payload: Payload
+let closePayload: () => Promise<void>
+const envs: Env[] = []
+const indexers: { stop(): Promise<void> | void }[] = []
+
+beforeAll(async () => {
+  const booted = await bootPayload()
+  payload = booted.payload
+  closePayload = booted.close
+})
+
+afterAll(async () => {
+  await closePayload?.()
+})
+
+afterEach(async () => {
+  for (const i of indexers.splice(0)) await i.stop()
+  for (const e of envs.splice(0)) e.cleanup()
+})
+
+function setup(label: string, watchMode: 'native' | 'poll') {
+  const env = makeEnv(label)
+  envs.push(env)
+  const files = seedTree(env.root)
+  const indexer = createIndexer({
+    payload,
+    adapter: localAdapter,
+    source: env.source,
+    watchMode,
+    pollIntervalMs: 100,
+    debounceMs: 50,
+    healthIntervalMs: 200,
+    writeFinishMs: 50,
+  })
+  indexers.push(indexer)
+  const seen: Record<'reconciled' | 'rootLost' | 'rootRestored' | 'overflow', number> = {
+    reconciled: 0,
+    rootLost: 0,
+    rootRestored: 0,
+    overflow: 0,
+  }
+  for (const ev of Object.keys(seen) as (keyof typeof seen)[]) indexer.on(ev, () => void seen[ev]++)
+  return { env, files, indexer, seen }
+}
+
+/** On Windows a watched folder can be briefly un-renameable; retry for a few seconds. */
+async function renameRoot(from: string, to: string) {
+  await waitFor(
+    () => {
+      fs.renameSync(from, to)
+      return true
+    },
+    { timeoutMs: 15_000, intervalMs: 100, description: `to rename ${from}` },
+  )
+}
+
+describe.each(['native', 'poll'] as const)('watcher in %s mode', (mode) => {
+  it(
+    'indexes add, change, delete, rename, move and folder move as they happen',
+    async () => {
+      const { env, files, indexer } = setup(`watch-${mode}`, mode)
+      await indexer.reconcile()
+      await indexer.start()
+      await probeWatcher(payload, env)
+
+      // add
+      write(env.root, 'chars/new_hero.png', bytes(70, 66))
+      await waitFor(async () => (await findRec(payload, env.sourceId, 'chars/new_hero.png'))?.status === 'present', {
+        timeoutMs: 60_000,
+        description: 'the added file to be indexed',
+      })
+
+      // change, same size
+      const before = (await findRec(payload, env.sourceId, 'chars/hero/hero.png'))!
+      rewriteSameSize(env.root, 'chars/hero/hero.png', bytes(88, 120))
+      await waitFor(async () => (await findRec(payload, env.sourceId, 'chars/hero/hero.png'))?.checksum === sha256(bytes(88, 120)), {
+        timeoutMs: 60_000,
+        description: 'the changed checksum',
+      })
+
+      // delete
+      rm(env.root, 'props/crate.obj')
+      await waitFor(async () => (await findRec(payload, env.sourceId, 'props/crate.obj'))?.status === 'missing', {
+        timeoutMs: 60_000,
+        description: 'the deleted file to be marked missing',
+      })
+
+      // rename, keeping the id
+      const villain = (await findRec(payload, env.sourceId, 'chars/villain.fbx'))!
+      mv(env.root, 'chars/villain.fbx', 'chars/boss.fbx')
+      await waitFor(async () => (await fetchFiles(payload, env.sourceId)).find((r) => r.id === villain.id)?.relPath === 'chars/boss.fbx', {
+        timeoutMs: 60_000,
+        description: 'the rename to keep the record id',
+      })
+
+      // folder move, keeping every child id
+      const kids = ['chars/hero/hero.glb', 'chars/hero/hero.png', 'chars/hero/hero.tscn']
+      const ids = new Map<string, string | number>()
+      for (const k of kids) ids.set(k.split('/').pop()!, (await findRec(payload, env.sourceId, k))!.id)
+      mv(env.root, 'chars/hero', 'characters/hero_v2')
+      await waitFor(
+        async () => {
+          const all = await fetchFiles(payload, env.sourceId)
+          return [...ids].every(([name, id]) => all.find((r) => r.id === id)?.relPath === `characters/hero_v2/${name}`)
+        },
+        { timeoutMs: 60_000, description: 'the folder move to keep child ids' },
+      )
+
+      await waitForIndexMatchesDisk(payload, env.sourceId, env.root)
+      expect((await fetchFiles(payload, env.sourceId)).find((r) => r.id === before.id)!.status).toBe('present')
+      expect(files['props/crate.obj']).toBeDefined()
+      expect((await fetchEvents(payload, villain.id)).map((e) => e.type)).toContain('moved')
+    },
+    WATCH_TIMEOUT,
+  )
+
+  it(
+    'a half-written file is hashed after it settles',
+    async () => {
+      const { env, indexer } = setup(`halfwrite-${mode}`, mode)
+      await indexer.reconcile()
+      await indexer.start()
+      await probeWatcher(payload, env)
+      const target = `${env.root}/exports/big.png`
+      fs.mkdirSync(`${env.root}/exports`, { recursive: true })
+      const parts = [bytes(1, 4096), bytes(2, 4096), bytes(3, 4096)]
+      const fd = fs.openSync(target, 'w')
+      for (const p of parts) {
+        fs.writeSync(fd, p)
+        await new Promise((r) => setTimeout(r, 120)) // slower than debounce, like a big export
+      }
+      fs.closeSync(fd)
+      const final = Buffer.concat(parts)
+      await waitFor(async () => (await findRec(payload, env.sourceId, 'exports/big.png'))?.checksum === sha256(final), {
+        timeoutMs: 60_000,
+        description: 'the checksum of the finished file',
+      })
+      await waitForIndexMatchesDisk(payload, env.sourceId, env.root)
+    },
+    WATCH_TIMEOUT,
+  )
+
+  it(
+    'root lost: records go offline, nothing is deleted; root restored: reconcile with no spurious deletes',
+    async () => {
+      const { env, indexer, seen } = setup(`rootlost-${mode}`, mode)
+      await indexer.reconcile()
+      await indexer.start()
+      await probeWatcher(payload, env)
+      const before = await fetchFiles(payload, env.sourceId)
+      expect(before.length).toBeGreaterThanOrEqual(10)
+      const moved = `${env.base}/Root-moved`
+
+      await renameRoot(env.root, moved)
+      await waitFor(() => seen.rootLost > 0, { timeoutMs: 60_000, description: 'the rootLost event' })
+      await waitFor(
+        async () => (await fetchFiles(payload, env.sourceId)).every((r) => r.status === 'offline'),
+        { timeoutMs: 60_000, description: 'every record to be offline' },
+      )
+      const offline = await fetchFiles(payload, env.sourceId)
+      expect(offline).toHaveLength(before.length) // nothing deleted
+      expect(offline.some((r) => r.status === 'missing')).toBe(false)
+
+      const reconciledBefore = seen.reconciled
+      await renameRoot(moved, env.root)
+      await waitFor(() => seen.rootRestored > 0, { timeoutMs: 60_000, description: 'the rootRestored event' })
+      await waitFor(() => seen.reconciled > reconciledBefore, { timeoutMs: 60_000, description: 'a reconcile after restore' })
+      await waitForIndexMatchesDisk(payload, env.sourceId, env.root)
+
+      const after = await fetchFiles(payload, env.sourceId)
+      expect(after.map((r) => r.id).sort()).toEqual(before.map((r) => r.id).sort()) // same records, none re-created
+      expect(after.every((r) => r.status === 'present')).toBe(true)
+      for (const r of after) {
+        expect((await fetchEvents(payload, r.id)).map((e) => e.type)).not.toContain('removed')
+      }
+    },
+    WATCH_TIMEOUT,
+  )
+})
+
+describe('overflow', () => {
+  it(
+    'about 10k files created fast: overflow fires, a reconcile follows, and index == disk',
+    async () => {
+      const { env, indexer, seen } = setup('overflow', 'native')
+      await indexer.reconcile()
+      await indexer.start()
+      await probeWatcher(payload, env)
+
+      const reconciledBefore = seen.reconciled
+      for (let d = 0; d < 100; d++) {
+        fs.mkdirSync(`${env.root}/bulk/d${d}`, { recursive: true })
+        for (let f = 0; f < 100; f++) fs.writeFileSync(`${env.root}/bulk/d${d}/f${f}.png`, `${d}:${f}`)
+      }
+      await waitFor(() => seen.overflow > 0, { timeoutMs: 120_000, intervalMs: 100, description: 'the overflow event' })
+      await waitFor(() => seen.reconciled > reconciledBefore, { timeoutMs: 120_000, intervalMs: 100, description: 'the reconcile after overflow' })
+      await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 150_000 })
+      expect((await fetchFiles(payload, env.sourceId)).length).toBeGreaterThanOrEqual(10_010)
+    },
+    300_000,
+  )
+})

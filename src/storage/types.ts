@@ -6,7 +6,7 @@
  * v1 is read-only: GameGrid tracks files, it never writes, renames or deletes inside user roots.
  */
 
-/** Root-relative path: POSIX separators, NFC, no leading "/", no "." or ".." segments. "" is the root. */
+/** Root-relative path: POSIX separators, the real on-disk spelling (not normalized), no leading "/", no "." or ".." segments. "" is the root. */
 export type RelPath = string & { readonly __brand: 'RelPath' }
 
 export type OsKey = 'win32' | 'darwin' | 'linux'
@@ -19,6 +19,10 @@ export interface FolderSource {
   mappings: Partial<Record<OsKey, string>>
   /** 'auto' probes the filesystem when the root is mounted. */
   caseSensitive: 'auto' | boolean
+  /** Extra gitignore-style patterns for this root, applied after the built-in defaults and .gamegridignore. */
+  ignore?: string[]
+  /** Also honour the root's .gitignore. Off by default: art repos often ignore exports worth tracking. */
+  useGitignore?: boolean
 }
 
 export interface FileStat {
@@ -35,6 +39,31 @@ export interface ListOptions {
   signal?: AbortSignal
   /** Called for folders that can't be read (permissions, vanished mid-scan); listing goes on. */
   onError?: (rel: RelPath, error: Error) => void
+  /** Return true to skip an entry. Excluded folders are pruned: the walker never descends into them. */
+  exclude?: (rel: RelPath, kind: FileStat['kind']) => boolean
+}
+
+export type WatchEventType = 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir'
+
+/** A hint that something under the root changed. Watch events are never trusted as the truth: reconcile. */
+export interface WatchEvent {
+  type: WatchEventType
+  rel: RelPath
+}
+
+export interface WatchOptions {
+  /** 'native' uses OS events; 'poll' forces stat polling (network shares, containers). */
+  mode: 'native' | 'poll'
+  pollIntervalMs?: number
+  /** Hold add/change until the file size is stable for this long. 0 turns it off. Default 2000. */
+  writeFinishMs?: number
+  exclude?: ListOptions['exclude']
+  onError?: (error: Error) => void
+}
+
+export interface WatchHandle {
+  readonly mode: 'native' | 'poll'
+  close(): Promise<void>
 }
 
 export interface MountedRoot {
@@ -50,6 +79,10 @@ export interface MountedRoot {
   readBytes(rel: RelPath, maxBytes?: number): Promise<Uint8Array>
   /** Content hash as "sha256:<hex>". Allowed for code files: bytes are hashed, never parsed. */
   hash(rel: RelPath, signal?: AbortSignal): Promise<string>
+  /** Starts watching the root. Resolves once the watcher is ready. Events are hints; see WatchEvent. */
+  watch(onEvent: (e: WatchEvent) => void, opts: WatchOptions): Promise<WatchHandle>
+  /** Identity of the root folder itself (dev:ino), or null if it is gone. For the root health check. */
+  rootIdentity(): Promise<string | null>
   unmount(): Promise<void>
 }
 

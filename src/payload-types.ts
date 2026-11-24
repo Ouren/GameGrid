@@ -69,6 +69,8 @@ export interface Config {
   collections: {
     users: User;
     projects: Project;
+    files: File;
+    'file-events': FileEvent;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -78,6 +80,8 @@ export interface Config {
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
     projects: ProjectsSelect<false> | ProjectsSelect<true>;
+    files: FilesSelect<false> | FilesSelect<true>;
+    'file-events': FileEventsSelect<false> | FileEventsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -155,6 +159,46 @@ export interface Project {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "files".
+ */
+export interface File {
+  id: number;
+  sourceId: string;
+  relPath: string;
+  identityKey: string;
+  name: string;
+  ext?: string | null;
+  kind: 'file' | 'link';
+  class: 'asset' | 'engine-binary' | 'code';
+  assetType: string;
+  size: number;
+  mtimeMs: number;
+  fileId?: string | null;
+  checksum?: string | null;
+  status: 'present' | 'missing' | 'offline' | 'error';
+  firstSeenAt: string;
+  lastSeenAt: string;
+  lastHashedAt?: string | null;
+  errorCode?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-events".
+ */
+export interface FileEvent {
+  id: number;
+  fileRecordId: string;
+  type: 'added' | 'changed' | 'moved' | 'removed' | 'restored';
+  fromPath?: string | null;
+  toPath?: string | null;
+  at: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -184,6 +228,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'projects';
         value: number | Project;
+      } | null)
+    | ({
+        relationTo: 'files';
+        value: number | File;
+      } | null)
+    | ({
+        relationTo: 'file-events';
+        value: number | FileEvent;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -256,6 +308,44 @@ export interface UsersSelect<T extends boolean = true> {
  */
 export interface ProjectsSelect<T extends boolean = true> {
   name?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "files_select".
+ */
+export interface FilesSelect<T extends boolean = true> {
+  sourceId?: T;
+  relPath?: T;
+  identityKey?: T;
+  name?: T;
+  ext?: T;
+  kind?: T;
+  class?: T;
+  assetType?: T;
+  size?: T;
+  mtimeMs?: T;
+  fileId?: T;
+  checksum?: T;
+  status?: T;
+  firstSeenAt?: T;
+  lastSeenAt?: T;
+  lastHashedAt?: T;
+  errorCode?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-events_select".
+ */
+export interface FileEventsSelect<T extends boolean = true> {
+  fileRecordId?: T;
+  type?: T;
+  fromPath?: T;
+  toPath?: T;
+  at?: T;
   updatedAt?: T;
   createdAt?: T;
 }
