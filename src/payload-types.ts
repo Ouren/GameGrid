@@ -71,6 +71,7 @@ export interface Config {
     projects: Project;
     files: File;
     'file-events': FileEvent;
+    'file-metadata': FileMetadatum;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -91,6 +92,7 @@ export interface Config {
     projects: ProjectsSelect<false> | ProjectsSelect<true>;
     files: FilesSelect<false> | FilesSelect<true>;
     'file-events': FileEventsSelect<false> | FileEventsSelect<true>;
+    'file-metadata': FileMetadataSelect<false> | FileMetadataSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -231,6 +233,31 @@ export interface FileEvent {
   fromPath?: string | null;
   toPath?: string | null;
   at: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-metadata".
+ */
+export interface FileMetadatum {
+  id: number;
+  fileRecordId: string;
+  analyzer: string;
+  analyzerVersion: number;
+  checksum: string;
+  data?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  thumbnailKey?: string | null;
+  error?: string | null;
+  analyzedAt: string;
   updatedAt: string;
   createdAt: string;
 }
@@ -492,6 +519,10 @@ export interface PayloadLockedDocument {
         value: number | FileEvent;
       } | null)
     | ({
+        relationTo: 'file-metadata';
+        value: number | FileMetadatum;
+      } | null)
+    | ({
         relationTo: 'folder-sources';
         value: number | FolderSource;
       } | null)
@@ -639,6 +670,22 @@ export interface FileEventsSelect<T extends boolean = true> {
   fromPath?: T;
   toPath?: T;
   at?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-metadata_select".
+ */
+export interface FileMetadataSelect<T extends boolean = true> {
+  fileRecordId?: T;
+  analyzer?: T;
+  analyzerVersion?: T;
+  checksum?: T;
+  data?: T;
+  thumbnailKey?: T;
+  error?: T;
+  analyzedAt?: T;
   updatedAt?: T;
   createdAt?: T;
 }

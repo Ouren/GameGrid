@@ -1,0 +1,167 @@
+/**
+ * FileAccess: how every area other than the indexer reads indexed files. Callers hold a `files`
+ * record id, never a path. Reads go through the storage adapter, so the adapter's guards (code
+ * files, links, real-path containment) apply on top of the checks here.
+ *
+ * Contract: docs/contracts/step-5-analysis.md §1. `get` returns null only when no record exists;
+ * a record that is code or not present is refused with a typed error.
+ */
+import type { Payload } from 'payload'
+
+import { toStorageSource } from '../model/folderSources'
+import type { File as FileDoc } from '../payload-types'
+import { identityKey } from './paths'
+import type { MountedRoot, RelPath, StorageAdapter } from './types'
+
+export type { FileDoc }
+
+export class FileNotFoundError extends Error {
+  constructor(what: string) {
+    super(`File not found, or not present on disk: ${what}`)
+    this.name = 'FileNotFoundError'
+  }
+}
+export class CodeFileExcludedError extends Error {
+  constructor(what: string) {
+    super(`Code files are tracked but never read or parsed: ${what}`)
+    this.name = 'CodeFileExcludedError'
+  }
+}
+export class OffLimitsRefError extends Error {
+  constructor(ref: string, why: string) {
+    super(`Reference ${JSON.stringify(ref.slice(0, 200))} is not allowed: ${why}`)
+    this.name = 'OffLimitsRefError'
+  }
+}
+
+export interface FileAccess {
+  get(fileRecordId: string | number): Promise<FileDoc | null>
+  openRead(fileRecordId: string | number, range?: { start: number; end?: number }): Promise<ReadableStream<Uint8Array>>
+  readBytes(fileRecordId: string | number, maxBytes?: number): Promise<Uint8Array>
+  /** `ref` is untrusted: URI-decoded, resolved against the file's folder, kept inside the root, and only an indexed record is returned. */
+  resolveSibling(fileRecordId: string | number, ref: string): Promise<FileDoc | null>
+  close(): Promise<void>
+}
+
+const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
+
+/**
+ * Turns an untrusted reference into a root-relative path, relative to the folder holding `baseRel`.
+ * Throws OffLimitsRefError for schemes, absolute paths, backslashes, query/fragment parts, and
+ * anything that climbs out of the root.
+ */
+export function resolveRef(baseRel: string, ref: string): string {
+  if (typeof ref !== 'string' || ref === '') throw new OffLimitsRefError(String(ref), 'empty')
+  if (ref.length > 1024) throw new OffLimitsRefError(ref, 'too long')
+  // Check the raw form first (a scheme or "?" is never part of a plain file reference)...
+  if (SCHEME.test(ref)) throw new OffLimitsRefError(ref, 'has a URL scheme')
+  if (/[?#]/.test(ref)) throw new OffLimitsRefError(ref, 'has a query or fragment')
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(ref)
+  } catch {
+    throw new OffLimitsRefError(ref, 'is not valid percent-encoding')
+  }
+  // ...then again after decoding (%3A, %2F, %5C and friends), once only.
+  if (/[\u0000-\u001f]/.test(decoded)) throw new OffLimitsRefError(ref, 'has control characters')
+  if (SCHEME.test(decoded)) throw new OffLimitsRefError(ref, 'has a URL scheme')
+  if (decoded.includes('\\')) throw new OffLimitsRefError(ref, 'has a backslash')
+  if (decoded.startsWith('/')) throw new OffLimitsRefError(ref, 'is absolute')
+  const last = decoded.slice(decoded.lastIndexOf('/') + 1)
+  if (last === '.' || last === '..') throw new OffLimitsRefError(ref, 'names a folder, not a file')
+  const out = baseRel.split('/').slice(0, -1) // the file's folder
+  for (const seg of decoded.split('/')) {
+    if (seg === '') throw new OffLimitsRefError(ref, 'has an empty path segment')
+    if (seg === '.') continue
+    if (seg === '..') {
+      if (out.length === 0) throw new OffLimitsRefError(ref, 'leaves the root')
+      out.pop()
+    } else {
+      out.push(seg)
+    }
+  }
+  if (out.length === 0) throw new OffLimitsRefError(ref, 'does not name a file')
+  return out.join('/')
+}
+
+export function createFileAccess(opts: { payload: Payload; adapter: StorageAdapter }): FileAccess {
+  const { payload, adapter } = opts
+  const mounts = new Map<string, Promise<MountedRoot>>()
+
+  function rootFor(sourceId: string): Promise<MountedRoot> {
+    let m = mounts.get(sourceId)
+    if (!m) {
+      m = (async () => {
+        let doc
+        try {
+          doc = await payload.findByID({ collection: 'folder-sources', id: sourceId, depth: 0 })
+        } catch {
+          throw new FileNotFoundError(`folder source ${sourceId}`)
+        }
+        return adapter.mount(toStorageSource(doc))
+      })()
+      mounts.set(sourceId, m)
+      m.catch(() => mounts.delete(sourceId)) // a failed mount is retried next time
+    }
+    return m
+  }
+
+  async function record(id: string | number): Promise<FileDoc | null> {
+    try {
+      return await payload.findByID({ collection: 'files', id, depth: 0 })
+    } catch {
+      return null
+    }
+  }
+
+  /** A record that may be read: it exists, is present, and is not code. */
+  function readable(doc: FileDoc | null, id: string | number): FileDoc {
+    if (!doc) throw new FileNotFoundError(String(id))
+    if (doc.class === 'code') throw new CodeFileExcludedError(doc.relPath)
+    if (doc.status !== 'present' || doc.kind !== 'file') throw new FileNotFoundError(doc.relPath)
+    return doc
+  }
+
+  const open = async (id: string | number) => {
+    const doc = readable(await record(id), id)
+    return { doc, root: await rootFor(doc.sourceId) }
+  }
+
+  return {
+    async get(id) {
+      const doc = await record(id)
+      return doc ? readable(doc, id) : null
+    },
+
+    async openRead(id, range) {
+      const { doc, root } = await open(id)
+      return root.openRead(doc.relPath as RelPath, range)
+    },
+
+    async readBytes(id, maxBytes) {
+      const { doc, root } = await open(id)
+      return root.readBytes(doc.relPath as RelPath, maxBytes)
+    },
+
+    async resolveSibling(id, ref) {
+      const { doc, root } = await open(id)
+      const rel = resolveRef(doc.relPath, ref)
+      const found = await payload.find({
+        collection: 'files',
+        where: { and: [{ sourceId: { equals: doc.sourceId } }, { identityKey: { equals: identityKey(rel, root.caseSensitive) } }] },
+        limit: 1,
+        depth: 0,
+      })
+      const sib = found.docs[0]
+      if (!sib || sib.status !== 'present' || sib.kind !== 'file') return null
+      if (sib.class === 'code') throw new CodeFileExcludedError(sib.relPath)
+      return sib
+    },
+
+    async close() {
+      const all = [...mounts.values()]
+      mounts.clear()
+      await Promise.all(all.map((m) => m.then((r) => r.unmount()).catch(() => undefined)))
+    },
+  }
+}
