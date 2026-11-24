@@ -71,6 +71,15 @@ export interface Config {
     projects: Project;
     files: File;
     'file-events': FileEvent;
+    'folder-sources': FolderSource;
+    assets: Asset;
+    versions: Version;
+    tasks: Task;
+    notes: Note;
+    'field-definitions': FieldDefinition;
+    tags: Tag;
+    'tag-assignments': TagAssignment;
+    'tag-overrides': TagOverride;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -82,6 +91,15 @@ export interface Config {
     projects: ProjectsSelect<false> | ProjectsSelect<true>;
     files: FilesSelect<false> | FilesSelect<true>;
     'file-events': FileEventsSelect<false> | FileEventsSelect<true>;
+    'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
+    assets: AssetsSelect<false> | AssetsSelect<true>;
+    versions: VersionsSelect<false> | VersionsSelect<true>;
+    tasks: TasksSelect<false> | TasksSelect<true>;
+    notes: NotesSelect<false> | NotesSelect<true>;
+    'field-definitions': FieldDefinitionsSelect<false> | FieldDefinitionsSelect<true>;
+    tags: TagsSelect<false> | TagsSelect<true>;
+    'tag-assignments': TagAssignmentsSelect<false> | TagAssignmentsSelect<true>;
+    'tag-overrides': TagOverridesSelect<false> | TagOverridesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -154,6 +172,25 @@ export interface User {
 export interface Project {
   id: number;
   name: string;
+  description?: string | null;
+  settings?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  customFields?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -199,6 +236,223 @@ export interface FileEvent {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "folder-sources".
+ */
+export interface FolderSource {
+  id: number;
+  project?: (number | null) | Project;
+  name: string;
+  mappings:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  caseSensitive: 'auto' | 'true' | 'false';
+  ignore?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  gitignore?: boolean | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "assets".
+ */
+export interface Asset {
+  id: number;
+  project: number | Project;
+  name: string;
+  assetType: 'character' | 'environment' | 'prop' | 'vfx' | 'ui' | 'audio' | 'animation' | 'other';
+  status: 'todo' | 'in-progress' | 'review' | 'approved' | 'final';
+  files?: (number | File)[] | null;
+  customFields?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "versions".
+ */
+export interface Version {
+  id: number;
+  asset: number | Asset;
+  number?: number | null;
+  files?: (number | File)[] | null;
+  thumbnail?: (number | null) | File;
+  description?: string | null;
+  customFields?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tasks".
+ */
+export interface Task {
+  id: number;
+  project: number | Project;
+  title: string;
+  owner?: string | null;
+  status: 'todo' | 'in-progress' | 'blocked' | 'done';
+  asset?: (number | null) | Asset;
+  version?: (number | null) | Version;
+  customFields?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "notes".
+ */
+export interface Note {
+  id: number;
+  body:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  parent?: (number | null) | Note;
+  target?:
+    | ({
+        relationTo: 'assets';
+        value: number | Asset;
+      } | null)
+    | ({
+        relationTo: 'versions';
+        value: number | Version;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "field-definitions".
+ */
+export interface FieldDefinition {
+  id: number;
+  entity: 'projects' | 'assets' | 'versions' | 'tasks';
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'boolean' | 'select' | 'date' | 'url';
+  options?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  required?: boolean | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tags".
+ */
+export interface Tag {
+  id: number;
+  name: string;
+  scope: 'global' | 'project';
+  project?: (number | null) | Project;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tag-assignments".
+ */
+export interface TagAssignment {
+  id: number;
+  tag: number | Tag;
+  target:
+    | {
+        relationTo: 'assets';
+        value: number | Asset;
+      }
+    | {
+        relationTo: 'versions';
+        value: number | Version;
+      }
+    | {
+        relationTo: 'files';
+        value: number | File;
+      };
+  targetKey: string;
+  analyzer: string;
+  analyzedAt: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tag-overrides".
+ */
+export interface TagOverride {
+  id: number;
+  tag: number | Tag;
+  target:
+    | {
+        relationTo: 'assets';
+        value: number | Asset;
+      }
+    | {
+        relationTo: 'versions';
+        value: number | Version;
+      }
+    | {
+        relationTo: 'files';
+        value: number | File;
+      };
+  targetKey: string;
+  action: 'add' | 'remove';
+  reason?: string | null;
+  at?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -236,6 +490,42 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'file-events';
         value: number | FileEvent;
+      } | null)
+    | ({
+        relationTo: 'folder-sources';
+        value: number | FolderSource;
+      } | null)
+    | ({
+        relationTo: 'assets';
+        value: number | Asset;
+      } | null)
+    | ({
+        relationTo: 'versions';
+        value: number | Version;
+      } | null)
+    | ({
+        relationTo: 'tasks';
+        value: number | Task;
+      } | null)
+    | ({
+        relationTo: 'notes';
+        value: number | Note;
+      } | null)
+    | ({
+        relationTo: 'field-definitions';
+        value: number | FieldDefinition;
+      } | null)
+    | ({
+        relationTo: 'tags';
+        value: number | Tag;
+      } | null)
+    | ({
+        relationTo: 'tag-assignments';
+        value: number | TagAssignment;
+      } | null)
+    | ({
+        relationTo: 'tag-overrides';
+        value: number | TagOverride;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -308,6 +598,9 @@ export interface UsersSelect<T extends boolean = true> {
  */
 export interface ProjectsSelect<T extends boolean = true> {
   name?: T;
+  description?: T;
+  settings?: T;
+  customFields?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -345,6 +638,126 @@ export interface FileEventsSelect<T extends boolean = true> {
   type?: T;
   fromPath?: T;
   toPath?: T;
+  at?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "folder-sources_select".
+ */
+export interface FolderSourcesSelect<T extends boolean = true> {
+  project?: T;
+  name?: T;
+  mappings?: T;
+  caseSensitive?: T;
+  ignore?: T;
+  gitignore?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "assets_select".
+ */
+export interface AssetsSelect<T extends boolean = true> {
+  project?: T;
+  name?: T;
+  assetType?: T;
+  status?: T;
+  files?: T;
+  customFields?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "versions_select".
+ */
+export interface VersionsSelect<T extends boolean = true> {
+  asset?: T;
+  number?: T;
+  files?: T;
+  thumbnail?: T;
+  description?: T;
+  customFields?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tasks_select".
+ */
+export interface TasksSelect<T extends boolean = true> {
+  project?: T;
+  title?: T;
+  owner?: T;
+  status?: T;
+  asset?: T;
+  version?: T;
+  customFields?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "notes_select".
+ */
+export interface NotesSelect<T extends boolean = true> {
+  body?: T;
+  parent?: T;
+  target?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "field-definitions_select".
+ */
+export interface FieldDefinitionsSelect<T extends boolean = true> {
+  entity?: T;
+  key?: T;
+  label?: T;
+  type?: T;
+  options?: T;
+  required?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tags_select".
+ */
+export interface TagsSelect<T extends boolean = true> {
+  name?: T;
+  scope?: T;
+  project?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tag-assignments_select".
+ */
+export interface TagAssignmentsSelect<T extends boolean = true> {
+  tag?: T;
+  target?: T;
+  targetKey?: T;
+  analyzer?: T;
+  analyzedAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "tag-overrides_select".
+ */
+export interface TagOverridesSelect<T extends boolean = true> {
+  tag?: T;
+  target?: T;
+  targetKey?: T;
+  action?: T;
+  reason?: T;
   at?: T;
   updatedAt?: T;
   createdAt?: T;

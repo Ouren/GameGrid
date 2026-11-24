@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url'
 
 import { FileEvents } from './collections/FileEvents'
 import { Files } from './collections/Files'
+import { modelCollections } from './collections/Model'
 import { Projects } from './collections/Projects'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { migrations } from './migrations'
@@ -22,7 +23,7 @@ export default buildConfig({
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
   },
-  collections: [Users, Projects, Files, FileEvents],
+  collections: [Users, Projects, Files, FileEvents, ...modelCollections],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },

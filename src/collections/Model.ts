@@ -1,0 +1,247 @@
+/**
+ * The v1 data model (docs/context.md §4). v1 is single-user and the server binds to 127.0.0.1,
+ * so user-editable collections allow create/update/delete over REST. `tag-assignments` holds
+ * derived values and is written only by src/model/tags.ts.
+ */
+import type { CollectionBeforeValidateHook, CollectionConfig, Field } from 'payload'
+import { ValidationError } from 'payload'
+
+import { customFieldsHook, fieldDefinitionHook } from '../model/customFields'
+import { ignoreSchema, mappingsSchema } from '../model/folderSources'
+import { normalizeTagName, targetKeyOf } from '../model/tags'
+import type { TagTarget } from '../model/tags'
+
+const open = { read: () => true, create: () => true, update: () => true, delete: () => true }
+const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
+
+const fail = (collection: string, path: string, message: string) => new ValidationError({ collection, errors: [{ path, message }] })
+
+const customFields: Field = { name: 'customFields', type: 'json' }
+const idOf = (v: unknown): string | number | undefined =>
+  v && typeof v === 'object' ? (v as { id?: string | number }).id : ((v as string | number | undefined) ?? undefined)
+
+/** Keeps the plain-text targetKey in step with the polymorphic target (for unique indexes and queries). */
+const targetKeyHook: CollectionBeforeValidateHook = ({ data, originalDoc }) => {
+  const target = (data?.target ?? originalDoc?.target) as { relationTo?: TagTarget['relationTo']; value?: unknown } | undefined
+  const value = idOf(target?.value)
+  if (data && target?.relationTo && value !== undefined) data.targetKey = targetKeyOf({ relationTo: target.relationTo, value })
+  return data
+}
+const targetKeyField: Field = { name: 'targetKey', type: 'text', required: true, admin: { readOnly: true } }
+
+export const FolderSources: CollectionConfig = {
+  slug: 'folder-sources',
+  admin: { useAsTitle: 'name' },
+  access: open,
+  hooks: {
+    beforeValidate: [
+      ({ data, originalDoc }) => {
+        const m = { ...(originalDoc ?? {}), ...(data ?? {}) }
+        const maps = mappingsSchema.safeParse(m.mappings)
+        if (!maps.success) throw fail('folder-sources', 'mappings', maps.error.issues.map((i) => i.message).join('; '))
+        const ig = ignoreSchema.safeParse(m.ignore ?? [])
+        if (!ig.success) throw fail('folder-sources', 'ignore', 'must be a list of text patterns')
+        return data
+      },
+    ],
+  },
+  fields: [
+    { name: 'project', type: 'relationship', relationTo: 'projects' }, // optional: a source can exist before it is filed under a project
+    { name: 'name', type: 'text', required: true },
+    { name: 'mappings', type: 'json', required: true },
+    { name: 'caseSensitive', type: 'select', options: ['auto', 'true', 'false'], defaultValue: 'auto', required: true },
+    { name: 'ignore', type: 'json', defaultValue: [] },
+    { name: 'gitignore', type: 'checkbox', defaultValue: false },
+  ],
+}
+
+export const Assets: CollectionConfig = {
+  slug: 'assets',
+  admin: { useAsTitle: 'name' },
+  access: open,
+  hooks: { beforeValidate: [customFieldsHook('assets')] },
+  fields: [
+    { name: 'project', type: 'relationship', relationTo: 'projects', required: true },
+    { name: 'name', type: 'text', required: true },
+    {
+      name: 'assetType',
+      type: 'select',
+      options: ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other'],
+      defaultValue: 'other',
+      required: true,
+    },
+    { name: 'status', type: 'select', options: ['todo', 'in-progress', 'review', 'approved', 'final'], defaultValue: 'todo', required: true },
+    { name: 'files', type: 'relationship', relationTo: 'files', hasMany: true },
+    customFields,
+  ],
+}
+
+export const Versions: CollectionConfig = {
+  slug: 'versions',
+  admin: { useAsTitle: 'description', defaultColumns: ['asset', 'number', 'description'] },
+  access: open,
+  indexes: [{ fields: ['asset', 'number'], unique: true }],
+  hooks: {
+    beforeValidate: [
+      async ({ data, operation, originalDoc, req }) => {
+        if (!data) return data
+        if (operation === 'create') {
+          // Numbers count up per asset, starting at 1. A number sent by the client is ignored.
+          const asset = idOf(data.asset)
+          if (asset !== undefined) {
+            const last = await req.payload.find({
+              collection: 'versions',
+              where: { asset: { equals: asset } },
+              sort: '-number',
+              limit: 1,
+              depth: 0,
+              req,
+            })
+            data.number = (last.docs[0]?.number ?? 0) + 1
+          }
+        } else if (originalDoc) {
+          data.number = originalDoc.number // never renumbered
+        }
+        return data
+      },
+      customFieldsHook('versions'),
+    ],
+  },
+  fields: [
+    { name: 'asset', type: 'relationship', relationTo: 'assets', required: true },
+    {
+      name: 'number',
+      type: 'number',
+      admin: { readOnly: true },
+      validate: (v: unknown) => (Number.isInteger(v) && (v as number) >= 1) || 'must be a whole number from 1',
+    },
+    { name: 'files', type: 'relationship', relationTo: 'files', hasMany: true },
+    { name: 'thumbnail', type: 'relationship', relationTo: 'files' },
+    { name: 'description', type: 'text' },
+    customFields,
+  ],
+}
+
+export const Tasks: CollectionConfig = {
+  slug: 'tasks',
+  admin: { useAsTitle: 'title' },
+  access: open,
+  hooks: { beforeValidate: [customFieldsHook('tasks')] },
+  fields: [
+    { name: 'project', type: 'relationship', relationTo: 'projects', required: true },
+    { name: 'title', type: 'text', required: true },
+    { name: 'owner', type: 'text' },
+    { name: 'status', type: 'select', options: ['todo', 'in-progress', 'blocked', 'done'], defaultValue: 'todo', required: true },
+    { name: 'asset', type: 'relationship', relationTo: 'assets' },
+    { name: 'version', type: 'relationship', relationTo: 'versions' },
+    customFields,
+  ],
+}
+
+const isDoc = (v: unknown) =>
+  (!!v && typeof v === 'object' && !Array.isArray(v) && (v as { type?: unknown }).type === 'doc') ||
+  'must be a rich-text document ({ "type": "doc", ... })'
+
+export const Notes: CollectionConfig = {
+  slug: 'notes',
+  access: open,
+  hooks: {
+    beforeValidate: [
+      async ({ data, originalDoc, req }) => {
+        if (!data) return data
+        const parent = idOf(data.parent ?? originalDoc?.parent)
+        if (parent !== undefined) {
+          // A reply is about whatever its thread is about.
+          const p = await req.payload.findByID({ collection: 'notes', id: parent, depth: 0, req })
+          data.target = p.target
+        } else if (!(data.target ?? originalDoc?.target)) {
+          throw fail('notes', 'target', 'a note that starts a thread needs a target (an asset or a version)')
+        }
+        return data
+      },
+    ],
+  },
+  fields: [
+    { name: 'body', type: 'json', required: true, validate: isDoc },
+    { name: 'parent', type: 'relationship', relationTo: 'notes' },
+    { name: 'target', type: 'relationship', relationTo: ['assets', 'versions'] },
+  ],
+}
+
+export const FieldDefinitions: CollectionConfig = {
+  slug: 'field-definitions',
+  admin: { useAsTitle: 'label', defaultColumns: ['entity', 'key', 'label', 'type'] },
+  access: open,
+  indexes: [{ fields: ['entity', 'key'], unique: true }],
+  hooks: { beforeValidate: [fieldDefinitionHook] },
+  fields: [
+    { name: 'entity', type: 'select', options: ['projects', 'assets', 'versions', 'tasks'], required: true },
+    { name: 'key', type: 'text', required: true },
+    { name: 'label', type: 'text', required: true },
+    { name: 'type', type: 'select', options: ['text', 'number', 'boolean', 'select', 'date', 'url'], required: true },
+    { name: 'options', type: 'json' },
+    { name: 'required', type: 'checkbox', defaultValue: false },
+  ],
+}
+
+export const Tags: CollectionConfig = {
+  slug: 'tags',
+  admin: { useAsTitle: 'name' },
+  access: open,
+  hooks: {
+    beforeValidate: [
+      ({ data }) => {
+        if (data && typeof data.name === 'string') data.name = normalizeTagName(data.name)
+        return data
+      },
+    ],
+  },
+  fields: [
+    { name: 'name', type: 'text', required: true, unique: true },
+    { name: 'scope', type: 'select', options: ['global', 'project'], defaultValue: 'global', required: true },
+    { name: 'project', type: 'relationship', relationTo: 'projects' },
+  ],
+}
+
+const targetField: Field = { name: 'target', type: 'relationship', relationTo: ['assets', 'versions', 'files'], required: true }
+
+export const TagAssignments: CollectionConfig = {
+  slug: 'tag-assignments',
+  access: readOnly,
+  indexes: [{ fields: ['tag', 'targetKey', 'analyzer'], unique: true }, { fields: ['targetKey'] }],
+  hooks: { beforeValidate: [targetKeyHook] },
+  fields: [
+    { name: 'tag', type: 'relationship', relationTo: 'tags', required: true },
+    targetField,
+    targetKeyField,
+    { name: 'analyzer', type: 'text', required: true },
+    { name: 'analyzedAt', type: 'date', required: true },
+  ],
+}
+
+export const TagOverrides: CollectionConfig = {
+  slug: 'tag-overrides',
+  access: open,
+  indexes: [{ fields: ['tag', 'targetKey'], unique: true }, { fields: ['targetKey'] }],
+  hooks: { beforeValidate: [targetKeyHook] },
+  fields: [
+    { name: 'tag', type: 'relationship', relationTo: 'tags', required: true },
+    targetField,
+    targetKeyField,
+    { name: 'action', type: 'select', options: ['add', 'remove'], required: true },
+    { name: 'reason', type: 'text' },
+    { name: 'at', type: 'date' },
+  ],
+}
+
+export const modelCollections: CollectionConfig[] = [
+  FolderSources,
+  Assets,
+  Versions,
+  Tasks,
+  Notes,
+  FieldDefinitions,
+  Tags,
+  TagAssignments,
+  TagOverrides,
+]
