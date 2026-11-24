@@ -234,7 +234,11 @@ d('real samples (GG_SAMPLES_DIR)', () => {
       const ref = await fbxLoaderReference(path.join(SAMPLES!, ...f.relPath.split('/')))
       console.log(`[samples]   FBXLoader: ${JSON.stringify(ref)}`)
       const data = row!.data as Record<string, unknown>
-      expect(data.triangles).toBe(ref.triangles)
+      // Our count is topological (a polygon of k vertices gives k-2). FBXLoader triangulates n-gons with
+      // earcut, which drops triangles from twisted (self-intersecting) quads and some 5-gons. The
+      // loader's own drops are measured, so the comparison stays exact: scan = loader + drops.
+      expect(data.triangles).toBe(ref.triangles + ref.earcutDroppedTriangles)
+      if (ref.earcutDroppedTriangles) console.log(`[samples]   FBXLoader earcut dropped ${ref.earcutDroppedTriangles} triangle(s) from twisted polygons`)
       // Both count only stacks that reach animation curves with keys.
       expect(data.animations).toBe(ref.animations)
       expect(data.meshes).toBe(ref.geometries)
@@ -264,6 +268,14 @@ async function fbxLoaderReference(abs: string) {
       createElementNS: () => ({ addEventListener() {}, removeEventListener() {}, set src(_v: string) {} }),
     }
   }
+  const { ShapeUtils } = await import('three')
+  const triangulate = ShapeUtils.triangulateShape
+  let earcutDroppedTriangles = 0
+  ;(ShapeUtils as unknown as { triangulateShape: unknown }).triangulateShape = (contour: unknown[], holes: unknown[]) => {
+    const r = triangulate.call(ShapeUtils, contour as never, holes as never)
+    if (contour.length > 3) earcutDroppedTriangles += Math.max(contour.length - 2 - r.length, 0)
+    return r
+  }
   try {
     const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
     const buf = fs.readFileSync(abs)
@@ -286,8 +298,9 @@ async function fbxLoaderReference(abs: string) {
         hi[i] = Math.max(hi[i], bb.max[k])
       }
     }
-    return { triangles, geometries: geos.size, animations: group.animations.length, bounds: { min: lo, max: hi } }
+    return { triangles, earcutDroppedTriangles, geometries: geos.size, animations: group.animations.length, bounds: { min: lo, max: hi } }
   } finally {
+    ;(ShapeUtils as unknown as { triangulateShape: unknown }).triangulateShape = triangulate
     if (!hadDocument) delete g.document
   }
 }

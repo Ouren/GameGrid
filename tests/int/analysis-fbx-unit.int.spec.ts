@@ -150,6 +150,14 @@ describe('scanFbx: counts', () => {
     expect(scanFbx(fbx([objects(mesh(1, [0, 0, 0, 1, 1, 1, 2, 2, 2], [-1, 0, -2, 0, 1, 2]))])).triangles).toBe(0)
   })
 
+  it('triangles are topological: a polygon of k vertices gives k-2, even with a repeated index or a twisted quad', () => {
+    const pos = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 2, 2, 2]
+    expect(scanFbx(fbx([objects(mesh(1, pos, [0, 1, 0, -3]))])).triangles).toBe(2) // repeated index 0
+    expect(scanFbx(fbx([objects(mesh(1, pos, [0, 1, 3, 2, -1]))])).triangles).toBe(3)
+    const bowTie = [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0] // 0,1,3,2 in order self-intersects when projected
+    expect(scanFbx(fbx([objects(mesh(1, bowTie, [0, 1, 3, -3]))])).triangles).toBe(2)
+  })
+
   it('two meshes: counts add, bounds union', () => {
     const s = scanFbx(fbx([objects(mesh(1, [0, 0, 0, 1, 1, 1, 2, 0, 0], [0, 1, -3]), mesh(2, [-5, 0, 0, 0, 3, 0, 0, 0, -7], [0, 1, -3]))]))
     expect(s).toMatchObject({ geometries: 2, vertices: 6, triangles: 2, bounds: { min: [-5, 0, -7], max: [2, 3, 1] } })
