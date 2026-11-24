@@ -84,6 +84,8 @@ async function startServer(): Promise<string> {
       PAYLOAD_SECRET: payloadSecret(userData),
       // Thumbnails and other derived files live here, never inside a user's folders.
       GG_CACHE_DIR: path.join(userData, 'cache'),
+      // Start indexing and analysis jobs in the server (src/runtime). Tests leave it unset.
+      GG_AUTOSTART: '1',
       NEXT_TELEMETRY_DISABLED: '1',
     },
   })
