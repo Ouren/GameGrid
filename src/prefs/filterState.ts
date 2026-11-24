@@ -11,6 +11,17 @@ import type { FilterClause, FilterField, FilterGroup, FilterOp } from '@/model/f
 export { FILTER_FIELDS, FILTER_OPS, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema }
 export type { FilterClause, FilterField, FilterGroup, FilterOp }
 
+/** How the file list can be grouped (contract §5). */
+export const GROUP_BYS = ['none', 'type', 'class', 'status', 'review', 'published', 'source', 'folder'] as const
+export type GroupBy = (typeof GROUP_BYS)[number]
+export const GROUP_LABEL: Record<GroupBy, string> = { none: 'No grouping', type: 'Type', class: 'Class', status: 'File status', review: 'Review', published: 'Published', source: 'Source', folder: 'Folder' }
+
+/** `group=type` in the URL; anything unknown means no grouping. */
+export const readGroupBy = (params: URLSearchParams): GroupBy => {
+  const g = params.get('group')
+  return (GROUP_BYS as readonly string[]).includes(g ?? '') ? (g as GroupBy) : 'none'
+}
+
 export const EMPTY_FILTER: FilterGroup = { mode: 'all', clauses: [] }
 
 /** The ops a field can use (review and published only know is / is-not). */
@@ -67,6 +78,7 @@ export const savedViewSchema = z.strictObject({
   sort: z.strictObject({ key: z.enum(['name', 'relPath', 'size', 'assetType', 'mtimeMs']), dir: z.enum(['asc', 'desc']) }),
   filters: filterGroupSchema,
   folder: z.string().max(500).optional(),
+  groupBy: z.enum(GROUP_BYS).optional(),
 })
 export type SavedView = z.infer<typeof savedViewSchema>
 

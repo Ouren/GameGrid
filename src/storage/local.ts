@@ -171,6 +171,11 @@ class LocalRoot implements MountedRoot {
     return `sha256:${h.digest('hex')}`
   }
 
+  async osPath(rel: RelPath): Promise<string> {
+    // Same containment checks as every read; code files are allowed here (revealing one is harmless).
+    return (await this.readable(rel, true)).real
+  }
+
   private readonly watchers = new Set<WatchHandle>()
 
   async rootIdentity(): Promise<string | null> {

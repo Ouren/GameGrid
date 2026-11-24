@@ -17,6 +17,13 @@ const smokeOut = process.env.GG_SMOKE_OUT
 if (process.env.GG_USER_DATA) app.setPath('userData', path.resolve(process.env.GG_USER_DATA))
 
 let server: UtilityProcess | null = null
+let serverBase = ''
+
+/** Per-launch secret: only this process can ask the server for a file's OS path (/files/:id/os-path). */
+const MAIN_TOKEN = crypto.randomBytes(32).toString('hex')
+
+/** Never opened, whatever the server says: opening these can run code. Revealing them is fine. */
+const NEVER_OPEN = /\.(exe|bat|cmd|com|ps1|sh|app|js|vbs|msi|lnk|scr|jar|gd|gml|py|lua|cs)$/i
 
 /**
  * GitHub tokens: encrypted with safeStorage (OS keychain-backed) in userData/github-token.bin.
@@ -113,6 +120,7 @@ async function startServer(): Promise<string> {
       GG_CACHE_DIR: path.join(userData, 'cache'),
       // The indexer never watches the app's own data (DB, cache, logs), even inside a watched folder.
       GG_USER_DATA_DIR: userData,
+      GG_MAIN_TOKEN: MAIN_TOKEN,
       // Start indexing and analysis jobs in the server (src/runtime). Tests leave it unset.
       GG_AUTOSTART: '1',
       // Worker-thread bundles (FBX scan) built by scripts/prepare-standalone.mjs.
@@ -131,7 +139,8 @@ async function startServer(): Promise<string> {
     log.write(`[main] server exited with code ${code}\n`)
     server = null
   })
-  return `http://${HOST}:${port}`
+  serverBase = `http://${HOST}:${port}`
+  return serverBase
 }
 
 async function smoke(base: string): Promise<void> {
@@ -264,6 +273,43 @@ if (!app.requestSingleInstanceLock()) {
 
   // Native folder picker for "Add folder" (window.gamegrid.pickFolder in electron/preload.ts).
   // Only the GameGrid window may ask, and only for a folder; the user's own choice is returned.
+  // Open with the OS default app / show in folder. The page passes a file id only; this process
+  // fetches the real path with its per-launch token, so no page ever sees or chooses a path.
+  const shellAction = async (event: Electron.IpcMainInvokeEvent, fileId: unknown, purpose: 'open' | 'reveal') => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || !event.senderFrame?.url.startsWith(serverBase)) return { ok: false, reason: 'not-allowed' }
+    if (typeof fileId !== 'string' && typeof fileId !== 'number') return { ok: false, reason: 'bad-id' }
+    let p: string
+    try {
+      const res = await fetch(`${serverBase}/files/${encodeURIComponent(String(fileId))}/os-path?purpose=${purpose}`, {
+        headers: { 'x-gg-main-token': MAIN_TOKEN },
+      })
+      if (res.status === 403) return { ok: false, reason: 'code-file' }
+      if (!res.ok) return { ok: false, reason: 'not-found' }
+      p = String(((await res.json()) as { path?: unknown }).path ?? '')
+    } catch {
+      return { ok: false, reason: 'server' }
+    }
+    if (!p || !path.isAbsolute(p)) return { ok: false, reason: 'not-found' }
+    if (purpose === 'open' && NEVER_OPEN.test(p)) return { ok: false, reason: 'not-openable' }
+    if (process.env.GG_TEST_SHELL === 'record') {
+      // Test builds: record instead of touching the OS.
+      const log = path.join(app.getPath('userData'), 'shell-calls.json')
+      const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
+      calls.push({ purpose, path: p })
+      fs.writeFileSync(log, JSON.stringify(calls, null, 2))
+      return { ok: true }
+    }
+    if (purpose === 'reveal') {
+      shell.showItemInFolder(p)
+      return { ok: true }
+    }
+    const err = await shell.openPath(p)
+    return err ? { ok: false, reason: 'no-app' } : { ok: true }
+  }
+  ipcMain.handle('gamegrid:open-file', (e, id) => shellAction(e, id, 'open'))
+  ipcMain.handle('gamegrid:reveal-file', (e, id) => shellAction(e, id, 'reveal'))
+
   ipcMain.handle('gamegrid:pick-folder', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || !event.senderFrame?.url.startsWith('http://127.0.0.1:')) return null

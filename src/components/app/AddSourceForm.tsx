@@ -7,7 +7,12 @@ import React, { useState, useSyncExternalStore } from 'react'
 declare global {
   interface Window {
     /** Set by the Electron preload. Absent in a plain browser and in tests. */
-    gamegrid?: { pickFolder(): Promise<{ path: string } | null> }
+    gamegrid?: {
+      pickFolder(): Promise<{ path: string } | null>
+      /** Open with the OS default app / show in the file manager. The page never sees the path. */
+      openFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
+      revealFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
+    }
   }
 }
 

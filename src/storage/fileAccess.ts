@@ -40,6 +40,13 @@ export interface FileAccess {
   readBytes(fileRecordId: string | number, maxBytes?: number): Promise<Uint8Array>
   /** `ref` is untrusted: URI-decoded, resolved against the file's folder, kept inside the root, and only an indexed record is returned. */
   resolveSibling(fileRecordId: string | number, ref: string): Promise<FileDoc | null>
+  /**
+   * The real OS path of a present file inside its root, or null when there is none (missing, not
+   * present, outside the root, a link, or a backend without local paths). Code files ARE returned:
+   * the caller decides what may be done with one (revealing is harmless, opening is not). Only for
+   * the OS shell integration: never store, log or send this to a page.
+   */
+  osPath(fileRecordId: string | number): Promise<{ path: string; isCode: boolean } | null>
   close(): Promise<void>
 }
 
@@ -156,6 +163,18 @@ export function createFileAccess(opts: { payload: Payload; adapter: StorageAdapt
       if (!sib || sib.status !== 'present' || sib.kind !== 'file') return null
       if (sib.class === 'code') throw new CodeFileExcludedError(sib.relPath)
       return sib
+    },
+
+    async osPath(id) {
+      const doc = await record(id)
+      if (!doc || doc.status !== 'present' || doc.kind !== 'file') return null
+      try {
+        const root = await rootFor(doc.sourceId)
+        if (!root.osPath) return null
+        return { path: await root.osPath(doc.relPath as RelPath), isCode: doc.class === 'code' }
+      } catch {
+        return null // outside the root, a link, vanished: all the same to the caller
+      }
     },
 
     async close() {

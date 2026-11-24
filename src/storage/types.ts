@@ -79,6 +79,12 @@ export interface MountedRoot {
   readBytes(rel: RelPath, maxBytes?: number): Promise<Uint8Array>
   /** Content hash as "sha256:<hex>". Allowed for code files: bytes are hashed, never parsed. */
   hash(rel: RelPath, signal?: AbortSignal): Promise<string>
+  /**
+   * The real OS path of a regular file inside the root, for handing to the operating system (open it,
+   * show it in its folder). Refuses links and anything that resolves outside the root. Never store,
+   * log or send this to a page. Optional: backends without local paths (cloud) do not offer it.
+   */
+  osPath?(rel: RelPath): Promise<string>
   /** Starts watching the root. Resolves once the watcher is ready. Events are hints; see WatchEvent. */
   watch(onEvent: (e: WatchEvent) => void, opts: WatchOptions): Promise<WatchHandle>
   /** Identity of the root folder itself (dev:ino), or null if it is gone. For the root health check. */
