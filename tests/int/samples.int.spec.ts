@@ -15,8 +15,10 @@ import os from 'os'
 import path from 'path'
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { BufferGeometry, Object3D } from 'three'
 
 import { analyzePending, defaultAnalyzers, runAnalysis } from '@/analysis'
+import { fbxAnalyzer } from '@/analysis/fbx'
 import { createIndexer } from '@/indexer'
 import { effectiveTags, toStorageSource } from '@/model'
 import { getPreviewSource } from '@/preview'
@@ -105,7 +107,7 @@ d('real samples (GG_SAMPLES_DIR)', () => {
   let sourceId: string
   let files: FileRow[] = []
   let indexMs = 0
-  const timings = new Map<string | number, { ms: number; rssPeak: number }>()
+  const timings = new Map<string | number, { ms: number; maxRssKb: number }>()
 
   beforeAll(async () => {
     const booted = await bootPayload()
@@ -130,18 +132,14 @@ d('real samples (GG_SAMPLES_DIR)', () => {
 
     const access = createFileAccess({ payload, adapter: localAdapter })
     const cache = createCacheStore({ dir: cacheDir })
-    const deps = { payload, access, cache, analyzers: defaultAnalyzers }
+    const analyzers = defaultAnalyzers.some((x) => x.id === 'fbx') ? defaultAnalyzers : [...defaultAnalyzers, fbxAnalyzer]
+    const deps = { payload, access, cache, analyzers }
     try {
-      for (const f of files.filter((x) => x.ext.toLowerCase() === 'glb')) {
-        let rssPeak = 0
-        const sampler = setInterval(() => (rssPeak = Math.max(rssPeak, process.memoryUsage().rss)), 20)
-        const s = Date.now()
-        try {
-          await runAnalysis(deps, f.id)
-        } finally {
-          clearInterval(sampler)
-        }
-        timings.set(f.id, { ms: Date.now() - s, rssPeak })
+      // smallest first, so the process-wide peak RSS read after each file belongs to that file
+      for (const f of files.filter((x) => /^(glb|fbx)$/i.test(x.ext)).sort((x, y) => x.size - y.size)) {
+        const s0 = Date.now()
+        await runAnalysis(deps, f.id)
+        timings.set(f.id, { ms: Date.now() - s0, maxRssKb: process.resourceUsage().maxRSS })
       }
       await analyzePending(deps, { sourceId, concurrency: 1 }) // everything else; GLBs are cache hits
     } finally {
@@ -177,7 +175,7 @@ d('real samples (GG_SAMPLES_DIR)', () => {
       const preview = await getPreviewSource(payload, f.id)
       const t = timings.get(f.id)
       console.log(
-        `[samples] ${f.relPath} (${mb(f.size)})\n  analysis: ${t?.ms} ms, peak rss ${t ? mb(t.rssPeak) : '?'}\n  analyzers with rows: ${rows.map((r) => r.analyzer).join(', ') || 'none'}\n  error: ${row?.error ?? 'none'}\n  tags: ${(await tagsOf(f.id)).join(', ')}\n  metadata: ${JSON.stringify(row?.data)}\n  preview: ${preview.kind}`,
+        `[samples] ${f.relPath} (${mb(f.size)})\n  analysis: ${t?.ms} ms, process peak rss so far ${t ? mb(t.maxRssKb * 1024) : '?'}\n  analyzers with rows: ${rows.map((r) => r.analyzer).join(', ') || 'none'}\n  error: ${row?.error ?? 'none'}\n  tags: ${(await tagsOf(f.id)).join(', ')}\n  metadata: ${JSON.stringify(row?.data)}\n  preview: ${preview.kind}`,
       )
       expect(row, `${f.relPath} has a gltf row`).toBeDefined()
       expect(row!.error ?? null).toBeNull()
@@ -192,6 +190,7 @@ d('real samples (GG_SAMPLES_DIR)', () => {
       const data = row!.data as Record<string, unknown>
       expect(data.triangles).toBe(ref.triangles)
       expect(data.vertices).toBe(ref.vertices)
+      // Both count only stacks that reach animation curves with keys.
       expect(data.animations).toBe(ref.animations)
       expect(data.skins).toBe(ref.skins)
       expect(data.materials).toBe(ref.materials)
@@ -206,16 +205,89 @@ d('real samples (GG_SAMPLES_DIR)', () => {
     }
   })
 
-  it('FBX files: indexed as assets, no analyzer row, no preview', async () => {
-    const fbx = files.filter((f) => f.ext.toLowerCase() === 'fbx')
+  it('analyzes each FBX: tags, metadata, timing, and a cross-check against FBXLoader', async () => {
+    const fbx = files.filter((f) => f.ext.toLowerCase() === 'fbx').sort((x, y) => x.size - y.size)
     expect(fbx.length).toBeGreaterThan(0)
     for (const f of fbx) {
-      const rows = await metaOf(f.id)
+      const row = (await metaOf(f.id)).find((r) => r.analyzer === 'fbx')
       const preview = await getPreviewSource(payload, f.id)
-      console.log(`[samples] ${f.relPath} (${mb(f.size)}): class=${f.class} type=${f.assetType} rows=${rows.length} tags=[${(await tagsOf(f.id)).join(', ')}] preview=${JSON.stringify(preview)}`)
+      const t = timings.get(f.id)
+      console.log(
+        `[samples] ${f.relPath} (${mb(f.size)}): class=${f.class}
+  analysis: ${t?.ms} ms, process peak rss so far ${t ? mb(t.maxRssKb * 1024) : '?'}
+  error: ${row?.error ?? 'none'}
+  tags: ${(await tagsOf(f.id)).join(', ')}
+  metadata: ${JSON.stringify(row?.data)}
+  preview: ${JSON.stringify(preview)}`,
+      )
       expect(f.class).toBe('asset')
-      expect(rows).toHaveLength(0)
-      expect(preview.kind).toBe('none')
+      expect(row, `${f.relPath} has an fbx row`).toBeDefined()
+      expect(row!.error ?? null).toBeNull()
+      expect(t!.ms).toBeLessThan(60_000)
+      expect(await tagsOf(f.id)).toContain('fbx')
+
+      // Independent route: Three's FBXLoader, run in the test (small files only; it needs GBs for the big one).
+      if (f.size > 64 * 1024 * 1024) {
+        console.log('[samples]   FBXLoader cross-check skipped (file over 64 MiB)')
+        continue
+      }
+      const ref = await fbxLoaderReference(path.join(SAMPLES!, ...f.relPath.split('/')))
+      console.log(`[samples]   FBXLoader: ${JSON.stringify(ref)}`)
+      const data = row!.data as Record<string, unknown>
+      expect(data.triangles).toBe(ref.triangles)
+      // Both count only stacks that reach animation curves with keys.
+      expect(data.animations).toBe(ref.animations)
+      expect(data.meshes).toBe(ref.geometries)
+      const b = data.bounds as { min: number[]; max: number[] } | null
+      expect(b).not.toBeNull()
+      // FBXLoader bakes model transforms into geometry; report any difference rather than failing on it.
+      const same = b!.min.every((v, i) => Math.abs(v - ref.bounds.min[i]) < 1e-3 * Math.max(1, Math.abs(v))) && b!.max.every((v, i) => Math.abs(v - ref.bounds.max[i]) < 1e-3 * Math.max(1, Math.abs(v)))
+      console.log(`[samples]   bounds match FBXLoader geometry bounds: ${same}`)
     }
   })
+
+  it('alien_HP.fbx is too big to preview but analyses', async () => {
+    const hp = files.find((f) => f.relPath.endsWith('alien_HP.fbx'))
+    if (!hp) return
+    const preview = await getPreviewSource(payload, hp.id)
+    console.log(`[samples] alien_HP preview: ${JSON.stringify(preview)}`)
+    expect(preview.kind).toBe('none')
+  })
 })
+
+/** Counts from Three's FBXLoader. Node has no DOM, so image loading is stubbed out. */
+async function fbxLoaderReference(abs: string) {
+  const g = globalThis as Record<string, unknown>
+  const hadDocument = 'document' in g
+  if (!hadDocument) {
+    g.document = {
+      createElementNS: () => ({ addEventListener() {}, removeEventListener() {}, set src(_v: string) {} }),
+    }
+  }
+  try {
+    const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
+    const buf = fs.readFileSync(abs)
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
+    const group = new FBXLoader().parse(ab, '') as Object3D & { animations: unknown[] }
+    const geos = new Set<BufferGeometry>()
+    group.traverse((o) => {
+      const geo = (o as unknown as { geometry?: BufferGeometry; isMesh?: boolean }).geometry
+      if (geo && (o as unknown as { isMesh?: boolean }).isMesh) geos.add(geo)
+    })
+    let triangles = 0
+    const lo = [Infinity, Infinity, Infinity]
+    const hi = [-Infinity, -Infinity, -Infinity]
+    for (const geo of geos) {
+      triangles += (geo.index ? geo.index.count : geo.getAttribute('position').count) / 3
+      geo.computeBoundingBox()
+      const bb = geo.boundingBox!
+      for (const [i, k] of (['x', 'y', 'z'] as const).entries()) {
+        lo[i] = Math.min(lo[i], bb.min[k])
+        hi[i] = Math.max(hi[i], bb.max[k])
+      }
+    }
+    return { triangles, geometries: geos.size, animations: group.animations.length, bounds: { min: lo, max: hi } }
+  } finally {
+    if (!hadDocument) delete g.document
+  }
+}

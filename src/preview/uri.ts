@@ -5,6 +5,25 @@
  */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
 
+const DRIVE = /^[a-z]:[\\/]/i
+
+/**
+ * FBX texture refs: FBXLoader keeps only the part after the last backslash, but forward-slash
+ * absolute paths (`C:/Users/x/tex.png`, `/home/x/tex.png`) reach us whole. Those map to their base
+ * name, looked up next to the model through `resolveBase`. The absolute path itself is never used.
+ * Real URLs (http:, file:, javascript:, ...) stay blocked.
+ */
+export function mapFbxUri(uri: string, resolveBase: string, mainUrl: string): string | null {
+  const direct = mapGltfUri(uri, resolveBase, mainUrl)
+  if (direct !== null) return direct
+  if (!resolveBase) return null
+  const pathLike = DRIVE.test(uri) || uri.startsWith('/') || uri.startsWith('\\') || (!SCHEME.test(uri) && uri.includes('\\'))
+  if (!pathLike || uri.startsWith('//')) return null
+  const name = uri.split(/[\\/]/).pop() ?? ''
+  if (!name || name === '.' || name === '..') return null
+  return mapGltfUri(name, resolveBase, mainUrl)
+}
+
 /** Returns the URL to fetch, or null when the URI must be blocked. */
 export function mapGltfUri(uri: string, resolveBase: string, mainUrl: string): string | null {
   if (uri === mainUrl) return uri

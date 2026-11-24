@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
-import { mapGltfUri } from '@/preview/uri'
+import { wrapFbxForDisplay } from '@/preview/fbxDisplay'
+import { mapFbxUri, mapGltfUri } from '@/preview/uri'
 import type { PreviewSource } from '@/preview/types'
 
-type MeshSource = Extract<PreviewSource, { kind: 'mesh' }>
+type MeshSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>
 interface Loaded {
   scene: THREE.Object3D
   clips: THREE.AnimationClip[]
@@ -29,11 +30,20 @@ function disposeObject(root: THREE.Object3D): void {
 
 /** Fetches the model through the app's own routes. Sub-resources go through the URI policy. */
 async function loadModel(source: MeshSource, signal: AbortSignal): Promise<Loaded> {
-  const res = await fetch(source.glbUrl, { signal })
+  const mainUrl = source.kind === 'fbx' ? source.url : source.glbUrl
+  const res = await fetch(mainUrl, { signal })
   if (!res.ok) throw new Error('model failed to load')
   const data = await res.arrayBuffer()
   const manager = new THREE.LoadingManager()
-  manager.setURLModifier((url) => mapGltfUri(url, source.resolveBase, source.glbUrl) ?? 'data:,') // blocked refs load nothing
+  const mapUri = source.kind === 'fbx' ? mapFbxUri : mapGltfUri
+  manager.setURLModifier((url) => mapUri(url, source.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
+  if (source.kind === 'fbx') {
+    const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
+    const model = new FBXLoader(manager).parse(data, '')
+    // Display only. FBXLoader already rotates Z-up scenes, so the wrapper must not rotate them again.
+    const wrapper = wrapFbxForDisplay(model, source.unitScaleCm, source.upAxis)
+    return { scene: wrapper, clips: [] } // FBX animation playback is out of v1
+  }
   const loader = new GLTFLoader(manager)
   const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
   return { scene: gltf.scene, clips: gltf.animations }
@@ -124,7 +134,7 @@ export function MeshViewer({ source, onRendered }: { source: MeshSource; onRende
         setLoaded(m)
       })
       .catch(() => {
-        if (!abort.signal.aborted) setError('This model could not be loaded.')
+        if (!abort.signal.aborted) setError('Could not preview this file.')
       })
     return () => {
       abort.abort()

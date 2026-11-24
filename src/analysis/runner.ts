@@ -106,6 +106,9 @@ async function runOne(
   }
 }
 
+/** Files larger than this (the record's `size`, bytes) share one slot and run one at a time. */
+export const BIG_FILE_BYTES = 64 * 1024 * 1024
+
 /** Analyzes all present, non-code files, a bounded number at a time. */
 export async function analyzePending(
   deps: AnalysisDeps,
@@ -120,17 +123,25 @@ export async function analyzePending(
       ...(opts.sourceId ? [{ sourceId: { equals: opts.sourceId } }] : []),
     ],
   }
-  const ids: (string | number)[] = []
+  const items: { id: string | number; big: boolean }[] = []
   for (let page = 1; ; page++) {
     const r = await deps.payload.find({ collection: 'files', where, limit: 500, page, depth: 0, pagination: true })
-    for (const d of r.docs) ids.push(d.id)
+    for (const d of r.docs) items.push({ id: d.id, big: (d.size ?? 0) > BIG_FILE_BYTES })
     if (!r.hasNextPage) break
   }
   let next = 0
+  // One shared slot for big files: each waits for the previous big file to settle.
+  let bigTail: Promise<unknown> = Promise.resolve()
   const worker = async () => {
-    while (next < ids.length) {
-      const id = ids[next++]!
-      reports.push(await runAnalysis(deps, id))
+    while (next < items.length) {
+      const { id, big } = items[next++]!
+      if (!big) {
+        reports.push(await runAnalysis(deps, id))
+        continue
+      }
+      const run = bigTail.then(() => runAnalysis(deps, id))
+      bigTail = run.catch(() => undefined)
+      reports.push(await run)
     }
   }
   await Promise.all(Array.from({ length: concurrency }, worker))

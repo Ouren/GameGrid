@@ -10,7 +10,9 @@
  *
  * Per GLB: expects data-kind="mesh" and data-rendered="true", a screenshot that is not one flat
  * colour, and records time to first render, console errors and webglcontextlost.
- * Per FBX: only RECORDS what the page shows today (no FBX support is expected); never fails on it.
+ * Per FBX (fbx-support.md): up to 128 MiB expects data-kind="fbx", data-rendered="true" and a non-flat
+ * screenshot; above that the page must say "too large to preview". Every FBX must carry an "fbx" tag.
+ * The whole folder, including the 359 MiB FBX, must be analysed within 60 s of adding it.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
@@ -59,6 +61,7 @@ let userData: string
 let files: FileDoc[] = []
 const findings: Finding[] = []
 let consoleErrors: string[] = []
+let msToSettled = -1
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const api = async (p: string): Promise<any> => {
@@ -100,6 +103,7 @@ test.describe('real samples in the packaged app', () => {
     const name = 'samples-real-models'
     await page.getByTestId('add-source-name').or(page.getByLabel(/name/i)).first().fill(name)
     await page.getByTestId('add-source-path').or(page.getByLabel(/path/i)).first().fill(SAMPLES)
+    const tSubmit = Date.now()
     await page.getByTestId('add-source-submit').or(page.getByRole('button', { name: /add folder/i })).first().click()
     await expect(page.getByTestId('source-row').filter({ hasText: name }).or(page.getByText(name)).first()).toBeVisible()
 
@@ -113,8 +117,9 @@ test.describe('real samples in the packaged app', () => {
       )
       .toBe(true)
 
+    msToSettled = Date.now() - tSubmit
     const all = await api('/api/files?limit=500&depth=0')
-    files = (all.docs as FileDoc[]).filter((f) => ['glb', 'gltf', 'fbx'].includes(String(f.ext).toLowerCase()))
+    files = (all.docs as FileDoc[]).filter((f) => ['glb', 'gltf', 'fbx', 'obj', 'mtl'].includes(String(f.ext).toLowerCase()))
     console.log(`samples: found ${files.length} model file(s): ${files.map((f) => f.relPath).join(', ')}`)
   })
 
@@ -132,8 +137,33 @@ test.describe('real samples in the packaged app', () => {
     expect(exts.filter((e) => e === 'glb').length, 'GLB files found').toBeGreaterThanOrEqual(1)
   })
 
+  test('the whole folder, including the largest FBX, is indexed and analysed within 60 s', () => {
+    expect(msToSettled, 'ms from adding the folder to /runtime/status settled').toBeGreaterThan(0)
+    expect(msToSettled).toBeLessThan(60_000)
+  })
+
+  test('OBJ and MTL files: record what the page shows (no OBJ support yet; never fails)', async () => {
+    test.setTimeout(300_000)
+    const group = files.filter((f) => ['obj', 'mtl'].includes(String(f.ext).toLowerCase()))
+    test.skip(group.length === 0, 'no .obj/.mtl files in the samples folder')
+    for (const f of group) {
+      consoleErrors = []
+      const finding: Finding = { file: f.relPath, ext: String(f.ext), sizeBytes: f.size, consoleErrors: [], webglContextLost: 0 }
+      findings.push(finding)
+      await page.goto(`${base}/files/${f.id}`)
+      await page.getByTestId('file-title').waitFor({ timeout: 60_000 }).catch(() => undefined)
+      const preview = page.getByTestId('preview')
+      finding.kind = (await preview.count()) > 0 ? await preview.getAttribute('data-kind') : null
+      finding.rendered = (await preview.count()) > 0 ? await preview.getAttribute('data-rendered') : null
+      finding.note = (await page.locator('main').innerText({ timeout: 5000 }).catch(() => '')).replace(/\s+/g, ' ').slice(0, 400)
+      finding.screenshot = path.join(OUT, f.relPath.replace(/[^A-Za-z0-9._-]+/g, '_') + '.png')
+      await page.screenshot({ path: finding.screenshot }).catch(() => undefined)
+      finding.consoleErrors = [...consoleErrors]
+    }
+  })
+
   for (const ext of ['glb', 'fbx'] as const) {
-    test(`${ext.toUpperCase()} files: ${ext === 'glb' ? 'preview and render' : 'record what the page shows'}`, async () => {
+    test(`${ext.toUpperCase()} files: preview, render and tags`, async () => {
       test.setTimeout(900_000)
       const group = files.filter((f) => String(f.ext).toLowerCase() === ext)
       test.skip(group.length === 0, `no .${ext} files in ${SAMPLES}`)
@@ -149,14 +179,40 @@ test.describe('real samples in the packaged app', () => {
         const safe = f.relPath.replace(/[^A-Za-z0-9._-]+/g, '_')
 
         if (ext === 'fbx') {
-          // Nothing is expected to render: record what is there, without failing.
-          await page.getByTestId('file-title').waitFor({ timeout: 60_000 }).catch(() => undefined)
-          const has = (await preview.count()) > 0
-          finding.kind = has ? await preview.getAttribute('data-kind') : null
-          finding.rendered = has ? await preview.getAttribute('data-rendered') : null
-          finding.note = (await page.locator('main').innerText({ timeout: 5000 }).catch(() => '')).replace(/\s+/g, ' ').slice(0, 400)
-          finding.screenshot = path.join(OUT, `${safe}.png`)
-          await page.screenshot({ path: finding.screenshot }).catch(() => undefined)
+          // Contract (fbx-support.md): up to 128 MiB renders as data-kind="fbx"; above that the page says
+          // "too large to preview". Every FBX gets FBX tags from the analyzer.
+          const tooLarge = f.size > 128 * 1024 * 1024
+          try {
+            await page.getByTestId('file-title').waitFor({ timeout: 60_000 })
+            if (tooLarge) {
+              await expect(page.getByText(/too large to preview/i).first()).toBeVisible({ timeout: 60_000 })
+              finding.kind = 'none (too large to preview)'
+              finding.rendered = 'false'
+            } else {
+              await expect(preview).toHaveAttribute('data-kind', 'fbx', { timeout: 120_000 })
+              await expect(preview).toHaveAttribute('data-rendered', 'true', { timeout: 300_000 })
+              finding.msToFirstRender = Date.now() - t0
+              finding.kind = 'fbx'
+              finding.rendered = 'true'
+              await expect
+                .poll(async () => distinctColors(await preview.screenshot()), { timeout: 60_000, intervals: [300, 600], message: 'more than one flat colour' })
+                .toBeGreaterThanOrEqual(4)
+              const shot = await preview.screenshot()
+              finding.screenshot = path.join(OUT, `${safe}.png`)
+              fs.writeFileSync(finding.screenshot, shot)
+              finding.distinctColors = await distinctColors(shot)
+            }
+            await expect(page.getByTestId('tag-row').filter({ hasText: /fbx/i }).first(), 'an "fbx" tag').toBeVisible({ timeout: 30_000 })
+          } catch (e) {
+            finding.note = `FAILED: ${String(e).split('\n')[0]!.slice(0, 300)}`
+            finding.kind = finding.kind ?? (await preview.getAttribute('data-kind', { timeout: 2000 }).catch(() => null))
+            failures.push(`${f.relPath}: ${finding.note}`)
+          }
+          finding.note = `${finding.note ?? ''} ${(await page.locator('main').innerText({ timeout: 5000 }).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`.trim()
+          if (!finding.screenshot) {
+            finding.screenshot = path.join(OUT, `${safe}.png`)
+            await page.screenshot({ path: finding.screenshot }).catch(() => undefined)
+          }
         } else {
           try {
             await expect(preview).toHaveAttribute('data-kind', 'mesh', { timeout: 120_000 })
@@ -184,7 +240,7 @@ test.describe('real samples in the packaged app', () => {
         finding.webglContextLost = await page.evaluate(() => (window as unknown as { __glLost?: number }).__glLost ?? 0).catch(() => 0)
         finding.consoleErrors = [...consoleErrors]
       }
-      expect(failures, 'GLB previews that did not render').toEqual([])
+      expect(failures, `${ext.toUpperCase()} pages that failed`).toEqual([])
     })
   }
 })
