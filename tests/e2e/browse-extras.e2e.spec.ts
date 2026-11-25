@@ -63,7 +63,8 @@ function recorded(): { text: string; count: number } {
   return { text: raw.replace(/\\\\/g, '/').replace(/\\/g, '/').toLowerCase(), count }
 }
 
-const realPath = (rel: string) => fs.realpathSync(path.join(projectRoot, ...rel.split('/'))).replace(/\\/g, '/').toLowerCase()
+// .native, like the app's own fs.promises.realpath: only it expands a Windows short name (a CI runner's TEMP is RUNNER~1).
+const realPath = (rel: string) => fs.realpathSync.native(path.join(projectRoot, ...rel.split('/'))).replace(/\\/g, '/').toLowerCase()
 
 /** Clicks until the header flips: a click before the page has hydrated is dropped, not queued. */
 async function toggleGroup(header: Locator, collapsed: boolean) {

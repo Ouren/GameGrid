@@ -7,7 +7,7 @@ import { _electron as electron, expect, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import path from 'path'
 
-import { ACTION_TIMEOUT_MS, gpuArgs } from './e2eCi'
+import { ACTION_TIMEOUT_MS, gpuArgs, STALE_SOCKET_RETRY } from './e2eCi'
 
 export function packagedExecutable(): string {
   const latest = path.resolve('release', 'latest.txt')
@@ -74,7 +74,7 @@ export async function waitSettled(page: Page, base: string, timeout = 180_000): 
   await expect
     .poll(
       async () => {
-        const res = await page.request.get(`${base}/runtime/status`)
+        const res = await page.request.get(`${base}/runtime/status`, STALE_SOCKET_RETRY)
         if (!res.ok()) return false
         const sources = ((await res.json()) as { sources?: { state: string; lastReconcile?: unknown; pendingAnalysis: number }[] }).sources ?? []
         return sources.length > 0 && sources.every((s) => s.state === 'watching' && !!s.lastReconcile && s.pendingAnalysis === 0)
