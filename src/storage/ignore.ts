@@ -11,8 +11,10 @@ import type { FileStat, FolderSource, MountedRoot, RelPath } from './types'
 export const DEFAULT_IGNORE: readonly string[] = [
   // VCS and tools. '.git' (no slash) also covers the FILE a linked worktree or submodule has instead of a folder.
   '.git', '.git/', '.svn/', '.hg/', 'node_modules/', '.vs/', '.idea/', '.vscode/',
-  // engine caches and build output
-  '.godot/', '.import/', 'Intermediate/', 'Saved/', 'DerivedDataCache/', 'Binaries/', 'Library/', 'Temp/', 'Obj/',
+  // engine caches and build output. Only names that are (nearly) always build output: generic folder
+  // names such as Obj, Library or Temp are NOT here, because people keep real models and textures in
+  // folders called that (an OBJ folder of .obj files); add them to .gamegridignore if a project needs it.
+  '.godot/', '.import/', 'Intermediate/', 'Saved/', 'DerivedDataCache/', 'Binaries/',
   // OS junk
   'Thumbs.db', 'desktop.ini', '.DS_Store', '._*', '$RECYCLE.BIN/', 'System Volume Information/',
   // temp and lock files

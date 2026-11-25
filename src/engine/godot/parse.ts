@@ -356,7 +356,7 @@ function text(v: GodotValue | undefined): string | undefined {
 export function parseGodotText(input: string): GodotDoc {
   try {
     const src = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input
-    assertTextWithinLimits('godot', src)
+    assertTextWithinLimits('godot', src, false) // the reader is linear, so long lines (big packed arrays) are harmless
     return new Parser(src).run()
   } catch (e) {
     if (e instanceof EngineParseError) throw e

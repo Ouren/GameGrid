@@ -13,6 +13,7 @@ import { getJobQueue } from '../jobs'
 import { enqueueAnalysisPending } from '../jobs/analysis'
 import type { JobHandle } from '../jobs'
 import { toStorageSource } from '../model/folderSources'
+import { writesSettled } from '../lib/singleWriter'
 import { createCacheStore, localAdapter } from '../storage'
 import { publishRuntimeEvent } from './events'
 import type { RuntimeEventName } from './events'
@@ -225,34 +226,46 @@ export async function stopRuntime(): Promise<void> {
   const rt = getRuntime()
   setRuntime(undefined)
   rt?.stopQueueFeed?.()
+  await rt?.sourceChanges // a change being applied may still be launching an indexer
   if (rt) await Promise.all([...rt.entries.keys()].map((id) => stopSource(rt, id)))
   await resetSharedFileAccess()
+}
+
+/**
+ * Applies a saved or deleted folder source AFTER the transaction that changed it has finished.
+ * A collection hook runs inside that transaction, and stopping an indexer waits for its scan, which
+ * may itself be waiting to write: doing it inside the hook deadlocked. The stored row decides what
+ * happens, so a save that was rolled back applies what is really there. Changes apply in order.
+ */
+function scheduleSourceChange(rt: Runtime, id: string | number): void {
+  rt.sourceChanges = (rt.sourceChanges ?? Promise.resolve())
+    .then(async () => {
+      await writesSettled((rt.payload.db as unknown as { client?: unknown }).client)
+      if (getRuntime() !== rt) return
+      await resetSharedFileAccess() // paths may have changed: remount on next use
+      const doc = await rt.payload.findByID({ collection: 'folder-sources', id, depth: 0, disableErrors: true })
+      if (getRuntime() !== rt) return
+      if (doc) await startSource(rt, doc)
+      else await stopSource(rt, String(id))
+    })
+    .catch((e) => log('applying a folder source change', e))
+}
+
+/** Resolves once every folder-source change saved so far has been applied. For tests and shutdown. */
+export async function sourceChangesSettled(): Promise<void> {
+  await getRuntime()?.sourceChanges
 }
 
 /** Attach to the folder-sources collection. They act on the running runtime and do nothing when there is none. */
 export const folderSourceHooks: { afterChange: CollectionAfterChangeHook; afterDelete: CollectionAfterDeleteHook } = {
   afterChange: async ({ doc }) => {
     const rt = getRuntime()
-    if (rt) {
-      try {
-        await resetSharedFileAccess() // paths may have changed: remount on next use
-        await startSource(rt, doc)
-      } catch (e) {
-        log('applying a folder source change', e)
-      }
-    }
+    if (rt) scheduleSourceChange(rt, doc.id)
     return doc
   },
   afterDelete: async ({ doc }) => {
     const rt = getRuntime()
-    if (rt) {
-      try {
-        await stopSource(rt, String(doc.id))
-        await resetSharedFileAccess()
-      } catch (e) {
-        log('removing a folder source', e)
-      }
-    }
+    if (rt) scheduleSourceChange(rt, doc.id)
     return doc
   },
 }

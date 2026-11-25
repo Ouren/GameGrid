@@ -1,0 +1,150 @@
+# GameGrid API surfaces
+
+Part 1 covers what **exists today** on `v1/completion`, with each claim cited to its source file. Part 2 covers what is **planned** for agents. Nothing in Part 2 exists yet.
+
+## Part 1: exists today
+
+### 1.1 Where the server is
+
+- The Electron main process starts the Next.js + Payload server in a utility process. The server is bound to **`127.0.0.1` on a free port chosen at each launch** (`electron/main.ts`: `HOST`, `freePort()`, `startServer()`).
+- The port is **not published anywhere for other programs**. There is no endpoint file and no fixed port, and the server's stdout goes to `userData/logs/server.log` (`electron/main.ts`). So today an outside agent has **no supported way to find the server**. Planned fix: see 2.1.
+- In development (`next dev`) the server runs on the usual Next.js port, without Electron. Indexing does not start (`GG_AUTOSTART` is unset; `src/payload.config.ts`).
+
+### 1.2 Payload REST API: `/api/<collection>`
+
+Payload's generated REST handlers (`src/app/(payload)/api/[...slug]/route.ts`). These are Payload's standard REST operations:
+
+| Call | Meaning |
+|---|---|
+| `GET /api/<slug>?where[...]=...&limit=&page=&sort=&depth=` | List, with Payload query syntax, e.g. `where[status][equals]=present` |
+| `GET /api/<slug>/<id>?depth=0` | One document |
+| `POST /api/<slug>` | Create (JSON body) |
+| `PATCH /api/<slug>/<id>` | Update |
+| `DELETE /api/<slug>/<id>` | Delete |
+
+Access per collection, as set in `src/collections/*.ts`:
+
+| Collection | REST read | REST write |
+|---|---|---|
+| `files`, `file-events`, `file-metadata`, `git-repos`, `git-commits`, `tag-assignments`, `version-reviews` | yes | **no** (written by the app only) |
+| `publishes` | yes | **no** (use the publish route) |
+| `projects`, `folder-sources`, `assets`, `versions`, `tasks`, `notes`, `field-definitions`, `tags`, `tag-overrides`, `profiles` | yes | yes by collection access, but **only with a same-origin `Origin`** (see below) |
+| `versions.reviewStatus` (field) | yes | no (use the review route) |
+
+> **Guard on `/api` (`src/proxy.ts`):** every request needs a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`). Every `/api` POST/PATCH/PUT/DELETE, REST and GraphQL alike, needs an `Origin` equal to the `Host`, or it gets 403. This is fixed on `v1/completion` (uncommitted, v1 gate), pending the packaged-app check; see [security.md §6](security.md#6-known-gaps). **Agents must not write through `/api`**, and must never fake an `Origin` to get past the guard. Agent writes come through the planned `/agent/v1` with its own token.
+
+Tips that hold today:
+- Use `depth=0` to get ids and not nested documents. It is faster and returns less untrusted text.
+- `folder-sources` documents include **absolute OS paths** in `mappings`. Don't read that collection, or strip `mappings` if you must.
+
+### 1.3 Payload GraphQL: `/api/graphql`
+`POST /api/graphql` (`src/app/(payload)/api/graphql/route.ts`), plus a playground at `GET /api/graphql-playground`. It has the same collections and the same access rules as REST. It is not recommended for agents, for the same reasons.
+
+### 1.4 GameGrid's own routes
+
+All of them live in `src/app/(frontend)/**/route.ts`. Every **POST** route runs `assertSameOrigin` (`src/runtime/http.ts`): the `Origin` header must be present and must match the server's own host, or the route answers **403**. A request with no `Origin` (curl, another local program) is refused.
+
+| Route | Method | What it does | Source |
+|---|---|---|---|
+| `/health` | GET | `{ ok, ...db pragmas }` | `health/route.ts` |
+| `/runtime/status` | GET | Per-source state, phase and counts. No paths | `src/runtime/state.ts` |
+| `/runtime/events` | GET | **SSE** live feed (see 1.5) | `src/runtime/sse.ts` |
+| `/files/:id/raw` | GET | File bytes (Range and ETag). **403 for code files**. Unknown types are served as `application/octet-stream` with a sandbox CSP | `src/runtime/fileResponse.ts` |
+| `/files/:id/sibling?ref=` | GET | A file referenced from another file (e.g. a glTF's texture), resolved inside the root | same |
+| `/files/:id/thumbnail` | GET | The cached 256 px WebP, or 404. Never generated on request | same |
+| `/files/:id/os-path` | GET | **Electron main only.** Needs `x-gg-main-token`, otherwise answers 404 | `src/runtime/osPath.ts` |
+| `/profiles/current` | GET / POST | Read or switch the current profile (cookie `gg_profile`) | `profiles/current/route.ts` |
+| `/versions/:id/review` | POST | `{ status, note? }`: sets the review status and appends history | `versions/[id]/review/route.ts`, `src/model/review.ts` |
+| `/versions/:id/publish` | POST | `{ fileId, note? }`: publishes one file and supersedes the previous publish | `versions/[id]/publish/route.ts`, `src/model/publish.ts` |
+| `/runtime/sources/:id/rescan` | POST | Starts a scan now | `runtime/sources/[id]/rescan/route.ts` |
+| `/runtime/focus`, `/runtime/activity` | POST | UI hints to the job queue | `runtime/focus`, `runtime/activity` |
+| `/runtime/posters/pending`, `/runtime/posters/failed`, `/files/:id/poster` | GET / POST | Background 3D poster loop (Electron) | `src/runtime/posters.ts`, `src/runtime/poster.ts` |
+| `/git/github/:action`, `/git/repos/:id/github` | GET / POST | GitHub sign-in, polling and repo linking | `git/**/route.ts` |
+
+The app's own pages write through **Next.js server actions** (`src/components/app/*Actions.tsx`, e.g. `tagActions.tsx`: `addTag`, `hideTag`, `resetTag`; `reviewActions.tsx`: `changeReview`, `markPublished`, `exportSummary`). Server actions are internal to the UI and are **not** an API for agents.
+
+### 1.5 Live events: `GET /runtime/events` (SSE)
+A server-sent event stream (`src/runtime/sse.ts`, `src/runtime/events.ts`):
+- Event names: `fileAdded`, `fileChanged`, `fileRemoved`, `fileMoved`, `analysisDone`, `sourceStatus`, `queueStatus`.
+- `data` always has `sourceId`. File events also have `fileId` and `relPath`. Payloads carry **ids and root-relative paths only**, never absolute paths.
+- Events are batched every 250 ms, and a burst of more than 200 events of one kind for one source becomes `{ sourceId, overflow: true, count }`. On overflow, re-query `file-events`.
+- A `: ping` heartbeat is sent every 15 s, with `retry: 3000`. At most 16 subscribers can be connected at once (more get a 503 with `Retry-After`).
+- On connect, the stream sends one `sourceStatus` per source.
+
+The SSE feed is live only. For "since when" questions, use the `file-events` collection, which is durable and append-only.
+
+### 1.6 Review summary export (Markdown)
+`buildReviewSummary` (`src/model/export.ts`) builds a Markdown report of versions, their status, notes, history and publishes, for at most 2,000 versions. Every user-typed string is escaped so it cannot become Markdown or HTML structure (`escapeMarkdown`), and only root-relative paths appear. Today it is reachable only from the UI (the `exportSummary` server action in `src/components/app/reviewActions.tsx`). There is no HTTP route for it.
+
+## Part 2: planned
+
+Everything below is **planned** and subject to the lead's contract. Tool and route names are proposals.
+
+### 2.1 Discovery and authentication (planned)
+- Agents can't use `/api` (writes need a same-origin `Origin`, `src/proxy.ts`), and they must not fake one. They get their own channel, authenticated by a token that Electron main issues.
+- A setting, **Allow local agents**, off by default, with scopes chosen by the user.
+- While it is on, Electron main writes `userData/agent-endpoint.json` (`{ baseUrl, token, scopes, pid, startedAt }`) with mode 0600. It deletes the file on quit and when the setting is turned off. The token is 32 random bytes, **new each launch**, and separate from `GG_MAIN_TOKEN`.
+- Every agent request sends `Authorization: Bearer <token>`. The server checks it in constant time, as `tokensMatch` does in `src/runtime/osPath.ts`. A wrong or missing token gets 404, so the API does not reveal that it exists.
+
+### 2.2 Agent API: `/agent/v1/*` (planned)
+A small HTTP namespace built for agents, separate from Payload's REST:
+- **Read only by default.** It calls the same model functions the UI uses: `effectiveTagsMany`, `publishStateAll`, `reviewStatusAll`, `filterFiles`, `buildReviewSummary`.
+- **Shaped responses:** no `mappings`, no absolute paths and no code contents. Every user-authored string is returned inside a field marked `untrusted` (see [security.md §5](security.md#5-prompt-injection-from-gamegrid-data)).
+- **Bounded:** page sizes are capped (e.g. 200), queries are limited the way saved views are (`MAX_FILTER_CLAUSES`), and requests are rate-limited.
+- **Writes:** only two kinds, each with its own scope, off by default (owner decision 2026-11-24):
+  - `tags`: tag overrides only. A write never overwrites or removes a user's override; it skips the target and reports it. Derived tags are never touched.
+  - `review`: review status through `setReviewStatus`, with a required reason.
+
+  There is no agent publishing, and no agent notes, tasks or field writes, unless the owner asks for them later.
+
+  Each write appends one row to a new append-only `agent-audit` collection (`{ at, agentProfile, tool, scope, targetKeys, summary, requestHash }`) and is attributed to the agent's profile.
+- **Dry run:** every batch write accepts `dryRun: true` and returns what would change, including the targets skipped because a user override exists.
+- **Plain API for custom agents:** `/agent/v1` is a documented, versioned JSON-over-HTTP contract in its own right, not only the MCP server's backend. A custom agent or script reads `agent-endpoint.json` and calls it with the bearer token. An OpenAPI description will be published with the contract. The scopes, shaping and audit rules are the same as for MCP.
+
+### 2.3 MCP server (planned, recommended surface)
+Two transports are designed for, and both use the same `/agent/v1` underneath:
+
+| Transport | How it works | Status |
+|---|---|---|
+| **stdio (recommended)** | The agent client starts the GameGrid MCP command. It reads `agent-endpoint.json` and calls `/agent/v1`. No new listening port; it lives and dies with the client | Phase 1 |
+| **Localhost HTTP (Streamable HTTP)** | Served by the GameGrid server itself at `http://127.0.0.1:<port>/agent/mcp`, behind the same Host allowlist (`src/proxy.ts`), bearer token and no-foreign-Origin rule. For clients that can't start processes | Phase 3, only if a client needs it (owner decision 2026-11-24: stdio first) |
+
+stdio is recommended because:
+- it adds no new network surface;
+- the token never leaves the user's own process tree;
+- it works with the common desktop and CLI agent clients.
+
+The server is built on `@modelcontextprotocol/sdk`. Its v1.x line is MIT (1.32.2 checked on npm 2026-11-24, with MIT/ISC dependencies such as ajv, hono, jose and express). The newer v2 packages are moving to Apache-2.0, which `scripts/check-licenses.mjs` also allows. The server holds no data of its own.
+
+Proposed tools (read: phase 1; write: phase 2):
+
+| Tool | Scope | Purpose |
+|---|---|---|
+| `gg_status` | read | Sources and their state, phase and pending counts |
+| `gg_list_projects` | read | Projects with counts |
+| `gg_search_files` | read | Filter files with the saved-view filter grammar (`src/model/filterSchema.ts`) + paging |
+| `gg_get_file` | read | One file: fields, effective tags, review, publish state, analyzer summary |
+| `gg_list_assets`, `gg_get_asset` | read | Assets with versions, tasks and notes count |
+| `gg_list_versions` | read | Versions by asset, review status, or date |
+| `gg_review_summary` | read | `buildReviewSummary` Markdown for a filter |
+| `gg_publish_state` | read | Published, current, or changed since publish |
+| `gg_changes_since` | read | `file-events` after a cursor, with a new cursor |
+| `gg_list_notes` | read | Note threads on a target, converted to plain text |
+| `gg_saved_views` | read | The current profile's saved views (run with `gg_search_files`) |
+| `gg_godot_refs` | read | For a Godot `.tscn`/`.tres`: its `ext_resource` list with resolved or unresolved state. For a PNG: the Godot files that reference it (reverse lookup over `file-metadata` where `analyzer = godot`) |
+| `gg_image_facts` | read | Width, height, alpha, frames, power-of-two and oversize for many PNGs at once (from the `image` analyzer) |
+| `gg_set_tags` | tags | Add or hide tags on many targets as overrides (`setTagOverride`). Skips targets with a user override. `dryRun` |
+| `gg_set_review` | review | `setReviewStatus` on versions with a required reason. Capped per call. `dryRun` |
+
+Not planned (owner decision 2026-11-24): agent notes, tasks, custom field writes and publishing.
+
+MCP **resources** (planned): `gamegrid://docs/concepts` (this folder), `gamegrid://project/<id>/summary`, and `gamegrid://views/<name>`.
+
+Never offered as tools: open/reveal files, reading OS paths, reading code contents, raw bytes of non-image files, adding or removing folder sources, deleting anything, GitHub sign-in, and changing profiles or settings.
+
+### 2.4 Other planned surfaces
+- **Read-only exports** (phase 1): `GET /agent/v1/export/review-summary.md` and `/agent/v1/export/snapshot.json` (projects, assets, versions, effective tags, publish state, for a filter). These are useful for agents that cannot run MCP.
+- **Thumbnails** (phase 1): `gg_get_file` can return the cached 256 px WebP (as served by `/files/:id/thumbnail`) for vision-capable agents. Agents get thumbnails only, never full image bytes (owner decision 2026-11-24).
+- **Event feed for agents** (phase 3): `gg_changes_since` covers polling. An authenticated SSE or MCP resource-subscription bridge comes later.
+- **CLI** (phase 3): `gamegrid-cli`, a thin client over `/agent/v1` that uses the same token file, for scripts and CI.
+- **Skill pack** (phase 1): a `SKILL.md` that teaches an agent the concepts, the safety rules and the recipes. It ships with the MCP server.

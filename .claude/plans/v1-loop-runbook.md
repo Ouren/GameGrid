@@ -42,6 +42,8 @@ The loop stops when **all eight steps below are done** and each one's gate passe
 - A10: local commits allowed. No remote and no push yet; CI starts with one OS when a remote exists.
 - A9: open. Synthetic fixtures until the owner's EULA check.
 
+- Licensing (owner, 2026-11-24): the core stays **MIT-only**. No GPL code, including TrenchBroom, id Software tools/engine source and ericw-tools; Quake/TrenchBroom support is clean-room from public format docs (`docs/engines/quake.md`). Third-party artwork under CC BY/CC0 is allowed with in-app credit (`check:asset-licenses`).
+
 ## Loop guards
 
 - License gate reads each package's actual LICENSE in `node_modules`; missing or unclear fails.
@@ -68,10 +70,15 @@ The loop stops when **all eight steps below are done** and each one's gate passe
 | 7 | **done** | Merged to `main`. Contract `docs/contracts/step-7-preview.md`. File IO: runtime jobs (indexer + analysis start in the desktop app via GG_AUTOSTART, folder-source hooks), `/files/:id/raw` and `/sibling` (code 403, no SVG as image, Range), `/runtime/status`. Rendering: preview sources, Three.js mesh viewer, PixiJS sprite player. UX/UI: Mantine shell (overview, sources, files, detail with tag overrides). Bug Fixing: Playwright gate in the packaged app (sprite frames animate, Godot cube renders, PNG, code excluded + 403). Lead fixes: packaged server had absolute links into the repo since step 1 (now link-free copy, enforced); sharp DLLs missing; build traced the whole repo (turbopackIgnore hints, excludes); release/ pruned to 2 builds. 489 unit + 5 e2e tests. Windows only. |
 | 7b | **done** | FBX (A11), contract `docs/contracts/fbx-support.md`: own binary-FBX scanner (3D Files) for tags/counts, FBXLoader preview in the window up to 128 MiB (Rendering), byte-built fixtures + fuzz (Bug Fixing), reviewed by the FBX Czar (fixed double Z-up rotation, empty-take `animated` false positive, Shape vertices counted as mesh, bad unit scale, 6.x accepted silently); files over 64 MiB analysed one at a time (2D Files). Owner samples: counts and bounds match FBXLoader; 359 MiB file analyses in about 1.2 s. 576 tests. |
 | 8 | **done** | Merged to `main` with the UX backlog wave. Contract `docs/contracts/step-8-git.md`. Connections/Online: read-only local git (isomorphic-git via `gitFs` in src/storage; branches, tags, log, changed paths, commit→file/version links, GG-123 refs, worktrees; no emails stored), GitHub adapter + poller (device flow, ETag, rate-limit back-off, pause after failures, 'not configured' without a client id). Tokens only in Electron main via safeStorage over IPC (lead). Gate 47/47 + git e2e 4/4 by Bug Fixing. |
+| 9 | **done** | Merged to `main` (2026-11-25). v1 completion wave: OBJ/STL/PLY, threaded notes, tasks, custom fields, UI review fixes, resizable/collapsible/drawer layout, a saved-views menu, real-repo tests under readOnlyGuard, an Open allowlist (with .map; QuakeC added to the code list), a poster listener fix, a follow-up reconcile plus settle-scan and rename-race fixes (watch tests 3 clean rounds), a request guard `src/proxy.ts` (loopback Host only, same-origin /api writes; live 403s in the packaged app). Gate on package 20261125012806: typecheck, lint (0 errors), 1206 unit tests (9 skipped), all 4 checks, smoke, e2e 122 passed / 5 skipped / 0 failed. The lead re-ran the static gates and unit tests: green. Windows only. |
 
 ## Parallel track
 
 - UX backlog (owner list 2026-11-24): `.claude/plans/v1-ux-backlog.md`, built alongside step 8.
+
+## Loop restart (2026-11-24, owner: "/loop-start until v1 is complete")
+
+Pattern: sequential, safe mode. ECC_HOOK_PROFILE is unset (default profile, not disabled). Stop condition for this pass: step 9 merged to `main` with the full gate passing there. **Reached 2026-11-25.** (The pre-iteration test check was not green; iteration 1 fixed the watch tests.) Next wave after the merge: the integrations top 5 in `.claude/plans/v1-ux-backlog.md` (owner approved); it is outside this stop condition.
 
 ## Blockers
 

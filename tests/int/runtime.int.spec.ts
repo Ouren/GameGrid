@@ -124,11 +124,15 @@ describe('runtime', () => {
 
   it('a source with unusable settings shows state "error" and does not stop the others', async () => {
     const bad = await makeSource('bad', rootA)
-    const broken = { ...bad, mappings: { wrongos: '/x' } }
-    await rt.folderSourceHooks.afterChange({ doc: broken, operation: 'create' } as never)
+    await rt.sourceChangesSettled()
+    // Written under the hooks and validation: what an old or hand-edited database could hold.
+    await payload.db.updateOne({ collection: 'folder-sources', id: bad.id, data: { mappings: { wrongos: '/x' } } })
+    await rt.folderSourceHooks.afterChange({ doc: bad, operation: 'update' } as never)
+    await rt.sourceChangesSettled()
     expect(status(bad.id)!.state).toBe('error')
     expect(status(a.id)!.state).toBe('watching')
     await payload.delete({ collection: 'folder-sources', id: bad.id })
+    await rt.sourceChangesSettled()
     expect(status(bad.id)).toBeUndefined()
   })
 
@@ -145,6 +149,7 @@ describe('runtime', () => {
 
   it('afterDelete stops the source and leaves the others running', async () => {
     await payload.delete({ collection: 'folder-sources', id: b.id }) // the config's hook stops it
+    await rt.sourceChangesSettled()
     expect(status(b.id)).toBeUndefined()
     expect(status(a.id)!.state).toBe('watching')
     // later changes in the deleted source's folder are no longer indexed

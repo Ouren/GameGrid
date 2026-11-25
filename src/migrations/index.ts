@@ -4,6 +4,8 @@ import * as migration_20261124_043741_model from './20261124_043741_model';
 import * as migration_20261124_044919_analysis from './20261124_044919_analysis';
 import * as migration_20261124_080211_git_profiles from './20261124_080211_git_profiles';
 import * as migration_20261124_165753_review_publish from './20261124_165753_review_publish';
+import * as migration_20261124_183927_notes_author from './20261124_183927_notes_author';
+import * as migration_20261124_190419_field_definitions_order from './20261124_190419_field_definitions_order';
 
 export const migrations = [
   {
@@ -34,6 +36,16 @@ export const migrations = [
   {
     up: migration_20261124_165753_review_publish.up,
     down: migration_20261124_165753_review_publish.down,
-    name: '20261124_165753_review_publish'
+    name: '20261124_165753_review_publish',
+  },
+  {
+    up: migration_20261124_183927_notes_author.up,
+    down: migration_20261124_183927_notes_author.down,
+    name: '20261124_183927_notes_author',
+  },
+  {
+    up: migration_20261124_190419_field_definitions_order.up,
+    down: migration_20261124_190419_field_definitions_order.down,
+    name: '20261124_190419_field_definitions_order'
   },
 ];

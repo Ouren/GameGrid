@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { getPayload, Payload } from 'payload'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { createIndexer } from '@/indexer'
 import { posterCacheKey } from '@/preview/poster'
@@ -124,5 +124,90 @@ describe('GET /runtime/posters/pending', () => {
     } finally {
       process.env.GG_CACHE_DIR = saved
     }
+  })
+})
+
+describe('obj, stl and ply get posters too (the same 128 MiB rule as fbx)', () => {
+  const newFile = (name: string, size = 100) =>
+    payload.create({
+      collection: 'files',
+      data: {
+        sourceId: 'extra', relPath: `extra/${name}`, identityKey: `extra/${name}`, name, ext: name.split('.').pop() ?? '', kind: 'file', class: 'asset',
+        assetType: 'other', size, mtimeMs: 1, checksum: `sha256:${Buffer.from(name).toString('hex').padEnd(64, '0').slice(0, 64)}`, status: 'present',
+        firstSeenAt: 'x', lastSeenAt: 'x',
+      } as never,
+    })
+
+  it('are offered next to glb, gltf and fbx, newest first', async () => {
+    const obj = await newFile('chair.obj')
+    const stl = await newFile('part.stl')
+    const ply = await newFile('scan.ply')
+    const head = (await list('?limit=3')).map(Number)
+    expect(head).toEqual([ply.id, stl.id, obj.id])
+  })
+
+  it('at 128 MiB are still offered, over it are not (too large to preview), and other mesh-like names are not', async () => {
+    const MiB = 1024 * 1024
+    const edge = await newFile('edge.ply', 128 * MiB)
+    const over = await newFile('over.obj', 128 * MiB + 1)
+    const overStl = await newFile('over.stl', 500 * MiB)
+    const nope = await newFile('thing.3ds')
+    const nope2 = await newFile('thing.dae')
+    const all = (await list('?limit=20')).map(Number)
+    expect(all).toContain(edge.id)
+    for (const bad of [over, overStl, nope, nope2]) expect(all).not.toContain(bad.id)
+  })
+
+  it('a glb may be up to 512 MiB, an obj/stl/ply only 128 MiB', async () => {
+    const MiB = 1024 * 1024
+    const bigGlb = await newFile('big.glb', 512 * MiB)
+    const tooBigGlb = await newFile('toobig.glb', 512 * MiB + 1)
+    const all = (await list('?limit=20')).map(Number)
+    expect(all).toContain(bigGlb.id)
+    expect(all).not.toContain(tooBigGlb.id)
+  })
+})
+
+describe('a poster that fails is not offered for ever', () => {
+  const report = async (body: unknown, headers: Record<string, string> = { origin: 'http://localhost:3000' }) => {
+    const { POST } = await import('@/app/(frontend)/runtime/posters/failed/route')
+    return POST(new Request('http://localhost:3000/runtime/posters/failed', { method: 'POST', headers: { host: 'localhost:3000', ...headers }, body: JSON.stringify(body) }))
+  }
+  const head = async () => (await list('?limit=1')).map(Number)[0]
+
+  it('waits after each failure, gives up after three, and tries again when the file changes', async () => {
+    const hex = (c: string) => `sha256:${c.repeat(64)}`
+    const doc = await payload.create({
+      collection: 'files',
+      data: { sourceId: 'extra', relPath: 'extra/broken.glb', identityKey: 'extra/broken.glb', name: 'broken.glb', ext: 'glb', kind: 'file', class: 'asset', assetType: 'gltf', size: 100, mtimeMs: 1, checksum: hex('b'), status: 'present', firstSeenAt: 'x', lastSeenAt: 'x' } as never,
+    })
+    expect(await head()).toBe(doc.id)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      for (const [attempt, wait] of [[1, 60_000], [2, 600_000]]) {
+        expect((await report({ fileRecordId: doc.id, reason: 'poster:failed:timeout' })).status, `try ${attempt}`).toBe(204)
+        expect(await head(), 'held back, so other files get their turn').not.toBe(doc.id)
+        vi.setSystemTime(Date.now() + wait + 1000)
+        expect(await head(), 'offered again after the wait').toBe(doc.id)
+      }
+      await report({ fileRecordId: String(doc.id), reason: 'poster:failed:load' })
+      vi.setSystemTime(Date.now() + 365 * 24 * 3600_000)
+      expect(await head(), 'skipped after the third failure').not.toBe(doc.id)
+      await payload.update({ collection: 'files', id: doc.id, data: { checksum: hex('c') } })
+      expect(await head(), 'a changed file is tried again').toBe(doc.id)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the report route is same-origin only and checks what it is given', async () => {
+    const ok = { fileRecordId: ids['c.fbx'], reason: 'poster:failed:x' }
+    expect((await report(ok, {})).status).toBe(403)
+    expect((await report(ok, { origin: 'https://evil.example' })).status).toBe(403)
+    for (const bad of [null, {}, { fileRecordId: 'abc', reason: 'poster:failed:x' }, { fileRecordId: 1, reason: 'poster:done' }, { fileRecordId: 1, reason: `poster:failed:${'x'.repeat(300)}` }]) {
+      expect((await report(bad)).status, JSON.stringify(bad)).toBe(400)
+    }
+    expect((await report({ fileRecordId: 999999, reason: 'poster:failed:x' })).status).toBe(404)
+    expect((await report({ fileRecordId: ids['picture.png'], reason: 'poster:failed:x' })).status).toBe(404)
   })
 })

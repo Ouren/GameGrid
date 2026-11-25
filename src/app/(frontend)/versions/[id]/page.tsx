@@ -4,13 +4,20 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { VersionForm } from '@/components/app/EntityForms'
 import { PublishBadge, ReviewBadge } from '@/components/app/ReviewBadge'
+import { NoteThread } from '@/components/app/NoteThread'
+import { TaskList } from '@/components/app/TaskList'
+import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
 import { PublishPanel, ReviewPanel } from '@/components/app/VersionPanels'
 import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
+import { SplitPane } from '@/components/app/SplitPane'
 import config from '@/payload.config'
 
 export const dynamic = 'force-dynamic'
+
+export const metadata = { title: 'Version' }
 
 const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '')
@@ -24,6 +31,9 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
   if (!version) notFound()
 
   const fileIds = (version.files ?? []).map(idOf)
+  const notes = await loadNotes(payload, 'versions', id)
+  const [defs, tasks] = await Promise.all([fieldDefsFor(payload, 'versions'), loadTaskData(payload, { versionId: id })])
+  const cf = version.customFields && typeof version.customFields === 'object' && !Array.isArray(version.customFields) ? (version.customFields as Record<string, unknown>) : {}
   const [files, reviews, pubs, states] = await Promise.all([
     fileIds.length ? payload.find({ collection: 'files', where: { id: { in: fileIds } }, limit: 0, pagination: false, depth: 0 }) : { docs: [] },
     reviewHistory(payload, id),
@@ -35,7 +45,30 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
   const status = version.reviewStatus ?? 'pending'
 
   return (
-    <Stack gap="lg">
+    <SplitPane
+      region="aside"
+      side="right"
+      label="Notes and tasks"
+      height="calc(100vh - 110px)"
+      sideChildren={
+        <Stack gap="lg">
+      <section aria-labelledby="vn-h">
+        <Title order={2} size="h3" id="vn-h" mb="xs">
+          Notes
+        </Title>
+        <NoteThread targetType="versions" targetId={id} notes={notes.notes} me={notes.me} />
+      </section>
+
+      <section aria-labelledby="vt-h">
+        <Title order={2} size="h3" id="vt-h" mb="xs">
+          Tasks
+        </Title>
+        <TaskList tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ versionId: id }} />
+      </section>
+        </Stack>
+      }
+    >
+      <Stack gap="lg">
       <div>
         <Link className="gg-link" href="/versions">
           Back to versions
@@ -45,6 +78,13 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         </Title>
         {version.description ? <Text c="dimmed">{version.description}</Text> : null}
       </div>
+
+      <section aria-labelledby="vd-h">
+        <Title order={2} size="h3" id="vd-h" mb="xs">
+          Details
+        </Title>
+        <VersionForm id={id} description={version.description ?? ''} customFields={cf} defs={defs} />
+      </section>
 
       <section aria-labelledby="rv-h">
         <Group gap="sm" mb="xs">
@@ -143,6 +183,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           </ul>
         )}
       </section>
-    </Stack>
+      </Stack>
+    </SplitPane>
   )
 }

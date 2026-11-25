@@ -11,6 +11,8 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
+import { isOpenable } from './openable'
+
 const HOST = '127.0.0.1'
 const smokeOut = process.env.GG_SMOKE_OUT
 
@@ -22,8 +24,7 @@ let serverBase = ''
 /** Per-launch secret: only this process can ask the server for a file's OS path (/files/:id/os-path). */
 const MAIN_TOKEN = crypto.randomBytes(32).toString('hex')
 
-/** Never opened, whatever the server says: opening these can run code. Revealing them is fine. */
-const NEVER_OPEN = /\.(exe|bat|cmd|com|ps1|sh|app|js|vbs|msi|lnk|scr|jar|gd|gml|py|lua|cs)$/i
+
 
 /**
  * GitHub tokens: encrypted with safeStorage (OS keychain-backed) in userData/github-token.bin.
@@ -148,19 +149,26 @@ async function smoke(base: string): Promise<void> {
   const name = `smoke-${Date.now()}`
   const created = await fetch(`${base}/api/projects`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    // src/proxy.ts refuses /api writes without a matching Origin.
+    headers: { 'Content-Type': 'application/json', origin: base },
     body: JSON.stringify({ name }),
   }).then((r) => r.json() as Promise<{ doc?: { id: number | string; name: string } }>)
   const id = created.doc?.id
   const read = id
     ? await fetch(`${base}/api/projects/${id}`).then((r) => r.json() as Promise<{ name?: string }>)
     : {}
-  const page = await fetch(`${base}/`).then((r) => r.text())
+  const homeRes = await fetch(`${base}/`)
+  const page = await homeRes.text()
+  const homeStatus = homeRes.status
+  // A real Next page: 200, an HTML document, and Next's own static assets (wording-independent).
+  const homeServed = homeStatus === 200 && page.startsWith('<!DOCTYPE html>') && page.includes('/_next/static/')
   const result = {
-    ok: Boolean(id) && read.name === name && page.includes('GameGrid'),
+    ok: Boolean(id) && read.name === name && homeServed,
     health,
     roundTrip: { wrote: name, read: read.name ?? null },
-    homePageServed: page.includes('GameGrid'),
+    homePageServed: homeServed,
+    homeStatus,
+    homeHead: page.slice(0, 300),
     boundTo: base,
     versions: { electron: process.versions.electron, node: process.versions.node },
     packaged: app.isPackaged,
@@ -203,17 +211,23 @@ function startPosterLoop(base: string): void {
   const renderOne = (id: string | number): Promise<string> =>
     new Promise((resolve) => {
       const w = ensureWindow()
+      let settled = false
       const done = (result: string) => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
+        // Remove both listeners every time, so the long-lived poster window never accumulates them.
         w.webContents.removeListener('page-title-updated', onTitle)
+        w.webContents.removeListener('render-process-gone', onGone)
         resolve(result)
       }
       const onTitle = (_e: unknown, title: string) => {
         if (title.startsWith('poster:')) done(title)
       }
+      const onGone = () => done('poster:failed:renderer-gone')
       const timer = setTimeout(() => done('poster:failed:timeout'), PER_POSTER_MS)
       w.webContents.on('page-title-updated', onTitle)
-      w.webContents.once('render-process-gone', () => done('poster:failed:renderer-gone'))
+      w.webContents.on('render-process-gone', onGone)
       void w.loadURL(`${base}/posters/${encodeURIComponent(String(id))}`).catch(() => done('poster:failed:load'))
     })
 
@@ -226,7 +240,17 @@ function startPosterLoop(base: string): void {
         const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean }
         if (body.paused) wait = BUSY_MS * 5
         else if (body.items && body.items.length > 0) {
-          await renderOne(body.items[0].fileRecordId)
+          const id = body.items[0].fileRecordId
+          const outcome = await renderOne(id)
+          if (outcome.startsWith('poster:failed')) {
+            // Tell the server, so a file that cannot be rendered is not offered again forever.
+            // The route is same-origin only; this process sets the server's own origin explicitly.
+            await fetch(`${base}/runtime/posters/failed`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', origin: base },
+              body: JSON.stringify({ fileRecordId: id, reason: outcome.slice(0, 200) }),
+            }).catch(() => undefined)
+          }
           wait = BUSY_MS
         }
       }
@@ -291,7 +315,7 @@ if (!app.requestSingleInstanceLock()) {
       return { ok: false, reason: 'server' }
     }
     if (!p || !path.isAbsolute(p)) return { ok: false, reason: 'not-found' }
-    if (purpose === 'open' && NEVER_OPEN.test(p)) return { ok: false, reason: 'not-openable' }
+    if (purpose === 'open' && !isOpenable(p)) return { ok: false, reason: 'not-openable' }
     if (process.env.GG_TEST_SHELL === 'record') {
       // Test builds: record instead of touching the OS.
       const log = path.join(app.getPath('userData'), 'shell-calls.json')

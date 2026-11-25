@@ -3,11 +3,14 @@ import { gamemakerAnalyzer } from './gamemaker'
 import { gltfAnalyzer } from './gltf'
 import { godotAnalyzer } from './godot'
 import { imageAnalyzer } from './image'
+import { objAnalyzer } from './obj'
+import { plyAnalyzer } from './ply'
+import { stlAnalyzer } from './stl'
 import type { Analyzer } from './types'
 import { unrealAnalyzer } from './unreal'
 
 export { analyzePending, runAnalysis } from './runner'
 export type { AnalysisDeps, AnalysisResult, Analyzer, FileDoc, RunReport } from './types'
-export { fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, imageAnalyzer, unrealAnalyzer }
+export { fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, imageAnalyzer, objAnalyzer, plyAnalyzer, stlAnalyzer, unrealAnalyzer }
 
-export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, godotAnalyzer, gamemakerAnalyzer, unrealAnalyzer]
+export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, gamemakerAnalyzer, unrealAnalyzer]

@@ -10,10 +10,13 @@ import { FocusReporter } from '@/components/app/runtimeActivity'
 import { TagEditor } from '@/components/app/TagEditor'
 import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { effectiveTags, versionsForFile } from '@/model'
+import { SplitPane } from '@/components/app/SplitPane'
 import config from '@/payload.config'
 import { getPreviewSource } from '@/preview'
 
 export const dynamic = 'force-dynamic'
+
+export const metadata = { title: 'File' }
 
 const formatSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`)
 
@@ -46,26 +49,13 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
 
   return (
-    <Stack gap="lg">
-      <FocusReporter fileId={id} />
-      <div>
-        <Link className="gg-link" href="/files">
-          Back to files
-        </Link>
-        <Title order={1} mt="xs" data-testid="file-title">
-          {file.name}
-        </Title>
-        <Text c="dimmed">{file.relPath}</Text>
-        <OpenReveal fileId={id} isCode={isCode} />
-      </div>
-
-      <section aria-labelledby="preview-h">
-        <Title order={2} size="h3" id="preview-h" mb="xs">
-          Preview
-        </Title>
-        {source ? <PreviewWithPrefs source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
-      </section>
-
+    <SplitPane
+      region="meta"
+      side="right"
+      label="Details"
+      height="calc(100vh - 110px)"
+      sideChildren={
+        <Stack gap="lg">
       <section aria-labelledby="ver-h">
         <Title order={2} size="h3" id="ver-h" mb="xs">
           Versions
@@ -141,6 +131,30 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           </Stack>
         </section>
       ) : null}
-    </Stack>
+        </Stack>
+      }
+    >
+      <Stack gap="lg">
+      <FocusReporter fileId={id} />
+      <div>
+        <Link className="gg-link" href="/files">
+          Back to files
+        </Link>
+        <Title order={1} mt="xs" data-testid="file-title">
+          {file.name}
+        </Title>
+        <Text c="dimmed">{file.relPath}</Text>
+        <OpenReveal fileId={id} isCode={isCode} />
+      </div>
+
+      <section aria-labelledby="preview-h">
+        <Title order={2} size="h3" id="preview-h" mb="xs">
+          Preview
+        </Title>
+        {source ? <PreviewWithPrefs source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
+      </section>
+
+      </Stack>
+    </SplitPane>
   )
 }

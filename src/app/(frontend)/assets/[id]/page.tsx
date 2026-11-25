@@ -1,0 +1,139 @@
+import { Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import Link from 'next/link'
+import { notFound } from 'next/navigation'
+import { getPayload } from 'payload'
+import React from 'react'
+
+import { AssetForm } from '@/components/app/EntityForms'
+import { NoteThread } from '@/components/app/NoteThread'
+import { ReviewBadge } from '@/components/app/ReviewBadge'
+import { TaskList } from '@/components/app/TaskList'
+import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
+import { SplitPane } from '@/components/app/SplitPane'
+import config from '@/payload.config'
+
+export const dynamic = 'force-dynamic'
+
+export const metadata = { title: 'Asset' }
+
+const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
+
+export default async function AssetPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: raw } = await params
+  if (!/^\d{1,15}$/.test(raw)) notFound()
+  const id = Number(raw)
+  const payload = await getPayload({ config: await config })
+  const asset = await payload.findByID({ collection: 'assets', id, depth: 0 }).catch(() => null)
+  if (!asset) notFound()
+
+  const notes = await loadNotes(payload, 'assets', id)
+  const [versions, defs, tasks] = await Promise.all([
+    payload.find({ collection: 'versions', where: { asset: { equals: id } }, sort: '-id', limit: 200, depth: 0 }),
+    fieldDefsFor(payload, 'assets'),
+    loadTaskData(payload, { assetId: id }),
+  ])
+  const files = asset.files?.length ? await payload.find({ collection: 'files', where: { id: { in: asset.files.map(idOf) } }, limit: 0, pagination: false, depth: 0 }) : { docs: [] }
+  const cf = asset.customFields && typeof asset.customFields === 'object' && !Array.isArray(asset.customFields) ? (asset.customFields as Record<string, unknown>) : {}
+
+  return (
+    <SplitPane
+      region="aside"
+      side="right"
+      label="Notes and tasks"
+      height="calc(100vh - 110px)"
+      sideChildren={
+        <Stack gap="lg">
+      <section aria-labelledby="an-h">
+        <Title order={2} size="h3" id="an-h" mb="xs">
+          Notes
+        </Title>
+        <NoteThread targetType="assets" targetId={id} notes={notes.notes} me={notes.me} />
+      </section>
+
+      <section aria-labelledby="at-h">
+        <Title order={2} size="h3" id="at-h" mb="xs">
+          Tasks
+        </Title>
+        <TaskList tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ assetId: id }} />
+      </section>
+        </Stack>
+      }
+    >
+      <Stack gap="lg">
+      <div>
+        <Link className="gg-link" href="/assets">
+          Back to assets
+        </Link>
+        <Title order={1} mt="xs" data-testid="asset-title">
+          {asset.name}
+        </Title>
+      </div>
+
+      <section aria-labelledby="as-h">
+        <Title order={2} size="h3" id="as-h" mb="xs">
+          Details
+        </Title>
+        <AssetForm id={id} name={asset.name} assetType={asset.assetType} status={asset.status} customFields={cf} defs={defs} />
+      </section>
+
+      <section aria-labelledby="av-h">
+        <Title order={2} size="h3" id="av-h" mb="xs">
+          Versions
+        </Title>
+        {versions.docs.length === 0 ? (
+          <Text size="sm">No versions yet.</Text>
+        ) : (
+          <Table aria-label="Versions of this asset" maw={640} data-testid="asset-versions">
+            <TableThead>
+              <TableTr>
+                <TableTh scope="col">Version</TableTh>
+                <TableTh scope="col">Review</TableTh>
+                <TableTh scope="col">Files</TableTh>
+              </TableTr>
+            </TableThead>
+            <TableTbody>
+              {versions.docs.map((v) => (
+                <TableTr key={v.id} data-testid="asset-version-row">
+                  <TableTd>
+                    <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
+                      v{v.number}
+                      {v.description ? ` – ${v.description}` : ''}
+                    </Link>
+                  </TableTd>
+                  <TableTd>
+                    <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
+                  </TableTd>
+                  <TableTd>{(v.files ?? []).length}</TableTd>
+                </TableTr>
+              ))}
+            </TableTbody>
+          </Table>
+        )}
+      </section>
+
+      <section aria-labelledby="af-h">
+        <Title order={2} size="h3" id="af-h" mb="xs">
+          Files
+        </Title>
+        {files.docs.length === 0 ? (
+          <Text size="sm">No files.</Text>
+        ) : (
+          <ul style={{ margin: 0, paddingLeft: 18 }} data-testid="asset-files">
+            {files.docs.map((f) => (
+              <li key={f.id}>
+                <Link className="gg-link" href={`/files/${f.id}`}>
+                  {f.name}
+                </Link>{' '}
+                <Text span size="xs" c="dimmed">
+                  {f.relPath}
+                </Text>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      </Stack>
+    </SplitPane>
+  )
+}

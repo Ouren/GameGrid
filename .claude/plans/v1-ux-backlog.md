@@ -35,3 +35,45 @@ B1–B9 built and merged with step 8: preferences per profile (server is the sou
 ## Gates
 
 Each item lands with tests in the area's usual style plus, for UI items, a Playwright check in the packaged app (Bug Fixing). Licenses checked for anything new. Thumbnails and posters: never written inside user folders.
+
+## Next wave: integrations top 5 (owner approved 2026-11-24, start after the v1/completion merge)
+
+Source: `docs/research/shotgrid-gaps.md` Part 2b (70 rows, checked against code). The lead writes one contract under `docs/contracts/` and hands each item to its owner.
+
+| Rank | Build (Part 2b row) | Size | Owner |
+|---|---|---|---|
+| 1 | In-app logs view plus a persistent debug-logging switch (48, 51) | S | Bug Fixing |
+| 2 | In-app video player with frame stepping; webm/mov classified as video (43) | M | 2D Files |
+| 3 | Side-by-side version compare, optional synced views (60) | M | UX/UI |
+| 4 | Link exports to likely authoring files, flag exports older than source, read-only (38) | M | File IO |
+| 5 | Change history view over recorded file events (67) | S | UX/UI |
+
+Guard rails from Part 2b apply: read-only on user folders, no user scripts, no cloud, code files never opened or parsed.
+
+## Next wave: Quake slice 1 (owner approved design, start after the v1/completion merge)
+
+Design: `docs/engines/quake.md` (Quake Czar). The lead writes `docs/contracts/quake-slice-1.md`, covering the changes listed in quake.md §8:
+- Engine-specific File Types / Godot: read FuncGodot `local_map_file`, `map_settings` and settings folders; `EngineFormat` 'quake'.
+- Rendering: new PreviewSource kinds; `getPreviewSource` takes FileAccess; brush geometry in a worker. Start with a spike: a Web Worker in the packaged app.
+- File IO: `listSiblings`, a reclassification backfill, and dependency re-analysis.
+- UX/UI: camera and producer-view preferences.
+- Lead (Electron): Ctrl+W while flying. `.map` is already on the Open allowlist (2026-11-24).
+- Bug Fixing: byte-built fixtures and fuzz; real-map tests wrapped in `readOnlyGuard`.
+
+Rules: no GPL source; BSP-Viewer is not a code source (Q11 answered no: its licence is MIT, but the code is unverified and buggy, with a very short history; description only. bspview, with ISC declared but no licence file, and QWT, with no licence, are description only too); whoever derives Standard UVs must not open FuncGodot's UV code or the research subagents' raw output. Open: Standard alignment needs the owner's TrenchBroom convert test; the sealed-level thumbnail fallback needs a sealed example map.
+
+## Next wave: agent integration phase 1 (owner decisions 2026-11-24, start after the v1/completion merge)
+
+Plan: `.claude/plans/agent-integration-plan.md`; docs: `docs/agents/` (Agent Integration session). Phase 0 is done: `src/proxy.ts` adds a Host allowlist and refuses /api writes without a matching Origin.
+
+Phase 1 is a read-only, token-gated `/agent/v1` API (also documented with OpenAPI for custom agents), a stdio MCP server on top of it, Markdown/JSON exports and a skill pack. Phase 2 adds scoped, audited writes, limited to tags and review status; agents never touch user tag overrides. Agents never write notes or tasks and never publish.
+
+Owner decisions:
+- stdio MCP first;
+- a separate Agent profile;
+- a per-launch token written by Electron main;
+- thumbnails only, no full image bytes;
+- every write audited, plus read counts;
+- no remote agents.
+
+Tokyo Retro's focus: pixel-art PNGs and Godot.

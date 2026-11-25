@@ -3,6 +3,7 @@
 import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
 import React, { useReducer, useState, useSyncExternalStore } from 'react'
 
+import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
@@ -45,6 +46,33 @@ export function SettingsForm() {
 
   return (
     <Stack gap="xl">
+      <nav aria-label="On this page" data-testid="settings-jump">
+        <Group gap="md">
+          <Text size="sm" fw={600}>
+            Jump to:
+          </Text>
+          {(
+            [
+              ['h-prof', 'Profiles'],
+              ['h-appearance', 'Appearance'],
+              ['h-density', 'Density'],
+              ['h-motion', 'Motion'],
+              ['h-units', 'Units'],
+              ['h-fileBrowser', 'File browser'],
+              ['h-viewport', '3D viewport'],
+              ['h-cf', 'Custom fields'],
+              ['h-hl', 'Highlights'],
+              ['h-gh', 'GitHub'],
+              ['h-io', 'Export and import'],
+              ['h-credits', 'Credits'],
+            ] as const
+          ).map(([id, label]) => (
+            <a key={id} className="gg-link" href={`#${id}`}>
+              {label}
+            </a>
+          ))}
+        </Group>
+      </nav>
       <Text size="sm" c="dimmed">
         Saved for profile &ldquo;{profileId}&rdquo;. Changes apply immediately.
       </Text>
@@ -83,6 +111,24 @@ export function SettingsForm() {
             onChange={(x) => set('appearance', { theme: x as 'light' | 'dark' | 'system' })}
             data={seg(['system', 'light', 'dark'])}
           />
+        </div>
+        <div>
+          <Text size="sm" fw={500} mb={4}>
+            Panel layout
+          </Text>
+          <Text size="xs" c="dimmed" mb={4}>
+            Panels can be dragged to resize, collapsed to a thin rail, and open as drawers in a narrow window. Press [ for the sidebar and ] for the side panel.
+          </Text>
+          <Button
+            variant="default"
+            data-testid="layout-reset"
+            onClick={() => {
+              reset('layout')
+              setNote('Panel layout reset to the defaults.')
+            }}
+          >
+            Reset layout
+          </Button>
         </div>
       </Section>
 
@@ -175,6 +221,8 @@ export function SettingsForm() {
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>
 
+      <FieldDefinitionsSettings />
+
       <HighlightsSettings />
 
       <section aria-labelledby="h-gh" data-testid="settings-github">
@@ -182,6 +230,23 @@ export function SettingsForm() {
           GitHub
         </Title>
         <GithubConnect />
+      </section>
+
+      <section aria-labelledby="h-credits" data-testid="settings-credits">
+        <Title order={2} size="h3" id="h-credits" mb="xs">
+          Credits
+        </Title>
+        <Text size="sm" maw={560}>
+          Icons made by Delapouite, from{' '}
+          <a className="gg-link" href="https://game-icons.net" target="_blank" rel="noopener noreferrer">
+            game-icons.net
+          </a>
+          , used under{' '}
+          <a className="gg-link" href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">
+            Creative Commons Attribution 3.0
+          </a>
+          .
+        </Text>
       </section>
 
       <section aria-labelledby="h-io">

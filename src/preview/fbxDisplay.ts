@@ -25,3 +25,13 @@ export function wrapFbxForDisplay(model: THREE.Object3D, unitScaleCm: unknown, u
   wrapper.updateMatrixWorld(true)
   return wrapper
 }
+
+/** Whether anything would be drawn: at least one mesh or point set with vertices. A skeleton-only or animation-only file has none. */
+export function hasGeometry(root: THREE.Object3D): boolean {
+  let found = false
+  root.traverse((o) => {
+    const d = o as THREE.Mesh & { isPoints?: boolean }
+    if ((d.isMesh || d.isPoints) && (d.geometry?.getAttribute('position')?.count ?? 0) > 0) found = true
+  })
+  return found && !new THREE.Box3().setFromObject(root).isEmpty()
+}

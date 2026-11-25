@@ -5,6 +5,7 @@
  */
 import type { Payload, PayloadRequest } from 'payload'
 
+import { withTransactionSignal } from '../lib/singleWriter'
 import type { File as FileRecord } from '../payload-types'
 import { classify, identityKey, loadIgnoreMatcher, RootUnavailableError } from '../storage'
 import type { FileStat, MountedRoot, RelPath } from '../storage'
@@ -66,9 +67,10 @@ function fieldsFor(st: FileStat) {
   }
 }
 
-async function inTransaction(payload: Payload, fn: (req: PayloadRequest) => Promise<void>): Promise<void> {
+async function inTransaction(payload: Payload, signal: AbortSignal | undefined, fn: (req: PayloadRequest) => Promise<void>): Promise<void> {
   const req = { payload } as unknown as PayloadRequest
-  const txId = await payload.db.beginTransaction()
+  // A stopped scan must not stay queued for its turn to write.
+  const txId = await withTransactionSignal(signal, async () => payload.db.beginTransaction())
   if (txId) req.transactionID = txId
   try {
     await fn(req)
@@ -161,18 +163,26 @@ export async function reconcileRoot(opts: {
   const isIgnored = await loadIgnoreMatcher(root)
   const disk = new Map<string, FileStat>()
   const unreadable: string[] = []
-  for await (const st of root.list({
-    signal,
-    exclude: isIgnored,
-    onError: (rel) => {
-      unreadable.push(rel)
-      report.errors++
-    },
-  })) {
-    if (st.kind === 'dir') continue
-    disk.set(key(st.rel), st)
-    if (++seen % 250 === 0) onProgress?.({ filesSeen: seen, filesTotal })
+  /** One walk of the whole root into `disk`. */
+  const listDisk = async (progress: boolean) => {
+    disk.clear()
+    unreadable.length = 0
+    report.errors = 0
+    seen = 0
+    for await (const st of root.list({
+      signal,
+      exclude: isIgnored,
+      onError: (rel) => {
+        unreadable.push(rel)
+        report.errors++
+      },
+    })) {
+      if (st.kind === 'dir') continue
+      disk.set(key(st.rel), st)
+      if (++seen % 250 === 0 && progress) onProgress?.({ filesSeen: seen, filesTotal })
+    }
   }
+  await listDisk(true)
   onProgress?.({ filesSeen: seen, filesTotal })
   if (unreadable.includes('' as RelPath)) throw new RootUnavailableError(sourceId, 'the root folder cannot be read')
   // Files under a folder we could not read are left alone: they are unknown, not deleted.
@@ -181,6 +191,15 @@ export async function reconcileRoot(opts: {
   // 2. The index.
   const existing = new Map<string, FileRecord>()
   for (const r of await loadRecords(payload, sourceId)) existing.set(r.identityKey, r)
+
+  // A walk takes time. A file or folder renamed during it can be missed under BOTH names, which
+  // would record a removal now and a 'restored' later instead of one move. So when something the
+  // index knows is missing, look once more: a rename that disturbed the first walk is over by now.
+  const lacking = [...existing].some(([k, r]) => r.status !== 'missing' && !disk.has(k) && !underUnreadable(r.relPath))
+  if (lacking) {
+    await listDisk(false)
+    if (unreadable.includes('' as RelPath)) throw new RootUnavailableError(sourceId, 'the root folder cannot be read')
+  }
 
   const stamp = nowIso()
   const ops: Op[] = []
@@ -321,9 +340,11 @@ export async function reconcileRoot(opts: {
   // 8. Write in batches of about 500 rows, each in one transaction.
   const changes: IndexerChange[] = []
   for (let i = 0; i < ops.length; i += BATCH_SIZE) {
+    // The database calls are synchronous underneath: let waiting requests and writers in between batches.
+    if (i > 0) await new Promise<void>((resolve) => setImmediate(resolve))
     signal?.throwIfAborted()
     const batch = ops.slice(i, i + BATCH_SIZE)
-    await inTransaction(payload, async (req) => {
+    await inTransaction(payload, signal, async (req) => {
       for (const op of batch) {
         const rec =
           op.id !== undefined

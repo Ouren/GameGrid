@@ -9,12 +9,21 @@ import type { Payload, Where } from 'payload'
 import { getJobQueue } from '../jobs'
 import { posterCacheKey } from '../preview/poster'
 import type { CacheStore } from '../storage'
+import { parseId } from './fileResponse'
 import { getFocus } from './focusState'
+import { assertSameOrigin } from './http'
 import { sharedCache } from './shared'
 
 const MB = 1024 * 1024
 /** Same caps the previews use. */
-export const POSTER_MAX_BYTES: Record<string, number> = { glb: 512 * MB, gltf: 512 * MB, fbx: 128 * MB }
+export const POSTER_MAX_BYTES: Record<string, number> = {
+  glb: 512 * MB,
+  gltf: 512 * MB,
+  fbx: 128 * MB,
+  obj: 128 * MB,
+  stl: 128 * MB,
+  ply: 128 * MB,
+}
 const PAGE = 100
 const MAX_PAGES = 10 // up to 1000 newest candidates per call, however big the library is
 export const MAX_LIMIT = 20
@@ -44,9 +53,63 @@ const isDone = (hex: string): boolean => {
   return at !== undefined && Date.now() - at < DONE_TTL_MS
 }
 
+/** Raise this when the renderer changes, so files that failed before are tried again. */
+export const POSTER_RENDERER_VERSION = 1
+/** After a failure a file is not offered again for this long; after the last try, not until it changes. */
+export const POSTER_RETRY_DELAYS_MS: readonly number[] = [60_000, 10 * 60_000]
+export const POSTER_MAX_TRIES = POSTER_RETRY_DELAYS_MS.length + 1
+
+/** Failures by checksum + renderer version. Kept for this run of the app only. */
+const F = globalThis as unknown as { __ggPosterFailures?: Map<string, { tries: number; retryAt: number }> }
+const failures = () => (F.__ggPosterFailures ??= new Map())
+const failureKey = (hex: string) => `${hex}:${POSTER_RENDERER_VERSION}`
+const isHeldBack = (hex: string): boolean => {
+  const f = failures().get(failureKey(hex))
+  return f !== undefined && (f.tries >= POSTER_MAX_TRIES || Date.now() < f.retryAt)
+}
+export function clearPosterFailure(hex: string): void {
+  failures().delete(failureKey(hex))
+}
+function recordPosterFailure(hex: string): void {
+  const tries = (failures().get(failureKey(hex))?.tries ?? 0) + 1
+  if (failures().size > 50_000) failures().clear()
+  failures().set(failureKey(hex), { tries, retryAt: Date.now() + (POSTER_RETRY_DELAYS_MS[tries - 1] ?? 0) })
+}
+
+const REASON = /^poster:failed(:[^]{0,200})?$/
+
+/**
+ * POST /runtime/posters/failed  { fileRecordId, reason: "poster:failed:<reason>" }
+ * The desktop app reports a render that did not work, so the same file is not offered forever.
+ */
+export async function handlePosterFailed(payload: Payload, req: Request): Promise<Response> {
+  const refused = assertSameOrigin(req)
+  if (refused) return refused
+  const bad = () => Response.json({ error: 'expected { fileRecordId, reason: "poster:failed:..." }' }, { status: 400, headers })
+  let body: { fileRecordId?: unknown; reason?: unknown } | null
+  try {
+    const text = await req.text()
+    if (text.length > 2000) return bad()
+    body = JSON.parse(text) as typeof body
+  } catch {
+    return bad()
+  }
+  const id = parseId(String(body?.fileRecordId ?? ''))
+  if (id === null || typeof body?.reason !== 'string' || !REASON.test(body.reason)) return bad()
+  try {
+    const doc = await payload.findByID({ collection: 'files', id, depth: 0, disableErrors: true })
+    const hex = doc ? eligible(doc) : null
+    if (!hex) return Response.json({ error: 'not found' }, { status: 404, headers })
+    recordPosterFailure(hex)
+    return new Response(null, { status: 204, headers })
+  } catch {
+    return Response.json({ error: 'could not record the failure' }, { status: 500, headers })
+  }
+}
+
 async function needsPoster(cache: CacheStore, f: Candidate): Promise<boolean> {
   const hex = eligible(f)
-  if (!hex || isDone(hex)) return false
+  if (!hex || isDone(hex) || isHeldBack(hex)) return false
   const key = posterCacheKey(hex)
   if (!key) return false
   if (await cache.has(key)) {

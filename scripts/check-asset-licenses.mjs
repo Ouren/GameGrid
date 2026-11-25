@@ -1,0 +1,46 @@
+// Gate: third-party artwork shipped from src/ (icons, images, fonts) must carry its license and
+// credit. npm packages are covered by check-licenses.mjs; this covers files we vendor ourselves.
+//
+// Rule: every folder under src/ that contains asset files must also contain a CREDITS.md and at
+// least one LICENSE* file, and CREDITS.md must name every asset file in that folder (by file name
+// or by its stem, e.g. "audio" for audio.svg). Our own original assets can opt out with a CREDITS.md
+// line "Original work: GameGrid contributors (MIT)".
+// Decision (lead, 2026-11-24): CC BY 3.0 / CC0 artwork is acceptable next to the MIT code when its
+// credit is shown in the app (Settings > Credits) and its license text ships with it.
+import fs from 'node:fs'
+import path from 'node:path'
+
+const root = process.cwd()
+const ASSET = /\.(svg|png|webp|jpe?g|gif|ttf|otf|woff2?)$/i
+const failures = []
+const esc = (s) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')
+
+const walk = (dir) => {
+  const entries = fs.readdirSync(dir, { withFileTypes: true })
+  const assets = entries.filter((e) => e.isFile() && ASSET.test(e.name)).map((e) => e.name)
+  if (assets.length) {
+    const rel = path.relative(root, dir)
+    const credits = path.join(dir, 'CREDITS.md')
+    const hasLicense = entries.some((e) => e.isFile() && /^LICENSE/i.test(e.name))
+    if (!fs.existsSync(credits)) failures.push(`${rel}: ${assets.length} asset file(s) but no CREDITS.md`)
+    else {
+      const text = fs.readFileSync(credits, 'utf8')
+      const original = /Original work: GameGrid contributors \(MIT\)/.test(text)
+      if (!hasLicense && !original) failures.push(`${rel}: no LICENSE* file next to the assets`)
+      if (!original) {
+        for (const a of assets) {
+          const stem = a.replace(/\.[^.]+$/, '')
+          if (!text.includes(a) && !new RegExp(`\\b${esc(stem)}\\b`).test(text)) failures.push(`${rel}/${a}: not named in CREDITS.md`)
+        }
+      }
+    }
+  }
+  for (const e of entries) if (e.isDirectory() && e.name !== 'node_modules') walk(path.join(dir, e.name))
+}
+walk(path.join(root, 'src'))
+
+if (failures.length) {
+  console.error('check-asset-licenses: FAIL\n  ' + failures.join('\n  '))
+  process.exit(1)
+}
+console.log('check-asset-licenses: PASS (every vendored asset folder has CREDITS.md and a license, and names its files)')

@@ -3,9 +3,9 @@
 import React, { useEffect } from 'react'
 
 import { PosterRenderer } from '@/components/preview/PosterRenderer'
-import type { PreviewSource } from '@/preview'
+import type { ModelSource } from '@/preview/types'
 
-type Source = Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>
+type Source = ModelSource
 
 const short = (s: string) => s.replace(/[^\w .:-]/g, '').slice(0, 80) || 'error'
 

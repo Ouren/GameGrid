@@ -269,3 +269,12 @@ describe('review fixes (godot)', () => {
     await expect(godotAnalyzer.analyze({ file: docOf('p/s.tscn'), access: broken })).rejects.toThrow('database is down')
   })
 })
+
+describe('real-project findings (godot)', () => {
+  it('parses a scene whose single property line is longer than 1,000,000 characters', () => {
+    const bytes = Array.from({ length: 400_000 }, (_, i) => i % 256).join(', ')
+    expect(bytes.length).toBeGreaterThan(1_000_000)
+    const d = parseGodotText(`[gd_scene format=3]\n[node name="Map" type="TileMap"]\ntile_data = PackedByteArray(${bytes})\n[node name="B" type="Node" parent="."]\n`)
+    expect(d.nodes.map((n) => n.name)).toEqual(['Map', 'B'])
+  })
+})

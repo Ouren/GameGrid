@@ -6,6 +6,8 @@
 export const CODE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   // scripts
   '.gd', '.gml', '.lua', '.py', '.cs', '.js', '.ts',
+  // QuakeC (Quake game logic)
+  '.qc', '.qh',
   // C and C++
   '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl',
   // shader source

@@ -548,6 +548,8 @@ export interface Note {
         relationTo: 'versions';
         value: number | Version;
       } | null);
+  profile?: (number | null) | Profile;
+  deleted?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -571,6 +573,7 @@ export interface FieldDefinition {
     | boolean
     | null;
   required?: boolean | null;
+  order?: number | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1017,6 +1020,8 @@ export interface NotesSelect<T extends boolean = true> {
   body?: T;
   parent?: T;
   target?: T;
+  profile?: T;
+  deleted?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1031,6 +1036,7 @@ export interface FieldDefinitionsSelect<T extends boolean = true> {
   type?: T;
   options?: T;
   required?: T;
+  order?: T;
   updatedAt?: T;
   createdAt?: T;
 }

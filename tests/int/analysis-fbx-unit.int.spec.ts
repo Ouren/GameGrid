@@ -224,6 +224,30 @@ describe('scanFbx: counts', () => {
     expect(s).toMatchObject({ upAxis: 2, unitScaleCm: 100 })
   })
 
+  it('an axis with no finite value gives null bounds, never Infinity', () => {
+    const s = scanFbx(fbx([objects(mesh(1, [0, NaN, 0, 1, NaN, 2, 3, NaN, 4], [0, 1, -3]))]))
+    expect(s).toMatchObject({ vertices: 3, triangles: 1, bounds: null })
+    expect(JSON.parse(JSON.stringify(s.bounds))).toBeNull()
+    // an infinite-only axis too, and another mesh can supply the missing axis
+    expect(scanFbx(fbx([objects(mesh(1, [0, Infinity, 0, 1, -Infinity, 2], [0, 1, -2]))])).bounds).toBeNull()
+    const two = fbx([objects(mesh(1, [0, NaN, 0, 1, NaN, 2], [0, 1, -2]), mesh(2, [0, 5, 0], [-1]))])
+    expect(scanFbx(two).bounds).toEqual({ min: [0, 5, 0], max: [1, 5, 2] })
+  })
+
+  it.each([7400, 7500])('a file cut exactly after a top-level record is truncated, not complete (version %i)', (version) => {
+    const nodes = [objects(TRI), connections(conn(1, 2))]
+    const whole = fbx(nodes, version)
+    const sentinel = version >= 7500 ? 25 : 13
+    const junk = 16 // this builder's footer stand-in
+    const endOfNodes = whole.length - junk - sentinel
+    const endOfFirst = fbx([nodes[0]], version).length - junk - sentinel
+    for (const cut of [endOfFirst, endOfNodes, endOfNodes + sentinel - 1]) {
+      expect(() => scanFbx(whole.subarray(0, cut)), `cut at ${cut}`).toThrow(expect.objectContaining({ name: 'EngineParseError', reason: expect.stringContaining('top-level end record is missing') }))
+    }
+    // with the end record present, the footer is optional
+    expect(scanFbx(whole.subarray(0, endOfNodes + sentinel)).triangles).toBe(1)
+  })
+
   it('an empty scene scans to zeros', () => {
     expect(scanFbx(fbx([]))).toMatchObject({ geometries: 0, triangles: 0, bounds: null, unitScaleCm: null })
   })
@@ -497,3 +521,64 @@ describe('fbxAnalyzer on a worker thread (GG_WORKER_DIR)', () => {
     expect((bad as Error).message).toMatch(/ascii fbx unsupported/)
   }, 30_000)
 })
+
+describe('regression: object ids crafted to collide in V8 hashing', () => {
+  // Inverts the 64-bit integer mix V8 applies to BigInt keys, so that every id lands in one bucket.
+  const M = (1n << 64n) - 1n
+  const inverse = (a: bigint) => {
+    let x = 1n
+    for (let i = 0; i < 7; i++) x = (x * (2n - a * x)) & M
+    return x
+  }
+  const unshift = (y: bigint, k: bigint) => {
+    let x = y
+    for (let i = 0n; i < 64n / k + 1n; i++) x = y ^ (x >> k)
+    return x
+  }
+  const colliding = (i: number) => {
+    let h = (BigInt(i + 1) << 30n) | 12345n
+    h = unshift(h, 22n)
+    h = (h * inverse(65n)) & M
+    h = unshift(h, 11n)
+    h = (h * inverse(21n)) & M
+    h = unshift(h, 31n)
+    return BigInt.asIntN(64, ((h + 1n) * inverse((1n << 18n) - 1n)) & M)
+  }
+
+  it('40,000 colliding ids scan in well under a second', () => {
+    const models = Array.from({ length: 40_000 }, (_, i) => n('Model', [L(colliding(i))]))
+    const bytes = fbxLarge(models, 7400)
+    const t0 = Date.now()
+    expect(scanFbx(bytes).models).toBe(40_000)
+    expect(Date.now() - t0).toBeLessThan(1000) // 4.7 s with BigInt keys
+  })
+})
+
+/** Like fbx([n('Objects', [], kids)]) without the array spreads that overflow on tens of thousands of nodes. */
+function fbxLarge(kids: N[], version: number): Uint8Array {
+  const wide = version >= 7500
+  const hdr = wide ? 25 : 13
+  const start = 27
+  const name = new TextEncoder().encode('Objects')
+  let at = start + hdr + name.length
+  const encoded: number[][] = []
+  for (const k of kids) {
+    const b = nodeBytes(k, at, wide)
+    encoded.push(b)
+    at += b.length
+  }
+  const end = at + hdr
+  const out = new Uint8Array(end + hdr)
+  out.set(fbx([], version).subarray(0, start))
+  const dv = new DataView(out.buffer)
+  if (wide) dv.setBigUint64(start, BigInt(end), true)
+  else dv.setUint32(start, end, true)
+  out[start + hdr - 1] = name.length
+  out.set(name, start + hdr)
+  let p = start + hdr + name.length
+  for (const b of encoded) {
+    out.set(b, p)
+    p += b.length
+  }
+  return out
+}

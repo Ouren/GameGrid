@@ -73,6 +73,8 @@ interface Opts {
   longName?: boolean
   /** Declare more exports than the table holds. */
   extraExportCount?: number
+  /** Move the depends-table offset away from the end of the export table (a layout the reader must not trust). */
+  dependsDelta?: number
 }
 
 function build(o: Opts): Uint8Array {
@@ -136,6 +138,7 @@ function build(o: Opts): Uint8Array {
       w.i32(0) // not always loaded for editor game
       w.i32(e.isAsset ? 1 : 0) // is asset
       if (ue5 >= 1003) w.i32(0) // generate public hash
+      if (ue5 >= 1010) w.zeros(16) // script serialization start/end offsets
       w.zeros(20) // preload dependencies
     })
     return w.bytes()
@@ -161,8 +164,8 @@ function build(o: Opts): Uint8Array {
   const nameOffset = headLen
   const importOffset = nameOffset + nameTable.length
   const exportOffset = importOffset + importTable.length
-  const dependsOffset = exportOffset + exportTable.length
-  const total = dependsOffset
+  const total = exportOffset + exportTable.length
+  const dependsOffset = total + (o.dependsDelta ?? 0)
   const out = new Uint8Array(total)
   out.set(header(nameOffset, importOffset, exportOffset, dependsOffset, total), 0)
   out.set(nameTable, nameOffset)
@@ -277,13 +280,46 @@ describe('readUassetSummary', () => {
     expect(cls(build({ importClasses: ['Material'], exports: [{ classIndex: -1, outer: 3 }] }))).toBeNull()
   })
 
+  it('export record sizes match what the owner\'s real files showed (counts only), plus the 1010 step', () => {
+    // From the real project: distance export table -> depends table / export count.
+    expect(exportStride(1004)).toBe(108)
+    expect(exportStride(1007)).toBe(96)
+    expect(exportStride(1009)).toBe(96)
+    // 1013 measured 112 (96 + 16); the reader applies the +16 from 1010 (start version not verified).
+    expect(exportStride(1010)).toBe(112)
+    expect(exportStride(1012)).toBe(112)
+  })
+
+  it('reads the class of multi-export packages at every supported version (stride matters)', () => {
+    for (const ue5 of [1000, 1004, 1007, 1009, 1010, 1012, 1013]) {
+      const bytes = build({
+        ue5,
+        importClasses: ['Material', 'StaticMesh'],
+        exports: [
+          { classIndex: -1, outer: 7, isAsset: false },
+          { classIndex: -1, outer: 7, isAsset: false },
+          { classIndex: -2, outer: 0, isAsset: true },
+        ],
+      })
+      expect(cls(bytes), `ue5=${ue5}`).toBe('StaticMesh')
+    }
+  })
+
+  it('does not read the export table when its size disagrees with the depends table', () => {
+    for (const delta of [4, -4, 16, 100]) {
+      expect(cls(build({ assetClass: 'StaticMesh', dependsDelta: delta }))).toBeNull()
+    }
+    // and the same package with a consistent depends offset resolves
+    expect(cls(build({ assetClass: 'StaticMesh', dependsDelta: 0 }))).toBe('StaticMesh')
+  })
+
   it('collects imported texture packages of a material', () => {
     const s = readUassetSummary(build({ assetClass: 'Material', textures: ['/Game/T/Albedo', '/Game/T/Normal'] }))
     expect(s.supported && s.textureRefs).toEqual(['/Game/T/Albedo', '/Game/T/Normal'])
   })
 
   it('handles UTF-16 package names and every supported UE5 version, with and without editor-only data', () => {
-    for (const ue5 of [1000, 1003, 1005, 1006, 1008, 1010, 1012]) {
+    for (const ue5 of [1000, 1003, 1005, 1006, 1008, 1010, 1012, 1013]) {
       for (const filterEditorOnly of [true, false]) {
         const bytes = build({ assetClass: 'Texture2D', ue5, filterEditorOnly, utf16Name: ue5 % 2 === 0 })
         expect(cls(bytes)).toBe('Texture2D')
@@ -311,7 +347,7 @@ describe('readUassetSummary', () => {
     ['unknown legacy version', { legacy: -3, assetClass: 'Material' }],
     ['legacy version of a UE4 package', { legacy: -7, assetClass: 'Material' }],
     ['legacy version -9 (not verified)', { legacy: -9, assetClass: 'Material' }],
-    ['UE5 version above the supported range', { ue5: 1013, assetClass: 'Material' }],
+    ['UE5 version above the supported range', { ue5: 1014, assetClass: 'Material' }],
     ['UE5 version from the future', { ue5: 5000, assetClass: 'Material' }],
     ['UE5 version of zero', { ue5: 0, assetClass: 'Material' }],
     ['UE4 version out of range', { ue4: 3, assetClass: 'Material' }],
@@ -408,13 +444,16 @@ describe('unrealAnalyzer', () => {
           },
         })
       },
-      async readBytes() {
-        throw new Error('readBytes must not be used')
+      async readBytes(_id: string | number, max?: number) {
+        whole.push(max)
+        return bytes.subarray(0, max)
       },
     }
   }
-  const run = (bytes: Uint8Array, calls?: { start: number; end?: number }[]) =>
-    unrealAnalyzer.analyze({ file: { id: 1, ext: 'uasset' } as never, access: access(bytes, calls) as never })
+  /** Caps passed to readBytes (whole-file reads). */
+  const whole: (number | undefined)[] = []
+  const run = (bytes: Uint8Array, calls?: { start: number; end?: number }[], size?: number) =>
+    unrealAnalyzer.analyze({ file: { id: 1, ext: 'uasset', size } as never, access: access(bytes, calls) as never })
 
   it('accepts .uasset only, not .umap', () => {
     expect(unrealAnalyzer.accepts({ ext: 'uasset' } as never)).toBe(true)
@@ -428,6 +467,21 @@ describe('unrealAnalyzer', () => {
     const r = await run(build({ assetClass: 'Material', textures: ['/Game/T/A'] }), calls)
     expect(r.tags).toEqual(['unreal', 'ue-material'])
     expect(r.metadata).toMatchObject({ supported: true, assetClass: 'Material', textureRefs: ['/Game/T/A'], imports: 3 })
+    expect(calls).toEqual([{ start: 0, end: LIMITS.unrealHeaderBytes - 1 }])
+  })
+
+  it('reads a file that fits the header cap whole (capped), and a larger one as a ranged stream', async () => {
+    const bytes = build({ assetClass: 'Material' })
+    whole.length = 0
+    const calls: { start: number; end?: number }[] = []
+    const small = await run(bytes, calls, bytes.length)
+    expect(small.tags).toEqual(['unreal', 'ue-material'])
+    expect(whole).toEqual([LIMITS.unrealHeaderBytes])
+    expect(calls).toEqual([])
+    whole.length = 0
+    const big = await run(bytes, calls, LIMITS.unrealHeaderBytes + 1)
+    expect(big.tags).toEqual(['unreal', 'ue-material'])
+    expect(whole).toEqual([])
     expect(calls).toEqual([{ start: 0, end: LIMITS.unrealHeaderBytes - 1 }])
   })
 

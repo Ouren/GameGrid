@@ -19,6 +19,7 @@ import type { BufferGeometry, Object3D } from 'three'
 
 import { analyzePending, defaultAnalyzers, runAnalysis } from '@/analysis'
 import { fbxAnalyzer } from '@/analysis/fbx'
+import { scanObj } from '@/engine/mesh'
 import { createIndexer } from '@/indexer'
 import { effectiveTags, toStorageSource } from '@/model'
 import { getPreviewSource } from '@/preview'
@@ -250,6 +251,64 @@ d('real samples (GG_SAMPLES_DIR)', () => {
     }
   })
 
+  it('analyzes each OBJ and cross-checks the triangle count against three OBJLoader', async () => {
+    const objs = files.filter((f) => f.ext.toLowerCase() === 'obj')
+    if (!objs.length) return
+    let equal = 0
+    const mismatches: string[] = []
+    let withTextures = 0
+    let missingTextures = 0
+    for (const f of objs) {
+      const row = (await metaOf(f.id)).find((r) => r.analyzer === 'obj')
+      expect(row, `${f.relPath} has an obj row`).toBeDefined()
+      expect(row!.error ?? null, f.relPath).toBeNull()
+      const data = row!.data as Record<string, unknown>
+      const tags = await tagsOf(f.id)
+      expect(tags).toContain('obj')
+      if (tags.includes('textured')) withTextures++
+      if (tags.includes('missing-textures')) missingTextures++
+      if (f.size > 64 * 1024 * 1024) {
+        console.log(`[samples] ${f.relPath} (${mb(f.size)}): cross-check skipped (over 64 MiB)`)
+        continue
+      }
+      const ref = await objLoaderReference(path.join(SAMPLES!, ...f.relPath.split('/')))
+      if (ref.triangles === data.triangles) equal++
+      else mismatches.push(`${f.relPath}: scan=${String(data.triangles)} OBJLoader=${ref.triangles} (v=${String(data.vertices)} f=${String(data.faces)})`)
+      // OBJLoader only keeps vertices that faces reference; report, never fail, on bounds and materials.
+      const b = data.bounds as { min: number[]; max: number[] } | null
+      const sameBounds = !!b && b.min.every((v, i) => Math.abs(v - ref.bounds.min[i]) <= 1e-4 * Math.max(1, Math.abs(v))) && b.max.every((v, i) => Math.abs(v - ref.bounds.max[i]) <= 1e-4 * Math.max(1, Math.abs(v)))
+      if (!sameBounds) console.log(`[samples]   ${f.relPath}: bounds differ from OBJLoader (referenced-vertices-only): scan=${JSON.stringify(b)} loader=${JSON.stringify(ref.bounds)}`)
+    }
+    console.log(`[samples] OBJ files=${objs.length} triangle counts equal=${equal} mismatched=${mismatches.length} textured=${withTextures} missing-textures=${missingTextures}`)
+    if (mismatches.length) console.log(['[samples] OBJ mismatches:', ...mismatches].join('\n  '))
+    expect(mismatches).toEqual([])
+  }, 600_000)
+
+  it('every OBJ on disk (also those the indexer skips) matches OBJLoader triangle counts', async () => {
+    const found: string[] = []
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const abs = path.join(dir, e.name)
+        if (e.isDirectory()) walk(abs)
+        else if (/\.obj$/i.test(e.name)) found.push(abs)
+      }
+    }
+    walk(SAMPLES!)
+    const indexed = new Set(files.filter((f) => f.ext.toLowerCase() === 'obj').map((f) => path.join(SAMPLES!, ...f.relPath.split('/'))))
+    const notIndexed = found.filter((f) => !indexed.has(f))
+    const mismatches: string[] = []
+    for (const abs of found) {
+      if (fs.statSync(abs).size > 64 * 1024 * 1024) continue
+      const scan = scanObj(new Uint8Array(fs.readFileSync(abs)))
+      const ref = await objLoaderReference(abs)
+      if (scan.triangles !== ref.triangles) mismatches.push(`${path.relative(SAMPLES!, abs)}: scan=${scan.triangles} OBJLoader=${ref.triangles}`)
+    }
+    console.log(`[samples] OBJ on disk=${found.length} indexed=${indexed.size} not indexed=${notIndexed.length} mismatched=${mismatches.length}`)
+    if (notIndexed.length) console.log(`[samples] not indexed (first 3): ${notIndexed.slice(0, 3).map((f) => path.relative(SAMPLES!, f)).join(' | ')}`)
+    if (mismatches.length) console.log(['[samples] OBJ disk mismatches:', ...mismatches].join('\n  '))
+    expect(mismatches).toEqual([])
+  }, 600_000)
+
   it('alien_HP.fbx is too big to preview but analyses', async () => {
     const hp = files.find((f) => f.relPath.endsWith('alien_HP.fbx'))
     if (!hp) return
@@ -303,4 +362,28 @@ async function fbxLoaderReference(abs: string) {
     ;(ShapeUtils as unknown as { triangulateShape: unknown }).triangulateShape = triangulate
     if (!hadDocument) delete g.document
   }
+}
+
+/** Triangle count and referenced-vertex bounds from three's OBJLoader (text only; materials are not loaded). */
+async function objLoaderReference(abs: string) {
+  const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js')
+  const text = fs.readFileSync(abs, 'utf8')
+  const group = new OBJLoader().parse(text)
+  let triangles = 0
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  group.traverse((o) => {
+    const m = o as unknown as { isMesh?: boolean; geometry?: BufferGeometry }
+    if (!m.isMesh || !m.geometry) return
+    const pos = m.geometry.getAttribute('position')
+    triangles += pos.count / 3
+    for (let i = 0; i < pos.count; i++) {
+      for (let c = 0; c < 3; c++) {
+        const v = c === 0 ? pos.getX(i) : c === 1 ? pos.getY(i) : pos.getZ(i)
+        if (v < lo[c]) lo[c] = v
+        if (v > hi[c]) hi[c] = v
+      }
+    }
+  })
+  return { triangles, bounds: { min: lo, max: hi } }
 }

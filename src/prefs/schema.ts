@@ -68,13 +68,47 @@ function cleanHighlights(raw: unknown): HighlightRule[] {
   return out
 }
 
+/**
+ * Panel layout (resizable, collapsible side panels), per profile. `size` is the side panel's share of its
+ * split in percent; `collapsed` is whether it is folded to its rail. Bad values fall back to the defaults.
+ */
+export const LAYOUT_REGIONS = ['sidebar', 'tree', 'meta', 'aside'] as const
+export type LayoutRegion = (typeof LAYOUT_REGIONS)[number]
+export const LAYOUT_BOUNDS: Record<LayoutRegion, { min: number; max: number; def: number }> = {
+  sidebar: { min: 12, max: 30, def: 16 },
+  tree: { min: 12, max: 40, def: 22 },
+  meta: { min: 20, max: 55, def: 36 },
+  aside: { min: 20, max: 55, def: 30 },
+}
+const region = (r: LayoutRegion) =>
+  z
+    .object({
+      size: z
+        .number()
+        .transform((n) => Math.min(LAYOUT_BOUNDS[r].max, Math.max(LAYOUT_BOUNDS[r].min, n)))
+        .catch(LAYOUT_BOUNDS[r].def),
+      collapsed: z.boolean().catch(false),
+    })
+    .catch({ size: LAYOUT_BOUNDS[r].def, collapsed: false })
+const layout = z
+  .object({ sidebar: region('sidebar'), tree: region('tree'), meta: region('meta'), aside: region('aside') })
+  .catch({
+    sidebar: { size: LAYOUT_BOUNDS.sidebar.def, collapsed: false },
+    tree: { size: LAYOUT_BOUNDS.tree.def, collapsed: false },
+    meta: { size: LAYOUT_BOUNDS.meta.def, collapsed: false },
+    aside: { size: LAYOUT_BOUNDS.aside.def, collapsed: false },
+  })
+
 export const prefsSchema = z.object({
   version: z.number().catch(1),
   appearance,
   density: z.enum(DENSITIES).catch('comfortable'),
   motion: z.enum(MOTIONS).catch('system'),
+  /** The project the app works in (tasks, assets, versions). null = the first project. Remembered per profile. */
+  currentProject: z.number().int().positive().nullable().catch(null),
   units,
   fileBrowser,
+  layout,
   /** Conditional highlights (contract section 8): evaluated in order, the first match wins. */
   highlights: z.unknown().optional().transform((v) => cleanHighlights(v)),
   viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),

@@ -8,6 +8,8 @@ import config from '@/payload.config'
 
 export const dynamic = 'force-dynamic'
 
+export const metadata = { title: 'Overview' }
+
 const CLASSES = [
   { value: 'asset', label: 'Assets' },
   { value: 'engine-binary', label: 'Engine files' },

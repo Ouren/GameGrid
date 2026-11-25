@@ -57,3 +57,35 @@ describe('preferences schema', () => {
     expect(parsePrefs(a)).toEqual(a)
   })
 })
+
+describe('current project preference', () => {
+  it('keeps a valid project id and falls back to null', () => {
+    expect(parsePrefs({ currentProject: 3 }).currentProject).toBe(3)
+    for (const bad of [0, -1, 1.5, '2', null, undefined, {}]) expect(parsePrefs({ currentProject: bad }).currentProject).toBeNull()
+    expect(DEFAULT_PREFS.currentProject).toBeNull()
+    expect(setPref(DEFAULT_PREFS, 'currentProject', 7 as never).currentProject).toBe(7)
+  })
+})
+
+describe('panel layout preference', () => {
+  it('has a default size and an open panel for every region', () => {
+    expect(DEFAULT_PREFS.layout.sidebar).toEqual({ size: 16, collapsed: false })
+    expect(Object.keys(DEFAULT_PREFS.layout).sort()).toEqual(['aside', 'meta', 'sidebar', 'tree'])
+  })
+
+  it('keeps good values, clamps sizes to each region\'s bounds and falls back on nonsense', () => {
+    const p = parsePrefs({ layout: { sidebar: { size: 25, collapsed: true }, tree: { size: 99 }, meta: { size: 'wide', collapsed: 'yes' }, aside: 5 } })
+    expect(p.layout.sidebar).toEqual({ size: 25, collapsed: true })
+    expect(p.layout.tree).toEqual({ size: 40, collapsed: false })
+    expect(p.layout.meta).toEqual({ size: 36, collapsed: false })
+    expect(p.layout.aside).toEqual({ size: 30, collapsed: false })
+    expect(parsePrefs({ layout: 'x' }).layout).toEqual(DEFAULT_PREFS.layout)
+  })
+
+  it('sets one region without touching the others, and resets to the defaults', () => {
+    const a = setPref(DEFAULT_PREFS, 'layout', { tree: { size: 30, collapsed: true } } as never)
+    expect(a.layout.tree).toEqual({ size: 30, collapsed: true })
+    expect(a.layout.sidebar).toEqual(DEFAULT_PREFS.layout.sidebar)
+    expect(resetSection(a, 'layout').layout).toEqual(DEFAULT_PREFS.layout)
+  })
+})

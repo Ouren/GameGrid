@@ -10,6 +10,8 @@ import { getPayload } from 'payload'
 
 import config from '@/payload.config'
 
+import { currentProjectId } from './serverHelpers'
+
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
 const ASSET_TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other'] as const
@@ -29,15 +31,10 @@ async function usableFileIds(payload: P, ids: number[]): Promise<number[]> {
   return ids.filter((i) => ok.has(i))
 }
 
-async function ensureProject(payload: P): Promise<number> {
-  const first = (await payload.find({ collection: 'projects', limit: 1, sort: 'id', depth: 0 })).docs[0]
-  if (first) return Number(first.id)
-  return Number((await payload.create({ collection: 'projects', data: { name: 'My project' }, depth: 0 })).id)
-}
 
 export async function listAssets(): Promise<{ id: number; name: string }[]> {
   const payload = await getPayload({ config: await config })
-  const res = await payload.find({ collection: 'assets', sort: 'name', limit: 500, depth: 0, select: { name: true } })
+  const res = await payload.find({ collection: 'assets', where: { project: { equals: await currentProjectId(payload) } }, sort: 'name', limit: 500, depth: 0, select: { name: true } })
   return res.docs.map((a) => ({ id: Number(a.id), name: String(a.name) }))
 }
 
@@ -51,7 +48,7 @@ export async function createAssetFromFiles(name: string, assetType: string, file
     const payload = await getPayload({ config: await config })
     const ids = await usableFileIds(payload, asIds(fileIds))
     if (!ids.length) return { ok: false, error: 'Select at least one file that is not a code file.' }
-    const project = await ensureProject(payload)
+    const project = await currentProjectId(payload)
     const asset = await payload.create({ collection: 'assets', data: { project, name: n, assetType: type, status: 'todo', files: ids }, depth: 0 })
     const version = await payload.create({ collection: 'versions', data: { asset: asset.id, files: ids, reviewStatus: 'pending' }, depth: 0 })
     revalidatePath('/versions')

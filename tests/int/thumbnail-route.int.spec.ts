@@ -46,6 +46,7 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(root, 'gone.png'), 'PNG-GONE')
   fs.writeFileSync(path.join(root, 'player.gd'), 'extends Node')
   fs.writeFileSync(path.join(root, 'cube.glb'), 'GLB-BYTES')
+  for (const n of ['m.obj', 'm.stl', 'm.ply', 'm.3ds']) fs.writeFileSync(path.join(root, n), 'MESH-' + n)
   const { default: config } = await import('@/payload.config')
   payload = await getPayload({ config: await config })
   thumb = (await import('@/app/(frontend)/files/[id]/thumbnail/route')).GET as Handler
@@ -160,6 +161,24 @@ describe('POST /files/:id/poster', () => {
     expect(t.headers.get('content-type')).toBe('image/webp')
     const meta = await sharp(new Uint8Array(await t.arrayBuffer())).metadata()
     expect(Math.max(meta.width!, meta.height!)).toBe(256)
+  })
+
+  it('accepts obj, stl and ply posters like glb, gltf and fbx, refuses other mesh formats, and caps the file size', async () => {
+    const body = new Uint8Array(await webp(64))
+    for (const n of ['m.obj', 'm.stl', 'm.ply']) expect((await upload(ids[n], body)).status, n).toBe(204)
+    expect((await upload(ids['m.3ds'], body)).status).toBe(400)
+    // too large to preview: obj/stl/ply over 128 MiB, glb over 512 MiB (the record is edited; no giant file needed)
+    const MiB = 1024 * 1024
+    await payload.update({ collection: 'files', id: ids['m.obj'], data: { size: 128 * MiB + 1 } })
+    const big = await upload(ids['m.obj'], body)
+    expect(big.status).toBe(400)
+    expect(JSON.stringify(await big.json())).toMatch(/too large to preview/)
+    await payload.update({ collection: 'files', id: ids['m.obj'], data: { size: 128 * MiB } })
+    expect((await upload(ids['m.obj'], body)).status).toBe(204)
+    await payload.update({ collection: 'files', id: ids['cube.glb'], data: { size: 512 * MiB + 1 } })
+    expect((await upload(ids['cube.glb'], body)).status).toBe(400)
+    await payload.update({ collection: 'files', id: ids['cube.glb'], data: { size: 512 * MiB } })
+    expect((await upload(ids['cube.glb'], body)).status).toBe(204)
   })
 
   it('refuses bytes that are not WebP, empty bodies and oversize bodies', async () => {

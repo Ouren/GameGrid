@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
+import { isPosterable as isModelSource } from '@/preview/poster'
 import type { PreviewSource } from '@/preview/types'
 import { parseViewport, type ViewportPrefs } from '@/preview/viewport'
 
@@ -17,7 +18,7 @@ const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 
 /**
  * Switches on the source kind. The root carries the test hooks Bug Fixing's screenshot gate uses:
  * data-testid="preview", data-kind, data-rendered ("true" after the first frame with content),
- * data-frame (sprites: current frame index). A new source remounts the body, which resets them.
+ * data-rendered is "empty" when a model has no geometry. data-frame (sprites: current frame index). A new source remounts the body, which resets them.
  */
 export function PreviewPanel({ source, viewport, onViewportChange }: { source: PreviewSource; viewport?: unknown; onViewportChange?: (next: ViewportPrefs) => void }) {
   return <PanelBody key={JSON.stringify(source)} source={source} viewport={viewport} onViewportChange={onViewportChange} />
@@ -64,21 +65,22 @@ function PanelBody({ source, viewport, onViewportChange }: { source: PreviewSour
   const onChange = onViewportChange ?? stored.save
   const viewportKey = JSON.stringify(effective ?? null)
   const prefs = useMemo(() => parseViewport(JSON.parse(viewportKey)), [viewportKey])
-  const [rendered, setRendered] = useState(false)
+  const [rendered, setRendered] = useState<'false' | 'true' | 'empty'>('false')
   const [frame, setFrame] = useState(0)
-  const onRendered = useCallback(() => setRendered(true), [])
+  const onRendered = useCallback(() => setRendered('true'), [])
+  const onEmpty = useCallback(() => setRendered('empty'), [])
   const onFrame = useCallback((i: number) => setFrame(i), [])
 
   return (
     <div
       data-testid="preview"
       data-kind={source.kind}
-      data-rendered={rendered ? 'true' : 'false'}
+      data-rendered={rendered}
       {...(source.kind === 'sprite' ? { 'data-frame': String(frame) } : {})}
       style={{ width: '100%' }}
     >
       <PreviewErrorBoundary>
-        {(source.kind === 'mesh' || source.kind === 'fbx') && <MeshViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} />}
+        {isModelSource(source) && <MeshViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} />}
         {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
       </PreviewErrorBoundary>
       {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}

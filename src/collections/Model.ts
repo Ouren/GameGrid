@@ -8,6 +8,7 @@ import { ValidationError } from 'payload'
 
 import { customFieldsHook, fieldDefinitionHook } from '../model/customFields'
 import { ignoreSchema, mappingsSchema } from '../model/folderSources'
+import { notesBeforeDelete, notesBeforeValidate } from '../model/notes'
 import { normalizeTagName, targetKeyOf } from '../model/tags'
 import { APP_DATA_MESSAGE, currentOs, rootHoldsAppData } from '../storage'
 import type { TagTarget } from '../model/tags'
@@ -159,26 +160,16 @@ const isDoc = (v: unknown) =>
 export const Notes: CollectionConfig = {
   slug: 'notes',
   access: open,
-  hooks: {
-    beforeValidate: [
-      async ({ data, originalDoc, req }) => {
-        if (!data) return data
-        const parent = idOf(data.parent ?? originalDoc?.parent)
-        if (parent !== undefined) {
-          // A reply is about whatever its thread is about.
-          const p = await req.payload.findByID({ collection: 'notes', id: parent, depth: 0, req })
-          data.target = p.target
-        } else if (!(data.target ?? originalDoc?.target)) {
-          throw fail('notes', 'target', 'a note that starts a thread needs a target (an asset or a version)')
-        }
-        return data
-      },
-    ],
-  },
+  // The rules (body validation, author, tombstones, replies) live in src/model/notes.ts.
+  hooks: { beforeValidate: [notesBeforeValidate], beforeDelete: [notesBeforeDelete] },
   fields: [
     { name: 'body', type: 'json', required: true, validate: isDoc },
     { name: 'parent', type: 'relationship', relationTo: 'notes' },
     { name: 'target', type: 'relationship', relationTo: ['assets', 'versions'] },
+    /** The author. Set when the note is created and never changed afterwards. */
+    { name: 'profile', type: 'relationship', relationTo: 'profiles', admin: { readOnly: true } },
+    /** A tombstone: the body is blanked and the replies stay in the thread. Cannot be undone. */
+    { name: 'deleted', type: 'checkbox', defaultValue: false },
   ],
 }
 
@@ -195,6 +186,11 @@ export const FieldDefinitions: CollectionConfig = {
     { name: 'type', type: 'select', options: ['text', 'number', 'boolean', 'select', 'date', 'url'], required: true },
     { name: 'options', type: 'json' },
     { name: 'required', type: 'checkbox', defaultValue: false },
+    /**
+     * Position in the forms for this entity: 0, 1, 2 ... A new definition is put after the last one
+     * (the hook sets it); rows that predate the field got their id. Ties fall back to creation order.
+     */
+    { name: 'order', type: 'number', min: 0 },
   ],
 }
 

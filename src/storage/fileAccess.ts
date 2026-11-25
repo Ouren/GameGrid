@@ -41,6 +41,12 @@ export interface FileAccess {
   /** `ref` is untrusted: URI-decoded, resolved against the file's folder, kept inside the root, and only an indexed record is returned. */
   resolveSibling(fileRecordId: string | number, ref: string): Promise<FileDoc | null>
   /**
+   * `resolveSibling` for many refs at once: the base record and root are loaded once and the index is
+   * queried in chunks. Result i answers refs[i]. Each ref passes the same `resolveRef` containment;
+   * a refused ref, an unindexed or not-present file, a link and a code file all give null.
+   */
+  resolveSiblings(fileRecordId: string | number, refs: readonly string[]): Promise<(FileDoc | null)[]>
+  /**
    * The real OS path of a present file inside its root, or null when there is none (missing, not
    * present, outside the root, a link, or a backend without local paths). Code files ARE returned:
    * the caller decides what may be done with one (revealing is harmless, opening is not). Only for
@@ -49,6 +55,9 @@ export interface FileAccess {
   osPath(fileRecordId: string | number): Promise<{ path: string; isCode: boolean } | null>
   close(): Promise<void>
 }
+
+/** identityKey values per query in resolveSiblings. */
+const SIBLING_CHUNK = 400
 
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
 
@@ -163,6 +172,32 @@ export function createFileAccess(opts: { payload: Payload; adapter: StorageAdapt
       if (!sib || sib.status !== 'present' || sib.kind !== 'file') return null
       if (sib.class === 'code') throw new CodeFileExcludedError(sib.relPath)
       return sib
+    },
+
+    async resolveSiblings(id, refs) {
+      const { doc, root } = await open(id)
+      const keys = refs.map((ref) => {
+        try {
+          return identityKey(resolveRef(doc.relPath, ref), root.caseSensitive)
+        } catch (e) {
+          if (e instanceof OffLimitsRefError) return null
+          throw e
+        }
+      })
+      const unique = [...new Set(keys.filter((k): k is string => k !== null))]
+      const byKey = new Map<string, FileDoc>()
+      for (let i = 0; i < unique.length; i += SIBLING_CHUNK) {
+        const found = await payload.find({
+          collection: 'files',
+          where: { and: [{ sourceId: { equals: doc.sourceId } }, { identityKey: { in: unique.slice(i, i + SIBLING_CHUNK) } }] },
+          pagination: false,
+          depth: 0,
+        })
+        for (const sib of found.docs) {
+          if (sib.status === 'present' && sib.kind === 'file' && sib.class !== 'code') byKey.set(sib.identityKey, sib)
+        }
+      }
+      return keys.map((k) => (k === null ? null : (byKey.get(k) ?? null)))
     },
 
     async osPath(id) {

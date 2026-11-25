@@ -37,6 +37,7 @@ interface FilterGroup { mode: 'all' | 'any'; clauses: FilterClause[] }   // max 
 
 - `fileBrowser.savedViews` in the preferences schema: `{ id, name (1–60 chars), layout, sort, filters: FilterGroup, folder?: string }[]`, at most 50 per profile, names unique per profile.
 - UI: save the current view, rename, delete, apply. The active view is marked; applying a view sets the URL state.
+- Presentation (owner request, 2026-11-24): a single toolbar button opens a searchable, scrolling menu of saved views instead of an always-visible list. Delete asks for confirmation.
 
 ## 4. Published-output record (proposal 4; the lead's data-model decision)
 

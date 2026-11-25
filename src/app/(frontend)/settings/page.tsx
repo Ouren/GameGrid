@@ -3,6 +3,8 @@ import React from 'react'
 
 import { SettingsForm } from '@/components/app/SettingsForm'
 
+export const metadata = { title: 'Settings' }
+
 export default function SettingsPage() {
   return (
     <>

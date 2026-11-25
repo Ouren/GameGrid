@@ -14,12 +14,15 @@ const DRIVE = /^[a-z]:[\\/]/i
  * Real URLs (http:, file:, javascript:, ...) stay blocked.
  */
 export function mapFbxUri(uri: string, resolveBase: string, mainUrl: string): string | null {
-  const direct = mapGltfUri(uri, resolveBase, mainUrl)
+  // Windows separators first, so a relative `textures\wood\a.png` keeps its folders.
+  const slashed = SCHEME.test(uri) && !DRIVE.test(uri) ? uri : uri.replaceAll('\\', '/')
+  const direct = mapGltfUri(slashed, resolveBase, mainUrl)
   if (direct !== null) return direct
   if (!resolveBase) return null
-  const pathLike = DRIVE.test(uri) || uri.startsWith('/') || uri.startsWith('\\') || (!SCHEME.test(uri) && uri.includes('\\'))
+  // Fallback for absolute paths (drive, POSIX or UNC): the base name, next to the model.
+  const pathLike = DRIVE.test(uri) || uri.startsWith('/') || uri.startsWith('\\')
   if (!pathLike || uri.startsWith('//')) return null
-  const name = uri.split(/[\\/]/).pop() ?? ''
+  const name = slashed.split('/').pop() ?? ''
   if (!name || name === '.' || name === '..') return null
   return mapGltfUri(name, resolveBase, mainUrl)
 }
