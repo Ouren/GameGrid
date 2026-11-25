@@ -195,7 +195,7 @@ test('GameMaker sprite page animates through its three frame colours', { tag: '@
   expect(await meanDifference(shots[0]!, other!)).toBeGreaterThan(5)
 })
 
-test('Godot MeshInstance3D scene page renders the coloured cube', { tag: '@smoke' }, async ({}, testInfo) => {
+test('Godot MeshInstance3D scene page renders the coloured cube', async ({}, testInfo) => {
   await page.goto(`${base}/files/${await fileId(REL.scene)}`)
   const preview = page.getByTestId('preview')
   await expect(preview).toHaveAttribute('data-kind', 'mesh')
