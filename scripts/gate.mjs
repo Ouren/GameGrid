@@ -1,0 +1,160 @@
+// The test gate.
+//   npm run ci:local              tests what changed since the last commit that passed here
+//   npm run ci:local:full         runs everything (always do this before a release build)
+//   npm run ci:local -- --dry-run lists what would run and why, and runs nothing
+//   node scripts/gate.mjs step lint|unit|e2e [playwright args]   one selected step, for CI (reads GG_*)
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { changesSince, checkMap, describe, git, listSpecs, loadMap, select, specPath } from './test-select.mjs'
+
+// What goes into the packaged app. A change here after the build means that build is stale.
+export const SOURCES = ['src', 'electron', 'vendor', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json']
+const LINTED = /^(src|electron|scripts|tests)\//
+
+/** A file in the git folder, so it is never committed. */
+export const gitFile = (name) => path.resolve(git(['rev-parse', '--git-path', name]).trim())
+/** The last commit that passed the gate here. */
+export const BASELINE_FILE = 'gg-last-pass'
+export const RESULT_FILE = 'gg-gate-result.json'
+
+/** Why the packaged app cannot be trusted as a build of the current sources, or null if it can. */
+export function staleBuildReason() {
+  const latest = path.join('release', 'latest.txt')
+  if (!fs.existsSync(latest)) return 'no packaged build found'
+  const release = fs.readFileSync(latest, 'utf8').trim()
+  const buildId = path.join(release, 'win-unpacked', 'resources', 'server', '.next', 'BUILD_ID')
+  if (!fs.existsSync(buildId)) return 'the packaged app has no BUILD_ID'
+  const built = fs.statSync(buildId).mtimeMs
+  const newer = (git(['ls-files', '--', ...SOURCES]) ?? '')
+    .split('\n')
+    .filter((f) => f && fs.existsSync(f) && fs.statSync(f).mtimeMs > built)
+  return newer.length ? `${newer.length} source file(s) are newer than the packaged build, for example ${newer[0]}` : null
+}
+
+class StepFailed extends Error {}
+
+function exec(label, cmd, args, options = {}) {
+  console.log(`\n> ${label}`)
+  const r = spawnSync(cmd, args, { stdio: 'inherit', ...options })
+  if (r.status !== 0) throw new StepFailed(`${label} failed`)
+}
+
+const npm = (script) => exec(`npm run ${script}`, `npm run ${script}`, [], { shell: true })
+// Tools are started with node and no shell: file names come from git and may hold brackets or spaces.
+const tool = (label, entry, args) =>
+  exec(label, process.execPath, [path.join('node_modules', entry), ...args], {
+    env: { ...process.env, NODE_OPTIONS: '--no-deprecation' },
+  })
+
+export function lintStep({ mode, files }) {
+  if (mode === 'all') return npm('lint')
+  const mine = files.filter((f) => LINTED.test(f) && fs.existsSync(f))
+  if (!mine.length) return console.log('\nlint: skipped (no changed code)')
+  tool(`lint (${mine.length} changed file(s))`, 'eslint/bin/eslint.js', mine)
+}
+
+export function unitStep({ mode, files }) {
+  if (mode === 'all') return npm('test')
+  if (mode === 'none') return console.log('\nunit: skipped (no code changed)')
+  tool(`unit tests related to ${files.length} file(s)`, 'vitest/vitest.mjs', [
+    'related', ...files, '--run', '--passWithNoTests', '--config', './vitest.config.mts',
+  ])
+}
+
+export function e2eStep({ mode, specs }, extra = []) {
+  if (mode === 'none') return console.log('\ne2e: skipped (no mapped app path or spec changed)')
+  const filters = mode === 'all' ? [] : specs.map(specPath)
+  // An empty list must never turn into "every spec" or pass without testing.
+  if (mode !== 'all' && !filters.length) throw new StepFailed('e2e was selected, but no spec was named')
+  tool(`e2e ${mode === 'all' ? 'all specs' : specs.join(', ')} ${extra.join(' ')}`, '@playwright/test/cli.js', [
+    'test', '--config=playwright.config.ts', ...filters, ...extra,
+  ])
+}
+
+/** CI: run one step with the selection the plan job made. */
+function ciStep(name, extra) {
+  const picked = JSON.parse(process.env.GG_SELECTION || '{"unit":[],"specs":[],"lint":[]}')
+  // A missing plan must never read as "skip".
+  const mode = (v) => {
+    if (!process.env[v]) throw new StepFailed(`${v} is not set`)
+    return process.env[v]
+  }
+  if (name === 'lint') lintStep({ mode: mode('GG_LINT'), files: picked.lint })
+  else if (name === 'unit') unitStep({ mode: mode('GG_UNIT'), files: picked.unit })
+  else if (name === 'e2e') e2eStep({ mode: mode('GG_E2E'), specs: picked.specs }, extra)
+  else throw new StepFailed(`unknown step "${name}"`)
+}
+
+const treeIsClean = () =>
+  git(['status', '--porcelain', '--untracked-files=no']) === '' &&
+  git(['ls-files', '--others', '--exclude-standard', '--', ...SOURCES, 'tests']) === ''
+
+function localGate({ full, dryRun, since }) {
+  const map = loadMap()
+  const specs = listSpecs()
+  const problems = checkMap(map, specs)
+  if (problems.length) throw new StepFailed(`tests/e2e/areas.json: ${problems.join('; ')}`)
+
+  const file = gitFile(BASELINE_FILE)
+  const base = since ?? (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null)
+  const changes = full ? [] : changesSince(base, { workingTree: true })
+  const sel = select({ changes, map, full, noBaselineReason: 'no passing run is recorded in this checkout' })
+  const usedBase = sel.mode === 'changed-only' ? base : null
+  console.log(describe(sel, usedBase, specs))
+  if (dryRun) return console.log('\ndry run: nothing was run')
+
+  const head = git(['rev-parse', 'HEAD']).trim()
+  const result = gitFile(RESULT_FILE)
+  fs.rmSync(result, { force: true })
+
+  tool('next typegen', 'next/dist/bin/next', ['typegen'])
+  npm('typecheck')
+  lintStep(sel.lint)
+  npm('check:no-code-parsing')
+  npm('check:fs-boundary')
+  npm('check:asset-licenses')
+  unitStep(sel.unit)
+
+  if (sel.package) {
+    // Only an e2e spec was edited: the last package may still match the sources.
+    if (sel.mode === 'changed-only' && !sel.appChanged && !staleBuildReason()) {
+      console.log('\npackage: reusing the current build (the app did not change)')
+    } else {
+      npm('package:dir')
+      // It reads .next/standalone, so it can only follow a build.
+      npm('check:licenses')
+      npm('smoke:packaged')
+    }
+  } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
+  e2eStep(sel.e2e)
+
+  const ran = { unit: sel.unit.mode !== 'none', e2e: sel.e2e.mode !== 'none', package: sel.package }
+  fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
+  console.log(`\ngate passed (${sel.mode})`)
+
+  if (git(['rev-parse', 'HEAD']).trim() === head && treeIsClean()) {
+    fs.writeFileSync(file, head + '\n')
+    console.log(`recorded ${head.slice(0, 7)} as the last passing commit`)
+  } else console.log('not recorded as a baseline: there are uncommitted changes, or HEAD moved during the run')
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = process.argv.slice(2)
+  try {
+    if (args[0] === 'step') ciStep(args[1], args.slice(2))
+    else {
+      const since = args.find((a) => a.startsWith('--since='))?.slice('--since='.length)
+      const unknown = args.find((a) => !['--full', '--dry-run'].includes(a) && !a.startsWith('--since='))
+      if (unknown) throw new StepFailed(`unknown argument ${unknown}`)
+      // --since previews a selection: a real run starts only from a recorded pass.
+      if (since && !args.includes('--dry-run')) throw new StepFailed('--since works only with --dry-run')
+      localGate({ full: args.includes('--full'), dryRun: args.includes('--dry-run'), since })
+    }
+  } catch (e) {
+    console.error(`\ngate: ${e instanceof StepFailed ? e.message : e.stack}`)
+    process.exit(1)
+  }
+}

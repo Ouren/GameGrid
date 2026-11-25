@@ -1,7 +1,7 @@
 name: build
 
-# Two tiers. Every push, pull request and manual run: the blocking Windows jobs, including a short
-# e2e smoke set (tests tagged @smoke). Nightly and manual runs: also the full e2e, non-blocking.
+# Every push, pull request and manual run: the blocking Windows jobs, testing what changed since the last
+# successful run on the branch (docs/ci.md). full_e2e on a manual run adds the whole e2e suite, non-blocking.
 on:
   push:
     branches: [main, 'v1/*']
@@ -18,10 +18,14 @@ on:
         description: Exclude the workspace and TEMP from Windows Defender (to measure the effect)
         type: boolean
         default: false
-      full_e2e:
-        description: Run the full e2e suite (3 shards, non-blocking)
+      full:
+        description: Run everything, not only what changed since the last successful run
         type: boolean
-        default: true
+        default: false
+      full_e2e:
+        description: Run everything, plus the full e2e suite (3 shards, non-blocking)
+        type: boolean
+        default: false
       other_os:
         description: Also run the macOS and Linux jobs (tabled)
         type: boolean
@@ -43,11 +47,44 @@ env:
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
 # Tests that need real local projects (GG_REAL_*, GG_SAMPLES_DIR) skip because those are not set here.
-# Keep the Windows steps in step with the "ci:local" script in package.json.
+# Keep the Windows steps in step with scripts/gate.mjs (npm run ci:local).
 
 jobs:
+  # Decides what the Windows jobs run: only what changed since the last successful run on this branch.
+  # See docs/ci.md. Linux because it starts quickly and is billed below Windows. It installs nothing.
+  plan:
+    name: choose tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To find the last successful run.
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      unit: ${{ steps.plan.outputs.unit }}
+      package: ${{ steps.plan.outputs.package }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+      lint: ${{ steps.plan.outputs.lint }}
+      selection: ${{ steps.plan.outputs.selection }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The baseline can be many commits back.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - id: plan
+        run: node scripts/test-select.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GG_FULL: ${{ inputs.full || inputs.full_e2e || false }}
+
   windows-checks:
     name: windows checks (supported)
+    needs: plan
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -62,13 +99,19 @@ jobs:
       - name: Generate Next types
         run: npx --no-install next typegen
       - run: npm run typecheck
-      - run: npm run lint
+      - name: lint (changed files, or all)
+        run: node scripts/gate.mjs step lint
+        env:
+          GG_LINT: ${{ needs.plan.outputs.lint }}
+          GG_SELECTION: ${{ needs.plan.outputs.selection }}
       - run: npm run check:no-code-parsing
       - run: npm run check:fs-boundary
       - run: npm run check:asset-licenses
 
   windows-unit:
     name: windows unit tests (supported)
+    needs: plan
+    if: ${{ needs.plan.outputs.unit != 'none' }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -79,12 +122,19 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
-      - run: npm test
+      - name: unit tests (related to the change, or all)
+        run: node scripts/gate.mjs step unit
+        env:
+          GG_UNIT: ${{ needs.plan.outputs.unit }}
+          GG_SELECTION: ${{ needs.plan.outputs.selection }}
 
   windows-build:
-    name: windows build and e2e smoke (supported)
+    name: windows build and e2e (supported)
+    needs: plan
+    # Skipped when no app path or e2e spec changed.
+    if: ${{ needs.plan.outputs.package == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,12 +165,22 @@ jobs:
       - run: npm run smoke:packaged
       # Runs even if the license or packaged smoke step failed.
       # --reporter replaces the config's list, so tmpReporter has to be named again.
-      - name: e2e smoke set
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+      # When everything is selected, the blocking job runs the smoke set; the whole suite is full_e2e.
+      - name: e2e smoke set (run-everything changes)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && needs.plan.outputs.e2e == 'all' }}
         run: npm run test:e2e -- --grep @smoke --global-timeout=480000 --reporter=list,html,./tests/helpers/tmpReporter.ts
         shell: bash
         timeout-minutes: 10
         env:
+          PLAYWRIGHT_HTML_OPEN: never
+      - name: e2e for the changed areas
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && needs.plan.outputs.e2e == 'selected' }}
+        run: node scripts/gate.mjs step e2e --global-timeout=1320000 --reporter=list,html,./tests/helpers/tmpReporter.ts
+        shell: bash
+        timeout-minutes: 25
+        env:
+          GG_E2E: ${{ needs.plan.outputs.e2e }}
+          GG_SELECTION: ${{ needs.plan.outputs.selection }}
           PLAYWRIGHT_HTML_OPEN: never
       - name: Upload packaged app
         # About 190 MB, so only for main and manual runs. The nightly runs on main; its shards need this.
@@ -147,7 +207,7 @@ jobs:
 
   windows-e2e-full:
     name: windows full e2e ${{ matrix.shard }}/3 (non-blocking)
-    needs: windows-build
+    needs: [plan, windows-build]
     # Runs even when the build job failed after packaging (for example in the smoke set).
     if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)) }}
     runs-on: windows-latest
