@@ -190,7 +190,7 @@ export async function startAudit(payload: Payload, auditId: string, projectId: s
 
   const doc = await payload.create({
     collection: 'audit-runs',
-    data: { auditId, project: String(id), params: parsed.data as Record<string, unknown>, startedAt: new Date().toISOString(), status: 'queued', counts: zero(), findings: [], fixed: [], keys: [] },
+    data: { auditId, project: String(id), params: parsed.data as Record<string, unknown>, startedAt: new Date().toISOString(), status: 'queued', counts: zero() },
     depth: 0,
   })
   const runId = Number(doc.id)

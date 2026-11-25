@@ -27,12 +27,33 @@ export const RUN_META = {
 
 type Column = 'findings' | 'fixed' | 'keys'
 
-/** One of a run's lists; empty when the run has none. */
+/** Items in one stored row, and so in one commit. A key is about 30 bytes, so far more fit. */
+export const CHUNK_ITEMS: Record<Column, number> = { findings: 500, fixed: 500, keys: 5000 }
+
+const chunkIds = async (payload: Payload, runId: number, kind?: Column): Promise<number[]> =>
+  (
+    await rowReader(payload).all<{ id: number }>(
+      kind
+        ? sql`SELECT id FROM audit_run_chunks WHERE run_id = ${runId} AND kind = ${kind} ORDER BY seq`
+        : sql`SELECT id FROM audit_run_chunks WHERE run_id = ${runId}`,
+    )
+  ).map((r) => r.id)
+
+/** One of a run's lists, a row at a time with a pause between; empty when the run has none. */
 export async function readRunList<T>(payload: Payload, runId: number, column: Column): Promise<T[]> {
+  const db = rowReader(payload)
+  const out: T[] = []
+  const ids = await chunkIds(payload, runId, column)
+  for (const id of ids) {
+    await pause()
+    const [row] = await db.all<{ items: string }>(sql`SELECT items FROM audit_run_chunks WHERE id = ${id}`)
+    if (row) for (const item of JSON.parse(row.items) as T[]) out.push(item)
+  }
+  if (ids.length) return out
+  // A run saved before the chunks existed has its list in its own row.
   await pause()
   const name = sql.raw(column) // one of the three names above, never user input
-  const [row] = await rowReader(payload).all<{ value: string | null }>(sql`SELECT ${name} AS value FROM audit_runs WHERE id = ${runId}`)
-  await pause()
+  const [row] = await db.all<{ value: string | null }>(sql`SELECT ${name} AS value FROM audit_runs WHERE id = ${runId}`)
   return row?.value ? ((JSON.parse(row.value) as T[] | null) ?? []) : []
 }
 
@@ -53,15 +74,18 @@ export interface RunResult {
 }
 
 /**
- * One transaction per list, so that no single commit has megabytes to flush, and the run is marked
- * done last: until then it reads as running, whatever has been saved of it.
+ * Each chunk is a short transaction of its own, with a pause between, so that no commit has
+ * megabytes to flush. The run is marked done last: until then it reads as running, whatever has
+ * been saved of it.
  */
 export async function saveResult(payload: Payload, runId: number, result: RunResult): Promise<void> {
-  for (const column of ['findings', 'fixed', 'keys'] as const) {
-    await pause()
-    const text = JSON.stringify(result[column])
-    await pause()
-    await write(payload, sql`UPDATE audit_runs SET ${sql.raw(column)} = ${text} WHERE id = ${runId}`)
+  for (const kind of ['findings', 'fixed', 'keys'] as const) {
+    const size = CHUNK_ITEMS[kind]
+    for (let seq = 0; seq * size < result[kind].length; seq++) {
+      await pause()
+      const items = JSON.stringify(result[kind].slice(seq * size, (seq + 1) * size))
+      await write(payload, sql`INSERT INTO audit_run_chunks (run_id, kind, seq, items) VALUES (${runId}, ${kind}, ${seq}, ${items})`)
+    }
   }
   await pause()
   const now = new Date().toISOString()
@@ -71,9 +95,13 @@ export async function saveResult(payload: Payload, runId: number, result: RunRes
   )
 }
 
-/** Deletes runs without reading them (Payload's delete loads each whole document first). */
+/** Deletes runs and their chunks without reading them, a short transaction at a time. */
 export async function deleteRuns(payload: Payload, ids: readonly number[]): Promise<void> {
   for (const id of ids) {
+    for (const chunk of await chunkIds(payload, id)) {
+      await pause()
+      await write(payload, sql`DELETE FROM audit_run_chunks WHERE id = ${chunk}`)
+    }
     await pause()
     await write(payload, sql`DELETE FROM audit_runs WHERE id = ${id}`)
   }

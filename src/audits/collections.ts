@@ -34,6 +34,23 @@ export const AuditRuns: CollectionConfig = {
   ],
 }
 
+/**
+ * A run's lists (findings, fixed, keys), a slice per row. In the run's own row they made one commit
+ * of megabytes, which stalled the server, and every later update of the run rewrote them all.
+ * (The columns of those names on audit-runs are only read, for runs saved before this.)
+ */
+export const AuditRunChunks: CollectionConfig = {
+  slug: 'audit-run-chunks',
+  access: readOnly,
+  indexes: [{ fields: ['runId', 'kind', 'seq'], unique: true }],
+  fields: [
+    { name: 'runId', type: 'number', required: true },
+    { name: 'kind', type: 'text', required: true },
+    { name: 'seq', type: 'number', required: true },
+    { name: 'items', type: 'json', required: true },
+  ],
+}
+
 export const AuditWaivers: CollectionConfig = {
   slug: 'audit-waivers',
   admin: { defaultColumns: ['auditId', 'code', 'fileId', 'reason'] },
@@ -50,4 +67,4 @@ export const AuditWaivers: CollectionConfig = {
   ],
 }
 
-export const auditCollections: CollectionConfig[] = [AuditRuns, AuditWaivers]
+export const auditCollections: CollectionConfig[] = [AuditRuns, AuditRunChunks, AuditWaivers]

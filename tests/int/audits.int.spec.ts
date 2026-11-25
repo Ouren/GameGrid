@@ -16,6 +16,7 @@ import { portabilityAudit } from '@/audits/portability'
 import { projectMovesSettled } from '@/audits/projectMove'
 import { KEEP_RUNS, listAudits, runAfterScan, runPage, startAudit } from '@/audits/run'
 import type { Audit, AuditContext, AuditFile, Finding } from '@/audits/types'
+import { deleteRuns } from '@/audits/store'
 import { addWaiver, listWaivers, WAIVER_PAGE_SIZE } from '@/audits/waivers'
 import { createIndexer, type Indexer } from '@/indexer'
 import { applyDerivedTags, effectiveTags, setTagOverride } from '@/model/tags'
@@ -344,6 +345,53 @@ describe('audit runs', () => {
     expect(fourth.findings.map((x) => x.path)).toContain('Art/t_a.png')
   }, 90_000)
 
+  it('stores a long run in slices, reads it back whole and in order, and deletes the slices with it', async () => {
+    const f = await project('chunks', { 'a.bin': 'a' })
+    const client = (payload.db as unknown as { client: { execute(q: string): Promise<unknown> } }).client
+    // 1,300 copies of one file: more findings than two slices hold.
+    await client.execute(`
+      WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1299)
+      INSERT INTO files (source_id, rel_path, identity_key, name, ext, kind, class, asset_type, size, mtime_ms, checksum, status, first_seen_at, last_seen_at)
+      SELECT '${f.sourceId}', printf('copies/c%04d.bin', i), printf('ck%d', i), printf('c%04d.bin', i), 'bin', 'file', 'asset', 'bin', 7, 1, 'sha256:same', 'present', 'x', 'x' FROM n`)
+    const started = await startAudit(payload, 'duplicates', f.projectId)
+    await started.done
+    const chunks = async (runId: number) =>
+      (await payload.find({ collection: 'audit-run-chunks', where: { runId: { equals: runId } }, sort: ['kind', 'seq'], limit: 0, pagination: false, depth: 0 })).docs
+    expect((await chunks(started.runId)).map((c) => [c.kind, c.seq, (c.items as unknown[]).length])).toEqual([
+      ['findings', 0, 500], ['findings', 1, 500], ['findings', 2, 300], ['keys', 0, 1300],
+    ])
+    const paths: string[] = []
+    let cursor = 0
+    for (;;) {
+      const page = await runPage(payload, started.runId, {}, cursor)
+      paths.push(...page.findings.map((x) => x.path))
+      if (page.nextCursor === null) break
+      cursor = Number(page.nextCursor)
+    }
+    expect(paths).toEqual(Array.from({ length: 1300 }, (_, i) => `copies/c${String(i).padStart(4, '0')}.bin`))
+
+    // The next run compares with the whole of this one.
+    const next = await startAudit(payload, 'duplicates', f.projectId)
+    await next.done
+    expect((await runPage(payload, next.runId, { state: 'new' })).findings).toEqual([])
+    expect((await runPage(payload, next.runId, { state: 'fixed' })).findings).toEqual([])
+
+    await deleteRuns(payload, [started.runId])
+    expect(await chunks(started.runId)).toEqual([])
+    expect((await payload.count({ collection: 'audit-runs', where: { id: { equals: started.runId } } })).totalDocs).toBe(0)
+    expect((await chunks(next.runId)).length).toBe(4)
+  }, 90_000)
+
+  it('still reads a run saved before the slices existed', async () => {
+    const f = await project('legacy-run', { 'a.bin': 'a' })
+    const finding = { path: 'a.bin', severity: 'info', code: 'duplicate', message: 'm', state: 'new' }
+    const doc = await payload.create({
+      collection: 'audit-runs',
+      data: { auditId: 'duplicates', project: String(f.projectId), startedAt: new Date().toISOString(), status: 'done', counts: { error: 0, warning: 0, info: 1 }, findings: [finding], fixed: [], keys: ['k'] },
+    })
+    expect((await runPage(payload, doc.id, {})).findings).toEqual([finding])
+  }, 60_000)
+
   it('keeps at most the newest runs', async () => {
     const f = await project('prune', { 'a.txt': 'a' })
     for (let i = 0; i < KEEP_RUNS + 3; i++) await run(f, 'portability')
@@ -608,20 +656,28 @@ describe('the running app', () => {
   }, 90_000)
 })
 
+/**
+ * A shared CI runner is several times slower than the machines the targets are set on, and eight
+ * audit runs over 50k files do not fit there. It gets a fifth of the files, in the same
+ * proportions; a normal local run and every performance run (GG_PERF=1) keep all 50k.
+ */
+const N = process.env.CI && process.env.GG_PERF !== '1' ? 10_000 : 50_000
+const K = `${N / 1000}k`
+
 describe('50k files', () => {
   it('previews a rule within 2 s, and reports how long the passes take', async () => {
     const f = await project('big', {})
     const client = (payload.db as unknown as { client: { execute(q: string): Promise<unknown> } }).client
     // Straight into the test's own temporary database: 50k creates through Payload would take minutes.
     await client.execute(`
-      WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 49999)
+      WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ${N - 1})
       INSERT INTO files (source_id, rel_path, identity_key, name, ext, kind, class, asset_type, size, mtime_ms, checksum, status, first_seen_at, last_seen_at)
       SELECT '${f.sourceId}', printf('Art/d%d/%s_Rock%d.png', i % 200, CASE WHEN i % 10 = 0 THEN 't' ELSE 'T' END, i), printf('k%d', i),
         printf('%s_Rock%d.png', CASE WHEN i % 10 = 0 THEN 't' ELSE 'T' END, i), 'png', 'file', 'asset', 'png', 1, 1, printf('sha256:%d', i), 'present', 'x', 'x' FROM n`)
     const t0 = performance.now()
     const preview = await previewRule(payload, f.projectId, rule)
     const previewMs = performance.now() - t0
-    expect(preview).toMatchObject({ matched: 50_000, passed: 45_000, failed: 5_000 })
+    expect(preview).toMatchObject({ matched: N, passed: N * 0.9, failed: N / 10 })
     expect(previewMs).toBeLessThan(perfBudget(2000))
 
     /** Runs `work`, returning its time and the longest the event loop could run nothing else. */
@@ -647,21 +703,22 @@ describe('50k files', () => {
       }
     }
     const first = await timed(() => namingPass(payload, f.sourceId))
-    expect(first.result).toMatchObject({ checked: 50_000, updated: 50_000 })
+    expect(first.result).toMatchObject({ checked: N, updated: N })
     const again = await timed(() => namingPass(payload, f.sourceId))
     expect(again.result.updated).toBe(0)
     const [firstMs, againMs] = [first.ms, again.ms]
     process.stdout.write(
-      `\n50k: preview ${Math.round(previewMs)} ms, first naming pass ${Math.round(firstMs)} ms, unchanged pass ${Math.round(againMs)} ms; worst stall ${Math.round(first.stall)} / ${Math.round(again.stall)} ms\n`,
+      `\n${K}: preview ${Math.round(previewMs)} ms, first naming pass ${Math.round(firstMs)} ms, unchanged pass ${Math.round(againMs)} ms; worst stall ${Math.round(first.stall)} / ${Math.round(again.stall)} ms\n`,
     )
     const others: [string, () => Promise<unknown>][] = [
       ['preview', () => previewRule(payload, f.projectId, rule)],
-      ['namingFactsAll', async () => expect((await namingFactsAll(payload)).size).toBeGreaterThanOrEqual(50_000)],
+      ['namingFactsAll', async () => expect((await namingFactsAll(payload)).size).toBeGreaterThanOrEqual(N)],
       ...['duplicates', 'naming', 'portability', 'large-files'].map((id): [string, () => Promise<unknown>] => [
         `audit ${id}`,
         async () => {
-          // Twice: the second run also loads and compares with the first.
-          for (let i = 0; i < 2; i++) {
+          // At least twice, so that a run loads and compares with an earlier one. More when measuring:
+          // some stalls only show once several large runs are stored.
+          for (let i = 0; i < (process.env.GG_PERF === '1' ? 9 : 2); i++) {
             const started = await startAudit(payload, id, f.projectId)
             await started.done
           }
@@ -670,32 +727,30 @@ describe('50k files', () => {
       ]),
     ]
     // Real duplicates: 30,000 files share a checksum with another, so that audit has findings to store.
-    await client.execute(`UPDATE files SET checksum = 'sha256:' || (id % 20000) WHERE source_id = '${f.sourceId}'`)
+    await client.execute(`UPDATE files SET checksum = 'sha256:' || (id % ${N * 0.4}) WHERE source_id = '${f.sourceId}'`)
     const stalls = [first.stall, again.stall]
-    {
-      const c = (payload.db as any).client
-      const real = c.execute.bind(c)
-      c.execute = async (stmt: any, args?: any) => {
-        const t = performance.now()
-        const out = await real(stmt, args)
-        const ms = performance.now() - t
-        if (ms > 60) process.stdout.write(`SLOW ${Math.round(ms)} rows=${out.rows?.length} ${String(stmt.sql ?? stmt).replace(/\s+/g, ' ').slice(0, 190)}
-`)
-        return out
-      }
-      for (let i = 0; i < 26; i++) {
-        const t = await timed(async () => (await startAudit(payload, 'duplicates', f.projectId)).done)
-        process.stdout.write(`DUP run ${i} ${Math.round(t.ms)} ms stall ${Math.round(t.stall)}
-`)
-      }
-    }
     for (const [name, work] of others) {
       const t = await timed(work)
       stalls.push(t.stall)
-      process.stdout.write(`50k ${name}: ${Math.round(t.ms)} ms, worst stall ${Math.round(t.stall)} ms\n`)
+      process.stdout.write(`${K} ${name}: ${Math.round(t.ms)} ms, worst stall ${Math.round(t.stall)} ms\n`)
+    }
+    // When measuring: the first pass three times over, each after clearing every result.
+    const firsts = [firstMs]
+    if (process.env.GG_PERF === '1') {
+      const setRules = (rules: unknown[]) => payload.update({ collection: 'projects', id: f.projectId, data: { settings: { naming: { schema: 1, rules } } }, depth: 0 })
+      for (let i = 0; i < 3; i++) {
+        await setRules([])
+        const wipe = await timed(() => namingPass(payload, f.sourceId))
+        await setRules([rule])
+        const again1 = await timed(() => namingPass(payload, f.sourceId))
+        stalls.push(wipe.stall, again1.stall)
+        firsts.push(again1.ms)
+        process.stdout.write(`${K} wipe ${Math.round(wipe.ms)} ms (stall ${Math.round(wipe.stall)}), first pass again ${Math.round(again1.ms)} ms (stall ${Math.round(again1.stall)})\n`)
+      }
+      process.stdout.write(`${K} first pass median ${Math.round([...firsts].sort((a, b) => a - b)[Math.floor(firsts.length / 2)])} ms\n`)
     }
     // Generous, so that a busy machine does not fail it; the 100 ms target is measured on a quiet one.
     expect(Math.max(...stalls)).toBeLessThan(perfBudget(1000))
     expect(againMs).toBeLessThan(perfBudget(5000))
-  }, 110_000)
+  }, 400_000)
 })

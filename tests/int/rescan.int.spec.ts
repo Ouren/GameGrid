@@ -139,10 +139,19 @@ describe('POST /runtime/sources/:id/rescan', () => {
       if (e.name === 'sourceStatus') seenPhases.add(String(e.data.phase))
     })
     await post(sourceId)
-    await waitFor(async () => {
-      const n = (await payload.count({ collection: 'files', where: { sourceId: { equals: sourceId } } })).totalDocs
-      return n === 601 && idle() && status().filesSeen === 601
-    }, 'all 601 files to be indexed and the scan to settle')
+    let n = 0
+    // A shared 2-core CI runner needs far longer than a developer machine to write, scan and analyse 600 files.
+    await waitFor(
+      async () => {
+        n = (await payload.count({ collection: 'files', where: { sourceId: { equals: sourceId } } })).totalDocs
+        return n === 601 && idle() && status().filesSeen === 601
+      },
+      'all 601 files to be indexed and the scan to settle',
+      process.env.CI ? 180_000 : 60_000,
+    ).catch((e: Error) => {
+      const now = status()
+      throw new Error(`${e.message} (records ${n}, filesSeen ${now.filesSeen}, state ${now.state}, phase ${now.phase}, pending analysis ${now.pendingAnalysis})`)
+    })
     unsub()
     const s = status()
     expect(s.filesSeen).toBe(601)
@@ -150,7 +159,7 @@ describe('POST /runtime/sources/:id/rescan', () => {
     expect(seenPhases.has('scanning') || seenPhases.has('analyzing')).toBe(true)
     expect(s.analysisTotal).toBeGreaterThanOrEqual(1)
     expect(s.analysisDone).toBe(s.analysisTotal)
-  }, 90000)
+  }, 240000)
 
   it('404 for an unknown source or a malformed id, 403 from another origin', async () => {
     for (const id of ['99999', 'abc', '-1', '1e3', '']) expect((await post(id)).status, id).toBe(404)

@@ -11,6 +11,7 @@ import * as migration_20261125_034514_audits from './20261125_034514_audits';
 import * as migration_20261125_041706_audit_run_stale from './20261125_041706_audit_run_stale';
 import * as migration_20261125_043130_files_naming_columns from './20261125_043130_files_naming_columns';
 import * as migration_20261125_045222_audit_runs_status_index from './20261125_045222_audit_runs_status_index';
+import * as migration_20261125_045808_audit_run_chunks from './20261125_045808_audit_run_chunks';
 import * as migration_20261125_050000_source_project_backfill from './20261125_050000_source_project_backfill';
 
 export const migrations = [
@@ -78,6 +79,11 @@ export const migrations = [
     up: migration_20261125_045222_audit_runs_status_index.up,
     down: migration_20261125_045222_audit_runs_status_index.down,
     name: '20261125_045222_audit_runs_status_index',
+  },
+  {
+    up: migration_20261125_045808_audit_run_chunks.up,
+    down: migration_20261125_045808_audit_run_chunks.down,
+    name: '20261125_045808_audit_run_chunks',
   },
   {
     up: migration_20261125_050000_source_project_backfill.up,
