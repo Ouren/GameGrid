@@ -10,6 +10,8 @@ import { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { boot, fastestOf, mkAsset, tempDb } from '../helpers/reviewFixtures'
+import { perfBudget } from '../helpers/perfBudget'
+
 
 tempDb('gg-filterscale-')
 const N = 50_000
@@ -116,13 +118,13 @@ describe('whole-library filters at 50,000 files', () => {
     const { ms, result: hits } = await fastestOf(() => model.filterFiles(payload, files, group), 3, 700)
     fs.appendFileSync(path.join(process.env.TEMP ?? '.', 'gg-filterscale.log'), `any(tag,review,published-not) over ${N}: ${ms.toFixed(0)} ms, ${hits.length} hits\n`)
     expect(hits.length).toBeGreaterThan(0)
-    expect(ms).toBeLessThan(1000)
+    expect(ms).toBeLessThan(perfBudget(1000))
   }, 60_000)
 
   it('an "all" filter on the same three fields also stays under a second', async () => {
     const group = G('all', ['tag', 'contains', 'anim'], ['review', 'is-not', 'none'], ['published', 'is-not', 'changed'])
     const { ms } = await fastestOf(() => model.filterFiles(payload, files, group), 3, 700)
-    expect(ms).toBeLessThan(1000)
+    expect(ms).toBeLessThan(perfBudget(1000))
   }, 60_000)
 
   it('uses a fixed handful of queries, not one per batch of files', async () => {

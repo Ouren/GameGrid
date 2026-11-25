@@ -7,7 +7,7 @@ import type { CollectionBeforeValidateHook, CollectionConfig, Field } from 'payl
 import { ValidationError } from 'payload'
 
 import { customFieldsHook, fieldDefinitionHook } from '../model/customFields'
-import { ignoreSchema, mappingsSchema } from '../model/folderSources'
+import { defaultSourceProject, ignoreSchema, mappingsSchema } from '../model/folderSources'
 import { notesBeforeDelete, notesBeforeValidate } from '../model/notes'
 import { normalizeTagName, targetKeyOf } from '../model/tags'
 import { APP_DATA_MESSAGE, currentOs, rootHoldsAppData } from '../storage'
@@ -49,6 +49,7 @@ export const FolderSources: CollectionConfig = {
         if (mine && (await rootHoldsAppData(mine))) throw fail('folder-sources', 'mappings', APP_DATA_MESSAGE)
         return data
       },
+      defaultSourceProject,
     ],
   },
   fields: [

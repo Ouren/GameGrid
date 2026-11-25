@@ -6,7 +6,7 @@
 import { z } from 'zod'
 
 export const REVIEW_STATUS_VALUES = ['pending', 'needs-changes', 'approved'] as const
-export const FILTER_FIELDS = ['name', 'path', 'type', 'class', 'tag', 'status', 'review', 'published', 'source'] as const
+export const FILTER_FIELDS = ['name', 'path', 'type', 'class', 'tag', 'status', 'review', 'published', 'source', 'naming'] as const
 export const FILTER_OPS = ['is', 'is-not', 'contains', 'not-contains'] as const
 export type FilterField = (typeof FILTER_FIELDS)[number]
 export type FilterOp = (typeof FILTER_OPS)[number]
@@ -16,6 +16,8 @@ export const MAX_FILTER_VALUE = 200
 
 export const REVIEW_FILTER_VALUES = [...REVIEW_STATUS_VALUES, 'none'] as const
 export const PUBLISHED_FILTER_VALUES = ['yes', 'changed'] as const
+/** Naming check result per file (naming contract §3); files never evaluated count as 'not-covered'. */
+export const NAMING_FILTER_VALUES = ['pass', 'fail', 'error', 'warning', 'not-covered'] as const
 
 const clauseSchema = z
   .strictObject({
@@ -28,6 +30,9 @@ const clauseSchema = z
     const exact = c.op === 'is' || c.op === 'is-not'
     if (c.field === 'published' && exact && !(PUBLISHED_FILTER_VALUES as readonly string[]).includes(c.value)) {
       ctx.addIssue({ code: 'custom', path: ['value'], message: 'use yes or changed' })
+    }
+    if (c.field === 'naming' && exact && !(NAMING_FILTER_VALUES as readonly string[]).includes(c.value)) {
+      ctx.addIssue({ code: 'custom', path: ['value'], message: `use ${NAMING_FILTER_VALUES.join(', ')}` })
     }
     if (c.field === 'review' && exact && !(REVIEW_FILTER_VALUES as readonly string[]).includes(c.value)) {
       ctx.addIssue({ code: 'custom', path: ['value'], message: `use ${REVIEW_FILTER_VALUES.join(', ')}` })

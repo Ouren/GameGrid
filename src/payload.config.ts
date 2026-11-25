@@ -17,6 +17,7 @@ import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
 import { singleWriter } from './lib/singleWriter'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
+import { auditCollections } from './audits/collections'
 import { migrations } from './migrations'
 import { Users } from './collections/Users'
 
@@ -46,7 +47,7 @@ export default buildConfig({
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
   },
-  collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...reviewCollections, ...modelCollections.map(withRuntimeHooks)],
+  collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...reviewCollections, ...auditCollections, ...modelCollections.map(withRuntimeHooks)],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },

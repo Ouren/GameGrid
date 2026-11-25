@@ -3,7 +3,10 @@ import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { listAudits } from '@/audits/run'
+import { HealthSummary } from '@/components/app/HealthSummary'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
+import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
 
 export const dynamic = 'force-dynamic'
@@ -33,6 +36,11 @@ export default async function OverviewPage() {
       return { id: String(s.id), name: s.name, counts }
     }),
   )
+
+  // The summary never stops the overview from showing.
+  const project = await currentProject()
+  const hasFolders = await projectHasFolders(payload, project.id)
+  const audits = hasFolders ? await listAudits(payload, project.id).catch(() => []) : []
 
   return (
     <>
@@ -75,6 +83,7 @@ export default async function OverviewPage() {
           </TableTbody>
         </Table>
       )}
+      {rows.length && (!hasFolders || audits.length) ? <HealthSummary projectName={project.name} audits={audits} hasFolders={hasFolders} /> : null}
     </>
   )
 }

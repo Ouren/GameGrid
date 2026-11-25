@@ -19,7 +19,7 @@ Standing rules:
 
 | Session | Files (only these) |
 |---|---|
-| File IO | `src/naming/**` (new: schema, compiler, evaluator, suggester, learn-from-files), `src/storage/projectConfig.ts` (new: reads `.gamegrid/naming.json`), the indexer hook in `src/indexer/**`, `src/audits/**` (new: framework and audits A1, A2, A3, A8), the `audit-runs` and `audit-waivers` collections and their migration, routes under `src/app/(frontend)/naming/**` and `src/app/(frontend)/audits/**/route.ts`, their `tests/int/*` specs |
+| File IO | `src/jobs/queue.ts` (add job kind `audit` only; lead decision 2026-11-25), `src/naming/**` (new: schema, compiler, evaluator, suggester, learn-from-files), `src/storage/projectConfig.ts` (new: reads `.gamegrid/naming.json`), the indexer hook in `src/indexer/**`, `src/audits/**` (new: framework and audits A1, A2, A3, A8), the `audit-runs` and `audit-waivers` collections and their migration, routes under `src/app/(frontend)/naming/**` and `src/app/(frontend)/runtime/audits/**` (API only; the user-facing **Audits page is UX/UI's `/audits`**, lead decision 2026-11-25, to avoid a route/page clash), their `tests/int/*` specs |
 | UX/UI | Settings > Naming (rule editor, live preview, presets save/import/export), the naming badge, the file-page Naming section, naming filter and highlight fields, the Audits page and results table, a small home health summary; `src/components/app/**`, the frontend pages, `src/prefs/schema.ts` |
 | Bug Fixing | `tests/int/naming-fuzz.int.spec.ts` (at least 500 seeded patterns and names: every case returns within 50 ms, throws only `NamingError`, and the matcher is linear), `tests/e2e/naming-audits.e2e.spec.ts` |
 | Optimizer | Review only: the naming pass over 50k files under 5 s, and A3 over 50k under 3 s. Report numbers to the lead |
@@ -84,13 +84,13 @@ Standing rules:
 - **Compare with last run:** a finding's key is `auditId + code + path`. Each finding is marked `new`, `still` or `fixed`, and the fixed ones from the previous run are listed separately.
 - The `audit-waivers` collection: `{ auditId, code, fileId, checksum, reason (1–200), at }`. A waiver hides its finding while the file's checksum is unchanged.
 - **Exports:**
-  - `GET /audits/runs/:id/export?format=md|csv`: paths stay relative, and absolute paths are included only with `&absolute=1`.
+  - `GET /runtime/audits/runs/:id/export?format=md|csv`: paths stay relative, and absolute paths are included only with `&absolute=1`.
   - CSV cells beginning `= + - @` get a leading `'` (formula-injection guard).
 - **Other routes:**
-  - `GET /audits` lists audits with their last run.
-  - `POST /audits/:id/run` (same-origin) starts a run.
-  - `GET /audits/runs/:id?status=&code=&cursor=`.
-  - `POST` and `DELETE /audits/waivers` (same-origin).
+  - `GET /runtime/audits` lists audits with their last run.
+  - `POST /runtime/audits/:id/run` (same-origin) starts a run.
+  - `GET /runtime/audits/runs/:id?status=&code=&cursor=`.
+  - `POST` and `DELETE /runtime/audits/waivers` (same-origin).
 - "After each scan" is allowed only for audits marked `cheap`. It's a per-project toggle in `projects.settings.audits`.
 
 ### 7. First audits

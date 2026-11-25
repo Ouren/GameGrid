@@ -1,6 +1,6 @@
 'use client'
 
-import { Alert, Button, Stack, TextInput } from '@mantine/core'
+import { Alert, Button, Stack, Text, TextInput } from '@mantine/core'
 import { useRouter } from 'next/navigation'
 import React, { useState, useSyncExternalStore } from 'react'
 
@@ -19,7 +19,7 @@ declare global {
 
 const OS_LABEL: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
 
-export function AddSourceForm({ os }: { os: string }) {
+export function AddSourceForm({ os, project }: { os: string; project: { id: number; name: string } }) {
   const router = useRouter()
   const [name, setName] = useState('')
   const [path, setPath] = useState('')
@@ -54,7 +54,7 @@ export function AddSourceForm({ os }: { os: string }) {
       const res = await fetch('/api/folder-sources', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), mappings: { [os]: path.trim() } }),
+        body: JSON.stringify({ name: name.trim(), mappings: { [os]: path.trim() }, project: project.id }),
       })
       const body = (await res.json().catch(() => ({}))) as { errors?: { message?: string }[] }
       if (!res.ok) {
@@ -90,6 +90,9 @@ export function AddSourceForm({ os }: { os: string }) {
           onChange={(e) => setPath(e.currentTarget.value)}
           required
         />
+        <Text size="sm" data-testid="add-source-project">
+          It will belong to the current project, <strong>{project.name}</strong>.
+        </Text>
         {canPick ? (
           <Button variant="default" onClick={() => void pick()} data-testid="add-source-pick" w="fit-content">
             Choose folder&hellip;

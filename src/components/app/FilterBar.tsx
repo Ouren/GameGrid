@@ -3,12 +3,12 @@
 import { Button, Checkbox, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core'
 import React, { useState } from 'react'
 
-import { FIELD_LABEL, FILTER_FIELDS, OP_LABEL, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, isNegated, negate, opsFor } from '@/prefs/filterState'
+import { FIELD_LABEL, FILTER_FIELDS, NAMING_FILTER_VALUES, OP_LABEL, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, isNegated, negate, opsFor } from '@/prefs/filterState'
 import { MAX_FILTER_CLAUSES as MAX_CLAUSES } from '@/model/filterSchema'
 import type { FilterClause, FilterField, FilterGroup, FilterOp } from '@/prefs/filterState'
 
 /** Allowed values for the fields that only take a fixed list. */
-const FIXED: Partial<Record<FilterField, readonly string[]>> = { review: REVIEW_FILTER_VALUES, published: PUBLISHED_FILTER_VALUES }
+const FIXED: Partial<Record<FilterField, readonly string[]>> = { review: REVIEW_FILTER_VALUES, published: PUBLISHED_FILTER_VALUES, naming: NAMING_FILTER_VALUES }
 
 const nice = (v: string) => v.replace(/-/g, ' ')
 
@@ -25,6 +25,10 @@ function describe(c: FilterClause): string {
   if (c.field === 'review') {
     if (c.value === 'none') return not ? 'Review: in a version' : 'Review: not in any version'
     return not ? `Review is not ${nice(c.value)} (includes files in no version)` : `Review is ${nice(c.value)}`
+  }
+  if (c.field === 'naming') {
+    const words: Record<string, string> = { pass: 'passes', fail: 'fails (any severity)', error: 'fails with an error', warning: 'fails with a warning', 'not-covered': 'has no rule' }
+    return `Naming ${not ? 'does not match: ' : ''}${words[c.value] ?? c.value}`
   }
   if (c.field === 'published') {
     if (c.value === 'yes') return not ? 'Not published (includes files in no version)' : 'Published'
