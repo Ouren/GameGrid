@@ -116,6 +116,8 @@ function localGate({ full, dryRun, since }) {
   npm('check:no-code-parsing')
   npm('check:fs-boundary')
   npm('check:asset-licenses')
+  // Never skipped. Before the unit tests, so that the last test total in the output is theirs.
+  npm('check:secrets')
   unitStep(sel.unit)
 
   if (sel.package) {

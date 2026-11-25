@@ -31,7 +31,7 @@ export const specPath = (name) => `tests/e2e/${name}.e2e.spec.ts`
 /** Every problem with the map: a spec it never names, or a name with no file. An empty list means it is sound. */
 export function checkMap(map, specFiles) {
   const onDisk = new Set(specFiles.map(specName).filter(Boolean))
-  const named = new Set(map.areas.flatMap((a) => a.specs))
+  const named = new Set(map.areas.flatMap((a) => a.specs).filter((s) => s !== '*'))
   return [
     ...[...onDisk].filter((s) => !named.has(s)).map((s) => `spec "${s}" is in no area: it would never be selected`),
     ...[...named].filter((s) => !onDisk.has(s)).map((s) => `the map names "${s}", but ${specPath(s)} does not exist`),
@@ -63,6 +63,9 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
   const lint = new Set()
   let allUnit = false
   let appChanged = false
+  let allSpecs = false
+  let packaging = false
+  let allLint = false
 
   for (const { status, file } of changes) {
     const note = (why) => files.push({ file, why })
@@ -72,6 +75,7 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
       continue
     }
     for (const rule of map.unitAlways) if (matches(file, rule.when)) for (const t of rule.tests) unitAlways.add(t)
+    if (matches(file, map.lintAll)) allLint = true
     if (matches(file, map.none)) {
       note('docs or repository notes: cheap checks only')
       continue
@@ -92,7 +96,7 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
 
     const hit = map.areas.filter((a) => matches(file, a.paths))
     const noE2e = map.noE2e.filter((n) => matches(file, n.paths))
-    if (!hit.length && !noE2e.length) {
+    if (!hit.length && !noE2e.length && !matches(file, map.fallback.paths)) {
       runAll.push(`${file} is not covered by ${MAP_FILE}`)
       note('unmapped: run everything')
       continue
@@ -103,9 +107,17 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
     if (hit.length) {
       appChanged = true
       const mine = [...new Set(hit.flatMap((a) => a.specs))].sort()
-      for (const s of mine) specs.add(s)
-      note(`e2e: ${mine.join(', ')}`)
-    } else note(`no e2e: ${noE2e[0].why}`)
+      if (mine.includes('*')) allSpecs = true
+      for (const s of mine) if (s !== '*') specs.add(s)
+      note(`e2e: ${mine.includes('*') ? 'every spec' : mine.join(', ')}`)
+    } else if (noE2e.length) {
+      if (noE2e.some((n) => n.package)) packaging = true
+      note(`no e2e: ${noE2e[0].why}`)
+    } else {
+      appChanged = true
+      allSpecs = true
+      note(`e2e: every spec (${map.fallback.why})`)
+    }
   }
 
   if (runAll.length) return everything(runAll, files)
@@ -121,11 +133,12 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
     mode: 'changed-only',
     why: [`${changes.length} changed file(s), none on the run-everything list`],
     unit,
-    e2e: specs.size ? { mode: 'selected', specs: [...specs].sort() } : { mode: 'none', specs: [] },
+    e2e: allSpecs ? { mode: 'all', specs: [] } : specs.size ? { mode: 'selected', specs: [...specs].sort() } : { mode: 'none', specs: [] },
     // e2e runs against the packaged app, so an edited spec needs a package too.
-    package: appChanged || specs.size > 0,
-    appChanged,
-    lint: lint.size ? { mode: 'changed', files: [...lint].sort() } : { mode: 'none', files: [] },
+    package: appChanged || packaging || specs.size > 0,
+    // A build may be reused only when nothing that goes into it changed.
+    appChanged: appChanged || packaging,
+    lint: allLint ? { mode: 'all', files: [] } : lint.size ? { mode: 'changed', files: [...lint].sort() } : { mode: 'none', files: [] },
     files,
   }
 }
@@ -182,7 +195,7 @@ export function describe(sel, base, allSpecs) {
     '',
     '| What | Decision |',
     '|---|---|',
-    '| typecheck and static checks | always |',
+    '| typecheck, static checks and secret scan | always |',
     `| lint | ${lint} |`,
     `| unit | ${unit} |`,
     `| package, packaged smoke, license check | ${sel.package ? 'run' : 'skipped (no app or e2e change)'} |`,

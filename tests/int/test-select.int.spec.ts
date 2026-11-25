@@ -1,3 +1,4 @@
+import fs from 'fs'
 import { describe, expect, it } from 'vitest'
 
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
@@ -34,24 +35,44 @@ describe('choosing what to run', () => {
     const s = run('src/tasks/actions.ts')
     expect(s.mode).toBe('changed-only')
     expect(s.e2e.specs).toEqual(['review', 'tasks-t1', 'v1-complete'])
-    expect(s.unit.files).toEqual(['src/tasks/actions.ts', 'tests/int/step8-gate.int.spec.ts'])
+    expect(s.unit.files).toEqual(['src/tasks/actions.ts'])
     expect(s.package).toBe(true)
   })
 
   it.each([
     'package.json', 'package-lock.json', 'tsconfig.json', 'next.config.ts', 'playwright.config.ts', 'vitest.config.mts',
     'electron/main.ts', 'src/payload.config.ts', 'src/migrations/index.ts', 'src/storage/local.ts', 'src/proxy.ts',
-    'tests/helpers/e2eApp.ts', 'tests/e2e/areas.json', '.github/workflows/build.yml', 'scripts/gate.mjs',
+    'tests/helpers/e2eApp.ts', 'tests/e2e/areas.json', 'vitest.setup.ts',
   ])('runs everything when %s changes', (file) => {
     expect(run(file, 'docs/ci.md')).toMatchObject({ mode: 'full', unit: { mode: 'all' }, e2e: { mode: 'all' }, package: true, lint: { mode: 'all' } })
   })
 
-  it.each(['src/lib/anything.ts', 'src/runtime/index.ts', 'src/brand-new/thing.ts', 'tests/e2e/notes.txt'])(
-    'runs everything for %s, which the map does not cover',
+  it.each(['src/lib/anything.ts', 'src/components/app/AppFrame.tsx', 'src/components/brand-new/Thing.tsx', 'src/runtime/index.ts'])(
+    'runs every e2e spec, but only related unit tests, for shared code such as %s',
     (file) => {
-      expect(run(file).mode).toBe('full')
+      expect(run(file)).toMatchObject({ mode: 'changed-only', e2e: { mode: 'all' }, unit: { mode: 'related', files: [file] }, package: true })
     },
   )
+
+  it.each(['tests/e2e/notes.txt', 'brand-new-root-file.toml'])('runs everything for %s, a path nothing knows', (file) => {
+    expect(run(file).mode).toBe('full')
+  })
+
+  it('runs nothing extra for workflow files, and lints everything when the lint rules change', () => {
+    expect(run('.github/workflows/build.yml')).toMatchObject({ package: false, unit: { mode: 'none' } })
+    expect(run('eslint.config.mjs')).toMatchObject({ package: false, lint: { mode: 'all' } })
+  })
+
+  it('packages, without picking e2e specs, when a packaging script changes', () => {
+    expect(run('scripts/after-pack.mjs')).toMatchObject({ package: true, appChanged: true, e2e: { mode: 'none' } })
+  })
+
+  it('keeps the secret scan that every run filters by name', () => {
+    // "-t" with a name that matches nothing passes with every test skipped, so a rename must fail here.
+    const script = JSON.parse(fs.readFileSync('package.json', 'utf8')).scripts['check:secrets'] as string
+    const name = /-t "([^"]+)"/.exec(script)![1]!
+    expect(fs.readFileSync('tests/int/step8-gate.int.spec.ts', 'utf8')).toContain(`describe('${name}`)
+  })
 
   it('runs everything without a baseline, or when asked', () => {
     expect(select({ changes: null, map }).mode).toBe('full')

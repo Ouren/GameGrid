@@ -7,17 +7,19 @@ then can affect. `scripts/test-select.mjs` decides, using the path rules in `tes
 
 | Part | When it runs |
 |---|---|
-| typecheck, static and asset-license checks, the area-map check | always |
+| typecheck, static and asset-license checks, the area-map check, **secret scan** (`check:secrets`) | always |
 | lint | changed files only; all of it on a run-everything change |
 | unit tests | `vitest related` on the changed files, plus tests that read files without importing them |
 | package, packaged smoke, dependency license check | an app path in an area changed, or an e2e spec did |
 | e2e | the specs of the changed areas, and edited specs |
 
-**Everything runs** for: the paths under `runAll` in the map (package files, TypeScript, Next, Playwright, Vitest and
-lint config, `electron/`, the Payload config, migrations, storage, the proxy, test helpers, the workflow, the gate and
-the map itself), **any path the map does not cover**, a missing baseline, and a full run.
+**Everything runs** for: the paths under `runAll` in the map (package files, TypeScript, Next, Playwright and Vitest
+config, `electron/`, the Payload config, migrations, storage, the proxy, test helpers and the map itself), a path
+outside `src/` that nothing in the map knows, a missing baseline, and a full run.
 
-A docs-only change runs just the always-on checks. Unit selection follows real imports, so a change to code that the
+Shared code under `src/` that no narrower area names selects **every e2e spec**; unit tests still follow imports.
+
+A docs-only change runs just the always-on checks, the secret scan among them. Unit selection follows real imports, so a change to code that the
 database setup imports (for example `src/tasks/`) selects many database tests, not only those named after it.
 
 **The limit:** the map comes from reading the code and specs, not from coverage data, so a change can break something
@@ -37,8 +39,12 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
   is skipped. The baseline is the newest commit on the branch with a successful run. The push's previous commit is used
   only when no run on the branch has finished. Otherwise everything runs. So a failed change stays in the selection
   until a later run passes.
-- **When everything is selected,** CI runs all unit tests, packages the app and runs only the `@smoke` e2e tests. The
-  whole e2e suite is **`full_e2e`** on a manual run (three shards, not blocking).
+- **e2e on CI:** only the `@smoke` set blocks. When some specs are selected, they run whole in a separate
+  **non-blocking** job. A failure there does not fail the run, so the baseline still moves on: read that job's result.
+  **Once the 3D fixes land,** make selected e2e blocking: remove `continue-on-error` from `windows-e2e-selected`.
+- **When everything, or every spec, is selected,** CI runs only the `@smoke` e2e tests. The whole e2e suite is
+  **`full_e2e`** on a manual run (three shards, not blocking).
+- **Locally,** all selected e2e tests block `npm run ci:local`.
 - **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite.
 - **Nightly:** paused until the 3D preview fixes land.
 - **macOS and Linux:** tabled by the owner on 2026-11-25. They run only in a manual run with `other_os` turned on.

@@ -28,6 +28,7 @@
     "test:e2e": "playwright test --config=playwright.config.ts",
     "check:asset-licenses": "node scripts/check-asset-licenses.mjs",
     "ci:local:report": "node scripts/post-local-status.mjs",
+    "check:secrets": "cross-env NODE_OPTIONS=--no-deprecation vitest run tests/int/step8-gate.int.spec.ts --config ./vitest.config.mts -t \"no committed tokens\"",
     "ci:local": "node scripts/gate.mjs",
     "ci:local:full": "node scripts/gate.mjs --full"
   },

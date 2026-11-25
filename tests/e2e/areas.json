@@ -1,30 +1,29 @@
 {
   "about": [
     "Which tests a change needs. Read by scripts/test-select.mjs; see docs/ci.md.",
-    "A path that no rule below covers runs EVERYTHING, so leave shared code unlisted.",
+    "runAll forces everything. Shared code under src/ with no narrower area runs every e2e spec, and unit tests by import graph. Any other unknown path runs everything.",
     "List a path under areas only when you know which e2e specs can notice a change to it. Every spec must appear.",
     "Built 2026-11-25 from the import graph and a reading of each spec (Optimizer), not from coverage data."
   ],
   "runAll": [
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
-    "vitest.setup.ts", "eslint.config.mjs", "electron/**", "vendor/**", "src/payload.config.ts", "src/migrations/**",
-    "src/storage/**", "src/proxy.ts", "tests/helpers/**", "tests/int/tmp-probe*", "tests/e2e/areas.json", ".github/**",
-    "scripts/gate.mjs", "scripts/test-select.mjs", "scripts/build-electron.mjs", "scripts/prepare-standalone.mjs",
-    "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/check-licenses.mjs",
-    "scripts/license-exceptions.json", "src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts",
-    "src/audits/collections.ts"
+    "vitest.setup.ts", "electron/**", "src/payload.config.ts", "src/migrations/**", "src/storage/**", "src/proxy.ts",
+    "tests/helpers/**", "tests/e2e/areas.json"
   ],
-  "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".env.example"],
+  "none": ["docs/**", "**/*.md", ".claude/**", ".github/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
+  "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
-    { "when": ["src/**", "tests/**", "electron/**", "scripts/**"], "tests": ["tests/int/step8-gate.int.spec.ts"] },
     { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts"] }
   ],
+  "fallback": { "paths": ["src/**", "vendor/**"], "why": "shared code that no narrower area names" },
   "noE2e": [
     { "paths": ["src/payload-types.ts"], "why": "types only; typecheck covers them" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/api/graphql*/**", "src/app/(payload)/custom.scss"], "why": "no spec visits the admin or GraphQL pages" },
-    { "paths": ["scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs"], "why": "tooling that is not part of the app" }
+    { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
+    { "paths": ["scripts/gate.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
+    { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
     { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git"], "why": "repositories, commits, suggestions" },
     { "paths": ["src/tasks/**"], "specs": ["tasks-t1", "v1-complete", "review"], "why": "v1-complete creates tasks; review changes status through the task-aware UI" },
     { "paths": ["src/app/(frontend)/runtime/tasks/**", "src/app/(frontend)/runtime/milestones/**", "src/app/(frontend)/tasks/page.tsx"], "specs": ["tasks-t1", "v1-complete"], "why": "task query, board and progress" },

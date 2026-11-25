@@ -21,9 +21,9 @@ export function parseCounts(output, ran = { unit: true, e2e: true }) {
   let unit = null
   let e2e = null
   if (ran.unit) {
-    unit = last(/^\s*Tests\s+(\d+) passed\b/gm)
-    // "vitest related" with nothing to run says so instead of printing a total.
-    if (unit === undefined && /No test files found/.test(text)) unit = 0
+    // "vitest related" with nothing to run says so instead of printing a total. Checked first: the secret
+    // scan's own total comes earlier in the output.
+    unit = /No test files found/.test(text) ? '0' : last(/^\s*Tests\s+(\d+) passed\b/gm)
     if (unit === undefined) return null
     unit = Number(unit)
   }
