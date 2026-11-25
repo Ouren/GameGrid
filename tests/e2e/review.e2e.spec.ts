@@ -150,14 +150,14 @@ test.describe('1. review status', () => {
     if (await submit.isVisible({ timeout: 1000 }).catch(() => false)) await submit.click()
   }
 
-  test('a new version is pending and has no history', async () => {
+  test('a new version is pending and has no history', { tag: '@smoke' }, async () => {
     await page.goto(`${base}/versions/${versionId}`)
     await expect(page.getByTestId('version-title')).toBeVisible({ timeout: 60_000 })
     await expect(status()).toHaveAttribute('data-status', 'pending')
     await expect(history()).toHaveCount(0)
   })
 
-  test('needs-changes then approved: the status changes and the history lists both, newest first', async () => {
+  test('needs-changes then approved: the status changes and the history lists both, newest first', { tag: '@smoke' }, async () => {
     await setStatus('needs-changes', 'fix the pivot')
     await expect(status()).toHaveAttribute('data-status', 'needs-changes', { timeout: 30_000 })
     await expect(history()).toHaveCount(1)
@@ -197,7 +197,7 @@ test.describe('1. review status', () => {
 // ------------------------------------------------------------------ 2. stacked filters
 
 test.describe('2. stacked filters', () => {
-  test('three chips, any, one "not": the result equals an independent evaluation', async () => {
+  test('three chips, any, one "not": the result equals an independent evaluation', { tag: '@smoke' }, async () => {
     await openFiles()
     await buildFilter()
     await expectFilterShown()
@@ -342,7 +342,7 @@ test.describe('4. published outputs', () => {
     await expect(photoBadge()).toHaveCount(0)
   })
 
-  test('publish a file: the history shows it as current, and the browser badge says published', async () => {
+  test('publish a file: the history shows it as current, and the browser badge says published', { tag: '@smoke' }, async () => {
     await publish('first release')
     await expect(history()).toHaveCount(1, { timeout: 30_000 })
     await expect(history().first()).toHaveAttribute('data-status', 'current')

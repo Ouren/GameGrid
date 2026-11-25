@@ -27,6 +27,7 @@
     "gate:step2": "npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:fs-boundary && npm run check:licenses",
     "test:e2e": "playwright test --config=playwright.config.ts",
     "check:asset-licenses": "node scripts/check-asset-licenses.mjs",
+    "ci:local:report": "node scripts/post-local-status.mjs",
     "ci:local": "next typegen && npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:fs-boundary && npm run check:asset-licenses && npm run package:dir && npm run check:licenses && npm run smoke:packaged && npm run test:e2e"
   },
   "dependencies": {
