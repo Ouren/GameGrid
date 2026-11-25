@@ -22,6 +22,11 @@ const TYPES: Record<string, string> = {
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
+  // The <video> player picks its demuxer from this; opaque bytes with nosniff do not play.
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
 }
 
 /** Anything not listed (SVG, HTML, scripts, ...) is served as opaque bytes so a browser never runs it. */

@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { CompareAction } from '@/components/app/CompareAction'
 import { VersionForm } from '@/components/app/EntityForms'
 import { PublishBadge, ReviewBadge } from '@/components/app/ReviewBadge'
 import { NoteThread } from '@/components/app/NoteThread'
@@ -40,6 +41,10 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
     publishHistory(payload, id),
     getPublishState(payload, fileIds),
   ])
+  // The asset's other versions, for the Compare action.
+  const siblings = (await payload.find({ collection: 'versions', where: { and: [{ asset: { equals: idOf(version.asset) } }, { id: { not_equals: id } }] }, sort: '-number', limit: 200, depth: 0, select: { number: true, files: true } })).docs
+  const siblingFileIds = [...new Set(siblings.flatMap((s) => (s.files ?? []).map(idOf)))]
+  const siblingNames = new Map((siblingFileIds.length ? (await payload.find({ collection: 'files', where: { id: { in: siblingFileIds } }, limit: 0, pagination: false, depth: 0, select: { name: true, status: true } })).docs : []).filter((f) => f.status === 'present').map((f) => [Number(f.id), String(f.name)]))
   const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))
   const asset = typeof version.asset === 'object' && version.asset ? version.asset.name : `Asset ${idOf(version.asset)}`
   const status = version.reviewStatus ?? 'pending'
@@ -152,6 +157,19 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           Add files
         </Title>
         <AddFilesBox versionId={id} />
+      </section>
+
+      <section aria-labelledby="cmp-h">
+        <Title order={2} size="h3" id="cmp-h" mb="xs">
+          Compare
+        </Title>
+        <CompareAction
+          versionId={id}
+          total={files.docs.length}
+          number={version.number ?? 0}
+          files={files.docs.filter((f) => f.status === 'present').map((f) => ({ id: Number(f.id), name: f.name }))}
+          others={siblings.map((s) => ({ versionId: Number(s.id), number: s.number ?? 0, files: (s.files ?? []).map(idOf).filter((f) => siblingNames.has(f)).map((f) => ({ id: f, name: siblingNames.get(f)! })) }))}
+        />
       </section>
 
       <section aria-labelledby="pub-h">

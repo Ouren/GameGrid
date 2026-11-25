@@ -12,6 +12,8 @@
  */
 import { cpus } from 'node:os'
 
+import { debugLog } from '../runtime/logs'
+
 export type JobKind = 'analysis' | 'analysis-small' | 'analysis-big' | 'poster' | 'git-poll'
 export type JobPriority = 0 | 1 | 2
 export type PauseReason = 'busy' | 'modal' | 'manual'
@@ -355,6 +357,10 @@ export class JobQueue {
     job.state = 'running'
     this.running[job.kind].add(job)
     this.scheduleFeed()
+    // Kinds and ids only, like the status feed: never paths or error text.
+    const startedAt = Date.now()
+    debugLog('jobs', `${job.kind} ${job.key} started`)
+    const ended = (outcome: string) => debugLog('jobs', `${job.kind} ${job.key} ${outcome} after ${Date.now() - startedAt} ms`)
     let p: Promise<unknown>
     try {
       p = Promise.resolve(job.fn({ signal: job.controller.signal }))
@@ -363,12 +369,14 @@ export class JobQueue {
     }
     p.then(
       (v) => {
+        ended(job.controller.signal.aborted ? 'cancelled' : 'finished')
         this.finish(job, job.controller.signal.aborted ? 'cancelled' : 'completed')
         job.resolve(v)
         this.pump()
       },
       (e) => {
         const aborted = job.controller.signal.aborted
+        ended(aborted ? 'cancelled' : `failed (${e instanceof Error ? e.name : 'unknown error'})`)
         this.finish(job, aborted ? 'cancelled' : 'failed')
         job.reject(aborted && !(e instanceof Error) ? new JobCancelledError() : e)
         this.pump()

@@ -99,6 +99,9 @@ const layout = z
     aside: { size: LAYOUT_BOUNDS.aside.def, collapsed: false },
   })
 
+/** Diagnostics (top5 contract §1): whether the app logs at debug level for this profile. */
+const diagnostics = z.object({ debugLogging: z.boolean().catch(false) }).catch({ debugLogging: false })
+
 export const prefsSchema = z.object({
   version: z.number().catch(1),
   appearance,
@@ -107,6 +110,7 @@ export const prefsSchema = z.object({
   /** The project the app works in (tasks, assets, versions). null = the first project. Remembered per profile. */
   currentProject: z.number().int().positive().nullable().catch(null),
   units,
+  diagnostics,
   fileBrowser,
   layout,
   /** Conditional highlights (contract section 8): evaluated in order, the first match wins. */

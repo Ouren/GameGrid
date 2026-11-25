@@ -9,6 +9,7 @@ import { ProfileBar, ProfileGate } from './ProfileGate'
 import { ProjectSelector } from './ProjectSelector'
 import { useShellPauseGuard, useUserActivity } from './runtimeActivity'
 import { SplitPane, useLayoutShortcuts } from './SplitPane'
+import { usePrefs } from '@/prefs/PrefsProvider'
 
 const NAV = [
   { href: '/', label: 'Overview' },
@@ -17,11 +18,14 @@ const NAV = [
   { href: '/assets', label: 'Assets' },
   { href: '/versions', label: 'Versions' },
   { href: '/tasks', label: 'Tasks' },
+  { href: '/history', label: 'Recent changes' },
   { href: '/settings', label: 'Settings' },
 ]
 
-export function AppFrame({ children }: { children: React.ReactNode }) {
+export function AppFrame({ children, debugForced = false }: { children: React.ReactNode; debugForced?: boolean }) {
   const pathname = usePathname() ?? '/'
+  const { prefs } = usePrefs()
+  const debugOn = debugForced || prefs.diagnostics.debugLogging
   useUserActivity()
   // Not in the hidden poster window: it must not resume work the app window has paused.
   useShellPauseGuard(!pathname.startsWith('/posters/'))
@@ -51,8 +55,13 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
       <a href="#main" className="gg-skip">
         Skip to main content
       </a>
+      {debugOn ? (
+        <Link href="/settings#h-diag" className="gg-debug" data-testid="debug-indicator" data-forced={debugForced ? 'true' : undefined}>
+          <span aria-hidden="true">{'●'}</span> Debug logging on{debugForced ? ' (forced)' : ''}
+        </Link>
+      ) : null}
       <SplitPane region="sidebar" side="left" label="Sidebar" sideChildren={nav}>
-        <main id="main" tabIndex={-1} style={{ padding: 16, outline: 'none' }}>
+        <main id="main" tabIndex={-1} style={{ padding: 16, paddingBottom: debugOn ? 56 : 16, outline: 'none' }}>
           <ProfileGate>{children}</ProfileGate>
         </main>
       </SplitPane>

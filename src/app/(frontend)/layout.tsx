@@ -11,6 +11,7 @@ import config from '@/payload.config'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { parsePrefs } from '@/prefs/schema'
 import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
+import { debugState, setDebugLogging } from '@/runtime/logs'
 
 export const metadata = {
   description: 'Local-first production tracker for games.',
@@ -34,6 +35,9 @@ export default async function RootLayout(props: { children: React.ReactNode }) {
     // Preferences must never stop the app from starting: fall back to the defaults.
   }
   const prefs = parsePrefs(raw)
+  // The logger has no access to profiles: this is where it learns the current profile's debug switch.
+  setDebugLogging(prefs.diagnostics.debugLogging)
+  const debug = debugState()
   const theme = prefs.appearance.theme
   const force = theme === 'system' ? undefined : theme
 
@@ -44,7 +48,7 @@ export default async function RootLayout(props: { children: React.ReactNode }) {
       </head>
       <body>
         <PrefsProvider initialPrefs={prefs} profileId={profileId}>
-          <AppFrame>{props.children}</AppFrame>
+          <AppFrame debugForced={debug.forced}>{props.children}</AppFrame>
         </PrefsProvider>
       </body>
     </html>

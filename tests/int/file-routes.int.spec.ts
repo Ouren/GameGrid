@@ -54,6 +54,7 @@ beforeAll(async () => {
   write('player.gd', Buffer.from('extends Node'))
   write('later-gone.png', bytes(50, 4))
   write('empty.png', Buffer.alloc(0))
+  for (const [i, name] of ['clip.mp4', 'clip.m4v', 'clip.webm', 'clip.MOV'].entries()) write(`video/${name}`, bytes(500, 5 + i))
 
   const { default: config } = await import('@/payload.config')
   payload = await getPayload({ config: await config })
@@ -80,6 +81,29 @@ afterAll(async () => {
 })
 
 describe('GET /files/:id/raw', () => {
+  it('serves video with its own type, whole and by range, so the player can seek', async () => {
+    const expected = { 'clip.mp4': 'video/mp4', 'clip.m4v': 'video/mp4', 'clip.webm': 'video/webm', 'clip.MOV': 'video/quicktime' }
+    for (const [name, type] of Object.entries(expected)) {
+      const rel = `video/${name}`
+      const whole = await getRaw(ids[rel])
+      expect(whole.status, name).toBe(200)
+      expect(whole.headers.get('content-type'), name).toBe(type)
+      expect(whole.headers.get('accept-ranges'), name).toBe('bytes')
+      expect((await body(whole)).equals(content[rel]), name).toBe(true)
+
+      const part = await getRaw(ids[rel], { range: 'bytes=100-199' })
+      expect(part.status, name).toBe(206)
+      expect(part.headers.get('content-type'), name).toBe(type)
+      expect(part.headers.get('content-range'), name).toBe('bytes 100-199/500')
+      expect(part.headers.get('x-content-type-options'), name).toBe('nosniff')
+      expect((await body(part)).equals(content[rel].subarray(100, 200)), name).toBe(true)
+
+      const open = await getRaw(ids[rel], { range: 'bytes=450-' })
+      expect(open.headers.get('content-range'), name).toBe('bytes 450-499/500')
+      expect((await body(open)).equals(content[rel].subarray(450)), name).toBe(true)
+    }
+  })
+
   it('streams the file with the right headers', async () => {
     const r = await getRaw(ids['pic.png'])
     expect(r.status).toBe(200)

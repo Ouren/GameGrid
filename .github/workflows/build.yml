@@ -1,0 +1,101 @@
+name: build
+
+on:
+  push:
+    branches: [main, 'v1/*']
+  pull_request:
+    branches: [main, 'v1/*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # package.json has no "engines" and there is no .nvmrc. 24 is an LTS line and matches @types/node.
+  NODE_VERSION: '24'
+  NEXT_TELEMETRY_DISABLED: '1'
+  # Never sign: CI has no certificates, and this workflow does not publish.
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+# Tests that need real local projects (GG_REAL_*, GG_SAMPLES_DIR) skip because those are not set here.
+# Keep the Windows steps in step with the "ci:local" script in package.json.
+
+jobs:
+  windows:
+    name: windows (supported)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # next-env.d.ts is gitignored; without it typecheck cannot resolve asset imports.
+      - name: Generate Next types
+        run: npx --no-install next typegen
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run check:no-code-parsing
+      - run: npm run check:fs-boundary
+      - run: npm run check:asset-licenses
+      - run: npm run package:dir
+      # Runs after package:dir because it reads .next/standalone, which the build creates.
+      - run: npm run check:licenses
+      - run: npm run smoke:packaged
+      - run: npm run test:e2e -- --reporter=list,html
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+      - name: Upload packaged app
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gamegrid-windows-unpacked
+          # package:dir writes release/<14-digit timestamp>/
+          path: release/2*/
+          # The packaged server needs its .next folder.
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-windows
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: warn
+
+  untested-platforms:
+    name: ${{ matrix.os }} (untested, non-blocking)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Generate Next types
+        run: npx --no-install next typegen
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run package:dir

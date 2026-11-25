@@ -27,6 +27,7 @@ const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply'])
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const MESH_EXTS = new Set(['glb', 'gltf'])
+const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov'])
 const DEFAULT_GM_FPS = 15
 const DEFAULT_GODOT_FPS = 5
 const MAX_FRAMES = 1024
@@ -146,6 +147,26 @@ async function fbx(payload: Payload, file: FileRow): Promise<PreviewSource> {
   return out
 }
 
+/**
+ * Video plays in the browser's own player straight from /raw (Range requests, so no size cap). The
+ * analyzer's numbers are hints only: a failed analysis still lets the browser try the file.
+ */
+async function video(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  const out: Extract<PreviewSource, { kind: 'video' }> = { kind: 'video', url: rawUrl(file.id) }
+  const meta = await getMetadata(payload, file.id, 'video').catch(() => null)
+  if (!meta) return out
+  const positive = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined)
+  const fps = positive(meta.fps)
+  if (fps !== undefined && fps <= 1000) out.fps = fps
+  const width = positive(meta.width)
+  if (width !== undefined) out.width = width
+  const height = positive(meta.height)
+  if (height !== undefined) out.height = height
+  const durationS = positive(meta.durationS)
+  if (durationS !== undefined) out.durationS = durationS
+  return out
+}
+
 /** OBJ, STL and PLY: raw units and axes (these formats carry none), loaded with the matching three.js loader. */
 function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply'): PreviewSource {
   if (typeof file.size === 'number' && file.size > MODEL_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
@@ -161,6 +182,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id): Prom
   if (MESH_EXTS.has(ext)) return meshSource(file)
   if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
   try {
+    if (VIDEO_EXTS.has(ext)) return await video(payload, file)
     if (ext === 'fbx') return await fbx(payload, file)
     if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply')
     if (ext === 'yy') return await gamemaker(payload, file)

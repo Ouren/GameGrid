@@ -5,6 +5,7 @@ export type PreviewSource =
   | { kind: 'obj' | 'stl' | 'ply'; url: string; resolveBase: string; fileRecordId: string | number }
   | { kind: 'sprite'; frames: string[]; fps: number; width?: number; height?: number }
   | { kind: 'image'; url: string }
+  | { kind: 'video'; url: string; fps?: number; width?: number; height?: number; durationS?: number }
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */

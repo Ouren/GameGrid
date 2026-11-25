@@ -12,6 +12,7 @@ import type { CacheStore } from '../storage'
 import { parseId } from './fileResponse'
 import { getFocus } from './focusState'
 import { assertSameOrigin } from './http'
+import { debugLog } from './logs'
 import { sharedCache } from './shared'
 
 const MB = 1024 * 1024
@@ -74,6 +75,7 @@ function recordPosterFailure(hex: string): void {
   const tries = (failures().get(failureKey(hex))?.tries ?? 0) + 1
   if (failures().size > 50_000) failures().clear()
   failures().set(failureKey(hex), { tries, retryAt: Date.now() + (POSTER_RETRY_DELAYS_MS[tries - 1] ?? 0) })
+  debugLog('jobs', tries >= POSTER_MAX_TRIES ? `poster failed ${tries} times; no more retries` : `poster failed (try ${tries}); retry in ${POSTER_RETRY_DELAYS_MS[tries - 1]} ms`)
 }
 
 const REASON = /^poster:failed(:[^]{0,200})?$/

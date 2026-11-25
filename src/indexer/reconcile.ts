@@ -6,6 +6,7 @@
 import type { Payload, PayloadRequest } from 'payload'
 
 import { withTransactionSignal } from '../lib/singleWriter'
+import { debugLog } from '../runtime/logs'
 import type { File as FileRecord } from '../payload-types'
 import { classify, identityKey, loadIgnoreMatcher, RootUnavailableError } from '../storage'
 import type { FileStat, MountedRoot, RelPath } from '../storage'
@@ -38,6 +39,8 @@ export interface ScanProgress {
 }
 
 export const BATCH_SIZE = 500
+/** Most per-file decisions one scan writes to the debug log. */
+export const DEBUG_DECISION_LINES = 100
 export const HASH_CONCURRENCY = 4
 /** Delete more than this share of a root's records and the run is refused. */
 export const MASS_DELETE_RATIO = 0.5
@@ -196,7 +199,9 @@ export async function reconcileRoot(opts: {
   // would record a removal now and a 'restored' later instead of one move. So when something the
   // index knows is missing, look once more: a rename that disturbed the first walk is over by now.
   const lacking = [...existing].some(([k, r]) => r.status !== 'missing' && !disk.has(k) && !underUnreadable(r.relPath))
+  debugLog('reconcile', () => `source ${sourceId}: listed ${disk.size} files (${unreadable.length} unreadable), index has ${existing.size}`)
   if (lacking) {
+    debugLog('reconcile', `source ${sourceId}: a known file is not in the listing; listing again`)
     await listDisk(false)
     if (unreadable.includes('' as RelPath)) throw new RootUnavailableError(sourceId, 'the root folder cannot be read')
   }
@@ -215,8 +220,14 @@ export async function reconcileRoot(opts: {
     } else if (!sameFingerprint(rec, st) || (rec.checksum == null && st.kind === 'file') || rec.status === 'error') {
       toHash.push({ st, rec })
     } else {
-      // Unchanged on disk: only bookkeeping (revive after missing/offline, or a case-only rename).
+      // Unchanged on disk: only bookkeeping (revive after missing/offline, a case-only rename, or
+      // a newer classifier table).
       const data: Data = {}
+      const c = classify(st.rel)
+      if (rec.class !== c.class || rec.assetType !== c.assetType) {
+        data.class = c.class
+        data.assetType = c.assetType
+      }
       let event: Op['event']
       if (rec.status !== 'present') {
         data.status = 'present'
@@ -294,6 +305,7 @@ export async function reconcileRoot(opts: {
   const live = [...existing.values()].filter((r) => r.status !== 'missing').length
   const goneNow = vanished.filter((r) => r.status !== 'missing')
   if (live > 0 && goneNow.length > live * MASS_DELETE_RATIO) {
+    debugLog('reconcile', `source ${sourceId}: refused: ${goneNow.length} of ${live} files are gone (mass-delete guard); nothing written`)
     return { ...report, added: 0, changed: 0, removed: 0, moved: 0, restored: 0, guarded: true, durationMs: Date.now() - started }
   }
 
@@ -339,6 +351,7 @@ export async function reconcileRoot(opts: {
 
   // 8. Write in batches of about 500 rows, each in one transaction.
   const changes: IndexerChange[] = []
+  const before = new Map([...existing.values()].map((r) => [r.id, r]))
   for (let i = 0; i < ops.length; i += BATCH_SIZE) {
     // The database calls are synchronous underneath: let waiting requests and writers in between batches.
     if (i > 0) await new Promise<void>((resolve) => setImmediate(resolve))
@@ -357,9 +370,22 @@ export async function reconcileRoot(opts: {
           relPath: op.event.toPath ?? op.event.fromPath ?? '',
           ...(op.event.type === 'moved' && op.event.fromPath ? { fromPath: op.event.fromPath } : {}),
         })
+        const prev = op.id !== undefined ? before.get(op.id) : undefined
+        const gone = op.event.type === 'removed'
         await payload.create({
           collection: 'file-events',
-          data: { fileRecordId: String(rec.id), type: op.event.type, fromPath: op.event.fromPath, toPath: op.event.toPath, at: stamp },
+          data: {
+            fileRecordId: String(rec.id),
+            sourceId: String(sourceId),
+            type: op.event.type,
+            fromPath: op.event.fromPath,
+            toPath: op.event.toPath,
+            at: stamp,
+            prevSize: prev?.size,
+            prevChecksum: prev?.checksum,
+            size: gone ? null : rec.size,
+            checksum: gone ? null : rec.checksum,
+          },
           req,
           depth: 0,
         })
@@ -367,6 +393,12 @@ export async function reconcileRoot(opts: {
     })
   }
 
+  // One line per decision, up to a limit: a first scan must not flood the log. Paths are
+  // root-relative, and quoted so that a strange file name cannot forge a log line.
+  for (const c of changes.slice(0, DEBUG_DECISION_LINES)) {
+    debugLog('reconcile', () => `source ${sourceId}: ${c.type} ${JSON.stringify(c.relPath)}${c.fromPath ? ` from ${JSON.stringify(c.fromPath)}` : ''}`)
+  }
+  if (changes.length > DEBUG_DECISION_LINES) debugLog('reconcile', `source ${sourceId}: and ${changes.length - DEBUG_DECISION_LINES} more`)
   if (changes.length) onChanges?.(changes)
   report.durationMs = Date.now() - started
   return report
