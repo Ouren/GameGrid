@@ -3,7 +3,7 @@ import os from 'os'
 import path from 'path'
 import { getPayload, Payload } from 'payload'
 import sharp from 'sharp'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { currentOs } from '@/storage'
 
@@ -160,6 +160,38 @@ describe('POST /runtime/sources/:id/rescan', () => {
     expect(s.analysisTotal).toBeGreaterThanOrEqual(1)
     expect(s.analysisDone).toBe(s.analysisTotal)
   }, 240000)
+
+  /** Rescans, and returns the file ids of the analysis jobs queued (a watcher scan may add its own). */
+  async function analysisQueuedByARescan(): Promise<string[]> {
+    const { getJobQueue } = await import('@/jobs')
+    const spy = vi.spyOn(getJobQueue(), 'enqueue')
+    try {
+      const before = status().lastReconcile
+      await post(sourceId)
+      await waitFor(() => idle() && status().lastReconcile !== before, 'the rescan to finish')
+      // A pass is queued just after the scan reports; give a wrong one time to show itself.
+      await new Promise((r) => setTimeout(r, 1000))
+      await waitFor(idle, 'analysis to finish')
+      return spy.mock.calls.filter(([kind]) => kind.startsWith('analysis')).map(([, o]) => o.key)
+    } finally {
+      spy.mockRestore()
+    }
+  }
+
+  it('a rescan that changes nothing queues no analysis', async () => {
+    expect(await analysisQueuedByARescan()).toEqual([])
+  })
+
+  it('after a failed analysis, the next scan tries again even when nothing changed', async () => {
+    const broken = path.join(root, 'broken.png')
+    fs.writeFileSync(broken, 'not a png')
+    expect((await analysisQueuedByARescan()).length).toBeGreaterThan(0) // the new file
+    const rec = (await payload.find({ collection: 'files', where: { and: [{ sourceId: { equals: sourceId } }, { name: { equals: 'broken.png' } }] }, depth: 0 })).docs[0]!
+    expect([...new Set(await analysisQueuedByARescan())]).toEqual([String(rec.id)]) // it failed, so it alone is tried again
+    fs.rmSync(broken)
+    await analysisQueuedByARescan() // lets the removal settle: nothing is left to retry
+    expect(await analysisQueuedByARescan()).toEqual([])
+  })
 
   it('404 for an unknown source or a malformed id, 403 from another origin', async () => {
     for (const id of ['99999', 'abc', '-1', '1e3', '']) expect((await post(id)).status, id).toBe(404)

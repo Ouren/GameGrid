@@ -109,6 +109,11 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   const outstanding = new Set<JobHandle<unknown>>()
   let analyzing = false
   let again = false
+  // A pass over the whole source costs a job per file, so it runs only when something may need it:
+  // on the first scan, after the root returns, and after a scan that found new content or names.
+  // Otherwise only what failed is tried again.
+  let fullPassDue = true
+  const failedAnalyses = new Set<string>()
   const analyze = async () => {
     const deps = rt.analysis
     if (!deps || stopped) return
@@ -120,8 +125,12 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     try {
       do {
         again = false
+        const ids = fullPassDue ? undefined : [...failedAnalyses]
+        if (ids?.length === 0) break
+        fullPassDue = false
+        failedAnalyses.clear()
         // The job queue decides when each file runs (visible items first, CPU limits, pauses).
-        const handles = await enqueueAnalysisPending(deps, { sourceId: id })
+        const handles = await enqueueAnalysisPending(deps, { sourceId: id, ids })
         if (stopped) {
           for (const h of handles) h.cancel()
           break
@@ -142,15 +151,20 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
             return h.promise.then(
               (report) => {
                 finished()
-                const ran = (report as { ran?: string[] } | undefined)?.ran
+                const { ran, failed } = (report ?? {}) as { ran?: string[]; failed?: unknown[] }
+                if (failed?.length) failedAnalyses.add(h.key)
                 if (ran?.length) publishRuntimeEvent({ name: 'analysisDone', data: { sourceId: id, fileId: /^\d+$/.test(h.key) ? Number(h.key) : h.key } })
               },
-              () => finished(), // a failed or cancelled analysis is recorded by the runner, not fatal here
+              () => {
+                finished() // a failed or cancelled analysis is not fatal here
+                failedAnalyses.add(h.key)
+              },
             )
           }),
         )
       } while (again && !stopped)
     } catch (e) {
+      fullPassDue = true // which files were reached is unknown
       log('analysis', e)
     } finally {
       status.pendingAnalysis = 0
@@ -282,7 +296,9 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     if (status.state !== 'offline') status.state = 'watching'
     status.phase = 'idle'
     publishStatus()
-    void analyze()
+    // Moved counts: a new name can make a different analyzer accept the file.
+    if (report.added + report.changed + report.moved + report.restored > 0) fullPassDue = true
+    if (fullPassDue || failedAnalyses.size) void analyze()
     link()
     checkNaming()
     syncGit()
@@ -295,7 +311,9 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     }
   })
   indexer.on('rootRestored', () => {
-    if (!stopped) status.state = 'starting' // becomes 'watching' after the next scan
+    if (stopped) return
+    fullPassDue = true
+    status.state = 'starting' // becomes 'watching' after the next scan
   })
 
   // Not awaited: a slow first scan must not hold up server start-up.
