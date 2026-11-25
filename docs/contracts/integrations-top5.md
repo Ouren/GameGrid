@@ -8,7 +8,7 @@ Standing rules (unchanged): GameGrid never writes into user folders, never parse
 
 | Session | Files (only these) |
 |---|---|
-| Bug Fixing | `src/runtime/logs.ts` (new), `src/app/(frontend)/runtime/logs/route.ts` (new), `tests/int/logs.int.spec.ts`; all e2e for this wave (`tests/e2e/top5.e2e.spec.ts`) |
+| Bug Fixing | `src/storage/appLog.ts` (new, read-only app-log reader; lead decision 2026-11-25), `src/runtime/logs.ts` (new), `src/app/(frontend)/runtime/logs/route.ts` (new), `tests/int/logs.int.spec.ts`; all e2e for this wave (`tests/e2e/top5.e2e.spec.ts`) |
 | File IO | `src/storage/classify-table.ts` (video types), `src/indexer/exportLinks.ts` (new), `src/app/(frontend)/files/[id]/history/route.ts` and `src/app/(frontend)/runtime/history/route.ts` (new, read-only), their `tests/int/*` specs |
 | 2D Files | `src/analysis/video.ts` (new, analyzer `videoAnalyzer`), `tests/int/analysis-video.int.spec.ts` |
 | Rendering | `src/preview/*.ts` (add `video` kind), `src/components/preview/VideoPlayer.tsx` (new), `src/components/preview/CompareView.tsx` (new, viewer part), `tests/int/preview-source.int.spec.ts` |
@@ -17,7 +17,7 @@ Standing rules (unchanged): GameGrid never writes into user folders, never parse
 
 ## 1. Logs view and debug switch (rows 48, 51), S
 
-- Bug Fixing, `src/runtime/logs.ts`: `readLogTail({ part: 'server', lines })`. It reads the last N lines (max 2,000, default 300) of `logs/server.log` under `GG_USER_DATA_DIR`, which is app data, never a user folder. **Redaction** before the text leaves the server: `GG_MAIN_TOKEN` values, `Bearer …`, `gh[pousr]_…` tokens, `token=`/`access_token=` query values, and the user's home path, which becomes `~`.
+- Bug Fixing, `src/runtime/logs.ts`: `readLogTail({ part: 'server', lines })`. It reads the last N lines (max 2,000, default 300) of `logs/server.log` under `GG_USER_DATA_DIR`, which is app data, never a user folder. File reads go through `src/storage/appLog.ts`: `readAppLogTail(name: 'server', maxBytes)`. It takes **no path argument**, resolves only fixed names (`server` maps to `server.log`) inside `<GG_USER_DATA_DIR>/logs`, refuses links, and caps reads at 1 MiB from the end. **Redaction** before the text leaves the server: `GG_MAIN_TOKEN` values, `Bearer …`, `gh[pousr]_…` tokens, `token=`/`access_token=` query values, and the user's home path, which becomes `~`.
 - Route `GET /runtime/logs?part=server&lines=300`: JSON `{ lines: string[], truncated: boolean, sizeBytes }`, `cache-control: no-store`. No write route; "clear" is not offered in this wave.
 - Debug switch: pref `diagnostics.debugLogging: boolean` (default false), persisted per profile. When it's on, runtime modules log at debug level. Env `GG_DEBUG=1` forces it on and the UI shows "forced by environment". A visible indicator appears in the app frame while it's on.
 - UX/UI: a Settings > Diagnostics panel with the tail (monospace, virtualised), refresh, copy to clipboard, the debug switch, and an "Open log folder" button (`window.gamegrid.openLogFolder()`; the lead adds the IPC; it opens only `userData/logs`).

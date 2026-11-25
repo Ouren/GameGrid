@@ -1,0 +1,189 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import type { PlayState, SyncBus } from '@/preview/sync'
+import type { PreviewSource } from '@/preview/types'
+import { formatTime, frameAt, stepTime, usableFps } from '@/preview/videoTime'
+
+type VideoSource = Extract<PreviewSource, { kind: 'video' }>
+
+export const UNPLAYABLE = "this video format can't be played here"
+/** While playing, positions closer than this are left alone, so two synced videos do not keep seeking. */
+const SYNC_TOLERANCE_S = 0.08
+
+/** Plain functions: they change the media element. */
+function applyPlayState(el: HTMLVideoElement, state: PlayState): void {
+  const end = Number.isFinite(el.duration) ? el.duration : state.time
+  const time = Math.min(state.time, end)
+  if (Math.abs(el.currentTime - time) > (state.playing ? SYNC_TOLERANCE_S : 0.001)) el.currentTime = time
+  if (state.playing) void el.play().catch(() => {})
+  else el.pause()
+}
+
+function seekTo(el: HTMLVideoElement, time: number): void {
+  el.currentTime = time
+}
+
+/**
+ * The browser's own <video>, with our controls: play/pause, scrubber, one-frame steps, a time and frame
+ * readout and loop. Only the user's actions are published to `sync` (never media events), so two synced
+ * players cannot echo each other. Videos start muted.
+ */
+export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: VideoSource; onRendered: () => void; onFrame?: (i: number) => void; sync?: SyncBus<PlayState> }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const [id] = useState(() => Symbol('video'))
+  const [failed, setFailed] = useState(false)
+  const [playing, setPlaying] = useState(false)
+  const [loop, setLoop] = useState(false)
+  const [muted, setMuted] = useState(true)
+  const [time, setTime] = useState(0)
+  const [duration, setDuration] = useState(source.durationS ?? 0)
+  const fps = usableFps(source.fps)
+  const frame = frameAt(time, fps)
+
+  useEffect(() => {
+    onFrame?.(frame)
+  }, [frame, onFrame])
+
+  /** The first decoded frame. Audio without a picture means the video codec is not supported. */
+  const loadedData = useCallback(() => {
+    const el = ref.current
+    if (!el) return
+    if (el.videoWidth === 0) setFailed(true)
+    else onRendered()
+  }, [onRendered])
+
+  // The element can load or fail before React attaches its handlers.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (el.error) queueMicrotask(() => setFailed(true))
+    else if (el.readyState >= 2) queueMicrotask(loadedData)
+  }, [loadedData])
+
+  // While playing, follow every presented frame (requestVideoFrameCallback), or every screen refresh.
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !playing) return
+    const perFrame = typeof el.requestVideoFrameCallback === 'function'
+    let handle = 0
+    const next = (fn: () => void) => (perFrame ? el.requestVideoFrameCallback(fn) : requestAnimationFrame(fn))
+    const tick = () => {
+      setTime(el.currentTime)
+      handle = next(tick)
+    }
+    handle = next(tick)
+    return () => {
+      if (perFrame) el.cancelVideoFrameCallback(handle)
+      else cancelAnimationFrame(handle)
+    }
+  }, [playing])
+
+  useEffect(() => {
+    if (!sync) return
+    // The first player to subscribe sets the shared starting point.
+    const start = ref.current
+    if (!sync.last() && start) sync.publish(id, { playing: !start.paused, time: start.currentTime })
+    const waiting = new AbortController()
+    const unsubscribe = sync.subscribe(id, (state) => {
+      const el = ref.current
+      if (!el) return
+      // Not ready to seek yet: apply once the metadata is in.
+      if (el.readyState === 0) el.addEventListener('loadedmetadata', () => applyPlayState(el, sync.last() ?? state), { once: true, signal: waiting.signal })
+      else applyPlayState(el, state)
+    })
+    return () => {
+      waiting.abort()
+      unsubscribe()
+    }
+  }, [sync, id])
+
+  const publish = (next: PlayState) => sync?.publish(id, next)
+
+  const toggle = () => {
+    const el = ref.current
+    if (!el) return
+    const next = el.paused
+    if (next) void el.play().catch(() => {})
+    else el.pause()
+    publish({ playing: next, time: el.currentTime })
+  }
+  const seek = (to: number) => {
+    const el = ref.current
+    if (!el) return
+    seekTo(el, to)
+    setTime(to)
+    publish({ playing: !el.paused, time: to })
+  }
+  const step = (delta: number) => {
+    const el = ref.current
+    if (!el) return
+    el.pause()
+    const to = stepTime(el.currentTime, fps, delta, el.duration)
+    seekTo(el, to)
+    setTime(to)
+    publish({ playing: false, time: to })
+  }
+
+  if (failed) return <p role="alert">Sorry, {UNPLAYABLE}.</p>
+  return (
+    <div data-testid="video-player">
+      <video
+        ref={ref}
+        src={source.url}
+        preload="auto"
+        playsInline
+        muted={muted}
+        loop={loop}
+        aria-label="Video preview"
+        style={{ display: 'block', width: '100%', maxHeight: 480, background: '#000' }}
+        onClick={toggle}
+        onLoadedData={loadedData}
+        onError={() => setFailed(true)}
+        onDurationChange={(e) => {
+          const d = e.currentTarget.duration
+          if (Number.isFinite(d)) setDuration(d)
+        }}
+        onPlay={() => setPlaying(true)}
+        onPause={(e) => {
+          setPlaying(false)
+          setTime(e.currentTarget.currentTime)
+        }}
+        onSeeked={(e) => setTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+      />
+      <input
+        type="range"
+        min={0}
+        max={duration || 0}
+        step="any"
+        value={Math.min(time, duration || 0)}
+        onChange={(e) => seek(Number(e.target.value))}
+        aria-label="Video position"
+        aria-valuetext={`${formatTime(time)}, frame ${frame}`}
+        style={{ width: '100%' }}
+      />
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" onClick={toggle} aria-label={playing ? 'Pause video' : 'Play video'}>
+          {playing ? 'Pause' : 'Play'}
+        </button>
+        <button type="button" onClick={() => step(-1)} aria-label="Previous frame">
+          ◀ Frame
+        </button>
+        <button type="button" onClick={() => step(1)} aria-label="Next frame">
+          Frame ▶
+        </button>
+        <span data-testid="video-readout">
+          {formatTime(time)} / {formatTime(duration)} · frame {frame} · {source.fps ? `${Number(fps.toFixed(3))} fps` : `${fps} fps assumed`}
+        </span>
+        <label>
+          <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} aria-label="Loop" /> Loop
+        </label>
+        <label>
+          <input type="checkbox" checked={!muted} onChange={(e) => setMuted(!e.target.checked)} aria-label="Sound" /> Sound
+        </label>
+      </div>
+    </div>
+  )
+}

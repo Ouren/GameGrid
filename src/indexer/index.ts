@@ -9,6 +9,7 @@
  */
 import type { Payload } from 'payload'
 
+import { debugLog } from '../runtime/logs'
 import type { FolderSource, MountedRoot, StorageAdapter, WatchHandle } from '../storage'
 import { markOffline, reconcileRoot } from './reconcile'
 import type { IndexerChange, ReconcileReport, ScanProgress } from './reconcile'
@@ -112,6 +113,8 @@ export function createIndexer(opts: IndexerOptions): Indexer {
   async function goLost(reason: string) {
     if (lost) return
     lost = true
+    // Not the reason: it can hold an absolute path.
+    debugLog('indexer', `source ${source.id}: root lost; marking its files offline`)
     await closeWatcher()
     try {
       await root?.unmount()
@@ -140,6 +143,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
     baseline = await root.rootIdentity()
     if (lost) {
       lost = false
+      debugLog('indexer', `source ${source.id}: root restored`)
       emit('rootRestored', {})
     }
     return true
@@ -153,6 +157,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
         () => {
           queued++
           if (queued > overflowThreshold) {
+            debugLog('indexer', `source ${source.id}: watcher overflow (${queued} events queued); scanning now`)
             emit('overflow', { queued })
             queued = 0
             void run()
@@ -200,6 +205,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
     const changed = wasFollowUp ? Math.max(0, report.changed - report.errors) : report.changed
     if (!started || report.added + report.removed + report.moved + report.restored + changed === 0) return
     if (followUp) clearTimeout(followUp)
+    debugLog('indexer', `source ${source.id}: follow-up scan in ${settleMs} ms`)
     followUp = setTimeout(() => {
       followUp = null
       reconcile(true).catch(() => undefined) // stopped mid-scan; a lost root is retried by the health check
@@ -219,6 +225,8 @@ export function createIndexer(opts: IndexerOptions): Indexer {
       if (!(await ensureMounted())) return emptyReport(1)
       let report: ReconcileReport
       let announced = !isFollowUp
+      const kind = isFollowUp ? 'follow-up scan' : 'scan'
+      debugLog('indexer', `source ${source.id}: ${kind} started`)
       try {
         report = await reconcileRoot({
           payload,
@@ -231,12 +239,17 @@ export function createIndexer(opts: IndexerOptions): Indexer {
           onChanges: (changes) => emit('changes', { changes }),
         })
       } catch (e) {
+        debugLog('indexer', `source ${source.id}: ${kind} ${abort.signal.aborted ? 'stopped' : `failed (${(e as Error).name})`}`)
         if (abort.signal.aborted) throw e
         // The root vanished mid-scan (or cannot be read): treat it as lost, not as an empty folder.
         await goLost((e as Error).message)
         return emptyReport(1)
       }
-      const quiet = !announced && report.added + report.changed + report.removed + report.moved + report.restored === 0
+      debugLog(
+        'indexer',
+        `source ${source.id}: ${kind} ended in ${report.durationMs} ms: ${report.added} added, ${report.changed} changed, ${report.removed} removed, ${report.moved} moved, ${report.restored} restored, ${report.errors} errors${report.guarded ? ', refused by the mass-delete guard' : ''}`,
+      )
+      const quiet =!announced && report.added + report.changed + report.removed + report.moved + report.restored === 0
       if (!quiet) emit('reconciled', report)
       scheduleFollowUp(report, isFollowUp)
       if (wasLost) await startWatcher()

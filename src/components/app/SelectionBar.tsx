@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useState, useTransition } from 'react'
 
+import { compareHref } from './compareTargets'
 import { addVersionToAsset, createAssetFromFiles, listAssets } from './assetActions'
 
 const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other']
@@ -71,6 +72,11 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
           <Button size="compact-sm" variant="default" onClick={openVersion} aria-expanded={mode === 'version'} data-testid="add-version-open">
             Add as new version of…
           </Button>
+          {selected.length === 2 ? (
+            <Button size="compact-sm" variant="default" component={Link} href={compareHref(selected[0]!, selected[1]!)} data-testid="compare-selected">
+              Compare
+            </Button>
+          ) : null}
           <Button size="compact-sm" variant="subtle" onClick={() => { onClear(); setMode(null) }} data-testid="selection-clear">
             Clear selection
           </Button>

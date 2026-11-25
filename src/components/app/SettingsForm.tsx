@@ -3,6 +3,7 @@
 import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
 import React, { useReducer, useState, useSyncExternalStore } from 'react'
 
+import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
@@ -33,7 +34,7 @@ function Section({ id, title, onReset, children }: { id: PrefsSection; title: st
 const seg = (values: readonly string[], labels?: Record<string, string>) =>
   values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
 
-export function SettingsForm() {
+export function SettingsForm({ debugForced = false }: { debugForced?: boolean }) {
   const { prefs, set, reset, replaceAll, saveError, ready, profileId } = usePrefs()
   const [importText, setImportText] = useState('')
   const [note, setNote] = useState<string | null>(null)
@@ -63,6 +64,7 @@ export function SettingsForm() {
               ['h-cf', 'Custom fields'],
               ['h-hl', 'Highlights'],
               ['h-gh', 'GitHub'],
+              ['h-diag', 'Diagnostics'],
               ['h-io', 'Export and import'],
               ['h-credits', 'Credits'],
             ] as const
@@ -231,6 +233,8 @@ export function SettingsForm() {
         </Title>
         <GithubConnect />
       </section>
+
+      <DiagnosticsSettings debugForced={debugForced} />
 
       <section aria-labelledby="h-credits" data-testid="settings-credits">
         <Title order={2} size="h3" id="h-credits" mb="xs">

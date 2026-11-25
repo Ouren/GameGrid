@@ -12,6 +12,7 @@ declare global {
       /** Open with the OS default app / show in the file manager. The page never sees the path. */
       openFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
       revealFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
+      openLogFolder?(): Promise<{ ok: boolean; reason?: string }>
     }
   }
 }

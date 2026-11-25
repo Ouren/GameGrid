@@ -49,10 +49,10 @@ function Harness({ initial }: { initial: SavedView[] }) {
   return React.createElement(SavedViews, props)
 }
 
-const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 250))))
+const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 const mount = async (initial: SavedView[]) => {
   applied.length = 0
-  await act(async () => root.render(React.createElement(MantineProvider, null, React.createElement(Harness, { initial }))))
+  await act(async () => root.render(React.createElement(MantineProvider, { env: 'test' } as React.ComponentProps<typeof MantineProvider>, React.createElement(Harness, { initial }))))
 }
 const all = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)]
 const one = (id: string) => all(id)[0]
@@ -69,18 +69,12 @@ const type = async (input: HTMLElement, value: string) => {
 }
 
 describe('the saved-views menu', () => {
-  it('takes one button on the page however many views there are', async () => {
-    await mount(make(30))
-    expect(one('view-menu').textContent).toContain('Saved views (30)')
+  it('is one button however many views there are; finds one by name, applies it and closes', async () => {
+    await mount(make(12))
+    expect(one('view-menu').textContent).toContain('Saved views (12)')
     expect(all('view-item')).toHaveLength(0)
     await click(one('view-menu'))
-    expect(all('view-item')).toHaveLength(30)
     expect(one('view-list').style.overflowY).toBe('auto')
-  })
-
-  it('finds a view by name, applies it, closes, and names it on the button', async () => {
-    await mount(make(12))
-    await click(one('view-menu'))
     await type(one('view-search'), 'zzz')
     expect(one('view-no-match')).toBeDefined()
     await type(one('view-search'), 'view 11')

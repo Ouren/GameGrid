@@ -7,8 +7,11 @@
 import type { CollectionAfterChangeHook, CollectionAfterDeleteHook, Payload } from 'payload'
 
 import { defaultAnalyzers } from '../analysis'
+import type { Analyzer } from '../analysis/types'
+import { debugLog } from './logs'
 import { syncSourceDoc } from '../git'
 import { createIndexer } from '../indexer'
+import { linkExports } from '../indexer/exportLinks'
 import { getJobQueue } from '../jobs'
 import { enqueueAnalysisPending } from '../jobs/analysis'
 import type { JobHandle } from '../jobs'
@@ -30,6 +33,31 @@ export type { RuntimeEvent, RuntimeEventName } from './events'
 export const MAX_PER_FILE_EVENTS = 200
 
 const log = (what: string, e: unknown) => console.error(`[runtime] ${what}:`, e instanceof Error ? e.name : 'unknown error')
+
+/**
+ * One debug line per analysis of one file: analyzer, time and outcome. A failure is named by error
+ * name and code only: messages can hold absolute paths or pieces of the file.
+ */
+export function withDebugTiming(analyzer: Analyzer): Analyzer {
+  return {
+    ...analyzer,
+    accepts: (file) => analyzer.accepts(file),
+    analyze: async (input) => {
+      const startedAt = Date.now()
+      const line = (outcome: string) =>
+        debugLog('analysis', () => `${analyzer.id} file ${input.file.id} ${JSON.stringify(input.file.relPath)}: ${outcome} after ${Date.now() - startedAt} ms`)
+      try {
+        const result = await analyzer.analyze(input)
+        line('ok')
+        return result
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException | undefined)?.code
+        line(`error ${e instanceof Error ? e.name : 'unknown'}${typeof code === 'string' ? ` ${code}` : ''}`)
+        throw e
+      }
+    },
+  }
+}
 
 async function stopSource(rt: Runtime, id: string): Promise<void> {
   const entry = rt.entries.get(id)
@@ -57,10 +85,15 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
 
   const indexer = createIndexer({ payload: rt.payload, adapter: localAdapter, source, watchMode: 'native' })
   entry.indexer = indexer
+  const linkAbort = new AbortController()
+  let linking: Promise<void> | null = null
+  let linkAgain = false
   entry.stop = async () => {
     stopped = true
+    linkAbort.abort()
     for (const h of outstanding) h.cancel()
     await indexer.stop()
+    await linking
   }
 
   const publishStatus = () =>
@@ -144,6 +177,29 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     )
   }
 
+  /** Export-to-authoring links, after each scan. One run at a time; a scan during it asks for another. */
+  const link = () => {
+    if (stopped) return
+    if (linking) {
+      linkAgain = true
+      return
+    }
+    linking = (async () => {
+      try {
+        do {
+          linkAgain = false
+          const { updated } = await linkExports(rt.payload, id, { signal: linkAbort.signal })
+          // Open file pages and the stale filter refetch.
+          if (updated && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: updated } })
+        } while (linkAgain && !stopped)
+      } catch (e) {
+        if (!stopped) log('linking exports', e)
+      } finally {
+        linking = null
+      }
+    })()
+  }
+
   indexer.on('progress', (p) => {
     if (stopped) return
     const first = status.phase !== 'scanning'
@@ -178,6 +234,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     status.phase = 'idle'
     publishStatus()
     void analyze()
+    link()
     syncGit()
   })
   indexer.on('rootLost', () => {
@@ -210,7 +267,7 @@ export async function startRuntime(payload: Payload): Promise<void> {
   )
   try {
     try {
-      rt.analysis = { payload, access: sharedFileAccess(payload), cache: createCacheStore(), analyzers: defaultAnalyzers }
+      rt.analysis = { payload, access: sharedFileAccess(payload), cache: createCacheStore(), analyzers: defaultAnalyzers.map(withDebugTiming) }
     } catch (e) {
       log('no cache folder (set GG_CACHE_DIR); files are indexed but not analyzed', e)
     }

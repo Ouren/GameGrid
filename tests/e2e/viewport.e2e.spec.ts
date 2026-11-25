@@ -71,7 +71,35 @@ async function groundOff() {
 }
 
 const setPreset = (id: string) => changeAndSettle(() => control('Lighting preset').selectOption(id))
-const shot = async (): Promise<Buffer> => canvas().screenshot()
+/**
+ * Waits until the canvas has stopped resizing and its drawing buffer matches its size on screen. Opening the controls
+ * panel can bring in a page scrollbar, which narrows the canvas a moment later; a screenshot taken in between shows the
+ * old drawing, shifted. (The default preset needs no setting change, so nothing else would wait for it.)
+ */
+async function canvasSettled(): Promise<void> {
+  let last = ''
+  let same = 0
+  await expect
+    .poll(
+      async () => {
+        const now = await canvas().evaluate((el) => {
+          const c = el as HTMLCanvasElement
+          const fits = Math.abs(c.width - c.clientWidth * window.devicePixelRatio) <= 1.5
+          return fits ? `${c.clientWidth}x${c.clientHeight}` : ''
+        })
+        same = now && now === last ? same + 1 : 0
+        last = now
+        return same
+      },
+      { timeout: 30_000, intervals: [200], message: 'the canvas size to settle' },
+    )
+    .toBeGreaterThanOrEqual(3)
+}
+
+const shot = async (): Promise<Buffer> => {
+  await canvasSettled()
+  return canvas().screenshot()
+}
 
 /** The spheres' bounding box (set by the framing test); comparisons use it, since the spheres are a few percent of the canvas. */
 let box: { left: number; top: number; width: number; height: number } | undefined

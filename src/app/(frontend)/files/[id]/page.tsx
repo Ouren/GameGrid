@@ -4,6 +4,9 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { FileTabs } from '@/components/app/FileTabs'
+import { LinkedFiles, StaleBadge } from '@/components/app/LinkedFiles'
+import { loadLinkedFiles } from '@/components/app/loadLinkedFiles'
 import { OpenReveal } from '@/components/app/OpenReveal'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
@@ -11,6 +14,7 @@ import { TagEditor } from '@/components/app/TagEditor'
 import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { effectiveTags, versionsForFile } from '@/model'
 import { SplitPane } from '@/components/app/SplitPane'
+import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import config from '@/payload.config'
 import { getPreviewSource } from '@/preview'
 
@@ -46,6 +50,11 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   ])
   const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
   const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
+  const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
+  const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
+  // The links have their own lists; the other analyzers' output is shown as data.
+  const analysis = metadata.docs.filter((m) => m !== linksRow)
+  const isStale = tags.some((t) => t.name === STALE_TAG)
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
 
   return (
@@ -75,6 +84,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           </ul>
         )}
       </section>
+
+      <LinkedFiles madeFrom={linked.madeFrom} exports={linked.exports} exportsTotal={linked.exportsTotal} />
 
       <section aria-labelledby="tags-h">
         <Title order={2} size="h3" id="tags-h" mb="xs">
@@ -109,14 +120,14 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         </Table>
       </section>
 
-      {metadata.docs.length > 0 ? (
+      {analysis.length > 0 ? (
         <section aria-labelledby="meta-h">
           <Divider mb="sm" />
           <Title order={2} size="h3" id="meta-h" mb="xs">
             Analysis
           </Title>
           <Stack gap="sm">
-            {metadata.docs.map((m) => (
+            {analysis.map((m) => (
               <div key={m.id} data-testid="metadata-block">
                 <Text fw={600}>{m.analyzer}</Text>
                 {m.error ? (
@@ -144,15 +155,25 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           {file.name}
         </Title>
         <Text c="dimmed">{file.relPath}</Text>
+        {isStale ? (
+          <Text size="sm" mt={4}>
+            <StaleBadge /> A file it was made from has changed since this export was written.
+          </Text>
+        ) : null}
         <OpenReveal fileId={id} isCode={isCode} />
       </div>
 
-      <section aria-labelledby="preview-h">
-        <Title order={2} size="h3" id="preview-h" mb="xs">
-          Preview
-        </Title>
-        {source ? <PreviewWithPrefs source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
-      </section>
+      <FileTabs
+        fileId={id}
+        preview={
+          <section aria-labelledby="preview-h">
+            <Title order={2} size="h3" id="preview-h" mb="xs">
+              Preview
+            </Title>
+            {source ? <PreviewWithPrefs source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
+          </section>
+        }
+      />
 
       </Stack>
     </SplitPane>

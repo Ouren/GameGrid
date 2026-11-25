@@ -4,10 +4,12 @@ import dynamic from 'next/dynamic'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { isPosterable as isModelSource } from '@/preview/poster'
+import type { ViewSync } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 import { parseViewport, type ViewportPrefs } from '@/preview/viewport'
 
 import { useViewportPrefs } from './useViewportPrefs'
+import { VideoPlayer } from './VideoPlayer'
 
 // Viewers touch WebGL, so they load on the client only.
 const MeshViewer = dynamic(() => import('./MeshViewer').then((m) => m.MeshViewer), { ssr: false })
@@ -18,10 +20,18 @@ const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 
 /**
  * Switches on the source kind. The root carries the test hooks Bug Fixing's screenshot gate uses:
  * data-testid="preview", data-kind, data-rendered ("true" after the first frame with content),
- * data-rendered is "empty" when a model has no geometry. data-frame (sprites: current frame index). A new source remounts the body, which resets them.
+ * data-rendered is "empty" when a model has no geometry. data-frame (sprites and video: current frame index). A new source remounts the body, which resets them.
  */
-export function PreviewPanel({ source, viewport, onViewportChange }: { source: PreviewSource; viewport?: unknown; onViewportChange?: (next: ViewportPrefs) => void }) {
-  return <PanelBody key={JSON.stringify(source)} source={source} viewport={viewport} onViewportChange={onViewportChange} />
+export function PreviewPanel(props: PanelProps) {
+  return <PanelBody key={JSON.stringify(props.source)} {...props} />
+}
+
+interface PanelProps {
+  source: PreviewSource
+  viewport?: unknown
+  onViewportChange?: (next: ViewportPrefs) => void
+  /** Compare view only: keeps this viewer's camera or play position in step with the other pane. */
+  sync?: ViewSync
 }
 
 /** A viewer that throws while rendering shows a message instead of taking the page down. */
@@ -56,7 +66,7 @@ function ImagePreview({ url, onRendered }: { url: string; onRendered: () => void
   )
 }
 
-function PanelBody({ source, viewport, onViewportChange }: { source: PreviewSource; viewport?: unknown; onViewportChange?: (next: ViewportPrefs) => void }) {
+function PanelBody({ source, viewport, onViewportChange, sync }: PanelProps) {
   // `viewport` is the stored `viewport` preference (any shape): invalid parts fall back to defaults.
   // Keyed by the serialized value, so a new object with equal content does not reset the viewer.
   // An explicit `viewport` prop wins; otherwise the user's saved preference from PrefsProvider (if any).
@@ -76,12 +86,13 @@ function PanelBody({ source, viewport, onViewportChange }: { source: PreviewSour
       data-testid="preview"
       data-kind={source.kind}
       data-rendered={rendered}
-      {...(source.kind === 'sprite' ? { 'data-frame': String(frame) } : {})}
+      {...(source.kind === 'sprite' || source.kind === 'video' ? { 'data-frame': String(frame) } : {})}
       style={{ width: '100%' }}
     >
       <PreviewErrorBoundary>
-        {isModelSource(source) && <MeshViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} />}
+        {isModelSource(source) && <MeshViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
+        {source.kind === 'video' && <VideoPlayer source={source} onRendered={onRendered} onFrame={onFrame} sync={sync?.play} />}
       </PreviewErrorBoundary>
       {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}
       {source.kind === 'none' && <p role="status">{source.reason === 'excluded (code)' ? 'excluded (code)' : `No preview: ${source.reason}`}</p>}

@@ -6,6 +6,7 @@ import * as migration_20261124_080211_git_profiles from './20261124_080211_git_p
 import * as migration_20261124_165753_review_publish from './20261124_165753_review_publish';
 import * as migration_20261124_183927_notes_author from './20261124_183927_notes_author';
 import * as migration_20261124_190419_field_definitions_order from './20261124_190419_field_definitions_order';
+import * as migration_20261125_025109_file_events_history from './20261125_025109_file_events_history';
 
 export const migrations = [
   {
@@ -46,6 +47,11 @@ export const migrations = [
   {
     up: migration_20261124_190419_field_definitions_order.up,
     down: migration_20261124_190419_field_definitions_order.down,
-    name: '20261124_190419_field_definitions_order'
+    name: '20261124_190419_field_definitions_order',
+  },
+  {
+    up: migration_20261125_025109_file_events_history.up,
+    down: migration_20261125_025109_file_events_history.down,
+    name: '20261125_025109_file_events_history'
   },
 ];

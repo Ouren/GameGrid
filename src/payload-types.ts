@@ -243,6 +243,11 @@ export interface FileEvent {
   fromPath?: string | null;
   toPath?: string | null;
   at: string;
+  sourceId?: string | null;
+  prevSize?: number | null;
+  size?: number | null;
+  prevChecksum?: string | null;
+  checksum?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -854,6 +859,11 @@ export interface FileEventsSelect<T extends boolean = true> {
   fromPath?: T;
   toPath?: T;
   at?: T;
+  sourceId?: T;
+  prevSize?: T;
+  size?: T;
+  prevChecksum?: T;
+  checksum?: T;
   updatedAt?: T;
   createdAt?: T;
 }

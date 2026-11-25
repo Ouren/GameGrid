@@ -15,7 +15,9 @@ import { hasGeometry, usableUnitScaleCm, wrapFbxForDisplay } from '@/preview/fbx
 import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/preview/fbxPaths'
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import { isPosterable, posterCacheKey } from '@/preview/poster'
+import { createSyncBus, fromRelativeCamera, IDENTITY_PAN_ZOOM, MAX_ZOOM, MIN_ZOOM, toRelativeCamera, zoomAt } from '@/preview/sync'
 import { mapFbxUri } from '@/preview/uri'
+import { formatTime, frameAt, stepTime, usableFps } from '@/preview/videoTime'
 
 import { buildFbx } from '../helpers/fixturesFbx'
 import { defaultViewport, LIGHTING_PRESETS, parseViewport, PRESET_LABELS, viewportSchema } from '@/preview/viewport'
@@ -607,5 +609,97 @@ describe('OBJ with line and point statements', () => {
   it('leaves a file without faces unchanged', () => {
     const obj = [...verts, 'p 1 2 3'].join(String.fromCharCode(10))
     expect(dropLinesAndPointsFromFacedObj(obj)).toBe(obj)
+  })
+})
+
+describe('video sources', () => {
+  it('maps the four video types to the raw route, with the analyzer hints', async () => {
+    const p = fake([f(1, 'a.mp4'), f(2, 'b.m4v'), f(3, 'c.webm'), f(4, 'd.MOV', { ext: 'MOV', size: 4_000_000_000 })], [
+      { fileRecordId: '1', analyzer: 'video', data: { durationS: 2.5, width: 320, height: 240, fps: 29.97, codec: 'avc1', hasAudio: false } },
+    ])
+    expect(await getPreviewSource(p, 1)).toEqual({ kind: 'video', url: '/files/1/raw', durationS: 2.5, width: 320, height: 240, fps: 29.97 })
+    for (const id of [2, 3, 4]) expect(await getPreviewSource(p, id)).toEqual({ kind: 'video', url: `/files/${id}/raw` })
+  })
+
+  it('drops unusable hints and still offers a file the analyzer refused', async () => {
+    const p = fake([f(1, 'a.mp4'), f(2, 'b.mp4')], [
+      { fileRecordId: '1', analyzer: 'video', data: { durationS: -1, width: '320', height: Infinity, fps: 100000 } },
+      { fileRecordId: '2', analyzer: 'video', data: null, error: 'Video header could not be read: truncated' },
+    ])
+    expect(await getPreviewSource(p, 1)).toEqual({ kind: 'video', url: '/files/1/raw' })
+    expect(await getPreviewSource(p, 2)).toEqual({ kind: 'video', url: '/files/2/raw' })
+  })
+
+  it('has no video poster', () => {
+    expect(isPosterable({ kind: 'video', url: '/files/1/raw' })).toBe(false)
+  })
+})
+
+describe('video time arithmetic', () => {
+  it('falls back to 30 fps', () => {
+    for (const bad of [undefined, 0, -5, Number.NaN, Infinity, 5000, '24']) expect(usableFps(bad)).toBe(30)
+    expect(usableFps(23.976)).toBe(23.976)
+  })
+
+  it('steps exactly one frame, forward and back, at awkward rates', () => {
+    for (const fps of [24, 23.976, 29.97, 30, 60]) {
+      let t = 0
+      for (let i = 1; i <= 40; i++) {
+        t = stepTime(t, fps, 1, 10)
+        expect(frameAt(t, fps)).toBe(i)
+      }
+      for (let i = 39; i >= 0; i--) {
+        t = stepTime(t, fps, -1, 10)
+        expect(frameAt(t, fps)).toBe(i)
+      }
+    }
+  })
+
+  it('stays inside the clip', () => {
+    expect(frameAt(stepTime(0, 30, -1, 2), 30)).toBe(0)
+    const end = stepTime(2, 30, 1, 2)
+    expect(end).toBeLessThanOrEqual(2)
+    expect(frameAt(end, 30)).toBe(59)
+    expect(frameAt(stepTime(1, 30, 1, Number.NaN), 30)).toBe(31)
+  })
+
+  it('formats times', () => {
+    expect(formatTime(0)).toBe('0:00.000')
+    expect(formatTime(61.5)).toBe('1:01.500')
+    expect(formatTime(3600.25)).toBe('1:00:00.250')
+    expect(formatTime(Number.NaN)).toBe('0:00.000')
+  })
+})
+
+describe('compare view sync', () => {
+  it('delivers to the other viewer only, and replays the last value to a late one', () => {
+    const bus = createSyncBus<number>()
+    const a = Symbol('a')
+    const b = Symbol('b')
+    const gotA: number[] = []
+    const gotB: number[] = []
+    bus.subscribe(a, (v) => gotA.push(v))
+    bus.publish(a, 1)
+    const off = bus.subscribe(b, (v) => gotB.push(v))
+    bus.publish(b, 2)
+    bus.publish(a, 3)
+    off()
+    bus.publish(a, 4)
+    expect(gotA).toEqual([2])
+    expect(gotB).toEqual([1, 3])
+    expect(bus.last()).toBe(4)
+  })
+
+  it('keeps framing across models of different size', () => {
+    const shared = toRelativeCamera([2, 4, 6], [0, 1, 0], 2)
+    expect(fromRelativeCamera(shared, 10)).toEqual({ position: [10, 20, 30], target: [0, 5, 0] })
+    expect(fromRelativeCamera(toRelativeCamera([1, 1, 1], [0, 0, 0], 0), 0)).toEqual({ position: [1, 1, 1], target: [0, 0, 0] })
+  })
+
+  it('zooms about the pointer and clamps', () => {
+    const z = zoomAt(IDENTITY_PAN_ZOOM, 2, 10, -20)
+    expect(z).toEqual({ scale: 2, x: -10, y: 20 })
+    expect(zoomAt(z, 1e9, 0, 0).scale).toBe(MAX_ZOOM)
+    expect(zoomAt(z, 0, 0, 0).scale).toBe(MIN_ZOOM)
   })
 })

@@ -5,6 +5,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 
+import { fromRelativeCamera, toRelativeCamera, type CameraState, type SyncBus } from '@/preview/sync'
 import type { ModelSource } from '@/preview/types'
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import { defaultViewport, type ToneMappingName, type ViewportPrefs } from '@/preview/viewport'
@@ -69,6 +70,43 @@ function setShadowCasting(root: THREE.Object3D, on: boolean): void {
   })
 }
 
+interface Orbit {
+  target: THREE.Vector3
+  update(): void
+  addEventListener(type: 'change', fn: () => void): void
+  removeEventListener(type: 'change', fn: () => void): void
+}
+
+/** Test hook: where the camera is, relative to the model's size. */
+function stampCamera(gl: THREE.WebGLRenderer, cam: THREE.Camera, radius: number): void {
+  gl.domElement.dataset.camera = cam.position.toArray().map((n) => (n / (radius || 1)).toFixed(3)).join(',')
+}
+
+/** Publishes the user's orbit, pan and zoom to `bus`, and applies the other viewer's. Returns cleanup. */
+function linkCamera(bus: SyncBus<CameraState>, cam: THREE.Camera, controls: Orbit, radius: number): () => void {
+  const id = Symbol('camera')
+  let applying = false
+  const onChange = () => {
+    // controls.update() fires 'change' at once, so a camera we are applying is never sent back.
+    if (!applying) bus.publish(id, toRelativeCamera(cam.position.toArray(), controls.target.toArray(), radius))
+  }
+  // The first viewer to be ready sets the shared starting point.
+  if (!bus.last()) onChange()
+  const unsubscribe = bus.subscribe(id, (state) => {
+    const next = fromRelativeCamera(state, radius)
+    applying = true
+    cam.position.fromArray(next.position)
+    controls.target.fromArray(next.target)
+    controls.update()
+    applying = false
+  })
+  controls.addEventListener('change', onChange)
+  return () => {
+    controls.removeEventListener('change', onChange)
+    unsubscribe()
+  }
+}
+
 /** Shaded and wireframe use the model's own materials; normals and the UV checker override them. */
 function applyViewMode(scene: THREE.Scene, root: THREE.Object3D, mode: ViewportPrefs['viewMode']): THREE.Material | null {
   setWireframe(root, mode === 'wireframe')
@@ -79,9 +117,9 @@ function applyViewMode(scene: THREE.Scene, root: THREE.Object3D, mode: ViewportP
   return override
 }
 
-function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame }: { loaded: Loaded; clip: number; playing: boolean; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void }) {
+function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; clip: number; playing: boolean; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
   const { camera, gl, scene, invalidate } = useThree()
-  const controls = useRef<{ target: THREE.Vector3; update(): void } | null>(null)
+  const controls = useRef<Orbit | null>(null)
   const mixer = useRef<THREE.AnimationMixer | null>(null)
   const drawn = useRef(false)
   const lift = loaded.radius * 0.002
@@ -89,6 +127,11 @@ function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame }: { load
   useEffect(() => {
     fitCamera(camera as THREE.PerspectiveCamera, loaded.scene, controls.current)
   }, [loaded, camera, resetTick])
+
+  // After the fit above, so a shared camera wins over the automatic one.
+  useEffect(() => {
+    if (sync && controls.current) return linkCamera(sync, camera, controls.current, loaded.radius)
+  }, [sync, loaded, camera])
 
   useEffect(() => {
     applyRenderSettings(gl, camera as THREE.PerspectiveCamera, prefs)
@@ -127,6 +170,7 @@ function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame }: { load
 
   useFrame((_, dt) => {
     stampCanvas(gl, null)
+    stampCamera(gl, camera, loaded.radius)
     if (playing) mixer.current?.update(dt)
     if (!drawn.current) {
       drawn.current = true
@@ -158,7 +202,7 @@ const backgroundCss = (b: ViewportPrefs['background']) => (b.mode === 'solid' ? 
  * `viewport` is the user's saved preference; quick changes in the panel are applied live, reported
  * through `onViewportChange`, and replaced whenever a new `viewport` object arrives.
  */
-export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportChange }: { source: MeshSource; onRendered: () => void; onEmpty?: () => void; viewport?: ViewportPrefs; onViewportChange?: (next: ViewportPrefs) => void }) {
+export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportChange, sync }: { source: MeshSource; onRendered: () => void; onEmpty?: () => void; viewport?: ViewportPrefs; onViewportChange?: (next: ViewportPrefs) => void; sync?: SyncBus<CameraState> }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [clip, setClip] = useState(0)
@@ -232,7 +276,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
               })
             }}
           >
-            {loaded && <Model loaded={loaded} clip={clip} playing={playing} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} />}
+            {loaded && <Model loaded={loaded} clip={clip} playing={playing} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
           </Canvas>
         )}
       </div>

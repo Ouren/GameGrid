@@ -334,6 +334,30 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('gamegrid:open-file', (e, id) => shellAction(e, id, 'open'))
   ipcMain.handle('gamegrid:reveal-file', (e, id) => shellAction(e, id, 'reveal'))
 
+  // Settings > Diagnostics "Open log folder". Opens only GameGrid's own userData/logs folder; the
+  // page passes nothing. The sender must be a page of our own server (exact origin, not a prefix).
+  ipcMain.handle('gamegrid:open-log-folder', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    let fromApp = false
+    try {
+      fromApp = Boolean(win && serverBase && new URL(event.senderFrame?.url ?? '').origin === new URL(serverBase).origin)
+    } catch {
+      fromApp = false
+    }
+    if (!fromApp) return { ok: false, reason: 'not-allowed' }
+    const dir = path.join(app.getPath('userData'), 'logs')
+    fs.mkdirSync(dir, { recursive: true })
+    if (process.env.GG_TEST_SHELL === 'record') {
+      const log = path.join(app.getPath('userData'), 'shell-calls.json')
+      const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
+      calls.push({ purpose: 'logs', path: dir })
+      fs.writeFileSync(log, JSON.stringify(calls, null, 2))
+      return { ok: true }
+    }
+    const err = await shell.openPath(dir)
+    return err ? { ok: false, reason: 'no-app' } : { ok: true }
+  })
+
   ipcMain.handle('gamegrid:pick-folder', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || !event.senderFrame?.url.startsWith('http://127.0.0.1:')) return null

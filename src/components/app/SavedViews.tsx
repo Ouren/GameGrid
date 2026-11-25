@@ -118,10 +118,10 @@ export function SavedViews({
           aria-expanded={opened}
           data-testid="view-menu"
           title={active ? active.name : undefined}
-          styles={{ label: { maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' } }}
+          rightSection={<span aria-hidden="true">{'▾'}</span>}
         >
-          {active ? `View: ${active.name}` : `Saved views${views.length ? ` (${views.length})` : ''}`}
-          <span aria-hidden="true">&nbsp;{'▾'}</span>
+          {/* Long names are cut here: overriding the label's display would stop Mantine centring it. */}
+          <span style={{ display: 'block', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.4 }}>{active ? `View: ${active.name}` : `Saved views${views.length ? ` (${views.length})` : ''}`}</span>
         </Button>
       </Popover.Target>
       <Popover.Dropdown data-testid="saved-views" aria-label="Saved views" p="xs">

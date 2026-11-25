@@ -20,4 +20,6 @@ contextBridge.exposeInMainWorld('gamegrid', {
   openFile: (fileId: string | number): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-file', fileId),
   /** Shows the file in Explorer/Finder. */
   revealFile: (fileId: string | number): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:reveal-file', fileId),
+  /** Opens GameGrid's own log folder (userData/logs) in Explorer/Finder. Takes no arguments. */
+  openLogFolder: (): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-log-folder'),
 })

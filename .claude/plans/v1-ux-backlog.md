@@ -77,3 +77,14 @@ Owner decisions:
 - no remote agents.
 
 Tokyo Retro's focus: pixel-art PNGs and Godot.
+
+## Next wave: naming schemas and audits (owner approved 2026-11-25; after the integrations top 5, before the Quake slice and agent phase 1)
+
+Plan: `.claude/plans/naming-and-audits-plan.md`.
+- **N1:** per-project naming schemas, using our own pattern syntax (compiled, no user regex). They're edited in GameGrid, plus a read-only `.gamegrid/naming.json` from the repo. Presets are user defined (save, import, export). Checked on every scan, with derived tags.
+- **N2:** an audit framework and page (runs, compare with the last run, waivers, Markdown/CSV export), with the naming, portability, duplicate and large-file audits.
+- **N3:** missing references, possibly unused, texture hygiene (including pixel-art tile and strip checks), mesh budgets, and unpublished/stale.
+
+Everything is read-only. Suggestions are text only; nothing is renamed.
+
+Revised order: integrations top 5, then naming and audits, then the Quake slice, then agent phase 1 (which exposes audits to agents).

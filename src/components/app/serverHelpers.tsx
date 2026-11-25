@@ -156,3 +156,18 @@ export async function loadNotes(payload: Payload, targetType: 'assets' | 'versio
     }),
   }
 }
+
+/** The current profile's preferences for a server page (the defaults if they cannot be read). */
+export async function currentPrefs(payload: Payload): Promise<Prefs> {
+  try {
+    const jar = await cookies()
+    const wanted = jar.get(PROFILE_COOKIE)?.value
+    const profile = await getCurrentProfile({ headers: new Headers(wanted ? { cookie: `${PROFILE_COOKIE}=${encodeURIComponent(wanted)}` } : {}) }, payload)
+    return parsePrefs(profile.preferences)
+  } catch {
+    return parsePrefs({})
+  }
+}
+
+import { parsePrefs } from '@/prefs/schema'
+import type { Prefs } from '@/prefs/schema'

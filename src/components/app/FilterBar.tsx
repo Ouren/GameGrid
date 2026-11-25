@@ -12,6 +12,10 @@ const FIXED: Partial<Record<FilterField, readonly string[]>> = { review: REVIEW_
 
 const nice = (v: string) => v.replace(/-/g, ' ')
 
+/** The derived tag File IO's linker puts on an export that is older than its source (top5 contract §4). */
+const STALE_VALUE = 'stale-export'
+const isStaleClause = (c: FilterClause) => c.field === 'tag' && c.op === 'is' && c.value === STALE_VALUE
+
 /**
  * Chip text. Files in no version match "review is not X" and "published is not X" and never match
  * "is", so the wording says so instead of leaving it to be guessed.
@@ -63,6 +67,17 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
       <Group gap="xs" align="center" mb={open ? 'xs' : 0}>
         <Button variant="default" size="compact-sm" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={full} data-testid={t('filter-add')}>
           Add filter
+        </Button>
+        <Button
+          variant="default"
+          size="compact-sm"
+          data-testid={t('filter-stale')}
+          aria-pressed={group.clauses.some(isStaleClause)}
+          disabled={!group.clauses.some(isStaleClause) && (full || (group.mode === 'any' && group.clauses.length > 1))}
+          title={group.mode === 'any' && group.clauses.length > 1 && !group.clauses.some(isStaleClause) ? 'Switch to Match all to narrow the list to stale exports' : undefined}
+          onClick={() => onChange({ ...group, clauses: group.clauses.some(isStaleClause) ? group.clauses.filter((c) => !isStaleClause(c)) : [...group.clauses, { field: 'tag', op: 'is', value: STALE_VALUE }], ...(group.clauses.some(isStaleClause) ? {} : { mode: 'all' as const }) })}
+        >
+          {group.clauses.some(isStaleClause) ? '✓ ' : ''}Stale exports
         </Button>
         {group.clauses.length > 1 ? (
           <SegmentedControl
