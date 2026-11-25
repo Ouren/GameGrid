@@ -184,7 +184,11 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => {
+    // A finished run leaves nothing behind. A failed or crashed one keeps its folder: progress.log says how far it got.
+    if (process.env.GG_KEEP_TMP !== '1') fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 })
+    process.exit(0)
+  },
   (e) => {
     say(`FAILED: ${e instanceof Error ? e.stack : e}`)
     process.exit(1)

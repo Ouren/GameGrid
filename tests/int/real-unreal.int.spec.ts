@@ -29,6 +29,7 @@ import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
 
 import { bootPayload } from '../helpers/indexMatchesDisk'
 import { assertUnchanged, isInside, snapshotTree } from '../helpers/readOnlyGuard'
+import { systemTmp } from '../helpers/tmp'
 
 const REAL = process.env.GG_REAL_UNREAL
 const GUARD = process.env.GG_REAL_UNREAL_GUARD ?? REAL
@@ -88,8 +89,8 @@ describe.skipIf(!REAL)('real Unreal project (read-only)', () => {
       expect(isInside(os.tmpdir(), guardRoot)).toBe(false)
 
       // Stage markers (OS temp folder only) so a native crash of the worker can be located.
-      const stage = (s: string) => fs.appendFileSync(path.join(os.tmpdir(), 'gg-real-unreal-stage.log'), `${new Date().toISOString()} ${s}\n`)
-      fs.rmSync(path.join(os.tmpdir(), 'gg-real-unreal-stage.log'), { force: true })
+      const stage = (s: string) => fs.appendFileSync(path.join(systemTmp(), 'gg-real-unreal-stage.log'), `${new Date().toISOString()} ${s}\n`)
+      fs.rmSync(path.join(systemTmp(), 'gg-real-unreal-stage.log'), { force: true })
       stage('start')
       const before = snapshotTree(guardRoot)
       stage(`snapshot ${before.size}`)
@@ -193,7 +194,7 @@ describe.skipIf(!REAL)('real Unreal project (read-only)', () => {
         seconds: { index: Math.round((tIndexed - t0) / 1000), analyse: Math.round((tAnalyzed - tIndexed) / 1000), total: Math.round((tAnalyzed - t0) / 1000) },
       }
       // Saved under the OS temp folder (never in this repo or the project); read it after the run.
-      fs.writeFileSync(path.join(os.tmpdir(), 'gg-real-unreal-summary.json'), JSON.stringify(summary, null, 1))
+      fs.writeFileSync(path.join(systemTmp(), 'gg-real-unreal-summary.json'), JSON.stringify(summary, null, 1))
 
       assertUnchanged(guardRoot, before)
 
