@@ -42,13 +42,14 @@ export function enqueueAnalysis(deps: AnalysisDeps, fileRecordId: string | numbe
  */
 export async function enqueueAnalysisPending(
   deps: AnalysisDeps,
-  opts: { sourceId?: string; queue?: JobQueue; priority?: JobPriority } = {},
+  opts: { sourceId?: string; queue?: JobQueue; priority?: JobPriority; ids?: (string | number)[] } = {},
 ): Promise<JobHandle<RunReport>[]> {
   const where: Where = {
     and: [
       { status: { equals: 'present' } },
       { class: { not_equals: 'code' } },
       ...(opts.sourceId ? [{ sourceId: { equals: opts.sourceId } }] : []),
+      ...(opts.ids ? [{ id: { in: opts.ids } }] : []),
     ],
   }
   const handles: JobHandle<RunReport>[] = []
