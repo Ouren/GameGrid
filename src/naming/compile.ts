@@ -405,6 +405,22 @@ export interface CompiledPattern {
   match(name: string): Record<string, string> | null
   /** The same under loosened rules. */
   matchRelaxed(name: string, relax: Relax): Record<string, string> | null
+  /**
+   * For tests only: matchRelaxed (match, with no `relax`), also counting the matcher's steps, one for
+   * each instruction it reads. The count is the same on every machine, so tests can show that the
+   * work grows linearly with the name without timing it. Much slower than match.
+   */
+  matchWithStats(name: string, relax?: Relax): { result: Record<string, string> | null; steps: number }
+}
+
+/** The program, counting each instruction read from it, so that the matcher needs no counter of its own. */
+function countingReads(prog: Inst[], onRead: () => void): Inst[] {
+  return new Proxy(prog, {
+    get(target, prop) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) onRead()
+      return Reflect.get(target, prop) as unknown
+    },
+  })
 }
 
 /** Throws NamingError (and nothing else) for a pattern that cannot be used. */
@@ -417,10 +433,9 @@ export function compilePattern(pattern: string): CompiledPattern {
     if (!prog) programs.set(key, (prog = build(parts, relax)))
     return prog
   }
-  const matchRelaxed = (name: string, relax: Relax) => {
-    if (name.length > MAX_NAME_CHARS) return null
+  const matchOn = (prog: Inst[], name: string) => {
     const chars = [...name.normalize('NFC')]
-    const saved = run(programFor(relax), chars, parts.length * 2)
+    const saved = run(prog, chars, parts.length * 2)
     if (!saved) return null
     // No prototype: a token may be called "constructor" or "toString", and an absent one must
     // read as undefined, not as what every object inherits.
@@ -430,5 +445,11 @@ export function compilePattern(pattern: string): CompiledPattern {
     })
     return out
   }
-  return { pattern, parts, match: (name) => matchRelaxed(name, {}), matchRelaxed }
+  const matchRelaxed = (name: string, relax: Relax) => (name.length > MAX_NAME_CHARS ? null : matchOn(programFor(relax), name))
+  const matchWithStats = (name: string, relax: Relax = {}) => {
+    let steps = 0
+    const result = name.length > MAX_NAME_CHARS ? null : matchOn(countingReads(programFor(relax), () => steps++), name)
+    return { result, steps }
+  }
+  return { pattern, parts, match: (name) => matchRelaxed(name, {}), matchRelaxed, matchWithStats }
 }

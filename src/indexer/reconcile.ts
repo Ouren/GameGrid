@@ -50,8 +50,12 @@ type Data = Record<string, unknown>
 type Op = { id?: FileRecord['id']; data: Data; event?: { type: EventType; fromPath?: string; toPath?: string } }
 
 const nowIso = () => new Date().toISOString()
+/** How an id was stored when it was read as a number, which rounds ids over 2^53. */
+const roundedId = (fileId: string) => fileId.split(':').map((part) => String(Number(part))).join(':')
+const sameFileId = (stored: string | null, now: string | null) =>
+  stored === now || (stored !== null && now !== null && stored === roundedId(now))
 const sameFingerprint = (rec: FileRecord, st: FileStat) =>
-  rec.size === st.size && rec.mtimeMs === st.mtimeMs && (rec.fileId ?? null) === (st.fileId ?? null)
+  rec.size === st.size && rec.mtimeMs === st.mtimeMs && sameFileId(rec.fileId ?? null, st.fileId ?? null)
 
 function fieldsFor(st: FileStat) {
   const name = st.rel.slice(st.rel.lastIndexOf('/') + 1)
@@ -228,6 +232,8 @@ export async function reconcileRoot(opts: {
         data.class = c.class
         data.assetType = c.assetType
       }
+      // An index from before ids were exact: store the exact one. Not a change to the file.
+      if ((rec.fileId ?? null) !== (st.fileId ?? null)) data.fileId = st.fileId ?? null
       let event: Op['event']
       if (rec.status !== 'present') {
         data.status = 'present'
@@ -285,6 +291,9 @@ export async function reconcileRoot(opts: {
   // a fresh copy has a new modified time and must not inherit a deleted original's record.
   const idKey = (fileId: string | null | undefined, size: number, mtimeMs: number) => (fileId ? `${fileId}|${size}|${mtimeMs}` : null)
   take(matchUnique(vanished, adds, (r) => idKey(r.fileId, r.size, r.mtimeMs), (s) => idKey(s.fileId, s.size, s.mtimeMs)))
+  // Then what is left against ids stored rounded, for a file moved before the first scan that stores
+  // its exact id. Still one candidate on each side: two ids that round alike stay unmatched here.
+  take(matchUnique(vanished, adds, (r) => idKey(r.fileId, r.size, r.mtimeMs), (s) => idKey(s.fileId && roundedId(s.fileId), s.size, s.mtimeMs)))
 
   // 4. Hash what is new or changed, plus files moved by identity whose content may have changed.
   const hashed = new Map<FileStat, Hashed>()

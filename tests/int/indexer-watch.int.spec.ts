@@ -17,6 +17,7 @@ import {
   fetchEvents,
   fetchFiles,
   findRec,
+  indexMatchesDisk,
   listDisk,
   makeEnv,
   mv,
@@ -43,7 +44,8 @@ const BURSTS = [
 ]
 /** The longest silence of a healthy scan: no progress is sent while a listing of new folders starts, or between write batches. */
 const BURST_STALL_MS = 180_000
-const BURST_CAP_MS = 720_000
+/** The longest the index may take to equal the disk while still making progress. CI runners are far slower. */
+const BURST_CAP_MS = process.env.CI ? 1_200_000 : 600_000
 
 let payload: Payload
 let closePayload: () => Promise<void>
@@ -279,50 +281,55 @@ describe('overflow', () => {
     await indexer.start()
     await probeWatcher(payload, env)
 
-    const reconciledBefore = seen.reconciled
     let progress = 0
     let lastProgress = 'none'
     indexer.on('progress', (p) => {
       progress++
       lastProgress = `${p.filesSeen} seen`
     })
+    const reconciledBefore = seen.reconciled
     for (let d = 0; d < dirs; d++) {
       fs.mkdirSync(`${env.root}/bulk/d${d}`, { recursive: true })
       for (let f = 0; f < 100; f++) fs.writeFileSync(`${env.root}/bulk/d${d}/f${f}.png`, `${d}:${f}`)
     }
     // Whether the OS watcher floods (overflow), trickles or drops events depends on the machine. What must always hold
-    // is that a new scan runs and the index ends up equal to the disk; the overflow path is tested below with events we
-    // control. 'reconciled' fires only when a whole scan ENDS, and on a slow machine one scan of a burst takes many
-    // minutes (measured on 2 loaded cores: events for 62 s, listing to 200 s, then silent database writes to 417 s).
-    // So this waits for as long as the scan shows signs of life (progress events or new records), not for a fixed time.
+    // is that the index ends up equal to the disk with nothing but what the watcher itself does; the guarantee is
+    // proved with a fake watcher in indexer-gap.int.spec.ts, and the overflow path below with events we control. One
+    // finished scan is not enough: it may have listed the folder before the last files. A slow machine takes many
+    // minutes (measured on 2 loaded cores: events for 62 s, listing to 200 s, then silent database writes to 417 s),
+    // so this waits while the scans show signs of life, and fails on silence, on the cap, or on files never indexed.
+    const onDisk = listDisk(env.root).size
     const started = Date.now()
     let signs = ''
     let lastSign = started
-    while (seen.reconciled === reconciledBefore) {
-      const indexed = (await payload.count({ collection: 'files', where: { sourceId: { equals: env.sourceId } } })).totalDocs
-      const now = `${progress}/${indexed}`
+    for (;;) {
+      const indexed = (await payload.count({ collection: 'files', where: { and: [{ sourceId: { equals: env.sourceId } }, { status: { equals: 'present' } }] } })).totalDocs
+      // The full comparison reads every record, so only once the count says it could succeed.
+      if (indexed === onDisk && (await indexMatchesDisk(payload, env.sourceId, env.root)).length === 0) break
+      const now = `${progress}/${seen.reconciled}/${indexed}`
       if (now !== signs) {
         signs = now
         lastSign = Date.now()
       }
       const stalled = Date.now() - lastSign > BURST_STALL_MS
       if (stalled || Date.now() - started > BURST_CAP_MS) {
+        const problems = await indexMatchesDisk(payload, env.sourceId, env.root)
         throw new Error(
-          `no reconcile after the burst: ${stalled ? `no sign of life for ${BURST_STALL_MS / 1000} s` : `still going after ${BURST_CAP_MS / 1000} s`} ` +
-            `(overflow events: ${seen.overflow}, progress events: ${progress} (last: ${lastProgress}), records: ${indexed} of ${listDisk(env.root).size} files on disk)`,
+          `index != disk after the burst: ${stalled ? `STALLED, no sign of life for ${BURST_STALL_MS / 1000} s` : `CAP, still working after ${BURST_CAP_MS / 1000} s`}; ` +
+            `${indexed} records present of ${onDisk} files on disk, ${problems.length} differences (first: ${problems.slice(0, 3).join('; ')}); ` +
+            `scans finished since the burst: ${seen.reconciled - reconciledBefore}, overflow events: ${seen.overflow}, progress events: ${progress} (last: ${lastProgress})`,
         )
       }
       await new Promise((r) => setTimeout(r, 500))
     }
-    await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 150_000 })
-    expect((await fetchFiles(payload, env.sourceId)).length).toBeGreaterThanOrEqual(dirs * 100 + 10)
+    expect(onDisk).toBeGreaterThanOrEqual(dirs * 100)
   }
 
   for (const { label, dirs, run } of BURSTS) {
     it.runIf(run)(
       `about ${label} files created fast: a new scan follows (with or without an overflow) and index == disk`,
       () => burst(dirs),
-      BURST_CAP_MS + 240_000, // must outlast the waits inside, so their errors are the ones shown
+      BURST_CAP_MS + 240_000, // must outlast the wait inside, so its error is the one shown
     )
   }
 })

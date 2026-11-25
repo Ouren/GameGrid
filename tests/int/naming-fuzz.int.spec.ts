@@ -2,7 +2,8 @@
  * Naming gate, fuzz part (docs/contracts/naming-and-audits.md, Gate): seeded random patterns and names against our own
  * compiler and matcher. Every case must finish within 50 ms; compiling may throw only NamingError (with a column), and
  * matching, evaluating and schema parsing must not throw at all. The matcher must be linear in the name's length, shown by
- * doubling it. Deterministic: case i uses a PRNG seeded with BASE_SEED + i; set FUZZ_SEED to explore elsewhere.
+ * doubling it and counting the matcher's steps (timing ratios only under GG_PERF=1: a shared runner cannot prove them).
+ * Deterministic: case i uses a PRNG seeded with BASE_SEED + i; set FUZZ_SEED to explore elsewhere.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -272,12 +273,15 @@ function growth(compiled: CompiledPattern, short: string, long: string, relax: R
   return { ratio: median(pairs.map(([a, b]) => b / a)), shortMs: median(pairs.map(([a]) => a)), longMs: median(pairs.map(([, b]) => b)) }
 }
 
+/** A pattern whose longest possible match is short: the matcher stops there however long the name is. */
+const BOUNDED = new Set(['overlapping choices'])
+
 /** Patterns and names built to make a backtracking matcher blow up: many ways to be partway through, and a late mismatch. */
 const HOSTILE: [string, string, (n: number) => string][] = [
   ['free words with repeated separators', '{a:pascal}_{b:pascal}_{c:pascal}_{d:pascal}_{e:pascal}', (n) => 'Aa'.repeat(n / 2 - 1) + 'A!'],
   ['any, then a literal tail', '{a:any}ZZZZZZZZZZZZZZZZ', (n) => 'Z'.repeat(n - 1) + '!'],
   ['snake with many joiners', 'T_{a:snake}.{ext:png}', (n) => 'T_' + 'a_'.repeat((n - 3) >> 1) + '!'],
-  ['twelve optional tokens', Array.from({ length: 12 }, (_, i) => `_{t${i}?:upper}`).join('').slice(1), (n) => 'A_'.repeat(n / 2 - 1) + 'A!'],
+  ['twelve optional tokens', Array.from({ length: 12 }, (_, i) => `_{t${i}?:upper}`).join('').slice(1), (n) => `${Array.from({ length: 11 }, () => 'A'.repeat(Math.floor(n / 12) - 1)).join('_')}_`.padEnd(n - 1, 'A') + '!'],
   ['overlapping choices', Array.from({ length: 8 }, (_, i) => `{c${i}:a|aa|aaa}`).join('_'), (n) => 'a'.repeat(n - 1) + '!'],
   ['long number padding', '{a:pascal}_{n:v####################}', (n) => 'A_v' + '1'.repeat(n - 4) + '!'],
 ]
@@ -296,7 +300,7 @@ describe('the matcher is linear in the name length', () => {
   })
 
   for (const [label, pattern, make] of HOSTILE) {
-    it(`${label}: doubling the name roughly doubles the time, never squares it`, () => {
+    it(`${label}: doubling the name at most doubles the matcher's steps`, () => {
       let compiled: CompiledPattern
       try {
         compiled = compilePattern(pattern)
@@ -304,18 +308,47 @@ describe('the matcher is linear in the name length', () => {
         expect(e, 'an ambiguous pattern is refused, which is also safe').toBeInstanceOf(NamingError)
         return
       }
-      for (const relax of [{}, { case: true, separators: true, padding: true, choice: true }]) {
+      for (const relax of RELAXES) {
         const short = make(500)
         const long = make(1000) // the matcher ignores names over 1024 characters
         expect(long.length).toBeLessThanOrEqual(1024)
+        const a = compiled.matchWithStats(short, relax)
+        const b = compiled.matchWithStats(long, relax)
+        // The counted run is the real matcher: it gives the same answer.
+        expect(b.result).toEqual(compiled.matchRelaxed(long, relax))
+        if (BOUNDED.has(label) && !relax.choice) {
+          // Nothing past the longest possible match is looked at: the work does not depend on the length at all.
+          expect(a.steps, `${JSON.stringify(relax)}: the counter is wired up`).toBeGreaterThan(0)
+          expect(b.steps, `${JSON.stringify(relax)}: steps do not grow`).toBe(a.steps)
+        } else if (!BOUNDED.has(label)) {
+          // Every other hostile name goes wrong only at its end, so the whole of it is read: a counter that is not
+          // wired up, or a matcher that gave up early, cannot pass by counting almost nothing.
+          expect(a.steps, `${JSON.stringify(relax)}: steps for ${short.length} characters`).toBeGreaterThanOrEqual(short.length)
+          expect(b.steps, `${JSON.stringify(relax)}: steps for ${long.length} characters`).toBeGreaterThanOrEqual(long.length)
+        }
+        // Linear is a factor of 2; quadratic would be 4. Counted, so the same on every machine.
+        expect(b.steps / a.steps, `${JSON.stringify(relax)}: ${a.steps} steps -> ${b.steps}`).toBeLessThanOrEqual(2.2)
+        expect(timed(() => void compiled.matchRelaxed(long, relax))).toBeLessThan(LIMIT)
+      }
+    }, 60_000)
+
+    // The clock as a second opinion, on a quiet machine only: it also sees work outside the counted steps.
+    it.runIf(process.env.GG_PERF === '1')(`${label}: doubling the name roughly doubles the time (GG_PERF)`, () => {
+      let compiled: CompiledPattern
+      try {
+        compiled = compilePattern(pattern)
+      } catch {
+        return
+      }
+      for (const relax of [{}, { case: true, separators: true, padding: true, choice: true }]) {
+        const short = make(500)
+        const long = make(1000)
         compiled.matchRelaxed(long, relax) // build the program outside the measurement
         let reps = 4
         // Enough repetitions that a round is well above the clock's noise, judged on the least disturbed of three runs.
         while (Math.min(...[1, 2, 3].map(() => cost(compiled, short, relax, reps))) < 8 && reps < 4096) reps *= 2
         const g = growth(compiled, short, long, relax, reps)
-        // Linear is a factor of 2 (plus noise); quadratic would be 4, exponential far more.
         expect(g.ratio, `${JSON.stringify(relax)}: median ratio ${g.ratio.toFixed(2)} (${g.shortMs.toFixed(1)} ms -> ${g.longMs.toFixed(1)} ms for ${reps} runs)`).toBeLessThan(3.2)
-        expect(timed(() => void compiled.matchRelaxed(long, relax))).toBeLessThan(LIMIT)
       }
     }, 60_000)
   }

@@ -13,9 +13,15 @@ The lead keeps this file up to date during the night. The newest state is at the
 - **Latest GitHub build:**
   - macOS and Linux pass.
   - Windows fails one test: 10k files indexed. It's a real indexer gap, and the fix is queued below.
-- **In progress: task tracking T1** (local producer tasks, on branch `v1/tasks-t1`, not merged).
-  - Every functional check passes on the frozen code: 1,547 unit tests and 164 packaged-app tests.
-  - It **failed the speed bar** with 20k tasks that have long descriptions: lists took 0.5–0.8 s, against 0.3 s. The fix (round 2) is under way. Then come a re-measure, one more full gate, the merge and the push.
+- **Merged and pushed: task tracking T1** (local producer tasks; `main` 0dd54fc, about 02:40).
+  - The full gate passed on the frozen code: 1,551 unit tests and 164 packaged-app tests, with no files newer than the build.
+  - Speed with 20k tasks, long and short descriptions: every first page in 300 ms or less, and no freeze over 250 ms. It took two rounds of fixes: one-page SQL queries, an FTS trigram search index, and index trimming.
+  - New for you: descriptions, assignees, priority, due dates, labels, milestones, linked files, a board (keyboard too), My tasks and its home card, saved task views, comments, history, and "needs changes" offering a task.
+  - **GitHub Actions on this merge:**
+    - macOS and Linux **pass**.
+    - Windows fails 2 naming "doubles, never squares" timing tests: ratios of 3.26 and 3.37 on the shared runner, against a 3.2 limit.
+    - The fix: those tests switch to counting matcher steps (deterministic), with wall-clock checked only in perf runs. It's on `v1/indexer-gap`.
+  - One known flaky test under load: indexer "renamed duplicates" (passes alone 3/3). It's with File IO.
 - **Next: the indexer gap,** where the first files of a burst were never indexed. File IO found the cause: after an empty scan, nothing rescans. The fix:
   - (a) a scan once the watcher is ready;
   - (b) one follow-up scan after every scan a file change triggers.
