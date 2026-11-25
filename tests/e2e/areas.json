@@ -20,7 +20,7 @@
     { "paths": ["src/payload-types.ts"], "why": "types only; typecheck covers them" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/api/graphql*/**", "src/app/(payload)/custom.scss"], "why": "no spec visits the admin or GraphQL pages" },
     { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
-    { "paths": ["scripts/gate.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs"], "why": "tooling that is not part of the app" }
+    { "paths": ["scripts/gate.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
