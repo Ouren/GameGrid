@@ -50,8 +50,11 @@ export const notesBeforeValidate: CollectionBeforeValidateHook = async ({ data, 
     // The author: whoever the caller says, else the current profile.
     if (idOf(data.profile) === undefined && cookie) data.profile = Number(cookie)
   } else {
-    // Only the author may change a note (when we can tell who is asking).
-    if (cookie && author && cookie !== author) throw new NoteValidationError('not-author', 'Only the author can change this note.', 'profile')
+    // Only the author may change a note (when we can tell who is asking). One exception: deleting
+    // a task tombstones its comments, whoever wrote them. `req.context` is set by server code only
+    // (nothing in a request's body or headers reaches it), and it permits a tombstone, no other change.
+    const taskDeleted = req?.context?.ggTaskDelete === true && data.deleted === true
+    if (!taskDeleted && cookie && author && cookie !== author) throw new NoteValidationError('not-author', 'Only the author can change this note.', 'profile')
     // The author never changes.
     if ('profile' in data && idOf(data.profile) !== author) throw new NoteValidationError('author-fixed', 'The author of a note cannot be changed.', 'profile')
     if (originalDoc?.deleted && data.deleted === false) throw new NoteValidationError('cannot-restore', 'A deleted note cannot be restored.', 'deleted')
@@ -77,7 +80,7 @@ export const notesBeforeValidate: CollectionBeforeValidateHook = async ({ data, 
     const p = await req.payload.findByID({ collection: 'notes', id: parent, depth: 0, req })
     data.target = p.target
   } else if (!(data.target ?? originalDoc?.target)) {
-    throw new NoteValidationError('needs-target', 'A note that starts a thread needs a target (an asset or a version).', 'target')
+    throw new NoteValidationError('needs-target', 'A note that starts a thread needs a target (an asset, a version or a task).', 'target')
   }
   return data
 }

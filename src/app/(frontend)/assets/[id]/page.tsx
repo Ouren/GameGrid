@@ -54,7 +54,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
         <Title order={2} size="h3" id="at-h" mb="xs">
           Tasks
         </Title>
-        <TaskList tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ assetId: id }} />
+        <TaskList projectId={tasks.projectId} tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ assetId: id }} />
       </section>
         </Stack>
       }

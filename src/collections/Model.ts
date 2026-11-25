@@ -8,6 +8,10 @@ import { ValidationError } from 'payload'
 
 import { customFieldsHook, fieldDefinitionHook } from '../model/customFields'
 import { defaultSourceProject, ignoreSchema, mappingsSchema } from '../model/folderSources'
+// The limits are enforced, with clearer messages, by src/tasks; maxRows here is the backstop.
+import { TASK_LIMITS } from '../tasks/constants'
+import { taskHooks } from '../tasks/hooks'
+import { assignTaskRef, optionalDay } from './TaskCollections'
 import { notesBeforeDelete, notesBeforeValidate } from '../model/notes'
 import { normalizeTagName, targetKeyOf } from '../model/tags'
 import { APP_DATA_MESSAGE, currentOs, rootHoldsAppData } from '../storage'
@@ -142,12 +146,41 @@ export const Tasks: CollectionConfig = {
   slug: 'tasks',
   admin: { useAsTitle: 'title' },
   access: open,
-  hooks: { beforeValidate: [customFieldsHook('tasks')] },
+  // The default sort, the list's filters, and the date views. (Assignees, labels and files share
+  // tasks_rels; its composite index for "my tasks" is written by hand in the migration.)
+  indexes: [{ fields: ['project', 'status'] }, { fields: ['project', 'dueDate'] }, { fields: ['project', 'updatedAt'] }],
+  // The task rules, the change log and the tombstoning of comments are src/tasks'.
+  hooks: { ...taskHooks, beforeValidate: [...taskHooks.beforeValidate, customFieldsHook('tasks')], beforeChange: [assignTaskRef] },
   fields: [
     { name: 'project', type: 'relationship', relationTo: 'projects', required: true },
+    // The task's lasting number (GGT-<ref>), assigned on create and never reused. Required of every
+    // row, but not NOT NULL in the database: adding that would rebuild the table.
+    {
+      name: 'ref',
+      type: 'number',
+      unique: true,
+      admin: { readOnly: true },
+      access: { create: () => false, update: () => false },
+      validate: (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 1) || 'is assigned by the app',
+    },
+    // 1-256 characters, checked by src/tasks only when the title changes: an older, longer title
+    // must not stop a status change.
     { name: 'title', type: 'text', required: true },
-    { name: 'owner', type: 'text' },
+    /** Rich text. Only src/tasks validates it (the note body allowlist). */
+    { name: 'description', type: 'json' },
+    // The description's words, for the text filter. Derived by src/tasks on every save; a request
+    // cannot set it.
+    { name: 'descriptionText', type: 'textarea', admin: { hidden: true }, access: { create: () => false, update: () => false } },
+    // Free text from before assignees existed. Read-only from now on.
+    { name: 'owner', type: 'text', label: 'Owner (text)', admin: { readOnly: true }, access: { create: () => false, update: () => false } },
     { name: 'status', type: 'select', options: ['todo', 'in-progress', 'blocked', 'done'], defaultValue: 'todo', required: true },
+    { name: 'priority', type: 'select', options: ['none', 'low', 'medium', 'high', 'urgent'], defaultValue: 'none', required: true },
+    /** A calendar day, YYYY-MM-DD. */
+    { name: 'dueDate', type: 'text', validate: optionalDay },
+    { name: 'assignees', type: 'relationship', relationTo: 'profiles', hasMany: true, maxRows: TASK_LIMITS.assignees },
+    { name: 'labels', type: 'relationship', relationTo: 'task-labels', hasMany: true, maxRows: TASK_LIMITS.labels },
+    { name: 'milestone', type: 'relationship', relationTo: 'milestones', index: true },
+    { name: 'files', type: 'relationship', relationTo: 'files', hasMany: true, maxRows: TASK_LIMITS.files },
     { name: 'asset', type: 'relationship', relationTo: 'assets' },
     { name: 'version', type: 'relationship', relationTo: 'versions' },
     customFields,
@@ -166,7 +199,7 @@ export const Notes: CollectionConfig = {
   fields: [
     { name: 'body', type: 'json', required: true, validate: isDoc },
     { name: 'parent', type: 'relationship', relationTo: 'notes' },
-    { name: 'target', type: 'relationship', relationTo: ['assets', 'versions'] },
+    { name: 'target', type: 'relationship', relationTo: ['assets', 'versions', 'tasks'] },
     /** The author. Set when the note is created and never changed afterwards. */
     { name: 'profile', type: 'relationship', relationTo: 'profiles', admin: { readOnly: true } },
     /** A tombstone: the body is blanked and the replies stay in the thread. Cannot be undone. */

@@ -7,7 +7,7 @@ import React, { useState, useTransition } from 'react'
 
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { CustomValues, FieldDef } from './CustomFieldsForm'
-import { createTask, deleteTask, updateTask } from './entityActions'
+import { apiSend } from './taskApi'
 import { TASK_STATUS_LABEL } from './taskStatus'
 
 const STATUS_GLYPH: Record<string, string> = { todo: '○', 'in-progress': '◑', blocked: '■', done: '✓' }
@@ -16,11 +16,18 @@ const STATUS_COLOR: Record<string, string> = { todo: 'gray', 'in-progress': 'blu
 export interface TaskRow {
   id: number
   title: string
+  /** The pre-T1 free-text owner: read-only. */
   owner: string
   status: string
   assetId: number | null
   versionId: number | null
   customFields: CustomValues
+}
+/** What a panel links new tasks to: its page's asset, version or file. */
+export interface FixedLink {
+  assetId?: number
+  versionId?: number
+  fileId?: number
 }
 export interface LinkOption {
   id: number
@@ -29,7 +36,6 @@ export interface LinkOption {
 
 interface Draft {
   title: string
-  owner: string
   status: string
   assetId: string
   versionId: string
@@ -38,15 +44,16 @@ interface Draft {
 
 const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }): Draft => ({
   title: t?.title ?? '',
-  owner: t?.owner ?? '',
   status: t?.status ?? 'todo',
   assetId: String(t?.assetId ?? fixed?.assetId ?? ''),
   versionId: String(t?.versionId ?? fixed?.versionId ?? ''),
   cf: t?.customFields ?? {},
 })
 
-function TaskForm({ task, assets, versions, defs, fixed, onDone, onCancel }: { task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: { assetId?: number; versionId?: number }; onDone: () => void; onCancel?: () => void }) {
-  const [d, setD] = useState<Draft>(() => toDraft(task, fixed))
+function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCancel }: { projectId: number; task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink; onDone: () => void; onCancel?: () => void }) {
+  const [d, setD] = useState<Draft>(() => toDraft(task, task ? undefined : fixed))
+  /** The task as it was when this form opened: an edit sends only what differs from it. */
+  const [opened] = useState(d)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [pending, start] = useTransition()
@@ -56,21 +63,32 @@ function TaskForm({ task, assets, versions, defs, fixed, onDone, onCancel }: { t
     start(async () => {
       setError(null)
       setFieldErrors({})
+      const customFields = customFieldsToSend(defs, task?.customFields, d.cf)
       const input = {
-        title: d.title,
-        owner: d.owner,
+        title: d.title.trim(),
         status: d.status,
-        assetId: d.assetId ? Number(d.assetId) : null,
-        versionId: d.versionId ? Number(d.versionId) : null,
-        customFields: customFieldsToSend(defs, task?.customFields, d.cf),
+        asset: d.assetId ? Number(d.assetId) : null,
+        version: d.versionId ? Number(d.versionId) : null,
+        ...(customFields ? { customFields } : {}),
       }
-      const r = task ? await updateTask(task.id, input) : await createTask(input)
+      // So that saving a typo never puts back a status that was changed in the meantime.
+      const changed = {
+        ...(d.title !== opened.title ? { title: input.title } : {}),
+        ...(d.status !== opened.status ? { status: input.status } : {}),
+        ...(d.assetId !== opened.assetId ? { asset: input.asset } : {}),
+        ...(d.versionId !== opened.versionId ? { version: input.version } : {}),
+        ...(customFields && JSON.stringify(d.cf) !== JSON.stringify(opened.cf) ? { customFields } : {}),
+      }
+      if (task && !Object.keys(changed).length) return onDone()
+      const r = task
+        ? await apiSend(`/api/tasks/${task.id}`, 'PATCH', changed, 'Could not save the task.')
+        : await apiSend('/api/tasks', 'POST', { ...input, project: projectId, ...(fixed?.fileId ? { files: [fixed.fileId] } : {}) }, 'Could not create the task.')
       if (r.ok) {
         if (!task) setD(toDraft(undefined, fixed))
         onDone()
       } else {
         setError(r.error)
-        setFieldErrors(r.fieldErrors)
+        setFieldErrors(Object.fromEntries(Object.entries(r.fieldErrors).map(([k, v]) => [k.replace(/^customFields./, ''), v])))
       }
     })
 
@@ -85,8 +103,7 @@ function TaskForm({ task, assets, versions, defs, fixed, onDone, onCancel }: { t
     >
       <Stack gap="xs" maw={640}>
         <Group align="flex-end" gap="xs">
-          <TextInput label="Title" data-testid="task-title" value={d.title} maxLength={200} error={fieldErrors.title} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
-          <TextInput label="Owner" data-testid="task-owner" value={d.owner} maxLength={100} onChange={(e) => setD({ ...d, owner: e.currentTarget.value })} />
+          <TextInput label="Title" data-testid="task-title" value={d.title} maxLength={256} error={fieldErrors.title} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
           <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => setD({ ...d, status: e.currentTarget.value })} data={Object.entries(TASK_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
         </Group>
         {fixed ? null : (
@@ -116,11 +133,24 @@ function TaskForm({ task, assets, versions, defs, fixed, onDone, onCancel }: { t
   )
 }
 
+/** /tasks: the full form for a new task, behind a button. The list is told to read itself again. */
+export function NewTask({ projectId, assets, versions, defs }: { projectId: number; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <Button variant="default" aria-expanded={open} data-testid="task-new" onClick={() => setOpen((o) => !o)} mb="xs">
+        New task
+      </Button>
+      {open ? <TaskForm projectId={projectId} assets={assets} versions={versions} defs={defs} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} /> : null}
+    </div>
+  )
+}
+
 /**
  * Tasks: create, edit and delete. Used on the /tasks page (every task, link chosen in the form) and as a
  * panel on asset and version pages (`fixed` links new tasks to that page's asset or version).
  */
-export function TaskList({ tasks, assets, versions, defs, fixed }: { tasks: TaskRow[]; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: { assetId?: number; versionId?: number } }) {
+export function TaskList({ projectId, tasks, assets, versions, defs, fixed }: { projectId: number; tasks: TaskRow[]; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink }) {
   const router = useRouter()
   const [editing, setEditing] = useState<number | null>(null)
   const [confirming, setConfirming] = useState<number | null>(null)
@@ -132,16 +162,16 @@ export function TaskList({ tasks, assets, versions, defs, fixed }: { tasks: Task
 
   const remove = (id: number) =>
     start(async () => {
-      const r = await deleteTask(id)
+      const r = await apiSend(`/api/tasks/${id}`, 'DELETE', undefined, 'Could not delete the task.')
       if (r.ok) {
         setConfirming(null)
         refresh()
-      } else setError(r.error ?? 'Could not delete the task.')
+      } else setError(r.error)
     })
 
   return (
     <Stack gap="sm" data-testid="task-list">
-      <TaskForm assets={assets} versions={versions} defs={defs} fixed={fixed} onDone={refresh} />
+      <TaskForm projectId={projectId} assets={assets} versions={versions} defs={defs} fixed={fixed} onDone={refresh} />
       {error ? (
         <Text size="sm" c="red" role="alert" data-testid="task-delete-error">
           {error}
@@ -156,18 +186,18 @@ export function TaskList({ tasks, assets, versions, defs, fixed }: { tasks: Task
           {tasks.map((t) => (
             <li key={t.id} data-testid="task-row" data-id={t.id} data-status={t.status} style={{ padding: '6px 0', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
               {editing === t.id ? (
-                <TaskForm task={t} assets={assets} versions={versions} defs={defs} fixed={fixed} onDone={() => { setEditing(null); refresh() }} onCancel={() => setEditing(null)} />
+                <TaskForm projectId={projectId} task={t} assets={assets} versions={versions} defs={defs} fixed={fixed} onDone={() => { setEditing(null); refresh() }} onCancel={() => setEditing(null)} />
               ) : (
                 <Group gap="xs">
                   <Badge variant="light" color={STATUS_COLOR[t.status]} data-testid="task-status-badge" data-status={t.status} aria-label={`Status: ${TASK_STATUS_LABEL[t.status] ?? t.status}`}>
                     <span aria-hidden="true">{STATUS_GLYPH[t.status]}</span> {TASK_STATUS_LABEL[t.status] ?? t.status}
                   </Badge>
-                  <Text span fw={600} data-testid="task-row-title">
+                  <Link className="gg-link" href={`/tasks/${t.id}`} data-testid="task-row-title" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                     {t.title}
-                  </Text>
+                  </Link>
                   {t.owner ? (
                     <Text span size="sm" c="dimmed" data-testid="task-row-owner">
-                      {t.owner}
+                      Owner (text): {t.owner}
                     </Text>
                   ) : null}
                   {t.assetId && assetName.get(t.assetId) ? (
@@ -186,7 +216,7 @@ export function TaskList({ tasks, assets, versions, defs, fixed }: { tasks: Task
                   {confirming === t.id ? (
                     <>
                       <Text span size="sm">
-                        Delete this task?
+                        Delete this task and its comments?
                       </Text>
                       <Button size="compact-sm" color="red" loading={pending} data-testid="task-delete-confirm" onClick={() => remove(t.id)}>
                         Yes, delete

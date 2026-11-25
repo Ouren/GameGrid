@@ -16,7 +16,8 @@ import config from '@/payload.config'
 import { currentProjectId } from './serverHelpers'
 import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
 
-export type ActionResult = { ok: true; changed: boolean } | { ok: false; error: string }
+/** `taskId`: the task this review created. `openLinkedTasks`: on approval, the unfinished tasks linked to the version. */
+export type ActionResult = { ok: true; changed: boolean; taskId?: number; openLinkedTasks?: number[] } | { ok: false; error: string }
 
 async function currentProfileId(payload: Awaited<ReturnType<typeof getPayload>>): Promise<number | string | null> {
   try {
@@ -31,17 +32,18 @@ async function currentProfileId(payload: Awaited<ReturnType<typeof getPayload>>)
 
 const asId = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null)
 
-export async function changeReview(versionId: number, status: string, note: string): Promise<ActionResult> {
+export async function changeReview(versionId: number, status: string, note: string, createTask = false): Promise<ActionResult> {
   const id = asId(versionId)
   if (id === null) return { ok: false, error: 'That version does not exist.' }
   if (!isReviewStatus(status)) return { ok: false, error: 'Choose pending, needs changes or approved.' }
   try {
     const payload = await getPayload({ config: await config })
-    const r = await setReviewStatus(payload, id, status, { note: String(note ?? ''), profileId: await currentProfileId(payload) })
+    const r = await setReviewStatus(payload, id, status, { note: String(note ?? ''), profileId: await currentProfileId(payload), createTask: createTask === true && status === 'needs-changes' })
     revalidatePath(`/versions/${id}`)
+    revalidatePath('/tasks')
     revalidatePath('/versions')
     revalidatePath('/files')
-    return { ok: true, changed: r.changed }
+    return { ok: true, changed: r.changed, taskId: r.taskId === undefined ? undefined : Number(r.taskId), openLinkedTasks: r.openLinkedTasks?.map(Number) }
   } catch (e) {
     return { ok: false, error: e instanceof ReviewError ? e.message : 'Could not save the review.' }
   }

@@ -4,14 +4,17 @@ import { Button, Group, Popover, Text, TextInput, UnstyledButton } from '@mantin
 import React, { useEffect, useRef, useState } from 'react'
 
 import { MAX_VIEWS } from '@/prefs/filterState'
-import type { SavedView } from '@/prefs/filterState'
 
-type Snapshot = Omit<SavedView, 'id' | 'name'>
+/** What every kind of saved view has; the rest is whatever the screen saves under the name. */
+interface Named {
+  id: string
+  name: string
+}
 
 const newId = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`)
 
 /** Why a name cannot be used, or null. Names are 1 to 60 characters and unique (ignoring case) per profile. */
-function nameProblem(name: string, views: SavedView[], exceptId?: string): string | null {
+function nameProblem(name: string, views: readonly Named[], exceptId?: string): string | null {
   const n = name.trim()
   if (!n) return 'Give the view a name.'
   if (n.length > 60) return 'Use at most 60 characters.'
@@ -28,18 +31,21 @@ const SEARCH_FROM = 8
  * many views there are (up to 50): the list scrolls inside the menu and can be searched. Pick a name to
  * apply it; save the current state, rename, or delete (after a confirmation).
  */
-export function SavedViews({
+export function SavedViews<V extends Named>({
   views,
+  otherCount = 0,
   activeId,
   snapshot,
   onApply,
   onChange,
 }: {
-  views: SavedView[]
+  views: V[]
+  /** Views of other kinds kept in the same list: they count against the same limit. */
+  otherCount?: number
   activeId: string | null
-  snapshot: () => Snapshot
-  onApply: (v: SavedView) => void
-  onChange: (next: SavedView[]) => void
+  snapshot: () => Omit<NoInfer<V>, 'id' | 'name'>
+  onApply: (v: V) => void
+  onChange: (next: V[]) => void
 }) {
   const [opened, setOpened] = useState(false)
   const [find, setFind] = useState('')
@@ -78,10 +84,10 @@ export function SavedViews({
   }
 
   const save = () => {
-    if (views.length >= MAX_VIEWS) return setError(`You can keep up to ${MAX_VIEWS} saved views. Delete one first.`)
+    if (views.length + otherCount >= MAX_VIEWS) return setError(`You can keep up to ${MAX_VIEWS} saved views. Delete one first.`)
     const problem = nameProblem(name, views)
     if (problem) return setError(problem)
-    const view: SavedView = { id: newId(), name: name.trim(), ...snapshot() }
+    const view = { id: newId(), name: name.trim(), ...snapshot() } as V
     onChange([...views, view])
     onApply(view)
     setName('')
@@ -91,7 +97,7 @@ export function SavedViews({
     setError(null)
     setNote(`Saved view "${view.name}".`)
   }
-  const rename = (v: SavedView) => {
+  const rename = (v: V) => {
     const problem = nameProblem(renameTo, views, v.id)
     if (problem) return setError(problem)
     onChange(views.map((x) => (x.id === v.id ? { ...x, name: renameTo.trim() } : x)))
@@ -100,7 +106,7 @@ export function SavedViews({
     setError(null)
     setNote(`Renamed to "${renameTo.trim()}".`)
   }
-  const remove = (v: SavedView) => {
+  const remove = (v: V) => {
     onChange(views.filter((x) => x.id !== v.id))
     keepFocus()
     setConfirming(null)

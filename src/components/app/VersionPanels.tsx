@@ -1,30 +1,56 @@
 'use client'
 
-import { Alert, Button, Group, NativeSelect, Stack, Text, TextInput } from '@mantine/core'
+import { Alert, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput } from '@mantine/core'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useState, useTransition } from 'react'
+import React, { useRef, useState, useTransition } from 'react'
 
 import { REVIEW_ORDER, REVIEW_UI } from './ReviewBadge'
 import type { ReviewStatusUi } from './ReviewBadge'
 import { changeReview, markPublished } from './reviewActions'
 import type { ActionResult } from './reviewActions'
+import { markTasksDone } from './taskApi'
 
 const say = (r: ActionResult, ok: string, same: string) => (r.ok ? (r.changed ? ok : same) : r.error)
 
 /** Set the review status of a version, with an optional note. The history list is rendered by the page. */
-export function ReviewPanel({ versionId, status }: { versionId: number; status: string }) {
+export function ReviewPanel({ versionId, status, createTaskDefault = true }: { versionId: number; status: string; /** The project's "create a task for requested changes" setting. */ createTaskDefault?: boolean }) {
   const router = useRouter()
   const [choice, setChoice] = useState<ReviewStatusUi>((status in REVIEW_UI ? status : 'pending') as ReviewStatusUi)
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [pending, start] = useTransition()
+  // Ticked only on the change into "needs changes": a follow-up note must not make a second task by default.
+  const tickedByDefault = createTaskDefault && status !== 'needs-changes'
+  const [ticked, setTicked] = useState<boolean | null>(null)
+  const makeTask = ticked ?? tickedByDefault
+  const [made, setMade] = useState<number | null>(null)
+  const [openTasks, setOpenTasks] = useState<number[]>([])
+  const [closing, setClosing] = useState(false)
+  const save = useRef<HTMLButtonElement>(null)
+
+  const closeTasks = async () => {
+    if (closing) return
+    setClosing(true)
+    // The prompt is about to go: put focus somewhere that stays.
+    save.current?.focus()
+    const left = await markTasksDone(openTasks)
+    setClosing(false)
+    setOpenTasks(left)
+    const done = openTasks.length - left.length
+    setMsg(left.length ? { text: `Marked ${done} done; ${left.length} could not be changed.`, bad: true } : { text: `Marked ${done} task${done === 1 ? '' : 's'} done.`, bad: false })
+    router.refresh()
+  }
 
   const submit = () =>
     start(async () => {
-      const r = await changeReview(versionId, choice, note)
+      const r = await changeReview(versionId, choice, note, choice === 'needs-changes' && makeTask)
       setMsg({ text: say(r, 'Review saved.', 'Nothing changed.'), bad: !r.ok })
       if (r.ok) {
         setNote('')
+        setTicked(null)
+        setMade(r.taskId ?? null)
+        setOpenTasks(r.openLinkedTasks ?? [])
         router.refresh()
       }
     })
@@ -47,15 +73,44 @@ export function ReviewPanel({ versionId, status }: { versionId: number; status: 
           ))}
         </Group>
         <TextInput label="Note (optional)" data-testid="review-note" value={note} maxLength={4000} onChange={(e) => setNote(e.currentTarget.value)} />
+        {choice === 'needs-changes' ? <Checkbox label="Create a task for these changes" data-testid="review-create-task" checked={makeTask} onChange={(e) => setTicked(e.currentTarget.checked)} /> : null}
         <Group>
-          <Button type="submit" loading={pending} data-testid="review-submit">
+          <Button ref={save} type="submit" loading={pending} data-testid="review-submit">
             Save review
           </Button>
         </Group>
         {msg ? (
           <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid="review-message">
             {msg.text}
+            {made !== null && !msg.bad ? (
+              <>
+                {' '}
+                <Link className="gg-link" href={`/tasks/${made}`} data-testid="review-task-link">
+                  Open the new task
+                </Link>
+              </>
+            ) : null}
           </Alert>
+        ) : null}
+        {/* Always there, so the question is announced when it appears. */}
+        <Text size="sm" role="status" style={{ position: 'absolute', left: -9999 }}>
+          {openTasks.length ? `Mark ${openTasks.length} linked task${openTasks.length === 1 ? '' : 's'} done?` : ''}
+        </Text>
+        {openTasks.length ? (
+          <Group gap="xs" role="group" aria-label="Linked tasks" data-testid="review-done-prompt">
+            <Text size="sm" fw={600}>
+              Mark {openTasks.length} linked task{openTasks.length === 1 ? '' : 's'} done?
+            </Text>
+            <Button type="button" size="compact-md" loading={closing} data-testid="review-done-yes" onClick={() => void closeTasks()}>
+              Mark done
+            </Button>
+            <Button type="button" size="compact-md" variant="subtle" data-testid="review-done-no" onClick={() => {
+              save.current?.focus()
+              setOpenTasks([])
+            }}>
+              Not now
+            </Button>
+          </Group>
         ) : null}
       </Stack>
     </form>

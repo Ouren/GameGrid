@@ -8,6 +8,7 @@ import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { NamingSettings } from './NamingSettings'
+import { TaskSettings } from './TaskSettings'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { LENGTH_UNITS } from '@/prefs/schema'
@@ -62,6 +63,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
               ['h-units', 'Units'],
               ['h-fileBrowser', 'File browser'],
               ['h-viewport', '3D viewport'],
+              ['h-tasks', 'Tasks'],
               ['h-naming', 'Naming'],
               ['h-cf', 'Custom fields'],
               ['h-hl', 'Highlights'],
@@ -224,6 +226,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>
+
+      {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
 

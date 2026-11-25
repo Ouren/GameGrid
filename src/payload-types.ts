@@ -80,6 +80,9 @@ export interface Config {
     'audit-runs': AuditRun;
     'audit-run-chunks': AuditRunChunk;
     'audit-waivers': AuditWaiver;
+    milestones: Milestone;
+    'task-labels': TaskLabel;
+    'task-events': TaskEvent;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -109,6 +112,9 @@ export interface Config {
     'audit-runs': AuditRunsSelect<false> | AuditRunsSelect<true>;
     'audit-run-chunks': AuditRunChunksSelect<false> | AuditRunChunksSelect<true>;
     'audit-waivers': AuditWaiversSelect<false> | AuditWaiversSelect<true>;
+    milestones: MilestonesSelect<false> | MilestonesSelect<true>;
+    'task-labels': TaskLabelsSelect<false> | TaskLabelsSelect<true>;
+    'task-events': TaskEventsSelect<false> | TaskEventsSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -581,6 +587,65 @@ export interface AuditWaiver {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "milestones".
+ */
+export interface Milestone {
+  id: number;
+  project: number | Project;
+  title: string;
+  titleKey: string;
+  dueOn?: string | null;
+  state: 'open' | 'closed';
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-labels".
+ */
+export interface TaskLabel {
+  id: number;
+  project: number | Project;
+  name: string;
+  nameKey: string;
+  color: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-events".
+ */
+export interface TaskEvent {
+  id: number;
+  task: number;
+  taskTitle?: string | null;
+  at: string;
+  profile?: (number | null) | Profile;
+  field: string;
+  from?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  to?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "folder-sources".
  */
 export interface FolderSource {
@@ -617,9 +682,26 @@ export interface FolderSource {
 export interface Task {
   id: number;
   project: number | Project;
+  ref?: number | null;
   title: string;
+  description?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  descriptionText?: string | null;
   owner?: string | null;
   status: 'todo' | 'in-progress' | 'blocked' | 'done';
+  priority: 'none' | 'low' | 'medium' | 'high' | 'urgent';
+  dueDate?: string | null;
+  assignees?: (number | Profile)[] | null;
+  labels?: (number | TaskLabel)[] | null;
+  milestone?: (number | null) | Milestone;
+  files?: (number | File)[] | null;
   asset?: (number | null) | Asset;
   version?: (number | null) | Version;
   customFields?:
@@ -658,6 +740,10 @@ export interface Note {
     | ({
         relationTo: 'versions';
         value: number | Version;
+      } | null)
+    | ({
+        relationTo: 'tasks';
+        value: number | Task;
       } | null);
   profile?: (number | null) | Profile;
   deleted?: boolean | null;
@@ -828,6 +914,18 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'audit-waivers';
         value: number | AuditWaiver;
+      } | null)
+    | ({
+        relationTo: 'milestones';
+        value: number | Milestone;
+      } | null)
+    | ({
+        relationTo: 'task-labels';
+        value: number | TaskLabel;
+      } | null)
+    | ({
+        relationTo: 'task-events';
+        value: number | TaskEvent;
       } | null)
     | ({
         relationTo: 'folder-sources';
@@ -1133,6 +1231,46 @@ export interface AuditWaiversSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "milestones_select".
+ */
+export interface MilestonesSelect<T extends boolean = true> {
+  project?: T;
+  title?: T;
+  titleKey?: T;
+  dueOn?: T;
+  state?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-labels_select".
+ */
+export interface TaskLabelsSelect<T extends boolean = true> {
+  project?: T;
+  name?: T;
+  nameKey?: T;
+  color?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-events_select".
+ */
+export interface TaskEventsSelect<T extends boolean = true> {
+  task?: T;
+  taskTitle?: T;
+  at?: T;
+  profile?: T;
+  field?: T;
+  from?: T;
+  to?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "folder-sources_select".
  */
 export interface FolderSourcesSelect<T extends boolean = true> {
@@ -1180,9 +1318,18 @@ export interface VersionsSelect<T extends boolean = true> {
  */
 export interface TasksSelect<T extends boolean = true> {
   project?: T;
+  ref?: T;
   title?: T;
+  description?: T;
+  descriptionText?: T;
   owner?: T;
   status?: T;
+  priority?: T;
+  dueDate?: T;
+  assignees?: T;
+  labels?: T;
+  milestone?: T;
+  files?: T;
   asset?: T;
   version?: T;
   customFields?: T;

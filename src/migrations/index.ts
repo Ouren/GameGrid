@@ -13,6 +13,10 @@ import * as migration_20261125_043130_files_naming_columns from './20261125_0431
 import * as migration_20261125_045222_audit_runs_status_index from './20261125_045222_audit_runs_status_index';
 import * as migration_20261125_045808_audit_run_chunks from './20261125_045808_audit_run_chunks';
 import * as migration_20261125_050000_source_project_backfill from './20261125_050000_source_project_backfill';
+import * as migration_20261125_061441_tasks_t1 from './20261125_061441_tasks_t1';
+import * as migration_20261125_062447_task_ref from './20261125_062447_task_ref';
+import * as migration_20261125_070000_task_assignees_from_owner from './20261125_070000_task_assignees_from_owner';
+import * as migration_20261125_080000_task_search from './20261125_080000_task_search';
 
 export const migrations = [
   {
@@ -88,6 +92,26 @@ export const migrations = [
   {
     up: migration_20261125_050000_source_project_backfill.up,
     down: migration_20261125_050000_source_project_backfill.down,
-    name: '20261125_050000_source_project_backfill'
+    name: '20261125_050000_source_project_backfill',
+  },
+  {
+    up: migration_20261125_061441_tasks_t1.up,
+    down: migration_20261125_061441_tasks_t1.down,
+    name: '20261125_061441_tasks_t1',
+  },
+  {
+    up: migration_20261125_062447_task_ref.up,
+    down: migration_20261125_062447_task_ref.down,
+    name: '20261125_062447_task_ref',
+  },
+  {
+    up: migration_20261125_070000_task_assignees_from_owner.up,
+    down: migration_20261125_070000_task_assignees_from_owner.down,
+    name: '20261125_070000_task_assignees_from_owner',
+  },
+  {
+    up: migration_20261125_080000_task_search.up,
+    down: migration_20261125_080000_task_search.down,
+    name: '20261125_080000_task_search',
   },
 ];

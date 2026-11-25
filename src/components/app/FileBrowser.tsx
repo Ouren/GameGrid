@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
-import { GROUP_BYS, GROUP_LABEL, readFilter, readGroupBy, sameFilter, writeFilter } from '@/prefs/filterState'
+import { GROUP_BYS, GROUP_LABEL, fileViews, readFilter, readGroupBy, sameFilter, taskViews, writeFilter } from '@/prefs/filterState'
 import type { GroupBy } from '@/prefs/filterState'
 import type { FilterGroup, SavedView } from '@/prefs/filterState'
 import { SORT_KEYS } from '@/prefs/schema'
@@ -518,10 +518,11 @@ export function FileBrowser() {
         ) : null}
         <Switch label="Folders" checked={fb.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
         <SavedViews
-          views={fb.savedViews}
-          activeId={activeView && fb.savedViews.some((v) => v.id === activeView) && sameFilter(group, fb.savedViews.find((v) => v.id === activeView)!.filters) ? activeView : null}
+          views={fileViews(fb.savedViews)}
+          otherCount={taskViews(fb.savedViews).length}
+          activeId={activeView && fileViews(fb.savedViews).some((v) => v.id === activeView && sameFilter(group, v.filters)) ? activeView : null}
           snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined, groupBy: groupBy !== 'none' ? groupBy : undefined })}
-          onChange={(next) => set('fileBrowser', { savedViews: next })}
+          onChange={(next) => set('fileBrowser', { savedViews: [...next, ...taskViews(fb.savedViews)] })}
           onApply={(v: SavedView) => {
             set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir })
             urlWith((p) => {

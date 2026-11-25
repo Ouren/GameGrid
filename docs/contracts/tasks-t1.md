@@ -166,3 +166,26 @@ Standing rules:
   - The tombstoning passes `req.context.ggTaskDelete = true`. File IO's `notesBeforeValidate` lets *only* that server-set context through, and *only* for `deleted: true`. It's never readable from a request body or header.
   - The cascade is tested on a task that has someone else's comment.
 - **Deleting a project:** File IO owns the hook in `src/collections/Projects.ts` that refuses it while tasks, milestones or labels remain.
+- **Task ids are never reused (fixes the id-reuse bug Task Tracking found):**
+  - The problem: SQLite reuses the highest deleted rowid, so a new task could inherit a deleted task's change log. **No table is rebuilt** to fix it, because a rebuild cascades through foreign keys inside the migration transaction. The adapter-wide `autoIncrement` is also off the table.
+  - Instead, tasks get a new `ref` column (integer, unique, required, read-only), assigned on create from a monotonic counter: a `counters` table with one row per name (`task-ref`), incremented in the same transaction through the single writer. A ref is never reused, even after a delete.
+  - `task-events.task` stores the **ref**, plus `taskTitle`.
+  - Task refs are `GGT-<ref>`, and Copy ref copies that.
+  - The migration is additive: ADD COLUMN, set `ref = id` for existing tasks, start the counter at max(id), and create a unique index. Its `down()` drops the column, the index and the counter row.
+  - File IO owns the migration and the counter. Task Tracking switches the log and the routes to `ref`. A test deletes the newest task, creates another, and checks the new one has a new ref and an empty log.
+- **Speed fixes (Optimizer's measurements on 20k tasks; lead decision 2026-11-25):**
+  - **Bars:** the same as naming and audits. An interactive query returns its first page in **300 ms or less**, with **no single blocking call over 250 ms**. Background work keeps its 100 ms limit.
+  - **Indexes (File IO, in the T1 migration):** the composite indexes Optimizer proved on its temp database, plus whatever "my tasks" and milestone grouping need. Optimizer sends the exact list.
+  - **List queries (Task Tracking):** select only the columns the list shows. Never load `description` (the JSON) or `descriptionText` for list rows or groups. Groups and the total use COUNT queries over the same filtered set, never loaded rows.
+  - **Text search (revised after Task Tracking's proposal):** an FTS5 **trigram** table, `tasks_fts(title, description_text, tokenize='trigram')` (the lead checked that trigram works in our libSQL). It is only a **pre-filter** for search text of 3 or more characters: FTS narrows the candidates, and the existing exact escaped `LIKE` then runs on them, so results always equal the reference evaluator. Text under 3 characters uses the scan, which must also stay under 250 ms. File IO keeps it in sync with **SQL triggers** on tasks insert, update and delete. Triggers are right here, because every write path is covered; the earlier no-triggers rule was only about the append-only log. File IO also writes a `down()` and backfills the table.
+  - **Re-measure** with long and short descriptions.
+- **Speed fixes, round 2 (after Optimizer's re-measure, 2026-11-25; the owner is offline, so these are the lead's defaults):**
+  - **Lists:** Task Tracking goes back to the contract's design: SQL `LIMIT` per page, with groups and totals from `COUNT … GROUP BY`. The one-scan design that returned every match is removed. Results must still equal the reference evaluator.
+  - **Capped counts:** when a total, or a group's count, would need an expensive scan (text filters), it counts at most **1,000** (`LIMIT 1001` subquery) and the UI shows "1,000+". The page itself stays exact.
+  - **Text of 1–2 characters** searches **titles only**, and the UI says so ("type 3+ letters to search descriptions"). Text of 3+ characters uses the FTS trigram pre-filter plus `LIKE` over titles and descriptions, limited to the page.
+  - **Indexes (File IO):**
+    - drop `milestone_status_due`;
+    - keep the label and files indexes and the old `(milestone_id)`;
+    - keep at least one of the project/milestone cover indexes, choosing which by re-test after the SQL grouping returns.
+  - **The FTS backfill** (about 7.5 s on 20k long tasks) is acceptable as a one-time migration step at upgrade. File IO logs its duration.
+  - **Bars unchanged:** a first page in 300 ms or less, and no blocking call over 250 ms, with long and short descriptions. Then the gate runs again.
