@@ -24,7 +24,11 @@ import { emptySchema, type NamingSchema, type Severity } from './schema'
 export const NAMING_ANALYZER = 'naming'
 export const NAMING_VERSION = 1
 export const NAMING_TAGS = { error: 'naming-error', warning: 'naming-warning' } as const
-const WRITE_BATCH = 500
+/**
+ * Files written in one transaction. Each costs a result row, a column update and sometimes a tag,
+ * so this is about 500 rows: few enough that no commit holds the server up.
+ */
+const WRITE_BATCH = 200
 
 export interface NamingData {
   rule: string

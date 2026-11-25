@@ -88,3 +88,19 @@ Plan: `.claude/plans/naming-and-audits-plan.md`.
 Everything is read-only. Suggestions are text only; nothing is renamed.
 
 Revised order: integrations top 5, then naming and audits, then the Quake slice, then agent phase 1 (which exposes audits to agents).
+
+## Next wave: task tracking T1, local tasks (owner decisions 2026-11-25; ready to contract after v1/followups merges)
+
+Plan: `.claude/plans/task-tracking-plan.md` (Task Tracking session); doc: `docs/integrations/github-tasks.md` (planned).
+
+- **T1, local tasks:** description, assignee, due date, priority, labels, milestones, board and list views, "my tasks", comments, task filters and saved views, review-to-task (offered and ticked, never silent), history, and `GGT-<n>` task refs (`GG-<n>` stays a version). Needs no GitHub decision.
+- **Later phases:**
+  - T2: the provider framework, plus GitHub read and link, using the GitHub App with expiry on and device-flow refresh.
+  - T3: two-way, with a preview and a first-time confirm.
+  - T4: Projects v2, org and personal boards. Personal boards use a second, owner-registered OAuth App: device flow, `read:project`/`project`, never `repo`.
+  - T5: agent read-only access.
+  - T6: a second provider.
+- **Owner decisions still open:**
+  - before T2: repos, App install and permissions, and token expiry;
+  - for the lead: the main-process token broker (G2);
+  - before T4: registering the OAuth App, and whether `repo` is ever allowed (default no).

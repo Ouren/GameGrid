@@ -78,6 +78,7 @@ export interface Config {
     'version-reviews': VersionReview;
     publishes: Publish;
     'audit-runs': AuditRun;
+    'audit-run-chunks': AuditRunChunk;
     'audit-waivers': AuditWaiver;
     'folder-sources': FolderSource;
     assets: Asset;
@@ -106,6 +107,7 @@ export interface Config {
     'version-reviews': VersionReviewsSelect<false> | VersionReviewsSelect<true>;
     publishes: PublishesSelect<false> | PublishesSelect<true>;
     'audit-runs': AuditRunsSelect<false> | AuditRunsSelect<true>;
+    'audit-run-chunks': AuditRunChunksSelect<false> | AuditRunChunksSelect<true>;
     'audit-waivers': AuditWaiversSelect<false> | AuditWaiversSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
@@ -543,6 +545,27 @@ export interface AuditRun {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-run-chunks".
+ */
+export interface AuditRunChunk {
+  id: number;
+  runId: number;
+  kind: string;
+  seq: number;
+  items:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "audit-waivers".
  */
 export interface AuditWaiver {
@@ -797,6 +820,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'audit-runs';
         value: number | AuditRun;
+      } | null)
+    | ({
+        relationTo: 'audit-run-chunks';
+        value: number | AuditRunChunk;
       } | null)
     | ({
         relationTo: 'audit-waivers';
@@ -1075,6 +1102,18 @@ export interface AuditRunsSelect<T extends boolean = true> {
   truncated?: T;
   error?: T;
   stale?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-run-chunks_select".
+ */
+export interface AuditRunChunksSelect<T extends boolean = true> {
+  runId?: T;
+  kind?: T;
+  seq?: T;
+  items?: T;
   updatedAt?: T;
   createdAt?: T;
 }
