@@ -7,6 +7,8 @@ import React from 'react'
 import { FileTabs } from '@/components/app/FileTabs'
 import { LinkedFiles, StaleBadge } from '@/components/app/LinkedFiles'
 import { loadLinkedFiles } from '@/components/app/loadLinkedFiles'
+import { loadNamingView } from '@/components/app/loadNamingView'
+import { NamingSection } from '@/components/app/NamingSection'
 import { OpenReveal } from '@/components/app/OpenReveal'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
@@ -52,8 +54,10 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
-  // The links have their own lists; the other analyzers' output is shown as data.
-  const analysis = metadata.docs.filter((m) => m !== linksRow)
+  const namingRow = metadata.docs.find((m) => m.analyzer === 'naming')
+  const naming = await loadNamingView(payload, file.sourceId, namingRow?.data)
+  // Links and naming have their own sections; the other analyzers' output is shown as data.
+  const analysis = metadata.docs.filter((m) => m !== linksRow && m !== namingRow)
   const isStale = tags.some((t) => t.name === STALE_TAG)
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
 
@@ -84,6 +88,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           </ul>
         )}
       </section>
+
+      {naming && !isCode ? <NamingSection view={naming} /> : null}
 
       <LinkedFiles madeFrom={linked.madeFrom} exports={linked.exports} exportsTotal={linked.exportsTotal} />
 

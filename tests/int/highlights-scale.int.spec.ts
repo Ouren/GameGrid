@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { boot, fastestOf, tempDb } from '../helpers/reviewFixtures'
 import { buildScaleLibrary } from '../helpers/scaleLibrary'
 import type { ScaleFile } from '../helpers/scaleLibrary'
+import { perfBudget } from '../helpers/perfBudget'
 
 tempDb('gg-highlightscale-')
 const N = 50_000
@@ -52,7 +53,7 @@ describe('filters plus highlights at 50,000 files', () => {
     log(`filter + 4 highlights = ${total.toFixed(0)} ms over ${N} files (${matched.length} matched, ${highlights.size} highlighted)`)
     expect(matched.length).toBeGreaterThan(0)
     expect(highlights.size).toBeGreaterThan(0)
-    expect(total).toBeLessThan(1500)
+    expect(total).toBeLessThan(perfBudget(1500))
   }, 120_000)
 
   it('with the full 20 rules (several fields each), filter plus highlights still takes under 1.5 s', async () => {
@@ -71,7 +72,7 @@ describe('filters plus highlights at 50,000 files', () => {
     }, 3, 1000)
     const { matched, highlights } = result
     log(`20 rules over ${N} files, whole list: ${total.toFixed(0)} ms (${matched.length} matched, ${highlights.size} highlighted)`)
-    expect(total).toBeLessThan(1500)
+    expect(total).toBeLessThan(perfBudget(1500))
   }, 120_000)
 
   it('the pure evaluation of 20 rules over 50,000 files (facts already loaded) is fast', async () => {
@@ -82,7 +83,7 @@ describe('filters plus highlights at 50,000 files', () => {
     const ms = performance.now() - t
     log(`evaluateHighlights, 20 never-matching rules x ${N} files, facts loaded: ${ms.toFixed(0)} ms`)
     expect(out.every((h) => h === null)).toBe(true)
-    expect(ms).toBeLessThan(1500)
+    expect(ms).toBeLessThan(perfBudget(1500))
   }, 60_000)
 
   it('highlights from the database agree with matchesFilter on a sample (one evaluator)', async () => {

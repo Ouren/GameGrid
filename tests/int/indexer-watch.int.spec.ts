@@ -215,7 +215,54 @@ describe.each(['native', 'poll'] as const)('watcher in %s mode', (mode) => {
 
 describe('overflow', () => {
   it(
-    'about 10k files created fast: overflow fires, a reconcile follows, and index == disk',
+    'more watcher events at once than the threshold: overflow fires and a scan follows',
+    async () => {
+      const env = makeEnv('overflow-det')
+      envs.push(env)
+      seedTree(env.root)
+      // The real adapter, except that the test holds the watcher's callback and fires it itself.
+      let fire: (() => void) | undefined
+      const adapter = {
+        ...localAdapter,
+        mount: async (source: Parameters<typeof localAdapter.mount>[0]) => {
+          const root = await localAdapter.mount(source)
+          return new Proxy(root, {
+            get(target, prop) {
+              if (prop === 'watch') {
+                return async (onEvent: (e: { type: 'add'; rel: string }) => void) => {
+                  fire = () => onEvent({ type: 'add' as const, rel: 'late.png' })
+                  return { mode: 'native' as const, close: async () => undefined }
+                }
+              }
+              const v = Reflect.get(target, prop, target) as unknown
+              return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v
+            },
+          })
+        },
+      } as typeof localAdapter
+      const indexer = createIndexer({ payload, adapter, source: env.source, watchMode: 'native', debounceMs: 50, healthIntervalMs: 60_000, overflowThreshold: 100 })
+      indexers.push(indexer)
+      let overflow = 0
+      let reconciled = 0
+      indexer.on('overflow', () => void overflow++)
+      indexer.on('reconciled', () => void reconciled++)
+      await indexer.start()
+      expect(fire, 'the indexer subscribed to the watcher').toBeTruthy()
+
+      const before = reconciled
+      write(env.root, 'late.png', bytes(2))
+      for (let i = 0; i < 100; i++) fire!()
+      expect(overflow, 'at the threshold, not over it').toBe(0)
+      fire!()
+      expect(overflow).toBe(1)
+      await waitFor(() => reconciled > before, { timeoutMs: 60_000, description: 'the scan after the overflow' })
+      await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 60_000 })
+    },
+    WATCH_TIMEOUT,
+  )
+
+  it(
+    'about 10k files created fast: a new scan follows (with or without an overflow) and index == disk',
     async () => {
       const { env, indexer, seen } = setup('overflow', 'native')
       await indexer.reconcile()
@@ -227,27 +274,15 @@ describe('overflow', () => {
         fs.mkdirSync(`${env.root}/bulk/d${d}`, { recursive: true })
         for (let f = 0; f < 100; f++) fs.writeFileSync(`${env.root}/bulk/d${d}/f${f}.png`, `${d}:${f}`)
       }
-      const overflowed = await waitFor(() => seen.overflow > 0, { timeoutMs: 90_000, intervalMs: 100, description: 'the overflow event' }).then(
-        () => true,
-        () => false,
-      )
-      if (!overflowed) {
-        // Under heavy load this once timed out in a full-suite run. Say what happened instead of just timing out:
-        // events lost by the OS watcher (index never catches up) are a product gap; slow processing is not.
-        const onDisk = listDisk(env.root).size
-        const indexed = (await fetchFiles(payload, env.sourceId)).filter((r) => r.status === 'present').length
-        const caughtUp = await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 60_000 }).then(
-          () => true,
-          () => false,
-        )
-        throw new Error(
-          `no overflow event within 90 s: ${indexed} of ${onDisk} files were indexed at that point; the index ${caughtUp ? 'did' : 'did NOT'} catch up within a further 60 s; reconciles since the files were written: ${seen.reconciled - reconciledBefore}`,
-        )
-      }
-      await waitFor(() => seen.reconciled > reconciledBefore, { timeoutMs: 120_000, intervalMs: 100, description: 'the reconcile after overflow' })
+      // Whether the OS watcher floods (overflow), trickles or drops events depends on the machine: a CI runner took the
+      // quiet path. What must always hold is that new scans run and the index ends up equal to the disk. The overflow
+      // path itself is tested below with events we control.
+      await waitFor(() => seen.reconciled > reconciledBefore, { timeoutMs: 180_000, intervalMs: 100, description: 'a reconcile after the burst' }).catch((e: Error) => {
+        throw new Error(`${e.message} (overflow events: ${seen.overflow}, files on disk: ${listDisk(env.root).size})`)
+      })
       await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 150_000 })
       expect((await fetchFiles(payload, env.sourceId)).length).toBeGreaterThanOrEqual(10_010)
     },
-    300_000,
+    420_000, // the two waits above allow 180 s + 150 s; the test must outlast them so their errors are the ones shown
   )
 })

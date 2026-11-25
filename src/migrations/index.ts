@@ -7,6 +7,11 @@ import * as migration_20261124_165753_review_publish from './20261124_165753_rev
 import * as migration_20261124_183927_notes_author from './20261124_183927_notes_author';
 import * as migration_20261124_190419_field_definitions_order from './20261124_190419_field_definitions_order';
 import * as migration_20261125_025109_file_events_history from './20261125_025109_file_events_history';
+import * as migration_20261125_034514_audits from './20261125_034514_audits';
+import * as migration_20261125_041706_audit_run_stale from './20261125_041706_audit_run_stale';
+import * as migration_20261125_043130_files_naming_columns from './20261125_043130_files_naming_columns';
+import * as migration_20261125_045222_audit_runs_status_index from './20261125_045222_audit_runs_status_index';
+import * as migration_20261125_050000_source_project_backfill from './20261125_050000_source_project_backfill';
 
 export const migrations = [
   {
@@ -52,6 +57,31 @@ export const migrations = [
   {
     up: migration_20261125_025109_file_events_history.up,
     down: migration_20261125_025109_file_events_history.down,
-    name: '20261125_025109_file_events_history'
+    name: '20261125_025109_file_events_history',
+  },
+  {
+    up: migration_20261125_034514_audits.up,
+    down: migration_20261125_034514_audits.down,
+    name: '20261125_034514_audits',
+  },
+  {
+    up: migration_20261125_041706_audit_run_stale.up,
+    down: migration_20261125_041706_audit_run_stale.down,
+    name: '20261125_041706_audit_run_stale',
+  },
+  {
+    up: migration_20261125_043130_files_naming_columns.up,
+    down: migration_20261125_043130_files_naming_columns.down,
+    name: '20261125_043130_files_naming_columns',
+  },
+  {
+    up: migration_20261125_045222_audit_runs_status_index.up,
+    down: migration_20261125_045222_audit_runs_status_index.down,
+    name: '20261125_045222_audit_runs_status_index',
+  },
+  {
+    up: migration_20261125_050000_source_project_backfill.up,
+    down: migration_20261125_050000_source_project_backfill.down,
+    name: '20261125_050000_source_project_backfill'
   },
 ];

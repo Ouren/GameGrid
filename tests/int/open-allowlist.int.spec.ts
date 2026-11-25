@@ -5,8 +5,13 @@ import { isOpenable } from '../../electron/openable'
 // "Open with the default app" must never hand a file that can run code to the OS. The review found
 // the old denylist missed Windows script hosts; this is now an allowlist of asset/document types.
 describe('isOpenable (Open with default app allowlist)', () => {
-  it.each(['hero.glb', 'C:\\Art\\Hero.FBX', '/art/tex.png', 'scene.tscn', 'Mesh.uasset', 'notes.md', 'clip.mp4', 'maps/testmap1.map'])('allows %s', (p) => {
+  it.each(['hero.glb', '/art/Hero.FBX', '/art/tex.png', 'scene.tscn', 'Mesh.uasset', 'notes.md', 'clip.mp4', 'maps/testmap1.map'])('allows %s', (p) => {
     expect(isOpenable(p)).toBe(true)
+  })
+
+  // A drive-letter path only occurs on Windows. Elsewhere a backslash is an ordinary character, so the "C:" is refused.
+  it.runIf(process.platform === 'win32')('allows a Windows path', () => {
+    expect(isOpenable('C:\\Art\\Hero.FBX')).toBe(true)
   })
 
   it.each([

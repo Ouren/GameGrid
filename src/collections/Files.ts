@@ -32,5 +32,10 @@ export const Files: CollectionConfig = {
     { name: 'lastSeenAt', type: 'text', required: true },
     { name: 'lastHashedAt', type: 'text' },
     { name: 'errorCode', type: 'text' },
+    // The naming check's verdict, copied here so that filters need not read each result's JSON
+    // (the full result is the 'naming' row in file-metadata). Empty: no rule covers the file.
+    // Written only by src/naming/pass.ts, in the same transaction as the result and its tag.
+    { name: 'namingStatus', type: 'text', index: true },
+    { name: 'namingSeverity', type: 'text', index: true },
   ],
 }

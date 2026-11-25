@@ -7,6 +7,7 @@ import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
+import { NamingSettings } from './NamingSettings'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { LENGTH_UNITS } from '@/prefs/schema'
@@ -34,7 +35,7 @@ function Section({ id, title, onReset, children }: { id: PrefsSection; title: st
 const seg = (values: readonly string[], labels?: Record<string, string>) =>
   values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
 
-export function SettingsForm({ debugForced = false }: { debugForced?: boolean }) {
+export function SettingsForm({ debugForced = false, project }: { debugForced?: boolean; project?: { id: number; name: string; hasFolders?: boolean } }) {
   const { prefs, set, reset, replaceAll, saveError, ready, profileId } = usePrefs()
   const [importText, setImportText] = useState('')
   const [note, setNote] = useState<string | null>(null)
@@ -61,6 +62,7 @@ export function SettingsForm({ debugForced = false }: { debugForced?: boolean })
               ['h-units', 'Units'],
               ['h-fileBrowser', 'File browser'],
               ['h-viewport', '3D viewport'],
+              ['h-naming', 'Naming'],
               ['h-cf', 'Custom fields'],
               ['h-hl', 'Highlights'],
               ['h-gh', 'GitHub'],
@@ -222,6 +224,8 @@ export function SettingsForm({ debugForced = false }: { debugForced?: boolean })
         <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>
+
+      {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
 
       <FieldDefinitionsSettings />
 

@@ -5,10 +5,10 @@
  */
 import { z } from 'zod'
 
-import { FILTER_FIELDS, FILTER_OPS, MAX_FILTER_CLAUSES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema } from '@/model/filterSchema'
+import { FILTER_FIELDS, FILTER_OPS, MAX_FILTER_CLAUSES, NAMING_FILTER_VALUES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema } from '@/model/filterSchema'
 import type { FilterClause, FilterField, FilterGroup, FilterOp } from '@/model/filterSchema'
 
-export { FILTER_FIELDS, FILTER_OPS, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema }
+export { FILTER_FIELDS, FILTER_OPS, NAMING_FILTER_VALUES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema }
 export type { FilterClause, FilterField, FilterGroup, FilterOp }
 
 /** How the file list can be grouped (contract §5). */
@@ -24,9 +24,9 @@ export const readGroupBy = (params: URLSearchParams): GroupBy => {
 
 export const EMPTY_FILTER: FilterGroup = { mode: 'all', clauses: [] }
 
-/** The ops a field can use (review and published only know is / is-not). */
+/** The ops a field can use (review, published and naming only know is / is-not). */
 export function opsFor(field: FilterField): readonly FilterOp[] {
-  return field === 'review' || field === 'published' ? ['is', 'is-not'] : FILTER_OPS
+  return field === 'review' || field === 'published' || field === 'naming' ? ['is', 'is-not'] : FILTER_OPS
 }
 
 /** `is`/`contains` and their negations: the "not" toggle flips between them. */
@@ -66,6 +66,7 @@ export const FIELD_LABEL: Record<FilterField, string> = {
   review: 'Review',
   published: 'Published',
   source: 'Source',
+  naming: 'Naming',
 }
 export const OP_LABEL: Record<FilterOp, string> = { is: 'is', 'is-not': 'is not', contains: 'contains', 'not-contains': 'does not contain' }
 

@@ -18,6 +18,7 @@ const NAV = [
   { href: '/assets', label: 'Assets' },
   { href: '/versions', label: 'Versions' },
   { href: '/tasks', label: 'Tasks' },
+  { href: '/audits', label: 'Audits' },
   { href: '/history', label: 'Recent changes' },
   { href: '/settings', label: 'Settings' },
 ]

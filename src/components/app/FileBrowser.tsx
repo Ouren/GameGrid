@@ -23,6 +23,7 @@ import { SelectionBar } from './SelectionBar'
 import { SplitPane } from './SplitPane'
 import { TypeIcon } from './TypeIcon'
 import { FolderTree } from './FolderTree'
+import { FileNamingBadge } from './NamingBadge'
 import { TagChips } from './TagChips'
 import { useVisibleFiles } from './runtimeActivity'
 import { useRuntimeEvents } from './useRuntimeEvents'
@@ -360,6 +361,7 @@ export function FileBrowser() {
           <Group gap={4}>
             {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
             {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
+          <FileNamingBadge tags={r.tags} />
             {r.publish ? <PublishBadge state={r.publish} /> : null}
           </Group>
         </div>
@@ -397,6 +399,7 @@ export function FileBrowser() {
         <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'nowrap', minWidth: 0, gap: 4, alignItems: 'center', height: '100%' }}>
           {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
           {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
+          <FileNamingBadge tags={r.tags} />
           {r.publish ? <PublishBadge state={r.publish} /> : null}
           <TagChips tags={r.tags} max={2} />
         </span>

@@ -2,6 +2,7 @@ import { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { boot, countFinds, mkAsset, mkFile, mkFiles, mkVersion, tempDb } from '../helpers/reviewFixtures'
+import { perfBudget } from '../helpers/perfBudget'
 
 tempDb('gg-filters-')
 let payload: Payload
@@ -316,7 +317,7 @@ describe('filterFiles: facts come from the database, in batches', () => {
     const group = G('all', ['name', 'contains', 'asset_4'], ['tag', 'is', 'animated'], ['review', 'is-not', 'approved'], ['published', 'is-not', 'yes'])
     const t = performance.now()
     const hits = files.filter((f) => model.matchesFilter(f, group))
-    expect(performance.now() - t).toBeLessThan(1000)
+    expect(performance.now() - t).toBeLessThan(perfBudget(1000))
     expect(hits.length).toBeGreaterThan(0)
   })
 })

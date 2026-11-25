@@ -10,6 +10,8 @@ import { effectiveTags, setTagOverride } from '@/model/tags'
 import { currentOs, localAdapter } from '@/storage'
 
 import { bootPayload, bytes, findRec, makeEnv, rm, waitFor, write } from '../helpers/indexMatchesDisk'
+import { perfBudget } from '../helpers/perfBudget'
+
 
 const T = 1_700_000_000_000
 const f = (id: number, relPath: string, mtimeMs = T) => ({ id, relPath, mtimeMs })
@@ -62,7 +64,7 @@ describe('findExportLinks', () => {
     for (let i = 0; i < 5_000; i++) files.push(f(200_000 + i, `pile/export/b_v${i}.fbx`), f(300_000 + i, `pile/source/b_v${i}.ma`, T + i))
     const t0 = performance.now()
     const links = findExportLinks(files)
-    expect(performance.now() - t0).toBeLessThan(5000)
+    expect(performance.now() - t0).toBeLessThan(perfBudget(5000))
     expect(links.size).toBe(25_000)
   })
 })
@@ -181,7 +183,7 @@ describe('linkExports on an index', () => {
       expect(await linkExports(payload, sid)).toEqual({ linked: 0, stale: 0, updated: 0 })
       const ms = performance.now() - t0
       console.log(`linkExports over 50k rows: ${Math.round(ms)} ms`)
-      expect(ms).toBeLessThan(5000)
+      expect(ms).toBeLessThan(perfBudget(5000))
     } finally {
       env.cleanup()
     }

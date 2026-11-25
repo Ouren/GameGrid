@@ -7,11 +7,14 @@
 import type { CollectionAfterChangeHook, CollectionAfterDeleteHook, Payload } from 'payload'
 
 import { defaultAnalyzers } from '../analysis'
+import { scheduleProjectMove } from '../audits/projectMove'
+import { runAfterScan } from '../audits/run'
 import type { Analyzer } from '../analysis/types'
 import { debugLog } from './logs'
 import { syncSourceDoc } from '../git'
 import { createIndexer } from '../indexer'
 import { linkExports } from '../indexer/exportLinks'
+import { announceNaming, namingPass } from '../naming/pass'
 import { getJobQueue } from '../jobs'
 import { enqueueAnalysisPending } from '../jobs/analysis'
 import type { JobHandle } from '../jobs'
@@ -94,6 +97,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     for (const h of outstanding) h.cancel()
     await indexer.stop()
     await linking
+    await naming
   }
 
   const publishStatus = () =>
@@ -200,6 +204,47 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     })()
   }
 
+  /**
+   * The naming check, after each scan: the files that changed, or all of them when the schema did
+   * (a change to .gamegrid/naming.json is itself a changed file, so it is noticed here). One run
+   * at a time.
+   */
+  const changedFiles = new Set<string | number>()
+  let namingHash: string | undefined
+  let naming: Promise<void> | null = null
+  let namingAgain = false
+  // Each run has its own job key: one already running must not swallow the next.
+  let namingRuns = 0
+  const checkNaming = () => {
+    if (stopped) return
+    if (naming) {
+      namingAgain = true
+      return
+    }
+    naming = (async () => {
+      try {
+        do {
+          namingAgain = false
+          const fileIds = [...changedFiles]
+          changedFiles.clear()
+          // A background job: it waits while the user is busy, and stopping the source cancels it.
+          const job = getJobQueue().enqueue('audit', { key: `naming:${id}:scan:${++namingRuns}`, priority: 2 }, ({ signal }) =>
+            namingPass(rt.payload, id, { signal, ...(namingHash ? { fileIds, ifSchemaHash: namingHash } : {}) }),
+          )
+          outstanding.add(job)
+          const report = await job.promise.finally(() => outstanding.delete(job))
+          namingHash = report.schemaHash
+          if (!stopped) announceNaming(id, report)
+        } while (namingAgain && !stopped)
+      } catch (e) {
+        namingHash = undefined // look at everything next time
+        if (!stopped) log('checking names', e)
+      } finally {
+        naming = null
+      }
+    })()
+  }
+
   indexer.on('progress', (p) => {
     if (stopped) return
     const first = status.phase !== 'scanning'
@@ -210,6 +255,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   })
   indexer.on('changes', ({ changes }) => {
     if (stopped) return
+    for (const c of changes) changedFiles.add(c.fileId)
     const kind: Record<string, RuntimeEventName> = { added: 'fileAdded', restored: 'fileChanged', changed: 'fileChanged', removed: 'fileRemoved', moved: 'fileMoved' }
     if (changes.length > MAX_PER_FILE_EVENTS) {
       // A big scan: one summary per kind instead of thousands of events. The client refetches.
@@ -229,12 +275,16 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   })
   indexer.on('reconciled', (report) => {
     if (stopped) return
+    if (report.added + report.changed + report.removed + report.moved + report.restored > 0) {
+      runAfterScan(rt.payload, id).catch((e) => log('starting the after-scan audits', e))
+    }
     status.lastReconcile = report
     if (status.state !== 'offline') status.state = 'watching'
     status.phase = 'idle'
     publishStatus()
     void analyze()
     link()
+    checkNaming()
     syncGit()
   })
   indexer.on('rootLost', () => {
@@ -315,7 +365,16 @@ export async function sourceChangesSettled(): Promise<void> {
 
 /** Attach to the folder-sources collection. They act on the running runtime and do nothing when there is none. */
 export const folderSourceHooks: { afterChange: CollectionAfterChangeHook; afterDelete: CollectionAfterDeleteHook } = {
-  afterChange: async ({ doc }) => {
+  afterChange: async ({ doc, previousDoc, operation, req }) => {
+    if (operation === 'update') {
+      const projectOf = (v: unknown): string | null => {
+        const id = v && typeof v === 'object' ? (v as { id?: string | number }).id : v
+        return id === undefined || id === null || id === '' ? null : String(id)
+      }
+      const [before, after] = [projectOf(previousDoc?.project), projectOf(doc.project)]
+      // Applies with or without a running runtime.
+      if (before !== after) scheduleProjectMove(req.payload, doc.id, [before, after].filter((p) => p !== null))
+    }
     const rt = getRuntime()
     if (rt) scheduleSourceChange(rt, doc.id)
     return doc

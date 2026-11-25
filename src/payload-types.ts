@@ -77,6 +77,8 @@ export interface Config {
     'git-commits': GitCommit;
     'version-reviews': VersionReview;
     publishes: Publish;
+    'audit-runs': AuditRun;
+    'audit-waivers': AuditWaiver;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -103,6 +105,8 @@ export interface Config {
     'git-commits': GitCommitsSelect<false> | GitCommitsSelect<true>;
     'version-reviews': VersionReviewsSelect<false> | VersionReviewsSelect<true>;
     publishes: PublishesSelect<false> | PublishesSelect<true>;
+    'audit-runs': AuditRunsSelect<false> | AuditRunsSelect<true>;
+    'audit-waivers': AuditWaiversSelect<false> | AuditWaiversSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -229,6 +233,8 @@ export interface File {
   lastSeenAt: string;
   lastHashedAt?: string | null;
   errorCode?: string | null;
+  namingStatus?: string | null;
+  namingSeverity?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -475,6 +481,83 @@ export interface Publish {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-runs".
+ */
+export interface AuditRun {
+  id: number;
+  auditId: string;
+  project: string;
+  params?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  startedAt: string;
+  finishedAt?: string | null;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  counts?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  findings?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  fixed?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  keys?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  truncated?: boolean | null;
+  error?: string | null;
+  stale?: boolean | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-waivers".
+ */
+export interface AuditWaiver {
+  id: number;
+  auditId: string;
+  code: string;
+  fileId: string;
+  checksum: string;
+  reason: string;
+  at: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "folder-sources".
  */
 export interface FolderSource {
@@ -712,6 +795,14 @@ export interface PayloadLockedDocument {
         value: number | Publish;
       } | null)
     | ({
+        relationTo: 'audit-runs';
+        value: number | AuditRun;
+      } | null)
+    | ({
+        relationTo: 'audit-waivers';
+        value: number | AuditWaiver;
+      } | null)
+    | ({
         relationTo: 'folder-sources';
         value: number | FolderSource;
       } | null)
@@ -846,6 +937,8 @@ export interface FilesSelect<T extends boolean = true> {
   lastSeenAt?: T;
   lastHashedAt?: T;
   errorCode?: T;
+  namingStatus?: T;
+  namingSeverity?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -961,6 +1054,41 @@ export interface PublishesSelect<T extends boolean = true> {
   checksumAtPublish?: T;
   supersedes?: T;
   status?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-runs_select".
+ */
+export interface AuditRunsSelect<T extends boolean = true> {
+  auditId?: T;
+  project?: T;
+  params?: T;
+  startedAt?: T;
+  finishedAt?: T;
+  status?: T;
+  counts?: T;
+  findings?: T;
+  fixed?: T;
+  keys?: T;
+  truncated?: T;
+  error?: T;
+  stale?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "audit-waivers_select".
+ */
+export interface AuditWaiversSelect<T extends boolean = true> {
+  auditId?: T;
+  code?: T;
+  fileId?: T;
+  checksum?: T;
+  reason?: T;
+  at?: T;
   updatedAt?: T;
   createdAt?: T;
 }

@@ -5,6 +5,7 @@
  * fields the group actually uses.
  */
 import type { Payload } from 'payload'
+import { namingFactsAll, namingFactsFor } from '../naming/facts'
 import { getPublishState, publishStateAll } from './publish'
 import type { FilterClause, FilterGroup } from './filterSchema'
 import { reviewStatusAll, reviewStatusForFiles } from './review'
@@ -29,6 +30,8 @@ export interface FilterFacts {
   tags: string[]
   review: ReviewStatus | 'none'
   published: 'no' | 'yes' | 'changed'
+  /** Naming result: status plus the failing rule's severity. Absent means not evaluated (not-covered). */
+  naming: { status: 'pass' | 'fail' | 'not-covered'; severity?: 'error' | 'warning' | 'info' }
 }
 
 const lower = (s: string | null | undefined) => (s ?? '').toLowerCase()
@@ -66,6 +69,13 @@ function clauseMatches(file: FilterableFile & Partial<FilterFacts>, c: FilterCla
       // matches it, so every "not" form does.
       const r = file.review ?? 'none'
       hit = exact ? r === v : r !== 'none' && r.includes(v)
+      break
+    }
+    case 'naming': {
+      // 'fail' matches any failing file; 'error' / 'warning' match a failure of that severity.
+      const n = file.naming ?? { status: 'not-covered' as const }
+      const words = n.status === 'fail' ? ['fail', n.severity ?? 'warning'] : [n.status]
+      hit = exact ? words.includes(v) : words.some((w) => w.includes(v))
       break
     }
     case 'published': {
@@ -116,7 +126,7 @@ export async function loadFilterFacts(
   const ids = files.map((f) => f.id)
 
   const tagClauses = group.clauses.filter((c) => c.field === 'tag')
-  const [tags, review, published] = await Promise.all([
+  const [tags, review, published, naming] = await Promise.all([
     used.has('tag')
       ? bulk
         ? effectiveTagNamesFor(
@@ -127,6 +137,7 @@ export async function loadFilterFacts(
       : null,
     used.has('review') ? (bulk ? reviewStatusAll(payload) : reviewStatusForFiles(payload, ids)) : null,
     used.has('published') ? (bulk ? publishStateAll(payload) : getPublishState(payload, ids)) : null,
+    used.has('naming') ? (bulk ? namingFactsAll(payload) : namingFactsFor(payload, ids)) : null,
   ])
   for (const f of files) {
     const k = String(f.id)
@@ -136,6 +147,7 @@ export async function loadFilterFacts(
       x.tags = !entry ? [] : (entry as unknown[]).map((t) => (typeof t === 'string' ? t : (t as { name: string }).name))
     }
     if (review) x.review = review.get(k)?.status ?? 'none'
+    if (naming) x.naming = naming.get(k) ?? { status: 'not-covered' }
     if (published) {
       const p = published.get(k)
       x.published = !p?.published ? 'no' : p.changedSincePublish ? 'changed' : 'yes'

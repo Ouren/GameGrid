@@ -46,7 +46,8 @@ beforeAll(async () => {
   } catch {
     hasLink = false
   }
-  realRoot = fs.realpathSync(root)
+  // The native form also expands Windows 8.3 short names (a CI temp folder can be one), as the app's own realpath does.
+  realRoot = fs.realpathSync.native(root)
 
   const { default: config } = await import('@/payload.config')
   payload = await getPayload({ config: await config })

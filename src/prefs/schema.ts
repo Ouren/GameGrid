@@ -9,6 +9,8 @@
 import { z } from 'zod'
 
 import { highlightRuleSchema, MAX_HIGHLIGHT_RULES } from '@/model/highlightSchema'
+import { parseNamingSchema } from '@/naming/schema'
+import type { NamingSchema } from '@/naming/schema'
 import type { HighlightRule } from '@/model/highlightSchema'
 import { cleanViews } from '@/prefs/filterState'
 import { defaultViewport, parseViewport } from '@/preview/viewport'
@@ -102,6 +104,32 @@ const layout = z
 /** Diagnostics (top5 contract §1): whether the app logs at debug level for this profile. */
 const diagnostics = z.object({ debugLogging: z.boolean().catch(false) }).catch({ debugLogging: false })
 
+export const MAX_NAMING_PRESETS = 50
+export interface NamingPreset {
+  name: string
+  schema: NamingSchema
+}
+
+/** Keeps the valid presets with unique names (ignoring case), at most 50. */
+function cleanPresets(raw: unknown): NamingPreset[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: NamingPreset[] = []
+  for (const item of raw) {
+    const name = typeof (item as { name?: unknown } | null)?.name === 'string' ? (item as { name: string }).name.trim() : ''
+    if (!name || name.length > 60 || seen.has(name.toLowerCase())) continue
+    const parsed = parseNamingSchema((item as { schema?: unknown }).schema)
+    if (!parsed.ok) continue
+    seen.add(name.toLowerCase())
+    out.push({ name, schema: parsed.schema })
+    if (out.length >= MAX_NAMING_PRESETS) break
+  }
+  return out
+}
+
+/** Naming presets (naming contract §4): the user's own, kept with the profile. The project's schema is not stored here. */
+const naming = z.object({ presets: z.unknown().optional().transform((v) => cleanPresets(v)) }).catch({ presets: [] })
+
 export const prefsSchema = z.object({
   version: z.number().catch(1),
   appearance,
@@ -111,6 +139,7 @@ export const prefsSchema = z.object({
   currentProject: z.number().int().positive().nullable().catch(null),
   units,
   diagnostics,
+  naming,
   fileBrowser,
   layout,
   /** Conditional highlights (contract section 8): evaluated in order, the first match wins. */
@@ -140,7 +169,7 @@ export function parsePrefs(raw: unknown): Prefs {
 /** Same schema, exported under the name File IO's profiles hook uses. */
 export const preferencesSchema = prefsSchema
 
-const MAX_PREFS_BYTES = 64 * 1024
+export const MAX_PREFS_BYTES = 64 * 1024
 
 /**
  * For the `profiles` collection hook. Throws on input that cannot be a preferences document (not a

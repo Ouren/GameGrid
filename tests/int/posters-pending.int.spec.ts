@@ -34,10 +34,6 @@ const hasPoster = (name: string) => createCacheStore({ dir: cacheDir }).put(post
 beforeAll(async () => {
   root = path.join(tmp, 'root')
   fs.mkdirSync(root)
-  // Written in this order, so ids rise with it: the last one is "most recently added".
-  for (const name of ['a.glb', 'b.gltf', 'c.fbx', 'd.glb', 'e.glb', 'huge.fbx', 'picture.png', 'script.gd', 'f.glb']) {
-    fs.writeFileSync(path.join(root, name), `content of ${name}`)
-  }
   const { default: config } = await import('@/payload.config')
   payload = await getPayload({ config: await config })
   pending = (await import('@/app/(frontend)/runtime/posters/pending/route')).GET as Get
@@ -45,7 +41,13 @@ beforeAll(async () => {
   jobs = await import('@/jobs')
   const mappings = { [currentOs()]: root }
   const src = await payload.create({ collection: 'folder-sources', data: { name: 'p', mappings, caseSensitive: 'auto' } })
-  await createIndexer({ payload, adapter: localAdapter, source: { id: String(src.id), name: 'p', caseSensitive: 'auto', mappings }, watchMode: 'off' }).reconcile()
+  const indexer = createIndexer({ payload, adapter: localAdapter, source: { id: String(src.id), name: 'p', caseSensitive: 'auto', mappings }, watchMode: 'off' })
+  // One scan per file, so ids rise in this order and the last one is "most recently added". A single scan of all of
+  // them would give ids in folder-listing order, which is sorted on Windows but not on Linux or macOS.
+  for (const name of ['a.glb', 'b.gltf', 'c.fbx', 'd.glb', 'e.glb', 'huge.fbx', 'picture.png', 'script.gd', 'f.glb']) {
+    fs.writeFileSync(path.join(root, name), `content of ${name}`)
+    await indexer.reconcile()
+  }
   for (const f of (await payload.find({ collection: 'files', limit: 0, pagination: false, depth: 0 })).docs) {
     ids[f.relPath] = f.id as number
     checksum[f.relPath] = f.checksum ?? ''

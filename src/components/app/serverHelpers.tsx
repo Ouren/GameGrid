@@ -34,6 +34,20 @@ export async function currentProjectId(payload: Payload): Promise<number> {
   return ensureProject(payload)
 }
 
+/** The current project's id and name, for pages that work on one project. */
+export async function currentProject(): Promise<{ id: number; name: string }> {
+  const { getPayload } = await import('payload')
+  const payload = await getPayload({ config: await (await import('@/payload.config')).default })
+  const id = await currentProjectId(payload)
+  const doc = await payload.findByID({ collection: 'projects', id, depth: 0, select: { name: true } }).catch(() => null)
+  return { id, name: String(doc?.name ?? 'My project') }
+}
+
+/** Whether any folder belongs to the project: without one, naming and audits have nothing to look at. */
+export async function projectHasFolders(payload: Payload, projectId: number): Promise<boolean> {
+  return (await payload.count({ collection: 'folder-sources', where: { project: { equals: projectId } } })).totalDocs > 0
+}
+
 export type FieldErrors = Record<string, string>
 export interface Explained {
   error: string

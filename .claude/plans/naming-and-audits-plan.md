@@ -127,3 +127,8 @@ Audit results are an ideal read-only agent surface. In agent phase 1, expose `li
 2. **Presets:** user defined. No built-in engine presets; save, import and export your own (§2.4).
 3. **Order:** naming and audits (N1–N2, then N3) run **before** the Quake slice and agent phase 1.
 4. **Default severity:** still open. Default to *warning*, adjustable per rule.
+
+## 8. Carried into N3 (lead, 2026-11-25)
+
+- "Learn from my files" (`proposeRule`).
+- A real "show in browser" for every audit's results (a filter by audit run), replacing the current first-20-paths match.
