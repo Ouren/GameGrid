@@ -25,10 +25,11 @@ env:
 # Keep the Windows steps in step with the "ci:local" script in package.json.
 
 jobs:
-  windows:
-    name: windows (supported)
+  # The Windows gate is split so that its parts run at the same time. All of them block.
+  windows-checks:
+    name: windows checks (supported)
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,19 +44,64 @@ jobs:
         run: npx --no-install next typegen
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
       - run: npm run check:no-code-parsing
       - run: npm run check:fs-boundary
       - run: npm run check:asset-licenses
+
+  windows-unit:
+    name: windows unit tests (supported)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  windows-e2e:
+    name: windows e2e ${{ matrix.shard }}/3 (supported)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      # One failing shard must not hide the results of the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # Each shard builds its own app: waiting for a shared build job and downloading it would add wall time.
       - run: npm run package:dir
+        id: package
       # Runs after package:dir because it reads .next/standalone, which the build creates.
       - run: npm run check:licenses
+        if: ${{ matrix.shard == 1 }}
       - run: npm run smoke:packaged
-      - run: npm run test:e2e -- --reporter=list,html
+        if: ${{ matrix.shard == 1 }}
+      # The step limit is below the job limit, so a stuck run fails here and still uploads its report.
+      # --reporter replaces the config's list, so tmpReporter has to be named again.
+      # It runs even if the license or smoke step failed. --global-timeout (22 min, provisional) ends the
+      # run inside the step limit so that the reports can be written.
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --global-timeout=1320000 --reporter=list,html,./tests/helpers/tmpReporter.ts
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 25
         env:
           PLAYWRIGHT_HTML_OPEN: never
       - name: Upload packaged app
-        if: ${{ !cancelled() }}
+        # About 190 MB, so only for main and manual runs.
+        if: ${{ !cancelled() && matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gamegrid-windows-unpacked
@@ -69,7 +115,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-windows
+          name: playwright-report-windows-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/
