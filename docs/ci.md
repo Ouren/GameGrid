@@ -40,6 +40,7 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
   is skipped. The baseline is the newest commit in the history that a **successful push run** of the same branch tested.
   If the branch has none, it is the newest one from a successful push run on `main`; with neither, everything runs.
   Failed, cancelled and timed-out runs, pull request runs, manual runs and the push's previous commit never count.
+  A push that only touches docs (like `docs/**` or `*.md`) runs the cheap checks and the secret scan, and nothing else.
 - **Workflow and action edits** (`.github/**`) run everything, so every blocking job runs.
 - **e2e on CI:** only the `@smoke` set blocks. When some specs are selected, they run whole in a separate
   **non-blocking** job. A failure there does not fail the run, so the baseline still moves on: read that job's result.
