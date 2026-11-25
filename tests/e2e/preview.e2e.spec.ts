@@ -16,6 +16,7 @@ import os from 'os'
 import path from 'path'
 
 import { ensureProfile } from '../helpers/e2eApp'
+import { ACTION_TIMEOUT_MS, gpuArgs } from '../helpers/e2eCi'
 
 import {
   CODE_MARKER,
@@ -98,11 +99,11 @@ test.beforeAll(async () => {
 
   app = await electron.launch({
     executablePath: exe,
-    // WebGL must work without a real GPU on CI: let Chromium fall back to SwiftShader.
-    args: ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],
+    args: gpuArgs(),
     env: { ...process.env, GG_USER_DATA: path.join(tmp, 'userData') } as Record<string, string>,
     timeout: 120_000,
   })
+  app.context().setDefaultTimeout(ACTION_TIMEOUT_MS)
   page = await app.firstWindow()
   page.on('pageerror', (e) => pageErrors.push(String(e)))
   await expect.poll(() => page.url(), { timeout: 120_000, message: 'the window to load the local server' }).toMatch(

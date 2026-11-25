@@ -128,10 +128,20 @@ describe('compilePattern', () => {
 
   it('stays fast on a worst-case pattern and name', () => {
     const p = compilePattern(`{head:any}_x${Array.from({ length: 20 }, (_, i) => `_{n${i}?:#}`).join('')}`)
+    const names = (n: number) => [`${'_x'.repeat(n)}!`, `${'_x'.repeat(n)}_1_2_3`] as const
     const t0 = performance.now()
-    expect(p.match(`${'_x'.repeat(120)}!`)).toBeNull()
-    expect(p.match(`${'_x'.repeat(120)}_1_2_3`)).not.toBeNull()
-    expect(performance.now() - t0).toBeLessThan(50)
+    expect(p.match(names(120)[0])).toBeNull()
+    expect(p.match(names(120)[1])).not.toBeNull()
+    const ms = performance.now() - t0
+    // The clock proves something only on a quiet machine (a shared macOS runner took 65 ms).
+    if (process.env.GG_PERF === '1') expect(ms).toBeLessThan(50)
+    // Everywhere: counted matcher steps. Backtracking would explode here; ours at most doubles with the name.
+    for (const i of [0, 1]) {
+      const short = p.matchWithStats(names(120)[i]!).steps
+      const long = p.matchWithStats(names(240)[i]!).steps
+      expect(short, 'the whole name is read').toBeGreaterThanOrEqual(names(120)[i]!.length)
+      expect(long / short, `${short} steps -> ${long}`).toBeLessThanOrEqual(2.2)
+    }
   })
 })
 

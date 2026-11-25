@@ -7,6 +7,8 @@ import { _electron as electron, expect, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import path from 'path'
 
+import { ACTION_TIMEOUT_MS, gpuArgs } from './e2eCi'
+
 export function packagedExecutable(): string {
   const latest = path.resolve('release', 'latest.txt')
   const release = fs.existsSync(latest) ? fs.readFileSync(latest, 'utf8').trim() : path.resolve('release')
@@ -45,11 +47,12 @@ export async function setWindowWidth(app: ElectronApplication, page: Page, width
 export async function launchApp(userData: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
   const app = await electron.launch({
     executablePath: packagedExecutable(),
-    // WebGL must work without a real GPU: let Chromium fall back to SwiftShader.
-    args: ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],
+    args: gpuArgs(),
     env: { ...process.env, ...extraEnv, GG_USER_DATA: userData } as Record<string, string>,
     timeout: 120_000,
   })
+  // The app is launched through the library, so the runner's timeouts do not reach it by themselves.
+  app.context().setDefaultTimeout(ACTION_TIMEOUT_MS)
   const page = await app.firstWindow()
   await expect.poll(() => page.url(), { timeout: 120_000, message: 'the window to load the local server' }).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
   // Wide enough for the normal layout: below 1280 px of content the side panels become drawers.
