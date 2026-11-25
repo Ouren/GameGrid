@@ -305,7 +305,12 @@ test.describe('4. audits', () => {
 
   const card = (id = 'portability') => page.locator(`[data-testid="audit-card"][data-audit="${id}"]`)
   const finding = (code: string, text: string) => page.locator(`[data-testid="audit-finding"][data-code="${code}"]`).filter({ hasText: text })
-  const runId = async () => Number(/runs\/(\d+)\//.exec((await page.getByTestId('audit-export-md').getAttribute('href')) ?? '')?.[1] ?? 0)
+  /** The id of the run on screen, or 0 when none is. getAttribute on a missing link would wait the whole action timeout. */
+  const runId = async () => {
+    const link = page.getByTestId('audit-export-md')
+    if (!(await link.count())) return 0
+    return Number(/runs\/(\d+)\//.exec((await link.getAttribute('href')) ?? '')?.[1] ?? 0)
+  }
 
   /** Runs an audit and waits for the results of the NEW run. */
   async function runAudit(id = 'portability') {

@@ -14,6 +14,7 @@ import path from 'path'
 
 import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
 import { buildMeshFixtures, type MeshFixtureSet } from '../helpers/fixturesMesh'
+import { STALE_SOCKET_RETRY } from '../helpers/e2eCi'
 import { distinctColors, hueShare } from '../helpers/fixturesPreview'
 import { createVersion, fileByPath } from '../helpers/reviewApi'
 
@@ -123,7 +124,7 @@ test.describe('1. OBJ, STL and PLY previews', () => {
       await expect(page.getByText(/Could not (preview|read) this file/).first()).toBeVisible({ timeout: 60_000 })
       await expect(page.locator('[data-testid="preview"][data-rendered="true"]')).toHaveCount(0)
       // The app is still alive and answers.
-      const res = await page.request.get(`${base}/runtime/status`)
+      const res = await page.request.get(`${base}/runtime/status`, STALE_SOCKET_RETRY)
       expect(res.ok()).toBe(true)
     })
   }
