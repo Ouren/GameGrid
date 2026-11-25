@@ -17,6 +17,21 @@ const columnOf = (pattern: string): number => {
   throw new Error(`${pattern} compiled`)
 }
 
+describe('matchWithStats (the test-only step counter)', () => {
+  it('matches like match, with a step count that repeats exactly and doubles with the name', () => {
+    const compiled = compilePattern('{a:any}_{n:###}.png')
+    const name = (length: number) => `${'a'.repeat(length)}_001.png`
+    const short = compiled.matchWithStats(name(200))
+    expect(short.result).toEqual(compiled.match(name(200)))
+    expect(compiled.matchWithStats(name(200)).steps).toBe(short.steps)
+    const ratio = compiled.matchWithStats(name(400)).steps / short.steps
+    expect(ratio).toBeGreaterThan(1.7)
+    expect(ratio).toBeLessThan(2.1)
+    expect(compiled.matchWithStats('nope')).toMatchObject({ result: null })
+    expect(compiled.matchWithStats('a'.repeat(2000))).toEqual({ result: null, steps: 0 })
+  })
+})
+
 describe('compilePattern', () => {
   it('matches each word style', () => {
     const cases: [string, string[], string[]][] = [

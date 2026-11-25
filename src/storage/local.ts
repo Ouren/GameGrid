@@ -49,14 +49,21 @@ export class FileTooLargeError extends Error {
   }
 }
 
-const kindOf = (s: fs.Stats): FileStat['kind'] => (s.isSymbolicLink() ? 'link' : s.isDirectory() ? 'dir' : 'file')
+const kindOf = (s: fs.BigIntStats): FileStat['kind'] => (s.isSymbolicLink() ? 'link' : s.isDirectory() ? 'dir' : 'file')
 
-function toFileStat(rel: RelPath, s: fs.Stats): FileStat {
+/** The same number a non-bigint stat gives as `mtimeMs`, to the last bit: the index stores it. */
+const mtimeMsOf = (ns: bigint) => Number(ns / 1_000_000_000n) * 1e3 + Number(ns % 1_000_000_000n) / 1e6
+
+/**
+ * Takes a bigint stat: NTFS file ids pass 2^53, and as numbers two different files can get the
+ * same one.
+ */
+function toFileStat(rel: RelPath, s: fs.BigIntStats): FileStat {
   return {
     rel,
     kind: kindOf(s),
-    size: s.isFile() ? s.size : 0,
-    mtimeMs: s.mtimeMs,
+    size: s.isFile() ? Number(s.size) : 0,
+    mtimeMs: mtimeMsOf(s.mtimeNs),
     ...(s.ino ? { fileId: `${s.dev}:${s.ino}` } : {}),
   }
 }
@@ -123,9 +130,9 @@ class LocalRoot implements MountedRoot {
       for await (const entry of dir) {
         signal?.throwIfAborted()
         const rel = assertRelPath((dirRel ? `${dirRel}/` : '') + entry.name)
-        let s: fs.Stats
+        let s: fs.BigIntStats
         try {
-          s = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel))
+          s = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel), { bigint: true })
         } catch (e) {
           if (!isNotFound(e)) onError?.(rel, e as Error) // vanished mid-scan: just skip it
           continue
@@ -143,7 +150,7 @@ class LocalRoot implements MountedRoot {
 
   async stat(rel: RelPath): Promise<FileStat | null> {
     try {
-      return toFileStat(assertRelPath(rel), await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel)))
+      return toFileStat(assertRelPath(rel), await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel), { bigint: true }))
     } catch (e) {
       if (isNotFound(e)) return null
       throw e
@@ -180,7 +187,7 @@ class LocalRoot implements MountedRoot {
 
   async rootIdentity(): Promise<string | null> {
     try {
-      const s = await fs.promises.stat(/* turbopackIgnore: true */ this.root)
+      const s = await fs.promises.stat(/* turbopackIgnore: true */ this.root, { bigint: true })
       return s.isDirectory() ? `${s.dev}:${s.ino}` : null
     } catch {
       return null

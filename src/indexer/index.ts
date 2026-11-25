@@ -2,10 +2,16 @@
  * The indexer: keeps the `files` collection in step with one folder source.
  * Watcher events are only hints. They are debounced, then a full reconcile runs, so correctness
  * never depends on the watcher (docs/areas/file-io.md §4).
- * While started, a scan that changed the index is always followed, a little later, by a settle
- * scan, until one finds nothing new: that covers events the OS dropped, files that appeared behind
- * a running scan, a write batch that failed to commit without saying so, and files deleted before
- * the watcher ever reported them.
+ * While started, a follow-up (settle) scan comes a little later:
+ *  - each time the watcher becomes ready (at startup, and when a lost root returns): a file that
+ *    appeared after the last listing but before then never gets an event;
+ *  - after every scan the watcher caused, even one that found nothing: files can land behind its
+ *    listing and their events be dropped;
+ *  - after any scan that changed the index, until one finds nothing new: that also covers a write
+ *    batch that failed to commit without saying so, and files deleted before the watcher ever
+ *    reported them.
+ * A follow-up that finds nothing asks for no other, so the scans stop. There is no periodic
+ * rescan: after that, a change with no event waits for the next event or an on-demand scan.
  */
 import type { Payload } from 'payload'
 
@@ -160,7 +166,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
             debugLog('indexer', `source ${source.id}: watcher overflow (${queued} events queued); scanning now`)
             emit('overflow', { queued })
             queued = 0
-            void run()
+            void run(true)
           } else {
             schedule()
           }
@@ -172,6 +178,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
           onError: () => schedule(), // a watcher error is just another reason to look at the disk
         },
       )
+      armFollowUp() // whatever appeared before the watcher was ready has no event
     } catch {
       watcher = null // reconcile on demand still works
     }
@@ -183,27 +190,22 @@ export function createIndexer(opts: IndexerOptions): Indexer {
     debounce = setTimeout(() => {
       debounce = null
       queued = 0
-      void run()
+      void run(true)
     }, debounceMs)
     debounce.unref?.()
   }
 
-  async function run(): Promise<ReconcileReport> {
+  async function run(fromWatcher = false): Promise<ReconcileReport> {
     try {
-      return await reconcile()
+      return await reconcile(false, fromWatcher)
     } catch {
       return emptyReport(1)
     }
   }
 
-  /**
-   * (Re)starts the settle timer after any scan that found something, so the settle scan always
-   * comes settleMs after the LAST finding. A settle scan does not count files it could not read:
-   * they are hashed again (and counted as changed) on every scan, and must not loop for ever.
-   */
-  function scheduleFollowUp(report: ReconcileReport, wasFollowUp: boolean) {
-    const changed = wasFollowUp ? Math.max(0, report.changed - report.errors) : report.changed
-    if (!started || report.added + report.removed + report.moved + report.restored + changed === 0) return
+  /** (Re)starts the settle timer, so the settle scan comes settleMs after the LAST reason for one. */
+  function armFollowUp() {
+    if (!started) return
     if (followUp) clearTimeout(followUp)
     debugLog('indexer', `source ${source.id}: follow-up scan in ${settleMs} ms`)
     followUp = setTimeout(() => {
@@ -214,11 +216,21 @@ export function createIndexer(opts: IndexerOptions): Indexer {
   }
 
   /**
+   * A scan the watcher caused is always followed up; any other only when it found something. A
+   * settle scan does not count files it could not read: they are hashed again (and counted as
+   * changed) on every scan, and must not loop for ever.
+   */
+  function scheduleFollowUp(report: ReconcileReport, wasFollowUp: boolean, fromWatcher: boolean) {
+    const changed = wasFollowUp ? Math.max(0, report.changed - report.errors) : report.changed
+    if (fromWatcher || report.added + report.removed + report.moved + report.restored + changed > 0) armFollowUp()
+  }
+
+  /**
    * A follow-up is silent unless it finds something: no progress, and no 'reconciled' for nothing.
    * It can be the scan that does the real work (after a big copy), so progress starts as soon as it
    * sees more files than the index knows; once it has, it always ends with 'reconciled'.
    */
-  function reconcile(isFollowUp = false): Promise<ReconcileReport> {
+  function reconcile(isFollowUp = false, fromWatcher = false): Promise<ReconcileReport> {
     return serial(async () => {
       if (isFollowUp && (!started || lost)) return emptyReport()
       const wasLost = lost
@@ -251,7 +263,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
       )
       const quiet =!announced && report.added + report.changed + report.removed + report.moved + report.restored === 0
       if (!quiet) emit('reconciled', report)
-      scheduleFollowUp(report, isFollowUp)
+      scheduleFollowUp(report, isFollowUp, fromWatcher)
       if (wasLost) await startWatcher()
       return report
     })
