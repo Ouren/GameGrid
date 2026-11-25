@@ -507,8 +507,11 @@ test.describe('6. creating assets and versions from the file browser', () => {
     await selectFile('photo.png').check()
     await page.getByTestId('add-version-open').click()
     const asset = page.getByTestId('version-asset')
-    const value = await asset.locator('option').evaluateAll((os) => (os as HTMLOptionElement[]).find((o) => /UI asset/.test(o.textContent ?? ''))?.value)
-    expect(value, 'an option for "UI asset"').toBeTruthy()
+    // The assets are loaded after the form opens: wait for the option.
+    let value: string | undefined
+    await expect
+      .poll(async () => (value = await asset.locator('option').evaluateAll((os) => (os as HTMLOptionElement[]).find((o) => /UI asset/.test(o.textContent ?? ''))?.value)), { timeout: 30_000, message: 'an option for "UI asset"' })
+      .toBeTruthy()
     await asset.selectOption(value!)
     await page.getByTestId('version-description').fill('second version')
     await page.getByTestId('add-version-confirm').click()

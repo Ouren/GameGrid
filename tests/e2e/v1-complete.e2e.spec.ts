@@ -293,7 +293,6 @@ test.describe('3. tasks', () => {
     await expect(page.getByTestId('task-form')).toBeVisible({ timeout: 60_000 })
     await expect(async () => {
       await page.getByTestId('task-title').fill('Fix the pivot ZZT')
-      await page.getByTestId('task-owner').fill('Sam')
       await page.getByTestId('task-create').click()
       await expect(taskRows().filter({ hasText: 'Fix the pivot ZZT' })).toHaveCount(1, { timeout: 4000 })
     }).toPass({ timeout: 60_000 })

@@ -18,6 +18,8 @@ const NAV = [
   { href: '/assets', label: 'Assets' },
   { href: '/versions', label: 'Versions' },
   { href: '/tasks', label: 'Tasks' },
+  { href: '/tasks/mine', label: 'My tasks' },
+  { href: '/milestones', label: 'Milestones' },
   { href: '/audits', label: 'Audits' },
   { href: '/history', label: 'Recent changes' },
   { href: '/settings', label: 'Settings' },
@@ -31,7 +33,8 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   // Not in the hidden poster window: it must not resume work the app window has paused.
   useShellPauseGuard(!pathname.startsWith('/posters/'))
   useLayoutShortcuts()
-  const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href))
+  // "Tasks" is not also lit on "My tasks", which has its own entry.
+  const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href) && !(href === '/tasks' && pathname.startsWith('/tasks/mine')))
   // The hidden poster window gets no shell, profile gate or navigation.
   if (pathname.startsWith('/posters/')) return <>{children}</>
 

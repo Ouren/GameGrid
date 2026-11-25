@@ -7,6 +7,7 @@ import type { Payload } from 'payload'
 
 import { MAX_NOTE_LENGTH, REVIEW_STATUSES } from '../collections/Review'
 import type { ReviewStatus } from '../collections/Review'
+import { createReviewTask, openTasksForVersion } from '../tasks/actions'
 import { chunked, inTransaction } from './tx'
 
 export { MAX_NOTE_LENGTH, REVIEW_STATUSES }
@@ -27,6 +28,10 @@ export interface SetReviewResult {
   status: ReviewStatus
   /** The history row id, when one was written. */
   reviewId?: number | string
+  /** The task created for a needs-changes review with `createTask` (docs/contracts/tasks-t1.md, A). */
+  taskId?: number
+  /** On a change to approved: open tasks linked to the version, for the "Mark done?" prompt. Never closed here. */
+  openLinkedTasks?: number[]
 }
 
 /**
@@ -37,7 +42,8 @@ export async function setReviewStatus(
   payload: Payload,
   versionId: string | number,
   status: ReviewStatus,
-  opts: { note?: string | null; profileId?: string | number | null } = {},
+  /** `createTask`: also create a task when this writes a new needs-changes row. Never passed by the agent path. */
+  opts: { note?: string | null; profileId?: string | number | null; createTask?: boolean } = {},
 ): Promise<SetReviewResult> {
   if (!isReviewStatus(status)) throw new ReviewError(`status must be one of ${REVIEW_STATUSES.join(', ')}`)
   const note = (opts.note ?? '').trim()
@@ -67,7 +73,13 @@ export async function setReviewStatus(
     if (current !== status) {
       await payload.update({ collection: 'versions', id: version.id, data: { reviewStatus: status }, req, depth: 0 })
     }
-    return { changed: true, status, reviewId: row.id }
+    const out: SetReviewResult = { changed: true, status, reviewId: row.id }
+    // Same transaction: a failed task creation rolls the review back too.
+    if (status === 'needs-changes' && opts.createTask === true) {
+      out.taskId = await createReviewTask(payload, req, { version: version as never, note, profileId: opts.profileId })
+    }
+    if (status === 'approved' && current !== status) out.openLinkedTasks = await openTasksForVersion(payload, Number(version.id), req)
+    return out
   })
 }
 

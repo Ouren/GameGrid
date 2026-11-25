@@ -15,6 +15,7 @@ import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
 import { SplitPane } from '@/components/app/SplitPane'
 import config from '@/payload.config'
+import { taskSettings } from '@/tasks/actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -48,6 +49,8 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
   const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))
   const asset = typeof version.asset === 'object' && version.asset ? version.asset.name : `Asset ${idOf(version.asset)}`
   const status = version.reviewStatus ?? 'pending'
+  const projectOfTasks = await payload.findByID({ collection: 'projects', id: tasks.projectId, depth: 0 }).catch(() => null)
+  const createTaskDefault = taskSettings(projectOfTasks).reviewToTask
 
   return (
     <SplitPane
@@ -68,7 +71,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         <Title order={2} size="h3" id="vt-h" mb="xs">
           Tasks
         </Title>
-        <TaskList tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ versionId: id }} />
+        <TaskList projectId={tasks.projectId} tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ versionId: id }} />
       </section>
         </Stack>
       }
@@ -98,7 +101,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           </Title>
           <ReviewBadge status={status} />
         </Group>
-        <ReviewPanel versionId={id} status={status} />
+        <ReviewPanel versionId={id} status={status} createTaskDefault={createTaskDefault} />
         <Title order={3} size="h4" mt="md" mb={4}>
           Review history
         </Title>

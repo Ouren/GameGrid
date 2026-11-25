@@ -36,7 +36,7 @@ const applied: string[] = []
 function Harness({ initial }: { initial: SavedView[] }) {
   const [views, setViews] = React.useState(initial)
   const [activeId, setActive] = React.useState<string | null>(null)
-  const props: React.ComponentProps<typeof SavedViews> = {
+  const props: React.ComponentProps<typeof SavedViews<SavedView>> = {
     views,
     activeId,
     onChange: setViews,
@@ -46,7 +46,7 @@ function Harness({ initial }: { initial: SavedView[] }) {
     },
     snapshot: () => ({ layout: 'list', sort: { key: 'name', dir: 'asc' }, filters: { clauses: [] } }) as unknown as Omit<SavedView, 'id' | 'name'>,
   }
-  return React.createElement(SavedViews, props)
+  return React.createElement(SavedViews<SavedView>, props)
 }
 
 const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))))

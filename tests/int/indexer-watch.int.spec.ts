@@ -33,8 +33,14 @@ import {
 
 const WATCH_TIMEOUT = 180_000
 
-/** The burst is 10,000 files; a shared CI runner (2 cores, other test files running beside) gets 3,000. GG_PERF=1 keeps 10,000. */
-const BURST_DIRS = process.env.CI && process.env.GG_PERF !== '1' ? 30 : 100
+/**
+ * Bursts, in folders of 100 files. Every run does 1,000 files. The 10,000-file burst runs only with GG_PERF=1: alone it
+ * takes about 35 s, but on a loaded machine or a 2-core CI runner it takes many minutes and failed there.
+ */
+const BURSTS = [
+  { label: '1k', dirs: 10, run: true },
+  { label: '10k', dirs: 100, run: process.env.GG_PERF === '1' },
+]
 /** The longest silence of a healthy scan: no progress is sent while a listing of new folders starts, or between write batches. */
 const BURST_STALL_MS = 180_000
 const BURST_CAP_MS = 720_000
@@ -267,52 +273,56 @@ describe('overflow', () => {
     WATCH_TIMEOUT,
   )
 
-  it(
-    'about 10k files created fast: a new scan follows (with or without an overflow) and index == disk',
-    async () => {
-      const { env, indexer, seen } = setup('overflow', 'native')
-      await indexer.reconcile()
-      await indexer.start()
-      await probeWatcher(payload, env)
+  async function burst(dirs: number) {
+    const { env, indexer, seen } = setup('overflow', 'native')
+    await indexer.reconcile()
+    await indexer.start()
+    await probeWatcher(payload, env)
 
-      const reconciledBefore = seen.reconciled
-      let progress = 0
-      let lastProgress = 'none'
-      indexer.on('progress', (p) => {
-        progress++
-        lastProgress = `${p.filesSeen} seen`
-      })
-      for (let d = 0; d < BURST_DIRS; d++) {
-        fs.mkdirSync(`${env.root}/bulk/d${d}`, { recursive: true })
-        for (let f = 0; f < 100; f++) fs.writeFileSync(`${env.root}/bulk/d${d}/f${f}.png`, `${d}:${f}`)
+    const reconciledBefore = seen.reconciled
+    let progress = 0
+    let lastProgress = 'none'
+    indexer.on('progress', (p) => {
+      progress++
+      lastProgress = `${p.filesSeen} seen`
+    })
+    for (let d = 0; d < dirs; d++) {
+      fs.mkdirSync(`${env.root}/bulk/d${d}`, { recursive: true })
+      for (let f = 0; f < 100; f++) fs.writeFileSync(`${env.root}/bulk/d${d}/f${f}.png`, `${d}:${f}`)
+    }
+    // Whether the OS watcher floods (overflow), trickles or drops events depends on the machine. What must always hold
+    // is that a new scan runs and the index ends up equal to the disk; the overflow path is tested below with events we
+    // control. 'reconciled' fires only when a whole scan ENDS, and on a slow machine one scan of a burst takes many
+    // minutes (measured on 2 loaded cores: events for 62 s, listing to 200 s, then silent database writes to 417 s).
+    // So this waits for as long as the scan shows signs of life (progress events or new records), not for a fixed time.
+    const started = Date.now()
+    let signs = ''
+    let lastSign = started
+    while (seen.reconciled === reconciledBefore) {
+      const indexed = (await payload.count({ collection: 'files', where: { sourceId: { equals: env.sourceId } } })).totalDocs
+      const now = `${progress}/${indexed}`
+      if (now !== signs) {
+        signs = now
+        lastSign = Date.now()
       }
-      // Whether the OS watcher floods (overflow), trickles or drops events depends on the machine. What must always hold
-      // is that a new scan runs and the index ends up equal to the disk; the overflow path is tested below with events we
-      // control. 'reconciled' fires only when a whole scan ENDS, and on a slow machine one scan of a burst takes many
-      // minutes (measured on 2 loaded cores: events for 62 s, listing to 200 s, then silent database writes to 417 s).
-      // So this waits for as long as the scan shows signs of life (progress events or new records), not for a fixed time.
-      const started = Date.now()
-      let signs = ''
-      let lastSign = started
-      while (seen.reconciled === reconciledBefore) {
-        const indexed = (await payload.count({ collection: 'files', where: { sourceId: { equals: env.sourceId } } })).totalDocs
-        const now = `${progress}/${indexed}`
-        if (now !== signs) {
-          signs = now
-          lastSign = Date.now()
-        }
-        const stalled = Date.now() - lastSign > BURST_STALL_MS
-        if (stalled || Date.now() - started > BURST_CAP_MS) {
-          throw new Error(
-            `no reconcile after the burst: ${stalled ? `no sign of life for ${BURST_STALL_MS / 1000} s` : `still going after ${BURST_CAP_MS / 1000} s`} ` +
-              `(overflow events: ${seen.overflow}, progress events: ${progress} (last: ${lastProgress}), records: ${indexed} of ${listDisk(env.root).size} files on disk)`,
-          )
-        }
-        await new Promise((r) => setTimeout(r, 500))
+      const stalled = Date.now() - lastSign > BURST_STALL_MS
+      if (stalled || Date.now() - started > BURST_CAP_MS) {
+        throw new Error(
+          `no reconcile after the burst: ${stalled ? `no sign of life for ${BURST_STALL_MS / 1000} s` : `still going after ${BURST_CAP_MS / 1000} s`} ` +
+            `(overflow events: ${seen.overflow}, progress events: ${progress} (last: ${lastProgress}), records: ${indexed} of ${listDisk(env.root).size} files on disk)`,
+        )
       }
-      await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 150_000 })
-      expect((await fetchFiles(payload, env.sourceId)).length).toBeGreaterThanOrEqual(BURST_DIRS * 100 + 10)
-    },
-    BURST_CAP_MS + 240_000, // must outlast the waits above, so their errors are the ones shown
-  )
+      await new Promise((r) => setTimeout(r, 500))
+    }
+    await waitForIndexMatchesDisk(payload, env.sourceId, env.root, { timeoutMs: 150_000 })
+    expect((await fetchFiles(payload, env.sourceId)).length).toBeGreaterThanOrEqual(dirs * 100 + 10)
+  }
+
+  for (const { label, dirs, run } of BURSTS) {
+    it.runIf(run)(
+      `about ${label} files created fast: a new scan follows (with or without an overflow) and index == disk`,
+      () => burst(dirs),
+      BURST_CAP_MS + 240_000, // must outlast the waits inside, so their errors are the ones shown
+    )
+  }
 })

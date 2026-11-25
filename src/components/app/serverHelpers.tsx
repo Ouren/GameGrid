@@ -89,17 +89,32 @@ export async function fieldDefsFor(payload: Payload, entity: CustomFieldEntity):
 
 const idOf = (v: unknown): number | null => (v === null || v === undefined ? null : Number(typeof v === 'object' ? (v as { id: number }).id : v))
 
+async function linkedProject(payload: Payload, assetId?: number, versionId?: number, fileId?: number): Promise<number | null> {
+  if (fileId) {
+    const source = (await payload.findByID({ collection: 'files', id: fileId, depth: 0 }).catch(() => null))?.sourceId
+    return source ? idOf((await payload.findByID({ collection: 'folder-sources', id: Number(source), depth: 0 }).catch(() => null))?.project) : null
+  }
+  let asset = assetId ?? null
+  if (!asset && versionId) asset = idOf((await payload.findByID({ collection: 'versions', id: versionId, depth: 0 }).catch(() => null))?.asset)
+  if (!asset) return null
+  return idOf((await payload.findByID({ collection: 'assets', id: asset, depth: 0 }).catch(() => null))?.project)
+}
+
 /** Everything a TaskList needs: the tasks (optionally for one asset or version), and the choices for links. */
-export async function loadTaskData(payload: Payload, where: { status?: string; assetId?: number; versionId?: number } = {}): Promise<{ tasks: TaskRow[]; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[] }> {
+export async function loadTaskData(payload: Payload, where: { status?: string; assetId?: number; versionId?: number; fileId?: number } = {}): Promise<{ projectId: number; tasks: TaskRow[]; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[] }> {
   const and: Parameters<Payload['find']>[0]['where'][] = []
   const w: { and: Record<string, unknown>[] } = { and: [] }
   if (where.status) w.and.push({ status: { equals: where.status } })
-  if (where.assetId) w.and.push({ asset: { equals: where.assetId } })
+  // As the task filter's "linked asset" does: the asset's own tasks and those of its versions.
+  if (where.assetId) w.and.push({ or: [{ asset: { equals: where.assetId } }, { 'version.asset': { equals: where.assetId } }] })
   if (where.versionId) w.and.push({ version: { equals: where.versionId } })
+  if (where.fileId) w.and.push({ files: { in: [where.fileId] } })
   // The task list and the link choices belong to the current project; one asset's or version's panel shows all of its own tasks.
   const project = await currentProjectId(payload)
-  if (!where.assetId && !where.versionId) w.and.push({ or: [{ project: { equals: project } }, { 'asset.project': { equals: project } }, { 'version.asset.project': { equals: project } }] })
+  if (!where.assetId && !where.versionId && !where.fileId) w.and.push({ or: [{ project: { equals: project } }, { 'asset.project': { equals: project } }, { 'version.asset.project': { equals: project } }] })
   void and
+  // A task created from an asset's or version's panel belongs to that asset's project.
+  const projectId = (await linkedProject(payload, where.assetId, where.versionId, where.fileId)) ?? project
   const [tasks, assets, versions, defs] = await Promise.all([
     payload.find({ collection: 'tasks', where: w.and.length ? (w as never) : undefined, sort: '-id', limit: 500, depth: 0 }),
     payload.find({ collection: 'assets', where: { project: { equals: project } }, sort: 'name', limit: 500, depth: 0, select: { name: true } }),
@@ -107,6 +122,7 @@ export async function loadTaskData(payload: Payload, where: { status?: string; a
     fieldDefsFor(payload, 'tasks'),
   ])
   return {
+    projectId,
     tasks: tasks.docs.map((t) => ({
       id: Number(t.id),
       title: t.title,
@@ -139,8 +155,8 @@ export async function currentProfileId(payload: Payload): Promise<number | null>
   }
 }
 
-/** Every note on an asset or a version, replies included (a reply carries its thread's target), oldest first. */
-export async function loadNotes(payload: Payload, targetType: 'assets' | 'versions', targetId: number): Promise<{ notes: NoteView[]; me: number | null }> {
+/** Every note on an asset, a version or a task, replies included (a reply carries its thread's target), oldest first. */
+export async function loadNotes(payload: Payload, targetType: 'assets' | 'versions' | 'tasks', targetId: number): Promise<{ notes: NoteView[]; me: number | null }> {
   const [found, me] = await Promise.all([
     payload.find({
       collection: 'notes',

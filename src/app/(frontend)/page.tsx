@@ -5,9 +5,12 @@ import React from 'react'
 
 import { listAudits } from '@/audits/run'
 import { HealthSummary } from '@/components/app/HealthSummary'
+import { MyTasksCard } from '@/components/app/MyTasks'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
-import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
+import { localDay } from '@/components/app/tasksView'
+import { currentProfileId, currentProject, projectHasFolders } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
+import { myTasks } from '@/tasks/query'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,6 +44,8 @@ export default async function OverviewPage() {
   const project = await currentProject()
   const hasFolders = await projectHasFolders(payload, project.id)
   const audits = hasFolders ? await listAudits(payload, project.id).catch(() => []) : []
+  const me = await currentProfileId(payload)
+  const mine = me === null ? null : await myTasks(payload, me, localDay()).catch(() => null)
 
   return (
     <>
@@ -83,6 +88,7 @@ export default async function OverviewPage() {
           </TableTbody>
         </Table>
       )}
+      {mine ? <div style={{ marginTop: 16 }}><MyTasksCard buckets={mine} /></div> : null}
       {rows.length && (!hasFolders || audits.length) ? <HealthSummary projectName={project.name} audits={audits} hasFolders={hasFolders} /> : null}
     </>
   )

@@ -31,11 +31,11 @@ function whyBad(e: unknown, fallback: string): string {
   return typeof m === 'string' && /note|author|reply|replies|link|body|deleted/i.test(m) && m.length < 300 ? m : fallback
 }
 
-export async function createNote(input: { targetType: 'assets' | 'versions'; targetId: number; parentId?: number | null; body: unknown }): Promise<NoteResult> {
+export async function createNote(input: { targetType: 'assets' | 'versions' | 'tasks'; targetId: number; parentId?: number | null; body: unknown }): Promise<NoteResult> {
   const tid = asId(input.targetId)
   const parent = input.parentId == null ? null : asId(input.parentId)
   if (input.parentId != null && parent === null) return { ok: false, error: 'That note does not exist.' }
-  if ((input.targetType !== 'assets' && input.targetType !== 'versions') || tid === null) return { ok: false, error: 'That page does not exist.' }
+  if (!['assets', 'versions', 'tasks'].includes(input.targetType) || tid === null) return { ok: false, error: 'That page does not exist.' }
   try {
     validateNoteBody(input.body)
     const payload = await getPayload({ config: await config })

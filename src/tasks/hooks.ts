@@ -1,0 +1,82 @@
+/**
+ * Collection hooks for tasks, task labels and milestones (docs/contracts/tasks-t1.md §2, final
+ * clarifications). File IO spreads the hook arrays into the collection configs:
+ *   hooks: { ...taskHooks }       // tasks (with customFieldsHook added to beforeValidate)
+ *   hooks: { ...labelHooks }      // task-labels
+ *   hooks: { ...milestoneHooks }  // milestones
+ * Every database call passes the hook's `req`, so it joins the same transaction. Server only.
+ */
+import type {
+  CollectionAfterChangeHook,
+  CollectionAfterDeleteHook,
+  CollectionBeforeDeleteHook,
+  CollectionBeforeValidateHook,
+} from 'payload'
+
+import { diffTask, writeTaskEvents } from './events'
+import { validateLabel, validateMilestone, validateTask } from './validate'
+
+/** Set on req.context while this module tombstones a deleted task's notes. Server-set only. */
+export const TASK_DELETE_CONTEXT = 'ggTaskDelete'
+
+/** Validates a task (project-scoped refs, limits, title, dates, description) and derives descriptionText. */
+export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, operation, req }) => {
+  if (!data) return data
+  return validateTask(req.payload, req, data, originalDoc, operation === 'create' ? 'create' : 'update')
+}
+
+/** Writes task-events rows: one per changed field on update (none for a no-op), one `create` row on create. */
+export const tasksAfterChange: CollectionAfterChangeHook = async ({ doc, previousDoc, operation, req }) => {
+  const rows = operation === 'create' ? [{ field: 'create', from: null, to: null }] : diffTask(previousDoc ?? {}, doc)
+  await writeTaskEvents(req.payload, req, doc, rows)
+  return doc
+}
+
+/**
+ * Tombstones the task's notes and their replies (decision 13). Runs before the delete, because the
+ * notes' links to the task cascade away with it. Replies carry their thread's target (src/model/notes.ts),
+ * so one query finds them all. File IO's notes hook lets only this server-set context mark someone
+ * else's note deleted.
+ */
+export const tasksBeforeDelete: CollectionBeforeDeleteHook = async ({ id, req }) => {
+  const ctx = req.context as Record<string, unknown>
+  const before = ctx[TASK_DELETE_CONTEXT]
+  ctx[TASK_DELETE_CONTEXT] = true
+  try {
+    await req.payload.update({
+      collection: 'notes',
+      where: { and: [{ 'target.relationTo': { equals: 'tasks' } }, { 'target.value': { equals: id } }, { deleted: { not_equals: true } }] } as never,
+      data: { deleted: true },
+      req,
+      depth: 0,
+    })
+  } finally {
+    if (before === undefined) delete ctx[TASK_DELETE_CONTEXT]
+    else ctx[TASK_DELETE_CONTEXT] = before
+  }
+}
+
+/** Writes the task-events `delete` row, with the title as it was. */
+export const tasksAfterDelete: CollectionAfterDeleteHook = async ({ doc, req }) => {
+  await writeTaskEvents(req.payload, req, doc, [{ field: 'delete', from: null, to: null }])
+  return doc
+}
+
+/** Validates a task label: name 1-50, colour #rrggbb, derives nameKey (unique per project, any case). */
+export const labelBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, req }) =>
+  data ? validateLabel(req.payload, req, data, originalDoc) : data
+
+/** Validates a milestone: title 1-120, dueOn YYYY-MM-DD, state, derives titleKey (unique per project, any case). */
+export const milestoneBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, req }) =>
+  data ? validateMilestone(req.payload, req, data, originalDoc) : data
+
+export const taskHooks = {
+  beforeValidate: [tasksBeforeValidate],
+  afterChange: [tasksAfterChange],
+  beforeDelete: [tasksBeforeDelete],
+  afterDelete: [tasksAfterDelete],
+}
+
+export const labelHooks = { beforeValidate: [labelBeforeValidate] }
+
+export const milestoneHooks = { beforeValidate: [milestoneBeforeValidate] }

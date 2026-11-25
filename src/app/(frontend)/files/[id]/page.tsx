@@ -13,6 +13,8 @@ import { OpenReveal } from '@/components/app/OpenReveal'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
 import { TagEditor } from '@/components/app/TagEditor'
+import { TaskList } from '@/components/app/TaskList'
+import { loadTaskData } from '@/components/app/serverHelpers'
 import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { effectiveTags, versionsForFile } from '@/model'
 import { SplitPane } from '@/components/app/SplitPane'
@@ -35,6 +37,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const file = await payload.findByID({ collection: 'files', id, depth: 0 }).catch(() => null)
   if (!file) notFound()
 
+  const tasks = await loadTaskData(payload, { fileId: id })
   const isCode = file.class === 'code'
 
   const [versions, tags, hiddenOverrides, metadata, source] = await Promise.all([
@@ -87,6 +90,13 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
             ))}
           </ul>
         )}
+      </section>
+
+      <section aria-labelledby="ft-h">
+        <Title order={2} size="h3" id="ft-h" mb="xs">
+          Tasks
+        </Title>
+        <TaskList projectId={tasks.projectId} tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ fileId: id }} />
       </section>
 
       {naming && !isCode ? <NamingSection view={naming} /> : null}

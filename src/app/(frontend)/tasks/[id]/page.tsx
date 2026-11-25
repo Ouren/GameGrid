@@ -1,0 +1,93 @@
+import { Group, Stack, Text, Title } from '@mantine/core'
+import Link from 'next/link'
+import { notFound } from 'next/navigation'
+import { getPayload } from 'payload'
+import React from 'react'
+
+import { CopyText } from '@/components/app/CopyText'
+import { NoteThread } from '@/components/app/NoteThread'
+import { SplitPane } from '@/components/app/SplitPane'
+import { TaskDetail } from '@/components/app/TaskDetail'
+import { loadTaskDetail } from '@/components/app/loadTaskDetail'
+import { loadNotes } from '@/components/app/serverHelpers'
+import { changeText } from '@/components/app/taskDetailView'
+import { taskRef } from '@/components/app/tasksView'
+import config from '@/payload.config'
+
+export const dynamic = 'force-dynamic'
+
+export const metadata = { title: 'Task' }
+
+export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: raw } = await params
+  if (!/^\d{1,15}$/.test(raw)) notFound()
+  const id = Number(raw)
+  const payload = await getPayload({ config: await config })
+  const data = await loadTaskDetail(payload, id)
+  if (!data) notFound()
+  const notes = await loadNotes(payload, 'tasks', id)
+
+  return (
+    <SplitPane
+      region="aside"
+      side="right"
+      label="Comments and changes"
+      height="calc(100vh - 110px)"
+      sideChildren={
+        <Stack gap="lg">
+          <section aria-labelledby="tc-h">
+            <Title order={2} size="h3" id="tc-h" mb="xs">
+              Comments
+            </Title>
+            <NoteThread targetType="tasks" targetId={id} notes={notes.notes} me={notes.me} />
+          </section>
+          <section aria-labelledby="tl-h">
+            <Title order={2} size="h3" id="tl-h" mb="xs">
+              Change log
+            </Title>
+            {data.log.length ? (
+              <ol data-testid="task-log" style={{ margin: 0, paddingLeft: 18 }}>
+                {data.log.map((e) => (
+                  <li key={e.id} data-testid="task-log-row" data-field={e.field} style={{ overflowWrap: 'anywhere', marginBottom: 4 }}>
+                    <Text size="sm">{changeText(e, data.options)}</Text>
+                    <Text size="xs" c="dimmed">
+                      {e.who ? `${e.who} · ` : ''}
+                      <time dateTime={e.at}>{Number.isFinite(Date.parse(e.at)) ? new Date(e.at).toLocaleString() : e.at}</time>
+                    </Text>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <Text size="sm" data-testid="task-log-empty">
+                No changes recorded.
+              </Text>
+            )}
+            {data.logTotal > data.log.length ? (
+              <Text size="xs">
+                Showing the newest {data.log.length} of {data.logTotal}.
+              </Text>
+            ) : null}
+          </section>
+        </Stack>
+      }
+    >
+      <Stack gap="md">
+        <div>
+          <Link className="gg-link" href="/tasks">
+            Back to tasks
+          </Link>
+          <Group gap="sm" mt="xs" align="center">
+            <Title order={1} data-testid="task-heading" style={{ overflowWrap: 'anywhere' }}>
+              {data.task.title}
+            </Title>
+            <Text span ff="monospace" data-testid="task-ref">
+              {taskRef(data.task.ref)}
+            </Text>
+            <CopyText text={taskRef(data.task.ref)} label="Copy ref" testId="task-copy-ref" ariaLabel={`Copy the reference ${taskRef(data.task.ref)}`} />
+          </Group>
+        </div>
+        <TaskDetail task={data.task} options={data.options} defs={data.defs} />
+      </Stack>
+    </SplitPane>
+  )
+}
