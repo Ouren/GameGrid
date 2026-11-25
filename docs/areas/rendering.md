@@ -140,7 +140,7 @@ Avoided: anything GPL, any CDN fetch at runtime, the FBX SDK (FBX arrives as GLB
 - Sprite player: ≤ 256 MB decoded RGBA for all frames. Textures are capped at 4096 px per side.
 - On close or switch, `dispose()` every geometry, material, texture, and render target. A dev-only leak check compares `renderer.info.memory` before and after.
 - The decoded data of the last 2 previews is cached, so a context restore doesn't reload from disk.
-- Frame loop: `frameloop="demand"` when nothing is animating. Pause when the window is hidden.
+- Frame loop (3D viewer, built): always `frameloop="demand"`. A change draws a short burst of frames (`SETTLE_FRAMES`); a playing clip asks for each next frame itself, and not while offscreen or hidden. Anything that changes the three.js scene imperatively must be a dependency of the viewer's redraw effect or call `invalidate()`. `data-frames` stops rising on a still model; `tests/e2e/render-idle.e2e.spec.ts` checks that idle means no draw calls. The sprite player's Pixi ticker still runs while paused.
 
 ## 6. Runbook mapping
 

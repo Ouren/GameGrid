@@ -5,6 +5,7 @@
  * changes the render beyond a tolerance, and a repeated render is stable. Settings survive a restart.
  * Selectors are aria-labels (Rendering has no per-control test ids). Every wait is a condition:
  * the canvas exposes data-applied (settings last applied) and data-frames (a frame counter).
+ * The viewer renders on demand, so "drawn" means the counter moved and then stopped.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
@@ -40,17 +41,34 @@ async function openModel(query = '') {
   await expect(control('Lighting preset')).toBeVisible()
 }
 
-/** Runs an action that changes a setting, then waits until it is applied and two more frames were drawn. */
-async function changeAndSettle(action: () => Promise<unknown>, expectChange = true): Promise<void> {
+const frameCount = async () => Number((await canvas().getAttribute('data-frames')) ?? 0)
+
+/** The viewer renders on demand: waits until it has drawn after frame `since` and then stopped drawing. */
+async function drawnAndStill(since: number): Promise<void> {
+  let last = -1
+  await expect
+    .poll(
+      async () => {
+        const now = await frameCount()
+        const still = now > since && now === last
+        last = now
+        return still
+      },
+      { timeout: 30_000, intervals: [500], message: `a frame after ${since}, then no more` },
+    )
+    .toBe(true)
+}
+
+/**
+ * Runs an action that changes a setting, then waits until it is applied, drawn, and drawing has stopped.
+ * `mayBeNoOp`: the setting may already have that value, and then nothing is drawn.
+ */
+async function changeAndSettle(action: () => Promise<unknown>, expectChange = true, mayBeNoOp = false): Promise<void> {
   const before = await canvas().getAttribute('data-applied')
-  const frames0 = Number((await canvas().getAttribute('data-frames')) ?? 0)
+  const frames0 = await frameCount()
   await action()
   if (expectChange) await expect.poll(() => canvas().getAttribute('data-applied'), { timeout: 30_000, message: 'the new setting to be applied' }).not.toBe(before)
-  // Presets rebuild their environment a frame later (drei renders it on its first frame): wait for three more frames.
-  const applied = Math.max(frames0, Number((await canvas().getAttribute('data-frames')) ?? 0))
-  await expect
-    .poll(async () => Number((await canvas().getAttribute('data-frames')) ?? 0), { timeout: 30_000, message: 'three more frames to be drawn' })
-    .toBeGreaterThanOrEqual(applied + 3)
+  await drawnAndStill(mayBeNoOp ? 0 : frames0)
 }
 
 async function setRange(label: string, value: number) {
@@ -299,7 +317,7 @@ test('calibration: fixed background, neutral tone mapping, exposure 1', async ()
   const neutral = await tone.locator('option').evaluateAll((os) => (os as HTMLOptionElement[]).find((o) => /neutral/i.test(o.textContent ?? '') || /neutral/i.test(o.value))?.value)
   expect(neutral, 'a Neutral tone mapping option').toBeTruthy()
   if ((await tone.inputValue()) !== neutral) await changeAndSettle(() => tone.selectOption(neutral!))
-  await changeAndSettle(() => groundOff(), false)
+  await changeAndSettle(() => groundOff(), false, true) // already off since the first test
   // Locate the six spheres once, in the neutral preset (the camera does not move between presets).
   if ((await control('Lighting preset').inputValue()) !== 'neutral') await setPreset('neutral')
   const reference = await shot()
@@ -308,7 +326,7 @@ test('calibration: fixed background, neutral tone mapping, exposure 1', async ()
   fs.writeFileSync(path.resolve('test-results', 'viewport', 'reference.png'), reference)
   await saveDebug(reference, points, await measurePatches(reference, points), 'reference.debug.png')
   expect(points.length, 'six separate spheres found in the neutral render').toBe(PBR_SPHERES.length)
-  await changeAndSettle(() => setRange('Exposure', 1), false)
+  await changeAndSettle(() => setRange('Exposure', 1), false, true) // 1 is the default
   await expect(control('Exposure')).toHaveValue('1')
 })
 
@@ -398,8 +416,10 @@ test('switching presets changes the render beyond a tolerance, and a repeat rend
   expect(await diff(a, b), 'neutral twice').toBeLessThan(1)
   await setPreset('dark-turntable')
   const t1 = await shot()
-  const f = Number((await canvas().getAttribute('data-frames')) ?? 0)
-  await expect.poll(async () => Number((await canvas().getAttribute('data-frames')) ?? 0), { timeout: 15_000 }).toBeGreaterThanOrEqual(f + 5)
+  // Time passes and nothing is drawn: there is nothing to animate.
+  const f = await frameCount()
+  await page.waitForTimeout(1000)
+  expect(await frameCount(), 'no frames while idle').toBe(f)
   expect(await diff(t1, await shot()), 'dark-turntable is lighting only: nothing animates').toBeLessThan(1)
 })
 
@@ -453,9 +473,8 @@ test('every preset also renders correctly when loaded fresh (saved, then the pag
     await page.reload()
     await openModel() // does not touch the preset: it comes from the saved preferences
     await expect(page.locator('[data-viewport-preset]').first()).toHaveAttribute('data-viewport-preset', preset)
-    // Wait until the environment has been drawn: frames keep advancing and the render settles.
-    const f = Number((await canvas().getAttribute('data-frames')) ?? 0)
-    await expect.poll(async () => Number((await canvas().getAttribute('data-frames')) ?? 0), { timeout: 30_000 }).toBeGreaterThanOrEqual(f + 3)
+    // Wait until the environment has been drawn and the render is complete.
+    await drawnAndStill(0)
     const fresh = await shot()
     fs.writeFileSync(path.resolve('test-results', 'viewport', `${preset}.fresh.png`), fresh)
     const d = await diff(shots[preset]!, fresh)
@@ -481,8 +500,7 @@ test('diagnostics: the key light alone and the environment alone, per preset (?l
     for (const mode of ['key', 'env'] as const) {
       await openModel(`?lightdebug=${mode}`)
       await expect(page.locator('[data-viewport-preset]').first()).toHaveAttribute('data-viewport-preset', preset)
-      const f0 = Number((await canvas().getAttribute('data-frames')) ?? 0)
-      await expect.poll(async () => Number((await canvas().getAttribute('data-frames')) ?? 0), { timeout: 30_000 }).toBeGreaterThanOrEqual(f0 + 3)
+      await drawnAndStill(0)
       const png = await shot()
       fs.writeFileSync(path.resolve('test-results', 'viewport', `${preset}.${mode}-only.png`), png)
       const [s1, s2] = await measurePatches(png, points.slice(0, 2))

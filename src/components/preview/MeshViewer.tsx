@@ -2,7 +2,7 @@
 
 import { OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 
 import { fromRelativeCamera, toRelativeCamera, type CameraState, type SyncBus } from '@/preview/sync'
@@ -117,8 +117,32 @@ function applyViewMode(scene: THREE.Scene, root: THREE.Object3D, mode: ViewportP
   return override
 }
 
-function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; clip: number; playing: boolean; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
-  const { camera, gl, scene, invalidate } = useThree()
+/**
+ * Frames drawn after a change. The canvas renders on demand, and some of what changes is only complete a
+ * frame or two later (environment, shadows, scene objects that mount in a later commit).
+ */
+const SETTLE_FRAMES = 4
+
+/** Calls `onChange` with whether the canvas can be seen: in the viewport and in a visible document. Returns cleanup. */
+function watchVisibility(el: Element, onChange: (visible: boolean) => void): () => void {
+  let onScreen = true
+  const report = () => onChange(onScreen && document.visibilityState !== 'hidden')
+  const observer = new IntersectionObserver((entries) => {
+    onScreen = entries[entries.length - 1]!.isIntersecting
+    report()
+  })
+  observer.observe(el)
+  document.addEventListener('visibilitychange', report)
+  return () => {
+    observer.disconnect()
+    document.removeEventListener('visibilitychange', report)
+  }
+}
+
+function Model({ loaded,clip, playing, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; clip: number; playing: boolean; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
+  const { camera, gl, scene, clock, invalidate } = useThree()
+  const settle = useRef(0)
+  const visible = useRef(true)
   const controls = useRef<Orbit | null>(null)
   const mixer = useRef<THREE.AnimationMixer | null>(null)
   const drawn = useRef(false)
@@ -168,6 +192,35 @@ function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame, sync }: 
     }
   }, [loaded, clip])
 
+  /** Something changed: draw it. After idle time the next animation step must not jump ahead. */
+  const redraw = useCallback(
+    (resumed = false) => {
+      if (resumed) clock.getDelta()
+      settle.current = SETTLE_FRAMES
+      invalidate()
+    },
+    [clock, invalidate],
+  )
+
+  // Offscreen or hidden, an animation stops asking for frames; it carries on when it is seen again.
+  useEffect(
+    () =>
+      watchVisibility(gl.domElement, (now) => {
+        if (now === visible.current) return
+        visible.current = now
+        if (now) redraw(true)
+      }),
+    [gl, redraw],
+  )
+
+  // Declared after the effects above, so the frames are drawn with all of their changes applied.
+  useEffect(() => {
+    redraw(true)
+  }, [loaded, clip, playing, prefs, resetTick, sync, redraw])
+
+  // Textures that arrive after the loader stopped waiting for them.
+  useEffect(() => loaded.onLateTextures?.(() => redraw()), [loaded, redraw])
+
   useFrame((_, dt) => {
     stampCanvas(gl, null)
     stampCamera(gl, camera, loaded.radius)
@@ -176,6 +229,10 @@ function Model({ loaded, clip, playing, prefs, resetTick, onFirstFrame, sync }: 
       drawn.current = true
       onFirstFrame()
     }
+    // The only places that ask for a further frame: a change still settling, or a clip playing in view.
+    const animating = playing && visible.current && mixer.current !== null
+    if (settle.current > 0) settle.current--
+    if (settle.current > 0 || animating) invalidate()
   })
 
   return (
@@ -265,7 +322,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
         ) : (
           <Canvas
             key={canvasKey}
-            frameloop="always"
+            frameloop="demand"
             shadows
             camera={{ fov: prefs.fov, position: [2, 2, 2] }}
             gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}

@@ -7,7 +7,7 @@ import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/
 import type { ModelSource } from '@/preview/types'
 import { mapFbxUri, mapGltfUri } from '@/preview/uri'
 
-import { loadObj, loadPly, loadStl, trackLoading } from './loadSimpleModels'
+import { loadObj, loadPly, loadStl, trackLoading, type LateTextures } from './loadSimpleModels'
 
 export type MeshSource = ModelSource
 export interface Loaded {
@@ -19,6 +19,8 @@ export interface Loaded {
   radius: number
   /** Nothing to draw (for example a skeleton-only FBX). */
   empty: boolean
+  /** For loaders that can stop waiting for textures: reports the ones that arrive afterwards. */
+  onLateTextures?: LateTextures
 }
 
 export function disposeObject(root: THREE.Object3D): void {
@@ -57,11 +59,17 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
   if (!res.ok) throw new Error('model failed to load')
   const data = await res.arrayBuffer()
   const manager = new THREE.LoadingManager()
+  const lateListeners = new Set<() => void>()
+  const late = () => lateListeners.forEach((listener) => listener())
+  const onLateTextures: LateTextures = (listener) => {
+    lateListeners.add(listener)
+    return () => void lateListeners.delete(listener)
+  }
   const mapUri = source.kind === 'mesh' ? mapGltfUri : mapFbxUri
   manager.setURLModifier((url) => mapUri(url, source.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
   if (source.kind === 'fbx') {
     const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
-    const loadingDone = trackLoading(manager)
+    const loadingDone = trackLoading(manager, undefined, late)
     normalizeFbxPathStrings(data) // keep texture subfolders written with backslashes
     const { result: model, urls } = captureObjectUrls(() => new FBXLoader(manager).parse(data, ''))
     model.userData.objectUrls = urls // revoked by disposeObject (unmount, replaced load, poster done)
@@ -72,9 +80,9 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
       throw e
     }
     // Display only. FBXLoader already rotates Z-up scenes, so the wrapper must not rotate them again.
-    return stage(wrapFbxForDisplay(model, source.unitScaleCm, source.upAxis), []) // FBX animation playback is out of v1
+    return { ...stage(wrapFbxForDisplay(model, source.unitScaleCm, source.upAxis), []), onLateTextures } // FBX animation playback is out of v1
   }
-  if (source.kind === 'obj') return stage(await loadObj(data, source.resolveBase, mainUrl, manager, signal), [])
+  if (source.kind === 'obj') return { ...stage(await loadObj(data, source.resolveBase, mainUrl, manager, signal, late), []), onLateTextures }
   if (source.kind === 'stl') return stage(loadStl(data), [])
   if (source.kind === 'ply') return stage(loadPly(data), [])
   const loader = new GLTFLoader(manager)
