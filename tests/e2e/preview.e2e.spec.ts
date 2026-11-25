@@ -153,7 +153,7 @@ test.afterAll(async () => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
-test('GameMaker sprite page animates through its three frame colours', async ({}, testInfo) => {
+test('GameMaker sprite page animates through its three frame colours', { tag: '@smoke' }, async ({}, testInfo) => {
   await page.goto(`${base}/files/${await fileId(REL.sprite)}`)
   const preview = page.getByTestId('preview')
   await expect(preview).toHaveAttribute('data-kind', 'sprite')
@@ -226,7 +226,7 @@ test('a plain PNG page shows an image preview', async () => {
   await expect(preview).toHaveAttribute('data-rendered', 'true')
 })
 
-test('a .gd file is "excluded (code)", has no preview, and /raw answers 403', async () => {
+test('a .gd file is "excluded (code)", has no preview, and /raw answers 403', { tag: '@smoke' }, async () => {
   const id = await fileId(REL.code)
   await page.goto(`${base}/files/${id}`)
   await expect(page.getByTestId('excluded-code').or(page.getByText('excluded (code)')).first()).toContainText('excluded (code)')
@@ -241,6 +241,6 @@ test('a .gd file is "excluded (code)", has no preview, and /raw answers 403', as
   expect(body).not.toContain(os.tmpdir()) // no absolute paths in the refusal
 })
 
-test('no uncaught page errors during the run', () => {
+test('no uncaught page errors during the run', { tag: '@smoke' }, () => {
   expect(pageErrors).toEqual([])
 })

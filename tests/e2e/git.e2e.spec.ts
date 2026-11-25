@@ -53,7 +53,7 @@ test.afterAll(async () => {
   fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
-test('lists the repository and its linked worktree', async () => {
+test('lists the repository and its linked worktree', { tag: '@smoke' }, async () => {
   await page.goto(`${base}/sources`)
   await expect(page.getByTestId('git-repos')).toBeVisible({ timeout: 90_000 })
   try {
@@ -112,7 +112,7 @@ test('confirming links the repo, and unlinking (also confirmed) removes the link
   await expect.poll(async () => (await mainRepo()).githubRepo ?? null, { timeout: 30_000 }).toBeNull()
 })
 
-test('shows the commits of a repository', async () => {
+test('shows the commits of a repository', { tag: '@smoke' }, async () => {
   await page.goto(`${base}/sources`)
   await repoRow('repo').first().getByRole('button', { name: /show commits/i }).click()
   const list = page.getByTestId('git-commits').first()

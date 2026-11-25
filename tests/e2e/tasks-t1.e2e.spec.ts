@@ -140,7 +140,7 @@ async function openSavedViews() {
 
 // ------------------------------------------------------------------ settings
 
-test('settings: a label and a milestone; a second label with the same name in other case is refused', async () => {
+test('settings: a label and a milestone; a second label with the same name in other case is refused', { tag: '@smoke' }, async () => {
   await page.goto(`${base}/settings`)
   const section = page.getByTestId('settings-tasks')
   await expect(section.getByTestId('label-add')).toBeVisible({ timeout: 60_000 })
@@ -168,7 +168,7 @@ test('settings: a label and a milestone; a second label with the same name in ot
 
 // ------------------------------------------------------------------ create with every field
 
-test('a task with every field: created on /tasks, filled in on its page, and still there after a reload', async () => {
+test('a task with every field: created on /tasks, filled in on its page, and still there after a reload', { tag: '@smoke' }, async () => {
   await page.goto(`${base}/tasks`)
   await until(
     async () => {

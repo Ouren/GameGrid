@@ -1,17 +1,36 @@
 name: build
 
+# Two tiers. Every push, pull request and manual run: the blocking Windows jobs, including a short
+# e2e smoke set (tests tagged @smoke). Nightly and manual runs: also the full e2e, non-blocking.
 on:
   push:
     branches: [main, 'v1/*']
   pull_request:
     branches: [main, 'v1/*']
+  schedule:
+    # Runs on the default branch only.
+    - cron: '17 7 * * *'
   workflow_dispatch:
+    inputs:
+      defender_exclusion:
+        description: Exclude the workspace and TEMP from Windows Defender (to measure the effect)
+        type: boolean
+        default: false
+      full_e2e:
+        description: Run the full e2e suite (3 shards, non-blocking)
+        type: boolean
+        default: true
+      other_os:
+        description: Also run the macOS and Linux jobs (tabled)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # The event is part of the group so that a push does not cancel a nightly or manual run.
+  group: build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -25,7 +44,6 @@ env:
 # Keep the Windows steps in step with the "ci:local" script in package.json.
 
 jobs:
-  # The Windows gate is split so that its parts run at the same time. All of them block.
   windows-checks:
     name: windows checks (supported)
     runs-on: windows-latest
@@ -34,11 +52,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - run: npm ci
+          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
       # next-env.d.ts is gitignored; without it typecheck cannot resolve asset imports.
       - name: Generate Next types
         run: npx --no-install next typegen
@@ -56,17 +73,84 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - run: npm ci
+          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
       - run: npm test
 
-  windows-e2e:
-    name: windows e2e ${{ matrix.shard }}/3 (supported)
+  windows-build:
+    name: windows build and e2e smoke (supported)
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
+      - name: Cache the Electron and electron-builder downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
+      # A new entry each commit, started from the newest earlier one.
+      - name: Cache the Next build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+      - run: npm run package:dir
+        id: package
+      # Runs after package:dir because it reads .next/standalone, which the build creates.
+      - run: npm run check:licenses
+      - run: npm run smoke:packaged
+      # Runs even if the license or packaged smoke step failed.
+      # --reporter replaces the config's list, so tmpReporter has to be named again.
+      - name: e2e smoke set
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run test:e2e -- --grep @smoke --global-timeout=480000 --reporter=list,html,./tests/helpers/tmpReporter.ts
+        shell: bash
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+      - name: Upload packaged app
+        # About 190 MB, so only for main and manual runs. The nightly runs on main; its shards need this.
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gamegrid-windows-unpacked
+          # package:dir writes release/<14-digit timestamp>/
+          path: release/2*/
+          # The packaged server needs its .next folder.
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload smoke report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-windows-smoke
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+          if-no-files-found: warn
+
+  windows-e2e-full:
+    name: windows full e2e ${{ matrix.shard }}/3 (non-blocking)
+    needs: windows-build
+    # Runs even when the build job failed after packaging (for example in the smoke set).
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)) }}
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 45
     strategy:
       # One failing shard must not hide the results of the others.
       fail-fast: false
@@ -76,41 +160,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - run: npm ci
-      # Each shard builds its own app: waiting for a shared build job and downloading it would add wall time.
-      - run: npm run package:dir
-        id: package
-      # Runs after package:dir because it reads .next/standalone, which the build creates.
-      - run: npm run check:licenses
-        if: ${{ matrix.shard == 1 }}
-      - run: npm run smoke:packaged
-        if: ${{ matrix.shard == 1 }}
-      # The step limit is below the job limit, so a stuck run fails here and still uploads its report.
-      # --reporter replaces the config's list, so tmpReporter has to be named again.
-      # It runs even if the license or smoke step failed. --global-timeout (22 min, provisional) ends the
-      # run inside the step limit so that the reports can be written.
-      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --global-timeout=1320000 --reporter=list,html,./tests/helpers/tmpReporter.ts
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        shell: bash
-        timeout-minutes: 25
-        env:
-          PLAYWRIGHT_HTML_OPEN: never
-      - name: Upload packaged app
-        # About 190 MB, so only for main and manual runs.
-        if: ${{ !cancelled() && matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
+      - name: Download the packaged app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gamegrid-windows-unpacked
-          # package:dir writes release/<14-digit timestamp>/
-          path: release/2*/
-          # The packaged server needs its .next folder.
-          include-hidden-files: true
-          retention-days: 7
-          if-no-files-found: warn
+          path: release/
+      # The tests find the app through release/latest.txt, which package:dir writes on a build machine.
+      - name: Point release/latest.txt at the downloaded app
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require('fs'), path = require('path')
+          const files = fs.readdirSync('release', { recursive: true }).map((f) => f.split(path.sep).join('/'))
+          const hit = files.find((f) => f.endsWith('win-unpacked/GameGrid.exe'))
+          if (!hit) throw new Error('GameGrid.exe not found in the downloaded artifact')
+          const dir = path.resolve('release', path.dirname(path.dirname(hit)))
+          fs.writeFileSync(path.join('release', 'latest.txt'), dir)
+          console.log(dir)
+          JS
+      # The step limit is below the job limit, so a stuck run fails here and still uploads its report.
+      # --global-timeout (32 min) ends the run inside the step limit so that the reports can be written.
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --global-timeout=1920000 --reporter=list,html,./tests/helpers/tmpReporter.ts
+        shell: bash
+        timeout-minutes: 35
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
       - name: Upload Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,7 +200,9 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  # macOS and Linux were tabled by the owner on 2026-11-25: manual runs with other_os only.
   untested-platforms:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.other_os }}
     name: ${{ matrix.os }} (untested, non-blocking)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
