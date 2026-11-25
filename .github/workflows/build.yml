@@ -16,6 +16,10 @@ on:
         description: Exclude the workspace and TEMP from Windows Defender (to measure the effect)
         type: boolean
         default: false
+      full_e2e:
+        description: Run the full e2e suite (3 shards, non-blocking)
+        type: boolean
+        default: true
       other_os:
         description: Also run the macOS and Linux jobs (tabled)
         type: boolean
@@ -143,7 +147,7 @@ jobs:
     name: windows full e2e ${{ matrix.shard }}/3 (non-blocking)
     needs: windows-build
     # Runs even when the build job failed after packaging (for example in the smoke set).
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)) }}
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 45
