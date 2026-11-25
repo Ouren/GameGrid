@@ -15,5 +15,7 @@ export default defineConfig({
   // Cold start of the packaged app, indexing, analysis and WebGL init are slow on CI disks.
   timeout: 300_000,
   expect: { timeout: 30_000 },
-  reporter: [['list']],
+  // One temp folder per run, removed afterwards (kept after a failure with GG_KEEP_TMP=1).
+  globalSetup: './tests/helpers/tmp.ts',
+  reporter: [['list'], ['./tests/helpers/tmpReporter.ts']],
 })

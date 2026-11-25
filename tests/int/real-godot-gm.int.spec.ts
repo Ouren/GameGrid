@@ -24,6 +24,7 @@ import { createCacheStore, createFileAccess } from '@/storage'
 
 import { bootPayload, fetchFiles, spyAdapter } from '../helpers/indexMatchesDisk'
 import { assertUnchanged, isInside, snapshotTree } from '../helpers/readOnlyGuard'
+import { systemTmp } from '../helpers/tmp'
 
 const GODOT = process.env.GG_REAL_GODOT
 const GAMEMAKER = process.env.GG_REAL_GAMEMAKER
@@ -88,7 +89,7 @@ async function runReal(label: string, root: string, analyzer: Analyzer, exts: st
 
   const access = createFileAccess({ payload, adapter: spy.adapter })
   // Progress marker in the OS temp folder (never in the repo), so a crash can be traced to one file.
-  const trace = path.join(os.tmpdir(), `gg-real-${label}-trace.txt`)
+  const trace = path.join(systemTmp(), `gg-real-${label}-trace.txt`) // outlives the run
   fs.writeFileSync(trace, '')
   const traced: Analyzer = {
     ...analyzer,
@@ -230,7 +231,7 @@ describe('real projects (read-only)', () => {
         unresolvedOnDisk,
         refs: { 'res://': res, 'res:// resolved': resResolved, 'res:// unresolved': res - resResolved, 'uid:// (unresolved by design)': uidRefs, other },
       }
-      fs.writeFileSync(path.join(os.tmpdir(), 'gg-real-godot-summary.json'), JSON.stringify(summary, null, 1))
+      fs.writeFileSync(path.join(systemTmp(), 'gg-real-godot-summary.json'), JSON.stringify(summary, null, 1))
       expect(s.codeFileReadsByIndexerOrAnalysis).toBe(0)
     },
     TIMEOUT,
@@ -265,7 +266,7 @@ describe('real projects (read-only)', () => {
         sprites,
         frameFiles: { listed: frames, resolved: framesResolved, unresolved: frames - framesResolved },
       }
-      fs.writeFileSync(path.join(os.tmpdir(), 'gg-real-gamemaker-summary.json'), JSON.stringify(summary, null, 1))
+      fs.writeFileSync(path.join(systemTmp(), 'gg-real-gamemaker-summary.json'), JSON.stringify(summary, null, 1))
       expect(s.codeFileReadsByIndexerOrAnalysis).toBe(0)
     },
     TIMEOUT,

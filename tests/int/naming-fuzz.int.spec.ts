@@ -254,15 +254,22 @@ describe(`naming fuzz: ${CASES} seeded patterns, three names each`, () => {
 
 // ------------------------------------------------------------------ linear time
 
-/** Time for `reps` matches of one name: the fastest of several rounds, which is the least disturbed one. */
+/** Time for `reps` matches of one name. */
 function cost(compiled: CompiledPattern, name: string, relax: Relax, reps: number): number {
-  let best = Infinity
-  for (let round = 0; round < 7; round++) {
-    const t0 = performance.now()
-    for (let i = 0; i < reps; i++) compiled.matchRelaxed(name, relax)
-    best = Math.min(best, performance.now() - t0)
-  }
-  return best
+  const t0 = performance.now()
+  for (let i = 0; i < reps; i++) compiled.matchRelaxed(name, relax)
+  return performance.now() - t0
+}
+
+const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!
+
+/**
+ * How many times longer the long name takes than the short one: the median over rounds that time the two back to back,
+ * so a slow spell (a busy CI runner, a garbage collection) hits both sides of a round, or spoils only a few rounds.
+ */
+function growth(compiled: CompiledPattern, short: string, long: string, relax: Relax, reps: number, rounds = 15) {
+  const pairs = Array.from({ length: rounds }, () => [cost(compiled, short, relax, reps), cost(compiled, long, relax, reps)] as const)
+  return { ratio: median(pairs.map(([a, b]) => b / a)), shortMs: median(pairs.map(([a]) => a)), longMs: median(pairs.map(([, b]) => b)) }
 }
 
 /** Patterns and names built to make a backtracking matcher blow up: many ways to be partway through, and a late mismatch. */
@@ -303,11 +310,11 @@ describe('the matcher is linear in the name length', () => {
         expect(long.length).toBeLessThanOrEqual(1024)
         compiled.matchRelaxed(long, relax) // build the program outside the measurement
         let reps = 4
-        while (cost(compiled, short, relax, reps) < 8 && reps < 4096) reps *= 2
-        const a = cost(compiled, short, relax, reps)
-        const b = cost(compiled, long, relax, reps)
+        // Enough repetitions that a round is well above the clock's noise, judged on the least disturbed of three runs.
+        while (Math.min(...[1, 2, 3].map(() => cost(compiled, short, relax, reps))) < 8 && reps < 4096) reps *= 2
+        const g = growth(compiled, short, long, relax, reps)
         // Linear is a factor of 2 (plus noise); quadratic would be 4, exponential far more.
-        expect(b / a, `${JSON.stringify(relax)}: ${a.toFixed(1)} ms -> ${b.toFixed(1)} ms for ${reps} runs`).toBeLessThan(3.2)
+        expect(g.ratio, `${JSON.stringify(relax)}: median ratio ${g.ratio.toFixed(2)} (${g.shortMs.toFixed(1)} ms -> ${g.longMs.toFixed(1)} ms for ${reps} runs)`).toBeLessThan(3.2)
         expect(timed(() => void compiled.matchRelaxed(long, relax))).toBeLessThan(LIMIT)
       }
     }, 60_000)

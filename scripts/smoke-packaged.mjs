@@ -24,6 +24,15 @@ if (!exe || !fs.existsSync(exe)) {
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-smoke-'))
 const out = path.join(tmp, 'result.json')
+// Removed on the way out, however the script ends; after a failure GG_KEEP_TMP=1 keeps it.
+process.on('exit', (code) => {
+  if (code !== 0 && process.env.GG_KEEP_TMP === '1') return console.log(`smoke: kept ${tmp}`)
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
+  } catch (e) {
+    console.warn(`smoke: could not remove ${tmp}: ${e.message}`)
+  }
+})
 const child = spawn(exe, [], {
   env: { ...process.env, GG_SMOKE_OUT: out, GG_USER_DATA: path.join(tmp, 'userData') },
   stdio: 'inherit',
