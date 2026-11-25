@@ -5,7 +5,7 @@
  * Smoke mode (GG_SMOKE_OUT=<file>): no window; does a Payload write/read round trip over HTTP,
  * writes the result as JSON to that file, and quits. Used by scripts/smoke-packaged.mjs.
  */
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -262,10 +262,28 @@ function startPosterLoop(base: string): void {
   setTimeout(() => void tick(), BUSY_MS)
 }
 
+/**
+ * Test runs only (GG_TEST_DISPLAY = "secondary" or a display index): the work area of the display the window
+ * should open on, without taking focus, so a test run does not interrupt the person at the primary display.
+ * Null (the normal window) when unset, with one display, or when there is no such display. This has to happen
+ * here: the window is shown and focused before test code can reach it.
+ */
+function testDisplayArea(): Rectangle | null {
+  const want = process.env.GG_TEST_DISPLAY
+  if (!want) return null
+  const all = screen.getAllDisplays()
+  if (all.length < 2) return null
+  const primary = screen.getPrimaryDisplay().id
+  const found = want === 'secondary' ? all.find((d) => d.id !== primary) : /^\d+$/.test(want) ? all[Number(want)] : undefined
+  return found?.workArea ?? null
+}
+
 function createWindow(base: string): void {
+  const testArea = testDisplayArea()
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
+    ...(testArea ? { x: testArea.x, y: testArea.y, show: false } : {}),
     minWidth: 1024,
     title: 'GameGrid',
     webPreferences: {
@@ -286,6 +304,7 @@ function createWindow(base: string): void {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  if (testArea) win.showInactive()
   void win.loadURL(base)
 }
 

@@ -342,8 +342,11 @@ test.describe('4. audits', () => {
   test('waiving a finding hides it; after a rerun it stays hidden and the counts change', async () => {
     await runAudit()
     const countsBefore = (await card().getByTestId('audit-last-run').innerText()).split('·')[0]!.trim()
-    const totalBefore = await page.getByTestId('audit-finding').count()
     const target = finding('path-too-long', 'a-very-long-file-name')
+    // count() does not wait, and the rows are fetched separately from the run: wait for them first (CI counted 0).
+    await expect(target).toHaveCount(1, { timeout: 30_000 })
+    await expect(finding('non-ascii', 'HYPERLINK')).toHaveCount(1)
+    const totalBefore = await page.getByTestId('audit-finding').count()
     await target.getByTestId('waive-open').click()
     await expect(page.getByTestId('waive-confirm')).toBeDisabled()
     await page.getByTestId('waive-reason').fill('legacy folder, builds do not use it')

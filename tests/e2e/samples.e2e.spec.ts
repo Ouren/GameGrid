@@ -20,7 +20,7 @@ import os from 'os'
 import path from 'path'
 
 import { ensureProfile } from '../helpers/e2eApp'
-import { ACTION_TIMEOUT_MS, gpuArgs } from '../helpers/e2eCi'
+import { ACTION_TIMEOUT_MS, displayEnv, launchArgs } from '../helpers/e2eCi'
 
 import { distinctColors } from '../helpers/fixturesPreview'
 
@@ -85,12 +85,12 @@ test.describe('real samples in the packaged app', () => {
     userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-samples-'))
     app = await electron.launch({
       executablePath: packagedExecutable(),
-      args: gpuArgs(),
-      env: { ...process.env, GG_USER_DATA: path.join(userData, 'userData') } as Record<string, string>,
+      args: launchArgs(),
+      env: { ...process.env, ...displayEnv(), GG_USER_DATA: path.join(userData, 'userData') } as Record<string, string>,
       timeout: 120_000,
     })
     app.context().setDefaultTimeout(ACTION_TIMEOUT_MS)
-    page = await app.firstWindow()
+    page = await app.firstWindow({ timeout: 120_000 })
     page.on('console', (m) => {
       if (m.type() === 'error' || /webglcontextlost|context lost/i.test(m.text())) consoleErrors.push(`${m.type()}: ${m.text().slice(0, 300)}`)
     })
