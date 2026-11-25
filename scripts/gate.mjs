@@ -90,10 +90,10 @@ function ciStep(name, extra) {
 
 /**
  * Why the files on disk may not be the commit, or null. Any untracked file counts, not only sources: the gate
- * also reads tests, docs and config. Only the agents' own notes folder is left out.
+ * also reads tests, docs and config. Only the agents' own notes folder (.claude) is left out, tracked or not: no test reads it.
  */
 export function dirtyReason(gitRun = git) {
-  if (gitRun(['status', '--porcelain', '--untracked-files=no']) !== '') return 'the working tree has uncommitted changes to tracked files'
+  if (gitRun(['status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).claude']) !== '') return 'the working tree has uncommitted changes to tracked files'
   const untracked = gitRun(['ls-files', '--others', '--exclude-standard', '--', '.', ':(exclude).claude'])
   return untracked === '' ? null : 'there are untracked files, which the gate would test but the commit does not hold'
 }

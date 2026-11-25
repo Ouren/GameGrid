@@ -176,6 +176,8 @@ describe('recording a local pass', () => {
     const asked: string[][] = []
     dirtyReason((args: string[]) => (asked.push(args), ''))
     // The whole tree is listed, not a few folders.
+    // Both lists leave out only the notes folder, which the lead keeps uncommitted (the morning report).
+    expect(asked[0]!.slice(asked[0]!.indexOf('--') + 1)).toEqual(['.', ':(exclude).claude'])
     expect(asked[1]!.slice(asked[1]!.indexOf('--') + 1)).toEqual(['.', ':(exclude).claude'])
   })
 })
