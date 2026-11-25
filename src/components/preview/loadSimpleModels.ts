@@ -1,0 +1,131 @@
+/**
+ * OBJ (+ MTL), STL and PLY loaders for the preview. All three formats carry no units or axis, so the
+ * model is shown at raw scale. The MTL and its textures are loaded through the same sibling URL policy
+ * as the other formats (the caller's LoadingManager has the URL modifier); a missing MTL is not an error.
+ */
+import * as THREE from 'three'
+import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js'
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
+import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
+
+import { scanObj, scanPly, scanStl } from '@/engine/mesh'
+import { dropLinesAndPointsFromFacedObj } from '@/preview/objFaces'
+import { mapFbxUri } from '@/preview/uri'
+
+const DEFAULT_COLOR = '#b8bcc4'
+
+/** Longest time a model waits for its textures before it is shown without them. */
+const TEXTURE_WAIT_MS = 20_000
+
+/**
+ * Watches a LoadingManager. Call before any load starts; the returned function resolves once everything
+ * the manager started has finished (a failed load also ends its item), so the first frame, and the
+ * cached poster, include the textures. It rejects when the signal aborts, and stops waiting after a limit.
+ */
+export function trackLoading(manager: THREE.LoadingManager, maxWaitMs: number = TEXTURE_WAIT_MS): (signal: AbortSignal) => Promise<void> {
+  let busy = false
+  const waiters: (() => void)[] = []
+  manager.onStart = () => {
+    busy = true
+  }
+  manager.onLoad = () => {
+    busy = false
+    for (const done of waiters.splice(0)) done()
+  }
+  return (signal) =>
+    new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(new Error('aborted'))
+      if (!busy) return resolve()
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(new Error('aborted'))
+      }
+      const done = () => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }
+      const timer = setTimeout(done, maxWaitMs)
+      signal.addEventListener('abort', onAbort, { once: true })
+      waiters.push(done)
+    })
+}
+
+/** The neutral material for models that bring none. */
+function neutralMaterial(vertexColors = false): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: vertexColors ? '#ffffff' : DEFAULT_COLOR, roughness: 0.6, metalness: 0, vertexColors, side: THREE.DoubleSide })
+}
+
+/** A file that parses to nothing is an error, not a blank preview. */
+function requireVertices(g: THREE.BufferGeometry): void {
+  const pos = g.getAttribute('position')
+  if (!pos || pos.count === 0) throw new Error('empty model')
+}
+
+/** Normals for geometry that has none, so it does not render flat black. */
+function ensureNormals(g: THREE.BufferGeometry): void {
+  if (!g.getAttribute('normal') && g.getAttribute('position')) g.computeVertexNormals()
+}
+
+export async function loadObj(data: ArrayBuffer, resolveBase: string, mainUrl: string, manager: THREE.LoadingManager, signal: AbortSignal): Promise<THREE.Object3D> {
+  // The analyzer's line scanner finds the MTL reference: linear, with a line-length cap (no backtracking).
+  const mtlName = scanObj(new Uint8Array(data)).mtllibs[0]
+  const text = new TextDecoder().decode(data)
+  const loader = new OBJLoader(manager)
+  const loadingDone = trackLoading(manager)
+  let hasMtl = false
+  const mtlUrl = mtlName ? mapFbxUri(mtlName, resolveBase, mainUrl) : null
+  if (mtlUrl) {
+    try {
+      const res = await fetch(mtlUrl, { signal })
+      if (res.ok) {
+        const materials = new MTLLoader(manager).parse(await res.text(), '')
+        materials.preload()
+        loader.setMaterials(materials)
+        hasMtl = true
+      }
+    } catch {
+      if (signal.aborted) throw new Error('aborted')
+      // No usable MTL: the model gets the neutral material below.
+    }
+  }
+  const group = loader.parse(dropLinesAndPointsFromFacedObj(text))
+  if (new THREE.Box3().setFromObject(group).isEmpty()) throw new Error('empty model')
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    ensureNormals(mesh.geometry)
+    if (!hasMtl) {
+      const old = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      old.forEach((m) => m.dispose())
+      mesh.material = neutralMaterial()
+    }
+  })
+  await loadingDone(signal) // MTL textures
+  return group
+}
+
+export function loadStl(data: ArrayBuffer): THREE.Object3D {
+  scanStl(new Uint8Array(data)) // the analyzer's checks first: a file it refuses is not drawn (throws MeshParseError)
+  const geometry = new STLLoader().parse(data)
+  requireVertices(geometry)
+  ensureNormals(geometry)
+  const colored = (geometry as THREE.BufferGeometry & { hasColors?: boolean }).hasColors === true
+  return new THREE.Mesh(geometry, neutralMaterial(colored))
+}
+
+export function loadPly(data: ArrayBuffer): THREE.Object3D {
+  scanPly(new Uint8Array(data)) // same checks as the analyzer (declared counts must fit the file)
+  const geometry = new PLYLoader().parse(data)
+  requireVertices(geometry)
+  const colored = !!geometry.getAttribute('color')
+  if (geometry.getIndex()) {
+    ensureNormals(geometry)
+    return new THREE.Mesh(geometry, neutralMaterial(colored))
+  }
+  // No faces: a point cloud.
+  geometry.computeBoundingSphere()
+  const size = Math.max((geometry.boundingSphere?.radius ?? 1) * 0.01, 1e-6)
+  return new THREE.Points(geometry, new THREE.PointsMaterial({ size, color: colored ? '#ffffff' : DEFAULT_COLOR, vertexColors: colored, sizeAttenuation: true }))
+}

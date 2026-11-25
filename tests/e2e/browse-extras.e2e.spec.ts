@@ -73,6 +73,19 @@ async function toggleGroup(header: Locator, collapsed: boolean) {
   }).toPass({ timeout: 30_000 })
 }
 
+/** Opens /versions with `extras-project` (made by REST in setup) as the current project; the list and the export follow it. */
+async function openVersions(query = '') {
+  await page.goto(`${base}/versions${query}`)
+  await expect(page.getByTestId('project-selector')).toBeVisible({ timeout: 60_000 })
+  const select = page.getByTestId('project-select')
+  if (await select.isVisible()) {
+    if ((await select.locator('option:checked').innerText()) !== 'extras-project') {
+      await select.selectOption({ label: 'extras-project' })
+      await page.goto(`${base}/versions${query}`)
+    }
+  }
+}
+
 test.beforeAll(async () => {
   test.setTimeout(600_000)
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-extras-'))
@@ -256,7 +269,7 @@ test.describe('7. review summary export', () => {
   })
 
   test('the download is review-summary-<date>.md and holds the asset, the version and its status word', async () => {
-    await page.goto(`${base}/versions`)
+    await openVersions()
     await expect(page.getByTestId('export-summary')).toBeVisible({ timeout: 60_000 })
     const { name, md } = await exportMarkdown()
     expect(name).toMatch(/^review-summary-\d{4}-\d{2}-\d{2}\.md$/)
@@ -267,7 +280,7 @@ test.describe('7. review summary export', () => {
   })
 
   test('user notes are escaped: no raw HTML, the pipe and backticks are escaped, a leading # is not a heading', async () => {
-    await page.goto(`${base}/versions`)
+    await openVersions()
     await expect(page.getByTestId('export-summary')).toBeVisible({ timeout: 60_000 })
     const { md } = await exportMarkdown()
     expect(md, 'the note text is present').toContain('ZZNOTE')
@@ -283,7 +296,7 @@ test.describe('7. review summary export', () => {
   })
 
   test('no absolute paths: only root-relative ones', async () => {
-    await page.goto(`${base}/versions`)
+    await openVersions()
     await expect(page.getByTestId('export-summary')).toBeVisible({ timeout: 60_000 })
     const { md } = await exportMarkdown()
     expect(md).not.toContain(projectRoot)
@@ -294,7 +307,7 @@ test.describe('7. review summary export', () => {
   })
 
   test('turning off notes removes them from the file', async () => {
-    await page.goto(`${base}/versions`)
+    await openVersions()
     await expect(page.getByTestId('export-summary')).toBeVisible({ timeout: 60_000 })
     await page.getByTestId('export-include-notes').uncheck()
     const { md } = await exportMarkdown()
@@ -303,7 +316,7 @@ test.describe('7. review summary export', () => {
   })
 
   test('the summary covers exactly the versions in the list: a view with no match is refused and saves nothing', async () => {
-    await page.goto(`${base}/versions?q=no-such-asset-anywhere`)
+    await openVersions('?q=no-such-asset-anywhere')
     await expect(page.getByTestId('export-summary')).toBeVisible({ timeout: 60_000 })
     await page.evaluate(() => undefined)
     await expect(async () => {
@@ -312,7 +325,7 @@ test.describe('7. review summary export', () => {
     }).toPass({ timeout: 60_000 })
     await expect(page.getByTestId('export-message')).toHaveAttribute('role', 'alert')
     // And the unfiltered view still exports the version.
-    await page.goto(`${base}/versions?q=extras`)
+    await openVersions('?q=extras')
     await expect(page.getByTestId('export-summary')).toBeVisible({ timeout: 60_000 })
     const { md } = await exportMarkdown()
     expect(md).toContain('extras-asset')

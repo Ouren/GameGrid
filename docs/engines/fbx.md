@@ -284,4 +284,23 @@ Findings are reported as BUG / RISK / NIT with `file:line`, why, and a proving f
 
 - Blender `io_scene_fbx` notes, ufbx docs: remembered, not re-read this session.
 - Three.js `FBXLoader.js` from this repo's `node_modules/three`: **[verified]** for items marked; other items from memory of its structure.
-- Not done yet: reading the sample files (read-only) and the landed scanner (not on the branch when this was written). I'll add a "samples observed" section and a code-review log when those exist.
+- A "samples observed" section waits on Q3.
+
+---
+
+## 9. Code review log (2026-11-24)
+
+Read-only review. Findings were checked by reading code; the app and the test suite were not run for this log. The working tree was on `v1/completion` with uncommitted edits (including preview files), so preview line numbers can move.
+
+**Fixed since the first pass:** double Z-up rotation (RISK-R1; `src/preview/fbxDisplay.ts`), stale mesh-geometry flag, versions below 7000 now rejected, ASCII detection after a BOM, non-positive `UnitScaleFactor`, silent connection cap, and `animated` now requires a curve with keys (RISK-A1). `fbx-support.md` §2 still says "animation stacks > 0"; the lead should update it.
+
+**Open, product:**
+- BUG `src/engine/fbx/scan.ts` (bounds): "saw a finite value" is tracked once, not per axis, so an axis that is never finite leaves ±Infinity in `bounds`. Fixture: every y is NaN, x and z finite.
+- BUG `MeshViewer.tsx` (first frame): a geometry-less FBX shows an empty canvas with `data-rendered="true"` and no message.
+- RISK preview memory is still not gated on analysis (RISK-R2). A crash was not reproduced.
+- RISK blob URLs that FBXLoader creates for embedded images are never revoked.
+- RISK FBXLoader cuts backslash texture paths to the basename, so textures in subfolders are not found.
+- RISK a file truncated exactly on a top-level node boundary scans successfully with partial counts.
+- RISK (low) several maximum-size arrays make a long synchronous scan; memory stays bounded.
+
+**Open, test coverage:** inflated larger or smaller than declared (the "zip bomb" case is stopped by the per-array cap before inflation); u64 > 2^53 and 7400 header with 64-bit body (helpers exist, unused); ids 2^53 and 2^53+1; the depth 64/65 boundary and 10,000 deep; unaligned arrays and a 3-shape channel (knobs unused); separate 1-gon, 2-gon, open-tail and empty-index cases; cycles and duplicate ids; fuzz has no memory or result-sanity check; some sample and e2e checks pass or skip when FBX files are missing.

@@ -18,20 +18,23 @@ import { LIMITS } from '../limits'
 export const UASSET_MAGIC = 0x9e2a83c1
 const PKG_FILTER_EDITOR_ONLY = 0x80000000
 
-// Supported versions are deliberately narrow until real UE 5 files can be checked (decision A9, lead's
-// decision): only legacy file version -8 and FileVersionUE5 1000..1012. Everything else returns
-// `supported: false` and nothing past the versions is read. Widen only after verification.
+// Supported versions are deliberately narrow (lead's decision, A9): only legacy file version -8 and
+// FileVersionUE5 1000..1013. Everything else, including 1014 and above, returns `supported: false` and
+// nothing past the versions is read. Widen only after verification on real files.
+// VERIFIED on real files (the owner's project, read-only): FileVersionUE5 1004, 1007, 1009 and 1013.
+// UNVERIFIED (UAssetAPI's layout as remembered only): 1000-1003, 1005, 1006, 1008 and 1010-1012.
 const SUPPORTED_LEGACY = -8
 const SUPPORTED_UE4 = { min: 504, max: 1000 }
 // UE5 object versions (EUnrealEngineObjectUE5Version). 1000 = INITIAL_VERSION (5.0).
-const SUPPORTED_UE5 = { min: 1000, max: 1012 }
-// Per-version gates. All UNVERIFIED against real files (A9); they follow the UAssetAPI field order as remembered.
+const SUPPORTED_UE5 = { min: 1000, max: 1013 }
+// Per-version gates. Only partly verified (see above); they follow the UAssetAPI field order as remembered.
 const UE4_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID = 516
 const UE4_NON_OUTER_PACKAGE_IMPORT = 520
 const UE5_OPTIONAL_RESOURCES = 1003 // import bImportOptional; export bGeneratePublicHash (gate unverified: 1003 vs later)
 const UE5_REMOVE_OBJECT_EXPORT_PACKAGE_GUID = 1005
 const UE5_TRACK_OBJECT_EXPORT_IS_INHERITED = 1006
 const UE5_ADD_SOFTOBJECTPATH_LIST = 1008
+const UE5_SCRIPT_SERIALIZATION_OFFSET = 1010 // export gains two int64 offsets; start version unverified
 
 /** Longer strings are read in full (bounded by the bytes) but truncated to this many characters. */
 const MAX_FSTRING = 4096
@@ -127,9 +130,15 @@ class Reader {
  *   24 ObjectFlags, 28 SerialSize (i64), 36 SerialOffset (i64), 44..55 bForcedExport / bNotForClient /
  *   bNotForServer, [PackageGuid 16 when UE5 < 1005], [bIsInheritedInstance 4 when UE5 >= 1006],
  *   PackageFlags, bNotAlwaysLoadedForEditorGame, bIsAsset, [bGeneratePublicHash when UE5 >= 1003],
+ *   [two more int64 script-serialization offsets (16 bytes) when UE5 >= 1010, placed after bIsAsset],
  *   then five preload-dependency ints (20).
- * Every part is UNVERIFIED against real files (A9), including the size per version. A wrong size makes
- * the table fail the bounds check or yield an implausible class index, which gives `assetClass: null`.
+ * Checked against the owner's real project (4,640 .uasset files, read-only, only the distance from the
+ * export table to the depends table was compared): the size above matched for UE5 1004 (108 bytes),
+ * 1007 (96) and 1009 (96), and at 1013 the real size is 112 (96 + 16). NOT verified: the exact version
+ * where the extra 16 bytes start (1010 is taken from UAssetAPI as remembered; real files exist only at
+ * 1004, 1007, 1009 and 1013) and the versions 1000-1003, 1005, 1006, 1008, 1010-1012 themselves.
+ * `readUassetSummary` therefore also cross-checks the size against the depends table and gives
+ * `assetClass: null` when they disagree.
  */
 export function exportLayout(ue5: number): { stride: number; isAssetAt: number } {
   let at = 56
@@ -138,6 +147,7 @@ export function exportLayout(ue5: number): { stride: number; isAssetAt: number }
   const isAssetAt = at + 8 // after PackageFlags and bNotAlwaysLoadedForEditorGame
   let stride = at + 12
   if (ue5 >= UE5_OPTIONAL_RESOURCES) stride += 4
+  if (ue5 >= UE5_SCRIPT_SERIALIZATION_OFFSET) stride += 16
   stride += 20
   return { stride, isAssetAt }
 }
@@ -195,7 +205,7 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
   const exportOffset = r.i32()
   const importCount = r.i32()
   const importOffset = r.i32()
-  r.i32() // depends offset (not used)
+  const dependsOffset = r.i32() // table right after the exports; only used to cross-check the export size
   // Tables must lie after the summary and inside the declared header.
   const summaryEnd = r.pos
   if (totalHeaderSize < summaryEnd) r.fail('total header size is smaller than the summary', summaryEnd)
@@ -259,7 +269,10 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
   const { stride, isAssetAt } = exportLayout(ue5)
   if (exportCount > 0) {
     seekTable(exportOffset, 'export table')
-    if (exportCount * stride <= totalHeaderSize - exportOffset && exportCount * stride <= r.remaining()) {
+    // When the depends table follows the exports, the distance to it must equal exportCount * stride;
+    // if not, the version's export layout is not the one we know, so do not read the table.
+    const sizeAgrees = dependsOffset <= exportOffset || dependsOffset - exportOffset === exportCount * stride
+    if (sizeAgrees && exportCount * stride <= totalHeaderSize - exportOffset && exportCount * stride <= r.remaining()) {
       const dv = new DataView(bytes.buffer, bytes.byteOffset + exportOffset, exportCount * stride)
       let pick = -1
       for (let i = 0; i < exportCount; i++) {

@@ -28,6 +28,19 @@ export interface Launched {
   base: string
 }
 
+/** Sizes the app window's content area (the window that shows `page`, not a hidden helper window). */
+export async function setWindowWidth(app: ElectronApplication, page: Page, width: number, height = 900): Promise<void> {
+  const win = await app.browserWindow(page)
+  await win.evaluate(
+    (w, [x, y]) => {
+      if (w.isMaximized()) w.unmaximize()
+      w.setContentSize(x!, y!)
+    },
+    [width, height],
+  )
+  await expect.poll(() => page.evaluate(() => window.innerWidth), { timeout: 15_000, message: `the window to be ${width}px wide` }).toBe(width)
+}
+
 /** Launches the packaged app on `userData` (reuse the same folder to test a restart). */
 export async function launchApp(userData: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
   const app = await electron.launch({
@@ -39,6 +52,8 @@ export async function launchApp(userData: string, extraEnv: Record<string, strin
   })
   const page = await app.firstWindow()
   await expect.poll(() => page.url(), { timeout: 120_000, message: 'the window to load the local server' }).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
+  // Wide enough for the normal layout: below 1280 px of content the side panels become drawers.
+  await setWindowWidth(app, page, 1600)
   return { app, page, base: new URL(page.url()).origin }
 }
 

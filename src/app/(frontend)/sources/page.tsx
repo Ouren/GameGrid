@@ -10,6 +10,8 @@ import { currentOs } from '@/storage/paths'
 
 export const dynamic = 'force-dynamic'
 
+export const metadata = { title: 'Sources' }
+
 export default async function SourcesPage() {
   const os = currentOs()
   const payload = await getPayload({ config: await config })

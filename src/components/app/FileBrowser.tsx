@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Group, NativeSelect, SegmentedControl, Switch, Text, TextInput } from '@mantine/core'
+import { Button, Group, NativeSelect, SegmentedControl, Stack, Switch, Text, TextInput } from '@mantine/core'
 import { useDebouncedValue, useElementSize } from '@mantine/hooks'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import Link from 'next/link'
@@ -20,6 +20,8 @@ import { HighlightBadge } from './HighlightBadge'
 import { PublishBadge, ReviewBadge } from './ReviewBadge'
 import { SavedViews } from './SavedViews'
 import { SelectionBar } from './SelectionBar'
+import { SplitPane } from './SplitPane'
+import { TypeIcon } from './TypeIcon'
 import { FolderTree } from './FolderTree'
 import { TagChips } from './TagChips'
 import { useVisibleFiles } from './runtimeActivity'
@@ -30,6 +32,8 @@ type Row = BrowserPage['rows'][number]
 const PAGE = 60
 const SORT_LABELS: Record<(typeof SORT_KEYS)[number], string> = { name: 'Name', relPath: 'Path', size: 'Size', assetType: 'Type', mtimeMs: 'Modified' }
 const ROW_H = { compact: 28, comfortable: 36, spacious: 44 } as const
+const LIST_COLS = '24px 28px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(160px,3fr)'
+const CHECK_STYLE: React.CSSProperties = { width: 20, height: 20, margin: 2, cursor: 'pointer' }
 
 export function formatSize(n: number, mode: 'iec' | 'si'): string {
   const base = mode === 'iec' ? 1024 : 1000
@@ -44,13 +48,20 @@ export function formatSize(n: number, mode: 'iec' | 'si'): string {
 }
 
 /** Thumbnail from /files/:id/thumbnail; a text placeholder until the route exists or when it fails. */
-function Thumb({ id, ext, size }: { id: number; ext: string; size: number }) {
+function Thumb({ id, ext, size, type }: { id: number; ext: string; size: number; type: string }) {
   const [failed, setFailed] = useState(false)
   const box: React.CSSProperties = { width: size, height: size, flex: `0 0 ${size}px`, display: 'grid', placeItems: 'center', background: 'var(--mantine-color-default-hover)', overflow: 'hidden', borderRadius: 4 }
   return (
     <div style={box} aria-hidden="true">
       {failed ? (
-        <span style={{ fontSize: Math.max(10, size / 5), opacity: 0.7 }}>{ext ? ext.replace(/^\./, '').toUpperCase() : 'FILE'}</span>
+        size >= 64 ? (
+          <span style={{ display: 'grid', placeItems: 'center', gap: 4 }}>
+            <TypeIcon type={type} size={Math.round(size / 2)} />
+            <span style={{ fontSize: 12, opacity: 0.8 }}>{ext ? ext.replace(/^\./, '').toUpperCase() : 'FILE'}</span>
+          </span>
+        ) : (
+          <TypeIcon type={type} size={size} />
+        )
       ) : (
         // eslint-disable-next-line @next/next/no-img-element -- local thumbnail route; next/image would try to optimise it
         <img src={`/files/${id}/thumbnail`} alt="" loading="lazy" width={size} height={size} style={{ objectFit: 'contain', width: '100%', height: '100%' }} onError={() => setFailed(true)} />
@@ -335,10 +346,10 @@ export function FileBrowser() {
       return (
         <div key={r.id} role="gridcell" data-testid="file-row" data-file-id={r.id} {...common} style={{ width: thumb + 8, outline, borderRadius: 6, padding: 4 }}>
           <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-            <input type="checkbox" data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
+            <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
             <span className="gg-sr">Select</span>
           </label>
-          <Thumb id={r.id} ext={r.ext} size={thumb} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={thumb} />
           <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.name}
           </Link>
@@ -361,13 +372,13 @@ export function FileBrowser() {
         data-testid="file-row"
         data-file-id={r.id}
         {...common}
-        style={{ display: 'grid', gridTemplateColumns: '24px 28px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(100px,2fr)', gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
+        style={{ display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
       >
         <span role="gridcell">
-          <input type="checkbox" data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
+          <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
         </span>
         <span role="gridcell">
-          <Thumb id={r.id} ext={r.ext} size={Math.min(24, rowH - 4)} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(24, rowH - 4)} />
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1}>
@@ -378,17 +389,109 @@ export function FileBrowser() {
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {r.relPath}
         </span>
-        <span role="gridcell">{r.assetType}</span>
+        <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <TypeIcon type={r.assetType} size={16} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.assetType}</span>
+        </span>
         <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
-        <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', gap: 4, alignItems: 'center' }}>
+        <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'nowrap', minWidth: 0, gap: 4, alignItems: 'center', height: '100%' }}>
           {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
           {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
           {r.publish ? <PublishBadge state={r.publish} /> : null}
-          <TagChips tags={r.tags} />
+          <TagChips tags={r.tags} max={2} />
         </span>
       </div>
     )
   }
+
+  const listArea = (
+    <div ref={sizeRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      {fb.layout === 'list' ? (
+        <div role="toolbar" aria-label="Sort the list by column" data-testid="files-header" style={{ display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: 32, overflow: 'hidden', scrollbarGutter: 'stable', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+          <span />
+          <span />
+          {(
+            [
+              ['name', 'Name'],
+              ['relPath', 'Path'],
+              ['assetType', 'Type'],
+              ['size', 'Size'],
+            ] as const
+          ).map(([key, text]) => {
+            const on = fb.sortKey === key
+            return (
+              <button
+                key={key}
+                type="button"
+                data-testid={`sort-${key}`}
+                aria-label={`Sort by ${text}${on ? `, now ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}` : ''}`}
+                onClick={() => set('fileBrowser', on ? { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' } : { sortKey: key, sortDir: 'asc' })}
+                style={{ all: 'unset', cursor: 'pointer', fontWeight: 600, fontSize: 13, minHeight: 24, display: 'flex', alignItems: 'center', gap: 4, outlineOffset: 2 }}
+              >
+                {text}
+                {on ? <span aria-hidden="true">{fb.sortDir === 'asc' ? '\u25B2' : '\u25BC'}</span> : null}
+              </button>
+            )
+          })}
+          <span style={{ fontWeight: 600, fontSize: 13 }}>Review and tags</span>
+        </div>
+      ) : null}
+      <div
+        ref={scroller}
+        role="grid"
+        tabIndex={0}
+        aria-label="Files"
+        aria-rowcount={count}
+        aria-activedescendant={total ? `fb-row-${active}` : undefined}
+        data-testid="files-table"
+        onKeyDown={onKey}
+        style={{ flex: 1, minHeight: 240, overflow: 'auto', position: 'relative', scrollbarGutter: 'stable' }}
+      >
+        {total === 0 ? (
+          <Stack p="md" gap="xs" data-testid="files-empty">
+            <Text>No files match.</Text>
+            {q || group.clauses.length > 0 || folder || groupBy !== 'none' ? (
+              <Button variant="default" size="compact-md" w="fit-content" data-testid="files-clear-filters" onClick={() => { setQ(''); urlWith((p) => { for (const k of ['c', 'mode', 'folder', 'group', 'view', 'q']) p.delete(k) }) }}>
+                Clear search and filters
+              </Button>
+            ) : (
+              <Text size="sm" c="dimmed">
+                Add a folder on the Sources page to see its files here.
+              </Text>
+            )}
+          </Stack>
+        ) : null}
+        <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
+          {items.map((it) => {
+            const e = entryAt(it.index)
+            const box: React.CSSProperties = { position: 'absolute', top: 0, left: 0, right: 0, height: it.size, transform: `translateY(${it.start}px)`, display: fb.layout === 'grid' ? 'flex' : 'block', gap: 8 }
+            if ('h' in e) {
+              const g = groups![e.h]
+              return (
+                <div key={it.key} role="row" aria-rowindex={it.index + 1} data-testid="group-header" data-group={g.label} aria-expanded={!g.collapsed} data-collapsed={g.collapsed ? 'true' : 'false'} style={{ ...box, display: 'flex', alignItems: 'center', background: 'var(--mantine-color-default-hover)', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+                  <span role="gridcell" style={{ display: 'contents' }}>
+                    <Button size="compact-sm" variant="subtle" data-testid="group-toggle" aria-expanded={!g.collapsed} aria-label={`${g.label}, ${g.count} file${g.count === 1 ? '' : 's'}, ${g.collapsed ? 'collapsed' : 'expanded'}`} onClick={() => toggleGroup(g.key)}>
+                      <span aria-hidden="true">{g.collapsed ? '\u25B8' : '\u25BE'}</span>&nbsp;{g.label}&nbsp;<span data-testid="group-count">({g.count})</span>
+                    </Button>
+                  </span>
+                </div>
+              )
+            }
+            return (
+              <div key={it.key} role={fb.layout === 'grid' ? 'row' : 'presentation'} aria-rowindex={it.index + 1} style={box}>
+                {fb.layout === 'grid'
+                  ? Array.from({ length: e.n }, (_, c) => e.f + c).map((i) => renderRow(rowAt(i), i, fb.thumbSize, true))
+                  : renderRow(rowAt(e.f), e.f, 24, false)}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      <Text size="xs" c="dimmed" mt={4}>
+        Arrow keys move, Space selects, Enter opens{grouped ? ', Left collapses the group' : ''}{activeRow ? `: ${activeRow.name}` : ''}.
+      </Text>
+    </div>
+  )
 
   return (
     <div>
@@ -411,6 +514,23 @@ export function FileBrowser() {
           </>
         ) : null}
         <Switch label="Folders" checked={fb.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
+        <SavedViews
+          views={fb.savedViews}
+          activeId={activeView && fb.savedViews.some((v) => v.id === activeView) && sameFilter(group, fb.savedViews.find((v) => v.id === activeView)!.filters) ? activeView : null}
+          snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined, groupBy: groupBy !== 'none' ? groupBy : undefined })}
+          onChange={(next) => set('fileBrowser', { savedViews: next })}
+          onApply={(v: SavedView) => {
+            set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir })
+            urlWith((p) => {
+              writeFilter(p, v.filters)
+              if (v.folder) p.set('folder', v.folder)
+              else p.delete('folder')
+              if (v.groupBy && v.groupBy !== 'none') p.set('group', v.groupBy)
+              else p.delete('group')
+              p.set('view', v.id)
+            })
+          }}
+        />
         <Button variant="default" onClick={refresh} data-testid="files-refresh">
           Refresh
         </Button>
@@ -418,78 +538,20 @@ export function FileBrowser() {
 
       <FilterBar group={group} onChange={setGroup} ignored={Math.max(0, sp.getAll('c').length - group.clauses.length)} />
       <SelectionBar selected={selected} onClear={() => setSelected([])} />
-      <SavedViews
-        views={fb.savedViews}
-        activeId={activeView && fb.savedViews.some((v) => v.id === activeView) && sameFilter(group, fb.savedViews.find((v) => v.id === activeView)!.filters) ? activeView : null}
-        snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined, groupBy: groupBy !== 'none' ? groupBy : undefined })}
-        onChange={(next) => set('fileBrowser', { savedViews: next })}
-        onApply={(v: SavedView) => {
-          set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir })
-          urlWith((p) => {
-            writeFilter(p, v.filters)
-            if (v.folder) p.set('folder', v.folder)
-            else p.delete('folder')
-            if (v.groupBy && v.groupBy !== 'none') p.set('group', v.groupBy)
-            else p.delete('group')
-            p.set('view', v.id)
-          })
-        }}
-      />
 
       <Text size="sm" role="status" aria-live="polite" data-testid="files-count" mb="xs">
         {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
         {folder ? ' in the selected folder' : ''}. Code files are not listed.
       </Text>
 
-      <div style={{ display: 'flex', gap: 16, alignItems: 'stretch' }}>
+      <div style={{ height: 'calc(100vh - 215px)', minHeight: 360 }}>
         {fb.showTree ? (
-          <div style={{ width: 240, flex: '0 0 240px', maxHeight: 'calc(100vh - 260px)', overflow: 'auto' }}>
-            <FolderTree sources={tree.sources} dirs={tree.dirs} selected={folder} onSelect={setFolder} />
-          </div>
-        ) : null}
-        <div ref={sizeRef} style={{ flex: 1, minWidth: 0 }}>
-          <div
-            ref={scroller}
-            role="grid"
-            tabIndex={0}
-            aria-label="Files"
-            aria-rowcount={count}
-            aria-activedescendant={total ? `fb-row-${active}` : undefined}
-            data-testid="files-table"
-            onKeyDown={onKey}
-            style={{ height: 'calc(100vh - 260px)', minHeight: 320, overflow: 'auto', position: 'relative' }}
-          >
-            {total === 0 ? <Text p="md">No files match.</Text> : null}
-            <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
-              {items.map((it) => {
-                const e = entryAt(it.index)
-                const box: React.CSSProperties = { position: 'absolute', top: 0, left: 0, right: 0, height: it.size, transform: `translateY(${it.start}px)`, display: fb.layout === 'grid' ? 'flex' : 'block', gap: 8 }
-                if ('h' in e) {
-                  const g = groups![e.h]
-                  return (
-                    <div key={it.key} role="row" aria-rowindex={it.index + 1} data-testid="group-header" data-group={g.label} aria-expanded={!g.collapsed} data-collapsed={g.collapsed ? 'true' : 'false'} style={{ ...box, display: 'flex', alignItems: 'center', background: 'var(--mantine-color-default-hover)', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
-                      <span role="gridcell" style={{ display: 'contents' }}>
-                        <Button size="compact-sm" variant="subtle" data-testid="group-toggle" aria-expanded={!g.collapsed} aria-label={`${g.label}, ${g.count} file${g.count === 1 ? '' : 's'}, ${g.collapsed ? 'collapsed' : 'expanded'}`} onClick={() => toggleGroup(g.key)}>
-                          <span aria-hidden="true">{g.collapsed ? '\u25B8' : '\u25BE'}</span>&nbsp;{g.label}&nbsp;<span data-testid="group-count">({g.count})</span>
-                        </Button>
-                      </span>
-                    </div>
-                  )
-                }
-                return (
-                  <div key={it.key} role={fb.layout === 'grid' ? 'row' : 'presentation'} aria-rowindex={it.index + 1} style={box}>
-                    {fb.layout === 'grid'
-                      ? Array.from({ length: e.n }, (_, c) => e.f + c).map((i) => renderRow(rowAt(i), i, fb.thumbSize, true))
-                      : renderRow(rowAt(e.f), e.f, 24, false)}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-          <Text size="xs" c="dimmed" mt={4}>
-            Arrow keys move, Space selects, Enter opens{grouped ? ', Left collapses the group' : ''}{activeRow ? `: ${activeRow.name}` : ''}.
-          </Text>
-        </div>
+          <SplitPane region="tree" side="left" label="Folders" height="100%" sideChildren={<FolderTree sources={tree.sources} dirs={tree.dirs} selected={folder} onSelect={setFolder} />}>
+            {listArea}
+          </SplitPane>
+        ) : (
+          listArea
+        )}
       </div>
     </div>
   )

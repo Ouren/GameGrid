@@ -26,20 +26,20 @@ function startsLikeJson(head: Uint8Array): boolean {
   return head[i] === 0x7b
 }
 
+/**
+ * The first `n` bytes. The stream is read to its natural end (the range already limits it) and is
+ * never cancelled: cancelling a file stream mid-read crashed the Node process on Windows.
+ */
 async function readHead(access: FileAccess, id: string | number, n: number): Promise<Uint8Array> {
   const reader = (await access.openRead(id, { start: 0, end: n })).getReader()
   const out = new Uint8Array(n)
   let len = 0
-  try {
-    while (len < n) {
-      const { done, value } = await reader.read()
-      if (done) break
-      const take = Math.min(value.length, n - len)
-      out.set(value.subarray(0, take), len)
-      len += take
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined)
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    const take = Math.min(value.length, n - len)
+    if (take > 0) out.set(value.subarray(0, take), len)
+    len += take
   }
   return out.subarray(0, len)
 }

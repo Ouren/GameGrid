@@ -39,6 +39,8 @@ export const fieldDefinitionSchema = z
     type: z.enum(CUSTOM_FIELD_TYPES),
     options: z.array(z.string().trim().min(1)).max(200).nullish(),
     required: z.boolean().nullish(),
+    /** Position in the forms for this entity (0, 1, 2 ...). Optional: rows without one count as 0. */
+    order: z.number().int().min(0).nullish(),
   })
   .superRefine((d, ctx) => {
     if (d.type === 'select') {
@@ -105,6 +107,7 @@ export async function loadDefinitions(payload: Payload, entity: CustomFieldEntit
   const res = await payload.find({
     collection: 'field-definitions',
     where: { entity: { equals: entity } },
+    sort: ['order', 'id'], // the order the user arranged them in; ties (and old rows) by creation
     limit: 0,
     pagination: false,
     depth: 0,
@@ -116,7 +119,22 @@ export async function loadDefinitions(payload: Payload, entity: CustomFieldEntit
     type: d.type,
     options: (d.options as string[] | null | undefined) ?? undefined,
     required: d.required ?? false,
+    order: d.order ?? 0,
   }))
+}
+
+const EXPECTED_WORD: Record<string, string> = { string: 'text', number: 'a number', boolean: 'yes or no' }
+
+/** A sentence a person can read next to the field, instead of the validator's own wording. */
+function friendlyMessage(i: z.core.$ZodIssue): string {
+  if (i.code === 'unrecognized_keys') return 'This field is not defined for this kind of item.'
+  if (i.code === 'invalid_type') {
+    if (/received (undefined|null)$/.test(i.message)) return 'This field is required.'
+    return `Must be ${EXPECTED_WORD[i.expected] ?? i.expected}.`
+  }
+  if (i.code === 'invalid_value') return 'Pick one of the listed options.'
+  if (i.code === 'custom' && i.message === 'select field has no options') return 'This field has no options to choose from.'
+  return i.message.charAt(0).toUpperCase() + i.message.slice(1)
 }
 
 /** Validates values against the entity's stored definitions. Returns the parsed values or throws CustomFieldsError. */
@@ -125,17 +143,22 @@ export async function validateCustomFields(
   entity: CustomFieldEntity,
   values: unknown,
 ): Promise<Record<string, unknown>> {
+  return validateWithDefinitions(await loadDefinitions(payload, entity), entity, values)
+}
+
+/** The same check against definitions you already have (so a caller that loaded them does not load them twice). */
+export function validateWithDefinitions(defs: readonly FieldDefinition[], entity: CustomFieldEntity, values: unknown): Record<string, unknown> {
   const input = values ?? {}
   if (typeof input !== 'object' || Array.isArray(input)) {
     throw new CustomFieldsError([{ path: '', message: 'must be an object' }], entity)
   }
-  const schema = buildCustomFieldsSchema(await loadDefinitions(payload, entity))
+  const schema = buildCustomFieldsSchema(defs)
   const result = schema.safeParse(input)
   if (result.success) return result.data as Record<string, unknown>
   throw new CustomFieldsError(
     result.error.issues.map((i) => ({
       path: i.code === 'unrecognized_keys' ? i.keys.join(', ') : i.path.join('.'),
-      message: i.code === 'unrecognized_keys' ? 'unknown field' : i.message,
+      message: friendlyMessage(i),
     })),
     entity,
   )
@@ -167,15 +190,22 @@ export const customFieldsHook =
       await validateCustomFields(req.payload, entity, data.customFields)
     } else if ('customFields' in data && !sameJson(data.customFields, originalDoc?.customFields)) {
       // (Payload can echo the stored customFields back in `data`; unchanged means "not sent".)
-      const merged = mergeCustomFields(originalDoc?.customFields, data.customFields)
-      await validateCustomFields(req.payload, entity, merged)
-      data.customFields = merged // Payload replaces the JSON wholesale, so store the merged values
+      const defs = await loadDefinitions(req.payload, entity)
+      const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+      const stored = isObj(originalDoc?.customFields) ? originalDoc.customFields : {}
+      const known = new Set(defs.map((d) => d.key))
+      // A stored key whose definition was deleted is left exactly as it is: not validated, not dropped,
+      // so the value comes back if the field is defined again. Only keys that are SENT must be defined.
+      const stale = Object.fromEntries(Object.entries(stored).filter(([k]) => !known.has(k)))
+      const defined = Object.fromEntries(Object.entries(stored).filter(([k]) => known.has(k)))
+      const checked = validateWithDefinitions(defs, entity, mergeCustomFields(defined, data.customFields))
+      data.customFields = { ...stale, ...checked } // Payload replaces the JSON wholesale, so store everything
     }
     return data
   }
 
 /** beforeValidate hook for field-definitions: the merged record must satisfy fieldDefinitionSchema. */
-export const fieldDefinitionHook: CollectionBeforeValidateHook = async ({ data, originalDoc }) => {
+export const fieldDefinitionHook: CollectionBeforeValidateHook = async ({ data, originalDoc, operation, req }) => {
   const merged = { ...(originalDoc ?? {}), ...(data ?? {}) } as Record<string, unknown>
   const result = fieldDefinitionSchema.safeParse({
     entity: merged.entity,
@@ -184,12 +214,25 @@ export const fieldDefinitionHook: CollectionBeforeValidateHook = async ({ data, 
     type: merged.type,
     options: merged.options,
     required: merged.required,
+    order: merged.order,
   })
   if (!result.success) {
     throw new ValidationError({
       collection: 'field-definitions',
       errors: result.error.issues.map((i) => ({ path: i.path.join('.') || 'key', message: i.message })),
     })
+  }
+  // A new definition goes at the end of its entity's list unless the caller says where.
+  if (data && operation === 'create' && (data.order === undefined || data.order === null)) {
+    const last = await req.payload.find({
+      collection: 'field-definitions',
+      where: { entity: { equals: result.data.entity } },
+      sort: '-order',
+      limit: 1,
+      depth: 0,
+      req,
+    })
+    data.order = last.docs.length ? (last.docs[0].order ?? 0) + 1 : 0
   }
   return data
 }

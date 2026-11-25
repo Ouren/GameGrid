@@ -2,6 +2,10 @@
  * The indexer: keeps the `files` collection in step with one folder source.
  * Watcher events are only hints. They are debounced, then a full reconcile runs, so correctness
  * never depends on the watcher (docs/areas/file-io.md §4).
+ * While started, a scan that changed the index is always followed, a little later, by a settle
+ * scan, until one finds nothing new: that covers events the OS dropped, files that appeared behind
+ * a running scan, a write batch that failed to commit without saying so, and files deleted before
+ * the watcher ever reported them.
  */
 import type { Payload } from 'payload'
 
@@ -52,6 +56,9 @@ const emptyReport = (errors = 0): ReconcileReport => ({
   added: 0, changed: 0, removed: 0, moved: 0, restored: 0, errors, guarded: false, durationMs: 0,
 })
 
+/** Added to the write-finish and debounce times before a settle scan, so the watcher is done first. */
+const SETTLE_MARGIN_MS = 500
+
 export function createIndexer(opts: IndexerOptions): Indexer {
   const { payload, adapter, source } = opts
   const debounceMs = opts.debounceMs ?? 300
@@ -59,6 +66,9 @@ export function createIndexer(opts: IndexerOptions): Indexer {
   const writeFinishMs = opts.writeFinishMs ?? 2000
   const watchMode = opts.watchMode ?? 'native'
   const overflowThreshold = opts.overflowThreshold ?? 5000
+  // The watcher holds a new file's 'add' for writeFinishMs, and says NOTHING if the file is gone
+  // before then. A scan can index such a file, so the settle scan must come after that window.
+  const settleMs = writeFinishMs + debounceMs + SETTLE_MARGIN_MS
 
   let root: MountedRoot | null = null
   let baseline: string | null = null
@@ -69,6 +79,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
   let queue: Promise<unknown> = Promise.resolve()
   let debounce: NodeJS.Timeout | null = null
   let health: NodeJS.Timeout | null = null
+  let followUp: NodeJS.Timeout | null = null
   let queued = 0
 
   const listeners = new Map<IndexerEventName, Set<(p: never) => void>>()
@@ -180,17 +191,43 @@ export function createIndexer(opts: IndexerOptions): Indexer {
     }
   }
 
-  function reconcile(): Promise<ReconcileReport> {
+  /**
+   * (Re)starts the settle timer after any scan that found something, so the settle scan always
+   * comes settleMs after the LAST finding. A settle scan does not count files it could not read:
+   * they are hashed again (and counted as changed) on every scan, and must not loop for ever.
+   */
+  function scheduleFollowUp(report: ReconcileReport, wasFollowUp: boolean) {
+    const changed = wasFollowUp ? Math.max(0, report.changed - report.errors) : report.changed
+    if (!started || report.added + report.removed + report.moved + report.restored + changed === 0) return
+    if (followUp) clearTimeout(followUp)
+    followUp = setTimeout(() => {
+      followUp = null
+      reconcile(true).catch(() => undefined) // stopped mid-scan; a lost root is retried by the health check
+    }, settleMs)
+    followUp.unref?.()
+  }
+
+  /**
+   * A follow-up is silent unless it finds something: no progress, and no 'reconciled' for nothing.
+   * It can be the scan that does the real work (after a big copy), so progress starts as soon as it
+   * sees more files than the index knows; once it has, it always ends with 'reconciled'.
+   */
+  function reconcile(isFollowUp = false): Promise<ReconcileReport> {
     return serial(async () => {
+      if (isFollowUp && (!started || lost)) return emptyReport()
       const wasLost = lost
       if (!(await ensureMounted())) return emptyReport(1)
       let report: ReconcileReport
+      let announced = !isFollowUp
       try {
         report = await reconcileRoot({
           payload,
           root: root!,
           signal: abort.signal,
-          onProgress: (p) => emit('progress', p),
+          onProgress: (p) => {
+            announced ||= p.filesSeen > (p.filesTotal ?? 0)
+            if (announced) emit('progress', p)
+          },
           onChanges: (changes) => emit('changes', { changes }),
         })
       } catch (e) {
@@ -199,7 +236,9 @@ export function createIndexer(opts: IndexerOptions): Indexer {
         await goLost((e as Error).message)
         return emptyReport(1)
       }
-      emit('reconciled', report)
+      const quiet = !announced && report.added + report.changed + report.removed + report.moved + report.restored === 0
+      if (!quiet) emit('reconciled', report)
+      scheduleFollowUp(report, isFollowUp)
       if (wasLost) await startWatcher()
       return report
     })
@@ -224,7 +263,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
   }
 
   return {
-    reconcile,
+    reconcile: () => reconcile(),
 
     async start() {
       if (started) return
@@ -240,7 +279,8 @@ export function createIndexer(opts: IndexerOptions): Indexer {
       started = false
       if (debounce) clearTimeout(debounce)
       if (health) clearInterval(health)
-      debounce = health = null
+      if (followUp) clearTimeout(followUp)
+      debounce = health = followUp = null
       abort.abort()
       await queue.catch(() => undefined)
       await closeWatcher()

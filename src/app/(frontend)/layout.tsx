@@ -14,7 +14,7 @@ import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
 
 export const metadata = {
   description: 'Local-first production tracker for games.',
-  title: 'GameGrid',
+  title: { default: 'GameGrid', template: '%s \u00b7 GameGrid' },
 }
 
 // The stored preferences are read on every request, so the first paint already has the right theme.

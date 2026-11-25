@@ -44,6 +44,8 @@ export interface Runtime {
   entries: Map<string, SourceEntry>
   /** Missing when no cache folder is configured: scanning still works, analysis is skipped. */
   analysis?: AnalysisDeps
+  /** Folder-source changes being applied, in order (see scheduleSourceChange). */
+  sourceChanges?: Promise<unknown>
   /** Stops the job-queue status feed. */
   stopQueueFeed?: () => void
 }

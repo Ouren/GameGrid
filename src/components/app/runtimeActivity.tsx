@@ -20,13 +20,50 @@ export function post(path: string, body: unknown): void {
     .catch(() => undefined)
 }
 
+let modals = 0
+
+/** How many dialogs are holding the pause right now. */
+export const openModalCount = (): number => modals
+
+/**
+ * Holds the queue's 'modal' pause until the returned release is called. Counted: the queue is paused by
+ * the first dialog and resumed only when the last one has closed.
+ */
+export function holdModalPause(): () => void {
+  if (modals++ === 0) post('/runtime/activity', { modal: true })
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    if (--modals === 0) post('/runtime/activity', { modal: false })
+  }
+}
+
 /** Pauses background work while `open` is true (a dialog is showing). */
 export function useModalPause(open: boolean): void {
   useEffect(() => {
     if (!open) return
-    post('/runtime/activity', { modal: true })
-    return () => post('/runtime/activity', { modal: false })
+    return holdModalPause()
   }, [open])
+}
+
+/**
+ * A full page load can happen while a dialog holds the pause (picking a profile reloads the page, or the user
+ * presses reload), and then nothing would ever resume the queue, which lives in the server process and
+ * outlives the page. So the app shell releases any pause left over from the previous document when it mounts,
+ * and releases the current one when the page goes away.
+ */
+export function useShellPauseGuard(enabled: boolean): void {
+  useEffect(() => {
+    if (!enabled) return
+    // Dialogs open after a click or a fetch, so none holds the pause yet; the check keeps it safe anyway.
+    if (modals === 0) post('/runtime/activity', { modal: false })
+    const leave = () => {
+      if (modals > 0) post('/runtime/activity', { modal: false })
+    }
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [enabled])
 }
 
 /** Reports input bursts (keys, pointer, wheel), throttled to once a second. */

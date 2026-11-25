@@ -6,9 +6,12 @@ import React from 'react'
 
 import { ExportSummary } from '@/components/app/ExportSummary'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
+import { currentProjectId } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
 
 export const dynamic = 'force-dynamic'
+
+export const metadata = { title: 'Versions' }
 
 const REVIEWS = ['pending', 'needs-changes', 'approved'] as const
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? ''
@@ -18,7 +21,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
   const review = (REVIEWS as readonly string[]).includes(first(sp.review)) ? first(sp.review) : ''
   const q = first(sp.q).trim().slice(0, 100)
   const payload = await getPayload({ config: await config })
-  const and: Where[] = []
+  const and: Where[] = [{ 'asset.project': { equals: await currentProjectId(payload) } }]
   if (review) and.push({ reviewStatus: { equals: review } })
   if (q) {
     const assets = await payload.find({ collection: 'assets', where: { name: { contains: q } }, limit: 0, pagination: false, depth: 0, select: { name: true } })

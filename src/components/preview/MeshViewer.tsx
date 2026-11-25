@@ -5,7 +5,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 
-import type { PreviewSource } from '@/preview/types'
+import type { ModelSource } from '@/preview/types'
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import { defaultViewport, type ToneMappingName, type ViewportPrefs } from '@/preview/viewport'
 
@@ -13,7 +13,7 @@ import { Lighting } from './Lighting'
 import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
 import { ViewportControls } from './ViewportControls'
 
-type MeshSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>
+type MeshSource = ModelSource
 
 const TONE: Record<ToneMappingName, THREE.ToneMapping> = {
   none: THREE.NoToneMapping,
@@ -158,7 +158,7 @@ const backgroundCss = (b: ViewportPrefs['background']) => (b.mode === 'solid' ? 
  * `viewport` is the user's saved preference; quick changes in the panel are applied live, reported
  * through `onViewportChange`, and replaced whenever a new `viewport` object arrives.
  */
-export function MeshViewer({ source, onRendered, viewport, onViewportChange }: { source: MeshSource; onRendered: () => void; viewport?: ViewportPrefs; onViewportChange?: (next: ViewportPrefs) => void }) {
+export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportChange }: { source: MeshSource; onRendered: () => void; onEmpty?: () => void; viewport?: ViewportPrefs; onViewportChange?: (next: ViewportPrefs) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [clip, setClip] = useState(0)
@@ -189,6 +189,7 @@ export function MeshViewer({ source, onRendered, viewport, onViewportChange }: {
         if (abort.signal.aborted) return disposeObject(m.scene)
         model = m
         setLoaded(m)
+        if (m.empty) onEmpty?.()
       })
       .catch(() => {
         if (!abort.signal.aborted) setError('Could not preview this file.')
@@ -197,8 +198,9 @@ export function MeshViewer({ source, onRendered, viewport, onViewportChange }: {
       abort.abort()
       if (model) disposeObject(model.scene)
     }
-  }, [source])
+  }, [source, onEmpty])
 
+  if (loaded?.empty) return <p role="status">This file has no geometry to preview (for example a skeleton or animation only).</p>
   if (error) return <p role="alert">{error}</p>
   return (
     <div data-viewport-preset={prefs.lighting.preset} data-view-mode={prefs.viewMode}>

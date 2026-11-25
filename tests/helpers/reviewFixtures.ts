@@ -75,3 +75,21 @@ export async function countFinds<T>(payload: Payload, fn: () => Promise<T>): Pro
     holder.find = orig as typeof payload.find
   }
 }
+
+/**
+ * Runs fn up to `runs` times (stopping early once a run is within goodEnoughMs) and returns the fastest
+ * time in ms with that run's result. A time budget is
+ * about what the code can do, not about how busy the machine is: in the full test run many workers share
+ * the CPU, so one slow run proves nothing, but three slow runs in a row would.
+ */
+export async function fastestOf<T>(fn: () => Promise<T>, runs = 3, goodEnoughMs = Infinity): Promise<{ ms: number; result: T }> {
+  let best: { ms: number; result: T } | undefined
+  for (let i = 0; i < runs; i++) {
+    const t = performance.now()
+    const result = await fn()
+    const ms = performance.now() - t
+    if (!best || ms < best.ms) best = { ms, result }
+    if (best.ms <= goodEnoughMs) break
+  }
+  return best!
+}

@@ -1,3 +1,5 @@
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
+import { dropLinesAndPointsFromFacedObj } from '@/preview/objFaces'
 /**
  * getPreviewSource and the glTF URI policy (docs/contracts/step-7-preview.md §3). Uses an in-memory
  * stand-in for the two collections it reads, so no database is needed.
@@ -5,13 +7,17 @@
 import type { Payload } from 'payload'
 import * as THREE from 'three'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { loadObj, loadPly, loadStl, trackLoading } from '@/components/preview/loadSimpleModels'
 import { getPreviewSource, mapGltfUri } from '@/preview'
-import { usableUnitScaleCm, wrapFbxForDisplay } from '@/preview/fbxDisplay'
+import { hasGeometry, usableUnitScaleCm, wrapFbxForDisplay } from '@/preview/fbxDisplay'
+import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/preview/fbxPaths'
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import { isPosterable, posterCacheKey } from '@/preview/poster'
 import { mapFbxUri } from '@/preview/uri'
+
+import { buildFbx } from '../helpers/fixturesFbx'
 import { defaultViewport, LIGHTING_PRESETS, parseViewport, PRESET_LABELS, viewportSchema } from '@/preview/viewport'
 
 interface F {
@@ -79,7 +85,8 @@ describe('getPreviewSource', () => {
     ])
     expect(await getPreviewSource(p, 40)).not.toHaveProperty('unitScaleCm')
     expect(await getPreviewSource(p, 40)).not.toHaveProperty('upAxis')
-    expect((await getPreviewSource(p, 41)).kind).toBe('fbx')
+    // A file the analyzer refused is not handed to FBXLoader: its message is shown.
+    expect(await getPreviewSource(p, 41)).toEqual({ kind: 'none', reason: 'could not analyse this file: unsupported ASCII FBX' })
   })
 
   it('refuses fbx files over 128 MiB and allows exactly 128 MiB', async () => {
@@ -287,5 +294,318 @@ describe('poster cache key', () => {
     expect(isPosterable({ kind: 'mesh', glbUrl: '', resolveBase: '', fileRecordId: 1 })).toBe(true)
     expect(isPosterable({ kind: 'image', url: '' })).toBe(false)
     expect(isPosterable({ kind: 'none', reason: 'x' })).toBe(false)
+  })
+})
+
+describe('obj, stl and ply sources', () => {
+  const lim = 128 * 1024 * 1024
+  it('maps each format to its kind, at raw scale', async () => {
+    const p = fake([f(60, 'a.obj', { size: 10 }), f(61, 'b.STL', { ext: 'STL', size: 10 }), f(62, 'c.ply', { size: 10 })], [])
+    for (const [id, kind] of [[60, 'obj'], [61, 'stl'], [62, 'ply']] as const) {
+      expect(await getPreviewSource(p, id)).toEqual({ kind, url: `/files/${id}/raw`, resolveBase: `/files/${id}/sibling?ref=`, fileRecordId: id })
+    }
+  })
+  it('refuses files over 128 MiB and files that are code or missing', async () => {
+    const p = fake([f(60, 'a.obj', { size: lim + 1 }), f(61, 'b.stl', { size: lim }), f(62, 'c.ply', { status: 'missing' }), f(63, 'd.obj', { class: 'code' })], [])
+    expect(await getPreviewSource(p, 60)).toEqual({ kind: 'none', reason: 'too large to preview (over 128 MB)' })
+    expect((await getPreviewSource(p, 61)).kind).toBe('stl')
+    expect((await getPreviewSource(p, 62)).kind).toBe('none')
+    expect((await getPreviewSource(p, 63)).kind).toBe('none')
+  })
+  it('all five model kinds are posterable, others are not', () => {
+    for (const kind of ['obj', 'stl', 'ply'] as const) expect(isPosterable({ kind, url: '', resolveBase: '', fileRecordId: 1 })).toBe(true)
+    expect(isPosterable({ kind: 'sprite', frames: [], fps: 1 })).toBe(false)
+  })
+})
+
+describe('simple model loaders', () => {
+  const asBuf = (s: string) => {
+    const b = new TextEncoder().encode(s)
+    return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+  }
+  const box = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3())
+  const meshesOf = (o: THREE.Object3D) => {
+    const out: THREE.Mesh[] = []
+    o.traverse((c) => (c as THREE.Mesh).isMesh && out.push(c as THREE.Mesh))
+    return out
+  }
+
+  it('STL: an ASCII triangle becomes a neutral mesh at raw size', () => {
+    const stl = 'solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 4 0 0\nvertex 0 2 0\nendloop\nendfacet\nendsolid t\n'
+    const o = loadStl(asBuf(stl))
+    expect((o as THREE.Mesh).isMesh).toBe(true)
+    expect(box(o).x).toBeCloseTo(4)
+    expect(((o as THREE.Mesh).material as THREE.MeshStandardMaterial).vertexColors).toBe(false)
+  })
+  it('PLY: a face gives a mesh with normals, no faces gives points', () => {
+    const header = (v: number, face: boolean) => `ply\nformat ascii 1.0\nelement vertex ${v}\nproperty float x\nproperty float y\nproperty float z\n${face ? 'element face 1\nproperty list uchar int vertex_indices\n' : ''}end_header\n`
+    const mesh = loadPly(asBuf(header(3, true) + '0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n'))
+    expect((mesh as THREE.Mesh).isMesh).toBe(true)
+    expect((mesh as THREE.Mesh).geometry.getAttribute('normal')).toBeTruthy()
+    const pts = loadPly(asBuf(header(2, false) + '0 0 0\n5 5 5\n'))
+    expect((pts as THREE.Points).isPoints).toBe(true)
+  })
+  it('STL and PLY throw on garbage (the viewer catches it and shows "Could not preview this file")', () => {
+    expect(() => loadStl(asBuf('not an stl'))).toThrow()
+    expect(() => loadPly(asBuf('not a ply'))).toThrow()
+  })
+
+  const obj = (mtl?: string) => `${mtl ? `mtllib ${mtl}\n` : ''}o t\nv 0 0 0\nv 3 0 0\nv 0 3 0\n${mtl ? 'usemtl red\n' : ''}f 1 2 3\n`
+  const mgr = () => new THREE.LoadingManager()
+  const stubFetch = (reply: (url: string) => Response) => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', async (u: string) => (urls.push(u), reply(u)))
+    return urls
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('OBJ without an MTL gets the neutral material and normals', async () => {
+    const urls = stubFetch(() => new Response('', { status: 404 }))
+    const o = await loadObj(asBuf(obj()), '/files/9/sibling?ref=', '/files/9/raw', mgr(), new AbortController().signal)
+    const [m] = meshesOf(o)
+    expect(urls).toEqual([])
+    expect((m!.material as THREE.MeshStandardMaterial).isMeshStandardMaterial).toBe(true)
+    expect(m!.geometry.getAttribute('normal')).toBeTruthy()
+    expect(box(o).y).toBeCloseTo(3)
+  })
+  it('OBJ loads its MTL from the sibling route, and keeps the MTL materials', async () => {
+    const urls = stubFetch(() => new Response('newmtl red\nKd 1 0 0\n', { status: 200 }))
+    const o = await loadObj(asBuf(obj('my mat.mtl')), '/files/9/sibling?ref=', '/files/9/raw', mgr(), new AbortController().signal)
+    expect(urls).toEqual(['/files/9/sibling?ref=' + encodeURIComponent('my mat.mtl')])
+    const mat = meshesOf(o)[0]!.material as THREE.MeshPhongMaterial
+    expect(mat.color.r).toBe(1)
+    expect(mat.color.g).toBe(0)
+  })
+  it('OBJ maps an absolute mtllib to its base name and never fetches a URL or a scheme ref', async () => {
+    const urls = stubFetch(() => new Response('newmtl red\nKd 1 0 0\n', { status: 200 }))
+    await loadObj(asBuf(obj(String.raw`C:\Users\x\a.mtl`)), '/files/9/sibling?ref=', '/files/9/raw', mgr(), new AbortController().signal)
+    expect(urls).toEqual(['/files/9/sibling?ref=a.mtl'])
+    urls.length = 0
+    for (const bad of ['https://evil.test/a.mtl', 'file:///etc/a.mtl', '//evil/a.mtl']) {
+      const o = await loadObj(asBuf(obj(bad)), '/files/9/sibling?ref=', '/files/9/raw', mgr(), new AbortController().signal)
+      expect((meshesOf(o)[0]!.material as THREE.MeshStandardMaterial).isMeshStandardMaterial).toBe(true)
+    }
+    expect(urls).toEqual([])
+  })
+  it('OBJ survives a failing MTL fetch', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('network')
+    })
+    const o = await loadObj(asBuf(obj('a.mtl')), '/files/9/sibling?ref=', '/files/9/raw', mgr(), new AbortController().signal)
+    expect(meshesOf(o)).toHaveLength(1)
+  })
+})
+
+describe('empty models are errors', () => {
+  it('OBJ with no geometry throws', async () => {
+    const b = new TextEncoder().encode('# nothing here\n')
+    await expect(loadObj(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, '/s?ref=', '/r', new THREE.LoadingManager(), new AbortController().signal)).rejects.toThrow('empty model')
+  })
+})
+
+describe('STL and PLY apply the analyzer checks before drawing', () => {
+  const binStl = (declared: number, actual: number) => {
+    const buf = new ArrayBuffer(84 + 50 * actual)
+    const dv = new DataView(buf)
+    dv.setUint32(80, declared, true)
+    for (let t = 0; t < actual; t++) {
+      const o = 84 + 50 * t
+      dv.setFloat32(o + 12 + 4, 1, true) // vertex 1 x
+      dv.setFloat32(o + 24 + 8, 1, true) // vertex 2 y
+    }
+    return buf
+  }
+  it('a binary STL whose triangle count does not match its size is refused', () => {
+    expect(() => loadStl(binStl(1, 4))).toThrow()
+    expect(() => loadStl(binStl(1000, 4))).toThrow()
+    expect(() => loadStl(binStl(0xffffffff, 4))).toThrow()
+  })
+  it('a binary STL whose count matches its size loads', () => {
+    expect((loadStl(binStl(4, 4)) as THREE.Mesh).isMesh).toBe(true)
+  })
+  it('a PLY that declares more vertices than the file holds is refused', () => {
+    const body = '0 0 0\n1 0 0\n0 1 0\n1 1 0\n1 1 1\n'
+    const hdr = (n: number) => `ply\nformat ascii 1.0\nelement vertex ${n}\nproperty float x\nproperty float y\nproperty float z\nend_header\n`
+    const asBuf = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer
+    expect(() => loadPly(asBuf(hdr(4294967295) + body))).toThrow()
+    expect((loadPly(asBuf(hdr(5) + body)) as THREE.Points).isPoints).toBe(true)
+  })
+})
+
+describe('OBJ hostile lines and texture waiting', () => {
+  const asBuf = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer
+  const tri = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
+  const run = (text: string, mgr = new THREE.LoadingManager(), signal = new AbortController().signal) => loadObj(asBuf(text), '/s?ref=', '/r', mgr, signal)
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('a pathological mtllib line finishes in under 100 ms', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 404 }))
+    const text = 'mtllib a' + ' '.repeat(200_000) + 'b\n' + tri
+    const t = performance.now()
+    await run(text)
+    expect(performance.now() - t).toBeLessThan(100)
+  })
+
+  it('trackLoading resolves only when the manager is idle, including after a failed item', async () => {
+    const m = new THREE.LoadingManager()
+    const wait = trackLoading(m)
+    const signal = new AbortController().signal
+    await wait(signal) // nothing started
+    m.itemStart('a')
+    m.itemStart('b')
+    let done = false
+    const p = wait(signal).then(() => (done = true))
+    m.itemEnd('a')
+    await Promise.resolve()
+    expect(done).toBe(false)
+    m.itemError('b')
+    m.itemEnd('b')
+    await p
+    expect(done).toBe(true)
+  })
+
+  it('trackLoading rejects on abort and gives up after its limit', async () => {
+    const m = new THREE.LoadingManager()
+    const wait = trackLoading(m, 20)
+    m.itemStart('stuck')
+    const abort = new AbortController()
+    const p = wait(abort.signal)
+    abort.abort()
+    await expect(p).rejects.toThrow('aborted')
+    await expect(wait(new AbortController().signal)).resolves.toBeUndefined()
+  })
+
+  it('loadObj waits for the MTL textures before it returns', async () => {
+    vi.stubGlobal('fetch', async () => new Response('newmtl red\nmap_Kd tex.png\n', { status: 200 }))
+    const mgr = new THREE.LoadingManager()
+    let finishTexture = () => {}
+    // MaterialCreator asks the manager for a handler by URL; this one stands in for the image loader.
+    mgr.addHandler(/\.png$/i, {
+      load(url: string) {
+        mgr.itemStart(url)
+        finishTexture = () => mgr.itemEnd(url)
+        return new THREE.Texture()
+      },
+    } as unknown as THREE.Loader)
+    let returned = false
+    const p = run('mtllib a.mtl\nusemtl red\n' + tri, mgr).then(() => (returned = true))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(returned).toBe(false)
+    finishTexture()
+    await p
+    expect(returned).toBe(true)
+  })
+})
+
+describe('FBX viewer review fixes', () => {
+  const ab = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer
+  const text = (b: ArrayBuffer) => new TextDecoder('latin1').decode(b)
+
+  it.each([7400, 7500])('turns backslashes into slashes only in file-name strings (FBX %i)', (version) => {
+    const bytes = buildFbx(
+      [
+        {
+          name: 'Objects',
+          children: [
+            { name: 'Video', children: [{ name: 'RelativeFilename', props: [{ t: 'S', v: String.raw`textures\wood\a.png` }] }, { name: 'Filename', props: [{ t: 'S', v: String.raw`C:\Users\x\a.png` }] }] },
+            { name: 'Model', props: [{ t: 'S', v: String.raw`keep\this` }, { t: 'i', v: [1, 2, 3], zlib: true }] },
+          ],
+        },
+      ],
+      { version },
+    )
+    const buf = ab(bytes)
+    expect(normalizeFbxPathStrings(buf)).toBe(2)
+    expect(buf.byteLength).toBe(bytes.byteLength)
+    expect(text(buf)).toContain('textures/wood/a.png')
+    expect(text(buf)).toContain('C:/Users/x/a.png')
+    expect(text(buf)).toContain(String.raw`keep\this`)
+  })
+
+  it('leaves non-binary, truncated and lying files alone without throwing', () => {
+    expect(normalizeFbxPathStrings(new ArrayBuffer(3))).toBe(0)
+    expect(normalizeFbxPathStrings(ab(new TextEncoder().encode('; FBX 7.3.0\nFileName: "a\b"\n')))).toBe(0)
+    const good = buildFbx([{ name: 'FileName', props: [{ t: 'S', v: String.raw`a\b` }] }], { version: 7400 })
+    for (let cut = 0; cut < good.byteLength; cut += 3) expect(() => normalizeFbxPathStrings(ab(good.subarray(0, cut)))).not.toThrow()
+    const lying = good.slice()
+    new DataView(lying.buffer).setUint32(27, 0xffffffff, true)
+    expect(normalizeFbxPathStrings(ab(lying))).toBe(0)
+  })
+
+  it('maps a relative backslash path to its subfolder, an absolute one to its base name', () => {
+    const base = '/files/7/sibling?ref='
+    expect(mapFbxUri(String.raw`textures\wood\a.png`, base, '/r')).toBe(base + encodeURIComponent('textures/wood/a.png'))
+    expect(mapFbxUri(String.raw`C:\t\wood\a.png`, base, '/r')).toBe(base + 'a.png')
+    expect(mapFbxUri(String.raw`\server\share\a.png`, base, '/r')).toBe(base + 'a.png')
+    expect(mapFbxUri(String.raw`https:\evil\a.png`, base, '/r')).toBeNull()
+  })
+
+  it('records object URLs made during a call, revokes them, and restores URL.createObjectURL', () => {
+    const original = URL.createObjectURL
+    const revoked: string[] = []
+    const spy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation((u) => void revoked.push(u))
+    const { urls } = captureObjectUrls(() => [URL.createObjectURL(new Blob(['a'])), URL.createObjectURL(new Blob(['b']))])
+    expect(urls).toHaveLength(2)
+    expect(URL.createObjectURL).toBe(original)
+    const copy = [...urls]
+    revokeObjectUrls(urls)
+    expect(revoked).toEqual(copy)
+    expect(urls).toEqual([])
+    revoked.length = 0
+    expect(() =>
+      captureObjectUrls(() => {
+        URL.createObjectURL(new Blob(['c']))
+        throw new Error('parse failed')
+      }),
+    ).toThrow('parse failed')
+    expect(revoked).toHaveLength(1)
+    expect(URL.createObjectURL).toBe(original)
+    spy.mockRestore()
+  })
+
+  it('a skeleton-only FBX has no geometry to preview', () => {
+    const skeleton = `; FBX 7.3.0 project file
+FBXHeaderExtension:  {
+	FBXVersion: 7300
+}
+GlobalSettings:  {
+	Version: 1000
+}
+Objects:  {
+	Model: 100, "Model::Hips", "LimbNode" {
+		Version: 232
+	}
+}
+Connections:  {
+	C: "OO",100,0
+}
+`
+    const model = new FBXLoader().parse(ab(new TextEncoder().encode(skeleton)), '')
+    expect(hasGeometry(model)).toBe(false)
+    model.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)))
+    expect(hasGeometry(model)).toBe(true)
+    expect(hasGeometry(new THREE.Group().add(new THREE.Mesh(new THREE.BufferGeometry())))).toBe(false)
+  })
+})
+
+describe('OBJ with line and point statements', () => {
+  const verts = ['v 0 0 0', 'v 1 0 0', 'v 0 1 0']
+
+  it('keeps the faces as a mesh', () => {
+    const obj = [...verts, 'p 1', 'l 1 2', 'f 1 2 3', ''].join(String.fromCharCode(13, 10))
+    const group = new OBJLoader().parse(dropLinesAndPointsFromFacedObj(obj))
+    expect(group.children.map((c) => c.type)).toEqual(['Mesh'])
+    expect(hasGeometry(group)).toBe(true)
+  })
+
+  it('removes a continued line statement whole', () => {
+    const bs = String.fromCharCode(92)
+    const out = dropLinesAndPointsFromFacedObj([...verts, 'l 1 ' + bs, '2', 'f 1 2 3'].join(String.fromCharCode(10)))
+    expect(out.split(String.fromCharCode(10)).filter(Boolean)).toEqual([...verts, 'f 1 2 3'])
+  })
+
+  it('leaves a file without faces unchanged', () => {
+    const obj = [...verts, 'p 1 2 3'].join(String.fromCharCode(10))
+    expect(dropLinesAndPointsFromFacedObj(obj)).toBe(obj)
   })
 })

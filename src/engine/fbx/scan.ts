@@ -77,6 +77,13 @@ interface ArrayRef {
   dataStart: number
 }
 
+/**
+ * Object ids come from the file. V8 hashes BigInt keys predictably, so crafted ids can all collide and
+ * make Set lookups quadratic. String keys use V8's seeded string hash. The prefix matters: a bare
+ * number-like string would get the unseeded array-index hash.
+ */
+const idKey = (id: bigint): string => `i${id.toString(36)}`
+
 const ELEM_SIZE: Record<string, number> = { f: 4, d: 8, l: 8, i: 4, b: 1 }
 const SCALAR_SIZE: Record<string, number> = { Y: 2, C: 1, I: 4, F: 4, D: 8, L: 8 }
 
@@ -217,15 +224,15 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
   }
 
   const maxConnections = Math.min(opts.maxConnections ?? FBX_LIMITS.connections, FBX_LIMITS.connections)
-  const modelIds = new Set<bigint>()
-  const clusterIds = new Set<bigint>()
-  const stackNames = new Map<bigint, string>()
-  const layerIds = new Set<bigint>()
-  const curveNodeIds = new Set<bigint>()
-  const keyedCurves = new Set<bigint>()
+  const modelIds = new Set<string>()
+  const clusterIds = new Set<string>()
+  const stackNames = new Map<string, string>()
+  const layerIds = new Set<string>()
+  const curveNodeIds = new Set<string>()
+  const keyedCurves = new Set<string>()
   /** Every OO / OP connection (child, parent); Connections follow Objects, so they resolve after the walk. */
-  const pending: [bigint, bigint][] = []
-  let curveId: bigint | null = null
+  const pending: [string, string][] = []
+  let curveId: string | null = null
 
   const min = [Infinity, Infinity, Infinity]
   const max = [-Infinity, -Infinity, -Infinity]
@@ -239,7 +246,9 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
 
   while (true) {
     const levelEnd = stack.length ? stack[stack.length - 1].end : len
-    if (pos === levelEnd && stack.length === 0) break // clean end of file at top level
+    // The top-level list must end with its null record: a file cut exactly after a top-level node would
+    // otherwise pass with partial counts. The footer after that record is not required (exporters vary).
+    if (stack.length === 0 && pos + headerSize > len) fail('file is truncated: the top-level end record is missing', pos)
     if (pos + headerSize > levelEnd) fail('node record header runs past its parent', pos)
 
     const endOffset = wide ? u64(pos) : dv.getUint32(pos, true)
@@ -270,10 +279,10 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
 
     if (depth === 1 && top === 'Objects') {
       const props = nProps ? readProps(propStart, propEnd, nProps, 3) : []
-      const id = props[0]
+      const id = typeof props[0] === 'bigint' ? idKey(props[0]) : null
       const sub = typeof props[2] === 'string' ? props[2] : ''
       inMeshGeometry = name === 'Geometry' && sub === 'Mesh' // set on every object, so a leaf Mesh never leaks into a later Shape
-      curveId = name === 'AnimationCurve' && typeof id === 'bigint' ? id : null
+      curveId = name === 'AnimationCurve' ? id : null
       switch (name) {
         case 'Geometry':
           if (sub === 'Mesh') out.geometries++
@@ -281,7 +290,7 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
         case 'Model':
           out.models++
           if (sub === 'LimbNode') out.limbNodes++
-          if (typeof id === 'bigint') modelIds.add(id)
+          if (id !== null) modelIds.add(id)
           break
         case 'Material':
           out.materials++
@@ -294,19 +303,19 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
           break
         case 'AnimationStack':
           out.animationStacks++
-          if (typeof id === 'bigint' && stackNames.size < FBX_LIMITS.nodes) stackNames.set(id, objectName(props[1]))
+          if (id !== null && stackNames.size < FBX_LIMITS.nodes) stackNames.set(id, objectName(props[1]))
           break
         case 'AnimationLayer':
-          if (typeof id === 'bigint') layerIds.add(id)
+          if (id !== null) layerIds.add(id)
           break
         case 'AnimationCurveNode':
-          if (typeof id === 'bigint') curveNodeIds.add(id)
+          if (id !== null) curveNodeIds.add(id)
           break
         case 'Deformer':
           if (sub === 'Skin') out.skins++
           else if (sub === 'Cluster') {
             out.clusters++
-            if (typeof id === 'bigint') clusterIds.add(id)
+            if (id !== null) clusterIds.add(id)
           } else if (sub === 'BlendShapeChannel') out.blendShapeChannels++
           break
       }
@@ -349,7 +358,7 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
       const p = readProps(propStart, propEnd, nProps, 3)
       if ((p[0] === 'OO' || p[0] === 'OP') && typeof p[1] === 'bigint' && typeof p[2] === 'bigint') {
         if (pending.length >= maxConnections) fail('too many connections')
-        pending.push([p[1], p[2]])
+        pending.push([idKey(p[1]), idKey(p[2])])
       }
     } else if (depth === 2 && top === 'GlobalSettings' && parent === 'Properties70' && name === 'P') {
       const p = readProps(propStart, propEnd, nProps, 5)
@@ -366,10 +375,10 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
   }
 
   // Bones: models linked to a cluster. Animation: Stack <- Layer <- CurveNode <- Curve with keys.
-  const boneIds = new Set<bigint>()
-  const keyedNodes = new Set<bigint>()
-  const keyedLayers = new Set<bigint>()
-  const keyedStacks = new Set<bigint>()
+  const boneIds = new Set<string>()
+  const keyedNodes = new Set<string>()
+  const keyedLayers = new Set<string>()
+  const keyedStacks = new Set<string>()
   for (const [c, par] of pending) {
     if (clusterIds.has(par) && modelIds.has(c)) boneIds.add(c)
     if (curveNodeIds.has(par) && keyedCurves.has(c)) keyedNodes.add(par)
@@ -388,6 +397,7 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
     out.bones = out.limbNodes
     out.boneMethod = 'limb-nodes'
   }
-  if (sawBounds) out.bounds = { min: [min[0], min[1], min[2]], max: [max[0], max[1], max[2]] }
+  // An axis with no finite value would leave +/-Infinity, which is not valid JSON: no bounds then.
+  if (sawBounds && min.every(Number.isFinite) && max.every(Number.isFinite)) out.bounds = { min: [min[0], min[1], min[2]], max: [max[0], max[1], max[2]] }
   return out
 }

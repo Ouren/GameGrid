@@ -5,6 +5,8 @@ import { FileBrowser } from '@/components/app/FileBrowser'
 
 export const dynamic = 'force-dynamic'
 
+export const metadata = { title: 'Files' }
+
 export default function FilesPage() {
   return (
     <>

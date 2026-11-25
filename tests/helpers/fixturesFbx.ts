@@ -495,8 +495,9 @@ export function declaredHugeArray(version: number, elements: number): Uint8Array
  * Built by streaming 1 MiB chunks through zlib, so building it never holds the full size in
  * memory (the test measures the reader's peak memory, not the builder's).
  */
-export async function zipBomb(version: number, megabytes: number): Promise<Uint8Array> {
-  const elements = (megabytes * 1024 * 1024) / 8
+export async function zipBomb(version: number, megabytes: number, declaredElements?: number): Promise<Uint8Array> {
+  // By default the declared count is honest. A smaller one makes a bomb that passes every declared-length check.
+  const elements = declaredElements ?? (megabytes * 1024 * 1024) / 8
   const deflate = zlib.createDeflate({ level: 9 })
   const parts: Buffer[] = []
   deflate.on('data', (c: Buffer) => parts.push(c))

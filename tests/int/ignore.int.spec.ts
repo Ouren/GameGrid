@@ -33,6 +33,17 @@ describe('built-in defaults', () => {
   it('keeps real assets', () => {
     for (const f of ['hero.glb', 'x/tex.png', 'Content/a.uasset', 'a.import']) expect(m(rel(f), 'file')).toBe(false)
   })
+  it('does not hide folders that merely look like build output: OBJ, Obj, obj, Library, Temp hold real assets', () => {
+    for (const name of ['OBJ', 'Obj', 'obj', 'Library', 'library', 'Temp', 'temp', 'OBJ format']) {
+      expect(m(rel(name), 'dir'), name).toBe(false)
+      expect(m(rel(`kit/${name}/chair.obj`), 'file'), name).toBe(false)
+    }
+    // and in a case-insensitive root too (Windows, macOS), where "OBJ" and "Obj" are the same folder
+    const ci = buildIgnoreMatcher([DEFAULT_IGNORE], false)
+    for (const name of ['OBJ', 'Obj', 'obj', 'Library', 'Temp']) expect(ci(rel(`kit/${name}/chair.obj`), 'file'), name).toBe(false)
+    // the user can still add them when a project needs it
+    expect(buildIgnoreMatcher([DEFAULT_IGNORE, ['Obj/']], false)(rel('kit/OBJ/chair.obj'), 'file')).toBe(true)
+  })
   it('does not treat a file as a folder pattern', () => {
     expect(m(rel('Saved'), 'file')).toBe(false)
     expect(m(rel('Saved'), 'dir')).toBe(true)

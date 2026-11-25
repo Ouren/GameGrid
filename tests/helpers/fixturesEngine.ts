@@ -296,6 +296,7 @@ export function uassetExportSize(ue5: number): number {
   n += 12 // package flags, not-always-loaded-for-editor-game, bIsAsset
   if (ue5 >= 1003) n += 4 // bGeneratePublicHash (OPTIONAL_RESOURCES)
   n += 20 // five preload dependency ints
+  if (ue5 >= 1010) n += 16 // script serialization start / end offsets (two int64)
   return n
 }
 
@@ -378,6 +379,7 @@ export function buildUasset(o: UassetOptions): Uint8Array {
     out.u32(0).i32(0).i32(e.isAsset ? 1 : 0) // package flags, not always loaded, bIsAsset
     if (ue5 >= 1003) out.i32(0) // bGeneratePublicHash
     out.i32(-1).i32(0).i32(0).i32(0).i32(0) // dependency counters
+    if (ue5 >= 1010) out.i64(0).i64(0) // script serialization start / end offsets
     if (out.length - start !== size) throw new Error(`fixture bug: export entry ${out.length - start} != ${size}`)
   }
   const dependsOffset = out.length
@@ -566,7 +568,7 @@ export async function buildEngineFixtures(): Promise<Record<string, EngineFixtur
     expected: { tags: ['ue-blueprint', 'unreal'], metadata: { supported: true, assetClass: 'Blueprint', imports: 3, exports: 2 } },
   }
   out.ueFuture = {
-    files: { 'unreal/Content/ueFuture.uasset': buildUasset({ assetClass: 'StaticMesh', fileVersionUE5: 1013 }) },
+    files: { 'unreal/Content/ueFuture.uasset': buildUasset({ assetClass: 'StaticMesh', fileVersionUE5: 1014 }) },
     main: 'unreal/Content/ueFuture.uasset',
     expected: { tags: ['unreal', 'unreal-unsupported-version'], metadata: { supported: false } },
   }

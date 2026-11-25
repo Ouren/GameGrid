@@ -25,7 +25,8 @@
     "gate:step1": "npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:licenses && npm run package:dir && npm run smoke:packaged",
     "check:fs-boundary": "node scripts/check-fs-boundary.mjs",
     "gate:step2": "npm run typecheck && npm run lint && npm test && npm run check:no-code-parsing && npm run check:fs-boundary && npm run check:licenses",
-    "test:e2e": "playwright test --config=playwright.config.ts"
+    "test:e2e": "playwright test --config=playwright.config.ts",
+    "check:asset-licenses": "node scripts/check-asset-licenses.mjs"
   },
   "dependencies": {
     "@gltf-transform/core": "^4.5.1",

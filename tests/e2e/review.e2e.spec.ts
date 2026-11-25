@@ -34,7 +34,8 @@ const CUBE = 'godot/models/cube.glb'
 const rows = () => page.getByTestId('file-row')
 const rowFor = (name: string) => rows().filter({ hasText: name })
 const currentProfile = () => page.getByTestId('profile-select').locator('option:checked').innerText().catch(() => '')
-const count = async () => Number(/(\d+)/.exec(await page.getByTestId('files-count').innerText())![1])
+/** The number in the files count; -1 while the label has no number yet (still loading), so polls simply retry. */
+const count = async () => Number(/(\d+)/.exec(await page.getByTestId('files-count').innerText())?.[1] ?? -1)
 
 async function openFiles(query = '') {
   await page.goto(`${base}/files${query}`)
@@ -66,6 +67,15 @@ async function addChip(field: string, op: 'is' | 'contains', value: string, nega
   if ((await val.evaluate((e) => e.tagName)) === 'SELECT') await val.selectOption(value)
   else await val.fill(value)
   await page.getByTestId('filter-apply').click()
+}
+
+/** Saved views live in a popover behind `view-menu`: open it before looking at any view-* element (a closed menu holds none). */
+async function openViews() {
+  const menu = page.getByTestId('view-menu')
+  await expect(async () => {
+    if ((await menu.getAttribute('aria-expanded')) !== 'true') await menu.click()
+    await expect(page.getByTestId('saved-views')).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 30_000 })
 }
 
 async function setMode(mode: 'all' | 'any') {
@@ -236,6 +246,7 @@ test.describe('3. saved views', () => {
     await clearChips() // rebuild from scratch so this test stands alone
     await buildFilter()
     await expectFilterShown()
+    await openViews()
     await page.getByTestId('view-save').click()
     await page.getByTestId('view-name').fill('Mixed')
     await page.getByTestId('view-save-confirm').click()
@@ -250,16 +261,19 @@ test.describe('3. saved views', () => {
     await page.getByTestId('profile-select').selectOption({ label: 'Sam' })
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Sam')
     await openFiles()
+    await openViews() // a closed menu would make the count 0 whatever Sam could see
     await expect(view('Mixed'), "Sam must not see Default's view").toHaveCount(0)
     await expect(page.getByTestId('filter-chip')).toHaveCount(0)
 
     await page.getByTestId('profile-select').selectOption({ label: 'Default' })
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
     await openFiles()
+    await openViews()
     await expect(view('Mixed')).toHaveCount(1)
     await expect(page.getByTestId('filter-chip'), 'a fresh page without the filter in the URL').toHaveCount(0)
     await view('Mixed').getByTestId('view-apply').click()
     await expectFilterShown()
+    await openViews() // applying closes the menu
     await expect(view('Mixed')).toHaveAttribute('data-active', 'true')
   })
 
@@ -281,6 +295,7 @@ test.describe('3. saved views', () => {
     // Diagnostics for a failure: which profile is current, and do its stored preferences hold the view?
     const info = (await (await page.request.get(`${base}/profiles/current`)).json()) as { profile: { name: string; preferences: unknown } }
     console.log(`[views] after restart: current profile "${info.profile.name}"; stored preferences mention the view: ${JSON.stringify(info.profile.preferences).includes('Mixed')}; gate was shown: ${gateShown}`)
+    await openViews()
     await expect(view('Mixed')).toHaveCount(1)
   })
 })
@@ -398,9 +413,13 @@ test.describe('5. filtering by review and published state', () => {
     const total = (await listedFiles()).length
     await addChip('review', 'is', 'approved')
     await expectCount(2, 'two files (photo.png and cube.glb) in the approved version')
-    const names = await listedNames()
-    expect(names.some((t) => t.includes('photo.png'))).toBe(true)
-    expect(names.some((t) => t.includes('cube.glb'))).toBe(true)
+    // The refresh empties the list for a moment, so poll until both rows are drawn.
+    await expect
+      .poll(async () => {
+        const names = await listedNames()
+        return ['photo.png', 'cube.glb'].every((n) => names.some((t) => t.includes(n)))
+      }, { timeout: 30_000, message: 'photo.png and cube.glb to be listed' })
+      .toBe(true)
     await removeAllChips()
     await addChip('review', 'is', 'none')
     await expectCount(total - 2, 'files in no version have review "none"')
@@ -497,8 +516,17 @@ test.describe('6. creating assets and versions from the file browser', () => {
     const href = (await page.getByTestId('created-link').first().getAttribute('href')) ?? ''
     expect(href).toMatch(/^\/versions\/\d+$/)
     expect(href).not.toBe(uiVersionPath)
+    // The list follows the current project: the UI-made "UI asset" lives there (v1 and v2); the REST-made version belongs
+    // to its own project ("review-project") and shows only once that project is selected.
     await page.goto(`${base}/versions`)
-    await expect(page.getByTestId('version-row')).toHaveCount(3, { timeout: 30_000 }) // the REST one, "UI asset" v1 and v2
+    await expect(page.getByTestId('version-row')).toHaveCount(2, { timeout: 30_000 })
+    await expect(page.getByTestId('version-row').filter({ hasText: 'UI asset' })).toHaveCount(2)
+    const select = page.getByTestId('project-select')
+    await expect(select).toBeVisible()
+    await select.selectOption({ label: 'review-project' })
+    await page.goto(`${base}/versions`)
+    await expect(page.getByTestId('version-row')).toHaveCount(1, { timeout: 30_000 })
+    await expect(page.getByTestId('version-row').filter({ hasText: 'review-asset' })).toHaveCount(1)
   })
 })
 
@@ -543,6 +571,7 @@ test.describe('7. limits, invalid links and chip wording', () => {
     await openFiles()
     const views = page.getByTestId('view-item')
     const save = async (name: string) => {
+      await openViews()
       const open = page.getByTestId('view-save')
       if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click()
       await page.getByTestId('view-name').fill(name)
@@ -551,6 +580,8 @@ test.describe('7. limits, invalid links and chip wording', () => {
     // "Mixed" already exists from the saved-views tests.
     await save('Mixed')
     await expect(page.getByTestId('view-error')).toBeVisible({ timeout: 15_000 })
+    await openViews()
+    await expect(page.getByTestId('view-item').first()).toBeVisible()
     const have = await views.count()
     expect(have).toBeGreaterThanOrEqual(1)
     for (let i = have + 1; i <= 50; i++) {
@@ -561,6 +592,7 @@ test.describe('7. limits, invalid links and chip wording', () => {
     await expect(page.getByTestId('view-limit-message')).toHaveText('You can keep up to 50 saved views. Delete one first.', { timeout: 15_000 })
     await expect(views).toHaveCount(50)
     await page.reload()
+    await openViews()
     await expect(views, 'the refused view was not stored').toHaveCount(50)
   })
 })

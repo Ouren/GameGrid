@@ -1,12 +1,15 @@
-/** Loads a GLB/glTF/FBX through the app's own routes into a staged scene (shared by the viewer and the poster renderer). */
+/** Loads a GLB/glTF/FBX/OBJ/STL/PLY through the app's own routes into a staged scene (shared by the viewer and the poster renderer). */
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
-import { wrapFbxForDisplay } from '@/preview/fbxDisplay'
-import type { PreviewSource } from '@/preview/types'
+import { hasGeometry, wrapFbxForDisplay } from '@/preview/fbxDisplay'
+import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/preview/fbxPaths'
+import type { ModelSource } from '@/preview/types'
 import { mapFbxUri, mapGltfUri } from '@/preview/uri'
 
-export type MeshSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>
+import { loadObj, loadPly, loadStl, trackLoading } from './loadSimpleModels'
+
+export type MeshSource = ModelSource
 export interface Loaded {
   /** The model centred on the origin with its lowest point at y = 0. */
   scene: THREE.Object3D
@@ -14,10 +17,13 @@ export interface Loaded {
   content: THREE.Object3D
   clips: THREE.AnimationClip[]
   radius: number
+  /** Nothing to draw (for example a skeleton-only FBX). */
+  empty: boolean
 }
 
 export function disposeObject(root: THREE.Object3D): void {
   root.traverse((o) => {
+    if (Array.isArray(o.userData.objectUrls)) revokeObjectUrls(o.userData.objectUrls as string[])
     const mesh = o as THREE.Mesh
     mesh.geometry?.dispose()
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
@@ -41,24 +47,36 @@ function stage(content: THREE.Object3D, clips: THREE.AnimationClip[]): Loaded {
     radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-3)
   }
   root.updateMatrixWorld(true)
-  return { scene: root, content, clips, radius }
+  return { scene: root, content, clips, radius, empty: !hasGeometry(content) }
 }
 
 /** Fetches the model through the app's own routes. Sub-resources go through the URI policy. */
 export async function loadModel(source: MeshSource, signal: AbortSignal): Promise<Loaded> {
-  const mainUrl = source.kind === 'fbx' ? source.url : source.glbUrl
+  const mainUrl = source.kind === 'mesh' ? source.glbUrl : source.url
   const res = await fetch(mainUrl, { signal })
   if (!res.ok) throw new Error('model failed to load')
   const data = await res.arrayBuffer()
   const manager = new THREE.LoadingManager()
-  const mapUri = source.kind === 'fbx' ? mapFbxUri : mapGltfUri
+  const mapUri = source.kind === 'mesh' ? mapGltfUri : mapFbxUri
   manager.setURLModifier((url) => mapUri(url, source.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
   if (source.kind === 'fbx') {
     const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
-    const model = new FBXLoader(manager).parse(data, '')
+    const loadingDone = trackLoading(manager)
+    normalizeFbxPathStrings(data) // keep texture subfolders written with backslashes
+    const { result: model, urls } = captureObjectUrls(() => new FBXLoader(manager).parse(data, ''))
+    model.userData.objectUrls = urls // revoked by disposeObject (unmount, replaced load, poster done)
+    try {
+      await loadingDone(signal) // textures, embedded or sibling
+    } catch (e) {
+      disposeObject(model)
+      throw e
+    }
     // Display only. FBXLoader already rotates Z-up scenes, so the wrapper must not rotate them again.
     return stage(wrapFbxForDisplay(model, source.unitScaleCm, source.upAxis), []) // FBX animation playback is out of v1
   }
+  if (source.kind === 'obj') return stage(await loadObj(data, source.resolveBase, mainUrl, manager, signal), [])
+  if (source.kind === 'stl') return stage(loadStl(data), [])
+  if (source.kind === 'ply') return stage(loadPly(data), [])
   const loader = new GLTFLoader(manager)
   const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
   return stage(gltf.scene, gltf.animations)

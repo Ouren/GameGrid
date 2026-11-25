@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 
 import { POSTER_SIZE, POSTER_TIMEOUT_MS, type PosterState } from '@/preview/poster'
-import type { PreviewSource } from '@/preview/types'
+import type { ModelSource } from '@/preview/types'
 
 import { disposeObject, fitCamera, loadModel } from './loadModel'
 
@@ -17,7 +17,7 @@ import { disposeObject, fitCamera, loadModel } from './loadModel'
  * The root publishes `data-testid="poster"` and `data-poster-state` = rendering | done | error
  * (plus `data-poster-error` with a short reason) for the host window and for tests.
  */
-export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { source: Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>; uploadUrl: string; size?: number }) {
+export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { source: ModelSource; uploadUrl: string; size?: number }) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<PosterState>('rendering')
   const [reason, setReason] = useState<string | null>(null)
@@ -37,6 +37,7 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
         const loaded = await loadModel(source, abort.signal)
         loadedScene = loaded.scene
         if (abort.signal.aborted) throw new Error('timeout')
+        if (loaded.empty) throw new Error('no geometry') // never cache a blank poster
         renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
         renderer.setPixelRatio(1)
         renderer.setSize(size, size, false)

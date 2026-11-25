@@ -40,6 +40,11 @@ test.beforeAll(async () => {
   await ensureProfile(page, base, 'Default')
   await addFolder(page, base, 'git-fixture', path.dirname(fx.dir))
   await waitSettled(page, base)
+  // The git scan is a low-priority job that runs after the files settle, and the Sources page reads the repository list
+  // only once, when it opens. So wait until both repositories are stored before any test opens it.
+  await expect
+    .poll(async () => (await repos()).map((r) => r.rootRelPath).sort(), { timeout: 120_000, message: 'the git scan to store the repository and its worktree' })
+    .toEqual(['repo', 'repo-feature'])
 })
 
 test.afterAll(async () => {
@@ -51,7 +56,23 @@ test.afterAll(async () => {
 test('lists the repository and its linked worktree', async () => {
   await page.goto(`${base}/sources`)
   await expect(page.getByTestId('git-repos')).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByTestId('git-repo')).toHaveCount(2, { timeout: 90_000 })
+  try {
+    await expect(page.getByTestId('git-repo')).toHaveCount(2, { timeout: 90_000 })
+  } catch (e) {
+    // Say what the app knows about the worktree, so a miss can be told apart: not indexed, or indexed but not discovered.
+    const get = async (url: string) => (await page.request.get(`${base}${url}`)).json()
+    const files = ((await get('/api/files?limit=0&depth=0&pagination=false')) as { docs: { relPath: string; status: string }[] }).docs
+    console.log('GIT-DIAG repos', JSON.stringify((await repos()).map((r) => r.rootRelPath)))
+    console.log('GIT-DIAG worktree files', JSON.stringify(files.filter((f) => f.relPath.startsWith('repo-feature')).map((f) => `${f.relPath}:${f.status}`)))
+    console.log('GIT-DIAG status', JSON.stringify(await get('/runtime/status')))
+    const log = path.join(userData, 'server.log')
+    const NL = String.fromCharCode(10)
+    if (fs.existsSync(log)) {
+      const lines = fs.readFileSync(log, 'utf8').split(NL).filter((l) => /git|error|warn/i.test(l)).slice(-25)
+      for (const l of lines) console.log('GIT-DIAG log', l.trim())
+    }
+    throw e
+  }
   await expect(repoRow('repo-feature')).toBeVisible()
 })
 

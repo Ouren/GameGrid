@@ -12,6 +12,8 @@ import type { Where } from 'payload'
 
 import { ExportLimitError, MAX_EXPORT_VERSIONS, PublishError, ReviewError, buildReviewSummary, isReviewStatus, publishFile, setReviewStatus } from '@/model'
 import config from '@/payload.config'
+
+import { currentProjectId } from './serverHelpers'
 import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
 
 export type ActionResult = { ok: true; changed: boolean } | { ok: false; error: string }
@@ -69,7 +71,7 @@ export type SummaryResult = { ok: true; markdown: string; filename: string; coun
 export async function exportSummary(opts: { review?: string; q?: string; includeHistory?: boolean; includeNotes?: boolean }): Promise<SummaryResult> {
   try {
     const payload = await getPayload({ config: await config })
-    const and: Where[] = []
+    const and: Where[] = [{ 'asset.project': { equals: await currentProjectId(payload) } }]
     if (opts.review) {
       if (!isReviewStatus(opts.review)) return { ok: false, error: 'Unknown review status.' }
       and.push({ reviewStatus: { equals: opts.review } })

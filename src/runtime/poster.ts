@@ -10,9 +10,11 @@ import { posterCacheKey } from '../preview/poster'
 import { sharedCache, sharedFileAccess } from './shared'
 import { errorResponse, parseId, thumbnailKeyFor } from './fileResponse'
 import { assertSameOrigin } from './http'
+import { clearPosterFailure, POSTER_MAX_BYTES } from './posters'
 
 export const MAX_POSTER_BYTES = 2 * 1024 * 1024
-const POSTER_EXTENSIONS = new Set(['glb', 'gltf', 'fbx'])
+/** The same list, and the same size limits, as /runtime/posters/pending: one source of truth. */
+const POSTER_EXTENSIONS = new Set(Object.keys(POSTER_MAX_BYTES))
 const headers = { 'Cache-Control': 'no-store' }
 
 const fail = (status: number, error: string) => Response.json({ error }, { status, headers })
@@ -58,7 +60,9 @@ export async function handlePoster(payload: Payload, rawId: string, req: Request
   try {
     const doc = await sharedFileAccess(payload).get(id) // 403 for code, 404 for missing or not present
     if (!doc) return fail(404, 'not found')
-    if (!POSTER_EXTENSIONS.has((doc.ext ?? '').toLowerCase())) return fail(400, 'this file type has no poster')
+    const ext = (doc.ext ?? '').toLowerCase()
+    if (!POSTER_EXTENSIONS.has(ext)) return fail(400, 'this file type has no poster')
+    if (doc.size > POSTER_MAX_BYTES[ext]) return fail(400, 'this file is too large to preview')
     const hex = /^sha256:([0-9a-f]{64})$/.exec(doc.checksum ?? '')?.[1]
     const cache = sharedCache()
     if (!hex || !cache) return fail(404, 'no cache available for this file')
@@ -80,6 +84,7 @@ export async function handlePoster(payload: Payload, rawId: string, req: Request
     if (!bigKey || !smallKey) return fail(400, 'cannot cache this file')
     await cache.put(bigKey, body)
     await cache.put(smallKey, small)
+    clearPosterFailure(hex)
     return new Response(null, { status: 204, headers })
   } catch (e) {
     return errorResponse(e)

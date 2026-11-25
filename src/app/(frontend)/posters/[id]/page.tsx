@@ -4,12 +4,12 @@ import React from 'react'
 import { PosterHost } from '@/components/app/PosterHost'
 import config from '@/payload.config'
 import { getPreviewSource } from '@/preview'
-import type { PreviewSource } from '@/preview'
+import type { ModelSource } from '@/preview/types'
 import { isPosterable } from '@/preview/poster'
 
 export const dynamic = 'force-dynamic'
 
-type Posterable = Extract<PreviewSource, { kind: 'mesh' | 'fbx' }>
+type Posterable = ModelSource
 
 async function lookup(id: number): Promise<{ source: Posterable | null; problem?: string }> {
   try {

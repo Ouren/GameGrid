@@ -229,9 +229,11 @@ describe('targeted limits', () => {
     expect(() => parseGodotText(text)).toThrow(EngineParseError)
   })
 
-  it('a single Godot line longer than LIMITS.lineChars is rejected', () => {
+  it('a single very long Godot line (a big packed array) is accepted and parsed quickly: the reader is linear', () => {
     const text = `[gd_resource type="Resource" format=3]\n\n[resource]\nx = "${'a'.repeat(LIMITS.lineChars + 10)}"\n`
-    expect(() => parseGodotText(text)).toThrow(EngineParseError)
+    const t0 = performance.now()
+    expect(() => parseGodotText(text)).not.toThrow()
+    expect(performance.now() - t0).toBeLessThan(2000)
   })
 
   it('more than LIMITS.sections Godot sections are rejected, quickly', () => {

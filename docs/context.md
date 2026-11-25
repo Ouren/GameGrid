@@ -154,6 +154,7 @@ These don't block the first build steps, but they must be settled before 1.0.
 - GameMaker rooms and Godot full scene composition previews.
 - Cloud features, multi-tenancy, and login.
 - Tier 2 converters (after v1).
+- Quake / TrenchBroom (planned for after v1; owner decisions 2026-11-24): view and fly through `.map` files, with no editing. MIT-only and clean-room: no TrenchBroom, id Software, ericw-tools or other GPL code. Producers and content creators each run their own GameGrid. Thumbnails use the angled style. First slice: Valve 220 `.map` preview with PNG textures, FuncGodot texture and scene links, fly camera, producer views and thumbnails. WAD, palettes, Standard alignment and BSP come later. Design: `docs/engines/quake.md`. QuakeC (`.qc`, `.qh`) is code: hashed only.
 
 ## 8. Suggested first build steps
 

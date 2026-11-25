@@ -19,8 +19,11 @@ interface FileRow {
   size?: number
 }
 
-/** FBX files above this size are not loaded in the browser (contract: docs/contracts/fbx-support.md §3). */
-export const FBX_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
+/** Model files (FBX, OBJ, STL, PLY) above this size are not loaded in the browser (contract: docs/contracts/fbx-support.md §3). */
+export const MODEL_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
+export const FBX_PREVIEW_MAX_BYTES = MODEL_PREVIEW_MAX_BYTES
+const TOO_LARGE = 'too large to preview (over 128 MB)'
+const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply'])
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const MESH_EXTS = new Set(['glb', 'gltf'])
@@ -42,7 +45,7 @@ async function getFile(payload: Payload, id: Id): Promise<FileRow | null> {
   return (res.docs[0] as unknown as FileRow | undefined) ?? null
 }
 
-async function getMetadata(payload: Payload, id: Id, analyzer: string): Promise<Record<string, unknown> | null> {
+async function getAnalysisRow(payload: Payload, id: Id, analyzer: string): Promise<{ analyzer: string; data?: unknown; error?: string | null } | null> {
   const res = await payload.find({
     collection: 'file-metadata',
     where: { fileRecordId: { equals: String(id) } },
@@ -51,7 +54,12 @@ async function getMetadata(payload: Payload, id: Id, analyzer: string): Promise<
     pagination: false,
     overrideAccess: true,
   })
-  const row = (res.docs as unknown as { analyzer: string; data?: unknown; error?: string | null }[]).find((r) => r.analyzer === analyzer)
+  return (res.docs as unknown as { analyzer: string; data?: unknown; error?: string | null }[]).find((r) => r.analyzer === analyzer) ?? null
+}
+
+/** The analyzer's metadata, or null when it has not run or failed. */
+async function getMetadata(payload: Payload, id: Id, analyzer: string): Promise<Record<string, unknown> | null> {
+  const row = await getAnalysisRow(payload, id, analyzer)
   if (!row || row.error || !isObj(row.data)) return null
   return row.data
 }
@@ -124,15 +132,24 @@ async function godot(payload: Payload, file: FileRow): Promise<PreviewSource> {
 }
 
 async function fbx(payload: Payload, file: FileRow): Promise<PreviewSource> {
-  if (typeof file.size === 'number' && file.size > FBX_PREVIEW_MAX_BYTES) return none('too large to preview (over 128 MB)')
+  if (typeof file.size === 'number' && file.size > MODEL_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
   const out: PreviewSource = { kind: 'fbx', url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, fileRecordId: file.id }
+  // A file the analyzer refused is not handed to FBXLoader: show the analyzer's reason instead.
+  const row = await getAnalysisRow(payload, file.id, 'fbx').catch(() => null)
+  if (row?.error) return none(`could not analyse this file: ${String(row.error).slice(0, 200)}`)
   // Units and up axis come from the analyzer when it has run; without them the viewer shows the file as is.
-  const meta = await getMetadata(payload, file.id, 'fbx').catch(() => null)
+  const meta = row && isObj(row.data) ? row.data : null
   if (meta) {
     if (typeof meta.unitScaleCm === 'number' && Number.isFinite(meta.unitScaleCm) && meta.unitScaleCm > 0) out.unitScaleCm = meta.unitScaleCm
     if (typeof meta.upAxis === 'number' && Number.isInteger(meta.upAxis) && meta.upAxis >= 0 && meta.upAxis <= 2) out.upAxis = meta.upAxis
   }
   return out
+}
+
+/** OBJ, STL and PLY: raw units and axes (these formats carry none), loaded with the matching three.js loader. */
+function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply'): PreviewSource {
+  if (typeof file.size === 'number' && file.size > MODEL_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
+  return { kind, url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, fileRecordId: file.id }
 }
 
 export async function getPreviewSource(payload: Payload, fileRecordId: Id): Promise<PreviewSource> {
@@ -145,6 +162,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id): Prom
   if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
   try {
     if (ext === 'fbx') return await fbx(payload, file)
+    if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply')
     if (ext === 'yy') return await gamemaker(payload, file)
     if (ext === 'tscn' || ext === 'tres') return await godot(payload, file)
   } catch {

@@ -2,6 +2,10 @@
 export type PreviewSource =
   | { kind: 'mesh'; glbUrl: string; resolveBase: string; fileRecordId: string | number }
   | { kind: 'fbx'; url: string; resolveBase: string; fileRecordId: string | number; unitScaleCm?: number; upAxis?: number }
+  | { kind: 'obj' | 'stl' | 'ply'; url: string; resolveBase: string; fileRecordId: string | number }
   | { kind: 'sprite'; frames: string[]; fps: number; width?: number; height?: number }
   | { kind: 'image'; url: string }
   | { kind: 'none'; reason: string }
+
+/** Every source the 3D viewer, the poster renderer and loadModel can draw. */
+export type ModelSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' | 'obj' | 'stl' | 'ply' }>

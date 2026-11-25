@@ -41,8 +41,12 @@ export const unrealAnalyzer: Analyzer = {
   },
 
   async analyze({ file, access, signal }): Promise<AnalysisResult> {
-    const stream = await access.openRead(file.id, { start: 0, end: LIMITS.unrealHeaderBytes - 1 })
-    const bytes = await readHead(stream, LIMITS.unrealHeaderBytes)
+    // Almost every .uasset fits in the header cap: read those whole (no stream). Only a file known to be
+    // larger, or of unknown size, is read as a ranged stream and cut at the cap.
+    const small = typeof file.size === 'number' && file.size <= LIMITS.unrealHeaderBytes
+    const bytes = small
+      ? await access.readBytes(file.id, LIMITS.unrealHeaderBytes)
+      : await readHead(await access.openRead(file.id, { start: 0, end: LIMITS.unrealHeaderBytes - 1 }), LIMITS.unrealHeaderBytes)
     if (signal?.aborted) throw new Error('Unreal analysis aborted')
     const s = readUassetSummary(bytes)
     if (!s.supported) {
