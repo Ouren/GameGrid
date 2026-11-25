@@ -18,13 +18,18 @@ const DEFAULT_COLOR = '#b8bcc4'
 /** Longest time a model waits for its textures before it is shown without them. */
 const TEXTURE_WAIT_MS = 20_000
 
+/** Registers a listener for loads that finish after the wait was given up. Returns unsubscribe. */
+export type LateTextures = (listener: () => void) => () => void
+
 /**
  * Watches a LoadingManager. Call before any load starts; the returned function resolves once everything
  * the manager started has finished (a failed load also ends its item), so the first frame, and the
  * cached poster, include the textures. It rejects when the signal aborts, and stops waiting after a limit.
+ * `onLate` is called when loads finish after that limit: whoever shows the model has to draw it again.
  */
-export function trackLoading(manager: THREE.LoadingManager, maxWaitMs: number = TEXTURE_WAIT_MS): (signal: AbortSignal) => Promise<void> {
+export function trackLoading(manager: THREE.LoadingManager, maxWaitMs: number = TEXTURE_WAIT_MS, onLate?: () => void): (signal: AbortSignal) => Promise<void> {
   let busy = false
+  let gaveUp = false
   const waiters: (() => void)[] = []
   manager.onStart = () => {
     busy = true
@@ -32,6 +37,7 @@ export function trackLoading(manager: THREE.LoadingManager, maxWaitMs: number = 
   manager.onLoad = () => {
     busy = false
     for (const done of waiters.splice(0)) done()
+    if (gaveUp) onLate?.()
   }
   return (signal) =>
     new Promise((resolve, reject) => {
@@ -46,7 +52,10 @@ export function trackLoading(manager: THREE.LoadingManager, maxWaitMs: number = 
         signal.removeEventListener('abort', onAbort)
         resolve()
       }
-      const timer = setTimeout(done, maxWaitMs)
+      const timer = setTimeout(() => {
+        gaveUp = true
+        done()
+      }, maxWaitMs)
       signal.addEventListener('abort', onAbort, { once: true })
       waiters.push(done)
     })
@@ -68,12 +77,12 @@ function ensureNormals(g: THREE.BufferGeometry): void {
   if (!g.getAttribute('normal') && g.getAttribute('position')) g.computeVertexNormals()
 }
 
-export async function loadObj(data: ArrayBuffer, resolveBase: string, mainUrl: string, manager: THREE.LoadingManager, signal: AbortSignal): Promise<THREE.Object3D> {
+export async function loadObj(data: ArrayBuffer, resolveBase: string, mainUrl: string, manager: THREE.LoadingManager, signal: AbortSignal, onLate?: () => void): Promise<THREE.Object3D> {
   // The analyzer's line scanner finds the MTL reference: linear, with a line-length cap (no backtracking).
   const mtlName = scanObj(new Uint8Array(data)).mtllibs[0]
   const text = new TextDecoder().decode(data)
   const loader = new OBJLoader(manager)
-  const loadingDone = trackLoading(manager)
+  const loadingDone = trackLoading(manager, TEXTURE_WAIT_MS, onLate)
   let hasMtl = false
   const mtlUrl = mtlName ? mapFbxUri(mtlName, resolveBase, mainUrl) : null
   if (mtlUrl) {

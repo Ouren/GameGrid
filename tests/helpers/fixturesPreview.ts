@@ -80,6 +80,19 @@ async function cubeGlb(): Promise<Uint8Array> {
   return new NodeIO().writeBinary(doc)
 }
 
+/** The cube again, with one two-second clip that slides it up and down. */
+export async function animatedCubeGlb(): Promise<Uint8Array> {
+  const io = new NodeIO()
+  const doc = await io.readBinary(await cubeGlb())
+  const buffer = doc.getRoot().listBuffers()[0]!
+  const times = doc.createAccessor().setType('SCALAR').setArray(new Float32Array([0, 1, 2])).setBuffer(buffer)
+  const moves = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 0, 1, 0, 0, 0, 0])).setBuffer(buffer)
+  const sampler = doc.createAnimationSampler().setInput(times).setOutput(moves)
+  const channel = doc.createAnimationChannel().setTargetNode(doc.getRoot().listNodes()[0]!).setTargetPath('translation').setSampler(sampler)
+  doc.createAnimation('bob').addSampler(sampler).addChannel(channel)
+  return io.writeBinary(doc)
+}
+
 export interface PreviewProject {
   root: string
   rel: typeof REL

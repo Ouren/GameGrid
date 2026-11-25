@@ -477,6 +477,25 @@ describe('OBJ hostile lines and texture waiting', () => {
     await expect(wait(new AbortController().signal)).resolves.toBeUndefined()
   })
 
+  it('trackLoading reports loads that finish after it gave up, and only those', async () => {
+    let calls = 0
+    const onTime = new THREE.LoadingManager()
+    const wait = trackLoading(onTime, 1000, () => calls++)
+    onTime.itemStart('a')
+    const p = wait(new AbortController().signal)
+    onTime.itemEnd('a')
+    await p
+    expect(calls).toBe(0)
+
+    const slow = new THREE.LoadingManager()
+    const waitSlow = trackLoading(slow, 5, () => calls++)
+    slow.itemStart('texture')
+    await waitSlow(new AbortController().signal)
+    expect(calls).toBe(0)
+    slow.itemEnd('texture')
+    expect(calls).toBe(1)
+  })
+
   it('loadObj waits for the MTL textures before it returns', async () => {
     vi.stubGlobal('fetch', async () => new Response('newmtl red\nmap_Kd tex.png\n', { status: 200 }))
     const mgr = new THREE.LoadingManager()
