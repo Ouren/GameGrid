@@ -1,0 +1,294 @@
+// Decides what the gate has to run for a set of changed files. Used by scripts/gate.mjs (local) and by the
+// "plan" job in .github/workflows/build.yml. No dependencies: CI runs it before "npm ci".
+// The path rules live in tests/e2e/areas.json. Anything the rules do not cover runs everything.
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import { pathToFileURL } from 'node:url'
+
+export const MAP_FILE = 'tests/e2e/areas.json'
+// Past this many files the Windows command line gets too long for "vitest related": run all unit tests.
+const MAX_RELATED = 150
+
+/** A small glob: ** crosses folders, * stays inside one. Everything else, brackets included, is literal. */
+export function globToRegExp(glob) {
+  const body = glob
+    .split(/(\*\*\/|\*\*|\*)/)
+    .map((part) => {
+      if (part === '**/') return '(?:.*/)?'
+      if (part === '**') return '.*'
+      if (part === '*') return '[^/]*'
+      return part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    })
+    .join('')
+  return new RegExp(`^${body}$`)
+}
+
+const matches = (file, globs) => globs.some((g) => globToRegExp(g).test(file))
+
+export const specName = (file) => /^tests\/e2e\/(.+)\.e2e\.spec\.ts$/.exec(file)?.[1]
+export const specPath = (name) => `tests/e2e/${name}.e2e.spec.ts`
+
+/** Every problem with the map: a spec it never names, or a name with no file. An empty list means it is sound. */
+export function checkMap(map, specFiles) {
+  const onDisk = new Set(specFiles.map(specName).filter(Boolean))
+  const named = new Set(map.areas.flatMap((a) => a.specs).filter((s) => s !== '*'))
+  return [
+    ...[...onDisk].filter((s) => !named.has(s)).map((s) => `spec "${s}" is in no area: it would never be selected`),
+    ...[...named].filter((s) => !onDisk.has(s)).map((s) => `the map names "${s}", but ${specPath(s)} does not exist`),
+  ]
+}
+
+/**
+ * @param changes [{ status: 'A'|'M'|'D'|..., file }] since the baseline, or null when there is no usable baseline.
+ * @returns what to run, with a reason for every file.
+ */
+export function select({ changes, map, full = false, noBaselineReason = 'there is no known passing baseline' }) {
+  const everything = (why, files = []) => ({
+    mode: 'full',
+    why,
+    unit: { mode: 'all', files: [] },
+    e2e: { mode: 'all', specs: [] },
+    package: true,
+    lint: { mode: 'all', files: [] },
+    files,
+  })
+  if (full) return everything(['a full run was asked for'])
+  if (changes === null) return everything([noBaselineReason])
+
+  const files = []
+  const runAll = []
+  const specs = new Set()
+  const related = new Set()
+  const unitAlways = new Set()
+  const lint = new Set()
+  let allUnit = false
+  let appChanged = false
+  let allSpecs = false
+  let packaging = false
+  let allLint = false
+
+  for (const { status, file } of changes) {
+    const note = (why) => files.push({ file, why })
+    if (matches(file, map.runAll)) {
+      runAll.push(`${file} is on the run-everything list`)
+      note('run everything')
+      continue
+    }
+    for (const rule of map.unitAlways) if (matches(file, rule.when)) for (const t of rule.tests) unitAlways.add(t)
+    if (matches(file, map.lintAll)) allLint = true
+    if (matches(file, map.none)) {
+      note('docs or repository notes: cheap checks only')
+      continue
+    }
+    const deleted = status === 'D'
+    if (!deleted && /\.(?:[cm]?[jt]sx?)$/.test(file)) lint.add(file)
+
+    if (file.startsWith('tests/int/')) {
+      if (!deleted) related.add(file)
+      note(deleted ? 'deleted unit test' : 'unit test')
+      continue
+    }
+    if (specName(file)) {
+      if (!deleted) specs.add(specName(file))
+      note(deleted ? 'deleted e2e spec' : 'e2e spec: runs itself')
+      continue
+    }
+
+    const hit = map.areas.filter((a) => matches(file, a.paths))
+    const noE2e = map.noE2e.filter((n) => matches(file, n.paths))
+    if (!hit.length && !noE2e.length && !matches(file, map.fallback.paths)) {
+      runAll.push(`${file} is not covered by ${MAP_FILE}`)
+      note('unmapped: run everything')
+      continue
+    }
+    // A deleted source cannot be traced through the import graph any more.
+    if (deleted) allUnit = true
+    else related.add(file)
+    if (hit.length) {
+      appChanged = true
+      const mine = [...new Set(hit.flatMap((a) => a.specs))].sort()
+      if (mine.includes('*')) allSpecs = true
+      for (const s of mine) if (s !== '*') specs.add(s)
+      note(`e2e: ${mine.includes('*') ? 'every spec' : mine.join(', ')}`)
+    } else if (noE2e.length) {
+      if (noE2e.some((n) => n.package)) packaging = true
+      note(`no e2e: ${noE2e[0].why}`)
+    } else {
+      appChanged = true
+      allSpecs = true
+      note(`e2e: every spec (${map.fallback.why})`)
+    }
+  }
+
+  if (runAll.length) return everything(runAll, files)
+
+  for (const t of unitAlways) related.add(t)
+  const unit =
+    allUnit || related.size > MAX_RELATED
+      ? { mode: 'all', files: [] }
+      : related.size
+        ? { mode: 'related', files: [...related].sort() }
+        : { mode: 'none', files: [] }
+  return {
+    mode: 'changed-only',
+    why: [`${changes.length} changed file(s), none on the run-everything list`],
+    unit,
+    e2e: allSpecs ? { mode: 'all', specs: [] } : specs.size ? { mode: 'selected', specs: [...specs].sort() } : { mode: 'none', specs: [] },
+    // e2e runs against the packaged app, so an edited spec needs a package too.
+    package: appChanged || packaging || specs.size > 0,
+    // A build may be reused only when nothing that goes into it changed.
+    appChanged: appChanged || packaging,
+    lint: allLint ? { mode: 'all', files: [] } : lint.size ? { mode: 'changed', files: [...lint].sort() } : { mode: 'none', files: [] },
+    files,
+  }
+}
+
+export function git(args) {
+  const r = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
+  return r.status === 0 ? r.stdout : null
+}
+
+/** Parses "git diff --name-status --no-renames -z": status, file, status, file ... */
+export function parseNameStatus(text) {
+  const parts = text.split('\0').filter(Boolean)
+  const out = []
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ status: parts[i][0], file: parts[i + 1] })
+  return out
+}
+
+/**
+ * The changes since `base`. With workingTree, uncommitted and untracked files count too (the local gate tests
+ * what is on disk). Returns null if git cannot tell, which means "run everything".
+ */
+export function changesSince(base, { workingTree = false } = {}) {
+  if (!base || git(['cat-file', '-e', `${base}^{commit}`]) === null) return null
+  const diff = git(['diff', '--name-status', '--no-renames', '-z', base, ...(workingTree ? [] : ['HEAD']), '--'])
+  if (diff === null) return null
+  const changes = parseNameStatus(diff)
+  if (workingTree) {
+    const untracked = git(['ls-files', '--others', '--exclude-standard', '-z'])
+    if (untracked === null) return null
+    for (const file of untracked.split('\0').filter(Boolean)) changes.push({ status: 'A', file })
+  }
+  return changes
+}
+
+export const loadMap = () => JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'))
+
+/** Every spec under tests/e2e, subfolders included: Playwright collects them all. */
+export const listSpecs = (root = 'tests/e2e') =>
+  fs
+    .readdirSync(root, { recursive: true })
+    .map((f) => `${root}/${String(f).split('\\').join('/')}`)
+    .filter((f) => f.endsWith('.e2e.spec.ts') && !f.includes('/node_modules/'))
+
+/** The selected and skipped list, as markdown. */
+export function describe(sel, base, allSpecs) {
+  const names = allSpecs.map(specName).sort()
+  const run = sel.e2e.mode === 'all' ? names : sel.e2e.specs
+  const skipped = names.filter((n) => !run.includes(n))
+  const unit =
+    sel.unit.mode === 'all' ? 'all' : sel.unit.mode === 'none' ? 'skipped (no code changed)' : `only tests related to ${sel.unit.files.length} file(s)`
+  const lint =
+    sel.lint.mode === 'all' ? 'all' : sel.lint.mode === 'none' ? 'skipped (no code changed)' : `${sel.lint.files.length} changed file(s)`
+  const list = sel.files.slice(0, 100).map((f) => `- \`${f.file}\`: ${f.why}`)
+  return [
+    `### Test selection: ${sel.mode}`,
+    `Baseline: ${base ? base.slice(0, 7) : 'none'}`,
+    ...sel.why.slice(0, 12).map((w) => `- ${w}`),
+    '',
+    '| What | Decision |',
+    '|---|---|',
+    '| typecheck, static checks and secret scan | always |',
+    `| lint | ${lint} |`,
+    `| unit | ${unit} |`,
+    `| package, packaged smoke, license check | ${sel.package ? 'run' : 'skipped (no app or e2e change)'} |`,
+    `| e2e run | ${run.join(', ') || 'none'} |`,
+    `| e2e skipped | ${skipped.join(', ') || 'none'} |`,
+    ...(list.length ? ['', '<details><summary>Changed files</summary>', '', ...list, '', '</details>'] : []),
+  ].join('\n')
+}
+
+// ---- CI ----------------------------------------------------------------------------------------------------
+
+/** The runs that may serve as a baseline: successful pushes of one branch. */
+export const runsPath = (branch) =>
+  `actions/workflows/build.yml/runs?branch=${encodeURIComponent(branch)}&event=push&status=success&per_page=100`
+
+/**
+ * The newest commit in this history that a successful push run of this branch tested; failing that, one of
+ * main's. Cancelled, timed-out and failed runs never count, and neither does the push's previous commit: its
+ * run may never have finished. With neither, everything runs.
+ * @param {{ branch: string, branchRuns: any[], mainRuns?: any[], isUsable: (sha: string) => boolean }} input
+ */
+export function pickBaseline({ branch, branchRuns, mainRuns = [], isUsable }) {
+  // Checked here as well as in the query: a pull request or manual run must never count.
+  const newest = (runs, on) =>
+    runs.find((r) => r.conclusion === 'success' && r.event === 'push' && r.head_branch === on && isUsable(r.head_sha))
+  const own = newest(branchRuns, branch)
+  if (own) return { base: own.head_sha, why: `last successful push run on this branch (${own.head_sha.slice(0, 7)})` }
+  const main = newest(mainRuns, 'main')
+  if (main) return { base: main.head_sha, why: `last successful push run on main in this history (${main.head_sha.slice(0, 7)})` }
+  return { base: null, why: 'no successful push run in this history, on this branch or on main' }
+}
+
+async function ciMain() {
+  const env = process.env
+  const full = env.GG_FULL === 'true' || env.GITHUB_EVENT_NAME === 'schedule'
+  const branch = env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME
+  const isUsable = (sha) => git(['merge-base', '--is-ancestor', sha, 'HEAD']) !== null
+  // null means "unknown", which runs everything.
+  const fetchRuns = async (name) => {
+    try {
+      const res = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/${runsPath(name)}`, {
+        headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json' },
+      })
+      return res.ok ? (await res.json()).workflow_runs : null
+    } catch {
+      return null
+    }
+  }
+
+  let picked = { base: null, why: 'a full run' }
+  if (!full) {
+    const unreadable = { base: null, why: 'the list of earlier runs could not be read' }
+    const branchRuns = await fetchRuns(branch)
+    if (branchRuns === null) picked = unreadable
+    else {
+      picked = pickBaseline({ branch, branchRuns, isUsable })
+      if (!picked.base && branch !== 'main') {
+        const mainRuns = await fetchRuns('main')
+        picked = mainRuns === null ? unreadable : pickBaseline({ branch, branchRuns, mainRuns, isUsable })
+      }
+    }
+  }
+
+  const map = loadMap()
+  const specs = listSpecs()
+  const problems = checkMap(map, specs)
+  if (problems.length) throw new Error(problems.join('\n'))
+  const sel = select({ changes: full ? [] : changesSince(picked.base), map, full, noBaselineReason: picked.why })
+
+  const summary = describe(sel, picked.base, specs)
+  console.log(summary)
+  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary + '\n')
+  if (env.GITHUB_OUTPUT) {
+    const out = {
+      mode: sel.mode,
+      unit: sel.unit.mode,
+      package: String(sel.package),
+      e2e: sel.e2e.mode,
+      lint: sel.lint.mode,
+      // Paths from a pushed commit reach the later jobs only as JSON in an environment variable.
+      selection: JSON.stringify({ unit: sel.unit.files, specs: sel.e2e.specs, lint: sel.lint.files }),
+    }
+    fs.appendFileSync(env.GITHUB_OUTPUT, Object.entries(out).map(([k, v]) => `${k}=${v}\n`).join(''))
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  ciMain().catch((e) => {
+    console.error(`test-select: ${e.stack ?? e}`)
+    process.exit(1)
+  })
+}
