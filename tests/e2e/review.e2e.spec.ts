@@ -12,6 +12,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+import { STALE_SOCKET_RETRY } from '../helpers/e2eCi'
 import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
 import { pngBytes } from '../helpers/fixtures2d'
 import { writePreviewProject } from '../helpers/fixturesPreview'
@@ -594,6 +595,17 @@ test.describe('7. limits, invalid links and chip wording', () => {
     await save('one too many')
     await expect(page.getByTestId('view-limit-message')).toHaveText('You can keep up to 50 saved views. Delete one first.', { timeout: 15_000 })
     await expect(views).toHaveCount(50)
+    // A view is on screen before it is stored, and saves go one at a time: a reload now would drop a queued one.
+    await expect
+      .poll(
+        async () => {
+          const res = await page.request.get(`${base}/api/profiles?limit=0&depth=0`, STALE_SOCKET_RETRY)
+          const { docs } = (await res.json()) as { docs: { preferences?: { fileBrowser?: { savedViews?: unknown[] } } }[] }
+          return Math.max(0, ...docs.map((d) => d.preferences?.fileBrowser?.savedViews?.length ?? 0))
+        },
+        { timeout: 30_000, message: 'the server to hold all 50 views' },
+      )
+      .toBe(50)
     await page.reload()
     await openViews()
     await expect(views, 'the refused view was not stored').toHaveCount(50)

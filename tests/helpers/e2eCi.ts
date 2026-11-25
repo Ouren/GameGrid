@@ -2,7 +2,8 @@
  * What differs on a shared CI runner (2026-11-25, Windows: two to four slow cores and no GPU). Only waiting
  * times: no assertion changes. GG_E2E_CI=1 gives the same settings on any machine.
  */
-export const E2E_CI = Boolean(process.env.CI) || process.env.GG_E2E_CI === '1'
+const E2E_CI_RUNNER = Boolean(process.env.CI)
+export const E2E_CI = E2E_CI_RUNNER || process.env.GG_E2E_CI === '1'
 
 /** Multiplies the DEFAULT waits. A timeout written into a test stays as written. */
 export const TIMEOUT_SCALE = E2E_CI ? 3 : 1
@@ -17,8 +18,24 @@ export const ACTION_TIMEOUT_MS = 30_000 * TIMEOUT_SCALE
  */
 export const gpuArgs = (): string[] => ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader']
 
+/** Every switch a test launch passes. */
+export const launchArgs = (): string[] => [...gpuArgs(), ...displayArgs()]
+
 /**
  * For a GET the test sends itself. The server closes an idle keep-alive connection, and a request sent on it
  * at that moment fails with ECONNRESET. Playwright retries only that error, and only this many times.
  */
 export const STALE_SOCKET_RETRY = { maxRetries: 2 }
+
+/**
+ * Where the app window opens on a developer's machine: GG_E2E_DISPLAY = secondary (the default), primary, or a
+ * display index. The app ignores it with one display. On CI and for "primary" nothing changes.
+ */
+const E2E_DISPLAY = E2E_CI_RUNNER ? 'primary' : process.env.GG_E2E_DISPLAY || 'secondary'
+const MOVED = E2E_DISPLAY !== 'primary'
+
+/** Environment for a packaged-app launch. */
+export const displayEnv = (): Record<string, string> => (MOVED ? { GG_TEST_DISPLAY: E2E_DISPLAY } : {})
+
+/** A window without focus can sit behind others; Windows must not stop drawing it then. */
+const displayArgs = (): string[] => (MOVED ? ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding'] : [])

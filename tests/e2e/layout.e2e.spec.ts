@@ -175,8 +175,12 @@ test.describe('3. collapse', () => {
     await openFiles()
     await expect(page.getByTestId('collapse-tree')).toBeVisible({ timeout: 30_000 })
     await page.locator('h1').first().click() // focus is on the page, not in a field
-    await page.keyboard.press('[')
-    await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'false')
+    // The key handler attaches when the page hydrates, and an earlier key press is dropped, not queued. So only
+    // this first press is repeated, and never once the sidebar is collapsed; every later press must work alone.
+    await expect(async () => {
+      if ((await expanded('sidebar')) === 'true') await page.keyboard.press('[')
+      await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'false', { timeout: 5000 })
+    }).toPass({ timeout: 60_000 })
     await page.keyboard.press('[')
     await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'true')
     const treeBefore = (await expanded('tree')) ?? 'true'

@@ -7,7 +7,7 @@ import { _electron as electron, expect, type ElectronApplication, type Page } fr
 import fs from 'fs'
 import path from 'path'
 
-import { ACTION_TIMEOUT_MS, gpuArgs, STALE_SOCKET_RETRY } from './e2eCi'
+import { ACTION_TIMEOUT_MS, displayEnv, launchArgs, STALE_SOCKET_RETRY } from './e2eCi'
 
 export function packagedExecutable(): string {
   const latest = path.resolve('release', 'latest.txt')
@@ -47,13 +47,13 @@ export async function setWindowWidth(app: ElectronApplication, page: Page, width
 export async function launchApp(userData: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
   const app = await electron.launch({
     executablePath: packagedExecutable(),
-    args: gpuArgs(),
-    env: { ...process.env, ...extraEnv, GG_USER_DATA: userData } as Record<string, string>,
+    args: launchArgs(),
+    env: { ...process.env, ...displayEnv(), ...extraEnv, GG_USER_DATA: userData } as Record<string, string>,
     timeout: 120_000,
   })
   // The app is launched through the library, so the runner's timeouts do not reach it by themselves.
   app.context().setDefaultTimeout(ACTION_TIMEOUT_MS)
-  const page = await app.firstWindow()
+  const page = await app.firstWindow({ timeout: 120_000 })
   await expect.poll(() => page.url(), { timeout: 120_000, message: 'the window to load the local server' }).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
   // Wide enough for the normal layout: below 1280 px of content the side panels become drawers.
   await setWindowWidth(app, page, 1600)
