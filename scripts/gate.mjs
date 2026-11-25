@@ -88,9 +88,20 @@ function ciStep(name, extra) {
   else throw new StepFailed(`unknown step "${name}"`)
 }
 
-const treeIsClean = () =>
-  git(['status', '--porcelain', '--untracked-files=no']) === '' &&
-  git(['ls-files', '--others', '--exclude-standard', '--', ...SOURCES, 'tests']) === ''
+/**
+ * Why the files on disk may not be the commit, or null. Any untracked file counts, not only sources: the gate
+ * also reads tests, docs and config. Only the agents' own notes folder is left out.
+ */
+export function dirtyReason(gitRun = git) {
+  if (gitRun(['status', '--porcelain', '--untracked-files=no']) !== '') return 'the working tree has uncommitted changes to tracked files'
+  const untracked = gitRun(['ls-files', '--others', '--exclude-standard', '--', '.', ':(exclude).claude'])
+  return untracked === '' ? null : 'there are untracked files, which the gate would test but the commit does not hold'
+}
+
+/** A pass vouches for a commit only if exactly that commit was on disk for the whole run. */
+export function mayRecord({ headAtStart, headAtEnd, dirtyAtStart, dirtyAtEnd }) {
+  return headAtStart === headAtEnd && !dirtyAtStart && !dirtyAtEnd
+}
 
 function localGate({ full, dryRun, since }) {
   const map = loadMap()
@@ -107,17 +118,18 @@ function localGate({ full, dryRun, since }) {
   if (dryRun) return console.log('\ndry run: nothing was run')
 
   const head = git(['rev-parse', 'HEAD']).trim()
+  const dirtyAtStart = dirtyReason()
   const result = gitFile(RESULT_FILE)
   fs.rmSync(result, { force: true })
 
+  // First, and never skipped. Also ahead of the unit tests, so that the last test total in the output is theirs.
+  npm('check:secrets')
   tool('next typegen', 'next/dist/bin/next', ['typegen'])
   npm('typecheck')
   lintStep(sel.lint)
   npm('check:no-code-parsing')
   npm('check:fs-boundary')
   npm('check:asset-licenses')
-  // Never skipped. Before the unit tests, so that the last test total in the output is theirs.
-  npm('check:secrets')
   unitStep(sel.unit)
 
   if (sel.package) {
@@ -137,10 +149,11 @@ function localGate({ full, dryRun, since }) {
   fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
   console.log(`\ngate passed (${sel.mode})`)
 
-  if (git(['rev-parse', 'HEAD']).trim() === head && treeIsClean()) {
+  const end = { headAtStart: head, headAtEnd: git(['rev-parse', 'HEAD']).trim(), dirtyAtStart, dirtyAtEnd: dirtyReason() }
+  if (mayRecord(end)) {
     fs.writeFileSync(file, head + '\n')
     console.log(`recorded ${head.slice(0, 7)} as the last passing commit`)
-  } else console.log('not recorded as a baseline: there are uncommitted changes, or HEAD moved during the run')
+  } else console.log('not recorded as a baseline: the tree was not clean from start to end, or HEAD moved')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

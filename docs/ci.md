@@ -14,7 +14,7 @@ then can affect. `scripts/test-select.mjs` decides, using the path rules in `tes
 | e2e | the specs of the changed areas, and edited specs |
 
 **Everything runs** for: the paths under `runAll` in the map (package files, TypeScript, Next, Playwright and Vitest
-config, `electron/`, the Payload config, migrations, storage, the proxy, test helpers and the map itself), a path
+config, `electron/`, the Payload config, migrations, storage, the proxy, test helpers, `.github/` and the map itself), a path
 outside `src/` that nothing in the map knows, a missing baseline, and a full run.
 
 Shared code under `src/` that no narrower area names selects **every e2e spec**; unit tests still follow imports.
@@ -30,18 +30,21 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - `npm run ci:local`: changed-only. It prints what it skips and why. Add `-- --dry-run` to only list the selection, and
   `--since=<commit>` to preview from another starting point (dry run only).
 - `npm run ci:local:full`: everything.
-- The baseline is kept in the git folder (never committed). It is written only after a pass with no uncommitted changes.
+- The baseline is kept in the git folder (never committed). It is written only after a pass where the tree was clean (no
+  uncommitted or untracked files) at the start and at the end, and HEAD did not move.
   Each worktree has its own. With none recorded, everything runs.
 
 ## On GitHub
 
 - **Every push, pull request and manual run:** a `choose tests` job picks the work; its summary lists what runs and what
-  is skipped. The baseline is the newest commit on the branch with a successful run. The push's previous commit is used
-  only when no run on the branch has finished. Otherwise everything runs. So a failed change stays in the selection
-  until a later run passes.
+  is skipped. The baseline is the newest commit in the history that a **successful push run** of the same branch tested.
+  If the branch has none, it is the newest one from a successful push run on `main`; with neither, everything runs.
+  Failed, cancelled and timed-out runs, pull request runs, manual runs and the push's previous commit never count.
+- **Workflow and action edits** (`.github/**`) run everything, so every blocking job runs.
 - **e2e on CI:** only the `@smoke` set blocks. When some specs are selected, they run whole in a separate
   **non-blocking** job. A failure there does not fail the run, so the baseline still moves on: read that job's result.
-  **Once the 3D fixes land,** make selected e2e blocking: remove `continue-on-error` from `windows-e2e-selected`.
+  **Once the 3D fixes land,** make selected e2e blocking: remove `continue-on-error` from `windows-e2e-selected`. That
+  also closes this baseline gap. Both this and the next point are accepted for now.
 - **When everything, or every spec, is selected,** CI runs only the `@smoke` e2e tests. The whole e2e suite is
   **`full_e2e`** on a manual run (three shards, not blocking).
 - **Locally,** all selected e2e tests block `npm run ci:local`.
@@ -60,10 +63,11 @@ repository could post the same status. Read it as "a developer says this commit 
 
 The script posts nothing if:
 
-- tracked files have uncommitted changes, or the source folders hold untracked files;
+- tracked files have uncommitted changes;
 - the commit is not on `origin` yet (push first);
 - a source file is newer than the packaged build;
 - a changed-only run has no known baseline;
+- there are untracked files anywhere outside `.claude/`;
 - any step failed, or the test counts cannot be read.
 
 It never posts a failure, so a missing status only means that nobody reported a pass. The status holds the check name

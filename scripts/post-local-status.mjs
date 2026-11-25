@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-import { RESULT_FILE, SOURCES, gitFile, staleBuildReason } from './gate.mjs'
+import { RESULT_FILE, dirtyReason, gitFile, staleBuildReason } from './gate.mjs'
 
 const CONTEXT = 'local gate (windows)'
 const ANSI = /\x1b\[[0-9;]*m/g
@@ -62,9 +62,8 @@ function run(cmd, args) {
 
 /** The commit under test must be the whole story: nothing uncommitted, and already on origin. */
 function checkTree() {
-  if (run('git', ['status', '--porcelain', '--untracked-files=no'])) refuse('the working tree has uncommitted changes to tracked files')
-  // An untracked source file would be built into the app without being part of the commit.
-  if (run('git', ['ls-files', '--others', '--exclude-standard', '--', ...SOURCES])) refuse('there are untracked files in the source folders')
+  const dirty = dirtyReason()
+  if (dirty) refuse(dirty)
   const sha = run('git', ['rev-parse', 'HEAD'])
   run('git', ['fetch', '--quiet', 'origin'])
   const onOrigin = run('git', ['branch', '--remotes', '--contains', sha])

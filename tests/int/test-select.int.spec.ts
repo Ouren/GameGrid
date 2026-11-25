@@ -1,8 +1,11 @@
 import fs from 'fs'
+import os from 'os'
+import path from 'path'
 import { describe, expect, it } from 'vitest'
 
+import { dirtyReason, mayRecord } from '../../scripts/gate.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
-import { checkMap, globToRegExp, listSpecs, loadMap, pickBaseline, select } from '../../scripts/test-select.mjs'
+import { checkMap, globToRegExp, listSpecs, loadMap, pickBaseline, runsPath, select } from '../../scripts/test-select.mjs'
 
 const map = loadMap()
 const run = (...files: string[]) => select({ changes: files.map((file) => ({ status: 'M', file })), map })
@@ -10,6 +13,18 @@ const run = (...files: string[]) => select({ changes: files.map((file) => ({ sta
 describe('the e2e area map', () => {
   it('names every spec on disk, and only specs that exist', () => {
     expect(checkMap(map, listSpecs())).toEqual([])
+  })
+
+  it('finds specs in subfolders, as Playwright does', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-specs-')).split(path.sep).join('/')
+    try {
+      fs.mkdirSync(`${root}/deep/er`, { recursive: true })
+      for (const f of ['top.e2e.spec.ts', 'deep/er/nested.e2e.spec.ts', 'deep/helper.ts']) fs.writeFileSync(`${root}/${f}`, '')
+      expect(listSpecs(root).map((f) => f.slice(root.length + 1)).sort()).toEqual(['deep/er/nested.e2e.spec.ts', 'top.e2e.spec.ts'])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+    expect(checkMap(map, [...listSpecs(), 'tests/e2e/deep/nested.e2e.spec.ts']).join()).toMatch(/"deep\/nested" is in no area/)
   })
 
   it('reports a spec that no area names, and a name with no file', () => {
@@ -43,6 +58,7 @@ describe('choosing what to run', () => {
     'package.json', 'package-lock.json', 'tsconfig.json', 'next.config.ts', 'playwright.config.ts', 'vitest.config.mts',
     'electron/main.ts', 'src/payload.config.ts', 'src/migrations/index.ts', 'src/storage/local.ts', 'src/proxy.ts',
     'tests/helpers/e2eApp.ts', 'tests/e2e/areas.json', 'vitest.setup.ts',
+    '.github/workflows/build.yml', '.github/actions/setup/action.yml',
   ])('runs everything when %s changes', (file) => {
     expect(run(file, 'docs/ci.md')).toMatchObject({ mode: 'full', unit: { mode: 'all' }, e2e: { mode: 'all' }, package: true, lint: { mode: 'all' } })
   })
@@ -58,9 +74,22 @@ describe('choosing what to run', () => {
     expect(run(file).mode).toBe('full')
   })
 
-  it('runs nothing extra for workflow files, and lints everything when the lint rules change', () => {
-    expect(run('.github/workflows/build.yml')).toMatchObject({ package: false, unit: { mode: 'none' } })
+  it('lints everything when the lint rules change', () => {
     expect(run('eslint.config.mjs')).toMatchObject({ package: false, lint: { mode: 'all' } })
+  })
+
+  it.each([
+    'src/payload-types.ts', 'src/app/(payload)/admin/[[...segments]]/page.tsx', 'src/app/(payload)/api/graphql/route.ts',
+    'src/app/(payload)/custom.scss',
+  ])('packages when %s changes, since it is in the Next build', (file) => {
+    expect(run(file)).toMatchObject({ package: true, e2e: { mode: 'none' } })
+  })
+
+  it('scans for secrets before any other check on CI', () => {
+    const workflow = fs.readFileSync('.github/workflows/build.yml', 'utf8')
+    const job = workflow.slice(workflow.indexOf('  windows-checks:'), workflow.indexOf('  windows-unit:'))
+    const runs = [...job.matchAll(/^\s+(?:- )?run: (.+)$/gm)].map((m) => m[1]!.trim())
+    expect(runs[0]).toBe('npm run check:secrets')
   })
 
   it('packages, without picking e2e specs, when a packaging script changes', () => {
@@ -100,22 +129,54 @@ describe('choosing what to run', () => {
 
 describe('the CI baseline', () => {
   const isUsable = () => true
-  it('is the newest successful run', () => {
-    const runs = [
-      { conclusion: 'failure', head_sha: 'c' },
-      { conclusion: 'success', head_sha: 'b' },
-      { conclusion: 'success', head_sha: 'a' },
-    ]
-    expect(pickBaseline({ runs, before: 'z', isUsable }).base).toBe('b')
+  const pushed = (head_sha: string, conclusion = 'success', head_branch = 'feature', event = 'push') => ({ head_sha, conclusion, head_branch, event })
+
+  it('is the newest successful push run of the branch', () => {
+    const branchRuns = [pushed('c', 'failure'), pushed('b'), pushed('a')]
+    expect(pickBaseline({ branch: 'feature', branchRuns, isUsable }).base).toBe('b')
   })
-  it('uses the previous commit only when nothing has finished on the branch', () => {
-    expect(pickBaseline({ runs: [{ conclusion: 'cancelled', head_sha: 'c' }], before: 'p', isUsable }).base).toBe('p')
-    expect(pickBaseline({ runs: [{ conclusion: 'failure', head_sha: 'c' }], before: 'p', isUsable }).base).toBeNull()
-    expect(pickBaseline({ runs: [], before: '0000000', isUsable }).base).toBeNull()
+
+  it.each(['cancelled', 'timed_out', 'failure'])('never starts from a %s run, so its changes are tested again', (conclusion) => {
+    // A's run did not pass; B must not start from A.
+    expect(pickBaseline({ branch: 'feature', branchRuns: [pushed('A', conclusion)], isUsable }).base).toBeNull()
   })
+
+  it('falls back to a successful push run on main that is in this history', () => {
+    const mainRuns = [pushed('not-ours', 'success', 'main'), pushed('shared', 'success', 'main')]
+    const picked = pickBaseline({ branch: 'feature', branchRuns: [pushed('A', 'cancelled')], mainRuns, isUsable: (s: string) => s !== 'not-ours' })
+    expect(picked.base).toBe('shared')
+  })
+
+  it('ignores pull request and manual runs, and runs of another branch', () => {
+    const branchRuns = [pushed('pr', 'success', 'feature', 'pull_request'), pushed('manual', 'success', 'feature', 'workflow_dispatch'), pushed('other', 'success', 'else')]
+    expect(pickBaseline({ branch: 'feature', branchRuns, isUsable }).base).toBeNull()
+    expect(runsPath('v1/a b')).toBe('actions/workflows/build.yml/runs?branch=v1%2Fa%20b&event=push&status=success&per_page=100')
+  })
+
   it('ignores a successful commit that is not in this history', () => {
-    const runs = [{ conclusion: 'success', head_sha: 'gone' }]
-    expect(pickBaseline({ runs, before: undefined, isUsable: () => false }).base).toBeNull()
+    expect(pickBaseline({ branch: 'feature', branchRuns: [pushed('gone')], isUsable: () => false }).base).toBeNull()
+  })
+})
+
+describe('recording a local pass', () => {
+  const ok = { headAtStart: 'a', headAtEnd: 'a', dirtyAtStart: null, dirtyAtEnd: null }
+  it('needs the same commit and a clean tree at both ends', () => {
+    expect(mayRecord(ok)).toBe(true)
+    expect(mayRecord({ ...ok, dirtyAtStart: 'dirty' })).toBe(false)
+    expect(mayRecord({ ...ok, dirtyAtEnd: 'dirty' })).toBe(false)
+    expect(mayRecord({ ...ok, headAtEnd: 'b' })).toBe(false)
+  })
+
+  it('counts any untracked file, under tests/ too, and a git failure, as dirty', () => {
+    const fake = (status: string | null, untracked: string | null) => (args: string[]) => (args[0] === 'status' ? status : untracked)
+    expect(dirtyReason(fake('', ''))).toBeNull()
+    expect(dirtyReason(fake(' M a.ts\n', ''))).toMatch(/tracked/)
+    expect(dirtyReason(fake('', 'tests/int/new.int.spec.ts\n'))).toMatch(/untracked/)
+    expect(dirtyReason(fake(null, ''))).not.toBeNull()
+    const asked: string[][] = []
+    dirtyReason((args: string[]) => (asked.push(args), ''))
+    // The whole tree is listed, not a few folders.
+    expect(asked[1]!.slice(asked[1]!.indexOf('--') + 1)).toEqual(['.', ':(exclude).claude'])
   })
 })
 

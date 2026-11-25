@@ -95,6 +95,8 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
+      # First, so that no earlier failure can skip it, whatever changed.
+      - run: npm run check:secrets
       # next-env.d.ts is gitignored; without it typecheck cannot resolve asset imports.
       - name: Generate Next types
         run: npx --no-install next typegen
@@ -107,8 +109,6 @@ jobs:
       - run: npm run check:no-code-parsing
       - run: npm run check:fs-boundary
       - run: npm run check:asset-licenses
-      # Never skipped, whatever changed.
-      - run: npm run check:secrets
 
   windows-unit:
     name: windows unit tests (supported)

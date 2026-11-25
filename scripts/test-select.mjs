@@ -175,8 +175,12 @@ export function changesSince(base, { workingTree = false } = {}) {
 
 export const loadMap = () => JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'))
 
-export const listSpecs = () =>
-  fs.readdirSync('tests/e2e').filter((f) => f.endsWith('.e2e.spec.ts')).map((f) => `tests/e2e/${f}`)
+/** Every spec under tests/e2e, subfolders included: Playwright collects them all. */
+export const listSpecs = (root = 'tests/e2e') =>
+  fs
+    .readdirSync(root, { recursive: true })
+    .map((f) => `${root}/${String(f).split('\\').join('/')}`)
+    .filter((f) => f.endsWith('.e2e.spec.ts') && !f.includes('/node_modules/'))
 
 /** The selected and skipped list, as markdown. */
 export function describe(sel, base, allSpecs) {
@@ -207,40 +211,56 @@ export function describe(sel, base, allSpecs) {
 
 // ---- CI ----------------------------------------------------------------------------------------------------
 
+/** The runs that may serve as a baseline: successful pushes of one branch. */
+export const runsPath = (branch) =>
+  `actions/workflows/build.yml/runs?branch=${encodeURIComponent(branch)}&event=push&status=success&per_page=100`
+
 /**
- * The newest commit with a successful run of this workflow on this branch. "before" is used only when the
- * branch has no finished run at all: if earlier runs exist and none passed, the changes in them are untested,
- * so everything runs.
+ * The newest commit in this history that a successful push run of this branch tested; failing that, one of
+ * main's. Cancelled, timed-out and failed runs never count, and neither does the push's previous commit: its
+ * run may never have finished. With neither, everything runs.
+ * @param {{ branch: string, branchRuns: any[], mainRuns?: any[], isUsable: (sha: string) => boolean }} input
  */
-export function pickBaseline({ runs, before, isUsable }) {
-  const ok = runs.find((r) => r.conclusion === 'success' && isUsable(r.head_sha))
-  if (ok) return { base: ok.head_sha, why: `last successful run (${ok.head_sha.slice(0, 7)})` }
-  const finished = runs.some((r) => r.conclusion === 'success' || r.conclusion === 'failure')
-  if (!finished && before && !/^0+$/.test(before) && isUsable(before)) return { base: before, why: "the push's previous commit (no earlier run)" }
-  return { base: null, why: finished ? 'no successful run to start from on this branch' : 'no earlier run and no previous commit' }
+export function pickBaseline({ branch, branchRuns, mainRuns = [], isUsable }) {
+  // Checked here as well as in the query: a pull request or manual run must never count.
+  const newest = (runs, on) =>
+    runs.find((r) => r.conclusion === 'success' && r.event === 'push' && r.head_branch === on && isUsable(r.head_sha))
+  const own = newest(branchRuns, branch)
+  if (own) return { base: own.head_sha, why: `last successful push run on this branch (${own.head_sha.slice(0, 7)})` }
+  const main = newest(mainRuns, 'main')
+  if (main) return { base: main.head_sha, why: `last successful push run on main in this history (${main.head_sha.slice(0, 7)})` }
+  return { base: null, why: 'no successful push run in this history, on this branch or on main' }
 }
 
 async function ciMain() {
   const env = process.env
-  const event = env.GITHUB_EVENT_PATH ? JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) : {}
   const full = env.GG_FULL === 'true' || env.GITHUB_EVENT_NAME === 'schedule'
   const branch = env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME
   const isUsable = (sha) => git(['merge-base', '--is-ancestor', sha, 'HEAD']) !== null
+  // null means "unknown", which runs everything.
+  const fetchRuns = async (name) => {
+    try {
+      const res = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/${runsPath(name)}`, {
+        headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json' },
+      })
+      return res.ok ? (await res.json()).workflow_runs : null
+    } catch {
+      return null
+    }
+  }
 
   let picked = { base: null, why: 'a full run' }
   if (!full) {
-    let runs = null
-    const url = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/actions/workflows/build.yml/runs?branch=${encodeURIComponent(branch)}&status=completed&per_page=50`
-    try {
-      const res = await fetch(url, { headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json' } })
-      if (res.ok) runs = (await res.json()).workflow_runs
-    } catch {
-      // Unknown history: runs stays null.
+    const unreadable = { base: null, why: 'the list of earlier runs could not be read' }
+    const branchRuns = await fetchRuns(branch)
+    if (branchRuns === null) picked = unreadable
+    else {
+      picked = pickBaseline({ branch, branchRuns, isUsable })
+      if (!picked.base && branch !== 'main') {
+        const mainRuns = await fetchRuns('main')
+        picked = mainRuns === null ? unreadable : pickBaseline({ branch, branchRuns, mainRuns, isUsable })
+      }
     }
-    picked =
-      runs === null
-        ? { base: null, why: 'the list of earlier runs could not be read' }
-        : pickBaseline({ runs, before: event.pull_request?.base?.sha ?? event.before, isUsable })
   }
 
   const map = loadMap()
