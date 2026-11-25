@@ -7,9 +7,11 @@ on:
     branches: [main, 'v1/*']
   pull_request:
     branches: [main, 'v1/*']
-  schedule:
-    # Runs on the default branch only.
-    - cron: '17 7 * * *'
+  # The nightly full e2e is paused by the owner (2026-11-25) until the 3D preview fixes land.
+  # To restore it, uncomment these three lines.
+  # schedule:
+  #   # Runs on the default branch only.
+  #   - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
       defender_exclusion:

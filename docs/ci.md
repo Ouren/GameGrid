@@ -4,7 +4,7 @@
 
 - **Every push, pull request and manual run:** Windows checks, unit tests, and a packaged build with a short end-to-end
   smoke set (the tests tagged `@smoke`). These block.
-- **Nightly (07:17 UTC, default branch) and manual runs:** the full end-to-end suite in three shards. It does not block. A manual run can
+- **Nightly (07:17 UTC, default branch; paused on 2026-11-25 until the 3D preview fixes land) and manual runs:** the full end-to-end suite in three shards. It does not block. A manual run can
   leave it out by turning `full_e2e` off.
 - **macOS and Linux:** tabled by the owner on 2026-11-25. They run only in a manual run with `other_os` turned on.
 
