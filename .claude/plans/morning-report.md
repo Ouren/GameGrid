@@ -22,7 +22,16 @@ The lead keeps this file up to date during the night. The newest state is at the
     - Windows fails 2 naming "doubles, never squares" timing tests: ratios of 3.26 and 3.37 on the shared runner, against a 3.2 limit.
     - The fix: those tests switch to counting matcher steps (deterministic), with wall-clock checked only in perf runs. It's on `v1/indexer-gap`.
   - One known flaky test under load: indexer "renamed duplicates" (passes alone 3/3). It's with File IO.
-- **Next: the indexer gap,** where the first files of a burst were never indexed. File IO found the cause: after an empty scan, nothing rescans. The fix:
+- **Merged and pushed: the indexer gap fix** (`main` 75a4df8, about 03:10). The gate was green: 1,560 unit tests and 164 packaged-app tests, with the 10k burst, renamed-duplicates and upgrade tests each passing 3 of 3 alone. It also fixed two real bugs found on the way:
+  - NTFS file ids above 2^53 were being rounded, so identical copies could look like the same file, and moving them showed as removed plus added.
+  - On upgrade, files moved before the first new scan lost their history.
+  - Linearity tests now count steps instead of timing, which fixes the Windows CI flakes. **GitHub Actions on this merge:**
+  - Windows unit tests now **pass**; the earlier failures are gone.
+  - That let the Windows packaged-app e2e run on CI for the first time. It failed 5 tests on timeouts (99 passed, and 60 did not run), probably because the 2-core runner has no GPU.
+  - macOS fails one 50 ms timing check.
+  - Linux passes.
+  - Bug Fixing is making CI e2e reliable on `v1/ci-e2e`, without loosening any checks.
+- **(Done) The indexer gap,** where the first files of a burst were never indexed. File IO found the cause: after an empty scan, nothing rescans. The fix:
   - (a) a scan once the watcher is ready;
   - (b) one follow-up scan after every scan a file change triggers.
   - Both have deterministic tests. It's on its own branch after T1.
