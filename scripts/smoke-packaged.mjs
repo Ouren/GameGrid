@@ -1,6 +1,7 @@
 // Launches the packaged (unpacked --dir) app in smoke mode with a throwaway userData folder,
-// then checks that it served Next, did a Payload write/read round trip, and runs with WAL
-// and busy_timeout. Exit code 0 means the step-1 packaging gate passed.
+// then checks that it served Next, did a Payload write/read round trip through the expected
+// writer (src/lib/singleWriter.ts), and runs with WAL and busy_timeout. Exit code 0 means the
+// step-1 packaging gate passed.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -55,6 +56,9 @@ child.on('exit', () => {
     'round trip': r.ok === true,
     'WAL on': String(r.health?.journalMode).toLowerCase() === 'wal',
     'busy_timeout > 0': Number(r.health?.busyTimeout) > 0,
+    // GG_WRITER_THREAD reaches the app's server process through its environment.
+    [`saved by the writer ${process.env.GG_WRITER_THREAD === 'off' ? 'on the server thread' : 'thread'}`]:
+      r.writer?.thread === (process.env.GG_WRITER_THREAD !== 'off') && r.writer?.transactions > 0,
     'bound to 127.0.0.1': String(r.boundTo).startsWith('http://127.0.0.1:'),
     packaged: r.packaged === true,
   }

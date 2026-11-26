@@ -211,7 +211,12 @@ export interface SingleWriterStats {
   waited: number
   /** Most transactions waiting at once. */
   maxQueue: number
+  /** The writer connection runs in its own thread. */
+  thread: boolean
 }
+
+/** The writer's figures, for the health check; undefined when there is no single writer. */
+export const writerStats = (client: unknown): SingleWriterStats | undefined => (client as MainClient | undefined)?.__ggSingleWriter
 
 const BEGIN: Record<string, string> = { write: 'BEGIN IMMEDIATE', read: 'BEGIN DEFERRED', deferred: 'BEGIN DEFERRED' }
 
@@ -245,11 +250,11 @@ export interface SingleWriterOptions {
 
 export function singleWriter(client: MainClient, opts: SingleWriterOptions): SingleWriterStats {
   if (client.__ggSingleWriter) return client.__ggSingleWriter
-  const stats: SingleWriterStats = { transactions: 0, waited: 0, maxQueue: 0 }
   const waitMs = opts.waitMs ?? 30_000
   const maxWaitMs = opts.maxWaitMs ?? 5 * 60_000
   // A database in memory belongs to one connection's thread.
   const thread = (opts.thread ?? process.env.GG_WRITER_THREAD !== 'off') && !opts.url.includes(':memory:')
+  const stats: SingleWriterStats = { transactions: 0, waited: 0, maxQueue: 0, thread }
 
   const writer = thread ? threadBackend(opts.url, opts.busyTimeoutMs) : localBackend(opts.url, opts.busyTimeoutMs)
   writer.ready.catch(() => undefined) // reported by start-up, or by the first transaction that awaits it

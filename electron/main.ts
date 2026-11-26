@@ -167,6 +167,8 @@ async function smoke(base: string): Promise<void> {
   const read = id
     ? await fetch(`${base}/api/projects/${id}`).then((r) => r.json() as Promise<{ name?: string }>)
     : {}
+  // Read again after the write: which writer saved it.
+  const { writer } = (await fetch(`${base}/health`).then((r) => r.json())) as { writer?: { thread: boolean; transactions: number } }
   const homeRes = await fetch(`${base}/`)
   const page = await homeRes.text()
   const homeStatus = homeRes.status
@@ -175,6 +177,7 @@ async function smoke(base: string): Promise<void> {
   const result = {
     ok: Boolean(id) && read.name === name && homeServed,
     health,
+    writer,
     roundTrip: { wrote: name, read: read.name ?? null },
     homePageServed: homeServed,
     homeStatus,
