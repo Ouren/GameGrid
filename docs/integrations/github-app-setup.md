@@ -1,0 +1,62 @@
+# Setting up the GameGrid GitHub App (read and link)
+
+> **Status:** written for T2 (reading and linking GitHub issues). The app-side steps are for whoever administers your GitHub organisation. The GameGrid steps work once T2 ships; until then they are **planned**.
+
+GameGrid reads your GitHub issues and pull requests through a **GitHub App** that your organisation installs. Each person signs in with their own GitHub account on their own computer. GameGrid has no server: nothing goes through us, and your sign-in is kept in your computer's secure storage, never in GameGrid's database.
+
+## 1. Create the App (organisation admin, once)
+
+Step-by-step registration and sign-in: [github-sign-in.md](github-sign-in.md).
+
+On GitHub: **Organisation settings → Developer settings → GitHub Apps → New GitHub App**.
+
+- **Name:** anything your team will recognise, for example "GameGrid (studio name)".
+- **Homepage URL:** your studio's site, or the GameGrid project page.
+- **Callback URL:** not needed. GameGrid signs in with the device flow.
+- **Enable Device Flow:** **on**. This is how GameGrid signs in from a desktop app.
+- **Expire user authorization tokens:** **on**. GameGrid refreshes them itself, so nobody has to sign in again every few hours.
+- **Webhook:** **off**. GameGrid checks for changes while it's open, so it needs no public address.
+- **Where can this App be installed?** Only on this account, if the repos belong to the same organisation as the App. If they belong to another account or organisation, choose **Any account**, then install it only on the repos you pick (step 2).
+
+### Permissions (least privilege)
+
+| Permission | Level | Why |
+|---|---|---|
+| Repository → Metadata | Read | Required by GitHub for every App |
+| Repository → Contents | Read | Commit history, already used for linking commits to versions |
+| Repository → Issues | **Read** | Reading and linking issues |
+| Repository → Pull requests | **Read** | Showing which pull requests mention a task's issue |
+
+**Leave everything else at "No access"**, including all write permissions. In this version GameGrid only reads: it can't create, edit, close or delete anything on GitHub.
+
+After creating it, copy the App's **Client ID** (not the client secret; GameGrid never needs a secret). Until the GitHub settings screen ships, it goes in GameGrid's `github-config.json` or the `GG_GITHUB_CLIENT_ID` environment variable ([github-sign-in.md](github-sign-in.md) has the details). After that, it goes under Settings → GitHub.
+
+## 2. Install it on the repos you choose
+
+From the App's page: **Install App** → your organisation → **Only select repositories**, and pick the repos your projects use. GameGrid can only ever see repos the App is installed on, and of those, only the ones a project has been connected to.
+
+## 3. In GameGrid (each person)
+
+1. **Settings → GitHub:** with the Client ID set (above), **Sign in**. GameGrid shows a short code; enter it on the GitHub page it opens.
+2. **Open a project → Settings → Tasks → Connect GitHub.** Pick the repos this project uses. **None is connected by default.**
+3. **Optional:** match GitHub users to GameGrid profiles, so assignees come across.
+4. **Link** a task to an issue (paste `#123`, `owner/repo#123` or the issue link), or **Import** issues by label, milestone or state. Import always shows a count and a preview first.
+
+## What GameGrid does with GitHub
+
+- It reads issues and pull requests of connected repos about every 5 minutes while it's open, or when you click **Sync now**. It stays well inside GitHub's usage limits and slows down by itself if they run low.
+- On a linked task, the **title, description, open/closed state and matched assignees come from GitHub**. Those fields show "Edit on GitHub". While the issue is open you can still move the task between To do, In progress and Blocked. Priority, due date, local labels, milestones and asset links stay yours.
+- Linking shows you first what it will replace. Your old title and description are kept in the task's history.
+- Issue text is shown as plain formatted text. Web code never runs, pictures don't load, and links open in your normal browser, never inside GameGrid.
+
+## What GameGrid never does
+
+- **Write to GitHub.** It has no permission to, and the desktop app refuses any GitHub call that isn't a read.
+- **Delete anything.** If an issue is deleted or moved on GitHub, the task stays in GameGrid, marked "missing on GitHub". Disconnecting a repo keeps every task as a local task.
+- **Look at repos you didn't connect,** or keep your sign-in anywhere but your computer's secure storage.
+- **Send your files, paths or profile names** to GitHub.
+
+## Removing access
+
+- **One person:** in GameGrid, Settings → GitHub → **Sign out**. On GitHub, they can revoke the App under Settings → Applications.
+- **The whole studio:** uninstall the App from the organisation, or remove repos from it. GameGrid then shows the connection as needing sign-in or the issues as missing, and keeps every task.

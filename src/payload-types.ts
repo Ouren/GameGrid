@@ -711,6 +711,15 @@ export interface RemoteItem {
   stateReason?: string | null;
   title?: string | null;
   bodyMarkdown?: string | null;
+  bodyDoc?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   labels?:
     | {
         [k: string]: unknown;
@@ -759,6 +768,9 @@ export interface TaskLink {
   linkedAt?: string | null;
   lastSyncedAt?: string | null;
   lastError?: string | null;
+  errorKind?: ('apply' | 'fetch') | null;
+  lastErrorAt?: string | null;
+  errorCount?: number | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1434,6 +1446,7 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   stateReason?: T;
   title?: T;
   bodyMarkdown?: T;
+  bodyDoc?: T;
   labels?: T;
   assignees?: T;
   milestone?: T;
@@ -1457,6 +1470,9 @@ export interface TaskLinksSelect<T extends boolean = true> {
   linkedAt?: T;
   lastSyncedAt?: T;
   lastError?: T;
+  errorKind?: T;
+  lastErrorAt?: T;
+  errorCount?: T;
   updatedAt?: T;
   createdAt?: T;
 }

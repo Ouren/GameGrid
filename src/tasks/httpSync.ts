@@ -1,0 +1,386 @@
+/**
+ * The T2 routes (docs/contracts/tasks-t2.md §7), all under /runtime: connections, the repo picker,
+ * Sync now, the mirror search, import, link and unlink, and a task's GitHub view. Writes check the
+ * origin. Remote text leaves here only as the safe document (§6) or as cleaned plain text. Server only.
+ */
+import { sql } from '@payloadcms/db-sqlite'
+import { ValidationError, type Payload } from 'payload'
+
+import { rowReader } from '../lib/pagedRows'
+import { getCurrentProfile } from '../profiles'
+import { assertSameOrigin } from '../runtime/http'
+import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
+import { mirrorBodyDoc } from './markdownBody'
+import { ProviderError } from './providers/types'
+import { isRepoName } from './refs'
+import { cleanOneLine } from './remoteText'
+import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importItems, linkTask, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import type { ConnectionRepo, ImportFilter } from './sync/engine'
+import { commitsForTask, pullsForTask } from './sync/links'
+import { getTaskSyncRuntime } from './sync/runtime'
+
+type Doc = Record<string, unknown> & { id: number }
+
+const ID = /^[1-9]\d{0,14}$/
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/
+const query = (req: Request) => new URL(req.url).searchParams
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** The sync pieces, or a 503 when this build has none (before step S4, or GitHub not set up). */
+function runtime() {
+  const rt = getTaskSyncRuntime()
+  if (!rt) throw new HttpError('GitHub is not set up in this copy of GameGrid.', 503)
+  return rt
+}
+
+/** Unique indexes two racing requests can hit: the first one won (review nit). */
+const RACE_409: Record<string, string> = {
+  [COLLECTIONS.connections]: 'This project already has a GitHub connection.',
+  [COLLECTIONS.links]: 'That task or issue is already linked.',
+}
+
+function raceMessage(e: unknown): string | null {
+  if (!(e instanceof ValidationError)) return null
+  const data = (e as { data?: { collection?: string; errors?: { message?: string }[] } }).data
+  const unique = (data?.errors ?? []).some((x) => /unique/i.test(String(x.message ?? '')))
+  return unique && data?.collection ? (RACE_409[data.collection] ?? null) : null
+}
+
+/** Engine and provider errors as HTTP errors with safe messages. */
+async function guard(run: () => Promise<Response>): Promise<Response> {
+  return queryError('task-sync', async () => {
+    try {
+      return await run()
+    } catch (e) {
+      if (e instanceof SyncError) throw new HttpError(e.message, e.status)
+      if (e instanceof ProviderError) {
+        if (e.kind === 'unauthorized' || e.kind === 'not_configured') throw new HttpError('Sign in to GitHub again.', 409)
+        if (e.kind === 'rate_limited') throw new HttpError('GitHub asked us to wait. Try again in a minute.', 429)
+        if (e.kind === 'not_found') throw new HttpError('GitHub has no such repo or issue, or it has moved.', 404)
+        throw new HttpError('GitHub could not be reached or answered oddly. Try again later.', 502)
+      }
+      const race = raceMessage(e)
+      if (race) throw new HttpError(race, 409)
+      throw e
+    }
+  })
+}
+
+const idParam = (raw: string, what: string) => {
+  if (!ID.test(raw)) throw new HttpError(`no such ${what}`, 404)
+  return Number(raw)
+}
+
+async function connection(payload: Payload, id: number): Promise<Doc> {
+  const doc = (await payload.find({ collection: COLLECTIONS.connections as never, where: { id: { equals: id } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+  if (!doc) throw new HttpError('no such connection', 404)
+  return doc
+}
+
+/** What a connection looks like to the browser: no cursor internals. */
+const connectionOut = (c: Doc) => ({
+  id: c.id,
+  project: c.project,
+  provider: c.provider,
+  accountId: c.accountId,
+  repos: reposOf(c),
+  mode: c.mode,
+  pollSec: c.pollSec,
+  loginMap: c.loginMap ?? [],
+  state: c.state,
+  lastPolledAt: c.lastPolledAt ?? null,
+  lastError: c.lastError ?? null,
+})
+
+function parseRepos(v: unknown): ConnectionRepo[] {
+  if (!Array.isArray(v) || v.length > 20) throw new HttpError('repos must be a list of at most 20 { fullName, repoId }')
+  const out: ConnectionRepo[] = []
+  for (const r of v) {
+    if (!isObj(r) || typeof r.fullName !== 'string' || !isRepoName(r.fullName) || !Number.isInteger(r.repoId) || (r.repoId as number) < 1) throw new HttpError('each repo needs fullName (owner/name) and repoId')
+    if (!out.some((x) => x.fullName.toLowerCase() === (r.fullName as string).toLowerCase())) out.push({ fullName: r.fullName, repoId: r.repoId as number })
+  }
+  return out
+}
+
+async function parseLoginMap(payload: Payload, v: unknown): Promise<{ login: string; profile: number }[]> {
+  if (!Array.isArray(v) || v.length > 100) throw new HttpError('loginMap must be a list of at most 100 { login, profile }')
+  const out: { login: string; profile: number }[] = []
+  for (const e of v) {
+    if (!isObj(e) || typeof e.login !== 'string' || !LOGIN.test(e.login) || !Number.isInteger(e.profile)) throw new HttpError('each loginMap entry needs a GitHub login and a profile id')
+    if (!out.some((x) => x.login.toLowerCase() === (e.login as string).toLowerCase())) out.push({ login: e.login, profile: e.profile as number })
+  }
+  if (out.length) {
+    const found = await payload.find({ collection: 'profiles', where: { id: { in: out.map((e) => e.profile) } }, limit: 0, pagination: false, depth: 0 })
+    if (new Set(found.docs.map((d) => Number(d.id))).size !== new Set(out.map((e) => e.profile)).size) throw new HttpError('a profile in loginMap does not exist')
+  }
+  return out
+}
+
+const profileId = async (payload: Payload, req: Request) => Number((await getCurrentProfile(req, payload)).id)
+
+// ---- connections -------------------------------------------------------------------------------------
+
+/** GET /runtime/task-connections?project= */
+export function handleListConnections(payload: Payload, req: Request): Promise<Response> {
+  return guard(async () => {
+    const project = idParam(query(req).get('project') ?? '', 'project')
+    return json({ connections: (await connectionsOf(payload, project)).map(connectionOut) })
+  })
+}
+
+/** POST /runtime/task-connections { project, accountId, repos } */
+export function handleCreateConnection(payload: Payload, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const body = await readBody(req)
+    if (!isObj(body)) throw new HttpError('expected { project, accountId, repos }')
+    const project = Number(body.project)
+    if (!Number.isInteger(project) || project < 1) throw new HttpError('project must be a project id')
+    if (!(await payload.find({ collection: 'projects', where: { id: { equals: project } }, limit: 1, depth: 0 })).docs.length) throw new HttpError('no such project', 404)
+    if (typeof body.accountId !== 'string' || !body.accountId) throw new HttpError('accountId is required')
+    const account = (await runtime().accounts()).find((a) => a.accountId === body.accountId)
+    if (!account) throw new HttpError('no such GitHub account', 404)
+    if (account.state !== 'signed-in') throw new HttpError('Sign in to GitHub first.', 409)
+    const repos = parseRepos(body.repos ?? [])
+    if ((await connectionsOf(payload, project)).length) throw new HttpError('This project is already connected to GitHub.', 409)
+    const created = (await payload.create({
+      collection: COLLECTIONS.connections as never,
+      data: { project, provider: 'github', accountId: account.accountId, ...(account.userId !== undefined ? { accountUserId: account.userId } : {}), repos } as never,
+      depth: 0,
+    })) as unknown as Doc
+    return json({ connection: connectionOut(created) }, 201)
+  })
+}
+
+/** PATCH /runtime/task-connections/:id { repos?, pollSec?, loginMap? } */
+export function handleUpdateConnection(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'connection')
+    await connection(payload, id)
+    const body = await readBody(req)
+    if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap? }')
+    const data: Record<string, unknown> = {}
+    if (body.pollSec !== undefined) {
+      if (!Number.isInteger(body.pollSec) || (body.pollSec as number) < 60 || (body.pollSec as number) > 86_400) throw new HttpError('pollSec must be 60 to 86400 seconds')
+      data.pollSec = body.pollSec
+    }
+    if (body.loginMap !== undefined) data.loginMap = await parseLoginMap(payload, body.loginMap)
+    let unlinked = 0
+    if (body.repos !== undefined) unlinked = (await setRepos(payload, id, parseRepos(body.repos), await profileId(payload, req))).unlinked
+    if (Object.keys(data).length) await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0 })
+    return json({ connection: connectionOut(await connection(payload, id)), unlinked })
+  })
+}
+
+/** DELETE /runtime/task-connections/:id — disconnect (§4.4). */
+export function handleDeleteConnection(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'connection')
+    return json(await disconnect(payload, id, await profileId(payload, req)))
+  })
+}
+
+/**
+ * For a GET that calls GitHub: only this app's own pages may ask. A browser sends no Origin on a
+ * same-origin GET, but it does send Sec-Fetch-Site (Chromium, so Electron, sends it to localhost).
+ * Anything else, a cross-site <img> or fetch, or a request with neither header, is refused: such a
+ * request could not read the answer, but it could spend the shared GitHub budget (review finding 4).
+ */
+function assertOwnPage(req: Request): Response | null {
+  if (req.headers.get('sec-fetch-site') === 'same-origin') return null
+  return assertSameOrigin(req)
+}
+
+/** GET /runtime/task-connections/repos?account= — the repo picker. */
+export function handleListRepos(_payload: Payload, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertOwnPage(req)
+    if (refused) return refused
+    const accountId = query(req).get('account') ?? ''
+    if (!accountId) throw new HttpError('account is required')
+    if (!(await runtime().accounts()).some((a) => a.accountId === accountId)) throw new HttpError('no such GitHub account', 404)
+    return json({ repos: await runtime().provider.listRepos(accountId) })
+  })
+}
+
+/** POST /runtime/task-connections/:id/sync — Sync now. */
+export function handleSyncNow(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'connection')
+    await connection(payload, id)
+    const rt = runtime()
+    const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id)
+    return json({ result: result ?? null, connection: connectionOut(await connection(payload, id)) })
+  })
+}
+
+// ---- the mirror: search and import --------------------------------------------------------------------
+
+export const ITEMS_MAX_LIMIT = 100
+
+const parseLabels = (raw: string | null): string[] => {
+  try {
+    const v = JSON.parse(raw ?? '[]') as unknown
+    return Array.isArray(v) ? v.map((l) => cleanOneLine(String(l), 50)).filter(Boolean) : []
+  } catch {
+    return []
+  }
+}
+
+/** GET /runtime/task-connections/:id/items?q=&state=&kind=&label=&cursor=&limit= — newest first. */
+export function handleSearchItems(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const id = idParam(rawId, 'connection')
+    await connection(payload, id)
+    const q = query(req)
+    const limit = Number(q.get('limit') ?? '30')
+    if (!Number.isInteger(limit) || limit < 1 || limit > ITEMS_MAX_LIMIT) throw new HttpError(`limit must be 1 to ${ITEMS_MAX_LIMIT}`)
+    const state = q.get('state')
+    if (state && !['open', 'closed'].includes(state)) throw new HttpError('state must be open or closed')
+    const kind = q.get('kind')
+    if (kind && !['issue', 'pull'].includes(kind)) throw new HttpError('kind must be issue or pull')
+    const cursor = q.get('cursor')
+    if (cursor && !ID.test(cursor)) throw new HttpError('cursor is not valid')
+    const text = (q.get('q') ?? '').trim().slice(0, 200)
+    const label = foldLabel((q.get('label') ?? '').slice(0, 50))
+    const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+    const number = /^#?(\d{1,9})$/.exec(text)
+    const rows = await rowReader(payload).all<{ id: number; repo: string; number: number; title: string | null; state: string; kind: string; labels: string | null; milestone: string | null; url: string; missing: number | null; task_id: number | null }>(
+      sql`SELECT i.id, i.repo, i.number, i.title, i.state, i.kind, i.labels, i.milestone, i.url, i.missing, l.task_id
+          FROM remote_items i LEFT JOIN task_links l ON l.remote_item_id = i.id
+          WHERE i.connection_id = ${id}
+            ${state ? sql`AND i.state = ${state}` : sql``}
+            ${kind ? sql`AND i.kind = ${kind}` : sql``}
+            ${cursor ? sql`AND i.id < ${Number(cursor)}` : sql``}
+            ${text ? (number ? sql`AND (i.number = ${Number(number[1])} OR i.title LIKE ${like} ESCAPE '\\')` : sql`AND i.title LIKE ${like} ESCAPE '\\'`) : sql``}
+            ${label ? sql`AND EXISTS (SELECT 1 FROM json_each(i.labels) WHERE lower(value) = ${label})` : sql``}
+          ORDER BY i.id DESC LIMIT ${limit + 1}`,
+    )
+    const more = rows.length > limit
+    const shown = rows.slice(0, limit)
+    return json({
+      rows: shown.map((r) => ({
+        id: r.id,
+        repo: r.repo,
+        number: r.number,
+        title: cleanOneLine(r.title ?? '', 256),
+        state: r.state,
+        kind: r.kind,
+        labels: parseLabels(r.labels),
+        milestone: r.milestone ? cleanOneLine(r.milestone, 120) : null,
+        url: r.url,
+        missing: Boolean(r.missing),
+        linkedTask: r.task_id,
+      })),
+      nextCursor: more ? String(shown[shown.length - 1].id) : null,
+    })
+  })
+}
+
+function parseImportFilter(v: unknown): ImportFilter {
+  if (v === undefined) return {}
+  if (!isObj(v)) throw new HttpError('filter must be an object')
+  const f: ImportFilter = {}
+  if (v.repo !== undefined) {
+    if (typeof v.repo !== 'string' || !isRepoName(v.repo)) throw new HttpError('filter.repo must be owner/name')
+    f.repo = v.repo
+  }
+  if (v.state !== undefined) {
+    if (!['open', 'closed', 'all'].includes(v.state as string)) throw new HttpError('filter.state must be open, closed or all')
+    f.state = v.state as ImportFilter['state']
+  }
+  if (v.labels !== undefined) {
+    if (!Array.isArray(v.labels) || v.labels.length > 10 || v.labels.some((l) => typeof l !== 'string' || !l || l.length > 50)) throw new HttpError('filter.labels must be up to 10 label names')
+    f.labels = v.labels as string[]
+  }
+  if (v.milestone !== undefined) {
+    if (typeof v.milestone !== 'string' || !v.milestone || v.milestone.length > 120) throw new HttpError('filter.milestone must be a milestone title')
+    f.milestone = v.milestone
+  }
+  return f
+}
+
+/** POST /runtime/task-connections/:id/import { filter, dryRun } — reads the mirror only, no network. */
+export function handleImport(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'connection')
+    const body = await readBody(req)
+    if (!isObj(body) || typeof body.dryRun !== 'boolean') throw new HttpError('expected { filter, dryRun: true | false }')
+    const provider = getTaskSyncRuntime()?.provider ?? (null as never)
+    return json(await importItems({ payload, provider }, id, parseImportFilter(body.filter), body.dryRun, await profileId(payload, req)))
+  })
+}
+
+// ---- a task's link ---------------------------------------------------------------------------------------
+
+/** POST /runtime/tasks/:id/link { connection, ref, dryRun } */
+export function handleLink(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const body = await readBody(req)
+    if (!isObj(body) || typeof body.ref !== 'string' || !Number.isInteger(body.connection) || typeof body.dryRun !== 'boolean') {
+      throw new HttpError('expected { connection, ref, dryRun: true | false }')
+    }
+    const rt = runtime()
+    return json(
+      await linkTask(
+        { payload, provider: rt.provider, accounts: rt.accounts },
+        { taskId, connectionId: body.connection as number, ref: body.ref.slice(0, 300), dryRun: body.dryRun, profileId: await profileId(payload, req) },
+      ),
+    )
+  })
+}
+
+/** POST /runtime/tasks/:id/unlink */
+export function handleUnlink(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    return json(await unlinkTask(payload, idParam(rawId, 'task'), await profileId(payload, req)))
+  })
+}
+
+/** GET /runtime/tasks/:id/github — the link, the remote item (body as a safe document), PRs and commits. */
+export function handleTaskGithub(payload: Payload, rawId: string): Promise<Response> {
+  return guard(async () => {
+    const taskId = idParam(rawId, 'task')
+    const task = (await payload.find({ collection: 'tasks', where: { id: { equals: taskId } }, limit: 1, depth: 0 })).docs[0]
+    if (!task) throw new HttpError('no such task', 404)
+    const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+    const commits = await commitsForTask(payload, taskId)
+    if (!link) return json({ link: null, item: null, pulls: [], commits, willClose: [] })
+    const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
+    const pulls = await pullsForTask(payload, taskId)
+    const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map((x) => cleanOneLine(String(x), max)).filter(Boolean) : [])
+    return json({
+      link: { syncState: link.syncState, linkedAt: link.linkedAt, lastSyncedAt: link.lastSyncedAt ?? null, lastError: link.lastError ?? null, connection: link.connection },
+      item: item && {
+        repo: item.repo,
+        number: item.number,
+        kind: item.kind,
+        state: item.state,
+        title: cleanOneLine(String(item.title ?? ''), 256),
+        url: item.url,
+        labels: list(item.labels, 50),
+        assignees: list(item.assignees, 39),
+        milestone: item.milestone ? cleanOneLine(String(item.milestone), 120) : null,
+        missing: Boolean(item.missing),
+        body: mirrorBodyDoc(item),
+      },
+      pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
+      commits,
+      willClose: [...commits.filter((c) => c.closes).map((c) => `commit ${c.oid.slice(0, 7)}`), ...pulls.filter((p) => p.closes).map((p) => `${p.repo}#${p.number}`)],
+    })
+  })
+}

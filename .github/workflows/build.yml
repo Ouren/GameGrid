@@ -95,6 +95,10 @@ jobs:
           defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
       # First, so that no earlier failure can skip it, whatever changed.
       - run: npm run check:secrets
+      # A release tag needs its version and changelog. Checked here, minutes in, not after the full e2e.
+      - name: Check the release version and changelog
+        if: ${{ needs.plan.outputs.release == 'true' }}
+        run: node scripts/release-notes.mjs "$env:GITHUB_REF_NAME"
       # next-env.d.ts is gitignored; without it typecheck cannot resolve asset imports.
       - name: Generate Next types
         run: npx --no-install next typegen
@@ -236,6 +240,60 @@ jobs:
             test-results/
           retention-days: 7
           if-no-files-found: warn
+
+  # A release only (a pushed vN.0.0 tag): the installer, attached to a DRAFT release that the owner publishes by
+  # hand. Neither job has a status function in its "if", so each runs only when every job before it succeeded.
+  # The installer is built with a read-only token; the job that may write runs no code from the repo or npm.
+  windows-installer:
+    name: windows installer (release)
+    needs: [plan, windows-checks, windows-unit, windows-build, windows-e2e-full]
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm run package:installer
+      - run: node scripts/release-notes.mjs "$env:GITHUB_REF_NAME" --out release/release-notes.md
+      - name: Upload the installer and the release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gamegrid-windows-installer
+          path: |
+            release/installer/*.exe
+            release/release-notes.md
+          retention-days: 7
+          if-no-files-found: error
+
+  release-draft:
+    name: draft GitHub release
+    needs: [plan, windows-installer]
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gamegrid-windows-installer
+          path: files/
+      # "gh" is on the runner. It stops if the tag already has a release, so a rerun never makes a second one.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::$TAG already has a release. Delete that draft to make it again."
+            exit 1
+          fi
+          gh release create "$TAG" files/installer/*.exe --draft --verify-tag --title "GameGrid $TAG" --notes-file files/release-notes.md
 
   # macOS and Linux were tabled by the owner on 2026-11-25: manual runs with other_os only.
   untested-platforms:
