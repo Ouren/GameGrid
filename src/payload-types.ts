@@ -759,6 +759,9 @@ export interface TaskLink {
   linkedAt?: string | null;
   lastSyncedAt?: string | null;
   lastError?: string | null;
+  errorKind?: ('apply' | 'fetch') | null;
+  lastErrorAt?: string | null;
+  errorCount?: number | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1457,6 +1460,9 @@ export interface TaskLinksSelect<T extends boolean = true> {
   linkedAt?: T;
   lastSyncedAt?: T;
   lastError?: T;
+  errorKind?: T;
+  lastErrorAt?: T;
+  errorCount?: T;
   updatedAt?: T;
   createdAt?: T;
 }

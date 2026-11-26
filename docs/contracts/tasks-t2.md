@@ -87,6 +87,10 @@ At most one link per task in T2.
 | `syncState` | `linked`, `remote-missing` or `error` |
 | `linkedAt`, `lastSyncedAt` | |
 | `lastError` | |
+| `errorKind` | For `error`: `apply` (the task refused the remote values) or `fetch` (reading the item failed, as in a reconcile) |
+| `lastErrorAt`, `errorCount` | When the last apply failed, and how many times in a row |
+
+A link whose **apply** failed is tried again from the mirror at the end of each pass: oldest failure first, at most 50 a pass, and only once its back-off has passed (5 minutes, doubling with each failure in a row, at most 6 hours). A **fetch** error is never retried from the mirror: the next sync page or reconcile that reads the item fixes it. If even recording an apply error fails, the repo fails as `internal` and its cursor does not move, so the update is fetched again.
 
 Deleting a task deletes its link row. That deletion is recorded in task-events, and the remote is never touched.
 
@@ -201,7 +205,7 @@ The "Edit on GitHub" rule is enforced in `validateTask`:
 
 - **Link:** pick an item from the repo (searching `remote-items`), or paste `#123`, `owner/repo#123` or an issue URL from a connected repo.
   - **Preview first (lead decision 2):** `POST /runtime/tasks/:id/link` with `dryRun: true` returns `{ changes: [{ field, from, to }] }` for the synced fields that would change. When the title or description differ, the UI asks before linking (`dryRun: false`). Without `dryRun: false`, nothing is written.
-  - **On link:** the synced fields take the remote values. Every replaced value is written to task-events with `source: 'github'` and its **old value kept** (`from` holds it; for the description, `from` holds the old document capped at 64 KB, so the history can always show what was replaced). This is the one place where task-events keeps description content.
+  - **On link:** the synced fields take the remote values. Every replaced value is written to task-events with `source: 'github'` and its **old value kept** (`from` holds it; for the description, `from` is the old document itself when its JSON is 64 KB or less, and otherwise `{ truncated: true, doc }`, where `doc` keeps the leading blocks that fit, or the first block's text cut until it fits; so the history can always show what was replaced). This is the one place where task-events keeps description content.
 - **Import:**
   - Filter by repo, state, labels and milestone, then **dry-run**, which returns the count and the first 20 titles. Confirm to create tasks.
   - At most 500 per import.
@@ -214,6 +218,7 @@ The "Edit on GitHub" rule is enforced in `validateTask`:
 - **`GGT-<ref>`** in a commit message links the commit to the task with that `ref` (never the row id). `explicitRefs` becomes `/\b(GGT?)-(\d{1,9})\b/g`. `GG-` stays a version, and the two patterns can't match each other.
 - **`#123`, `owner/repo#123` and GitHub issue and PR URLs,** in commits of a **connected** repo, link to the task linked to that item. They never resolve outside connected repos.
 - **Closing keywords** in commit messages and in polled PR bodies (`fixes`, `closes`, `resolves` and their forms, `#n`) show "will close #n" on the task. **GameGrid never changes status itself:** the next poll brings the closed state in.
+- **What counts as a mention:** in text from the issue's own repo, a bare `#n`; anywhere, `owner/repo#n` or the issue's or pull's full URL. A bare `#n` or `owner/repo#n` counts only where no name character comes right before it, so `superowner/repo#n` and `other/repo#n` never count as `owner/repo#n` or a bare `#n`.
 - **PR refs:** PRs in `remote-items` whose bodies mention a linked issue are listed on the task, read-only.
 - `commitsForTask(taskId)` and `pullsForTask(taskId)` are computed from stored data, like `linkCommitsToVersions`.
 

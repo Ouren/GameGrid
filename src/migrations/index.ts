@@ -20,6 +20,7 @@ import * as migration_20261125_080000_task_search from './20261125_080000_task_s
 import * as migration_20261126_012229_tasks_t2 from './20261126_012229_tasks_t2';
 import * as migration_20261126_012300_commit_refs_ggt from './20261126_012300_commit_refs_ggt';
 import * as migration_20261126_025651_task_links_item_unique from './20261126_025651_task_links_item_unique';
+import * as migration_20261126_053213_task_links_error_kind from './20261126_053213_task_links_error_kind';
 
 export const migrations = [
   {
@@ -131,5 +132,10 @@ export const migrations = [
     up: migration_20261126_025651_task_links_item_unique.up,
     down: migration_20261126_025651_task_links_item_unique.down,
     name: '20261126_025651_task_links_item_unique',
+  },
+  {
+    up: migration_20261126_053213_task_links_error_kind.up,
+    down: migration_20261126_053213_task_links_error_kind.down,
+    name: '20261126_053213_task_links_error_kind'
   },
 ];

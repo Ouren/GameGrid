@@ -82,6 +82,14 @@ export const TaskLinks: CollectionConfig = {
     { name: 'linkedAt', type: 'text' },
     { name: 'lastSyncedAt', type: 'text' },
     { name: 'lastError', type: 'text' },
+    /**
+     * Where an 'error' came from: 'apply' (the task refused the mirror's values; retried from the
+     * mirror with a back-off) or 'fetch' (reading the item failed; the next sync or reconcile reads it again).
+     */
+    { name: 'errorKind', type: 'select', options: ['apply', 'fetch'] },
+    { name: 'lastErrorAt', type: 'text' },
+    /** Apply failures in a row, for the retry back-off. */
+    { name: 'errorCount', type: 'number', defaultValue: 0 },
   ],
 }
 
