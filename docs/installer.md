@@ -1,0 +1,50 @@
+# Windows installer
+
+GameGrid's installer is built with electron-builder (NSIS). `npm run package:dir` still builds the unpacked app;
+the installer is a separate step.
+
+```sh
+npm run package:installer   # writes release/installer/GameGrid-Setup-<version>.exe
+```
+
+The first build downloads the NSIS tools (about 2 MB) from `electron-userland/electron-builder-binaries` on
+GitHub. electron-builder checks them against checksums in its own code and caches them.
+
+## The installer is unsigned
+
+There is no code-signing certificate. **Windows SmartScreen warns** when someone runs the downloaded installer
+("Windows protected your PC", unknown publisher). To continue, they choose **More info**, then **Run anyway**.
+Say so wherever the installer is offered for download.
+
+## What it does
+
+- Installs for the current user only, without administrator rights.
+- Adds a Start menu shortcut with the app icon. No desktop shortcut.
+- Installs in one step, with no pages to click through.
+- **Uninstalling keeps your data.** Projects, notes and settings stay in `%APPDATA%\GameGrid`. Delete that
+  folder yourself to remove them.
+- The installed app uses the same data folder as a `package:dir` build, so it picks up existing data.
+
+## Smoke test
+
+```sh
+npm run smoke:installer     # builds, installs, starts, uninstalls; waits for the gate lock
+```
+
+It never installs the real installer. It builds a **test-only variant** with its own app id
+(`dev.gamegrid.app.smoketest`), product name ("GameGrid Smoke Test") and data folder, so its install folder,
+uninstall entry, Start menu shortcut and data cannot be those of a real GameGrid. It then:
+
+1. runs the unpacked test build, which creates the data folder;
+2. installs silently into a temporary folder;
+3. starts the installed app in smoke mode and checks that it sees the earlier data;
+4. uninstalls, and checks that the app, its registry entries and its shortcut are gone and the data is kept;
+5. removes the test data.
+
+It reads the per-user registry keys, shortcuts and folders named for GameGrid before and after, and fails if
+anything belonging to a real GameGrid changed. Close GameGrid first: a running app changes its own data files.
+
+If a run is killed and leaves "GameGrid Smoke Test" installed, uninstall it in Windows settings. The test
+refuses to start until then.
+
+The scripts are in `scripts/installer.mjs`.

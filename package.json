@@ -13,6 +13,9 @@
     "build:electron": "node scripts/build-electron.mjs",
     "build": "npm run build:next && node scripts/prepare-standalone.mjs && npm run build:electron",
     "package:dir": "npm run build && node scripts/package-dir.mjs",
+    "package:installer": "npm run build && node scripts/installer.mjs build",
+    "installer:smoke-steps": "npm run build && node scripts/installer.mjs build --smoke-test && node scripts/installer.mjs smoke",
+    "smoke:installer": "node scripts/gate-lock.mjs run -- npm run installer:smoke-steps",
     "smoke:packaged": "node scripts/smoke-packaged.mjs",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
     "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
@@ -105,6 +108,16 @@
     ],
     "win": {
       "icon": "assets/brand/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "packElevateHelper": false,
+      "createStartMenuShortcut": true,
+      "createDesktopShortcut": false,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "GameGrid",
+      "artifactName": "GameGrid-Setup-${version}.${ext}"
     },
     "asar": true,
     "npmRebuild": false,
