@@ -1,5 +1,5 @@
 /** The only error engine parsers throw on bad input. Contract: docs/contracts/step-6-engine.md §1. */
-export type EngineFormat = 'godot' | 'gamemaker' | 'unreal' | 'fbx'
+export type EngineFormat = 'godot' | 'gamemaker' | 'unreal' | 'fbx' | 'quake'
 
 export class EngineParseError extends Error {
   readonly format: EngineFormat

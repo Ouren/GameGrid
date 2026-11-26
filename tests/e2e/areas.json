@@ -13,7 +13,8 @@
   "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
-    { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts"] }
+    { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts"] },
+    { "when": ["src/engine/quake/**", "src/engine/errors.ts", "src/engine/workerScope.ts"], "tests": ["tests/int/quake-browser-safety.int.spec.ts"] }
   ],
   "fallback": { "paths": ["src/**", "vendor/**"], "why": "shared code that no narrower area names" },
   "noE2e": [

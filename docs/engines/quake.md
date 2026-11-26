@@ -31,7 +31,7 @@ Audience: lead, Rendering (viewer and fly camera), File IO (`FileAccess`), Bug F
 | 2b | BSP30 (Half-Life) and BSP2/2PSB preview, each after black-box checks |
 | 3 | Track-and-summarise: `.pak`, `.mdl`, `.spr`, `.lmp`, `.fgd`, `.def`; Quake 2 `.wal`/IBSP38 preview if the owner needs it |
 
-`docs/context.md` does not list Quake formats in v1, so adding them is a scope change for the lead to record.
+`docs/context.md` records the Quake scope. Phase 1 started 2026-11-26.
 ---
 
 ## 1. The files in a TrenchBroom project
@@ -91,6 +91,14 @@ Valve 220: ( x y z ) ( x y z ) ( x y z ) TEX [ ux uy uz uoff ] [ vx vy vz voff ]
 - Numbers may be floats and `-0`. **Exponent notation must be accepted:** it occurs on 521 lines of the owner's test map (§11), where points are often not integers either.
 - Texture names are unquoted tokens and may contain `{ * + - ! # /`. After the third point, take the next whitespace-delimited token as the name [design]. Whether TrenchBroom ever quotes a name containing spaces is [UNVERIFIED]; accept a quoted name too.
 - **Escaping of `"` and `\` inside values is [UNVERIFIED].** [design] Parse by tokens, not lines. A quote preceded by an odd number of backslashes does not end a string; keep the characters raw; values may span lines (another importer allows both). A value ending in a lone backslash, such as a Windows path, would run past its quote, so cap value length and, if that rule fails, retry treating the quote at end of line as closing. `//` inside a quoted string is not a comment. Include quotes and backslashes in the black-box save test.
+
+**Parsing rules fixed in step 1** (as built in `src/engine/quake`):
+- **Quotes:** the strict rule applies first. Closing a quote that follows an odd number of backslashes is only a retry, used when there is no strict close, what follows it is invalid, or the string is too long. What may follow: after a key, a quote; after a value, a quote, `{` or `}`; after a quoted texture name, a number or `[`; or the line ends there or continues with `//`. The sniff uses the same retry (it also lets `:` through, so JSON is rejected). This is a heuristic until TrenchBroom's escaping is verified.
+- **Numbers:** `nan`, `nan(ind)`, `inf` and `infinity` (signed, any case) are read as non-finite values for geometry to deal with; any other non-number rejects the file. No editor is verified to write these.
+- **Header comments** `// Game:` and `// Format:` are read only before the first entity and within the first 64 KiB; the first non-empty value of each wins.
+- **Skipped `brushDef` and patch blocks:** a brace counts when preceded by whitespace, the block word or a counted brace, and followed by whitespace, the end of the file or `//`.
+- **`wad` entries:** take what follows the last slash, cut at the last `:`, trim characters up to U+0020, then reject empty names, dot names and names with control characters.
+- **Dropped brushes** are counted per entity: an entity whose brushes were all dropped is still a brush entity, never a point entity. **Duplicate `_tb_id`** values are listed with how often each is declared; the first wins.
 
 **Entities.** `worldspawn` (usually first; do not require it) holds the static world brushes. A **brush entity** contains brushes (`func_door`, `trigger_*`). A **point entity** has none and uses `"origin" "x y z"`. Brush entities may also have `origin`.
 
@@ -283,6 +291,8 @@ raw bytes ─► parseMap ─► buildBrushGeometry ─► resolve textures ─�
             (pure)       (pure, budgeted)       (WAD, palette)       + entity markers
 ```
 
+**[repo] The packaged-app spike passed** (2026-11-26): a worker created with `new Worker(new URL('./x.worker.ts', import.meta.url))` from a client-only component, importing from `src/engine/**`, loaded, exchanged transferred buffers, threw `EngineParseError` intact, was terminated on a page-side timeout and closed on navigation. Next rewrites `typeof window` even inside workers, so use `isWorkerScope()` (`src/engine/workerScope.ts`). `import()` inside the worker and large payloads are still untested. The viewer draws only when something changes (`frameloop="demand"`), including while flying.
+
 **[design]** Parsing and geometry are pure modules in `src/engine/quake/` with no DOM, no Node and no `fs`. The analyzer runs them server-side. The viewer runs the same modules **in a browser Web Worker** on bytes from `/files/:id/raw`, matching how FBX is parsed client-side. The repo has no browser worker yet [repo]; confirm Next's worker bundling works in the packaged standalone build before relying on it. Rendering rates **this the main risk: spike a `new Worker(new URL(…, import.meta.url))` bundle in the packaged build first.** The viewer needs a timeout, `terminate()` on unmount or source change, transferable buffers, and an error path ending in "Could not preview this file". A lint or boundary check must keep `src/engine/quake` free of Node imports. No derived GLB in v1.
 
 ### 2.2 Brush planes to convex polygons (our own method, plain geometry)
@@ -401,7 +411,7 @@ Add to `PreviewSource` (Rendering owns it):
 | { kind: 'quake-map'; url; fileRecordId; wads: { name: string; url: string }[]; paletteUrl?: string; missingWads: string[] }
 | { kind: 'quake-bsp'; url; fileRecordId; wads: ...; paletteUrl?: string; litUrl?: string }
 ```
-`getPreviewSource` returns a Quake kind **only** when the file has an error-free metadata row from the matching analyzer with a positive marker (for example `format`); otherwise `none`. It resolves the stored WAD **names** at request time, so the viewer stays correct when a WAD is added after analysis. That reads no file bytes, but it needs a `FileAccess`, which `getPreviewSource` does not have today [repo]: `getPreviewSource(payload, id)` has two callers (file page and poster page), so add an optional third argument `deps?: { access?: FileAccess }`. Without it, or with an unavailable root, return `none` with "preview unavailable". Resolving mounts the root inside the page request, so cap the number of WAD lookups and bound their time.
+`getPreviewSource` returns a Quake kind **only** when the file has an error-free metadata row from the matching analyzer with a positive marker (for example `format`); otherwise `none`. It resolves the stored WAD **names** at request time, so the viewer stays correct when a WAD is added after analysis. That reads no file bytes, but it needs a `FileAccess`, which `getPreviewSource` does not have today [repo]: `getPreviewSource(payload, id)` has three callers (file, poster and compare pages) [repo]; in the first slice Compare says maps are not available there yet. Add an optional third argument `deps?: { access?: FileAccess }`. Without it, or with an unavailable root, return `none` with "preview unavailable". Resolving mounts the root inside the page request, so cap the number of WAD lookups and bound their time.
 
 Rules from Rendering's review:
 - Keep the Quake kinds **out of `ModelSource`** (so `isPosterable` stays false: their thumbnails don't use the poster window, §2.10) and give them their own viewer component.
@@ -594,7 +604,7 @@ spawn {origin, yaw}, bounds {min, max} (Quake units), warnings [], truncated
 
 **Parser rules** (as step 6): pure, synchronous, deterministic; any bad input throws only `EngineParseError` (add `'quake'` to `EngineFormat`); **no recursion anywhere** (iterative state machines; the grammar has fixed depth); every offset, length and count checked against the real size **before** allocating, as `offset ≤ size && length ≤ size − offset` and `count ≤ (size − offset) / stride`; negative values rejected.
 
-**[repo] Read limits:** `readBytes` refuses more than 64 MiB unless the caller passes its own cap, and there is no ranged `readBytes`. Server-side partial reads (WAD, PAK, sniff) use `openRead` with a range and a bounded stream reader like `readHead` in `analysis/unreal.ts`. Do not reuse `assertTextWithinLimits` (32 MiB). The step-6 linear-time rule covers the parsers; geometry clipping is budgeted instead.
+**[repo] Read limits:** `readBytes` refuses more than 64 MiB unless the caller passes its own cap, and there is no ranged `readBytes`. Server-side partial reads (WAD, PAK, sniff) use `openRead` with an **exact** range, drained to its end. Do not cancel a file stream mid-read: a comment in `analysis/gamemaker.ts` records that doing so crashed Node on Windows [repo]. Do not reuse `assertTextWithinLimits` (32 MiB). The step-6 linear-time rule covers the parsers; geometry clipping is budgeted instead.
 
 **Memory [design]:** parsed faces go into compact typed arrays, not one object each; geometry workers have a memory limit; maps over a size threshold are analysed one at a time (today only files over 64 MiB are serialised [repo]). Aggregate parser warnings by kind with a count and a few examples, never one per brush.
 
@@ -605,6 +615,8 @@ spawn {origin, yaw}, bounds {min, max} (Quake units), warnings [], truncated
 | `.map` read | 64 MiB | "too large" |
 | Token; value string | 4 KiB; 64 KiB | reject file |
 | Keys per entity | 1,024 | reject file |
+| Key/value pairs in the whole file, repeats included | 1,048,576 | reject file |
+| `_tb_id`, `_tb_layer`, `_tb_group` used for linking | 256 characters | longer is ignored; a reference counts as dangling |
 | Entities; brushes; faces | 65,536; 262,144; 1,500,000 | reject file |
 | Faces per brush | 256 | skip brush |
 | Absolute coordinate | 1,048,576 units | skip brush |
@@ -628,6 +640,7 @@ The face cap allows at most 5,859 brushes of 256 faces; the work budget stops su
 - **Lump lies:** length not a multiple of the record size; overlapping lumps (legal, but charge decoded output against the budget so aliasing cannot amplify it); miptex offsets outside the texture lump; `w × h` overflow; mip data past the end; palette count over 256.
 - **Index lies:** every surfedge, edge, vertex, plane, texinfo, texture and face index range-checked; face edge counts capped (1,024).
 - **Cycles and chains:** build one id-to-entity `Map` (first `_tb_id` wins, duplicates warned); resolve `_tb_group` parents and FGD `base()` iteratively with three-colour memoisation, so each node is resolved once (a fresh visited set per chain is still quadratic). Duplicate entity keys: last wins. All name lookups use a `Map`. Fuzz a 65,000-long chain and a cycle. Don't follow `@include`. BSP trees are never walked.
+- **Long strings as keys:** never use untrusted strings longer than about 16 K characters as `Map` or `Set` keys; equal-length ones appeared to collide in V8's string hash (measured on Node 24.20).
 - **Prototype keys:** anything keyed by file text uses `Map` or `Object.hasOwn`; fuzz `__proto__` and `constructor` as classname, key, texture and group id.
 - **Decompression:** nothing is inflated in v1. WAD compression, Daikatana PAK compression, PK3/ZIP and BSPX `ZIP_PAKFILE` are all skipped, so there is no zip bomb path. If PK3 is added, it needs per-entry and total output caps and no nesting.
 - **Containers:** PAK and WAD names are labels only: never join them to a disk path, never extract to disk, never recurse into a PAK inside a PAK. Reject `..`, absolute names and control bytes for lookup.
@@ -659,7 +672,7 @@ An internal GPL build with TrenchBroom as its base was **rejected by the owner o
 - **Never read or port code** from TrenchBroom, id Software's tools or engine source, or ericw-tools. Their end-user manuals were used for facts only. Developers should not rely on memory of that code either.
 - Using TrenchBroom to make and save test files is ordinary use of an application; its code is not read.
 
-**No-code alternative (needs a change):** GameGrid's Open button uses an allowlist (`electron/openable.ts`) that does not include `.map` [repo], so today only "Show in folder" works; the user can open the map from there. Adding `map` is a lead/Electron decision needing a security review and a test; the extension is shared with source and linker maps, and the OS file association decides which program runs.
+**No-code alternative:** GameGrid's Open button allows `.map` (`electron/openable.ts`) [repo], so it opens the map in whatever application the system associates with the extension, with no licence effect. The extension is shared with source maps and linker maps.
 
 **Viewers the owner linked** (studied 2026-11-24 at the owner's request). Research subagents read their source online to **describe** it in prose; nothing was cloned or run, no code or tables were copied, and the author of this document did not read their source. All behaviour below comes from reading, not running.
 
@@ -767,9 +780,9 @@ Not measured: these are judgements against this repo's sizes. The test map lower
 **Later:** WAD2 and palettes (about 400–550 lines, 1–1.5 days), Standard alignment (80–150 lines, about 1 day plus the owner's black-box test), WAD3, other games, BSP.
 
 
-Contract changes for other owners: `EngineFormat` (Engine); analyzer registration and the scope and licence records (lead); `listSiblings` and dependency re-analysis (File IO); `PreviewSource`, viewer and preferences (Rendering, UX/UI); close-shortcut handling (lead, Electron); fixtures, fuzz and e2e (Bug Fixing). `.map`, `.bsp`, `.wad` and friends currently classify as `other` [repo]. File IO should add `bsp`, `wad` and the like to `classify-table.ts` **plus a one-time reclassification** (reconcile does not reclassify unchanged records); the same backfill is needed if `.qc`/`.qh` join the code list. Do **not** map `.map` to a Quake asset type by name: the sniffed analyzer tags identify Quake maps.
+Contract changes for other owners: `EngineFormat` (Engine); analyzer registration and the scope and licence records (lead); `listSiblings` and dependency re-analysis (File IO); `PreviewSource`, viewer and preferences (Rendering, UX/UI); close-shortcut handling (lead, Electron); fixtures, fuzz and e2e (Bug Fixing). `.map`, `.bsp`, `.wad` and friends currently classify as `other` [repo]. File IO should add `bsp`, `wad` and the like to `classify-table.ts`; the next scan reclassifies existing records [repo]. Do **not** map `.map` to a Quake asset type by name: the sniffed analyzer tags identify Quake maps.
 
-Also needed: updates to the step-5, step-6 and step-7 contracts (`EngineFormat`, the exception to linear time for budgeted geometry, the new preview kinds, `getPreviewSource` needing a `FileAccess`); the geometry worker entry, offload function, `signal` forwarding through the runner and job queue, and behaviour when `GG_WORKER_DIR` is unset; new preference fields through `viewportSchema`, `defaultViewport`, the field-by-field `parseViewport` (unknown keys are dropped), `prefsSchema` and the settings UI; the Open allowlist and its test if Open should work for these files; icon groups in `TypeIcon.tsx`; and a check that file lists show an analyzer thumbnail for these file types. Thumbnails need no poster-pipeline change (§2.10).
+Also needed: updates to the step-5, step-6 and step-7 contracts (`EngineFormat`, the exception to linear time for budgeted geometry, the new preview kinds, `getPreviewSource` needing a `FileAccess`); the geometry worker entry, offload function, `signal` forwarding through the runner and job queue, and behaviour when `GG_WORKER_DIR` is unset; new preference fields through `viewportSchema`, `defaultViewport`, the field-by-field `parseViewport` (unknown keys are dropped), `prefsSchema` and the settings UI; the Open allowlist for `.wad` and `.bsp` if Open should work for them; icon groups in `TypeIcon.tsx`; and a check that file lists show an analyzer thumbnail for these file types. Thumbnails need no poster-pipeline change (§2.10).
 
 ---
 
@@ -783,7 +796,7 @@ Also needed: updates to the step-5, step-6 and step-7 contracts (`EngineFormat`,
 6. **Is `.bsp` preview needed in the first release**, or are `.map` files enough to start?
 7. **Palette:** is "point GameGrid at your own `palette.lmp`, otherwise placeholder colours" acceptable?
 8. **Autosaves and crash maps:** index them and hide them with a saved view's path filter (proposed, §1.11), or ignore them completely?
-9. **`.def` and QuakeC:** is reading `/*QUAKED` blocks from `.def` files acceptable under the "never parse code" rule? Separately, should `.qc` and `.qh` (QuakeC) join the code-file list? **[repo]** They are not on it, so today they count as ordinary assets.
+9. **`.def`:** is reading `/*QUAKED` blocks from `.def` files acceptable under the "never parse code" rule? (`.qc` and `.qh` are on the code-file list [repo].)
 10. **Large maps:** roughly how big are your largest maps and WADs? The caps in §6 are guesses.
 11. **Linked viewers as a source (§7.2): answered.** Q11 answered no. BSP-Viewer is MIT, but its code is unverified and buggy, with a very short history, so it's description only. bspview (ISC declared, no licence file) and QWT (no licence) are description only too.
 
