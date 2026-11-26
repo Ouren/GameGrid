@@ -319,14 +319,16 @@ test.describe('4. audits', () => {
     const had = await card(id).getByTestId('audit-open').count()
     if (had) await expect(page.getByTestId('audit-export-md')).toBeVisible({ timeout: 30_000 })
     const previous = had ? await runId() : 0
-    await expect(async () => {
-      if ((await runId().catch(() => 0)) <= previous || !(await page.getByTestId('audit-export-md').count())) {
-        await card(id).getByTestId('audit-run').click({ timeout: 2000 })
-      }
-      await expect(card(id)).toHaveAttribute('data-status', 'done', { timeout: 20_000 })
-      await expect(page.getByTestId('audit-export-md')).toBeVisible({ timeout: 5000 })
-      expect(await runId()).toBeGreaterThan(previous)
-    }).toPass({ timeout: 120_000 })
+    // One click, and never a second: the card still says "done" for the old run until the page hears of the new one,
+    // and a repeated click starts another run. That run replaces the results later, closing an open waive form.
+    // No retry is needed: the cards are drawn only after the page has hydrated and fetched them.
+    const started = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/runtime/audits/${id}/run`)
+    await card(id).getByTestId('audit-run').click()
+    // Only the status is read: the page never reads this body, and asking Playwright for it did not return.
+    expect((await started).status(), 'the run was accepted').toBe(202)
+    // Only the new run can have a greater id, and its export link is drawn only with its finished results.
+    await expect.poll(runId, { timeout: 120_000, message: `the results of a run after ${previous}` }).toBeGreaterThan(previous)
+    await expect(card(id)).toHaveAttribute('data-status', 'done')
     await expect(page.getByTestId('audit-summary')).toContainText('shown', { timeout: 30_000 })
   }
 
