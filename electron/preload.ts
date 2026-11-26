@@ -22,4 +22,6 @@ contextBridge.exposeInMainWorld('gamegrid', {
   revealFile: (fileId: string | number): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:reveal-file', fileId),
   /** Opens GameGrid's own log folder (userData/logs) in Explorer/Finder. Takes no arguments. */
   openLogFolder: (): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-log-folder'),
+  /** Asks to use another GitHub App. The main process shows the id, and the user confirms or not. */
+  githubSetClientId: (clientId: string): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:github-set-client-id', clientId),
 })

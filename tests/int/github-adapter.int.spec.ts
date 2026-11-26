@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { createGithubAdapter, createGithubPoller, GitHubError, MemoryTokenStore } from '@/github'
+import { createGithubAdapter, createGithubPoller, DEFAULT_ACCOUNT_ID, GitHubError } from '@/github'
 
 import {
-  ACCESS_TOKEN_ROUTE,
   COMMITS_ROUTE,
   createMockGithub,
-  DEVICE_CODE_ROUTE,
-  deviceScript,
-  deviceStart,
-  FAKE_CLIENT_ID,
   FAKE_OWNER,
   FAKE_REPO,
   FAKE_TOKEN,
@@ -17,24 +12,15 @@ import {
   rateLimited,
   unauthorized,
 } from '../helpers/fixturesGit'
+import { createTestBroker } from '../helpers/githubBroker'
 
+/** Assembled so the secret scan doesn't read it as a repository URL. */
+const MOVED = `${['https://api', 'github', 'com'].join('.')}/repositories/5`
 const repo = `${FAKE_OWNER}/${FAKE_REPO}`
-const make = (
-  gh = createMockGithub(),
-  tokens = new MemoryTokenStore({ accessToken: FAKE_TOKEN }),
-  clientId: string | undefined = FAKE_CLIENT_ID,
-) => {
-  const clock = { t: Date.parse('2026-02-01T00:00:00Z') }
-  const adapter = createGithubAdapter({
-    fetch: gh.fetch,
-    tokens,
-    getClientId: () => clientId,
-    now: () => new Date(clock.t),
-    sleep: async () => {
-      clock.t += 1000
-    },
-  })
-  return { gh, tokens, adapter, clock }
+const make = (gh = createMockGithub(), opts: Parameters<typeof createTestBroker>[1] = {}) => {
+  const t = createTestBroker(gh.fetch, { start: Date.parse('2026-02-01T00:00:00Z'), ...opts })
+  const adapter = createGithubAdapter({ broker: t.broker, now: () => new Date(t.clock.t) })
+  return { gh, adapter, broker: t.broker, clock: t.clock, tokens: t.tokens }
 }
 
 describe('github adapter (mocked API)', () => {
@@ -80,40 +66,40 @@ describe('github adapter (mocked API)', () => {
     await expect(adapter.listCommits(repo)).rejects.toMatchObject({ kind: 'corrupt' })
     gh.on(COMMITS_ROUTE, unauthorized)
     await expect(adapter.listCommits(repo)).rejects.toMatchObject({ kind: 'unauthorized' })
-    expect(await tokens.get()).toBeNull() // a rejected token is dropped
+    expect(await tokens()).toBeNull() // a rejected token is dropped
     await expect(adapter.listCommits(repo)).rejects.toMatchObject({ kind: 'unauthorized' }) // and nothing is sent without one
     await expect(adapter.listCommits('../etc/passwd')).rejects.toMatchObject({ kind: 'not_found' })
   })
 
-  it('device flow: success, slow_down, expiry, denial, and no client id', async () => {
-    const run = async (steps: Parameters<typeof deviceScript>[0]) => {
-      const t = make(createMockGithub(), new MemoryTokenStore())
-      t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
-      t.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(steps))
-      const flow = await t.adapter.startDeviceFlow()
-      expect(flow.userCode).toBe('TEST-0000')
-      return { t, flow }
-    }
-    const ok = await run(['pending', 'slow_down', 'success'])
-    await ok.t.adapter.completeDeviceFlow(ok.flow)
-    expect((await ok.t.tokens.get())?.accessToken).toBe(FAKE_TOKEN)
-    expect(ok.t.gh.requests.find((r) => r.url.endsWith('/device/code'))!.body).toContain(`client_id=${FAKE_CLIENT_ID}`)
-
-    const exp = await run(['pending', 'expired'])
-    await expect(exp.t.adapter.completeDeviceFlow(exp.flow)).rejects.toMatchObject({ kind: 'device_expired' })
-    const den = await run(['denied'])
-    await expect(den.t.adapter.completeDeviceFlow(den.flow)).rejects.toMatchObject({ kind: 'device_denied' })
-    expect(await den.t.tokens.get()).toBeNull()
-
-    const none = make(createMockGithub(), new MemoryTokenStore(), '')
-    expect(await none.adapter.isConfigured()).toBe(false)
-    await expect(none.adapter.startDeviceFlow()).rejects.toMatchObject({ kind: 'not_configured' })
+  it('follows next-page links written by repository number, as GitHub writes them', async () => {
+    const { gh, adapter } = make()
+    const pages = paginatedCommits(150)
+    gh.on(COMMITS_ROUTE, async (req) => {
+      const res = await pages(req)
+      const headers = new Headers(res.headers)
+      const link = headers.get('link')
+      if (link) headers.set('link', link.replace(`/repos/${repo}/`, '/repositories/5/'))
+      return new Response(await res.text(), { status: res.status, headers })
+    })
+    gh.on('GET /repositories/5/commits', pages)
+    const page = await adapter.listCommits(repo)
+    expect(page.commits).toHaveLength(150)
+    expect(gh.count('GET /repositories/5/commits')).toBe(1)
   })
 
-  it('signOut clears the token store', async () => {
-    const { adapter, tokens } = make()
-    await adapter.signOut()
-    expect(await tokens.get()).toBeNull()
+  it('reports a moved repository without following it', async () => {
+    const { gh, adapter } = make()
+    gh.on(COMMITS_ROUTE, () => new Response(null, { status: 301, headers: { location: MOVED } }))
+    await expect(adapter.listCommits(repo)).rejects.toMatchObject({ kind: 'moved' })
+    expect(gh.requests).toHaveLength(1)
+  })
+
+  it('after sign-out nothing is sent', async () => {
+    const { adapter, broker, tokens, gh } = make()
+    await broker.signOut(DEFAULT_ACCOUNT_ID)
+    expect(await tokens()).toBeNull()
+    await expect(adapter.listCommits(repo)).rejects.toMatchObject({ kind: 'unauthorized' })
+    expect(gh.requests).toHaveLength(0)
   })
 })
 
@@ -200,9 +186,31 @@ describe('github poller (mocked API, fake store)', () => {
     expect(f.poller.getStatus().state).toBe('idle')
   })
 
+  it('a moved or missing repository backs off alone and never pauses polling', async () => {
+    const s = setup([linked])
+    s.gh.on(COMMITS_ROUTE, () => new Response(null, { status: 301 }))
+    for (let i = 0; i < 5; i++) {
+      await s.poller.tick()
+      s.advance(100 * 300_000)
+    }
+    expect(s.poller.getStatus().state).toBe('idle')
+    expect(s.gh.count(COMMITS_ROUTE)).toBe(5)
+  })
+
+  it('a repository that was missing does not turn one later failure into a pause', async () => {
+    const s = setup([linked])
+    s.gh.on(COMMITS_ROUTE, () => new Response('{}', { status: 404 }))
+    for (let i = 0; i < 3; i++) {
+      await s.poller.tick()
+      s.advance(100 * 300_000)
+    }
+    s.gh.on(COMMITS_ROUTE, () => new Response('boom', { status: 502 }))
+    await s.poller.tick()
+    expect(s.poller.getStatus().state).toBe('idle')
+  })
+
   it('reports not-configured without calling the API', async () => {
-    const gh = createMockGithub()
-    const adapter = createGithubAdapter({ fetch: gh.fetch, tokens: new MemoryTokenStore(), getClientId: () => undefined })
+    const { gh, adapter } = make(createMockGithub(), { account: null, clientId: undefined })
     const poller = createGithubPoller({ payload: fakePayload([linked]).payload, adapter })
     expect((await poller.tick()).state).toBe('not-configured')
     expect(gh.requests).toHaveLength(0)

@@ -1,40 +1,7 @@
 /**
- * Cloud-ready git host interface and the token boundary. Tokens live only in the Electron main
- * process (safeStorage); the server reaches them through TokenStore, which the lead backs with
- * IPC. Nothing here writes a token to SQLite, a log or a file.
+ * Cloud-ready git host interface. GitHub tokens never reach the server: they live in the Electron
+ * main process, and the server calls GitHub through GitHubBroker (./broker.ts).
  */
-
-export interface StoredTokens {
-  accessToken: string
-  /** Present only when the GitHub App has token expiry turned on. */
-  refreshToken?: string
-  /** ISO time the access token stops working, if it expires. */
-  expiresAt?: string
-}
-
-/** What the server needs from the Electron main process. Single signed-in account in v1. */
-export interface TokenStore {
-  get(): Promise<StoredTokens | null>
-  set(tokens: StoredTokens): Promise<void>
-  clear(): Promise<void>
-}
-
-/** Test double. Never use outside tests. */
-export class MemoryTokenStore implements TokenStore {
-  private value: StoredTokens | null
-  constructor(initial: StoredTokens | null = null) {
-    this.value = initial
-  }
-  async get() {
-    return this.value
-  }
-  async set(tokens: StoredTokens) {
-    this.value = tokens
-  }
-  async clear() {
-    this.value = null
-  }
-}
 
 export type GitHubErrorKind =
   | 'not_configured' // no client id in settings
@@ -46,6 +13,10 @@ export type GitHubErrorKind =
   | 'corrupt' // a payload that doesn't match the expected shape
   | 'device_expired'
   | 'device_denied'
+  | 'moved' // a renamed or transferred repository (a 3xx, never followed)
+  | 'refused' // the broker doesn't allow that request
+  | 'too_large'
+  | 'store_unavailable' // the OS can't encrypt, or the token file can't be read or written
 
 export class GitHubError extends Error {
   constructor(
@@ -67,16 +38,6 @@ export interface RemoteCommit {
   parents: string[]
 }
 
-export interface DeviceFlow {
-  deviceCode: string
-  userCode: string
-  verificationUri: string
-  expiresAt: Date
-  intervalSec: number
-}
-
-export type DevicePollResult = { status: 'pending'; intervalSec: number } | { status: 'authorized' }
-
 export interface CommitPage {
   /** True when the server answered 304 for our ETag: nothing new, nothing counted against the limit. */
   notModified: boolean
@@ -93,12 +54,6 @@ export interface CommitPage {
 export interface GitHostAdapter {
   readonly id: 'github'
   isConfigured(): Promise<boolean>
-  startDeviceFlow(): Promise<DeviceFlow>
-  /** One poll of the device flow. Throws device_expired / device_denied. */
-  pollDeviceFlow(flow: DeviceFlow): Promise<DevicePollResult>
-  /** Loops pollDeviceFlow until it finishes, expires, is denied or `signal` aborts. */
-  completeDeviceFlow(flow: DeviceFlow, signal?: AbortSignal): Promise<void>
-  signOut(): Promise<void>
   /** Newest-first commits of a repo's default branch, stopping at `untilOid` or the page cap. */
   listCommits(repo: string, opts?: { etag?: string; untilOid?: string; maxPages?: number }): Promise<CommitPage>
 }

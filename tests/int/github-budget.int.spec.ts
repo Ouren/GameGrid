@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import { explicitRefs } from '@/git'
-import { createGithubAdapter, createGithubBudget, createGithubPoller, getGithubBudget, MemoryTokenStore } from '@/github'
+import { createGithubAdapter, createGithubBudget, createGithubPoller, getGithubBudget } from '@/github'
 
-import { COMMITS_ROUTE, createMockGithub, FAKE_CLIENT_ID, FAKE_OWNER, FAKE_REPO, FAKE_TOKEN, paginatedCommits } from '../helpers/fixturesGit'
+import { COMMITS_ROUTE, createMockGithub, FAKE_OWNER, FAKE_REPO, paginatedCommits } from '../helpers/fixturesGit'
+import { createTestBroker } from '../helpers/githubBroker'
 
 const NOW = new Date('2026-06-01T00:00:00Z')
 const at = (ms: number) => new Date(NOW.getTime() + ms)
@@ -96,12 +97,9 @@ describe('commit poller on the shared budget (mocked API)', () => {
     const gh = createMockGithub()
     gh.on(COMMITS_ROUTE, paginatedCommits(1))
     let clock = NOW.getTime()
-    const adapter = createGithubAdapter({
-      fetch: gh.fetch,
-      tokens: new MemoryTokenStore({ accessToken: FAKE_TOKEN }),
-      getClientId: () => FAKE_CLIENT_ID,
-      now: () => new Date(clock),
-    })
+    // Calls go through the main-process broker since D6 (merged from main): the test broker over the mock API.
+    const t = createTestBroker(gh.fetch, { start: clock })
+    const adapter = createGithubAdapter({ broker: t.broker, now: () => new Date(clock) })
     const payload = {
       find: async ({ collection }: { collection: string }) => ({
         docs: collection === 'git-repos' ? [{ id: '1', sourceId: '1', rootRelPath: '', githubRepo: `${FAKE_OWNER}/${FAKE_REPO}` }] : [],

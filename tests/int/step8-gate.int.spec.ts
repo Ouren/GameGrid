@@ -11,7 +11,7 @@ import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { detectRepos, linkCommitsToVersions, linkGithubRepo, parseGithubRemote, syncSource } from '@/git'
-import { createGithubAdapter, createGithubPoller, GitHubError, MemoryTokenStore } from '@/github'
+import { createGithubAdapter, createGithubPoller, DEFAULT_ACCOUNT_ID, GitHubError } from '@/github'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model'
 import { gitFs, localAdapter } from '@/storage'
@@ -39,6 +39,7 @@ import {
   unauthorized,
   type GitFixture,
 } from '../helpers/fixturesGit'
+import { createTestBroker } from '../helpers/githubBroker'
 import { bootPayload } from '../helpers/indexMatchesDisk'
 
 let fx: GitFixture
@@ -363,26 +364,19 @@ describe('GitHub adapter against a mocked API', () => {
 
   function setup(opts: { token?: boolean; clientId?: string | undefined } = {}) {
     const gh = createMockGithub()
-    const tokens = new MemoryTokenStore(opts.token === false ? null : { accessToken: FAKE_TOKEN })
-    const sleeps: number[] = []
-    let clock = T.getTime()
-    const adapter = createGithubAdapter({
-      fetch: gh.fetch,
-      tokens,
-      getClientId: () => ('clientId' in opts ? opts.clientId : FAKE_CLIENT_ID),
-      now: () => new Date(clock),
-      sleep: async (ms) => {
-        sleeps.push(ms)
-        clock += ms
-      },
+    const t = createTestBroker(gh.fetch, {
+      start: T.getTime(),
+      ...(opts.token === false ? { account: null } : {}),
+      ...('clientId' in opts ? { clientId: opts.clientId } : {}),
     })
-    return { gh, tokens, adapter, sleeps, advance: (ms: number) => (clock += ms) }
+    const adapter = createGithubAdapter({ broker: t.broker, now: () => new Date(t.clock.t) })
+    return { gh, tokens: t.tokens, broker: t.broker, adapter, advance: t.advance }
   }
 
   it('not configured: no client id means no device flow and no network', async () => {
-    const { adapter, gh } = setup({ clientId: undefined })
+    const { adapter, broker, gh } = setup({ clientId: undefined, token: false })
     expect(await adapter.isConfigured()).toBe(false)
-    await expect(adapter.startDeviceFlow()).rejects.toMatchObject({ kind: 'not_configured' })
+    await expect(broker.startSignIn(DEFAULT_ACCOUNT_ID)).rejects.toMatchObject({ kind: 'not_configured' })
     expect(gh.requests).toEqual([])
   })
 
@@ -439,7 +433,7 @@ describe('GitHub adapter against a mocked API', () => {
     const { adapter, gh, tokens } = setup()
     gh.on(COMMITS_ROUTE, () => unauthorized())
     await expect(adapter.listCommits(REPO)).rejects.toMatchObject({ kind: 'unauthorized' })
-    expect(await tokens.get()).toBeNull()
+    expect(await tokens()).toBeNull()
     await expect(adapter.listCommits(REPO)).rejects.toMatchObject({ kind: 'unauthorized' })
     expect(gh.count(COMMITS_ROUTE)).toBe(1) // no token, no second request
   })
@@ -460,59 +454,67 @@ describe('GitHub adapter against a mocked API', () => {
   })
 
   it('device flow success: pending, slow_down (longer interval), then the token is stored', async () => {
-    const { adapter, gh, tokens, sleeps } = setup({ token: false })
+    const { adapter, broker, gh, tokens, advance } = setup({ token: false })
     gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
     gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['pending', 'slow_down', 'success']))
-    const flow = await adapter.startDeviceFlow()
-    expect(flow.userCode).toBe('TEST-0000')
-    expect(flow.intervalSec).toBe(5)
+    const start = await broker.startSignIn(DEFAULT_ACCOUNT_ID)
+    expect(start.userCode).toBe('TEST-0000')
+    expect(start.intervalSec).toBe(5)
     expect(await adapter.isConfigured()).toBe(true)
-    await adapter.completeDeviceFlow(flow)
-    expect(sleeps).toEqual([5000, 5000, 10000]) // slow_down raised the interval to what the server said
-    expect((await tokens.get())?.accessToken).toBe(FAKE_TOKEN)
+    advance(5000)
+    expect(await broker.pollSignIn(DEFAULT_ACCOUNT_ID)).toEqual({ status: 'pending', intervalSec: 5 })
+    advance(5000)
+    expect(await broker.pollSignIn(DEFAULT_ACCOUNT_ID)).toEqual({ status: 'pending', intervalSec: 10 }) // what the server said
+    advance(5000)
+    await broker.pollSignIn(DEFAULT_ACCOUNT_ID)
+    expect(gh.count(ACCESS_TOKEN_ROUTE)).toBe(2) // too early for the new interval: nothing sent
+    advance(5000)
+    expect(await broker.pollSignIn(DEFAULT_ACCOUNT_ID)).toEqual({ status: 'authorized' })
+    expect((await tokens())?.accessToken).toBe(FAKE_TOKEN)
     expect(gh.requests.find((r) => r.url.includes('/login/device/code'))!.body).toContain(`client_id=${FAKE_CLIENT_ID}`)
   })
 
   it('device flow expiry: expired_token from the server, and the clock passing expires_in, both end it', async () => {
     const a = setup({ token: false })
     a.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
-    a.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['pending', 'expired']))
-    const flow = await a.adapter.startDeviceFlow()
-    await expect(a.adapter.completeDeviceFlow(flow)).rejects.toMatchObject({ kind: 'device_expired' })
-    expect(await a.tokens.get()).toBeNull()
+    a.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['expired']))
+    await a.broker.startSignIn(DEFAULT_ACCOUNT_ID)
+    a.advance(5000)
+    expect(await a.broker.pollSignIn(DEFAULT_ACCOUNT_ID)).toEqual({ status: 'expired' })
+    expect(await a.tokens()).toBeNull()
 
     const b = setup({ token: false })
     b.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 60))
     b.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['pending']))
-    const flow2 = await b.adapter.startDeviceFlow()
+    await b.broker.startSignIn(DEFAULT_ACCOUNT_ID)
     b.advance(61_000)
     const before = b.gh.count(ACCESS_TOKEN_ROUTE)
-    await expect(b.adapter.pollDeviceFlow(flow2)).rejects.toMatchObject({ kind: 'device_expired' })
+    expect(await b.broker.pollSignIn(DEFAULT_ACCOUNT_ID)).toEqual({ status: 'expired' })
     expect(b.gh.count(ACCESS_TOKEN_ROUTE)).toBe(before) // no request after the deadline
   })
 
-  it('device flow denied, and an abort stops the loop', async () => {
+  it('device flow denied, and signing out stops it', async () => {
     const a = setup({ token: false })
     a.gh.on(DEVICE_CODE_ROUTE, () => deviceStart())
     a.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['denied']))
-    await expect(a.adapter.completeDeviceFlow(await a.adapter.startDeviceFlow())).rejects.toMatchObject({ kind: 'device_denied' })
+    await a.broker.startSignIn(DEFAULT_ACCOUNT_ID)
+    a.advance(60_000)
+    expect(await a.broker.pollSignIn(DEFAULT_ACCOUNT_ID)).toEqual({ status: 'denied' })
     const b = setup({ token: false })
     b.gh.on(DEVICE_CODE_ROUTE, () => deviceStart())
     b.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['pending']))
-    const ctl = new AbortController()
-    ctl.abort()
-    await b.adapter.completeDeviceFlow(await b.adapter.startDeviceFlow(), ctl.signal) // returns, does not loop forever
+    await b.broker.startSignIn(DEFAULT_ACCOUNT_ID)
+    await b.broker.signOut(DEFAULT_ACCOUNT_ID)
+    b.advance(60_000)
+    expect(await b.broker.pollSignIn(DEFAULT_ACCOUNT_ID)).toEqual({ status: 'none' })
     expect(b.gh.count(ACCESS_TOKEN_ROUTE)).toBe(0)
   })
 
   it('network failures become GitHubError("network"), never raw errors', async () => {
-    const broken = createGithubAdapter({
-      fetch: (async () => {
-        throw new TypeError('socket hang up')
-      }) as unknown as typeof fetch,
-      tokens: new MemoryTokenStore({ accessToken: FAKE_TOKEN }),
-      getClientId: () => FAKE_CLIENT_ID,
-    })
+    const fail = (async () => {
+      throw new TypeError('socket hang up')
+    }) as unknown as typeof fetch
+    const broken = createGithubAdapter({ broker: createTestBroker(fail).broker })
     await expect(broken.listCommits(REPO)).rejects.toMatchObject({ kind: 'network' })
   })
 })
@@ -547,8 +549,8 @@ describe('GitHub poller (back-off and pause, driven by a fake clock)', () => {
   function rig(opts: { configured?: boolean } = {}) {
     const gh = createMockGithub()
     let clock = new Date('2026-06-01T00:00:00Z').getTime()
-    const tokens = new MemoryTokenStore({ accessToken: FAKE_TOKEN })
-    const adapter = createGithubAdapter({ fetch: gh.fetch, tokens, getClientId: () => (opts.configured === false ? undefined : FAKE_CLIENT_ID), now: () => new Date(clock) })
+    const t = createTestBroker(gh.fetch, opts.configured === false ? { account: null, clientId: undefined } : {})
+    const adapter = createGithubAdapter({ broker: t.broker, now: () => new Date(clock) })
     const scheduled: { fn: () => void; ms: number }[] = []
     const poller = createGithubPoller({
       payload,
@@ -560,7 +562,7 @@ describe('GitHub poller (back-off and pause, driven by a fake clock)', () => {
         return () => undefined
       },
     })
-    return { gh, tokens, poller, advance: (ms: number) => (clock += ms), scheduled }
+    return { gh, poller, advance: (ms: number) => (clock += ms), scheduled }
   }
   const remoteCommits = async () =>
     (await L.find({ collection: 'git-commits', where: { and: [{ repo: { equals: repoId } }, { source: { equals: 'github' } }] }, depth: 0, limit: 0, pagination: false, overrideAccess: true })).docs

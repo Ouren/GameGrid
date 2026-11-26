@@ -9,7 +9,7 @@ import { FileMetadata } from './collections/FileMetadata'
 import { Files } from './collections/Files'
 import { GitCommits, GitRepos } from './collections/Git'
 import { modelCollections } from './collections/Model'
-import { createIpcTokenStore, hasDesktopParent } from './desktop/ipcTokenStore'
+import { createIpcBroker, hasDesktopParent } from './desktop/ipcBroker'
 import { startGithubPolling } from './github'
 import { folderSourceHooks, startRuntime } from './runtime'
 import { Profiles } from './collections/Profiles'
@@ -78,8 +78,8 @@ export default buildConfig({
     // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.
     if (process.env.GG_AUTOSTART === '1') {
       await startRuntime(payload)
-      // GitHub polling (step 8): tokens come from the Electron main process over IPC.
-      if (hasDesktopParent()) startGithubPolling(payload, { tokens: createIpcTokenStore() })
+      // GitHub polling (step 8): the Electron main process holds the tokens and makes the calls.
+      if (hasDesktopParent()) startGithubPolling(payload, { broker: createIpcBroker() })
     }
   },
 })
