@@ -11,6 +11,11 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
+import { createAccountStore } from '../src/desktop/githubAccountStore'
+import { createGithubBroker, type MainGithubBroker } from '../src/desktop/githubBroker'
+import { createClientIdSetting } from '../src/desktop/githubClientId'
+import { decideMockBase } from '../src/desktop/githubMockBase'
+import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
 
@@ -28,29 +33,37 @@ const MAIN_TOKEN = crypto.randomBytes(32).toString('hex')
 
 
 /**
- * GitHub tokens: encrypted with safeStorage (OS keychain-backed) in userData/github-token.bin.
- * They never go to SQLite, logs or plain files. If the OS can't encrypt, nothing is stored.
+ * GitHub (plan §7.1): sign-in, tokens and authenticated calls stay in this process. Tokens are
+ * encrypted with safeStorage (OS keychain-backed) and never go to SQLite, logs or plain files.
+ * The server asks over IPC and gets answers, never a token.
  */
-const tokenFile = () => path.join(app.getPath('userData'), 'github-token.bin')
-type TokenMsg = { channel: 'gamegrid'; id: number; op: 'tokens.get' | 'tokens.set' | 'tokens.clear'; tokens?: unknown }
+let github: MainGithubBroker | null = null
+function githubBroker(): MainGithubBroker {
+  const userData = app.getPath('userData')
+  if (github) return github
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync.native(p)
+    } catch {
+      return path.resolve(p)
+    }
+  }
+  const mock = decideMockBase({ env: process.env, userDataDir: real(userData), tempDir: real(app.getPath('temp')) })
+  if (mock.refused) console.warn(`[github] mock base refused: ${mock.refused}`)
+  return (github = createGithubBroker({
+    mockBase: mock.base,
+    fetch: (url, init) => fetch(url, init),
+    store: createAccountStore(userData, safeStorage, fs),
+    clientId: createClientIdSetting(userData, fs),
+  }))
+}
 
-function handleTokenMessage(msg: TokenMsg): { ok: boolean; result?: unknown; error?: string } {
+/** True for a page of our own server: the exact origin, not a prefix. */
+function isAppUrl(url: string | undefined): boolean {
   try {
-    if (msg.op === 'tokens.clear') {
-      fs.rmSync(tokenFile(), { force: true })
-      return { ok: true }
-    }
-    if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'os-encryption-unavailable' }
-    if (msg.op === 'tokens.get') {
-      if (!fs.existsSync(tokenFile())) return { ok: true, result: null }
-      return { ok: true, result: JSON.parse(safeStorage.decryptString(fs.readFileSync(tokenFile()))) }
-    }
-    const t = msg.tokens as { accessToken?: unknown } | undefined
-    if (!t || typeof t.accessToken !== 'string' || !t.accessToken) return { ok: false, error: 'bad-tokens' }
-    fs.writeFileSync(tokenFile(), safeStorage.encryptString(JSON.stringify(t)), { mode: 0o600 })
-    return { ok: true }
+    return Boolean(serverBase && new URL(url ?? '').origin === new URL(serverBase).origin)
   } catch {
-    return { ok: false, error: 'token-store-error' } // never echo token contents
+    return false
   }
 }
 
@@ -133,9 +146,8 @@ async function startServer(): Promise<string> {
   server.stdout?.pipe(log)
   server.stderr?.pipe(log)
   server.on('message', (msg: unknown) => {
-    const m = msg as TokenMsg
-    if (!m || m.channel !== 'gamegrid' || typeof m.id !== 'number' || !String(m.op).startsWith('tokens.')) return
-    server?.postMessage({ channel: 'gamegrid', id: m.id, ...handleTokenMessage(m) })
+    if (!isBrokerMessage(msg)) return
+    void handleBrokerMessage(githubBroker(), msg).then((reply) => server?.postMessage(reply))
   })
   server.on('exit', (code) => {
     log.write(`[main] server exited with code ${code}\n`)
@@ -378,6 +390,32 @@ if (!app.requestSingleInstanceLock()) {
     return err ? { ok: false, reason: 'no-app' } : { ok: true }
   })
 
+  // The GitHub App's client id decides where sign-ins go, so a page can only ask: this process
+  // shows the id and the user decides, in a dialog the page can't reach.
+  ipcMain.handle('gamegrid:github-set-client-id', async (event, id: unknown) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.senderFrame?.url)) {
+      return { ok: false, reason: 'not-allowed' }
+    }
+    try {
+      const outcome = await githubBroker().changeClientId(id, async (next) => {
+        const r = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Change GitHub App',
+          message: 'Sign-ins will go to this GitHub App',
+          detail: `Client id: ${next}\n\nContinue only if you set up this App, or you trust whoever did. Changing it signs you out of GitHub.`,
+          buttons: ['Cancel', 'Use this App'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        return r.response === 1
+      })
+      return outcome === 'saved' ? { ok: true } : { ok: false, reason: outcome }
+    } catch {
+      return { ok: false, reason: 'failed' }
+    }
+  })
+
   ipcMain.handle('gamegrid:pick-folder', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || !isAppOrigin(event.senderFrame?.url ?? '', serverBase)) return null
@@ -385,6 +423,7 @@ if (!app.requestSingleInstanceLock()) {
     return r.canceled || r.filePaths.length === 0 ? null : { path: r.filePaths[0] }
   })
   app.on('before-quit', () => {
+    void github?.flush() // a token write that failed earlier
     server?.kill()
   })
 
