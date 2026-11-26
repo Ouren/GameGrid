@@ -5,7 +5,9 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { CopyText } from '@/components/app/CopyText'
+import { GameIcon } from '@/components/app/GameIcon'
 import { NoteThread } from '@/components/app/NoteThread'
+import { Hint } from '@/components/app/PageHeader'
 import { SplitPane } from '@/components/app/SplitPane'
 import { TaskDetail } from '@/components/app/TaskDetail'
 import { loadTaskDetail } from '@/components/app/loadTaskDetail'
@@ -58,9 +60,12 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                 ))}
               </ol>
             ) : (
-              <Text size="sm" data-testid="task-log-empty">
-                No changes recorded.
-              </Text>
+              <>
+                <Text size="sm" data-testid="task-log-empty">
+                  No changes recorded.
+                </Text>
+                <Hint>Later changes to this task are listed here.</Hint>
+              </>
             )}
             {data.logTotal > data.log.length ? (
               <Text size="xs">
@@ -77,10 +82,11 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             Back to tasks
           </Link>
           <Group gap="sm" mt="xs" align="center">
+            <GameIcon name="tasks" size={32} />
             <Title order={1} data-testid="task-heading" style={{ overflowWrap: 'anywhere' }}>
               {data.task.title}
             </Title>
-            <Text span ff="monospace" data-testid="task-ref">
+            <Text span ff="monospace" data-testid="task-ref" title="This task's short reference">
               {taskRef(data.task.ref)}
             </Text>
             <CopyText text={taskRef(data.task.ref)} label="Copy ref" testId="task-copy-ref" ariaLabel={`Copy the reference ${taskRef(data.task.ref)}`} />

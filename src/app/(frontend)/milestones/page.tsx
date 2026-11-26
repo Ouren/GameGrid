@@ -1,9 +1,10 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
 
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
+import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { loadMilestones } from '@/components/app/loadMilestones'
 import { currentProject } from '@/components/app/serverHelpers'
 import { dueText } from '@/components/app/tasksView'
@@ -19,16 +20,19 @@ export default async function MilestonesPage() {
   const rows = await loadMilestones(payload, project.id)
   return (
     <>
-      <Title order={1} mb="xs">
-        Milestones
-      </Title>
-      <Text size="sm" mb="sm">
-        Milestones of &ldquo;{project.name}&rdquo;. Add or change them in{' '}
-        <Link className="gg-link" href="/settings#h-tasks">
-          Settings, Tasks
-        </Link>
-        .
-      </Text>
+      <PageHeader
+        icon="milestone"
+        title="Milestones"
+        hint={
+          <>
+            Milestones of &ldquo;{project.name}&rdquo;. Add or change them in{' '}
+            <Link className="gg-link" href="/settings#h-tasks">
+              Settings, Tasks
+            </Link>
+            .
+          </>
+        }
+      />
       {rows.length ? (
         <Table aria-label="Milestones" maw={900} data-testid="milestones">
           <TableThead>
@@ -36,7 +40,9 @@ export default async function MilestonesPage() {
               <TableTh scope="col">Milestone</TableTh>
               <TableTh scope="col">State</TableTh>
               <TableTh scope="col">Due</TableTh>
-              <TableTh scope="col">Progress</TableTh>
+              <TableTh scope="col" title="Tasks that are done, out of all tasks in the milestone">
+                Progress
+              </TableTh>
             </TableTr>
           </TableThead>
           <TableTbody>
@@ -58,9 +64,12 @@ export default async function MilestonesPage() {
           </TableTbody>
         </Table>
       ) : (
-        <Text size="sm" data-testid="milestones-empty">
-          No milestones yet.
-        </Text>
+        <>
+          <Text size="sm" data-testid="milestones-empty">
+            No milestones yet.
+          </Text>
+          <Hint>Add one in Settings, Tasks (linked above), then choose it on a task to track progress here.</Hint>
+        </>
       )}
     </>
   )

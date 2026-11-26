@@ -14,6 +14,8 @@ import { AUDIT_API, browserHref, countsText, exportHref, findingsFilter, groupFi
 import type { GroupFindings } from './auditView'
 import { CopyText } from './CopyText'
 import { NamingBadge } from './NamingBadge'
+import { Hint } from './PageHeader'
+import { Tip } from './Tip'
 
 const STATE_WORD = { new: 'New', still: 'Still there', fixed: 'Fixed' } as const
 const keyOf = (f: RunFinding) => `${f.code}\0${f.sourceId ?? ''}\0${f.path}`
@@ -202,12 +204,16 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
           <NativeSelect label="Group by" data-testid="audit-group" value={group} onChange={(e) => setGroup(e.currentTarget.value as GroupFindings)} data={[{ value: 'none', label: 'No grouping' }, { value: 'folder', label: 'Folder' }, { value: 'code', label: 'Kind of problem' }]} />
         </Group>
         <Group gap="xs" align="center">
-          <Button component="a" href={exportHref(runId, 'md', absolute)} download variant="default" size="compact-md" data-testid="audit-export-md">
-            Export Markdown
-          </Button>
-          <Button component="a" href={exportHref(runId, 'csv', absolute)} download variant="default" size="compact-md" data-testid="audit-export-csv">
-            Export CSV
-          </Button>
+          <Tip label="A readable report with a table of findings">
+            <Button component="a" href={exportHref(runId, 'md', absolute)} download variant="default" size="compact-md" data-testid="audit-export-md">
+              Export Markdown
+            </Button>
+          </Tip>
+          <Tip label="One row per finding, for a spreadsheet">
+            <Button component="a" href={exportHref(runId, 'csv', absolute)} download variant="default" size="compact-md" data-testid="audit-export-csv">
+              Export CSV
+            </Button>
+          </Tip>
           <Checkbox size="xs" label="Include full folder paths in exports" checked={absolute} onChange={(e) => setAbsolute(e.currentTarget.checked)} data-testid="audit-export-absolute" />
         </Group>
         <Group gap="xs" align="center">
@@ -220,9 +226,11 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
               Show in browser
             </Button>
           )}
-          <Button variant="default" size="compact-md" disabled={!view.ok} onClick={highlight} data-testid="audit-highlight">
-            {view.ok && cut ? `Highlight first ${view.filter.clauses.length}` : 'Highlight these'}
-          </Button>
+          <Tip label="Adds a highlight rule that marks these files in the Files list">
+            <Button variant="default" size="compact-md" disabled={!view.ok} onClick={highlight} data-testid="audit-highlight">
+              {view.ok && cut ? `Highlight first ${view.filter.clauses.length}` : 'Highlight these'}
+            </Button>
+          </Tip>
           {viewReason && page ? (
             <Text size="xs" c="dimmed" data-testid="audit-view-reason">
               {viewReason}
@@ -261,6 +269,7 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
             {state || severity ? 'No findings match these filters.' : page.run.status === 'done' ? 'Nothing found.' : 'This run has no findings.'}
           </Text>
         ) : null}
+        {findings.some((f) => f.fileId !== undefined && f.state !== 'fixed') ? <Hint>If a finding is acceptable, waive it and give a reason. That hides it until the file changes.</Hint> : null}
         {findings.length ? (
           <Table aria-label={`${title} findings`} data-testid="audit-table">
             <TableThead>

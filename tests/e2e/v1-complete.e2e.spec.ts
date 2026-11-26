@@ -17,6 +17,7 @@ import { buildMeshFixtures, type MeshFixtureSet } from '../helpers/fixturesMesh'
 import { STALE_SOCKET_RETRY } from '../helpers/e2eCi'
 import { distinctColors, hueShare } from '../helpers/fixturesPreview'
 import { createVersion, fileByPath } from '../helpers/reviewApi'
+import { HIDE_VIEWPORT_OVERLAYS } from '../helpers/viewportOverlays'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -66,11 +67,11 @@ async function renderedShot(): Promise<Buffer> {
   await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 })
   const canvas = preview().locator('canvas')
   await expect(canvas).toBeVisible()
-  let shot = await preview().screenshot()
+  let shot = await preview().screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
   await expect
     .poll(
       async () => {
-        shot = await preview().screenshot()
+        shot = await preview().screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
         return distinctColors(shot)
       },
       { timeout: 60_000, intervals: [300, 600], message: 'a shaded mesh: more than a flat background' },

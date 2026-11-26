@@ -77,6 +77,7 @@ export function AddSourceForm({ os, project }: { os: string; project: { id: numb
       <Stack gap="sm" maw={560}>
         <TextInput
           label="Name"
+          description="A short label for this folder in GameGrid."
           data-testid="add-source-name"
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}

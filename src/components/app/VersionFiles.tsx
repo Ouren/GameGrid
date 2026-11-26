@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation'
 import React, { useState, useTransition } from 'react'
 
 import { addFilesToVersion, removeFileFromVersion, searchFilesToAdd } from './assetActions'
+import { Hint } from './PageHeader'
+import { Tip } from './Tip'
 
 /** One "Remove" button per file row on the version page. A file with a current publish cannot be removed. */
 export function RemoveFileButton({ versionId, fileId, name }: { versionId: number; fileId: number; name: string }) {
@@ -13,23 +15,25 @@ export function RemoveFileButton({ versionId, fileId, name }: { versionId: numbe
   const [pending, start] = useTransition()
   return (
     <>
-      <Button
-        size="compact-sm"
-        variant="subtle"
-        color="red"
-        loading={pending}
-        data-testid="version-file-remove"
-        aria-label={`Remove ${name} from this version`}
-        onClick={() =>
-          start(async () => {
-            const r = await removeFileFromVersion(versionId, fileId)
-            if (r.ok) router.refresh()
-            else setError(r.error)
-          })
-        }
-      >
-        Remove
-      </Button>
+      <Tip label="Takes the file out of this version; the file itself is not deleted. A file published from this version cannot be removed.">
+        <Button
+          size="compact-sm"
+          variant="subtle"
+          color="red"
+          loading={pending}
+          data-testid="version-file-remove"
+          aria-label={`Remove ${name} from this version`}
+          onClick={() =>
+            start(async () => {
+              const r = await removeFileFromVersion(versionId, fileId)
+              if (r.ok) router.refresh()
+              else setError(r.error)
+            })
+          }
+        >
+          Remove
+        </Button>
+      </Tip>
       {error ? (
         <Text size="xs" c="red" role="alert" data-testid="version-file-error">
           {error}
@@ -75,6 +79,7 @@ export function AddFilesBox({ versionId }: { versionId: number }) {
           </Button>
         </Group>
       </form>
+      <Hint>Type part of a file name. Up to 20 matches are shown; code files and missing files are left out.</Hint>
       {results ? (
         results.length === 0 ? (
           <Text size="sm">No matching files.</Text>

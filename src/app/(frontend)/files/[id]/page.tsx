@@ -1,10 +1,12 @@
-import { Code, Divider, Stack, Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
+import { Code, Divider, Group, Stack,Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
 import { FileTabs } from '@/components/app/FileTabs'
+import { GameIcon } from '@/components/app/GameIcon'
+import { Hint } from '@/components/app/PageHeader'
 import { LinkedFiles, StaleBadge } from '@/components/app/LinkedFiles'
 import { loadLinkedFiles } from '@/components/app/loadLinkedFiles'
 import { loadNamingView } from '@/components/app/loadNamingView'
@@ -77,7 +79,10 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           Versions
         </Title>
         {versions.length === 0 ? (
-          <Text size="sm">This file is not part of any version.</Text>
+          <>
+            <Text size="sm">This file is not part of any version.</Text>
+            {isCode ? null : <Hint>To add it to one, tick it on the Files page, then create an asset from it or add it as a new version of an asset.</Hint>}
+          </>
         ) : (
           <ul data-testid="file-versions" style={{ margin: 0, paddingLeft: 18 }}>
             {versions.slice(0, 50).map((v) => (
@@ -107,6 +112,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <Title order={2} size="h3" id="tags-h" mb="xs">
           Tags
         </Title>
+        <Hint>GameGrid derives some tags from the file; you can add your own. Hiding or adding a tag is kept when the file is analyzed again.</Hint>
         <TagEditor fileId={id} tags={tags} hidden={hidden} />
       </section>
 
@@ -129,7 +135,9 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
               <TableTd>{file.status}</TableTd>
             </TableTr>
             <TableTr>
-              <TableTh scope="row">Checksum</TableTh>
+              <TableTh scope="row" title="A fingerprint of the file's contents">
+                Checksum
+              </TableTh>
               <TableTd>{file.checksum ?? 'not computed yet'}</TableTd>
             </TableTr>
           </TableTbody>
@@ -142,6 +150,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           <Title order={2} size="h3" id="meta-h" mb="xs">
             Analysis
           </Title>
+          <Hint>What each analyzer read from this file.</Hint>
           <Stack gap="sm">
             {analysis.map((m) => (
               <div key={m.id} data-testid="metadata-block">
@@ -167,9 +176,12 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <Link className="gg-link" href="/files">
           Back to files
         </Link>
-        <Title order={1} mt="xs" data-testid="file-title">
-          {file.name}
-        </Title>
+        <Group gap="sm" mt="xs" wrap="nowrap" align="center">
+          <GameIcon name="files" size={36} />
+          <Title order={1} data-testid="file-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            {file.name}
+          </Title>
+        </Group>
         <Text c="dimmed">{file.relPath}</Text>
         {isStale ? (
           <Text size="sm" mt={4}>
@@ -186,7 +198,14 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
             <Title order={2} size="h3" id="preview-h" mb="xs">
               Preview
             </Title>
-            {source ? <PreviewWithPrefs source={source} /> : <Text data-testid="excluded-code">excluded (code)</Text>}
+            {source ? (
+              <PreviewWithPrefs source={source} />
+            ) : (
+              <>
+                <Text data-testid="excluded-code">excluded (code)</Text>
+                {isCode ? <Hint>GameGrid does not preview code files.</Hint> : null}
+              </>
+            )}
           </section>
         }
       />

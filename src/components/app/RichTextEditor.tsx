@@ -7,6 +7,7 @@ import React, { useState, useTransition } from 'react'
 import { NoteBodyError, isSafeHref, validateNoteBody } from '@/model/noteBody'
 
 import { cleanNoteDoc, noteExtensions } from './noteEditor'
+import { Tip } from './Tip'
 
 /** The formatted-text editor of notes and task descriptions. Its schema and its check are the server's. */
 export function RichTextEditor({ initial, submitLabel, placeholder, onSubmit, onCancel, id, keepContent = false, allowEmpty = false }: { initial?: Record<string, unknown>; submitLabel: string; placeholder: string; onSubmit: (doc: Record<string, unknown>) => Promise<string | null>; onCancel?: () => void; id: string; /** Keep the text after saving (editing a stored document, not posting). */ keepContent?: boolean; allowEmpty?: boolean }) {
@@ -21,10 +22,12 @@ export function RichTextEditor({ initial, submitLabel, placeholder, onSubmit, on
   })
   if (!editor) return null
 
-  const btn = (label: string, testid: string, active: boolean, run: () => void) => (
-    <Button type="button" size="compact-sm" variant={active ? 'filled' : 'default'} aria-pressed={active} aria-label={label} data-testid={testid} onClick={run}>
-      {label}
-    </Button>
+  const btn = (label: string, testid: string, active: boolean, run: () => void, tip: string) => (
+    <Tip label={tip}>
+      <Button type="button" size="compact-sm" variant={active ? 'filled' : 'default'} aria-pressed={active} aria-label={label} data-testid={testid} onClick={run}>
+        {label}
+      </Button>
+    </Tip>
   )
 
   const applyLink = () => {
@@ -58,18 +61,18 @@ export function RichTextEditor({ initial, submitLabel, placeholder, onSubmit, on
   return (
     <div data-testid={id}>
       <Group gap={4} mb={4} role="toolbar" aria-label="Formatting">
-        {btn('Bold', 'note-bold', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run())}
-        {btn('Italic', 'note-italic', editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run())}
-        {btn('Strike', 'note-strike', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run())}
-        {btn('Code', 'note-code', editor.isActive('code'), () => editor.chain().focus().toggleCode().run())}
-        {btn('Bullets', 'note-bullets', editor.isActive('bulletList'), () => editor.chain().focus().toggleBulletList().run())}
-        {btn('Numbers', 'note-numbered', editor.isActive('orderedList'), () => editor.chain().focus().toggleOrderedList().run())}
-        {btn('Quote', 'note-quote', editor.isActive('blockquote'), () => editor.chain().focus().toggleBlockquote().run())}
-        {btn('Link', 'note-link', editor.isActive('link'), () => setLinking(editor.getAttributes('link').href ?? ''))}
+        {btn('Bold', 'note-bold', editor.isActive('bold'), () => editor.chain().focus().toggleBold().run(), 'Bold text (Ctrl or Cmd + B)')}
+        {btn('Italic', 'note-italic', editor.isActive('italic'), () => editor.chain().focus().toggleItalic().run(), 'Italic text (Ctrl or Cmd + I)')}
+        {btn('Strike', 'note-strike', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run(), 'Strikethrough')}
+        {btn('Code', 'note-code', editor.isActive('code'), () => editor.chain().focus().toggleCode().run(), 'Code within a line')}
+        {btn('Bullets', 'note-bullets', editor.isActive('bulletList'), () => editor.chain().focus().toggleBulletList().run(), 'Bulleted list')}
+        {btn('Numbers', 'note-numbered', editor.isActive('orderedList'), () => editor.chain().focus().toggleOrderedList().run(), 'Numbered list')}
+        {btn('Quote', 'note-quote', editor.isActive('blockquote'), () => editor.chain().focus().toggleBlockquote().run(), 'Quoted block')}
+        {btn('Link', 'note-link', editor.isActive('link'), () => setLinking(editor.getAttributes('link').href ?? ''), 'Select some text, then give it a web or email link')}
       </Group>
       {linking !== null ? (
         <Group gap={4} mb={4} align="flex-end">
-          <TextInput size="xs" label="Link address" placeholder="https://" data-testid="note-link-url" value={linking} onChange={(e) => setLinking(e.currentTarget.value)} />
+          <TextInput size="xs" label="Link address" description="http://, https:// or mailto:. Leave empty to remove the link." placeholder="https://" data-testid="note-link-url" value={linking} onChange={(e) => setLinking(e.currentTarget.value)} />
           <Button type="button" size="compact-sm" onClick={applyLink} data-testid="note-link-apply">
             Set link
           </Button>

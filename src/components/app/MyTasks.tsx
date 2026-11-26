@@ -2,6 +2,7 @@ import { Group, Stack, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import React from 'react'
 
+import { GameIcon } from './GameIcon'
 import { TaskMiniList } from './TaskMiniList'
 import type { MiniTask } from './TaskMiniList'
 
@@ -23,9 +24,12 @@ const BUCKETS = [
 export function MyTasksCard({ buckets }: { buckets: MyBuckets }) {
   return (
     <section aria-labelledby="mt-h" data-testid="my-tasks-card" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6, padding: 12, maxWidth: 820 }}>
-      <Title order={2} size="h3" id="mt-h" mb="xs">
-        My tasks
-      </Title>
+      <Group gap="xs" mb="xs">
+        <GameIcon name="tasks" size={24} />
+        <Title order={2} size="h3" id="mt-h">
+          My tasks
+        </Title>
+      </Group>
       <Group gap="lg">
         {BUCKETS.map((b) => (
           <Text key={b.key} size="sm" data-testid={`my-tasks-count-${b.key}`}>

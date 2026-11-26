@@ -9,6 +9,7 @@ import type { TaskFilterClause, TaskFilterField, TaskFilterGroup } from '@/prefs
 
 import { describeTaskClause, valueChoices } from './taskQueryView'
 import type { TaskOptions } from './taskDetailView'
+import { Tip } from './Tip'
 
 /** The fields whose text can also be searched; the rest only know is and is-not. */
 const SEARCHABLE: readonly TaskFilterField[] = ['text']
@@ -70,9 +71,11 @@ export function TaskFilterBar({ group, onChange, options }: { group: TaskFilterG
                 <Text span size="sm">
                   {words}
                 </Text>
-                <Button size="compact-sm" variant="subtle" aria-pressed={isNegated(c.op)} aria-label={`Negate filter: ${words}`} onClick={() => onChange({ ...group, clauses: group.clauses.map((x, k) => (k === i ? { ...x, op: negate(x.op) } : x)) })}>
-                  not
-                </Button>
+                <Tip label={isNegated(c.op) ? 'Turn "not" off for this filter' : 'Reverse this filter: match the tasks it does not match now'}>
+                  <Button size="compact-sm" variant="subtle" aria-pressed={isNegated(c.op)} aria-label={`Negate filter: ${words}`} onClick={() => onChange({ ...group, clauses: group.clauses.map((x, k) => (k === i ? { ...x, op: negate(x.op) } : x)) })}>
+                    not
+                  </Button>
+                </Tip>
                 <Button
                   size="compact-sm"
                   variant="subtle"
@@ -126,7 +129,7 @@ export function TaskFilterBar({ group, onChange, options }: { group: TaskFilterG
             {choices ? (
               <NativeSelect label="Value" data-testid="task-filter-value" value={value || choices[0]?.value || ''} onChange={(e) => setValue(e.currentTarget.value)} data={choices} />
             ) : (
-              <TextInput label="Value" data-testid="task-filter-value" value={value} maxLength={200} onChange={(e) => setValue(e.currentTarget.value)} />
+              <TextInput label="Value" description={field === 'text' ? 'Titles and descriptions; 1 or 2 letters search titles only' : undefined} data-testid="task-filter-value" value={value} maxLength={200} onChange={(e) => setValue(e.currentTarget.value)} />
             )}
             {field === 'due' && value === 'day' ? <TextInput label="Day" type="date" data-testid="task-filter-day" value={day} onChange={(e) => setDay(e.currentTarget.value)} /> : null}
             <Button type="submit" data-testid="task-filter-apply">

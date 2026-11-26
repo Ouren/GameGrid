@@ -7,6 +7,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { WaiverEntry, WaiverPage } from '@/audits/waivers'
 
 import { AUDIT_API } from './auditView'
+import { Hint } from './PageHeader'
+import { Tip } from './Tip'
 
 async function fetchWaivers(projectId: number, cursor: string | null): Promise<WaiverPage | null> {
   try {
@@ -72,6 +74,9 @@ export function WaiversPanel({ projectId, titles, version, onChanged }: { projec
         Waivers
       </Title>
       <Stack gap="xs" align="flex-start">
+        <Text size="sm" c="dimmed">
+          A waiver is a finding you have accepted, with your reason. It stays hidden while the file is unchanged.
+        </Text>
         <Text size="sm" role="status" data-testid="waivers-note" style={{ overflowWrap: 'anywhere' }}>
           {note}
         </Text>
@@ -87,9 +92,12 @@ export function WaiversPanel({ projectId, titles, version, onChanged }: { projec
             </Button>
           </Group>
         ) : !state.rows.length ? (
-          <Text size="sm" data-testid="waivers-empty">
-            No findings have been waived in this project.
-          </Text>
+          <>
+            <Text size="sm" data-testid="waivers-empty">
+              No findings have been waived in this project.
+            </Text>
+            <Hint>To waive one, open an audit&rsquo;s results and use the action on that finding&rsquo;s row.</Hint>
+          </>
         ) : (
           <Table aria-label="Waived findings, newest first" data-testid="waivers-table">
             <TableThead>
@@ -123,9 +131,11 @@ export function WaiversPanel({ projectId, titles, version, onChanged }: { projec
                   <TableTd style={{ overflowWrap: 'anywhere' }}>{w.reason}</TableTd>
                   <TableTd>{Number.isFinite(Date.parse(w.at)) ? <time dateTime={w.at}>{new Date(w.at).toLocaleString()}</time> : w.at}</TableTd>
                   <TableTd>
-                    <Button size="compact-sm" variant="subtle" data-testid="waiver-remove" aria-label={`Remove the waiver for ${w.path}`} aria-disabled={removing !== null || undefined} onClick={() => void remove(w)}>
-                      Remove
-                    </Button>
+                    <Tip label="Take back this waiver, so the finding is shown again">
+                      <Button size="compact-sm" variant="subtle" data-testid="waiver-remove" aria-label={`Remove the waiver for ${w.path}`} aria-disabled={removing !== null || undefined} onClick={() => void remove(w)}>
+                        Remove
+                      </Button>
+                    </Tip>
                   </TableTd>
                 </TableTr>
               ))}

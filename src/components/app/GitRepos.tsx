@@ -3,7 +3,9 @@
 import { Alert, Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core'
 import React, { useCallback, useEffect, useState } from 'react'
 
+import { Hint } from './PageHeader'
 import { useModalPause } from './runtimeActivity'
+import { Tip } from './Tip'
 
 interface Repo {
   id: number | string
@@ -145,9 +147,11 @@ function RepoCard({ repo, onChanged }: { repo: Repo; onChanged: () => void }) {
             >
               <Group gap="xs" align="flex-end">
                 <TextInput size="xs" label="Or type owner/name" value={manual} onChange={(e) => setManual(e.currentTarget.value)} data-testid="git-manual" />
-                <Button size="compact-sm" type="submit" variant="default">
-                  Review
-                </Button>
+                <Tip label="Shows a confirmation before anything is linked">
+                  <Button size="compact-sm" type="submit" variant="default">
+                    Review
+                  </Button>
+                </Tip>
               </Group>
             </form>
           )}
@@ -188,7 +192,13 @@ export function GitRepos() {
 
   if (failed) return <Text size="sm">Git repositories are not available.</Text>
   if (!repos) return <Text size="sm">Loading repositories&hellip;</Text>
-  if (repos.length === 0) return <Text size="sm">No git repositories found in your folders.</Text>
+  if (repos.length === 0)
+    return (
+      <>
+        <Text size="sm">No git repositories found in your folders.</Text>
+        <Hint>Add a folder that contains a git repository. It is listed here after GameGrid has scanned the folder.</Hint>
+      </>
+    )
   return (
     <Stack gap="sm" data-testid="git-repos">
       {repos.map((r) => (

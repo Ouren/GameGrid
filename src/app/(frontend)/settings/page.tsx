@@ -1,7 +1,7 @@
-import { Title } from '@mantine/core'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { PageHeader } from '@/components/app/PageHeader'
 import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
 import { SettingsForm } from '@/components/app/SettingsForm'
 import config from '@/payload.config'
@@ -18,9 +18,7 @@ export default async function SettingsPage() {
   const project = { ...current, hasFolders: await projectHasFolders(payload, current.id) }
   return (
     <>
-      <Title order={1} mb="md">
-        Settings
-      </Title>
+      <PageHeader icon="settings" title="Settings" hint="Your preferences, the current project's rules, custom fields, GitHub and diagnostics." />
       <SettingsForm debugForced={debugState().forced} project={project} />
     </>
   )

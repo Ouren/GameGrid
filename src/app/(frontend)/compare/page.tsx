@@ -7,6 +7,7 @@ import React from 'react'
 import { compareHref } from '@/components/app/compareTargets'
 import { CompareWithPrefs } from '@/components/app/CompareWithPrefs'
 import { formatSize } from '@/components/app/format'
+import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { diffMetadata } from '@/components/app/metadataDiff'
 import type { MetaBlock } from '@/components/app/metadataDiff'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
@@ -55,7 +56,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   if (!a || !b) {
     return (
       <Stack gap="sm">
-        <Title order={1}>Compare</Title>
+        <PageHeader icon="compare" title="Compare" hint="Look at two files side by side, with the differences in their analysis values." />
         <Text data-testid="compare-missing">Pick two files to compare: select two on the Files page, or use Compare on a version.</Text>
         <Group>
           <Link className="gg-link" href="/files">
@@ -108,12 +109,11 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
 
   return (
     <Stack gap="lg" data-testid="compare-page">
-      <Group justify="space-between">
-        <Title order={1}>Compare</Title>
+      <PageHeader icon="compare" title="Compare" hint="Look at two files side by side, with the differences in their analysis values.">
         <Link className="gg-link" href={compareHref(b.id, a.id, { va: b.chosen, vb: a.chosen })} data-testid="compare-swap">
           Swap A and B
         </Link>
-      </Group>
+      </PageHeader>
 
       <Table aria-label="The two files" data-testid="compare-summary" layout="fixed">
         <TableThead>
@@ -155,6 +155,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
               {diff.changed === 0 ? 'No differences.' : `${diff.changed} ${diff.changed === 1 ? 'value differs' : 'values differ'}, listed first.`}
               {diff.truncated ? ` Only the first ${diff.rows.length} rows are shown.` : ''}
             </Text>
+            {diff.changed > 0 ? <Hint>Rows marked ≠ are the ones that differ.</Hint> : null}
             <Table aria-label="Analysis values of A and B" data-testid="compare-diff" withTableBorder>
               <TableThead>
                 <TableTr>

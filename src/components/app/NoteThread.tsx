@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import React, { useMemo, useState, useTransition } from 'react'
 
 import { createNote, deleteNote, editNote } from './noteActions'
+import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 
 export type NoteTargetType = 'assets' | 'versions' | 'tasks'
@@ -114,6 +115,7 @@ export function NoteThread({ targetType, targetId, notes, me }: { targetType: No
                       <Button size="compact-sm" variant="subtle" onClick={() => setConfirming(null)}>
                         Keep
                       </Button>
+                      {kids.length > 0 ? <Hint>It has replies, so they stay and this note shows as deleted.</Hint> : null}
                     </>
                   ) : (
                     <Button size="compact-sm" variant="subtle" color="red" data-testid="note-delete" aria-label="Delete your note" onClick={() => setConfirming(n.id)}>
@@ -135,9 +137,12 @@ export function NoteThread({ targetType, targetId, notes, me }: { targetType: No
   return (
     <Stack gap="sm" data-testid="note-thread">
       {roots.length === 0 ? (
-        <Text size="sm" data-testid="note-empty">
-          No notes yet.
-        </Text>
+        <>
+          <Text size="sm" data-testid="note-empty">
+            No notes yet.
+          </Text>
+          <Hint>Write the first one in the box below.</Hint>
+        </>
       ) : (
         <ul aria-label="Notes" style={{ margin: 0, padding: 0 }}>
           {roots.map((n) => render(n, 0))}

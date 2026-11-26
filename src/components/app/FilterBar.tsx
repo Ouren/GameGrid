@@ -7,6 +7,9 @@ import { FIELD_LABEL, FILTER_FIELDS, NAMING_FILTER_VALUES, OP_LABEL, PUBLISHED_F
 import { MAX_FILTER_CLAUSES as MAX_CLAUSES } from '@/model/filterSchema'
 import type { FilterClause, FilterField, FilterGroup, FilterOp } from '@/prefs/filterState'
 
+import { Hint } from './PageHeader'
+import { Tip } from './Tip'
+
 /** Allowed values for the fields that only take a fixed list. */
 const FIXED: Partial<Record<FilterField, readonly string[]>> = { review: REVIEW_FILTER_VALUES, published: PUBLISHED_FILTER_VALUES, naming: NAMING_FILTER_VALUES }
 
@@ -78,7 +81,7 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
           data-testid={t('filter-stale')}
           aria-pressed={group.clauses.some(isStaleClause)}
           disabled={!group.clauses.some(isStaleClause) && (full || (group.mode === 'any' && group.clauses.length > 1))}
-          title={group.mode === 'any' && group.clauses.length > 1 && !group.clauses.some(isStaleClause) ? 'Switch to Match all to narrow the list to stale exports' : undefined}
+          title={group.mode === 'any' && group.clauses.length > 1 && !group.clauses.some(isStaleClause) ? 'Switch to Match all to narrow the list to stale exports' : 'Exports that are older than a file they were made from'}
           onClick={() => onChange({ ...group, clauses: group.clauses.some(isStaleClause) ? group.clauses.filter((c) => !isStaleClause(c)) : [...group.clauses, { field: 'tag', op: 'is', value: STALE_VALUE }], ...(group.clauses.some(isStaleClause) ? {} : { mode: 'all' as const }) })}
         >
           {group.clauses.some(isStaleClause) ? '✓ ' : ''}Stale exports
@@ -112,9 +115,11 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
                 {isNegated(c.op) ? <strong>not </strong> : null}
                 {describe(c)}
               </Text>
-              <Button size="compact-sm" variant="subtle" data-testid={t('filter-chip-not')} aria-pressed={isNegated(c.op)} aria-label={`Negate filter: ${describe(c)}`} onClick={() => update(i, { op: negate(c.op) })}>
-                not
-              </Button>
+              <Tip label="Reverse this filter">
+                <Button size="compact-sm" variant="subtle" data-testid={t('filter-chip-not')} aria-pressed={isNegated(c.op)} aria-label={`Negate filter: ${describe(c)}`} onClick={() => update(i, { op: negate(c.op) })}>
+                  not
+                </Button>
+              </Tip>
               <Button size="compact-sm" variant="subtle" data-testid={t('filter-chip-remove')} aria-label={`Remove filter: ${describe(c)}`} onClick={() => onChange({ ...group, clauses: group.clauses.filter((_, k) => k !== i) })}>
                 Remove
               </Button>
@@ -170,6 +175,7 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
               Apply
             </Button>
           </Group>
+          {field === 'published' ? <Hint>Published means a file was published from a version. Changed since publish means that file&rsquo;s contents now differ, or it is missing.</Hint> : null}
         </form>
       ) : null}
       <Text size="xs" role="status" aria-live="polite" style={{ position: 'absolute', left: -9999 }}>

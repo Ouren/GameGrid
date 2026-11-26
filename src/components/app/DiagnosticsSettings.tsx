@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore }
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { applyDebugLogging } from './debugActions'
 import { formatSize } from './format'
+import { Tip } from './Tip'
 
 const LINES = 300
 const ROW_H = 18
@@ -130,9 +131,11 @@ export function DiagnosticsSettings({ debugForced = false }: { debugForced?: boo
           <Button variant="default" size="compact-md" data-testid="log-refresh" onClick={refresh}>
             Refresh log
           </Button>
-          <Button variant="default" size="compact-md" data-testid="log-copy" disabled={!tail?.lines.length} onClick={() => void copy()}>
-            Copy to clipboard
-          </Button>
+          <Tip label="Copies the log lines loaded below">
+            <Button variant="default" size="compact-md" data-testid="log-copy" disabled={!tail?.lines.length} onClick={() => void copy()}>
+              Copy to clipboard
+            </Button>
+          </Tip>
           {folder ? (
             <Button variant="default" size="compact-md" data-testid="log-open-folder" onClick={() => void openFolder()}>
               Open log folder

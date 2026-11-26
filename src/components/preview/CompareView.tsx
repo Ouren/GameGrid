@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 
+import { Hint } from '@/components/app/PageHeader'
+import { Tip } from '@/components/app/Tip'
 import { createViewSync, IDENTITY_PAN_ZOOM, zoomAt, type PanZoomState, type SyncBus, type ViewSync } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
@@ -206,7 +208,10 @@ export function CompareView({ a, b, viewport, onViewportChange }: CompareViewPro
       <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         {!split && (
           <label>
-            <input type="checkbox" checked={synced} onChange={(e) => setSynced(e.target.checked)} aria-label="Synced views" /> Synced views
+            <Tip label="What you do on one side also happens on the other: 3D camera, picture zoom and pan, or video playback.">
+              <input type="checkbox" checked={synced} onChange={(e) => setSynced(e.target.checked)} aria-label="Synced views" />
+            </Tip>{' '}
+            Synced views
           </label>
         )}
         {sameSize && (
@@ -220,6 +225,14 @@ export function CompareView({ a, b, viewport, onViewportChange }: CompareViewPro
           </fieldset>
         )}
       </div>
+      {split ? (
+        <Hint>Drag across the picture, or use the slider below it, to move the divider.</Hint>
+      ) : (
+        <>
+          {[a, b].some((x) => x.source.kind === 'image' || x.source.kind === 'sprite') ? <Hint>Scroll over a picture or sprite to zoom, and drag it to pan.</Hint> : null}
+          {!sameSize && a.source.kind === 'image' && b.source.kind === 'image' ? <Hint>A split slider is offered when both images have the same pixel size.</Hint> : null}
+        </>
+      )}
       {split && a.source.kind === 'image' && b.source.kind === 'image' ? (
         <SplitSlider a={{ url: a.source.url, label: a.label }} b={{ url: b.source.url, label: b.label }} width={sameSize.width} height={sameSize.height} />
       ) : (

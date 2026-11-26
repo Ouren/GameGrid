@@ -1,4 +1,4 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
 import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
@@ -6,6 +6,7 @@ import React from 'react'
 import { listAudits } from '@/audits/run'
 import { HealthSummary } from '@/components/app/HealthSummary'
 import { MyTasksCard } from '@/components/app/MyTasks'
+import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { localDay } from '@/components/app/tasksView'
 import { currentProfileId, currentProject, projectHasFolders } from '@/components/app/serverHelpers'
@@ -21,6 +22,12 @@ const CLASSES = [
   { value: 'engine-binary', label: 'Engine files' },
   { value: 'code', label: 'Code (excluded)' },
 ] as const
+
+const CLASS_TITLE: Record<(typeof CLASSES)[number]['value'], string> = {
+  asset: 'Content files such as models, images, audio and video',
+  'engine-binary': "Files in a game engine's own binary formats",
+  code: 'Source code files: counted, but not listed in Files',
+}
 
 export default async function OverviewPage() {
   const payload = await getPayload({ config: await config })
@@ -49,25 +56,24 @@ export default async function OverviewPage() {
 
   return (
     <>
-      <Title order={1} mb="md">
-        Overview
-      </Title>
+      <PageHeader icon="home" title="Overview" hint="Your folders at a glance, with your tasks and the project's latest health checks." />
       {rows.length === 0 ? (
-        <Text>
+        <Hint>
           No folders yet.{' '}
           <Link className="gg-link" href="/sources">
             Add a folder
           </Link>{' '}
           to start.
-        </Text>
+        </Hint>
       ) : (
+        <>
         <Table aria-label="Folder sources" data-testid="overview-table">
           <TableThead>
             <TableTr>
               <TableTh scope="col">Source</TableTh>
               <TableTh scope="col">Status</TableTh>
               {CLASSES.map((c) => (
-                <TableTh key={c.value} scope="col">
+                <TableTh key={c.value} scope="col" title={CLASS_TITLE[c.value]}>
                   {c.label}
                 </TableTh>
               ))}
@@ -87,6 +93,8 @@ export default async function OverviewPage() {
             ))}
           </TableTbody>
         </Table>
+        <Hint>The numbers count files present on disk. Code files are only counted here: they are not listed in Files.</Hint>
+        </>
       )}
       {mine ? <div style={{ marginTop: 16 }}><MyTasksCard buckets={mine} /></div> : null}
       {rows.length && (!hasFolders || audits.length) ? <HealthSummary projectName={project.name} audits={audits} hasFolders={hasFolders} /> : null}

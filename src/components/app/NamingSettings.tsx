@@ -11,6 +11,8 @@ import type { NamingPreset } from '@/prefs/schema'
 
 import { NamingBadge } from './NamingBadge'
 import { NoProjectFolders } from './NoProjectFolders'
+import { Hint } from './PageHeader'
+import { Tip } from './Tip'
 import { blankDraft, draftOf, patternError, ruleOf } from './namingDraft'
 import type { RuleDraft } from './namingDraft'
 
@@ -195,7 +197,7 @@ function RuleEditor({ projectId, hasFolders, initial, isNew, others, saving, err
           <NativeSelect label="Allowed characters" data-testid="naming-chars" value={d.chars} onChange={(e) => put({ chars: e.currentTarget.value as RuleDraft['chars'] })} data={CHAR_SETS.map((c) => ({ value: c, label: CHAR_LABEL[c] }))} />
           <TextInput label="Longest name" description="Characters; empty for no limit" data-testid="naming-length" inputMode="numeric" value={d.maxLength} onChange={(e) => put({ maxLength: e.currentTarget.value })} error={shown('maxLength')} />
           <NativeSelect label="Severity" data-testid="naming-severity" value={d.severity} onChange={(e) => put({ severity: e.currentTarget.value as RuleDraft['severity'] })} data={[...SEVERITIES]} />
-          <TextInput label="Rule id" data-testid="naming-id" maxLength={64} value={d.id} onChange={(e) => put({ id: e.currentTarget.value })} error={tried || errors.id?.startsWith('Another') ? errors.id : undefined} />
+          <TextInput label="Rule id" description="Unique among the rules" data-testid="naming-id" maxLength={64} value={d.id} onChange={(e) => put({ id: e.currentTarget.value })} error={tried || errors.id?.startsWith('Another') ? errors.id : undefined} />
         </Group>
         <RulePreview projectId={projectId} hasFolders={hasFolders} rule={built.ok ? built.rule : null} />
         {tried && (!built.ok || errors.id) ? (
@@ -278,10 +280,13 @@ function Presets({ current, locked, onApply }: { current: NamingSchema; locked: 
           <Button variant="default" data-testid="naming-preset-save" disabled={!current.rules.length} onClick={() => keep(name, current)}>
             Save current schema as preset
           </Button>
-          <Button variant="default" data-testid="naming-export" disabled={!current.rules.length} onClick={() => download(fileName('naming'), JSON.stringify(current, null, 2))}>
-            Export current schema
-          </Button>
+          <Tip label="Save the current rules as a JSON file">
+            <Button variant="default" data-testid="naming-export" disabled={!current.rules.length} onClick={() => download(fileName('naming'), JSON.stringify(current, null, 2))}>
+              Export current schema
+            </Button>
+          </Tip>
         </Group>
+        {current.rules.length ? null : <Hint>Saving or exporting the current schema needs at least one rule.</Hint>}
         {presets.length ? (
           <ul aria-label="Saved presets" style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 260, overflow: 'auto' }}>
             {presets.map((p) => (
@@ -459,9 +464,11 @@ export function NamingSettings({ projectId, projectName, hasFolders = true }: { 
         <Title order={2} size="h3" id="h-naming" ref={heading} tabIndex={-1}>
           Naming
         </Title>
-        <Button size="compact-sm" variant="default" data-testid="naming-reload" disabled={busy} onClick={() => setRound((n) => n + 1)}>
-          Reload
-        </Button>
+        <Tip label="Read the rules again, for example after editing the file in the repo">
+          <Button size="compact-sm" variant="default" data-testid="naming-reload" disabled={busy} onClick={() => setRound((n) => n + 1)}>
+            Reload
+          </Button>
+        </Tip>
       </Group>
       <Stack gap="sm" maw={820}>
         <Text size="sm">
@@ -498,6 +505,8 @@ export function NamingSettings({ projectId, projectName, hasFolders = true }: { 
                 No rules yet, so no file is checked. {locked ? '' : 'Add a rule and watch the live preview, or apply one of your presets.'}
               </Text>
             ) : (
+              <>
+              <Hint>Order matters: a file is checked by the first rule that covers it.</Hint>
               <ol aria-label="Naming rules, checked in this order" style={{ margin: 0, paddingLeft: 20 }}>
                 {rules.map((r, i) => (
                   <li key={r.id} data-testid="naming-rule" data-rule={r.id} style={{ padding: '4px 0' }}>
@@ -549,6 +558,7 @@ export function NamingSettings({ projectId, projectName, hasFolders = true }: { 
                   </li>
                 ))}
               </ol>
+              </>
             )}
             {!locked && !editing ? (
               <Group>

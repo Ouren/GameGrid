@@ -25,6 +25,7 @@ import { TypeIcon } from './TypeIcon'
 import { FolderTree } from './FolderTree'
 import { FileNamingBadge } from './NamingBadge'
 import { TagChips } from './TagChips'
+import { Tip } from './Tip'
 import { useVisibleFiles } from './runtimeActivity'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
@@ -501,9 +502,11 @@ export function FileBrowser() {
       <Group align="flex-end" gap="sm" mb="sm" role="search" aria-label="Filter files">
         <TextInput label="Search" aria-label="Search by name or path" data-testid="files-filter-q" value={q} onChange={(e) => setQ(e.currentTarget.value)} />
         <NativeSelect label="Sort by" value={fb.sortKey} onChange={(e) => set('fileBrowser', { sortKey: e.currentTarget.value as (typeof SORT_KEYS)[number] })} data={SORT_KEYS.map((k) => ({ value: k, label: SORT_LABELS[k] }))} />
-        <Button variant="default" onClick={() => set('fileBrowser', { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' })} aria-label={`Sort order: ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}. Activate to reverse`}>
-          {fb.sortDir === 'asc' ? 'A to Z' : 'Z to A'}
-        </Button>
+        <Tip label="Reverse the sort order">
+          <Button variant="default" onClick={() => set('fileBrowser', { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' })} aria-label={`Sort order: ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}. Activate to reverse`}>
+            {fb.sortDir === 'asc' ? 'A to Z' : 'Z to A'}
+          </Button>
+        </Tip>
         <SegmentedControl aria-label="Layout" data-testid="files-layout" value={fb.layout} onChange={(v) => set('fileBrowser', { layout: v as 'grid' | 'list' })} data={[{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }]} />
         <NativeSelect label="Group by" data-testid="group-by" value={groupBy} onChange={(e) => setGroupBy(e.currentTarget.value as GroupBy)} data={GROUP_BYS.map((g) => ({ value: g, label: GROUP_LABEL[g] }))} />
         {grouped ? (
@@ -535,9 +538,11 @@ export function FileBrowser() {
             })
           }}
         />
-        <Button variant="default" onClick={refresh} data-testid="files-refresh">
-          Refresh
-        </Button>
+        <Tip label="Reload the list now. It also updates when files change on disk.">
+          <Button variant="default" onClick={refresh} data-testid="files-refresh">
+            Refresh
+          </Button>
+        </Tip>
       </Group>
 
       <FilterBar group={group} onChange={setGroup} ignored={Math.max(0, sp.getAll('c').length - group.clauses.length)} />
@@ -548,7 +553,7 @@ export function FileBrowser() {
         {folder ? ' in the selected folder' : ''}. Code files are not listed.
       </Text>
 
-      <div style={{ height: 'calc(100vh - 215px)', minHeight: 360 }}>
+      <div style={{ height: 'calc(100vh - 245px)', minHeight: 360 }}>
         {fb.showTree ? (
           <SplitPane region="tree" side="left" label="Folders" height="100%" sideChildren={<FolderTree sources={tree.sources} dirs={tree.dirs} selected={folder} onSelect={setFolder} />}>
             {listArea}

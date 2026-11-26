@@ -4,6 +4,7 @@ import React from 'react'
 
 import { AddSourceForm } from '@/components/app/AddSourceForm'
 import { GitRepos } from '@/components/app/GitRepos'
+import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { currentProject } from '@/components/app/serverHelpers'
 import { SourceProject } from '@/components/app/SourceProject'
@@ -25,13 +26,15 @@ export default async function SourcesPage() {
 
   return (
     <>
-      <Title order={1} mb="md">
-        Sources
-      </Title>
+      <PageHeader icon="source" title="Sources" hint="The folders on this computer that GameGrid watches and indexes, and the Git repositories it knows about." />
       {sources.docs.length === 0 ? (
-        <Text mb="lg">No folders yet.</Text>
+        <div style={{ marginBottom: 24 }}>
+          <Text>No folders yet.</Text>
+          <Hint>Use the Add folder form below. Its files are then indexed and shown on the Files page.</Hint>
+        </div>
       ) : (
-        <Table mb="xl" aria-label="Folder sources" data-testid="sources-table">
+        <>
+        <Table mb="sm"aria-label="Folder sources" data-testid="sources-table">
           <TableThead>
             <TableTr>
               <TableTh scope="col">Name</TableTh>
@@ -58,6 +61,10 @@ export default async function SourcesPage() {
             })}
           </TableTbody>
         </Table>
+        <div style={{ marginBottom: 24 }}>
+          {sources.docs.some((s) => projectOf(s.project) === null) ? <Hint>A folder marked Unassigned belongs to no project. Choose a project for it so that project&rsquo;s naming rules and audits look at its files.</Hint> : null}
+        </div>
+        </>
       )}
       <Title order={2} size="h3" mb="sm">
         Add folder

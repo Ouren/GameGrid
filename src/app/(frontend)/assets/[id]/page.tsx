@@ -1,11 +1,13 @@
-import { Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Group, Stack,Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
 import { AssetForm } from '@/components/app/EntityForms'
+import { GameIcon } from '@/components/app/GameIcon'
 import { NoteThread } from '@/components/app/NoteThread'
+import { Hint } from '@/components/app/PageHeader'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { TaskList } from '@/components/app/TaskList'
 import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
@@ -64,9 +66,12 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
         <Link className="gg-link" href="/assets">
           Back to assets
         </Link>
-        <Title order={1} mt="xs" data-testid="asset-title">
-          {asset.name}
-        </Title>
+        <Group gap="sm" mt="xs" wrap="nowrap" align="center">
+          <GameIcon name="asset" size={36} />
+          <Title order={1} data-testid="asset-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            {asset.name}
+          </Title>
+        </Group>
       </div>
 
       <section aria-labelledby="as-h">
@@ -81,7 +86,10 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
           Versions
         </Title>
         {versions.docs.length === 0 ? (
-          <Text size="sm">No versions yet.</Text>
+          <>
+            <Text size="sm">No versions yet.</Text>
+            <Hint>To add one, tick files on the Files page and choose &ldquo;Add as new version of&hellip;&rdquo;.</Hint>
+          </>
         ) : (
           <Table aria-label="Versions of this asset" maw={640} data-testid="asset-versions">
             <TableThead>
