@@ -3,11 +3,13 @@
 //   npm run ci:local:full         runs everything (always do this before a release build)
 //   npm run ci:local -- --dry-run lists what would run and why, and runs nothing
 //   node scripts/gate.mjs step lint|unit   one selected step, for CI (reads GG_*)
-import { spawnSync } from 'node:child_process'
+// One gate runs at a time on a machine (scripts/gate-lock.mjs). Others wait. --no-lock skips that; CI ignores it.
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { acquireLock, skipsLock } from './gate-lock.mjs'
 import { changesSince, checkMap, describe, git, listSpecs, loadMap, select, specPath } from './test-select.mjs'
 
 // What goes into the packaged app. A change here after the build means that build is stale.
@@ -36,10 +38,56 @@ export function staleBuildReason() {
 
 class StepFailed extends Error {}
 
-function exec(label, cmd, args, options = {}) {
+// A step runs without blocking Node, so that Ctrl+C is seen while it runs and the lock gets released.
+let stepRunning = false
+let interrupted = false
+
+async function exec(label, cmd, args, options = {}) {
+  if (interrupted) throw new StepFailed('interrupted')
   console.log(`\n> ${label}`)
-  const r = spawnSync(cmd, args, { stdio: 'inherit', ...options })
-  if (r.status !== 0) throw new StepFailed(`${label} failed`)
+  stepRunning = true
+  const status = await new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: 'inherit', ...options })
+    child.on('error', () => resolve(null))
+    child.on('close', resolve)
+  })
+  stepRunning = false
+  if (interrupted) throw new StepFailed('interrupted')
+  if (status !== 0) throw new StepFailed(`${label} failed`)
+}
+
+/** Runs fn as the only gate on this machine. */
+async function withGateLock(noLock, fn) {
+  if (skipsLock(process.env, noLock)) {
+    if (noLock) console.log('\ngate lock: skipped (--no-lock)')
+    return fn()
+  }
+  let release = () => undefined
+  const onSignal = () => {
+    // Let a running step shut down first. With none, or on a second Ctrl+C, leave at once.
+    if (interrupted || !stepRunning) {
+      release()
+      process.exit(130)
+    }
+    interrupted = true
+  }
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']
+  for (const s of signals) process.on(s, onSignal)
+  try {
+    release = await acquireLock({
+      info: {
+        pid: process.pid,
+        worktree: path.resolve(git(['rev-parse', '--show-toplevel']).trim()),
+        branch: git(['branch', '--show-current'])?.trim() || 'detached HEAD',
+      },
+    })
+    process.on('exit', release)
+    return await fn()
+  } finally {
+    release()
+    process.off('exit', release)
+    for (const s of signals) process.off(s, onSignal)
+  }
 }
 
 const npm = (script) => exec(`npm run ${script}`, `npm run ${script}`, [], { shell: true })
@@ -49,41 +97,41 @@ const tool = (label, entry, args) =>
     env: { ...process.env, NODE_OPTIONS: '--no-deprecation' },
   })
 
-export function lintStep({ mode, files }) {
+export async function lintStep({ mode, files }) {
   if (mode === 'all') return npm('lint')
   const mine = files.filter((f) => LINTED.test(f) && fs.existsSync(f))
   if (!mine.length) return console.log('\nlint: skipped (no changed code)')
-  tool(`lint (${mine.length} changed file(s))`, 'eslint/bin/eslint.js', mine)
+  await tool(`lint (${mine.length} changed file(s))`, 'eslint/bin/eslint.js', mine)
 }
 
-export function unitStep({ mode, files }) {
+export async function unitStep({ mode, files }) {
   if (mode === 'all') return npm('test')
   if (mode === 'none') return console.log('\nunit: skipped (no code changed)')
-  tool(`unit tests related to ${files.length} file(s)`, 'vitest/vitest.mjs', [
+  await tool(`unit tests related to ${files.length} file(s)`, 'vitest/vitest.mjs', [
     'related', ...files, '--run', '--passWithNoTests', '--config', './vitest.config.mts',
   ])
 }
 
-export function e2eStep({ mode, specs }) {
+export async function e2eStep({ mode, specs }) {
   if (mode === 'none') return console.log('\ne2e: skipped (no mapped app path or spec changed)')
   const filters = mode === 'all' ? [] : specs.map(specPath)
   // An empty list must never turn into "every spec" or pass without testing.
   if (mode !== 'all' && !filters.length) throw new StepFailed('e2e was selected, but no spec was named')
-  tool(`e2e ${mode === 'all' ? 'all specs' : specs.join(', ')}`, '@playwright/test/cli.js', [
+  await tool(`e2e ${mode === 'all' ? 'all specs' : specs.join(', ')}`, '@playwright/test/cli.js', [
     'test', '--config=playwright.config.ts', ...filters,
   ])
 }
 
 /** CI: run one step with the selection the plan job made. */
-function ciStep(name) {
+async function ciStep(name) {
   const picked = JSON.parse(process.env.GG_SELECTION || '{"unit":[],"lint":[]}')
   // A missing plan must never read as "skip".
   const mode = (v) => {
     if (!process.env[v]) throw new StepFailed(`${v} is not set`)
     return process.env[v]
   }
-  if (name === 'lint') lintStep({ mode: mode('GG_LINT'), files: picked.lint })
-  else if (name === 'unit') unitStep({ mode: mode('GG_UNIT'), files: picked.unit })
+  if (name === 'lint') await lintStep({ mode: mode('GG_LINT'), files: picked.lint })
+  else if (name === 'unit') await unitStep({ mode: mode('GG_UNIT'), files: picked.unit })
   else throw new StepFailed(`unknown step "${name}"`)
 }
 
@@ -102,7 +150,7 @@ export function mayRecord({ headAtStart, headAtEnd, dirtyAtStart, dirtyAtEnd }) 
   return headAtStart === headAtEnd && !dirtyAtStart && !dirtyAtEnd
 }
 
-function localGate({ full, dryRun, since }) {
+async function localGate({ full, dryRun, since, noLock }) {
   const map = loadMap()
   const specs = listSpecs()
   const problems = checkMap(map, specs)
@@ -122,53 +170,58 @@ function localGate({ full, dryRun, since }) {
   fs.rmSync(result, { force: true })
 
   // First, and never skipped. Also ahead of the unit tests, so that the last test total in the output is theirs.
-  npm('check:secrets')
-  tool('next typegen', 'next/dist/bin/next', ['typegen'])
-  npm('typecheck')
-  lintStep(sel.lint)
-  npm('check:no-code-parsing')
-  npm('check:fs-boundary')
-  npm('check:asset-licenses')
-  unitStep(sel.unit)
+  await npm('check:secrets')
 
-  if (sel.package) {
-    // Only an e2e spec was edited: the last package may still match the sources.
-    if (sel.mode === 'changed-only' && !sel.appChanged && !staleBuildReason()) {
-      console.log('\npackage: reusing the current build (the app did not change)')
-    } else {
-      npm('package:dir')
-      // It reads .next/standalone, so it can only follow a build.
-      npm('check:licenses')
-      npm('smoke:packaged')
-    }
-  } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
-  e2eStep(sel.e2e)
+  // The heavy steps from here on wait their turn.
+  await withGateLock(noLock, async () => {
+    await tool('next typegen', 'next/dist/bin/next', ['typegen'])
+    await npm('typecheck')
+    await lintStep(sel.lint)
+    await npm('check:no-code-parsing')
+    await npm('check:fs-boundary')
+    await npm('check:asset-licenses')
+    await unitStep(sel.unit)
 
-  const ran = { unit: sel.unit.mode !== 'none', e2e: sel.e2e.mode !== 'none', package: sel.package }
-  fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
-  console.log(`\ngate passed (${sel.mode})`)
+    if (sel.package) {
+      // Only an e2e spec was edited: the last package may still match the sources.
+      if (sel.mode === 'changed-only' && !sel.appChanged && !staleBuildReason()) {
+        console.log('\npackage: reusing the current build (the app did not change)')
+      } else {
+        await npm('package:dir')
+        // It reads .next/standalone, so it can only follow a build.
+        await npm('check:licenses')
+        await npm('smoke:packaged')
+      }
+    } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
+    await e2eStep(sel.e2e)
 
-  const end = { headAtStart: head, headAtEnd: git(['rev-parse', 'HEAD']).trim(), dirtyAtStart, dirtyAtEnd: dirtyReason() }
-  if (mayRecord(end)) {
-    fs.writeFileSync(file, head + '\n')
-    console.log(`recorded ${head.slice(0, 7)} as the last passing commit`)
-  } else console.log('not recorded as a baseline: the tree was not clean from start to end, or HEAD moved')
+    const ran = { unit: sel.unit.mode !== 'none', e2e: sel.e2e.mode !== 'none', package: sel.package }
+    fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
+    console.log(`\ngate passed (${sel.mode})`)
+
+    const end = { headAtStart: head, headAtEnd: git(['rev-parse', 'HEAD']).trim(), dirtyAtStart, dirtyAtEnd: dirtyReason() }
+    if (mayRecord(end)) {
+      fs.writeFileSync(file, head + '\n')
+      console.log(`recorded ${head.slice(0, 7)} as the last passing commit`)
+    } else console.log('not recorded as a baseline: the tree was not clean from start to end, or HEAD moved')
+  })
+}
+
+async function main(argv) {
+  const noLock = argv.includes('--no-lock')
+  const args = argv.filter((a) => a !== '--no-lock')
+  if (args[0] === 'step') return withGateLock(noLock, () => ciStep(args[1]))
+  const since = args.find((a) => a.startsWith('--since='))?.slice('--since='.length)
+  const unknown = args.find((a) => !['--full', '--dry-run'].includes(a) && !a.startsWith('--since='))
+  if (unknown) throw new StepFailed(`unknown argument ${unknown}`)
+  // --since previews a selection: a real run starts only from a recorded pass.
+  if (since && !args.includes('--dry-run')) throw new StepFailed('--since works only with --dry-run')
+  await localGate({ full: args.includes('--full'), dryRun: args.includes('--dry-run'), since, noLock })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const args = process.argv.slice(2)
-  try {
-    if (args[0] === 'step') ciStep(args[1])
-    else {
-      const since = args.find((a) => a.startsWith('--since='))?.slice('--since='.length)
-      const unknown = args.find((a) => !['--full', '--dry-run'].includes(a) && !a.startsWith('--since='))
-      if (unknown) throw new StepFailed(`unknown argument ${unknown}`)
-      // --since previews a selection: a real run starts only from a recorded pass.
-      if (since && !args.includes('--dry-run')) throw new StepFailed('--since works only with --dry-run')
-      localGate({ full: args.includes('--full'), dryRun: args.includes('--dry-run'), since })
-    }
-  } catch (e) {
+  main(process.argv.slice(2)).catch((e) => {
     console.error(`\ngate: ${e instanceof StepFailed ? e.message : e.stack}`)
-    process.exit(1)
-  }
+    process.exit(interrupted ? 130 : 1)
+  })
 }

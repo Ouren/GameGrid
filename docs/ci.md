@@ -30,6 +30,7 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - `npm run ci:local`: changed-only. It prints what it skips and why. Add `-- --dry-run` to only list the selection, and
   `--since=<commit>` to preview from another starting point (dry run only).
 - `npm run ci:local:full`: everything.
+- **One gate at a time per machine:** from the typecheck on, a run holds `gg-gate.lock` in the temp folder, and others wait for it. A lock whose process is gone is taken over. `-- --no-lock` skips it; CI ignores it.
 - The baseline is kept in the git folder (never committed). It is written only after a pass where the tree was clean (no
   uncommitted or untracked files) at the start and at the end, and HEAD did not move.
   Each worktree has its own. With none recorded, everything runs.
