@@ -16,6 +16,7 @@ const OPS = {
   'github.accounts': (b: GitHubBroker) => b.accounts(),
   'github.signIn.start': (b: GitHubBroker, arg: unknown) => b.startSignIn(arg as string),
   'github.signIn.poll': (b: GitHubBroker, arg: unknown) => b.pollSignIn(arg as string),
+  'github.signIn.cancel': (b: GitHubBroker, arg: unknown) => b.cancelSignIn(arg as string),
   'github.signOut': (b: GitHubBroker, arg: unknown) => b.signOut(arg as string),
   'github.request': (b: GitHubBroker, arg: unknown) => b.request(arg as BrokerRequest),
 }
@@ -24,7 +25,7 @@ type Op = keyof typeof OPS
 /** Main gives each fetch 30 s; one request can be refresh, GET, refresh, GET. */
 const NETWORK_TIMEOUT_MS = 150_000
 const LOCAL_TIMEOUT_MS = 10_000
-const LOCAL: Op[] = ['github.isConfigured', 'github.signOut']
+const LOCAL: Op[] = ['github.isConfigured', 'github.signIn.cancel', 'github.signOut']
 
 export interface BrokerMessage {
   channel: typeof CHANNEL
@@ -97,6 +98,7 @@ export function createIpcBroker(port: ParentPort | undefined = parentPort()): Gi
     accounts: () => call('github.accounts'),
     startSignIn: (accountId) => call('github.signIn.start', accountId),
     pollSignIn: (accountId) => call('github.signIn.poll', accountId),
+    cancelSignIn: (accountId) => call('github.signIn.cancel', accountId),
     signOut: (accountId) => call('github.signOut', accountId),
     request: (r) => call('github.request', r),
   }

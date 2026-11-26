@@ -3,26 +3,14 @@
 import { Alert, Badge, Button, Code, Group, Stack, Text } from '@mantine/core'
 import React, { useCallback, useEffect, useState } from 'react'
 
+import { GithubClientId } from './GithubClientId'
+import { connectState, pollStep, signInError, STORE_PROBLEM, type ConnectState, type GithubStatus, type Pending } from './githubView'
 import { Tip } from './Tip'
-
-interface Pending {
-  userCode: string
-  verificationUri: string
-  expiresAt: string
-  intervalSec: number
-}
-interface Status {
-  available: boolean
-  configured: boolean
-  signedIn: boolean
-  poller: 'idle' | 'polling' | 'needs-signin' | 'not-configured' | 'paused'
-  lastRunAt?: string
-  pendingSignIn?: Pending
-}
+import { useGithubStatus } from './useGithubStatus'
 
 const post = (path: string) => fetch(path, { method: 'POST', cache: 'no-store' }).then((r) => r.json() as Promise<Record<string, unknown>>)
 
-const POLLER_LABEL: Record<Status['poller'], string> = {
+const POLLER_LABEL: Record<GithubStatus['poller'], string> = {
   idle: 'Idle',
   polling: 'Checking GitHub',
   'needs-signin': 'Needs sign-in',
@@ -30,108 +18,154 @@ const POLLER_LABEL: Record<Status['poller'], string> = {
   paused: 'Paused',
 }
 
+const BADGE: Record<ConnectState, { color: string; text: string }> = {
+  'desktop-only': { color: 'gray', text: 'Desktop app only' },
+  'not-configured': { color: 'gray', text: 'Not configured' },
+  'store-problem': { color: 'orange', text: 'Sign-in unreadable' },
+  'signed-in': { color: 'green', text: 'Signed in' },
+  'needs-signin': { color: 'orange', text: 'Needs sign-in' },
+  'signed-out': { color: 'gray', text: 'Signed out' },
+}
+
 /**
  * "Connect GitHub" (Settings). Device-code sign-in: the browser only ever sees the short user code
- * and the verification link. Tokens stay on the server (Connections/Online owns /git/github/*).
+ * and the verification link. Tokens stay in the desktop app's main process.
  */
 export function GithubConnect() {
-  const [status, setStatus] = useState<Status | null>(null)
+  const { status, failed, reload } = useGithubStatus()
   const [pending, setPending] = useState<Pending | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [otherApp, setOtherApp] = useState(false)
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch('/git/github/status', { cache: 'no-store' })
-      if (!res.ok) throw new Error('status')
-      const s = (await res.json()) as Status
-      setStatus(s)
-      if (s.pendingSignIn) setPending(s.pendingSignIn)
-    } catch {
-      setStatus(null)
-    }
-  }, [])
+  const [starting, setStarting] = useState(false)
 
-  useEffect(() => {
-    const t = setTimeout(() => void load(), 0)
-    return () => clearTimeout(t)
-  }, [load])
+  // A page opened while a code is waiting shows it again. Only a status just read counts: an older
+  // one may still name a code that has since been replaced.
+  const [seen, setSeen] = useState<GithubStatus | null>(null)
+  if (status && status !== seen) {
+    setSeen(status)
+    if (status.pendingSignIn) setPending(status.pendingSignIn)
+  }
 
-  // While a code is showing, ask whether it was authorized, every intervalSec, until anything but "pending".
+  // While a code is showing, ask whether it was authorized, every intervalSec, until there's an answer.
   const code = pending?.userCode
-  const every = pending?.intervalSec ?? 5
+  const first = pending?.intervalSec ?? 5
   useEffect(() => {
     if (!code) return
     let stop = false
+    let every = first
     let timer: ReturnType<typeof setTimeout>
-    const tick = async () => {
-      try {
-        const r = (await post('/git/github/sign-in-poll')) as { status?: string }
-        if (stop) return
-        if (r.status === 'pending') {
-          timer = setTimeout(() => void tick(), Math.max(1, every) * 1000)
-          return
-        }
-        setPending(null)
-        setMessage(r.status === 'authorized' ? 'Signed in to GitHub.' : r.status === 'denied' ? 'Sign-in was denied.' : r.status === 'expired' ? 'The code expired. Start again.' : 'Sign-in stopped. Try again.')
-        void load()
-      } catch {
-        if (!stop) setMessage('Lost contact while waiting. Try again.')
-        setPending(null)
-      }
+    const wait = () => {
+      timer = setTimeout(() => void tick(), Math.max(1, every) * 1000)
     }
-    timer = setTimeout(() => void tick(), Math.max(1, every) * 1000)
+    const tick = async () => {
+      let step: ReturnType<typeof pollStep>
+      try {
+        step = pollStep(await post('/git/github/sign-in-poll'))
+      } catch {
+        step = { again: true, message: 'Lost contact with GameGrid. Still trying.' }
+      }
+      if (stop) return
+      setMessage(step.message)
+      if (step.again) {
+        every = step.intervalSec ?? every
+        wait()
+        return
+      }
+      setPending(null)
+      void reload()
+    }
+    wait()
     return () => {
       stop = true
       clearTimeout(timer)
     }
-  }, [code, every, load])
+  }, [code, first, reload])
 
-  async function signIn() {
+  const signIn = useCallback(async () => {
     setMessage(null)
+    setStarting(true)
     try {
       const r = (await post('/git/github/sign-in')) as Partial<Pending> & { error?: string }
       if (r.error || !r.userCode || !r.verificationUri) {
-        setMessage(r.error === 'not_configured' ? 'GitHub is not configured in this build.' : r.error === 'unavailable' ? 'GitHub sign-in is only available in the desktop app.' : 'Could not reach GitHub. Check your connection.')
+        setMessage(signInError(r.error))
         return
       }
       setPending({ userCode: r.userCode, verificationUri: r.verificationUri, expiresAt: r.expiresAt ?? '', intervalSec: r.intervalSec ?? 5 })
     } catch {
       setMessage('Could not start sign-in.')
+    } finally {
+      setStarting(false)
     }
-  }
+  }, [])
 
   async function act(path: string, done: string) {
     setMessage(null)
     try {
-      await post(path)
-      setMessage(done)
+      const res = await fetch(path, { method: 'POST', cache: 'no-store' })
+      setMessage(res.ok ? done : 'That did not work. Try again.')
     } catch {
       setMessage('That did not work. Try again.')
     }
-    void load()
+    // With secure storage still unavailable, the explanation on screen says more than "Signed out."
+    if ((await reload())?.storeProblem) setMessage(null)
+  }
+
+  /** Ends the waiting sign-in in the main process too, so the code can't finish it later. */
+  async function cancel() {
+    setPending(null)
+    await act('/git/github/sign-in-cancel', 'Sign-in cancelled.')
+  }
+
+  /** Only a saved change ends a waiting sign-in: its code belongs to the old App. */
+  const appChanged = async (saved: boolean) => {
+    if (saved) {
+      setPending(null)
+      setMessage(null)
+      await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
+    }
+    await reload()
   }
 
   if (!status) {
     return (
       <Text size="sm" c="dimmed" data-testid="github-unavailable">
-        GitHub status is not available.
+        {failed ? 'GitHub status is not available.' : 'Checking GitHub\u2026'}
       </Text>
     )
   }
-  if (!status.configured) {
+  const state = connectState(status)
+  if (state === 'desktop-only') {
     return (
-      <Text size="sm" data-testid="github-not-configured">
-        GitHub not configured.
+      <Text size="sm" data-testid="github-desktop-only">
+        GitHub sign-in works in the desktop app.
       </Text>
+    )
+  }
+  if (state === 'not-configured') {
+    return (
+      <Stack gap="sm" data-testid="github-not-configured">
+        <Text size="sm">GitHub sign-in isn&rsquo;t configured.</Text>
+        <Text size="sm" c="dimmed" maw={560}>
+          Register your own GitHub App, then enter its Client ID here. The steps are in docs/integrations/github-sign-in.md.
+        </Text>
+        <GithubClientId onChanged={(saved) => void appChanged(saved)} />
+      </Stack>
     )
   }
 
+  const badge = BADGE[state]
   return (
     <Stack gap="sm" data-testid="github-connect">
       <Group gap="xs">
-        <Badge variant="light" color={status.signedIn ? 'green' : 'gray'} aria-label={`GitHub: ${status.signedIn ? 'signed in' : 'signed out'}`}>
-          {status.signedIn ? 'Signed in' : 'Signed out'}
+        <Badge variant="light" color={badge.color} aria-label={`GitHub: ${badge.text.toLowerCase()}`}>
+          {badge.text}
         </Badge>
+        {status.login && (state === 'signed-in' || state === 'needs-signin') ? (
+          <Text size="sm" data-testid="github-login">
+            {state === 'signed-in' ? `as ${status.login}` : `last signed in as ${status.login}`}
+          </Text>
+        ) : null}
         <Tip label="Polling is GameGrid checking linked repositories on GitHub for new commits">
           <Text size="sm" tabIndex={0}>
             Polling: {POLLER_LABEL[status.poller]}
@@ -143,6 +177,17 @@ export function GithubConnect() {
           </Text>
         ) : null}
       </Group>
+
+      {state === 'needs-signin' ? (
+        <Text size="sm" maw={560} data-testid="github-needs-sign-in">
+          The saved GitHub sign-in no longer works. Sign in again to keep checking your linked repositories.
+        </Text>
+      ) : null}
+      {state === 'store-problem' ? (
+        <Text size="sm" maw={560} data-testid="github-store-problem">
+          {STORE_PROBLEM} Signing out deletes any saved sign-in. You can sign in again once secure storage works.
+        </Text>
+      ) : null}
 
       {pending ? (
         <Alert title="Finish signing in" role="status" data-testid="github-code">
@@ -157,43 +202,47 @@ export function GithubConnect() {
             {pending.userCode}
           </Code>
           <Text size="xs" c="dimmed">
-            This page checks for you every few seconds. The code is not a password.
+            This page checks for you every few seconds. Only enter a code that you just asked GameGrid for.
           </Text>
         </Alert>
       ) : null}
 
       <Group>
-        {!status.signedIn && !pending ? (
-          <Button onClick={() => void signIn()} disabled={!status.available} data-testid="github-sign-in">
-            Sign in to GitHub
+        {(state === 'signed-out' || state === 'needs-signin') && !pending ? (
+          <Button onClick={() => void signIn()} loading={starting} data-testid="github-sign-in">
+            {state === 'needs-signin' ? 'Sign in again' : 'Sign in to GitHub'}
           </Button>
         ) : null}
         {pending ? (
-          <Button variant="default" onClick={() => setPending(null)}>
+          <Button variant="default" onClick={() => void cancel()} data-testid="github-cancel">
             Cancel
           </Button>
         ) : null}
-        {status.signedIn ? (
-          <>
-            <Button variant="default" onClick={() => void act('/git/github/refresh', 'Checking GitHub now.')} data-testid="github-refresh">
-              Check now
-            </Button>
-            <Button variant="default" onClick={() => void act('/git/github/sign-out', 'Signed out.')} data-testid="github-sign-out">
-              Sign out
-            </Button>
-          </>
+        {state === 'signed-in' ? (
+          <Button variant="default" onClick={() => void act('/git/github/refresh', 'Checking GitHub now.')} data-testid="github-refresh">
+            Check now
+          </Button>
+        ) : null}
+        {!pending && (state === 'signed-in' || state === 'store-problem' || state === 'needs-signin') ? (
+          <Button variant="default" onClick={() => void act('/git/github/sign-out', 'Signed out.')} data-testid="github-sign-out">
+            Sign out
+          </Button>
         ) : null}
       </Group>
-      {!status.available ? (
-        <Text size="xs" c="dimmed">
-          Sign-in works in the desktop app.
-        </Text>
-      ) : null}
       {message ? (
-        <Text size="sm" role="status">
+        <Text size="sm" role="status" data-testid="github-message">
           {message}
         </Text>
       ) : null}
+      {otherApp ? (
+        <GithubClientId onChanged={(saved) => void appChanged(saved)} />
+      ) : (
+        <Group>
+          <Button variant="subtle" size="compact-sm" onClick={() => setOtherApp(true)} data-testid="github-other-app">
+            Use a different GitHub App
+          </Button>
+        </Group>
+      )}
     </Stack>
   )
 }

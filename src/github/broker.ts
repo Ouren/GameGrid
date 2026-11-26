@@ -72,6 +72,8 @@ export interface GitHubBroker {
   accounts(): Promise<GitHubAccount[]>
   startSignIn(accountId: string): Promise<SignInStart>
   pollSignIn(accountId: string): Promise<SignInPoll>
+  /** Ends a sign-in that is waiting for its code. The saved account is left as it is. */
+  cancelSignIn(accountId: string): Promise<void>
   signOut(accountId: string): Promise<void>
   /**
    * HTTP statuses are returned, except 401: the broker has already tried a refresh, so it throws

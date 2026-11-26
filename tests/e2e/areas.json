@@ -26,7 +26,7 @@
   "areas": [
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
     { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git"], "why": "repositories, commits, suggestions" },
-    { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/GithubConnect*"], "specs": ["github-signin"], "why": "sign-in, the main-process broker and its status routes" },
+    { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/Github*", "src/components/app/github*", "src/components/app/useGithubStatus*"], "specs": ["github-signin"], "why": "sign-in, the main-process broker and its status routes" },
     { "paths": ["src/tasks/**"], "specs": ["tasks-t1", "v1-complete", "review"], "why": "v1-complete creates tasks; review changes status through the task-aware UI" },
     { "paths": ["src/app/(frontend)/runtime/tasks/**", "src/app/(frontend)/runtime/milestones/**", "src/app/(frontend)/tasks/page.tsx"], "specs": ["tasks-t1", "v1-complete"], "why": "task query, board and progress" },
     { "paths": ["src/app/(frontend)/tasks/[id]/**", "src/app/(frontend)/tasks/mine/**", "src/app/(frontend)/milestones/**"], "specs": ["tasks-t1"], "why": "task and milestone pages" },

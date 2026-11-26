@@ -397,10 +397,17 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       accounts.set(id, { kind: 'github-app', state: 'signed-in', clientId: flow.clientId, tokens: toTokens(grant.data) })
       const saved = await store.save()
       if (gen(id) !== mine) return { status: 'none' }
-      if (!saved) {
+      // Cancelled (or started over) while it was being saved.
+      const superseded = starts.get(id) !== startedStart
+      if (!saved || superseded) {
+        // Back to what was there. A failed write is retried with this; after a cancel it's written now.
         if (previous) accounts.set(id, previous)
         else accounts.delete(id)
-        return { status: 'error', error: 'store_unavailable' }
+        if (!superseded) return { status: 'error', error: 'store_unavailable' }
+        bump(id)
+        if (accounts.size === 0) store.erase()
+        else await store.save()
+        return { status: 'none' }
       }
       await identify(id)
       return { status: 'authorized' }
@@ -508,6 +515,12 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
         flow.polling = undefined
       })
       return flow.polling
+    },
+
+    async cancelSignIn(accountId) {
+      const id = known(accountId)
+      flows.delete(id)
+      starts.set(id, (starts.get(id) ?? 0) + 1) // a start or a save still under way is dropped too
     },
 
     signOut,

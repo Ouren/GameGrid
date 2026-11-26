@@ -55,7 +55,9 @@ If your organisation controls which Apps can be installed, an owner may have to 
 
 ## 6. Give GameGrid the Client ID
 
-A field for this in Settings is **planned**. Until then, use one of these two ways.
+**In GameGrid:** open **Settings → GitHub**, paste the Client ID and choose **Use this App**. GameGrid asks you to confirm in its own window. Check that the ID it shows is yours.
+
+You can also set it without the screen:
 
 **A settings file.** Create `github-config.json` in GameGrid's data folder, `%APPDATA%\GameGrid` on Windows:
 
@@ -65,7 +67,7 @@ A field for this in Settings is **planned**. Until then, use one of these two wa
 
 **Or an environment variable.** Set `GG_GITHUB_CLIENT_ID` before you start GameGrid. If it's set, it wins over the file.
 
-Then restart GameGrid. With no Client ID, GameGrid says GitHub isn't configured.
+With a file or an environment variable, restart GameGrid. With no Client ID, GameGrid says GitHub sign-in isn't configured.
 
 ## 7. Sign in
 
@@ -80,6 +82,7 @@ Signing in and installing are separate steps. If you're signed in but a reposito
 - Tokens are encrypted with your operating system's secure storage and saved in `github-accounts.bin` in GameGrid's data folder. If your system can't encrypt, nothing is saved.
 - Only the desktop app's main process reads them. The rest of GameGrid asks it for data and never receives a token.
 - GameGrid can only **read** from GitHub. It refuses anything that would change something there.
+- Changing the Client ID in **Settings → GitHub** asks you to confirm, then signs you out.
 - If you change the Client ID in `github-config.json` or `GG_GITHUB_CLIENT_ID`, GameGrid deletes the saved tokens without asking, the next time it uses your sign-in. Changing it back doesn't restore them, so you sign in again.
 
 ## Removing access

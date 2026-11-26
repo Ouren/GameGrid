@@ -23,6 +23,8 @@ const CLIENT_ID = 'e2e-client-id'
 let server: http.Server
 let mockBase: string
 const seen: { path: string; authorization?: string }[] = []
+/** While true, the mock says the code hasn't been entered yet. */
+let keepWaiting = false
 
 let userData: string
 let app: ElectronApplication
@@ -95,7 +97,9 @@ test.beforeAll(async () => {
       const verification_uri = `${['https://github', 'com'].join('.')}/login/device`
       return send(200, { device_code: DEVICE, user_code: 'TEST-0000', verification_uri, expires_in: 900, interval: 1 })
     }
-    if (route === '/login/oauth/access_token') return send(200, { access_token: ACCESS, refresh_token: REFRESH, expires_in: 28800 })
+    if (route === '/login/oauth/access_token') {
+      return send(200, keepWaiting ? { error: 'authorization_pending' } : { access_token: ACCESS, refresh_token: REFRESH, expires_in: 28800 })
+    }
     if (route === '/user' && req.headers.authorization === `Bearer ${ACCESS}`) return send(200, { login: 'e2e-user', id: 42 })
     return send(404, {})
   })
@@ -158,3 +162,122 @@ test('signs in again, and sign-out removes the token file', async () => {
   expect(await status()).toMatchObject({ signedIn: false })
   expect(fs.existsSync(path.join(userData, 'github-accounts.bin'))).toBe(false)
 })
+
+// ------------------------------------------------------------------ the screens
+
+const configFile = () => path.join(userData, 'github-config.json')
+const section = () => page.getByTestId('settings-github')
+const sourcesState = () => page.getByTestId('github-sources-state')
+const shot = async (name: string) => {
+  const dir = process.env.GG_SHOTS
+  if (dir) await (name.startsWith('sources') ? sourcesState() : section()).screenshot({ path: path.join(dir, `${name}.png`) })
+}
+const openSettings = async () => {
+  await page.goto(`${base}/settings`)
+  await section().scrollIntoViewIfNeeded()
+}
+
+test('screens: with no Client ID they say sign-in is not configured, and the field sets one through the app’s own dialog', async () => {
+  fs.rmSync(configFile(), { force: true })
+  await page.goto(`${base}/sources`)
+  await expect(sourcesState()).toContainText('GitHub sign-in isn’t configured.')
+  await shot('sources-not-configured')
+  await sourcesState().getByRole('link', { name: 'Set it up in Settings' }).click()
+  await expect(page.getByTestId('github-not-configured')).toContainText('GitHub sign-in isn’t configured.')
+  await shot('settings-not-configured')
+
+  const field = page.getByTestId('github-client-id-input')
+  await field.fill('bad id')
+  await page.getByTestId('github-client-id-save').click()
+  await expect(page.getByTestId('github-client-id-message')).toContainText('doesn’t look like a Client ID')
+
+  await answerDialog(0)
+  await field.fill(CLIENT_ID)
+  await page.getByTestId('github-client-id-save').click()
+  await expect(page.getByTestId('github-client-id-message')).toHaveText('The Client ID wasn’t changed.')
+  expect(fs.existsSync(configFile())).toBe(false)
+
+  await answerDialog(1)
+  await page.getByTestId('github-client-id-save').click()
+  await expect(page.getByTestId('github-connect')).toBeVisible()
+  await expect(page.getByTestId('github-sign-in')).toHaveText('Sign in to GitHub')
+  expect(JSON.parse(fs.readFileSync(configFile(), 'utf8'))).toEqual({ clientId: CLIENT_ID })
+})
+
+test('screens: cancel ends a waiting sign-in for good', async () => {
+  keepWaiting = true
+  await openSettings()
+  await page.getByTestId('github-sign-in').click()
+  await expect(page.getByTestId('github-code')).toContainText('TEST-0000')
+  await shot('settings-code')
+  // Declining a Client ID change leaves the waiting code alone.
+  await page.getByTestId('github-other-app').click()
+  await answerDialog(0)
+  await page.getByTestId('github-client-id-input').fill('declined-client-id')
+  await page.getByTestId('github-client-id-save').click()
+  await expect(page.getByTestId('github-client-id-message')).toHaveText('The Client ID wasn’t changed.')
+  await expect(page.getByTestId('github-code')).toBeVisible()
+  await page.getByTestId('github-cancel').click()
+  await expect(page.getByTestId('github-code')).toBeHidden()
+  keepWaiting = false
+  await openSettings()
+  await expect(page.getByTestId('github-sign-in')).toBeVisible()
+  await expect(page.getByTestId('github-code')).toBeHidden()
+  expect(await post('sign-in-poll')).toEqual({ status: 'none' })
+})
+
+test('screens: signing in shows the account in Settings and on Sources', async () => {
+  await openSettings()
+  await page.getByTestId('github-sign-in').click()
+  await expect(page.getByTestId('github-login')).toHaveText('as e2e-user', { timeout: 30_000 })
+  await expect(page.getByTestId('github-message')).toHaveText('Signed in to GitHub.')
+  await shot('settings-signed-in')
+  await page.goto(`${base}/sources`)
+  await expect(sourcesState()).toContainText('GitHub: signed in as e2e-user.')
+  await shot('sources-signed-in')
+})
+
+test('screens: a second Client ID change says one is already in progress', async () => {
+  await openSettings()
+  await page.getByTestId('github-other-app').click()
+  // The first change waits on its confirmation until the test lets it go.
+  await app.evaluate(({ dialog }) => {
+    const g = globalThis as unknown as { __ggRelease?: () => void }
+    dialog.showMessageBox = (() =>
+      new Promise((resolve) => {
+        g.__ggRelease = () => resolve({ response: 0, checkboxChecked: false })
+      })) as unknown as typeof dialog.showMessageBox
+  })
+  const first = setClientId('first-client-id')
+  await expect.poll(() => app.evaluate(() => Boolean((globalThis as unknown as { __ggRelease?: () => void }).__ggRelease))).toBe(true)
+  await page.getByTestId('github-client-id-input').fill('second-client-id')
+  await page.getByTestId('github-client-id-save').click()
+  await expect(page.getByTestId('github-client-id-message')).toHaveText('A change is already in progress.')
+  await app.evaluate(() => (globalThis as unknown as { __ggRelease: () => void }).__ggRelease())
+  expect(await first).toEqual({ ok: false, reason: 'cancelled' })
+  expect(await status()).toMatchObject({ signedIn: true })
+})
+
+test('screens: when the saved sign-in stops working they ask for a new one', async () => {
+  // The id edited outside the app: the tokens belong to the other App and are dropped.
+  fs.writeFileSync(configFile(), JSON.stringify({ clientId: 'edited-client-id' }))
+  await page.goto(`${base}/sources`)
+  await expect(sourcesState()).toContainText('GitHub needs you to sign in again.')
+  await shot('sources-needs-sign-in')
+  await sourcesState().getByRole('link', { name: 'Sign in again' }).click()
+  await expect(page.getByTestId('github-needs-sign-in')).toBeVisible()
+  await expect(page.getByTestId('github-login')).toHaveText('last signed in as e2e-user')
+  await expect(page.getByTestId('github-sign-in')).toHaveText('Sign in again')
+  await shot('settings-needs-sign-in')
+  // Cancelling "Sign in again" ends the code only: who signed in before is still known.
+  keepWaiting = true
+  await page.getByTestId('github-sign-in').click()
+  await expect(page.getByTestId('github-code')).toBeVisible()
+  await page.getByTestId('github-cancel').click()
+  await expect(page.getByTestId('github-code')).toBeHidden()
+  await expect(page.getByTestId('github-login')).toHaveText('last signed in as e2e-user')
+  keepWaiting = false
+  await page.getByTestId('github-sign-out').click()
+  await expect(page.getByTestId('github-sign-in')).toHaveText('Sign in to GitHub')
+})
+
