@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { analyzePending, defaultAnalyzers } from '@/analysis'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model'
+import { getFilePagePreview } from '@/preview/filePage'
 import { getPreviewSource } from '@/preview'
 import { QUAKE_TEXTURE_LOOKUP, quakeMapSource, relativeFolderRef, textureRefName } from '@/preview/quake'
 import { isPosterable } from '@/preview/poster'
@@ -363,6 +364,33 @@ describe('loose images', () => {
     }
   })
 
+})
+
+describe('the file page', () => {
+  /**
+   * In the built app a page and a download route can hold different copies of the storage error
+   * classes. A FileAccess that a page created and shared would throw errors the routes do not
+   * recognise: a refused code file would answer 500 instead of 403.
+   */
+  it('never creates or uses the process-wide FileAccess, and still finds textures', async () => {
+    const G = globalThis as { __ggFileAccess?: unknown }
+    const before = G.__ggFileAccess
+    G.__ggFileAccess = undefined
+    try {
+      const s = await getFilePagePreview(payload, (await record('plain/maps/level.map')).id)
+      expect(s.kind).toBe('quake-map')
+      expect((s as MapSource).textures.length).toBeGreaterThan(0)
+      expect(G.__ggFileAccess).toBeUndefined()
+    } finally {
+      G.__ggFileAccess = before
+    }
+  })
+
+  it('is what the file page calls', () => {
+    const page = fs.readFileSync(path.resolve('src/app/(frontend)/files/[id]/page.tsx'), 'utf8')
+    expect(page).toContain('getFilePagePreview(payload, id)')
+    expect(page).not.toContain('sharedFileAccess')
+  })
 })
 
 describe('loose images: case', () => {
