@@ -449,11 +449,11 @@ The plugin ships a 768-byte `palette.lmp` for WAD import. Its origin was not che
 
 ### 2.10 Thumbnails
 
-**[design] The map analyzer draws the thumbnail itself,** in its geometry worker, and returns it as `AnalysisResult.thumbnail`. **[repo]** That is the route images already use: the runner caches a 256 px WebP and `/files/:id/thumbnail` serves it. No GPU, no hidden render window, no new dependency (`sharp`, already installed, encodes raw pixels), and no change to the 3D poster pipeline.
+**As built (phase 1, step 4).** The map analyzer draws the thumbnail itself and returns it as `AnalysisResult.thumbnail`. **[repo]** That is the route images already use: the runner caches a 256 px WebP and `/files/:id/thumbnail` serves it. No GPU, no hidden render window, no new dependency and no change to the 3D poster pipeline. The rasterizer is our own (`src/engine/quake/thumbnail.ts`, pure and browser-safe). It runs in the geometry worker, or in-thread when `GG_WORKER_DIR` is unset, with byte-identical raw pixels, and returns 512 × 512 RGBA. Only the main side encodes it (`src/analysis/quakeThumbnail.ts`, `sharp`: 256 px WebP); the worker bundle holds no `sharp`.
 
 **Style (chosen by the owner, 2026-11-24, from a trial of three on their test map):** an angled, orthographic view from the south-west, about 29° above the horizon, with:
 - faces pointing away from the viewer removed;
-- tool textures, triggers, sky and hidden layers left out, along with `__TB_empty` faces only if they prove to be hidden surfaces [UNVERIFIED; the test drew them];
+- tool textures, triggers (every brush of a `trigger_*` entity, whatever its textures), sky and hidden layers left out, along with `__TB_empty` faces only if they prove to be hidden surfaces [UNVERIFIED; the test drew them, and so does step 4]. Omit-from-export layers are drawn (§2.7). Liquids, cut-outs and movers are drawn solid, like walls;
 - flat shading by face direction, coloured by height, on a plain dark background;
 - framing on percentile bounds, so one stray brush doesn't shrink the level to a dot;
 - drawn at 512 px and scaled down to 256 px to smooth edges.
@@ -462,9 +462,13 @@ The plugin ships a 768-byte `palette.lmp` for WAD import. Its origin was not che
 
 **Tried on the owner's test map** (throwaway script, 863 faces drawn after hiding tool faces): the angled view showed the rooms, arches and walkways clearly. A top-down view read well as a floor plan, so it is the base for the overview map (§2.7). A view of only the lowest floors lost too much. The trial coloured by height as above and ran at 384 px per view; its Python timing says nothing about the TypeScript cost.
 
-**Known weakness:** the angled view works on this map because most unseen surfaces carry a tool texture, so hiding those opens the level up. **A sealed map textured on the outside would look like a box.** Proposed fallback, **untested**: if the drawing is nearly one solid silhouette, redraw with everything above a cut height removed. This needs a sealed example map to tune.
+**Drawing details [design].** The colour runs from blue (lowest) through grey-green to sand (highest) over the framed height, per pixel. Each facing direction has a fixed brightness (top brightest, then west, then south); a slanted face blends them. A depth buffer decides what is in front. The framing box comes **only from the brushes that are drawn** (per axis, 2nd percentile of their minimums to 98th of their maximums), projected onto the screen with its aspect kept and a 4 % margin, so hidden, tool, trigger and sky brushes cannot shrink the level. On a small level those percentiles are the extremes, so from 8 drawn brushes on, an extreme whose gap to the next brush is wider than all the others are across is left out too. Two or more strays together can still shrink a small level. Two triangles that share an edge compute it from the same end, so rounding leaves no crack between them.
 
-**Limits:** the rasterizer's cost is triangles × covered pixels, so a hostile map of thousands of screen-filling faces must be bounded: count pixel tests (start at 50 million, set from a benchmark) and stop. No drawable faces, a blown budget or any drawing error means **no thumbnail**, never a failed analysis. Thumbnails live in the app's cache, never in a user folder. An analyzer version bump redraws them.
+**Known weakness:** the angled view works on this map because most unseen surfaces carry a tool texture, so hiding those opens the level up. **A sealed map textured on the outside would look like a box.** Proposed fallback, **untested and not built**: if the drawing is nearly one solid silhouette, redraw with everything above a cut height removed. This needs a sealed example map to tune.
+
+**Limits:** the rasterizer's cost is triangles × covered pixels, so a hostile map of thousands of screen-filling faces is bounded by a budget of **50 million pixel tests** (`QUAKE_THUMBNAIL.pixelTests`; tests may lower it, nothing raises it; checked on real maps on 2026-11-26, from a test script, not the app: the owner's test map used 1.3 million, five community maps at most 2.8 million and nine private reference maps at most 7.1 million, all drawn, the slowest in 85 ms). Each triangle's pixel box is cut to the picture and paid for before it is filled; when the next one does not fit there is no thumbnail at all, not a half-drawn one. Triangle setup is constant per triangle and each index is read once, so off-screen and zero-area triangles cost linear time, within the geometry's vertex cap. The rasterizer reads no clock, so whether a map has a thumbnail depends on the file alone (the analysis clock of §6 can still discard a whole slow run, which is tried again). No drawable face, a spent budget, or a drawing or encoding error means **no thumbnail**, never a failed analysis. After a drawing or encoding error the row keeps the thumbnail it already had. Thumbnails live in the app's cache, never in a user folder. An analyzer version bump redraws them.
+
+**Cache clean-up [repo].** A cache key comes from the file checksum, so byte-identical files share it. The runner (for every analyzer) deletes a cached thumbnail only when that analyzer's row for that file held the key, the newly stored result has no thumbnail (or the row was removed as not applicable), and no other `file-metadata` row refers to the key. Never after an error, a cancel or a run cut by the clock. A failed lookup or delete leaves the file in place and does not fail the analysis. Storing and releasing take turns per key. Not covered: when a changed file gets a thumbnail under a new key, the old file stays in the cache. The 3D poster upload writes the same kind of key without a metadata row; a map and a posterable model would need identical bytes to share one.
 
 **Later:** `.bsp` uses the same rasterizer; a `.wad` thumbnail would be a small texture sheet, which depends on a palette for WAD2 and so needs the dependency re-analysis in §5.
 
@@ -586,7 +590,7 @@ Moving focus does not release pointer lock by itself. On viewport focus out, win
 
 **`missing-textures` goes stale [repo].** The runner skips a file whose checksum and analyzer version are unchanged (`src/analysis/runner.ts`), so adding a WAD later never re-runs the map. The same applies to any stored sibling record id. **Proposal:** (1) store texture and WAD **names**, which depend only on the file; (2) resolve ids and missing textures live in the preview; (3) ship the `missing-textures` tag only together with re-analysis of maps when a WAD in the same source appears, changes or disappears (lead and File IO to design). Until then, leave the tag out.
 
-**Metadata** (`quake-map`, analyzer version 1, as built in phase 1 step 3):
+**Metadata** (`quake-map`, analyzer version 2, as built in phase 1 steps 3 and 4; version 2 added the thumbnail, so version-1 rows are analysed again):
 ```
 kind: 'quake-map' (always; the positive marker)
 format ('standard' | 'valve220' | 'mixed' | 'none'), variant ('quake' | 'quake2' | 'quake3' | 'hexen2'),
@@ -595,9 +599,11 @@ invalidBrushes, droppedBrushes [{reason, count}], classnames [{name, count}], cl
 textures [{name, faces}], texturesTruncated, wads [fileName],
 message, sky, worldtype, mapversion, playerStarts,
 spawn {origin, yaw} | null, bounds {min, max} | null (Quake units), boundsPartial,
-approximateUvFaces, warnings [{kind, count, lines}], truncated, ranIn ('worker' | 'inline')
+approximateUvFaces, warnings [{kind, count, lines}], truncated,
+thumbnail ('drawn' | 'nothing-to-draw' | 'budget' | 'error'), ranIn ('worker' | 'inline')
 ```
-- Two special rows hold nothing else: `{kind, tooComplex: true}` and `{kind, tooLarge: true}`. Both are tagged `quake` and `quake-map` only. Neither is run again until the file or the analyzer version changes.
+- `thumbnail` says whether the row has a picture (`drawn`) and if not, why (§2.10). `error` covers drawing and encoding; such a row is a success and is not tried again until the file or the analyzer version changes.
+- Two special rows hold nothing else, and have no thumbnail: `{kind, tooComplex: true}` and `{kind, tooLarge: true}`. Both are tagged `quake` and `quake-map` only. Neither is run again until the file or the analyzer version changes.
 - `brushes` and `faces` count what the reader kept; `droppedBrushes` adds the geometry reasons (`non-finite`, `collinear`, `out-of-bounds`, `open`, `too-few-faces`) and the reader's (`too-many-faces`, `empty`). With `boundsPartial`, geometry stopped early and later brushes were not judged.
 - `playerStarts` counts the three spawn classes of §4.4. `spawn` is null without a start that has a usable origin. `origin` is the entity's, without the eye height.
 - `variant`: the `Format` or `Game` header hint, else patches or brush primitives (`quake3`), else three (`quake2`) or one (`hexen2`) extra numbers on **every** face.
@@ -613,7 +619,7 @@ approximateUvFaces, warnings [{kind, count, lines}], truncated, ranIn ('worker' 
 
 `quake-bsp`: version, counts, bounds, entities, classnames, textures `[{name, width, height, embedded}]`, wads, worldspawn keys, hasLightmaps, hasVis, bspxLumps. Others: the fields listed in §1.
 
-**Rules:** cap strings with `capText` and lists with `LIMITS.storedKeys` [repo]; store histograms as arrays and look things up with `Map`, never plain objects keyed by file content; **store WAD and mod file names only, never the raw `wad` or `_tb_def` values** (absolute paths reveal user names, and [repo] metadata and analyzer errors are shown on the file page and readable through the REST API). The same applies to `warnings` and thrown error text: never interpolate a raw reference, catch `OffLimitsRefError`, and cover this with a fixture. Bounds come from built geometry; if the work budget runs out, mark them partial. The map analyzer will also return a thumbnail (§2.10; not yet, that is step 4).
+**Rules:** cap strings with `capText` and lists with `LIMITS.storedKeys` [repo]; store histograms as arrays and look things up with `Map`, never plain objects keyed by file content; **store WAD and mod file names only, never the raw `wad` or `_tb_def` values** (absolute paths reveal user names, and [repo] metadata and analyzer errors are shown on the file page and readable through the REST API). The same applies to `warnings` and thrown error text: never interpolate a raw reference, catch `OffLimitsRefError`, and cover this with a fixture. Bounds come from built geometry; if the work budget runs out, mark them partial (the thumbnail then shows the brushes that were built). The map analyzer also returns a thumbnail (§2.10).
 
 ---
 

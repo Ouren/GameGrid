@@ -35,6 +35,17 @@ describe('worker bundles', () => {
     expect(entries).toEqual(expect.arrayContaining(['fbxScan.worker.ts', 'quakeMap.worker.ts']))
   })
 
+  // The thumbnail is drawn in the Quake worker and encoded by its caller (docs/engines/quake.md §2.10).
+  it('the Quake worker carries the rasterizer and not sharp', async () => {
+    const result = await bundle(path.join(FOLDER, 'quakeMap.worker.ts'))
+    const inputs = Object.keys(result.metafile.inputs)
+    expect(inputs).toContain('src/engine/quake/thumbnail.ts')
+    expect(inputs.filter((f) => /(^|\/)(node_modules\/(sharp|@img)\/|analysis\/)/.test(f))).toEqual([])
+    const imports = [...Object.values(result.metafile.inputs), ...Object.values(result.metafile.outputs)].flatMap((o) => o.imports.map((i) => i.path))
+    expect(imports.filter((p) => /sharp|@img/.test(p))).toEqual([])
+    expect(result.outputFiles[0]!.text).not.toMatch(/sharp|@img\//)
+  })
+
   it.each(entries)('%s takes only engine and worker sources, and imports only Node built-ins', async (name) => {
     const result = await bundle(path.join(FOLDER, name))
     expect(result.warnings).toEqual([])

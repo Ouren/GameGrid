@@ -68,6 +68,8 @@ export const QUAKE_WORKER_HEAP_MB = 1024
 export interface QuakeMapOutcome {
   tags: string[]
   metadata: (QuakeMapMetadata & { ranIn: 'worker' | 'inline' }) | { kind: 'quake-map'; tooComplex: true }
+  /** The thumbnail's raw RGBA, or null without one. A tooComplex outcome has no such field. */
+  image?: Uint8Array | null
 }
 
 export interface QuakeOffloadOptions {
@@ -75,6 +77,7 @@ export interface QuakeOffloadOptions {
   timeoutMs?: number
   deadlineMs?: number
   workBudget?: number
+  pixelBudget?: number
   /** Used when the pool is created, so it takes effect after closeWorkers(). */
   heapMb?: number
   /** How an earlier run on these same bytes was stopped. Only a second stop of that kind is final. */
@@ -115,16 +118,16 @@ function quakePool(dir: string, heapMb: number): WorkerPool {
  */
 export async function offloadQuakeMap(bytes: Uint8Array, signal?: AbortSignal, options: QuakeOffloadOptions = {}): Promise<QuakeMapOutcome> {
   if (signal?.aborted) throw new JobCancelledError()
-  const { workBudget, deadlineMs = QUAKE_DEADLINE_MS, timeoutMs = QUAKE_WORKER_TIMEOUT_MS, heapMb = QUAKE_WORKER_HEAP_MB } = options
+  const { workBudget, pixelBudget, deadlineMs = QUAKE_DEADLINE_MS, timeoutMs = QUAKE_WORKER_TIMEOUT_MS, heapMb = QUAKE_WORKER_HEAP_MB } = options
   const dir = process.env.GG_WORKER_DIR
   if (!dir) {
-    const result: QuakeMapAnalysis = analyzeQuakeMap(bytes, { workBudget, deadline: { now: () => performance.now(), limitMs: deadlineMs } })
-    return { tags: result.tags, metadata: { ...result.metadata, ranIn: 'inline' } }
+    const result: QuakeMapAnalysis = analyzeQuakeMap(bytes, { workBudget, pixelBudget, deadline: { now: () => performance.now(), limitMs: deadlineMs } })
+    return { tags: result.tags, metadata: { ...result.metadata, ranIn: 'inline' }, image: result.image }
   }
   // A message copies the whole buffer behind a view, so a view into a larger one gets its own first.
   const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes)
   try {
-    return await quakePool(dir, heapMb).run<QuakeMapOutcome>({ bytes: own, workBudget, deadlineMs }, { signal, timeoutMs })
+    return await quakePool(dir, heapMb).run<QuakeMapOutcome>({ bytes: own, workBudget, pixelBudget, deadlineMs }, { signal, timeoutMs })
   } catch (e) {
     if (e instanceof JobCancelledError || signal?.aborted) throw new JobCancelledError()
     if (e instanceof WorkerTimeoutError) {
