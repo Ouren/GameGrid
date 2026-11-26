@@ -56,6 +56,20 @@ const subjectOf = (message: string) => message.split('\n', 1)[0].slice(0, 200)
  */
 const mentionsNumber = (col: SQL, prefix: string, n: number): SQL => sql`(${col} GLOB ${`*${prefix}${n}[^0-9]*`} OR ${col} GLOB ${`*${prefix}${n}`})`
 
+/**
+ * Text that can point at issue `repo`#`n` (review 9, scoped by repo before any LIMIT):
+ *  - in the issue's own repo (`home` true): a bare #n, or its /issues/n or /pull/n URL;
+ *  - in any other connected repo: only an explicit owner/repo#n or the full URL, matched in
+ *    lower case (repo names compare case-insensitively; isRepoName keeps GLOB's * ? [ out of them).
+ */
+function pointsAtIssue(col: SQL, repo: string, n: number, home: boolean): SQL {
+  const lower = repo.toLowerCase()
+  const lc = sql`lower(${col})`
+  const explicit = sql`(${mentionsNumber(lc, `${lower}#`, n)} OR ${mentionsNumber(lc, `github.com/${lower}/issues/`, n)} OR ${mentionsNumber(lc, `github.com/${lower}/pull/`, n)})`
+  if (!home) return explicit
+  return sql`(${mentionsNumber(col, '#', n)} OR ${mentionsNumber(col, '/issues/', n)} OR ${mentionsNumber(col, '/pull/', n)})`
+}
+
 /** Commits that reference the task, newest first. Issue mentions count only in commits of connected repos (§5). */
 export async function commitsForTask(payload: Payload, taskId: number): Promise<TaskCommit[]> {
   const task = (await payload.findByID({ collection: 'tasks', id: taskId, depth: 0 }).catch(() => null)) as unknown as Doc | null
@@ -87,8 +101,8 @@ export async function commitsForTask(payload: Payload, taskId: number): Promise<
     const rows = repos.length
       ? await db.all<Row>(
           sql`SELECT c.oid, c.message, c.author_name, c.authored_at, r.github_repo FROM git_commits c JOIN git_repos r ON r.id = c.repo_id
-              WHERE lower(r.github_repo) IN (${connected})
-                AND (${mentionsNumber(sql`c.message`, '#', number)} OR ${mentionsNumber(sql`c.message`, '/issues/', number)} OR ${mentionsNumber(sql`c.message`, '/pull/', number)})
+              WHERE (lower(r.github_repo) = ${repo.toLowerCase()} AND ${pointsAtIssue(sql`c.message`, repo, number, true)})
+                 OR (lower(r.github_repo) IN (${connected}) AND lower(r.github_repo) != ${repo.toLowerCase()} AND ${pointsAtIssue(sql`c.message`, repo, number, false)})
               ORDER BY c.authored_at DESC LIMIT ${LINKED_LIST_MAX}`,
         )
       : []
@@ -116,7 +130,8 @@ export async function pullsForTask(payload: Payload, taskId: number): Promise<Ta
   const rows = await rowReader(payload).all<{ repo: string; number: number; title: string; state: string; url: string; body_markdown: string | null }>(
     sql`SELECT repo, number, title, state, url, body_markdown FROM remote_items
         WHERE connection_id = ${linked.conn.id} AND kind = 'pull'
-          AND (${mentionsNumber(t, '#', number)} OR ${mentionsNumber(b, '#', number)} OR ${mentionsNumber(b, '/issues/', number)})
+          AND ((lower(repo) = ${repo.toLowerCase()} AND (${pointsAtIssue(t, repo, number, true)} OR ${pointsAtIssue(b, repo, number, true)}))
+            OR (lower(repo) != ${repo.toLowerCase()} AND (${pointsAtIssue(t, repo, number, false)} OR ${pointsAtIssue(b, repo, number, false)})))
         ORDER BY number DESC LIMIT ${LINKED_LIST_MAX}`,
   )
   const out: TaskPull[] = []

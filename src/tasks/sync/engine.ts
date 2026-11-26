@@ -183,31 +183,42 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
 }
 
 /**
- * Applies mirror items to the tasks linked to them. One task that cannot take the remote values
- * (it fails validation) is recorded on its link as syncState 'error' and never stops the others
- * (review 12). Returns how many tasks changed.
+ * Applies mirror items to the tasks linked to them, each link in ITS OWN transaction, after the
+ * page's mirror rows are committed. Payload rolls back the whole request transaction when any
+ * operation in it fails (updateByID calls killTransaction), so a task that fails validation must
+ * never share a transaction with other work: here it rolls back only its own task and link
+ * update, and is recorded on its link as syncState 'error' (lead S1 verification, finding 5/12).
+ * Returns how many tasks changed.
  */
-async function applyToLinked(payload: Payload, req: PayloadRequest, conn: Doc, items: Doc[], at: string): Promise<number> {
+async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string): Promise<number> {
   if (!items.length) return 0
-  const links = await find(payload, COLLECTIONS.links, { remoteItem: { in: items.map((i) => i.id) } }, req)
+  const links = await find(payload, COLLECTIONS.links, { remoteItem: { in: items.map((i) => i.id) } })
   if (!links.length) return 0
   const itemById = new Map(items.map((i) => [i.id, i]))
-  const known = await knownProfiles(payload, loginMapOf(conn), req)
+  const known = await knownProfiles(payload, loginMapOf(conn))
   let changed = 0
   for (const link of links) {
     const item = itemById.get(idOf(link.remoteItem) as number)
-    const task = (await one(payload, 'tasks', { id: { equals: idOf(link.task) } }, req)) as Doc | undefined
-    if (!item || !task) continue
-    const target = targetFields(item, task, loginMapOf(conn), known)
-    const changes = diffSynced(task, target)
+    if (!item) continue
     try {
-      if (changes.length) {
-        await withContext(req, remoteCtx(), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
-        changed++
-      }
-      await payload.update({ collection: COLLECTIONS.links as never, id: link.id, data: { base: target, syncState: 'linked', lastSyncedAt: at, lastError: null } as never, req, depth: 0 })
+      const did = await inTransaction(payload, async (req) => {
+        // The link may have gone meanwhile (unlink, repo removed): then there is nothing to apply.
+        const live = await one(payload, COLLECTIONS.links, { id: { equals: link.id } }, req)
+        const task = live ? await one(payload, 'tasks', { id: { equals: idOf(live.task) } }, req) : undefined
+        if (!live || !task) return false
+        const target = targetFields(item, task, loginMapOf(conn), known)
+        const changes = diffSynced(task, target)
+        if (changes.length) {
+          await withContext(req, remoteCtx(), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
+        }
+        await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { base: target, syncState: 'linked', lastSyncedAt: at, lastError: null } as never, req, depth: 0 })
+        return changes.length > 0
+      })
+      if (did) changed++
     } catch (e) {
-      await payload.update({ collection: COLLECTIONS.links as never, id: link.id, data: { syncState: 'error', lastError: errorText(e) } as never, req, depth: 0 })
+      await payload
+        .update({ collection: COLLECTIONS.links as never, where: { id: { equals: link.id } } as never, data: { syncState: 'error', lastError: errorText(e) } as never, depth: 0 })
+        .catch(() => undefined)
     }
   }
   return changed
@@ -298,18 +309,18 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
         continue
       }
       const at = now().toISOString()
+      // The page's mirror rows commit on their own. Then each linked task in its own transaction.
+      // The cursor moves LAST, so a crash or failure in between only re-reads the page next pass.
       const status = await inTransaction(payload, async (req) => {
         const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
-        if (!current) return 'gone' as const
-        if (!reposOf(current).some((r) => r.fullName === repo.fullName)) return 'removed' as const
-        const docs = await upsertItems(payload, req, conn.id, page.items, at)
-        result.tasksChanged += await applyToLinked(payload, req, current, docs, at)
-        const cursors = { ...cursorOf(current), [repo.fullName]: page.cursor }
-        await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { cursor: cursors } as never, req, depth: 0 })
-        return 'ok' as const
+        if (!current) return { state: 'gone' as const }
+        if (!reposOf(current).some((r) => r.fullName === repo.fullName)) return { state: 'removed' as const }
+        return { state: 'ok' as const, current, docs: await upsertItems(payload, req, conn.id, page.items, at) }
       })
-      if (status === 'gone') return { ...result, state: 'gone' }
-      if (status === 'ok') {
+      if (status.state === 'gone') return { ...result, state: 'gone' }
+      if (status.state === 'ok') {
+        result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
+        await saveRepoCursor(payload, conn.id, repo.fullName, page.cursor)
         result.items += page.items.length
         result.more ||= page.more
       }
@@ -318,8 +329,10 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
       if (e instanceof ProviderError && ACCOUNT_LEVEL.has(kind)) {
         if (kind === 'rate_limited') {
           // Waiting is not a failure: keep the connection's state, say when to come back.
-          await setConn({ state: 'idle', lastError: 'rate_limited' })
-          return { ...result, state: 'waiting', error: kind, retryAt: (e.retryAt ?? new Date(now().getTime() + 60_000)).toISOString() }
+          const retryAt = new Date(Math.max((e.retryAt ?? new Date(0)).getTime(), now().getTime() + 60_000)).toISOString()
+          // The UI shows when sync resumes: lastError carries the time (the state stays idle: not a failure).
+          await setConn({ state: 'idle', lastError: `rate_limited until ${retryAt}` })
+          return { ...result, state: 'waiting', error: kind, retryAt }
         }
         await setConn({ state: 'needs-signin', lastError: kind })
         return { ...result, state: 'needs-signin', error: kind }
@@ -328,12 +341,30 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
       await saveRepoCursor(payload, conn.id, repo.fullName, { ...before, error: kind, errorAt: now().toISOString() })
     }
   }
+  // Links whose last apply failed get another try from the mirror, so a refused update is never
+  // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
+  result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
   const failed = Object.keys(repoErrors).length
   const allFailed = tried > 0 && failed === tried
-  const state = allFailed ? 'error' : 'idle'
+  // A non-provider fault (a database error, a bug) is never hidden as a repo problem: it fails the pass.
+  const internal = Object.values(repoErrors).includes('internal')
+  const state = allFailed || internal ? 'error' : 'idle'
   const lastError = failed ? (allFailed ? Object.values(repoErrors)[0] : `${failed} of ${tried} repos failed`) : null
   await setConn({ state, lastPolledAt: now().toISOString(), lastError })
   return { ...result, state, ...(failed ? { repoErrors, error: lastError ?? undefined } : {}) }
+}
+
+export const RETRY_ERRORED_MAX = 50
+
+/** Re-applies the mirror to links in syncState 'error' (at most 50 a pass). Missing items are left alone. */
+async function retryErroredLinks(payload: Payload, connectionId: number, at: string): Promise<number> {
+  const current = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!current) return 0
+  const errored = (await find(payload, COLLECTIONS.links, { and: [{ connection: { equals: connectionId } }, { syncState: { equals: 'error' } }] })).slice(0, RETRY_ERRORED_MAX)
+  if (!errored.length) return 0
+  const connected = new Set(reposOf(current).map((r) => r.fullName))
+  const items = (await find(payload, COLLECTIONS.items, { id: { in: errored.map((l) => idOf(l.remoteItem)) } })).filter((i) => !i.missing && connected.has(String(i.repo)))
+  return applyToLinked(payload, current, items, at)
 }
 
 /** Saves one repo's cursor into the stored map (merged, never a stale snapshot), if it is still connected. */
@@ -611,16 +642,19 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
     const at = now().toISOString()
     try {
       const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
-      await inTransaction(payload, async (req) => {
-        if ('item' in got) {
-          const docs = await upsertItems(payload, req, conn.id, [got.item], at)
-          await applyToLinked(payload, req, conn, docs, at)
-        } else {
+      const docs = await inTransaction(payload, async (req) => {
+        // The same re-read as a sync page: never bring back a removed repo's or a gone connection's rows.
+        const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
+        if (!current || !reposOf(current).some((r) => r.fullName === String(item.repo))) return null
+        if ('item' in got) return upsertItems(payload, req, conn.id, [got.item], at)
+        {
           missing++
           await payload.update({ collection: COLLECTIONS.items as never, id: item.id, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
           await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'remote-missing', lastError: got.reason } as never, req, depth: 0 })
         }
+        return null
       })
+      if (docs) await applyToLinked(payload, conn, docs, at)
     } catch (e) {
       // The account or a rate limit ends the reconcile; anything else is that item's problem only (review 13).
       if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) throw e

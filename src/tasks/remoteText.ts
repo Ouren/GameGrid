@@ -9,9 +9,9 @@ import { NOTE_LIMITS, validateNoteBody } from '../model/noteBody'
 import type { NoteDoc } from '../model/noteBody'
 import { TASK_LIMITS } from './constants'
 
-// C0 and C1 controls (but not tab/newline in bodies), DEL, bidi embeddings, overrides and isolates.
-const LINE_BAD = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
-const ONE_LINE_BAD = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
+// C0 and C1 controls (but not tab/newline in bodies), DEL, bidi embeddings, overrides, isolates and marks.
+const LINE_BAD = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g
+const ONE_LINE_BAD = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g
 
 /** Drops a lone surrogate (half an emoji) so the text is well-formed. */
 const wellFormed = (s: string) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')

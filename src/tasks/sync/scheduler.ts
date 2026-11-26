@@ -106,6 +106,9 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     try {
       r = await syncConnection(deps, conn.id)
     } catch (e) {
+      // The pass threw after marking the connection 'polling': clear that, or every later tick would
+      // skip it as busy (lead S1 verification). 'error' is retried and counts toward the pause.
+      await setState(conn.id, 'error')
       if (e instanceof ProviderError && e.kind === 'rate_limited') {
         waitFor(s, e.retryAt, t)
         return

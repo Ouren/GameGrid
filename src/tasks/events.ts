@@ -7,7 +7,7 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import { readProfileCookie } from '../profiles'
 import { TASK_LIMITS } from './constants'
-import { capUtf8 } from './remoteText'
+import { capUtf8, sliceWhole } from './remoteText'
 import { idOf, idsOf } from './validate'
 
 type Doc = Record<string, unknown>
@@ -61,7 +61,10 @@ export function keptDescription(old: unknown): unknown {
       for (const c of node.content ?? []) walk(c)
     }
     walk(blocks[0])
-    const text = capUtf8(texts.join(' '), KEPT_DESCRIPTION_MAX - 1024)
+    // Capped on the SERIALISED size: quotes, backslashes and control characters grow in JSON.
+    let text = capUtf8(texts.join(' '), KEPT_DESCRIPTION_MAX)
+    const fits = (s: string) => size({ truncated: true, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: s }] }] } }) <= KEPT_DESCRIPTION_MAX
+    while (text && !fits(text)) text = sliceWhole(text, Math.floor(text.length * 0.9))
     if (text) doc.content.push({ type: 'paragraph', content: [{ type: 'text', text }] })
   }
   return { truncated: true, doc }
