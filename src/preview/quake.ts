@@ -1,9 +1,10 @@
 /**
- * The preview source of a Quake `.map` (docs/engines/quake.md §2.8) and where its loose-image
- * textures are (§2.9, then §2.5 step 3). Everything comes from the file index and stored analysis
- * rows; the only bytes read are the map's `.map.import`, by findFuncGodotScenes. Texture names and
- * Godot settings are untrusted: they reach the disk only as FileAccess references, encoded so that
- * '%', '?' and '#' are literal. WAD textures are not looked up yet.
+ * The preview sources of a Quake `.map` and of a `.wad` (docs/engines/quake.md §2.8): where a map's
+ * WADs and palette are (§2.5 steps 1 and 2, quakeWads.ts) and its loose-image textures (§2.9, then
+ * §2.5 step 3). Everything comes from the file index and stored analysis rows; the only bytes read
+ * are the map's `.map.import`, by findFuncGodotScenes. No WAD is opened here: the browser reads it by
+ * ranges. Texture names and Godot settings are untrusted: they reach the disk only as FileAccess
+ * references, encoded so that '%', '?' and '#' are literal.
  *
  * This runs inside a page request, so the work is bounded in references and in time. A lookup that
  * fails or is too slow costs textures, never the preview.
@@ -18,7 +19,11 @@ import { SURFACE } from '@/engine/quake/geometryTypes'
 import { isCodeFile } from '@/lib/codeFiles'
 import type { FileAccess, FileDoc } from '@/storage/fileAccess'
 
+import { deadline, within, YIELD_MS } from './quakeDeadline'
+import { findQuakePalette, findQuakeTextureFiles, QUAKE_WAD_LOOKUP, type QuakeTextureFiles } from './quakeWads'
 import type { PreviewSource } from './types'
+
+export { deadline, within } from './quakeDeadline'
 
 export const QUAKE_TEXTURE_LOOKUP = {
   /** Texture names taken from the stored row. */
@@ -35,12 +40,13 @@ export const QUAKE_TEXTURE_LOOKUP = {
   /** Time for everything, the FuncGodot folder included. */
   totalMs: 6000,
   /** After this long the search lets the server's other work run before going on. */
-  yieldMs: 15,
+  yieldMs: YIELD_MS,
   /** Settings resources looked at when no scene names one. More than this is "not exactly one". */
   settingsRows: 200,
 } as const
 
 export interface QuakeLookupLimits {
+  /** References for loose images. The WAD search has a cap of its own (QUAKE_WAD_LOOKUP.refs). */
   refs?: number
   joinMs?: number
   totalMs?: number
@@ -76,7 +82,6 @@ interface Row {
 
 const TOO_LARGE = 'too large to preview (over 64 MB)'
 const SETTINGS_CLASS = 'FuncGodotMapSettings'
-const MAX_WADS = 64
 const none = (reason: string): PreviewSource => ({ kind: 'none', reason })
 const record = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
@@ -112,40 +117,6 @@ export function relativeFolderRef(mapRelPath: string, folderRelPath: string): st
   let common = 0
   while (common < from.length && common < to.length && from[common]!.normalize('NFC') === to[common]!.normalize('NFC')) common++
   return '../'.repeat(from.length - common) + to.slice(common).map((s) => `${literalRef(s)}/`).join('')
-}
-
-/** `work`, or a rejection as soon as `signal` aborts. The work itself is left to stop by itself. */
-export function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const stop = () => reject(new Error('the lookup took too long'))
-    if (signal.aborted) stop()
-    else signal.addEventListener('abort', stop, { once: true })
-    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
-  })
-}
-
-/**
- * A time limit that is looked at, not waited for: a chain of database queries can settle in
- * microtasks alone, where no timer ever fires. Now and then it also lets the server's other work run.
- * The returned check throws once the time is spent.
- */
-export function deadline(limitMs: number): () => Promise<void> {
-  const end = performance.now() + limitMs
-  let yielded = performance.now()
-  return async () => {
-    if (performance.now() - yielded >= QUAKE_TEXTURE_LOOKUP.yieldMs) {
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      yielded = performance.now()
-    }
-    if (performance.now() >= end) throw new LookupTimeoutError()
-  }
-}
-
-class LookupTimeoutError extends Error {
-  override name = 'LookupTimeoutError'
-  constructor() {
-    super('the lookup took too long')
-  }
 }
 
 // ------------------------------------------------------------------ the FuncGodot texture folder
@@ -302,9 +273,38 @@ async function textures(payload: Payload, access: FileAccess, map: MapFile, name
   return { found: result.found, incomplete: gaveUp || result.incomplete }
 }
 
-// ------------------------------------------------------------------ the source
+// ------------------------------------------------------------------ the WADs and the palette
 
-const strings = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.slice(0, max).filter((s): s is string => typeof s === 'string') : [])
+const rawUrl = (id: Id) => `/files/${id}/raw`
+
+type MapSource = Extract<PreviewSource, { kind: 'quake-map' }>
+type WadFields = Pick<MapSource, 'wads' | 'paletteUrl' | 'paletteUnsearched' | 'missingWads' | 'unsearchedWads' | 'wadSearchStopped'>
+
+const NO_WADS: QuakeTextureFiles = { wads: [], missing: [], unsearched: [], refused: [], stoppedEarly: false, palette: { state: 'none' } }
+
+/** What the browser needs to read the map's WADs: app routes and file names, nothing else. */
+async function wadFields(access: FileAccess, map: MapFile, data: Record<string, unknown>, totalMs: number, leftMs: number): Promise<WadFields> {
+  // A map that lists no WAD has no use for a palette either, so nothing is looked for.
+  const listed: unknown[] = Array.isArray(data.wads) ? data.wads : []
+  // At most half of the request's time, so that loose images always have theirs, and never more than
+  // is left of it: the search has a clock of its own, which must not outlast the request's.
+  const found = listed.length === 0 ? NO_WADS : await findQuakeTextureFiles(access, map, data, { totalMs: Math.min(QUAKE_WAD_LOOKUP.totalMs, totalMs / 2, leftMs) })
+  // A name that is not a .wad file name is never looked for, so it was not searched either.
+  const notSearched = new Set([...found.unsearched, ...found.refused])
+  // The first place in the list where a WAD may be that nobody looked at.
+  const gap = Math.min(Infinity, ...[...notSearched].map((name) => listed.indexOf(name)))
+  const out: WadFields = {
+    wads: found.wads.map((w) => ({ name: w.name, url: rawUrl(w.fileRecordId), ...(w.position > gap ? { afterUnsearched: true } : {}) })),
+    missingWads: found.missing,
+    unsearchedWads: listed.filter((name): name is string => typeof name === 'string' && notSearched.delete(name)),
+  }
+  if (found.stoppedEarly) out.wadSearchStopped = true
+  if (found.palette.state === 'found') out.paletteUrl = rawUrl(found.palette.fileRecordId)
+  else if (found.palette.state === 'unsearched') out.paletteUnsearched = true
+  return out
+}
+
+// ------------------------------------------------------------------ the sources
 
 /** `file` is a present, non-code record with the extension `map`. `limits` are only changed by tests. */
 export async function quakeMapSource(payload: Payload, file: MapFile, deps: QuakePreviewDeps = {}, limits: QuakeLookupLimits = {}): Promise<PreviewSource> {
@@ -323,6 +323,7 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
   const { access } = deps
   if (!access) return none('preview unavailable')
   const totalMs = limits.totalMs ?? QUAKE_TEXTURE_LOOKUP.totalMs
+  const started = performance.now()
   const total = AbortSignal.timeout(totalMs)
   const totalCheck = deadline(totalMs)
   try {
@@ -332,6 +333,9 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
     // A folder that cannot be opened. A slow one is left to the lookup, which will report itself incomplete.
     if (!total.aborted) return none('preview unavailable')
   }
+
+  // First: WAD textures come before loose images, and this search is small.
+  const wads = await wadFields(access, file, data, totalMs, total.aborted ? 0 : Math.max(0, totalMs - (performance.now() - started)))
 
   const listed = Array.isArray(data.textures) ? data.textures.slice(0, QUAKE_TEXTURE_LOOKUP.names) : []
   const names = [...new Set(listed.flatMap((t) => textureRefName(record(t)?.name) ?? []))]
@@ -343,13 +347,36 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
   const out: Extract<PreviewSource, { kind: 'quake-map' }> = {
     kind: 'quake-map',
     name: file.name,
-    url: `/files/${file.id}/raw`,
+    url: rawUrl(file.id),
     fileRecordId: file.id,
-    textures: result.found.map((t) => ({ name: t.name, url: `/files/${t.id}/raw` })),
-    wads: strings(data.wads, MAX_WADS),
+    textures: result.found.map((t) => ({ name: t.name, url: rawUrl(t.id) })),
+    ...wads,
   }
   if (result.incomplete || data.texturesTruncated === true || (Array.isArray(data.textures) && data.textures.length > QUAKE_TEXTURE_LOOKUP.names)) {
     out.texturesIncomplete = true
   }
+  return out
+}
+
+/**
+ * The texture sheet of a `.wad` (a present, non-code record with the extension `wad`). The browser
+ * reads the WAD by ranges, so its size needs no cap of its own: what is asked for and what is
+ * decoded are capped there. The palette is looked for from the WAD's own folder.
+ */
+export async function quakeWadSource(payload: Payload, file: MapFile, deps: QuakePreviewDeps = {}): Promise<PreviewSource> {
+  if (deps.inCompare) return none('WAD texture sheets are not available in Compare yet')
+  const row = (await rowsOf(payload, file.id)).find((r) => r.analyzer === 'quake-wad')
+  // A .wad with another magic, such as Doom's, gets no row.
+  const unknown = 'not analyzed yet, or not a Quake or Half-Life WAD'
+  if (!row) return none(unknown)
+  if (row.error) return none(`could not analyse this file: ${String(row.error).slice(0, 200)}`)
+  if (record(row.data)?.kind !== 'quake-wad') return none(unknown)
+
+  const { access } = deps
+  if (!access) return none('preview unavailable')
+  const palette = await findQuakePalette(access, file)
+  const out: Extract<PreviewSource, { kind: 'quake-wad' }> = { kind: 'quake-wad', name: file.name, url: rawUrl(file.id), fileRecordId: file.id }
+  if (palette.state === 'found') out.paletteUrl = rawUrl(palette.fileRecordId)
+  else if (palette.state === 'unsearched') out.paletteUnsearched = true
   return out
 }

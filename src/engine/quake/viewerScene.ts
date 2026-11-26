@@ -263,8 +263,10 @@ function outliersOf(geometry: QuakeGeometry): number {
 /** The surfaces that show a texture's picture. */
 const TEXTURED: ReadonlySet<Surface> = new Set<Surface>([SURFACE.normal, SURFACE.moving, SURFACE.liquid, SURFACE.cutout])
 
-export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly ViewerTextureSize[], options: ViewerSceneOptions = {}): ViewerScene {
-  const map = parseMap(bytes)
+/** `input` is the map's bytes, or the map already parsed from them (it is not changed). */
+export function buildViewerScene(input: Uint8Array | QuakeMap, textureSizes: readonly ViewerTextureSize[], options: ViewerSceneOptions = {}): ViewerScene {
+  // Only a parsed map has brushes counted: anything else goes to the parser, which refuses what is not bytes.
+  const map = input && 'brushCount' in input ? input : parseMap(input)
   const structure = mapStructure(map)
 
   const faceCounts = new Uint32Array(map.textureNames.length)

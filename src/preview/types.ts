@@ -7,11 +7,36 @@ export type PreviewSource =
   | { kind: 'image'; url: string }
   | { kind: 'video'; url: string; fps?: number; width?: number; height?: number; durationS?: number }
   /**
-   * A Quake .map, drawn by its own viewer: never a ModelSource, so it gets no 3D poster. `textures` are
-   * the loose images found, by stored texture name; `wads` the WAD file names the map lists, whose
-   * textures are not shown yet. `texturesIncomplete`: not every name was looked up everywhere.
+   * A Quake .map, drawn by its own viewer: never a ModelSource, so it gets no 3D poster. All URLs are
+   * app routes.
    */
-  | { kind: 'quake-map'; name: string; url: string; fileRecordId: string | number; textures: { name: string; url: string }[]; wads: string[]; texturesIncomplete?: boolean }
+  | {
+      kind: 'quake-map'
+      name: string
+      url: string
+      fileRecordId: string | number
+      /** The loose images found, by stored texture name. A WAD texture of the same name comes first. */
+      textures: { name: string; url: string }[]
+      /**
+       * The WADs found, by the file name the map lists, in its order: the first that holds a texture
+       * wins. `afterUnsearched`: an earlier WAD of the list was not searched.
+       */
+      wads: { name: string; url: string; afterUnsearched?: boolean }[]
+      /** The user's palette file, for WAD2 textures. Its bytes are checked by the browser. */
+      paletteUrl?: string
+      /** The search for a palette failed or stopped early: there may be one. */
+      paletteUnsearched?: boolean
+      /** WAD file names looked for in every folder and not found. */
+      missingWads: string[]
+      /** WAD file names not looked for everywhere: they may exist. */
+      unsearchedWads: string[]
+      /** A limit or a failure cut the WAD search, or the map lists more WADs than are read. */
+      wadSearchStopped?: boolean
+      /** Not every texture name was looked up everywhere as a loose image. */
+      texturesIncomplete?: boolean
+    }
+  /** The texture sheet of a .wad. Never a ModelSource. The palette is for a WAD2. */
+  | { kind: 'quake-wad'; name: string; url: string; fileRecordId: string | number; paletteUrl?: string; paletteUnsearched?: boolean }
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */
