@@ -30,7 +30,7 @@ export interface EnqueueAnalysisOptions {
 export function enqueueAnalysis(deps: AnalysisDeps, fileRecordId: string | number, opts: EnqueueAnalysisOptions = {}): JobHandle<RunReport> {
   const queue = opts.queue ?? getJobQueue()
   return queue.enqueue(analysisKindFor(opts.size), { key: String(fileRecordId), priority: opts.priority ?? 2 }, async ({ signal }) => {
-    const report = await runAnalysis(deps, fileRecordId)
+    const report = await runAnalysis(deps, fileRecordId, { signal })
     if (signal.aborted) throw new Error('analysis cancelled')
     return report
   })

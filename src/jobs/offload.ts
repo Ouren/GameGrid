@@ -25,18 +25,22 @@ function pool(): WorkerPool | undefined {
   }))
 }
 
+/** A stuck scan must not hold the only FBX worker for good. Far above what a file at the cap needs. */
+export const FBX_SCAN_TIMEOUT_MS = 120_000
+
 /**
  * Scans FBX bytes off the request path. The buffer's memory is transferred to the worker when it
  * covers the whole ArrayBuffer (the caller must not use `bytes` afterwards); otherwise it is copied.
- * Parse errors keep their name and message; a cancelled scan rejects with JobCancelledError.
+ * Parse errors keep their name and message; a cancelled scan rejects with JobCancelledError, and one
+ * past `timeoutMs` with WorkerTimeoutError. The in-thread path has neither limit.
  */
-export async function offloadFbxScan(bytes: Uint8Array, signal?: AbortSignal): Promise<FbxScan> {
+export async function offloadFbxScan(bytes: Uint8Array, signal?: AbortSignal, timeoutMs = FBX_SCAN_TIMEOUT_MS): Promise<FbxScan> {
   const p = pool()
   if (!p) return scanFbx(bytes)
   const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer
   const ab = whole ? (bytes.buffer as ArrayBuffer) : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
   try {
-    return await p.run<FbxScan>({ bytes: ab }, { transfer: [ab], signal })
+    return await p.run<FbxScan>({ bytes: ab }, { transfer: [ab], signal, timeoutMs })
   } catch (e) {
     if (e instanceof JobCancelledError) throw e
     if (e instanceof Error && /worker (exited|stopped)|ERR_WORKER|Cannot find module/i.test(e.message + e.name)) {

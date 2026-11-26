@@ -340,14 +340,18 @@ function parseWebm(head: Uint8Array): VideoInfo {
 
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
 
-/** Reads [start, start+length) and never keeps more than `length` bytes. */
+/**
+ * Reads [start, start+length) and never keeps more than `length` bytes. Every caller's length is
+ * capped (VIDEO_HEAD_BYTES, VIDEO_MOOV_MAX_BYTES, a box header), so a cancel waits for the range:
+ * cancelling a file stream mid-read crashed Node on Windows (see gamemaker.ts).
+ */
 async function readRange(access: FileAccess, id: FileDoc['id'], start: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
+  signal?.throwIfAborted()
   const reader = (await access.openRead(id, { start, end: start + length - 1 })).getReader()
   const out = new Uint8Array(length)
   let got = 0
   try {
     while (got < length) {
-      signal?.throwIfAborted()
       const { done, value } = await reader.read()
       if (done) break
       const part = value.subarray(0, length - got)
@@ -357,6 +361,7 @@ async function readRange(access: FileAccess, id: FileDoc['id'], start: number, l
   } finally {
     await reader.cancel().catch(() => undefined)
   }
+  signal?.throwIfAborted()
   return out.subarray(0, got)
 }
 
