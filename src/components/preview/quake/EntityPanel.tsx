@@ -10,8 +10,8 @@ import { ENTITY_LIMITS, type EntityTable } from '@/engine/quake/entities'
 import { EntityKeys } from './EntityKeys'
 import { classnameOf, familyText, filterEntities, listSummary, lowerClassnames, noGoToReason, pageOf, type Unshown } from './entityList'
 
-/** A page button that cannot be used must not look as if it could. */
-const unusable = { opacity: 0.45, cursor: 'default' } as const
+/** A page button that cannot be used must not look as if it could. Its focus ring keeps its full strength. */
+const unusable = { color: 'GrayText', borderColor: 'GrayText', cursor: 'default' } as const
 
 function unshownText(unshown: Unshown | null): string {
   if (!unshown) return ''

@@ -156,6 +156,10 @@ test('a Quake map: idle after loading, and again after a toggle, an orbit and th
   await page.getByTestId('quake-display').locator('summary').click()
   await expectIdle('map settings open')
   await expectRedrawThenIdle('highlight brush entities', () => page.getByTestId('quake-highlight').check())
+  // Closed before the drag: on a narrow picture (an earlier test narrows the window) the open panel
+  // covers the middle of it, and the drag would be the panel's.
+  await page.getByTestId('quake-display').locator('summary').click()
+  await expectIdle('map settings closed')
   await expectRedrawThenIdle('orbit', async () => {
     const box = (await canvas().boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)

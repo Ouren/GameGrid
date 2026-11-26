@@ -272,8 +272,10 @@ describe('the count above the list, in one and in many (UX/UI)', () => {
     const many = build(mapText([worldspawn([box([0, 0, 0], [64, 64, 16])]), ...Array.from({ length: 60 }, (_, i) => point('light', `${i} 0 0`))]))
     const html = renderToStaticMarkup(createElement(EntityPanel, { table: many.entities, notShown: () => null, onGoTo: () => {} }))
     const button = (id: string) => new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`).exec(html)![0]
-    expect(button('quake-entity-previous')).toMatch(/opacity:0\.45;cursor:default/)
-    expect(button('quake-entity-next')).not.toMatch(/opacity/)
+    // Text and border only: fading the whole button would fade its focus ring too.
+    expect(button('quake-entity-previous')).toContain('color:GrayText;border-color:GrayText;cursor:default')
+    expect(button('quake-entity-previous')).not.toContain('opacity')
+    expect(button('quake-entity-next')).not.toContain('GrayText')
   })
 })
 
