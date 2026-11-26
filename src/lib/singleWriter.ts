@@ -24,6 +24,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 
 import { createClient, type Client as LibsqlClient, type InArgs, type InStatement, type ResultSet } from '@libsql/client'
 
+import { mayPoison, recoverFailedStatements } from './recoveringClient'
+
 type MainClient = {
   transaction: (...args: unknown[]) => Promise<unknown>
   close: () => void
@@ -187,6 +189,15 @@ export interface SingleWriterStats {
 
 const BEGIN: Record<string, string> = { write: 'BEGIN IMMEDIATE', read: 'BEGIN DEFERRED', deferred: 'BEGIN DEFERRED' }
 
+/** Anything that is not plainly a read. A PRAGMA counts as a read: it is how settings are kept. */
+export function mayWrite(statement: unknown): boolean {
+  const text = typeof statement === 'string' ? statement : String((statement as { sql?: unknown } | null)?.sql ?? '')
+  const sql = text.replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/, '')
+  if (/^(select|pragma|explain|values)\b/i.test(sql)) return false
+  if (/^with\b/i.test(sql)) return /\b(insert|update|delete|replace)\b/i.test(sql)
+  return true
+}
+
 export function singleWriter(client: MainClient, opts: { url: string; busyTimeoutMs: number; waitMs?: number }): SingleWriterStats {
   if (client.__ggSingleWriter) return client.__ggSingleWriter
   const stats: SingleWriterStats = { transactions: 0, waited: 0, maxQueue: 0 }
@@ -194,7 +205,10 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
   const waitMs = opts.waitMs ?? 30_000
 
   const writer: LibsqlClient = createClient({ url: opts.url })
-  const ready = writer.execute(`PRAGMA busy_timeout = ${Math.floor(opts.busyTimeoutMs)}`).then(() => undefined)
+  const pragma = `PRAGMA busy_timeout = ${Math.floor(opts.busyTimeoutMs)}`
+  // A BEGIN refused as busy, like any failed statement, would otherwise poison it (recoveringClient).
+  const recovery = recoverFailedStatements(writer, { url: opts.url, pragmas: [pragma] })
+  const ready = writer.execute(pragma).then(() => undefined)
   ready.catch(() => undefined) // reported by the first transaction that awaits it
 
   let tail: Promise<void> = Promise.resolve()
@@ -241,20 +255,39 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
     }
     stats.transactions++
     let open = true
+    const connection = recovery.replaced
+    // Set when a failure takes the connection, and the transaction with it.
+    let lost: { error: unknown } | undefined
+    const gone = () => lost !== undefined || recovery.replaced !== connection
+    const lostError = () =>
+      Object.assign(new Error('An earlier statement of this transaction failed and ended it; nothing of it was saved', { cause: lost?.error }), {
+        code: 'TRANSACTION_LOST',
+      })
+    // Never run what is left of a lost transaction as separate writes that commit by themselves.
+    const stillInside = () => {
+      if (gone()) throw lostError()
+    }
+    const run = async <T>(method: 'execute' | 'executeMultiple', arg: unknown): Promise<T> => {
+      try {
+        return await recovery.guarded<T>(stillInside, method, arg)
+      } catch (e) {
+        if (mayPoison(e)) lost ??= { error: e }
+        throw e
+      }
+    }
     const finish = async (sql: 'COMMIT' | 'ROLLBACK') => {
       if (!open) return
       try {
+        if (gone()) {
+          if (sql === 'COMMIT') throw lostError()
+          return // rolled back with its connection: nothing is left to do
+        }
         // COMMIT goes through exec (executeMultiple), never a prepared statement: libsql 0.4.7
         // leaves a prepared COMMIT that failed un-reset, ROLLBACK or not. This one connection then
         // keeps its old snapshot, and as soon as anyone else writes, every later BEGIN fails with
         // SQLITE_BUSY_SNAPSHOT and its reads are stale, until a restart.
-        if (sql === 'COMMIT') await writer.executeMultiple(sql)
-        else await writer.execute(sql)
-      } catch (e) {
-        // A failed COMMIT leaves SQLite inside the transaction. This connection is shared by every
-        // later transaction, so end it now or nothing could ever be written again.
-        if (sql === 'COMMIT') await writer.execute('ROLLBACK').catch(() => undefined)
-        throw e
+        // A COMMIT that fails leaves SQLite inside the transaction; replacing the connection ends it.
+        await run(sql === 'COMMIT' ? 'executeMultiple' : 'execute', sql)
       } finally {
         open = false
         release()
@@ -266,19 +299,19 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
     return {
       execute: async (stmt: InStatement | string, args?: InArgs): Promise<ResultSet> => {
         check()
-        return typeof stmt === 'string' ? writer.execute({ sql: stmt, args: args ?? [] }) : writer.execute(stmt)
+        return run<ResultSet>('execute', typeof stmt === 'string' ? { sql: stmt, args: args ?? [] } : stmt)
       },
       batch: async (stmts: (InStatement | string)[]): Promise<ResultSet[]> => {
         const out: ResultSet[] = []
         for (const s of stmts) {
           check()
-          out.push(await writer.execute(s as InStatement))
+          out.push(await run<ResultSet>('execute', s))
         }
         return out
       },
       executeMultiple: async (sql: string) => {
         check()
-        return writer.executeMultiple(sql)
+        return run<void>('executeMultiple', sql)
       },
       commit: () => finish('COMMIT'),
       rollback: () => finish('ROLLBACK'),
@@ -286,6 +319,24 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
       get closed() {
         return !open
       },
+    }
+  }
+
+  // The gate: a write on the main connection takes its turn like a transaction. Otherwise it meets
+  // this process's own write lock, where waiting can only fail: the driver blocks the very thread
+  // that would COMMIT. Reads never wait.
+  const gated = client as unknown as Record<string, ((...args: unknown[]) => Promise<unknown>) | undefined>
+  for (const name of ['execute', 'batch', 'executeMultiple', 'migrate'] as const) {
+    const direct = gated[name]?.bind(client)
+    if (!direct) continue
+    gated[name] = async (...args) => {
+      if (name === 'execute' && !mayWrite(args[0])) return direct(...args)
+      const release = await acquire(txSignal.getStore())
+      try {
+        return await direct(...args)
+      } finally {
+        release()
+      }
     }
   }
 
