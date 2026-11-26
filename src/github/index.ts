@@ -1,5 +1,7 @@
 export { createGithubAdapter } from './adapter'
 export type { GithubAdapterDeps } from './adapter'
+export { createGithubBudget, getGithubBudget } from './budget'
+export type { GithubBudget } from './budget'
 export { createGithubPoller, DEFAULT_POLL_MS } from './poller'
 export type { GithubPoller, PollerState, PollerStatus } from './poller'
 export { GitHubError, MemoryTokenStore } from './types'

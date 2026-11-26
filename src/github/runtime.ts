@@ -6,6 +6,8 @@
 import type { Payload } from 'payload'
 
 import { createGithubAdapter } from './adapter'
+import { getGithubBudget } from './budget'
+import type { GithubBudget } from './budget'
 import { createGithubPoller } from './poller'
 import type { GithubPoller, PollerStatus } from './poller'
 import type { DeviceFlow, GitHostAdapter, TokenStore } from './types'
@@ -27,14 +29,29 @@ export interface StartGithubOptions {
   intervalMs?: number
 }
 
+/** Every response's rate-limit headers go to the shared budget. */
+const observed =
+  (base: typeof fetch, budget: GithubBudget): typeof fetch =>
+  async (input, init) => {
+    const res = await base(input, init)
+    budget.observe(Object.fromEntries(res.headers))
+    // A secondary limit can be a 403 with no retry-after; only the body tells it from a permission error.
+    if (res.status === 403 && !res.headers.has('retry-after') && res.headers.get('x-ratelimit-remaining') !== '0') {
+      const body = await res.clone().text().catch(() => '')
+      if (body.toLowerCase().includes('secondary rate limit')) budget.noteLimited('secondary')
+    }
+    return res
+  }
+
 export function startGithubPolling(payload: Payload, opts: StartGithubOptions): GitHostAdapter {
   stopGithubPolling()
+  const budget = getGithubBudget()
   const adapter = createGithubAdapter({
-    fetch: opts.fetch ?? fetch,
+    fetch: observed(opts.fetch ?? fetch, budget),
     tokens: opts.tokens,
     getClientId: opts.getClientId ?? (() => process.env.GG_GITHUB_CLIENT_ID),
   })
-  const poller = createGithubPoller({ payload, adapter, intervalMs: opts.intervalMs })
+  const poller = createGithubPoller({ payload, adapter, budget, intervalMs: opts.intervalMs })
   G.__ggGithub = { poller, adapter, tokens: opts.tokens }
   poller.start()
   return adapter

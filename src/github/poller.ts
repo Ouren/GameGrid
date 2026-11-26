@@ -8,11 +8,15 @@ import type { Payload } from 'payload'
 
 import { explicitRefs } from '../git/scan'
 import { storeCommitsForRepo } from '../git/sync'
+import { createGithubBudget } from './budget'
+import type { GithubBudget } from './budget'
 import { GitHubError } from './types'
 import type { GitHostAdapter } from './types'
 
 export const DEFAULT_POLL_MS = 5 * 60 * 1000
 const MAX_FAILURES = 3
+const MIN_LIMIT_WAIT_MS = 60_000
+const MAX_LIMIT_WAIT_MS = 60 * 60 * 1000
 
 export type PollerState = 'idle' | 'polling' | 'needs-signin' | 'not-configured' | 'paused'
 
@@ -28,6 +32,8 @@ export interface PollerDeps {
   payload: Payload
   adapter: GitHostAdapter
   intervalMs?: number
+  /** The app passes the shared budget (getGithubBudget); without one the poller keeps its own. */
+  budget?: GithubBudget
   now?: () => Date
   /** Injected for tests; defaults to setTimeout. Must return a cancel function. */
   schedule?: (fn: () => void, ms: number) => () => void
@@ -50,6 +56,7 @@ interface Loose {
 export function createGithubPoller(deps: PollerDeps) {
   const now = deps.now ?? (() => new Date())
   const intervalMs = deps.intervalMs ?? DEFAULT_POLL_MS
+  const budget = deps.budget ?? createGithubBudget()
   const schedule =
     deps.schedule ??
     ((fn, ms) => {
@@ -76,6 +83,13 @@ export function createGithubPoller(deps: PollerDeps) {
         lastSha: d.githubLastSha ?? undefined,
       }))
   }
+
+  /** A rate-limit wait from a header, made safe: invalid or already past becomes 60 s, and never over an hour. */
+  const limitWait = (until: Date): number => {
+    const ms = until.getTime() - now().getTime()
+    return ms > 0 ? Math.min(ms, MAX_LIMIT_WAIT_MS) : MIN_LIMIT_WAIT_MS // NaN fails the comparison too
+  }
+  const after = (ms: number): string => new Date(now().getTime() + ms).toISOString()
 
   async function pollRepo(r: RepoRow): Promise<void> {
     const page = await deps.adapter.listCommits(r.githubRepo, { etag: r.etag, untilOid: r.lastSha })
@@ -108,7 +122,7 @@ export function createGithubPoller(deps: PollerDeps) {
     delete status.failures[r.id]
     delete status.waitingUntil[r.id]
     // Remaining 0 on a good response: wait for the reset before the next call.
-    if (page.rateRemaining === 0 && page.rateResetAt) status.waitingUntil[r.id] = page.rateResetAt.toISOString()
+    if (page.rateRemaining === 0 && page.rateResetAt) status.waitingUntil[r.id] = after(limitWait(page.rateResetAt))
   }
 
   /** One pass over every linked repo. Safe to call by hand ("refresh now"). */
@@ -129,6 +143,7 @@ export function createGithubPoller(deps: PollerDeps) {
         for (const r of await linkedRepos()) {
           const wait = status.waitingUntil[r.id]
           if (wait && new Date(wait) > now()) continue
+          if (budget.waitMs(now()) > 0) break // shared with issue sync: nobody calls until it frees
           try {
             await pollRepo(r)
           } catch (e) {
@@ -142,7 +157,9 @@ export function createGithubPoller(deps: PollerDeps) {
               return
             }
             if (e instanceof GitHubError && kind === 'rate_limited' && e.retryAt) {
-              status.waitingUntil[r.id] = e.retryAt.toISOString() // waiting is not a failure
+              const ms = limitWait(e.retryAt)
+              status.waitingUntil[r.id] = after(ms) // waiting is not a failure
+              budget.noteLimited('primary', ms / 1000, now())
               continue
             }
             const n = (status.failures[r.id] ?? 0) + 1
@@ -175,7 +192,7 @@ export function createGithubPoller(deps: PollerDeps) {
       void tick()
         .catch(() => undefined)
         .finally(loop)
-    }, intervalMs)
+    }, intervalMs * budget.stretch(now()))
   }
 
   return {

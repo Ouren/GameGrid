@@ -19,9 +19,10 @@ export class GitReadError extends Error {
   }
 }
 
-const EXPLICIT = /\bGG-(\d{1,9})\b/g
+/** `GG-<n>` names a version, `GGT-<n>` a task ref. `\bGG-` can't match inside `GGT-`. */
+const EXPLICIT = /\b(GGT?)-(\d{1,9})\b/g
 export function explicitRefs(message: string): string[] {
-  return [...new Set([...message.matchAll(EXPLICIT)].map((m) => `GG-${Number(m[1])}`))]
+  return [...new Set([...message.matchAll(EXPLICIT)].map((m) => `${m[1]}-${Number(m[2])}`))]
 }
 
 type Ctx = { fs: PromiseFsClient; dir: string; gitdir: string }
