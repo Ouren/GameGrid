@@ -245,9 +245,15 @@ export async function findFuncGodotMaps(deps: FuncGodotDeps, sceneFileRecordId: 
       await pause()
       const byName = await payload.find({ collection: 'files', where: { and: [...mapWhere, { relPath: { in: asked } }] }, pagination: false, depth: 0 })
       for (const doc of byName.docs as FileDoc[]) if (possible(doc)) maps.set(doc.id, doc)
-      await pause()
-      const theirs = await payload.find({ collection: 'files', where: { and: [...importsOf(scene.sourceId), { relPath: { in: asked.map((p) => `${p}.import`) } }] }, pagination: false, depth: 0 })
-      for (const doc of theirs.docs as FileDoc[]) imports.set(doc.id, doc)
+    }
+    const keyOf = (doc: FileDoc): string => resKey(`res://${doc.relPath.slice(prefix.length)}`)
+    // A path can still be missed: its folder and file names may each be in another Unicode form. Only
+    // a name outside ASCII has forms, and then the maps are looked through, as the map's own page does.
+    const named = new Set([...maps.values()].map(keyOf))
+    const missed = new Set([...refs.paths].filter((key) => !named.has(key) && /[^\x00-\x7f]/.test(key)))
+    if (missed.size) {
+      const rest = await recordsOf(deps, mapWhere, { pageSize, limit: mapLimit }, pause, (doc) => possible(doc) && missed.has(keyOf(doc)))
+      for (const doc of rest.docs) maps.set(doc.id, doc)
     }
     // By uid, any map of the project may be the one.
     let importsCut = false
@@ -264,9 +270,10 @@ export async function findFuncGodotMaps(deps: FuncGodotDeps, sceneFileRecordId: 
     const imported = new Set([...imports.values()].map((d) => folded(d.relPath)))
     for (const d of imports.values()) if (d.status === 'present' && d.kind === 'file') exact.set(d.relPath.normalize('NFC'), d.id)
     for (const doc of maps.values()) {
-      const key = resKey(`res://${doc.relPath.slice(prefix.length)}`)
-      // A map named by path had its import asked for by name, so a cut list says nothing about it.
-      const maybe = imported.has(folded(`${doc.relPath}.import`)) || (importsCut && !refs.paths.has(key))
+      const key = keyOf(doc)
+      // The import of a map named by path is always looked up, by the same rule as on the map's page:
+      // which record that is depends on whether the folder tells upper from lower case.
+      const maybe = refs.paths.has(key) || imported.has(folded(`${doc.relPath}.import`)) || importsCut
       candidates.push({ doc, key, state: maybe ? 'unread' : 'not-func-godot' })
     }
   }

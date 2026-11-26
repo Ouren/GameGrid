@@ -557,10 +557,16 @@ async function clickOverview([fx, fy]: readonly number[]): Promise<void> {
 
 /** The camera within a click's accuracy of a map place: a pixel of the page is about a map unit. */
 async function expectNear([x, y, z]: readonly number[]): Promise<void> {
-  await expect.poll(async () => (await at())[2], { message: 'the height' }).toBeCloseTo(z!, 1)
-  const [gotX, gotY] = await at()
-  expect(Math.abs(gotX - x!), `x ${gotX}`).toBeLessThan(4)
-  expect(Math.abs(gotY - y!), `y ${gotY}`).toBeLessThan(4)
+  await expect
+    .poll(
+      async () => {
+        const [gotX, gotY, gotZ] = await at()
+        const near = Math.abs(gotX - x!) < 4 && Math.abs(gotY - y!) < 4 && Math.abs(gotZ - z!) < 0.05
+        return near ? 'there' : `at ${gotX} ${gotY} ${gotZ}`
+      },
+      { message: `the camera near ${x} ${y} ${z}` },
+    )
+    .toBe('there')
 }
 
 test('a click on the overview flies there, at eye height on the floor shown, without the pointer', async () => {

@@ -127,8 +127,8 @@ export function listSummary(shown: EntityPage, matches: number, total: number): 
 /** What keeps an entity of the list from being drawn: switches that are off, or the marker limit. */
 export type Unshown = { kind: 'off'; remedy: string } | { kind: 'no-marker' }
 
-/** How an entity's brushes are drawn: always, or only with a switch on. */
-const DRAWN = { always: 1, tool: 2, sky: 4 } as const
+/** How an entity's brushes are drawn: always, with one switch on, or only with both. */
+const DRAWN = { always: 1, tool: 2, sky: 4, toolAndSky: 8 } as const
 
 type Drawn = Pick<ViewerScene, 'batches' | 'ranges' | 'triggerEntity' | 'markers' | 'entities'>
 const drawnByScene = new WeakMap<ViewerScene['ranges'], { surfaces: Map<number, number>; marked: Set<number> }>()
@@ -144,7 +144,10 @@ function drawnOf(scene: Drawn) {
     const tool = batch.surface === SURFACE.tool || batch.surface === SURFACE.trigger
     for (; range < scene.ranges.length && scene.ranges[range]! < end; range += RANGE_STRIDE) {
       const entity = scene.ranges[range + 3]!
-      const bit = tool || scene.triggerEntity[entity] ? DRAWN.tool : batch.surface === SURFACE.sky ? DRAWN.sky : DRAWN.always
+      const needsTools = tool || Boolean(scene.triggerEntity[entity])
+      const needsSky = batch.surface === SURFACE.sky
+      // As writeVisibleIndices has it: a sky face of a trigger is drawn only with both switches on.
+      const bit = needsTools && needsSky ? DRAWN.toolAndSky : needsTools ? DRAWN.tool : needsSky ? DRAWN.sky : DRAWN.always
       surfaces.set(entity, (surfaces.get(entity) ?? 0) | bit)
     }
   }
@@ -158,17 +161,26 @@ export function notShown(scene: Drawn, row: number, filter: PickFilter): Unshown
   const entity = scene.entities.entity[row]!
   const { surfaces, marked } = drawnOf(scene)
   const off: string[] = []
+  const brush = Boolean(scene.entities.brush[row])
+  const bits = brush ? (surfaces.get(entity) ?? 0) : 0
+  // Nothing of it could ever be drawn: no layer and no switch is worth naming.
+  if (brush ? !bits : scene.entities.target[row] !== TARGET.origin) return null
   if (filter.hidden[entity]) off.push('its layer or group')
-  if (scene.entities.brush[row]) {
-    const bits = surfaces.get(entity) ?? 0
-    const visible = (bits & DRAWN.always) !== 0 || ((bits & DRAWN.tool) !== 0 && filter.showTools) || ((bits & DRAWN.sky) !== 0 && filter.showSky)
-    if (bits && !visible) {
-      const switches: string[] = []
-      if (bits & DRAWN.tool && !filter.showTools) switches.push('Show trigger and tool brushes')
-      if (bits & DRAWN.sky && !filter.showSky) switches.push('Show sky')
-      off.push(switches.join(' or '))
+  if (brush) {
+    const both = (bits & DRAWN.toolAndSky) !== 0
+    const visible =
+      (bits & DRAWN.always) !== 0 || ((bits & DRAWN.tool) !== 0 && filter.showTools) || ((bits & DRAWN.sky) !== 0 && filter.showSky) || (both && filter.showTools && filter.showSky)
+    if (!visible) {
+      const needed = [
+        ...(bits & DRAWN.tool && !filter.showTools ? [['Show trigger and tool brushes']] : []),
+        ...(bits & DRAWN.sky && !filter.showSky ? [['Show sky']] : []),
+      ]
+      // One switch is enough where some face needs only it; else every switch that is off is needed.
+      const alone = needed.map((one) => one[0]!)
+      const together = [...(filter.showTools ? [] : ['Show trigger and tool brushes']), ...(filter.showSky ? [] : ['Show sky'])]
+      off.push(alone.length ? alone.join(' or ') : together.join(' and '))
     }
-  } else if (scene.entities.target[row] === TARGET.origin) {
+  } else {
     if (!marked.has(entity) && marked.size >= Math.min(VIEWER_LIMITS.markers, scene.markers.entity.length)) return { kind: 'no-marker' }
     if (!filter.showMarkers) off.push('Show point entity markers')
   }

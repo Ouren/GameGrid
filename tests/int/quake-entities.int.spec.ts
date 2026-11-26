@@ -233,6 +233,20 @@ describe('an entity that is not drawn says so (UX/UI)', () => {
     expect(note(scene(), name, over)).toEqual({ kind: 'off', remedy })
   })
 
+  it('asks for both switches for sky faces of a trigger, which need both to be drawn', () => {
+    const s = build(mapText([worldspawn([box([0, 0, 0], [64, 64, 16])]), entity([['classname', 'trigger_once']], [box([100, 0, 0], [132, 32, 32], 'sky1')])]))
+    const noteOf = (over: object) => notShown(s, rowOf(s.entities, 'trigger_once'), pickFilter(s, { ...view(s), showTools: false, showSky: true, ...over }))
+    expect(noteOf({ showTools: true, showSky: true })).toBeNull()
+    expect(noteOf({ showTools: true, showSky: false })).toEqual({ kind: 'off', remedy: 'turn on Show sky' })
+    expect(noteOf({ showTools: false, showSky: true })).toEqual({ kind: 'off', remedy: 'turn on Show trigger and tool brushes' })
+    expect(noteOf({ showTools: false, showSky: false })).toEqual({ kind: 'off', remedy: 'turn on Show trigger and tool brushes and Show sky' })
+  })
+
+  it('promises nothing for an entity that no switch or layer could draw', () => {
+    const s = build(mapText([worldspawn([box([0, 0, 0], [64, 64, 16])]), tbLayer('1', 'Kept back', [['_tb_layer_hidden', '1']]), entity([['classname', 'trigger_relay'], ['_tb_layer', '1']])]))
+    expect(notShown(s, rowOf(s.entities, 'trigger_relay'), pickFilter(s, { ...view(s), showTools: false, showSky: true }))).toBeNull()
+  })
+
   it('says which point entities are past the marker limit', () => {
     const s = scene()
     const row = rowOf(s.entities, 'light')

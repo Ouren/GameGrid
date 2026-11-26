@@ -37,6 +37,12 @@ const FILES: Record<string, string> = {
   'game/maps/copy_b.map': simpleMap(),
   'game/maps/copy_b.map.import': importText('uid://dup'),
   'game/maps/plain.map': simpleMap(),
+  'game/maps/Cased.map': simpleMap(),
+  'game/maps/cased.map.import': importText('uid://cased'),
+  'game/maps/Cafe\u0301/niv\u00e9.map': simpleMap(),
+  'game/maps/Cafe\u0301/niv\u00e9.map.import': importText('uid://nive'),
+  'game/scenes/to-cased.tscn': scene(local('res://maps/Cased.map')),
+  'game/scenes/to-nive.tscn': scene(local('res://maps/Caf\u00e9/niv\u00e9.map')),
   'game/maps/other.map': simpleMap(),
   'game/maps/other.map.import': importText('uid://oth', 'something.else'),
   'game/web/app.js.map': simpleMap(),
@@ -342,6 +348,22 @@ describe('from a scene to its maps', () => {
     expect(cut).toMatchObject({ incomplete: true })
   })
 
+  it('follows the case rule of the folder for the import beside a map named by path, as the map page does', async () => {
+    // Only a folder that ignores case lets cased.map.import be the import of Cased.map.
+    const ignoresCase = fs.existsSync(path.join(env.root, 'GAME'))
+    const r = await mapsOf('game/scenes/to-cased.tscn')
+    expect(names(r)).toEqual(ignoresCase ? ['game/maps/Cased.map'] : [])
+    const back = await findFuncGodotScenes({ payload, access }, (await fileDoc('game/maps/Cased.map')).id)
+    const listed = back.kind === 'func-godot' ? await Promise.all(back.scenes.map((s) => relPathOf(s.fileRecordId))) : []
+    expect(listed.includes('game/scenes/to-cased.tscn')).toBe(ignoresCase)
+  })
+
+  it('finds a map whose folder and file names are in different Unicode forms', async () => {
+    const r = await mapsOf('game/scenes/to-nive.tscn')
+    expect(names(r).map((n) => n.normalize('NFC'))).toEqual(['game/maps/Caf\u00e9/niv\u00e9.map'])
+    expect(r).toMatchObject({ incomplete: false })
+  })
+
   it('finds a map named by its path however many other maps the folder holds', async () => {
     // With room for one record only, a scan would stop before it reached the named map.
     const r = await mapsOf('game/scenes/by-path.tscn', { mapLimit: 1, pageSize: 1 })
@@ -601,7 +623,8 @@ describe('how many queries', () => {
     console.log('queries on the fixture:', JSON.stringify(counts))
     expect(counts.noMapNode).toBe(2)
     expect(counts.byPath).toBeLessThanOrEqual(10)
-    // The imports of this project, one query each.
-    expect(counts.byUid).toBeLessThanOrEqual(14)
+    // One or two queries for each import of this project. The maps with a differently cased import and
+    // with mixed Unicode forms took it from 12 to 16, two each.
+    expect(counts.byUid).toBeLessThanOrEqual(16)
   })
 })
