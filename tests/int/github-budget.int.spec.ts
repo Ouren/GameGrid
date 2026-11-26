@@ -137,6 +137,27 @@ describe('commit poller on the shared budget (mocked API)', () => {
   })
 })
 
+describe('commit adapter feeds the shared budget (mocked API)', () => {
+  it('observes each response and asks the budget before the next page', async () => {
+    const gh = createMockGithub()
+    const pages = paginatedCommits(250)
+    gh.on(COMMITS_ROUTE, async (req) => {
+      const res = await pages(req)
+      const headers = new Headers(res.headers)
+      for (const [k, v] of Object.entries(limits(0, 600))) headers.set(k, v) // the first page spends the last call
+      return new Response(await res.text(), { status: res.status, headers })
+    })
+    const t = createTestBroker(gh.fetch, { start: NOW.getTime() })
+    const budget = createGithubBudget()
+    const adapter = createGithubAdapter({ broker: t.broker, budget, now: () => NOW })
+    await expect(adapter.listCommits(`${FAKE_OWNER}/${FAKE_REPO}`)).rejects.toMatchObject({ kind: 'rate_limited', retryAt: at(600_000) })
+    expect(gh.requests).toHaveLength(1) // page 2 was never asked for
+    expect(budget.waitMs(NOW)).toBe(600_000) // issue sync sees it too
+    await expect(adapter.listCommits(`${FAKE_OWNER}/${FAKE_REPO}`)).rejects.toMatchObject({ kind: 'rate_limited' })
+    expect(gh.requests).toHaveLength(1)
+  })
+})
+
 describe('commit message refs (contract tasks-t2 §5)', () => {
   it('keeps GG- (version) and GGT- (task) refs apart', () => {
     expect(explicitRefs('GGT-12 and GG-12, GGT-0012, ggt-3 XGGT-4 GGTT-5 GGT-1234567890 (GGT-7)')).toEqual(['GGT-12', 'GG-12', 'GGT-7'])

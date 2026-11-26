@@ -7,6 +7,7 @@ import { z } from 'zod'
 
 import { DEFAULT_ACCOUNT_ID } from './broker'
 import type { BrokerResponse, GitHubBroker } from './broker'
+import type { GithubBudget } from './budget'
 import { GitHubError } from './types'
 import type { CommitPage, GitHostAdapter, RemoteCommit } from './types'
 
@@ -17,6 +18,8 @@ const SECONDARY_WAIT_MS = 60_000
 export interface GithubAdapterDeps {
   broker: GitHubBroker
   accountId?: string
+  /** The shared rate budget: asked before every page, told about every response. */
+  budget?: GithubBudget
   now?: () => Date
 }
 
@@ -78,7 +81,12 @@ export function createGithubAdapter(deps: GithubAdapterDeps): GitHostAdapter {
       let rateRemaining: number | undefined
       let rateResetAt: Date | undefined
       for (let page = 1; path; page++) {
+        // Pages already read are dropped on a wait: keeping them would move the poller past the unread rest.
+        const wait = deps.budget?.waitMs(now()) ?? 0
+        if (wait > 0) throw new GitHubError('rate_limited', new Date(now().getTime() + wait))
         const res: BrokerResponse = await deps.broker.request({ accountId, method: 'GET', path, etag: page === 1 ? opts.etag : undefined })
+        deps.budget?.observe(res.headers, now())
+        if (res.limited) deps.budget?.noteLimited(res.limited, number(res.headers['retry-after']), now())
         rateRemaining = number(res.headers['x-ratelimit-remaining']) ?? rateRemaining
         const reset = number(res.headers['x-ratelimit-reset'])
         if (reset !== undefined) rateResetAt = new Date(reset * 1000)

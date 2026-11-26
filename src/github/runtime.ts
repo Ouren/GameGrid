@@ -29,8 +29,9 @@ export interface StartGithubOptions {
 export function startGithubPolling(payload: Payload, opts: StartGithubOptions): GitHostAdapter {
   stopGithubPolling()
   // The broker makes every call (D6); the poller shares the one rate budget with issue sync (§4.3).
-  const adapter = createGithubAdapter({ broker: opts.broker })
-  const poller = createGithubPoller({ payload, adapter, budget: getGithubBudget(), intervalMs: opts.intervalMs })
+  const budget = getGithubBudget()
+  const adapter = createGithubAdapter({ broker: opts.broker, budget })
+  const poller = createGithubPoller({ payload, adapter, budget, intervalMs: opts.intervalMs })
   G.__ggGithub = { poller, adapter, broker: opts.broker }
   poller.start()
   return adapter
