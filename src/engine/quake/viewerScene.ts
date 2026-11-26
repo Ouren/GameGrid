@@ -14,7 +14,7 @@ import { RANGE_STRIDE, SURFACE, type GeometryBatch, type QuakeGeometry, type Sur
 import { TEXTURE_OVERFLOW_NAME } from './limits'
 import { parseMap } from './map'
 import { buildPickData, type PickData } from './pick'
-import { HIDDEN_PATH, holdsAbsolutePath, storedName } from './storedText'
+import { HIDDEN_PATH, holdsAbsolutePath, shownText, storedFreeText, storedName } from './storedText'
 import { inheritFlags, mapStructure } from './structure'
 import { entitySurface } from './surface'
 import { displayText } from './text'
@@ -62,6 +62,8 @@ export interface ViewerTexture {
   name: string
   /** The name, among the sizes given, whose picture this texture takes; null when there is none. */
   source: string | null
+  /** Faces of the map file that use it, drawn or not. */
+  faces: number
 }
 
 export interface ViewerItem {
@@ -107,6 +109,11 @@ export type ViewerNoticeKind =
   | 'markers-truncated'
 
 export interface ViewerScene {
+  /** The world's `message`, as it may be shown; null when there is none or it holds a file path. */
+  title: string | null
+  /** Every layer and group of the file, listed or not. The default layer is not one. */
+  layerCount: number
+  groupCount: number
   positions: Float32Array
   uvs: Float32Array
   /** Per vertex: the linear brightness of its face's direction. */
@@ -260,6 +267,8 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
   const map = parseMap(bytes)
   const structure = mapStructure(map)
 
+  const faceCounts = new Uint32Array(map.textureNames.length)
+  for (const texture of map.faceTexture) faceCounts[texture]!++
   const given = new Map(textureSizes.map((t) => [t.name, t]))
   const sizes = new Float64Array(map.textureNames.length * 2)
   const textures = map.textureNames.map((raw, index): ViewerTexture => {
@@ -270,7 +279,7 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
       sizes[index * 2] = size.width
       sizes[index * 2 + 1] = size.height
     }
-    return { name: stored, source: size ? size.name : null }
+    return { name: stored, source: size ? size.name : null, faces: faceCounts[index]! }
   })
 
   const geometry = buildGeometry(map, structure, { textureSizes: sizes, stop: options.stop, workBudget: options.workBudget })
@@ -328,6 +337,9 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
     }),
   )
 
+  const message = storedFreeText(map.entities[structure.roles.indexOf('worldspawn')]?.properties.get('message')).text
+  const layerCount = structure.layersAndGroups.filter((item) => item.kind === 'layer').length
+
   const markers = markersOf(map, structure, origin)
   const spawns = spawnsOf(map, structure, origin)
 
@@ -360,6 +372,9 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
   })
 
   return {
+    title: message?.trim() ? shownText(message).text : null,
+    layerCount,
+    groupCount: structure.layersAndGroups.length - layerCount,
     positions,
     uvs: geometry.uvs,
     shade,

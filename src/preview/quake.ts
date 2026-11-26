@@ -109,7 +109,7 @@ export function relativeFolderRef(mapRelPath: string, folderRelPath: string): st
 }
 
 /** `work`, or a rejection as soon as `signal` aborts. The work itself is left to stop by itself. */
-function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(new Error('the lookup took too long'))
     if (signal.aborted) stop()
@@ -331,6 +331,7 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
 
   const out: Extract<PreviewSource, { kind: 'quake-map' }> = {
     kind: 'quake-map',
+    name: file.name,
     url: `/files/${file.id}/raw`,
     fileRecordId: file.id,
     textures: result.found.map((t) => ({ name: t.name, url: `/files/${t.id}/raw` })),

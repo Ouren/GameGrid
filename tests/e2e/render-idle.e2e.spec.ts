@@ -3,7 +3,8 @@
  * Idle means NO frames (the canvas's data-frames counter) and NO WebGL draw calls over two seconds,
  * counted on the context itself so that any other render loop would show too. Input, a resize and a
  * setting change draw again; a playing clip keeps drawing, but not while paused or offscreen. In a
- * Quake map, the crosshair readout and the entity list draw nothing: only a change of the view does.
+ * Quake map, the crosshair readout, the entity list, the overview, the texture sheet and the
+ * brightness draw nothing: only a change of the view does.
  * That no readout TIMER runs while the view is still cannot be told apart here from the page's other
  * timers: tests/int/quake-entities.int.spec.ts checks that.
  */
@@ -231,6 +232,47 @@ test('a Quake map: the readout and the entity list draw only when the view chang
   await expect(name).toHaveText('monster_probe')
   await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
   await expectNothingDrawn('filtering in orbit', () => filter.fill(''))
+})
+
+test('a Quake map with the overview, the facts and the texture sheet open: only a change of the view draws', async () => {
+  await open(ROOM_MAP)
+  await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
+  await expectRedrawThenIdle('framed', () => page.getByTestId('quake-reset-view').click())
+  for (const panel of ['quake-overview-panel', 'quake-level-facts', 'quake-textures', 'quake-display']) {
+    await page.getByTestId(panel).locator('summary').first().click()
+  }
+  const overview = page.getByTestId('quake-overview')
+  await expect(overview).toHaveAttribute('data-state', 'drawn', { timeout: 20_000 * TIMEOUT_SCALE })
+  await expect(page.getByTestId('quake-texture').first()).toBeVisible()
+  await expectIdle('every panel open')
+
+  // None of this changes the picture of the level.
+  await expectNothingDrawn('another floor of the overview', async () => {
+    await page.getByTestId('quake-overview-floor').focus()
+    await page.keyboard.press('End')
+    await expect(overview).toHaveAttribute('data-state', 'drawn')
+  })
+  await expectNothingDrawn('moving the pointer on the overview', async () => {
+    await page.getByTestId('quake-overview-map').focus()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByTestId('quake-overview-status')).toContainText('Pointer at')
+  })
+  await expectNothingDrawn('filtering the textures', async () => {
+    await page.getByTestId('quake-texture-filter').fill('pil')
+    await expect(page.getByTestId('quake-texture')).toHaveCount(1)
+  })
+  // The brightness is the canvas element's own filter: the level is not drawn again.
+  await expectNothingDrawn('the brightness', () => page.getByTestId('quake-brightness').fill('1.5'))
+
+  const tile = page.getByTestId('quake-texture')
+  await expectRedrawThenIdle('a texture chosen', () => tile.click())
+  await expectRedrawThenIdle('and no longer', () => tile.click())
+  await expectRedrawThenIdle('flat shaded', () => page.getByTestId('quake-mode-flat').check())
+  await expectRedrawThenIdle('wireframe', () => page.getByTestId('quake-mode-wireframe').check())
+  await expectRedrawThenIdle('textured', () => page.getByTestId('quake-mode-textured').check())
+  // From the overview into paused fly: the camera moves, and then it is still.
+  await expectRedrawThenIdle('a click on the overview', () => page.getByTestId('quake-overview-map').click())
+  await expect(page.getByTestId('quake-viewer')).toHaveAttribute('data-camera-mode', 'fly-paused')
 })
 
 test('a playing clip keeps drawing; paused or offscreen it does not', async () => {

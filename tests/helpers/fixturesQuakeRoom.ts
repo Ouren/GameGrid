@@ -2,7 +2,8 @@
  * The viewer fixture for the packaged-app specs, all written by us: a closed room with a floor
  * picture of four differently coloured quarters under textures/, a pillar in a second layer, a light,
  * a player start and one texture that does not exist. A second map with no player start, and a
- * gallery with one thing to look at on each side of its player start. No game files.
+ * gallery with one thing to look at on each side of its player start. And a tiny Godot project with a
+ * FuncGodot map and its scene. No game files.
  */
 import fs from 'fs'
 import path from 'path'
@@ -102,6 +103,35 @@ export function galleryMap(): string {
   ])
 }
 
+/**
+ * A click on the overview of the room at its first floor setting (the player start's floor, under the
+ * ceiling): fractions of the picture from its left and top, and where the camera then is, in map
+ * units, as the test hooks say it. West of the pillar and near the north wall, on the bare floor.
+ * Worked out in quake-views-fixture.int.spec.ts.
+ */
+export const OVERVIEW_CLICK = { at: [0.04 + (0.92 * 80) / 288, 0.04 + (0.92 * 80) / 288] as const, position: [64, 192, 62] as Vec3 }
+/** The colour of a highlighted texture's faces on a floor, seen from above. */
+export const HIGHLIGHT_RGB: Rgb = [255, 61, 242]
+
+/**
+ * A tiny Godot project of our own, with a FuncGodot map and one scene built from it, as the plugin
+ * leaves them: the map's import file has the uid that the scene's node names. The script is a code
+ * file, which nothing may open.
+ */
+export const GODOT_MAP = 'godot/maps/level.map'
+export const GODOT_SCENE = 'godot/scenes/level.tscn'
+export const GODOT_PLAIN_SCENE = 'godot/scenes/menu.tscn'
+
+const GODOT_FILES: Record<string, string> = {
+  'godot/project.godot': 'config_version=5\n',
+  'godot/addons/func_godot/func_godot_map.gd': 'extends Node3D\n',
+  [`${GODOT_MAP}.import`]: '[remap]\n\nimporter="func_godot.map"\ntype="Resource"\nuid="uid://ggfixture1"\n',
+  [GODOT_SCENE]:
+    '[gd_scene format=3]\n[ext_resource type="Script" path="res://addons/func_godot/func_godot_map.gd" id="1_s"]\n' +
+    '[node name="Level" type="Node3D"]\nscript = ExtResource("1_s")\nlocal_map_file = "uid://ggfixture1"\n',
+  [GODOT_PLAIN_SCENE]: '[gd_scene format=3]\n[node name="Menu" type="Control"]\n',
+}
+
 /** Reads as a map at first, then breaks: the analyzer stores an error for it. */
 export const BROKEN_TEXT = '{\n"classname" "worldspawn"\n{\n( 0 0 0 ) ( 0 1 0 ) ( 1 0 0 ) wall 0 0 0 1 1\n( broken\n'
 
@@ -129,4 +159,6 @@ export async function writeQuakeRoom(root: string): Promise<void> {
   const [r, g, b] = PILLAR_COLOUR
   write('textures/pillar.png', await sharp({ create: { width: 64, height: 64, channels: 3, background: { r, g, b } } }).png().toBuffer())
   write(BROKEN_MAP, BROKEN_TEXT)
+  for (const [rel, text] of Object.entries(GODOT_FILES)) write(rel, text)
+  write(GODOT_MAP, openMap())
 }

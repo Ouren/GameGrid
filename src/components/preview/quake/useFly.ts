@@ -18,7 +18,7 @@ import { createDeferredSave } from './deferredSave'
 import { classnameOf, crosshairText, goToNote, notShown } from './entityList'
 import { announceFly, sayText, SILENT } from './flyAnnounce'
 import { bindFly } from './flyBindings'
-import { FLY, FlyController, startPoses, type FlyMode, type FlySettings } from './flyController'
+import { FLY, FlyController, startPoses, type FlyMode, type FlySettings, type Pose } from './flyController'
 import { goToEntity } from './goTo'
 import { createReadout, READOUT, readoutAt, type Readout } from './readout'
 
@@ -52,6 +52,8 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
   /** What is under the crosshair: a row of the entity table, or one of READOUT. Set only when it changes. */
   const [under, setUnder] = useState<number>(READOUT.nothing)
   const readoutRef = useRef<Readout | null>(null)
+  /** Set by the overview: told where the camera is, at the rate of the test hooks. */
+  const cameraListenerRef = useRef<((position: readonly number[], yaw: number) => void) | null>(null)
   const [settings, setSettings] = useState<FlySettings>(prefs.fly)
   const layout = useLayoutNames()
   /** Set by the canvas: draws one frame. */
@@ -104,6 +106,7 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
     const written = createCameraHooks(
       () => root,
       () => performance.now(),
+      (position, yaw) => cameraListenerRef.current?.(position, yaw),
     )
     hooksRef.current = written
     const saver = createDeferredSave<FlySettings>((fly) => targetRef.current.save?.({ ...targetRef.current.base, fly }), FLY.saveDelayMs)
@@ -157,7 +160,16 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
     viewportRef.current?.scrollIntoView({ block: 'nearest' })
   }
 
-  return { controller, mode, refused, said, under, identify, goTo, settings, change, commit, layout, drawRef, hooksRef, readoutRef }
+  /**
+   * Paused fly at a place picked on the overview, heading as before; north, as the overview shows it,
+   * for someone who has not flown. The focus stays on the overview, and the page does not scroll.
+   */
+  const goToPlace = (position: Pose['position']) => {
+    const yaw = controller.hasFlown() ? controller.pose().yaw : FLY.fallbackYaw
+    controller.goTo({ position, yaw, pitch: 0 }, 'the place picked on the overview')
+  }
+
+  return { controller, mode, refused, said, under, identify, goTo, goToPlace, settings, change, commit, layout, drawRef, hooksRef, readoutRef, cameraListenerRef }
 }
 
 export type Fly = ReturnType<typeof useFly>
