@@ -58,6 +58,7 @@ export function createTestBroker(fetchImpl: typeof fetch, opts: TestBrokerOption
   const broker = createGithubBroker({ fetch: fetchImpl, store, clientId, now: () => clock.t, ...opts.deps })
   return {
     broker,
+    store,
     clientId,
     clock,
     dir,

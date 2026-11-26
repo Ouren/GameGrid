@@ -92,6 +92,8 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
   const generations = new Map<string, number>()
   const refreshes = new Map<string, Promise<void>>()
   const identified = new Set<string>()
+  /** True while the client id is being changed: no sign-in may start on the old App. */
+  let changing = false
   const gen = (id: string) => generations.get(id) ?? 0
   const bump = (id: string) => {
     generations.set(id, gen(id) + 1)
@@ -215,8 +217,26 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     return running
   }
 
+  /**
+   * The stored accounts, minus anything that belongs to an App other than the configured one (the
+   * id changed while GameGrid was closed, or a change was interrupted): those tokens are dropped.
+   */
+  async function usableAccounts(): Promise<Map<string, StoredAccount>> {
+    const accounts = await store.load()
+    const current = deps.clientId.get()
+    if (current) {
+      for (const [id, a] of accounts) {
+        if (a.clientId && a.clientId !== current && (a.tokens || a.state === 'signed-in')) {
+          bump(id)
+          await needsSignIn(a)
+        }
+      }
+    }
+    return accounts
+  }
+
   async function signedIn(id: string): Promise<StoredAccount & { tokens: AccountTokens }> {
-    const account = (await store.load()).get(id)
+    const account = (await usableAccounts()).get(id)
     if (!account?.tokens || account.state !== 'signed-in') throw new GitHubError('unauthorized')
     return account as StoredAccount & { tokens: AccountTokens }
   }
@@ -357,11 +377,18 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     const grant = grantSchema.safeParse(reply.body)
     if (grant.success) {
       flows.delete(id)
+      // A sign-out or a newer sign-in during either wait below must win.
+      const startedGen = gen(id)
+      const startedStart = starts.get(id)
       const accounts = await store.recover()
+      if (gen(id) !== startedGen || starts.get(id) !== startedStart) return { status: 'none' }
       bump(id)
+      const mine = gen(id)
       const previous = accounts.get(id)
       accounts.set(id, { kind: 'github-app', state: 'signed-in', clientId: flow.clientId, tokens: toTokens(grant.data) })
-      if (!(await store.save())) {
+      const saved = await store.save()
+      if (gen(id) !== mine) return { status: 'none' }
+      if (!saved) {
         if (previous) accounts.set(id, previous)
         else accounts.delete(id)
         return { status: 'error', error: 'store_unavailable' }
@@ -416,7 +443,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
 
     async accounts(): Promise<GitHubAccount[]> {
       await store.flush()
-      const accounts = await store.load()
+      const accounts = await usableAccounts()
       for (const [id, a] of accounts) if (a.state === 'signed-in' && !a.login) await identify(id)
       return [...accounts].map(([accountId, a]) => ({
         accountId,
@@ -433,6 +460,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       const id = known(accountId)
       const clientId = deps.clientId.get()
       if (!clientId) throw new GitHubError('not_configured')
+      if (changing) throw new GitHubError('refused')
       await store.recover() // fail now, not after the user has typed the code
       const mine = (starts.get(id) ?? 0) + 1
       starts.set(id, mine)
@@ -444,7 +472,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       if (!parsed.success) {
         throw new GitHubError(oauthErrorSchema.safeParse(body).success ? 'not_configured' : 'corrupt')
       }
-      if (starts.get(id) !== mine || deps.clientId.get() !== clientId) throw new GitHubError('refused')
+      if (changing || starts.get(id) !== mine || deps.clientId.get() !== clientId) throw new GitHubError('refused')
       const intervalSec = parsed.data.interval ?? 5
       const expiresAt = now() + parsed.data.expires_in * 1000
       flows.set(id, { deviceCode: parsed.data.device_code, clientId, expiresAt, intervalSec, nextPollAt: now() + intervalSec * 1000 })
@@ -481,21 +509,42 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       const next = typeof value === 'string' ? value.trim() : ''
       if (!isClientId(next)) return 'invalid'
       if (!(await confirm(next))) return 'cancelled'
+      if (changing) return 'cancelled'
       const before = deps.clientId.get()
-      deps.clientId.set(next)
-      const after = deps.clientId.get() // the environment variable still wins
-      if (after !== before) {
+      if (deps.clientId.preview(next) === before) {
+        deps.clientId.set(next) // nothing changes now (the environment variable wins)
+        return 'saved'
+      }
+      const after = deps.clientId.preview(next)
+      // Old sign-ins go first. The new id is saved only once none of them can survive on disk; if
+      // that fails, this throws and the old id stays.
+      changing = true
+      try {
         flows.clear()
+        starts.set(DEFAULT_ACCOUNT_ID, (starts.get(DEFAULT_ACCOUNT_ID) ?? 0) + 1)
         let accounts: Map<string, StoredAccount> | undefined
         try {
           accounts = await store.load()
         } catch {
-          accounts = undefined // unreadable: nothing can use it either
+          accounts = undefined
         }
-        for (const [id, a] of [...(accounts ?? [])]) {
-          const owner = a.clientId ?? before
-          if (owner !== undefined && owner !== after) await signOut(id)
+        if (!accounts) {
+          // Locked or unreadable: it can't be checked, so it goes. Deleting needs no encryption.
+          bump(DEFAULT_ACCOUNT_ID)
+          store.erase()
+        } else {
+          for (const [id, a] of [...accounts]) {
+            const owner = a.clientId ?? before // a migrated account may have no id of its own yet
+            if (owner !== undefined && owner !== after) await signOut(id)
+          }
+          // What's in memory isn't proof of what's on disk (an earlier erase may have failed), so
+          // with nothing to keep, the files are deleted again here.
+          if (accounts.size === 0) store.erase()
+          else store.removeSetAside()
         }
+        deps.clientId.set(next)
+      } finally {
+        changing = false
       }
       return 'saved'
     },

@@ -207,6 +207,137 @@ describe('races and failures found in review', () => {
   })
 })
 
+describe('sign-out sticks (security review)', () => {
+  const OTHER = 'another-client-id'
+  const storeFile = (dir: string) => path.join(dir, STORE_FILE)
+
+  it('a client id change over a store that cannot be read erases it', async () => {
+    const locked = {
+      ...testCipher,
+      decryptString: (): string => {
+        throw new Error('keyring locked')
+      },
+    }
+    const t = setup({ cipher: locked })
+    expect(await t.broker.changeClientId(OTHER, async () => true)).toBe('saved')
+    expect(fs.existsSync(storeFile(t.dir))).toBe(false)
+    expect(t.clientId.get()).toBe(OTHER)
+  })
+
+  it('a client id change is not saved when the old tokens cannot be removed', async () => {
+    const io = {
+      ...fs,
+      rmSync: () => {
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      },
+    }
+    const t = setup({ io })
+    await expect(t.broker.changeClientId(OTHER, async () => true)).rejects.toMatchObject({ kind: 'store_unavailable' })
+    expect(t.clientId.get()).toBe(FAKE_CLIENT_ID)
+  })
+
+  it('retrying a change whose erase failed keeps failing until the file is really gone', async () => {
+    let locked = true
+    const io = {
+      ...fs,
+      rmSync: (f: fs.PathLike, o?: fs.RmOptions) => {
+        if (locked && String(f).endsWith(STORE_FILE)) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+        fs.rmSync(f, o)
+      },
+    }
+    const t = setup({ io })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(t.broker.changeClientId(OTHER, async () => true)).rejects.toMatchObject({ kind: 'store_unavailable' })
+      expect(t.clientId.get()).toBe(FAKE_CLIENT_ID)
+    }
+    locked = false
+    expect(await t.broker.changeClientId(OTHER, async () => true)).toBe('saved')
+    expect(fs.readdirSync(t.dir)).toEqual([CONFIG_FILE])
+  })
+
+  it.each([
+    ['no account is kept', null],
+    ['a migrated account is kept', { kind: 'github-app' as const, state: 'signed-in' as const, login: 'test-user', tokens: { accessToken: FAKE_TOKEN } }],
+  ])('a client id change removes set-aside token files when %s', async (_name, account) => {
+    const t = setup({ account, clientId: undefined })
+    const copies = [`${STORE_FILE}.unreadable`, `${LEGACY_FILE}.unreadable`].map((f) => path.join(t.dir, f))
+    for (const f of copies) fs.writeFileSync(f, testCipher.encryptString('{"accessToken":"set-aside-value"}'))
+    expect(await t.broker.changeClientId(OTHER, async () => true)).toBe('saved')
+    expect(copies.filter((f) => fs.existsSync(f))).toEqual([])
+    expect(await t.tokens()).toEqual(account ? account.tokens : null)
+  })
+
+  it('no sign-in can start on the old App while the id is changing', async () => {
+    const t = setup()
+    t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
+    const recover = t.store.recover
+    let during: unknown
+    t.store.recover = async () => {
+      t.store.recover = recover
+      // The change is signing the old account out: the new id is not saved yet.
+      during = await t.broker.startSignIn(ID).catch((e: unknown) => e)
+      return recover()
+    }
+    expect(await t.broker.changeClientId(OTHER, async () => true)).toBe('saved')
+    expect(during).toMatchObject({ kind: 'refused' })
+    expect(t.gh.count(DEVICE_CODE_ROUTE)).toBe(0)
+  })
+
+  it('at startup, tokens from another App are dropped and nothing is sent with them', async () => {
+    const t = setup({ account: rotating(), clientId: OTHER })
+    await expect(t.broker.request(get())).rejects.toMatchObject({ kind: 'unauthorized' })
+    expect(t.gh.requests).toEqual([])
+    expect(await t.broker.accounts()).toMatchObject([{ state: 'needs-signin', login: 'test-user' }])
+    expect(testCipher.decryptString(fs.readFileSync(storeFile(t.dir)))).not.toContain(OLD_REFRESH)
+  })
+
+  it('a sign-out during a failing save is not undone', async () => {
+    let broken = true
+    const retrying = deferred()
+    const io = {
+      ...fs,
+      renameSync: (a: fs.PathLike, b: fs.PathLike) => {
+        if (!broken) return fs.renameSync(a, b)
+        retrying.resolve() // the store now waits on a timer before it tries again
+        throw Object.assign(new Error('locked'), { code: 'EPERM' })
+      },
+    }
+    const t = setup({ account: rotating(), io })
+    t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
+    t.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['success']))
+    await t.broker.startSignIn(ID)
+    t.advance(5000)
+    const poll = t.broker.pollSignIn(ID)
+    await retrying.promise
+    await t.broker.signOut(ID)
+    expect(await poll).toEqual({ status: 'none' })
+    broken = false
+    expect(await t.broker.accounts()).toEqual([])
+    expect(await t.tokens()).toBeNull()
+    expect(fs.existsSync(storeFile(t.dir))).toBe(false)
+  })
+
+  it('a sign-out while the store is being opened for a new sign-in wins', async () => {
+    const t = setup({ account: null })
+    t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
+    t.gh.on(ACCESS_TOKEN_ROUTE, grant)
+    const recover = t.store.recover
+    await t.broker.startSignIn(ID)
+    let signedOut: Promise<void> | undefined
+    t.store.recover = async () => {
+      t.store.recover = recover
+      const accounts = await recover()
+      signedOut = t.broker.signOut(ID)
+      await signedOut
+      return accounts
+    }
+    t.advance(5000)
+    expect(await t.broker.pollSignIn(ID)).toEqual({ status: 'none' })
+    await t.broker.accounts()
+    expect(await t.tokens()).toBeNull()
+  })
+})
+
 describe('what a request may do', () => {
   it.each([
     ['a write', get('/repos/o/r/issues', { method: 'POST' as 'GET' })],

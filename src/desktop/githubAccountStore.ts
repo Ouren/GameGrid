@@ -64,6 +64,8 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
   /** The in-memory copy is newer than the file. */
   let dirty = false
   let queue: Promise<unknown> = Promise.resolve()
+  /** Bumped by erase(), so a write that was under way can't bring anything back. */
+  let erased = 0
 
   const unavailable = () => new GitHubError('store_unavailable')
   const plain = (data: Map<string, StoredAccount>) => JSON.stringify({ v: 1, accounts: Object.fromEntries(data) })
@@ -96,12 +98,13 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
     const run = queue.then(async () => {
       if (!accounts || !dirty) return true
       dirty = false
+      const began = erased
       try {
         await write(plain(accounts))
         io.rmSync(legacy, { force: true })
         return true
       } catch {
-        dirty = true
+        if (erased === began) dirty = true
         try {
           io.rmSync(temp, { force: true })
         } catch {
@@ -165,10 +168,20 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
         return accounts
       }
     },
+    /** Deletes the set-aside copies of unreadable files, which hold tokens too. Throws if one stays. */
+    removeSetAside(): void {
+      try {
+        for (const f of [`${file}.unreadable`, `${legacy}.unreadable`]) io.rmSync(f, { force: true })
+      } catch {
+        throw unavailable()
+      }
+    },
     /** Deletes every stored token. Throws if a file can't be removed. */
     erase(): void {
       try {
-        for (const f of [legacy, temp, file]) io.rmSync(f, { force: true })
+        // The .unreadable copies hold tokens too.
+        for (const f of [legacy, temp, file, `${file}.unreadable`, `${legacy}.unreadable`]) io.rmSync(f, { force: true })
+        erased++
         accounts?.clear()
         dirty = false
       } catch {
