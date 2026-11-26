@@ -134,12 +134,16 @@ export class JobQueue {
     this.running = Object.fromEntries(JOB_KINDS.map((k) => [k, new Set()])) as typeof this.running
   }
 
-  /** Adds a job. A pending job with the same kind and key is reused (and bumped if this call is more urgent). */
+  /**
+   * Adds a job. A pending job with the same kind and key is reused (and bumped if this call is more
+   * urgent). A cancelled job that is still stopping is not reused: the new one stays queued, using no
+   * limit, until the old one ends.
+   */
   enqueue<T>(kind: JobKind, opts: EnqueueOptions, fn: (ctx: JobContext) => Promise<T>): JobHandle<T> {
     const mapKey = `${kind}\0${opts.key}`
     const prio = opts.priority ?? 2
     const dup = this.byKey.get(mapKey)
-    if (dup) {
+    if (dup && !dup.controller.signal.aborted) {
       if (dup.state === 'queued' && prio < dup.base) {
         dup.base = prio
         this.reprioritize(dup)
@@ -301,7 +305,9 @@ export class JobQueue {
 
   private finish(job: Job, outcome: 'completed' | 'failed' | 'cancelled'): void {
     job.state = 'done'
-    this.byKey.delete(`${job.kind}\0${job.key}`)
+    // A newer job may have taken the key while this cancelled one was stopping.
+    const mapKey = `${job.kind}\0${job.key}`
+    if (this.byKey.get(mapKey) === job) this.byKey.delete(mapKey)
     this.running[job.kind].delete(job)
     this.counts[outcome]++
     this.scheduleFeed()
@@ -323,6 +329,18 @@ export class JobQueue {
     return n
   }
 
+  /** One key never runs twice at once within a kind. */
+  private blocked(job: Job): boolean {
+    for (const r of this.running[job.kind]) if (r.key === job.key) return true
+    return false
+  }
+
+  /** The oldest job of a bucket that may run now. */
+  private firstReady(bucket: Set<Job>): Job | undefined {
+    for (const job of bucket) if (!this.blocked(job)) return job
+    return undefined
+  }
+
   /** May a job of this priority start under the current pause reasons? */
   private allowed(prio: JobPriority): boolean {
     if (this.reasons.has('modal') || this.reasons.has('manual')) return false
@@ -340,7 +358,7 @@ export class JobQueue {
           if (this.running[kind].size >= this.cfg[kind].limit) continue
           if (this.cfg[kind].cpu && this.cpuRunning() >= this.cpuLimit) continue
           for (const prio of [0, 1, 2] as const) {
-            const first = this.buckets[kind][prio].values().next().value as Job | undefined
+            const first = this.firstReady(this.buckets[kind][prio])
             if (!first) continue
             if (this.allowed(prio) && (!best || prio < best.prio || (prio === best.prio && first.id < best.id))) best = first
             break // this kind's lower buckets are less urgent than this one

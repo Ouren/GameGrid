@@ -14,9 +14,10 @@ const asId = (id: string | number): string | number => (typeof id === 'string' &
 
 /**
  * Runs every accepting analyzer on one file record. Never throws: failures are recorded on the
- * analyzer's row (previous data and tags stay), and reported.
+ * analyzer's row (previous data and tags stay), and reported. Once `signal` is aborted no further
+ * analyzer starts, and one that has not finished stores nothing, not even an error.
  */
-export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | number): Promise<RunReport> {
+export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | number, opts: { signal?: AbortSignal } = {}): Promise<RunReport> {
   const report: RunReport = { fileRecordId, ran: [], skipped: [], failed: [] }
   const { payload, analyzers } = deps
   let file: FileDoc
@@ -29,6 +30,7 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
   if (file.class === 'code' || isCodeFile(file.name) || file.status !== 'present') return report
 
   for (const analyzer of analyzers) {
+    if (opts.signal?.aborted) break
     try {
       if (!analyzer.accepts(file)) continue
       const checksum = file.checksum
@@ -49,7 +51,7 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
         report.skipped.push(analyzer.id)
         continue
       }
-      await runOne(deps, analyzer, file, checksum, existing?.id, report)
+      await runOne(deps, analyzer, file, checksum, existing?.id, report, opts.signal)
     } catch (e) {
       report.failed.push({ analyzer: analyzer.id, error: errMsg(e) })
     }
@@ -64,11 +66,16 @@ async function runOne(
   checksum: string,
   existingId: string | number | undefined,
   report: RunReport,
+  signal?: AbortSignal,
 ): Promise<void> {
   const { payload, cache, access } = deps
   const fileRecordId = String(file.id)
+  let storing = false
   try {
-    const result = await analyzer.analyze({ file, access })
+    if (signal?.aborted) return // cancelled during the lookup
+    const result = await analyzer.analyze({ file, access, signal })
+    if (signal?.aborted) return // the next pass over this file analyses it again
+    storing = true
     let thumbnailKey: string | undefined
     if (result.thumbnail && result.thumbnail.byteLength > 0) {
       thumbnailKey = `thumbnails/${checksumHex(checksum) || String(file.id)}-256.webp`
@@ -89,6 +96,9 @@ async function runOne(
     await applyDerivedTags(payload, { relationTo: 'files', value: file.id }, analyzer.id, result.tags)
     report.ran.push(analyzer.id)
   } catch (e) {
+    // A cancel is not the file's fault. A failed write is recorded even then: without the error a row
+    // that was half stored would count as done.
+    if (signal?.aborted && !storing) return
     const error = errMsg(e)
     report.failed.push({ analyzer: analyzer.id, error })
     try {

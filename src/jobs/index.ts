@@ -13,7 +13,7 @@
 import { JobQueue } from './queue'
 
 export * from './queue'
-export { WorkerPool } from './workerPool'
+export { WorkerPool, WorkerTimeoutError } from './workerPool'
 export type { WorkerPoolOptions, RunOptions } from './workerPool'
 export { offloadFbxScan, closeWorkers } from './offload'
 
