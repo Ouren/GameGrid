@@ -32,7 +32,7 @@ async function loadSide(payload: Payload, raw: unknown, wanted: unknown) {
   const [versions, meta, source] = await Promise.all([
     versionsForFile(payload, id),
     payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, sort: 'analyzer', limit: 0, pagination: false, depth: 0 }),
-    file.class === 'code' ? Promise.resolve({ kind: 'none' as const, reason: 'Code files are never previewed.' }) : getPreviewSource(payload, id),
+    file.class === 'code' ? Promise.resolve({ kind: 'none' as const, reason: 'Code files are never previewed.' }) : getPreviewSource(payload, id, { inCompare: true }),
   ])
   // The version the user compared from, if it holds the file; else the newest one that does.
   const chosen = versions.find((v) => String(v.id) === wanted)

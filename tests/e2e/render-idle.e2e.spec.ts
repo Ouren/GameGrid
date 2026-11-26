@@ -12,6 +12,7 @@ import path from 'path'
 import { addFolder, ensureProfile, launchApp, setWindowWidth, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
 import { animatedCubeGlb, REL, writePreviewProject } from '../helpers/fixturesPreview'
+import { ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
 
 test.describe.configure({ mode: 'serial' })
@@ -76,6 +77,7 @@ test.beforeAll(async () => {
   const root = path.join(tmp, 'project')
   fs.mkdirSync(root)
   await writePreviewProject(root)
+  await writeQuakeRoom(root)
   fs.mkdirSync(path.join(root, 'anim'))
   fs.writeFileSync(path.join(root, ...ANIMATED.split('/')), await animatedCubeGlb())
   ;({ app, page, base } = await launchApp(path.join(tmp, 'userData')))
@@ -129,6 +131,24 @@ test('orbit, resize, a setting and reset view each draw again, then it is idle a
   await expectIdle('controls open')
   await expectRedrawThenIdle('lighting preset', () => page.getByLabel('Lighting preset', { exact: true }).selectOption('outdoor'))
   await expectRedrawThenIdle('reset view', () => page.getByLabel('Reset view', { exact: true }).click())
+})
+
+test('a Quake map: idle after loading, and again after a toggle, an orbit and the ceiling cut', async () => {
+  await open(ROOM_MAP)
+  expect((await counts()).draws, 'it was drawn at all').toBeGreaterThan(0)
+  await expectIdle('map loaded')
+  await page.getByTestId('quake-display').locator('summary').click()
+  await expectIdle('map settings open')
+  await expectRedrawThenIdle('highlight brush entities', () => page.getByTestId('quake-highlight').check())
+  await expectRedrawThenIdle('orbit', async () => {
+    const box = (await canvas().boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 20, { steps: 8 })
+    await page.mouse.up()
+  })
+  await expectRedrawThenIdle('ceiling off', () => page.getByTestId('quake-ceiling-on').uncheck())
+  await expectRedrawThenIdle('reset view', () => page.getByTestId('quake-reset-view').click())
 })
 
 test('a playing clip keeps drawing; paused or offscreen it does not', async () => {

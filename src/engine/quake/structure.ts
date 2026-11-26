@@ -16,6 +16,48 @@ function roleOf(entity: QuakeEntity): EntityRole {
   return entity.brushCount > 0 || entity.droppedBrushCount > 0 || entity.patchCount > 0 || entity.primitiveCount > 0 ? 'brush' : 'point'
 }
 
+/**
+ * Gives every entity each flag its parents have, in place. `parents` holds one entity index per entity,
+ * or -1. The links may form long chains or loops: each entity is resolved once, without recursion, and
+ * everything in a loop shares the flags of all of it. Returns the number of loops.
+ */
+export function inheritFlags(parents: Int32Array, flags: readonly Uint8Array[]): number {
+  const count = parents.length
+  // 0: not visited. 1: on the chain being walked. 2: resolved.
+  const state = new Uint8Array(count)
+  const chain: number[] = []
+  let cycles = 0
+  for (let start = 0; start < count; start++) {
+    let node = start
+    chain.length = 0
+    while (node !== NO_PARENT && state[node] === 0) {
+      state[node] = 1
+      chain.push(node)
+      node = parents[node]!
+    }
+    if (node !== NO_PARENT && state[node] === 1) {
+      // The chain came back to itself. Everything in the loop inherits from everything else in it.
+      cycles++
+      const from = chain.lastIndexOf(node)
+      for (const flag of flags) {
+        let any = 0
+        for (let i = from; i < chain.length; i++) any |= flag[chain[i]!]!
+        for (let i = from; i < chain.length; i++) flag[chain[i]!] = any
+      }
+      for (let i = from; i < chain.length; i++) state[chain[i]!] = 2
+      chain.length = from
+    }
+    // Parents first, so each child sees a finished parent.
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const child = chain[i]!
+      const parent = parents[child]!
+      if (parent !== NO_PARENT) for (const flag of flags) flag[child]! |= flag[parent]!
+      state[child] = 2
+    }
+  }
+  return cycles
+}
+
 export function mapStructure(map: QuakeMap): MapStructure {
   const count = map.entities.length
   const roles: EntityRole[] = []
@@ -69,46 +111,7 @@ export function mapStructure(map: QuakeMap): MapStructure {
     }
   })
 
-  // 0: not visited. 1: on the chain being walked. 2: resolved.
-  const state = new Uint8Array(count)
-  const chain: number[] = []
-  let cycles = 0
-  for (let start = 0; start < count; start++) {
-    let node = start
-    chain.length = 0
-    while (node !== NO_PARENT && state[node] === 0) {
-      state[node] = 1
-      chain.push(node)
-      node = parents[node]!
-    }
-    if (node !== NO_PARENT && state[node] === 1) {
-      // The chain came back to itself. Everything in the loop inherits from everything else in it.
-      cycles++
-      const from = chain.lastIndexOf(node)
-      let anyHidden = 0
-      let anyOmitted = 0
-      for (let i = from; i < chain.length; i++) {
-        anyHidden |= hidden[chain[i]!]!
-        anyOmitted |= omitted[chain[i]!]!
-      }
-      for (let i = from; i < chain.length; i++) {
-        hidden[chain[i]!] = anyHidden
-        omitted[chain[i]!] = anyOmitted
-        state[chain[i]!] = 2
-      }
-      chain.length = from
-    }
-    // Parents first, so each child sees a finished parent.
-    for (let i = chain.length - 1; i >= 0; i--) {
-      const child = chain[i]!
-      const parent = parents[child]!
-      if (parent !== NO_PARENT) {
-        hidden[child]! |= hidden[parent]!
-        omitted[child]! |= omitted[parent]!
-      }
-      state[child] = 2
-    }
-  }
+  const cycles = inheritFlags(parents, [hidden, omitted])
 
-  return { roles, layersAndGroups, hidden, omitted, playerStarts, duplicateIds, danglingParents, cycles }
+  return { roles, layersAndGroups, parents, hidden, omitted, playerStarts, duplicateIds, danglingParents, cycles }
 }

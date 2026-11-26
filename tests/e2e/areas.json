@@ -14,7 +14,7 @@
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
     { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts", "tests/int/quake-worker-bundle.int.spec.ts", "tests/int/quake-worker.int.spec.ts"] },
-    { "when": ["src/engine/quake/**", "src/engine/errors.ts", "src/engine/workerScope.ts"], "tests": ["tests/int/quake-browser-safety.int.spec.ts"] },
+    { "when": ["src/engine/quake/**", "src/engine/errors.ts", "src/engine/workerScope.ts", "src/components/preview/quake/**"], "tests": ["tests/int/quake-browser-safety.int.spec.ts"] },
     { "when": ["src/engine/quake/**", "src/engine/errors.ts"], "tests": ["tests/int/quake-worker-bundle.int.spec.ts", "tests/int/quake-worker.int.spec.ts", "tests/int/quake-analyze-fuzz.int.spec.ts"] }
   ],
   "fallback": { "paths": ["src/**", "vendor/**"], "why": "shared code that no narrower area names" },
@@ -43,6 +43,7 @@
     { "paths": ["src/components/preview/**"], "specs": ["preview", "samples", "v1-complete", "viewport", "top5", "layout", "naming-audits", "render-idle"], "why": "the preview panel" },
     { "paths": ["src/jobs/workers/**", "src/jobs/offload.ts"], "specs": ["preview", "samples", "v1-complete"], "why": "FBX worker; samples skips without real models" },
     { "paths": ["src/analysis/quake*", "src/engine/quake/**", "src/jobs/workers/**", "src/jobs/offload.ts"], "specs": ["quake-analyzers"], "why": "Quake rows, and the Quake worker in the packaged app" },
+    { "paths": ["src/preview/**", "src/components/preview/quake/**", "src/components/preview/PreviewPanel.tsx", "src/engine/quake/**", "src/engine/workerScope.ts", "src/engine/errors.ts", "src/analysis/quake*", "src/runtime/fileResponse.ts", "src/runtime/shared.ts", "src/app/(frontend)/files/[id]/page.tsx", "src/app/(frontend)/compare/**", "src/app/(frontend)/files/*/raw/**"], "specs": ["quake-viewer", "render-idle"], "why": "the .map preview and its browser worker in the packaged app" },
     { "paths": ["src/runtime/poster.ts", "src/runtime/posters.ts", "src/runtime/focusState.ts", "src/app/(frontend)/runtime/posters/**", "src/app/(frontend)/runtime/focus/**", "src/app/(frontend)/posters/**", "src/app/(frontend)/files/*/poster/**", "src/components/app/PosterHost*"], "specs": ["preview", "viewport", "v1-complete"], "why": "no spec asserts posters; this only runs the loop" },
     { "paths": ["src/app/(frontend)/files/*/raw/**", "src/app/(frontend)/files/*/sibling/**", "src/runtime/fileResponse.ts"], "specs": ["preview", "samples", "v1-complete", "viewport", "top5", "ux", "render-idle"], "why": "file bytes for previews and thumbnails" },
     { "paths": ["src/app/(frontend)/files/*/thumbnail/**"], "specs": ["ux", "preview"], "why": "ux asserts a thumbnail" },

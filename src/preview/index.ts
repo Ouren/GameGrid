@@ -1,12 +1,15 @@
 /**
  * getPreviewSource: decides what to draw for a file record, from `files` and `file-metadata` rows.
  * Never reads file bytes and never touches code files. Contract: docs/contracts/step-7-preview.md §3.
+ * One exception for a Quake .map: finding its FuncGodot texture folder reads its `.map.import`.
  */
 import type { Payload } from 'payload'
 
+import { quakeMapSource, type QuakePreviewDeps } from './quake'
 import type { PreviewSource } from './types'
 
 export type { PreviewSource } from './types'
+export type { QuakePreviewDeps as PreviewDeps } from './quake'
 export { mapGltfUri } from './uri'
 
 type Id = string | number
@@ -173,7 +176,8 @@ function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply'): PreviewSource 
   return { kind, url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, fileRecordId: file.id }
 }
 
-export async function getPreviewSource(payload: Payload, fileRecordId: Id): Promise<PreviewSource> {
+/** `deps` matter only to a .map: without `access` it has no preview. */
+export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps: QuakePreviewDeps = {}): Promise<PreviewSource> {
   const file = await getFile(payload, fileRecordId)
   if (!file) return none('file not found')
   if (file.class === 'code') return none('excluded (code)')
@@ -187,6 +191,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id): Prom
     if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply')
     if (ext === 'yy') return await gamemaker(payload, file)
     if (ext === 'tscn' || ext === 'tres') return await godot(payload, file)
+    if (ext === 'map') return await quakeMapSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
   } catch {
     return none('preview unavailable')
   }

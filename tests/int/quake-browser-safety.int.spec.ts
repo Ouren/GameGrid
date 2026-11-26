@@ -116,6 +116,28 @@ describe('browser bundle of the Quake readers and workerScope', () => {
   })
 })
 
+describe('browser bundle of the map viewer worker', () => {
+  const WORKER = 'src/components/preview/quake/quakeViewer.worker.ts'
+  let result: Awaited<ReturnType<typeof bundle>>
+  beforeAll(async () => {
+    result = await bundle([WORKER])
+  })
+
+  it('takes nothing but the worker file itself and src/engine/, and leaves nothing external', () => {
+    const inputs = Object.entries(result.metafile!.inputs)
+    expect(result.warnings).toEqual([])
+    expect(inputs.map(([file]) => file).filter((file) => !file.startsWith('src/engine/'))).toEqual([WORKER])
+    expect(inputs.map(([file]) => file)).toContain('src/engine/quake/viewerScene.ts')
+    expect(inputs.flatMap(([, input]) => input.imports.filter((i) => i.external).map((i) => i.path))).toEqual([])
+  })
+
+  it('has no window guard, Node global, require or dynamic import, and uses no DOM or Node name of its own', () => {
+    expect(scan(outputText(result))).toEqual([])
+    expect(outputText(result)).not.toMatch(/require\(|import\(/)
+    expect(scanSource(fs.readFileSync(path.join(ROOT, WORKER), 'utf8'), WORKER)).toEqual([])
+  })
+})
+
 describe('negative control: the checks can fail', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-quake-control-'))
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
