@@ -3,11 +3,11 @@ import React from 'react'
 import anticlockwise from './icons/anticlockwise-rotation.svg'
 import backwardTime from './icons/backward-time.svg'
 import calendar from './icons/calendar.svg'
-import checkeredDiamond from './icons/checkered-diamond.svg'
 import checklist from './icons/checklist.svg'
 import cog from './icons/cog.svg'
 import cube from './icons/cube.svg'
 import files from './icons/files.svg'
+import floorGrid from './icons/floor-grid.svg'
 import flag from './icons/flag-objective.svg'
 import gears from './icons/gears.svg'
 import healthNormal from './icons/health-normal.svg'
@@ -29,7 +29,7 @@ const ICONS = {
   reset: anticlockwise,
   history: backwardTime,
   calendar,
-  grid: checkeredDiamond,
+  grid: floorGrid,
   tasks: checklist,
   settings: cog,
   asset: cube,

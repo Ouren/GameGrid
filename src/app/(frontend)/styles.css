@@ -272,7 +272,6 @@ body {
 .gg-vp {
   position: relative;
   height: clamp(420px, 62vh, 640px);
-  border-radius: 8px;
   overflow: hidden;
   container-type: inline-size;
 }
