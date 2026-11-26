@@ -1,17 +1,18 @@
-// Gate: third-party artwork shipped from src/ (icons, images, fonts) must carry its license and
+// Gate: artwork shipped from src/ and assets/ (icons, images, fonts) must carry its license and
 // credit. npm packages are covered by check-licenses.mjs; this covers files we vendor ourselves.
 //
-// Rule: every folder under src/ that contains asset files must also contain a CREDITS.md and at
+// Rule: every folder under src/ or assets/ that contains asset files must also contain a CREDITS.md and at
 // least one LICENSE* file, and CREDITS.md must name every asset file in that folder (by file name
 // or by its stem, e.g. "audio" for audio.svg). Our own original assets can opt out with a CREDITS.md
 // line "Original work: GameGrid contributors (MIT)".
 // Decision (lead, 2026-11-24): CC BY 3.0 / CC0 artwork is acceptable next to the MIT code when its
 // credit is shown in the app (Settings > Credits) and its license text ships with it.
+// assets/brand/ holds the owner's logo: its LICENSE states the trademark terms, which are not MIT.
 import fs from 'node:fs'
 import path from 'node:path'
 
 const root = process.cwd()
-const ASSET = /\.(svg|png|webp|jpe?g|gif|ttf|otf|woff2?)$/i
+const ASSET = /\.(svg|png|ico|webp|jpe?g|gif|ttf|otf|woff2?)$/i
 const failures = []
 const esc = (s) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')
 
@@ -37,7 +38,7 @@ const walk = (dir) => {
   }
   for (const e of entries) if (e.isDirectory() && e.name !== 'node_modules') walk(path.join(dir, e.name))
 }
-walk(path.join(root, 'src'))
+for (const dir of ['src', 'assets']) if (fs.existsSync(path.join(root, dir))) walk(path.join(root, dir))
 
 if (failures.length) {
   console.error('check-asset-licenses: FAIL\n  ' + failures.join('\n  '))

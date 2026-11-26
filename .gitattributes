@@ -1,5 +1,8 @@
 * text=auto eol=lf
 *.png binary
+*.ico binary
+# Brand files are kept byte for byte as supplied.
+assets/brand/*.svg -text
 *.glb binary
 *.uasset binary
 *.umap binary

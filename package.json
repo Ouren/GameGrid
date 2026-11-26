@@ -29,6 +29,8 @@
     "check:asset-licenses": "node scripts/check-asset-licenses.mjs",
     "ci:local:report": "node scripts/post-local-status.mjs",
     "check:secrets": "cross-env NODE_OPTIONS=--no-deprecation vitest run tests/int/step8-gate.int.spec.ts --config ./vitest.config.mts -t \"no committed tokens\"",
+    "icons": "node scripts/build-icons.mjs",
+    "brand:variants": "node scripts/brand-variants.mjs",
     "ci:local": "node scripts/gate.mjs",
     "ci:local:full": "node scripts/gate.mjs --full"
   },
@@ -98,8 +100,12 @@
       "dist-electron/**",
       "package.json",
       "LICENSE",
+      "assets/brand/icon.ico",
       "!**/node_modules/**"
     ],
+    "win": {
+      "icon": "assets/brand/icon.ico"
+    },
     "asar": true,
     "npmRebuild": false,
     "afterPack": "scripts/after-pack.mjs"
