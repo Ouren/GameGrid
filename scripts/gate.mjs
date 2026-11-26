@@ -3,13 +3,13 @@
 //   npm run ci:local:full         runs everything (always do this before a release build)
 //   npm run ci:local -- --dry-run lists what would run and why, and runs nothing
 //   node scripts/gate.mjs step lint|unit   one selected step, for CI (reads GG_*)
-// One gate runs at a time on a machine (scripts/gate-lock.mjs). Others wait. --no-lock skips that; CI ignores it.
-import { spawn } from 'node:child_process'
+// One gate runs at a time on a machine (scripts/gate-lock.mjs). Others wait, then choose their tests.
+// --no-lock skips that; CI ignores it.
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { acquireLock, skipsLock } from './gate-lock.mjs'
+import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
 import { changesSince, checkMap, describe, git, listSpecs, loadMap, select, specPath } from './test-select.mjs'
 
 // What goes into the packaged app. A change here after the build means that build is stale.
@@ -38,56 +38,12 @@ export function staleBuildReason() {
 
 class StepFailed extends Error {}
 
-// A step runs without blocking Node, so that Ctrl+C is seen while it runs and the lock gets released.
-let stepRunning = false
-let interrupted = false
-
 async function exec(label, cmd, args, options = {}) {
-  if (interrupted) throw new StepFailed('interrupted')
+  if (wasInterrupted()) throw new StepFailed('interrupted')
   console.log(`\n> ${label}`)
-  stepRunning = true
-  const status = await new Promise((resolve) => {
-    const child = spawn(cmd, args, { stdio: 'inherit', ...options })
-    child.on('error', () => resolve(null))
-    child.on('close', resolve)
-  })
-  stepRunning = false
-  if (interrupted) throw new StepFailed('interrupted')
+  const status = await runStep(cmd, args, options)
+  if (wasInterrupted()) throw new StepFailed('interrupted')
   if (status !== 0) throw new StepFailed(`${label} failed`)
-}
-
-/** Runs fn as the only gate on this machine. */
-async function withGateLock(noLock, fn) {
-  if (skipsLock(process.env, noLock)) {
-    if (noLock) console.log('\ngate lock: skipped (--no-lock)')
-    return fn()
-  }
-  let release = () => undefined
-  const onSignal = () => {
-    // Let a running step shut down first. With none, or on a second Ctrl+C, leave at once.
-    if (interrupted || !stepRunning) {
-      release()
-      process.exit(130)
-    }
-    interrupted = true
-  }
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']
-  for (const s of signals) process.on(s, onSignal)
-  try {
-    release = await acquireLock({
-      info: {
-        pid: process.pid,
-        worktree: path.resolve(git(['rev-parse', '--show-toplevel']).trim()),
-        branch: git(['branch', '--show-current'])?.trim() || 'detached HEAD',
-      },
-    })
-    process.on('exit', release)
-    return await fn()
-  } finally {
-    release()
-    process.off('exit', release)
-    for (const s of signals) process.off(s, onSignal)
-  }
 }
 
 const npm = (script) => exec(`npm run ${script}`, `npm run ${script}`, [], { shell: true })
@@ -150,7 +106,8 @@ export function mayRecord({ headAtStart, headAtEnd, dirtyAtStart, dirtyAtEnd }) 
   return headAtStart === headAtEnd && !dirtyAtStart && !dirtyAtEnd
 }
 
-async function localGate({ full, dryRun, since, noLock }) {
+/** What to run, decided from the files as they are now. */
+function plan({ full, since }) {
   const map = loadMap()
   const specs = listSpecs()
   const problems = checkMap(map, specs)
@@ -162,8 +119,20 @@ async function localGate({ full, dryRun, since, noLock }) {
   const sel = select({ changes, map, full, noBaselineReason: 'no passing run is recorded in this checkout' })
   const usedBase = sel.mode === 'changed-only' ? base : null
   console.log(describe(sel, usedBase, specs))
-  if (dryRun) return console.log('\ndry run: nothing was run')
+  return { file, sel, usedBase }
+}
 
+async function localGate({ full, dryRun, since, noLock }) {
+  if (dryRun) {
+    plan({ full, since })
+    return console.log('\ndry run: nothing was run')
+  }
+  // The lock comes first: after a wait, the selection and the checks must describe the files as they are then.
+  await withGateLock(noLock, () => runGate({ full }))
+}
+
+async function runGate({ full }) {
+  const { file, sel, usedBase } = plan({ full })
   const head = git(['rev-parse', 'HEAD']).trim()
   const dirtyAtStart = dirtyReason()
   const result = gitFile(RESULT_FILE)
@@ -172,39 +141,36 @@ async function localGate({ full, dryRun, since, noLock }) {
   // First, and never skipped. Also ahead of the unit tests, so that the last test total in the output is theirs.
   await npm('check:secrets')
 
-  // The heavy steps from here on wait their turn.
-  await withGateLock(noLock, async () => {
-    await tool('next typegen', 'next/dist/bin/next', ['typegen'])
-    await npm('typecheck')
-    await lintStep(sel.lint)
-    await npm('check:no-code-parsing')
-    await npm('check:fs-boundary')
-    await npm('check:asset-licenses')
-    await unitStep(sel.unit)
+  await tool('next typegen', 'next/dist/bin/next', ['typegen'])
+  await npm('typecheck')
+  await lintStep(sel.lint)
+  await npm('check:no-code-parsing')
+  await npm('check:fs-boundary')
+  await npm('check:asset-licenses')
+  await unitStep(sel.unit)
 
-    if (sel.package) {
-      // Only an e2e spec was edited: the last package may still match the sources.
-      if (sel.mode === 'changed-only' && !sel.appChanged && !staleBuildReason()) {
-        console.log('\npackage: reusing the current build (the app did not change)')
-      } else {
-        await npm('package:dir')
-        // It reads .next/standalone, so it can only follow a build.
-        await npm('check:licenses')
-        await npm('smoke:packaged')
-      }
-    } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
-    await e2eStep(sel.e2e)
+  if (sel.package) {
+    // Only an e2e spec was edited: the last package may still match the sources.
+    if (sel.mode === 'changed-only' && !sel.appChanged && !staleBuildReason()) {
+      console.log('\npackage: reusing the current build (the app did not change)')
+    } else {
+      await npm('package:dir')
+      // It reads .next/standalone, so it can only follow a build.
+      await npm('check:licenses')
+      await npm('smoke:packaged')
+    }
+  } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
+  await e2eStep(sel.e2e)
 
-    const ran = { unit: sel.unit.mode !== 'none', e2e: sel.e2e.mode !== 'none', package: sel.package }
-    fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
-    console.log(`\ngate passed (${sel.mode})`)
+  const ran = { unit: sel.unit.mode !== 'none', e2e: sel.e2e.mode !== 'none', package: sel.package }
+  fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
+  console.log(`\ngate passed (${sel.mode})`)
 
-    const end = { headAtStart: head, headAtEnd: git(['rev-parse', 'HEAD']).trim(), dirtyAtStart, dirtyAtEnd: dirtyReason() }
-    if (mayRecord(end)) {
-      fs.writeFileSync(file, head + '\n')
-      console.log(`recorded ${head.slice(0, 7)} as the last passing commit`)
-    } else console.log('not recorded as a baseline: the tree was not clean from start to end, or HEAD moved')
-  })
+  const end = { headAtStart: head, headAtEnd: git(['rev-parse', 'HEAD']).trim(), dirtyAtStart, dirtyAtEnd: dirtyReason() }
+  if (mayRecord(end)) {
+    fs.writeFileSync(file, head + '\n')
+    console.log(`recorded ${head.slice(0, 7)} as the last passing commit`)
+  } else console.log('not recorded as a baseline: the tree was not clean from start to end, or HEAD moved')
 }
 
 async function main(argv) {
@@ -222,6 +188,6 @@ async function main(argv) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((e) => {
     console.error(`\ngate: ${e instanceof StepFailed ? e.message : e.stack}`)
-    process.exit(interrupted ? 130 : 1)
+    process.exit(wasInterrupted() ? 130 : 1)
   })
 }

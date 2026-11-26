@@ -1,11 +1,16 @@
 // One gate at a time on this machine: several running together slow each other until timing tests fail.
-// The lock is one file in the temp folder that names its holder. Used by scripts/gate.mjs.
+// The lock is one file in the temp folder that names its holder. Used by scripts/gate.mjs, and for any other
+// heavy job:   node scripts/gate-lock.mjs run [--no-lock] -- <command> [args]
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 export const LOCK_FILE = path.join(os.tmpdir(), 'gg-gate.lock')
+// Set for the commands run under a lock, so that a gate started by one of them does not wait for itself.
+const HELD = 'GG_GATE_LOCK_HELD'
 // Windows answers these for a moment while another process is removing the file.
 const BRIEF = new Set(['EPERM', 'EACCES', 'EBUSY'])
 const MAX_BRIEF = 30
@@ -140,4 +145,96 @@ export async function acquireLock({
       console.warn(`gate lock: could not remove ${file}: ${e.message}`)
     }
   }
+}
+
+// A step runs without blocking Node, so that Ctrl+C is seen while it runs and the lock gets released.
+let stepRunning = false
+let interrupted = false
+export const wasInterrupted = () => interrupted
+
+/** Runs one command, showing its output. Resolves with its exit code, or null if it did not start or was killed. */
+export async function runStep(cmd, args, options = {}) {
+  stepRunning = true
+  const status = await new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: 'inherit', ...options })
+    child.on('error', () => resolve(null))
+    child.on('close', resolve)
+  })
+  stepRunning = false
+  return status
+}
+
+const gitText = (args) => {
+  const r = spawnSync('git', args, { encoding: 'utf8' })
+  return r.status === 0 ? r.stdout.trim() : ''
+}
+
+/** Whether this process runs inside a command whose lock is still held. */
+export const insideLock = (env, file) => Boolean(env[HELD]) && String(readHolder(file)?.pid) === env[HELD]
+
+/** Runs fn as the only heavy job on this machine, and releases the lock however it ends. */
+export async function withGateLock(noLock, fn) {
+  // GG_GATE_LOCK_FILE is for tests, which must never touch the real lock.
+  const file = process.env.GG_GATE_LOCK_FILE || LOCK_FILE
+  if (skipsLock(process.env, noLock) || insideLock(process.env, file)) {
+    if (noLock) console.log('\ngate lock: skipped (--no-lock)')
+    return fn()
+  }
+  let release = () => undefined
+  const onSignal = () => {
+    // Let a running step shut down first. With none, or on a second Ctrl+C, leave at once.
+    if (interrupted || !stepRunning) {
+      release()
+      process.exit(130)
+    }
+    interrupted = true
+  }
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']
+  for (const s of signals) process.on(s, onSignal)
+  const before = process.env[HELD]
+  try {
+    release = await acquireLock({
+      file,
+      info: {
+        pid: process.pid,
+        worktree: path.resolve(gitText(['rev-parse', '--show-toplevel']) || process.cwd()),
+        branch: gitText(['branch', '--show-current']) || 'detached HEAD',
+      },
+    })
+    process.on('exit', release)
+    process.env[HELD] = String(process.pid)
+    return await fn()
+  } finally {
+    release()
+    process.off('exit', release)
+    for (const s of signals) process.off(s, onSignal)
+    if (before === undefined) delete process.env[HELD]
+    else process.env[HELD] = before
+  }
+}
+
+/** One argument is a shell command line. Several are one program and its arguments, quoted as needed. */
+export const commandLine = (args) =>
+  args.length === 1 ? args[0] : args.map((a) => (/^[\w@+=:,.\/\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)).join(' ')
+
+async function cli(argv) {
+  const split = argv.indexOf('--')
+  const own = argv.slice(0, split)
+  const command = argv.slice(split + 1)
+  if (split < 1 || own[0] !== 'run' || own.slice(1).some((a) => a !== '--no-lock') || !command.length) {
+    console.error('usage: node scripts/gate-lock.mjs run [--no-lock] -- <command> [args]')
+    return 2
+  }
+  const status = await withGateLock(own.includes('--no-lock'), () => runStep(commandLine(command), [], { shell: true }))
+  return interrupted ? 130 : (status ?? 1)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  cli(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(`gate-lock: ${e.stack ?? e}`)
+      process.exit(interrupted ? 130 : 1)
+    },
+  )
 }

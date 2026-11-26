@@ -1,9 +1,10 @@
+import { spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { acquireLock, skipsLock } from '../../scripts/gate-lock.mjs'
+import { acquireLock, commandLine, insideLock, skipsLock } from '../../scripts/gate-lock.mjs'
 
 let dir: string
 let file: string
@@ -122,13 +123,62 @@ describe('the gate lock', () => {
     expect(skipsLock({ GG_E2E_CI: '1' }, false)).toBe(true)
   })
 
-  it('is taken by the gate after the secret scan and before the typecheck', () => {
+  it('is taken by the gate before it chooses tests or checks anything, but not for a dry run', () => {
     const gate = fs.readFileSync('scripts/gate.mjs', 'utf8')
-    const body = gate.slice(gate.indexOf('async function localGate'))
-    const at = (text: string) => body.indexOf(text)
-    expect(at("npm('check:secrets')")).toBeGreaterThan(0)
-    expect(at('withGateLock(')).toBeGreaterThan(at("npm('check:secrets')"))
-    expect(at("npm('typecheck')")).toBeGreaterThan(at('withGateLock('))
-    expect(at('dry run: nothing was run')).toBeLessThan(at('withGateLock('))
+    const body = (from: string, to: string) => gate.slice(gate.indexOf(from), gate.indexOf(to))
+    const outer = body('async function localGate', 'async function runGate')
+    expect(outer.indexOf('dry run: nothing was run')).toBeLessThan(outer.indexOf('withGateLock('))
+    expect(outer).toContain('withGateLock(noLock, () => runGate({ full }))')
+    // Nothing that reads the files or HEAD happens before the lock.
+    expect(outer).not.toMatch(/rev-parse|dirtyReason|check:secrets|RESULT_FILE/)
+    const inner = body('async function runGate', 'async function main')
+    const order = ['plan({ full })', "'rev-parse', 'HEAD'", 'dirtyReason()', "npm('check:secrets')", "npm('typecheck')"].map((t) => inner.indexOf(t))
+    expect(order.every((at) => at > 0)).toBe(true)
+    expect([...order].sort((x, y) => x - y)).toEqual(order)
+  })
+})
+
+describe('gate-lock run -- <command>', () => {
+  const cli = (args: string[], env: Record<string, string> = {}) =>
+    spawnSync(process.execPath, ['scripts/gate-lock.mjs', ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, CI: '', GG_E2E_CI: '', GG_GATE_LOCK_HELD: '', GG_GATE_LOCK_FILE: file, ...env },
+    })
+  /** A script that reports who holds the lock while it runs, then exits with 7. */
+  const probe = () => {
+    const script = path.join(dir, 'probe script.js')
+    fs.writeFileSync(script, `const fs=require('fs');const h=JSON.parse(fs.readFileSync(process.env.GG_GATE_LOCK_FILE));console.log(JSON.stringify({holder:h.pid,held:process.env.GG_GATE_LOCK_HELD,args:process.argv.slice(2)}));process.exit(7)`)
+    return script
+  }
+
+  it('holds the lock while the command runs, passes its arguments and exit code through, then releases', () => {
+    const r = cli(['run', '--', 'node', probe(), 'a b', 'x|y', '(frontend)/[id]'])
+    expect(r.stderr).toBe('')
+    expect(r.status).toBe(7)
+    const seen = JSON.parse(r.stdout.trim())
+    expect(String(seen.holder)).toBe(seen.held)
+    expect(seen.args).toEqual(['a b', 'x|y', '(frontend)/[id]'])
+    expect(fs.existsSync(file)).toBe(false)
+  })
+
+  it('does not wait for the lock it is already running under', async () => {
+    const release = await acquireLock({ file, info: info(process.pid) })
+    expect(insideLock({ GG_GATE_LOCK_HELD: String(process.pid) }, file)).toBe(true)
+    expect(insideLock({ GG_GATE_LOCK_HELD: '999999' }, file)).toBe(false)
+    expect(insideLock({}, file)).toBe(false)
+    expect(cli(['run', '--', 'node', probe()], { GG_GATE_LOCK_HELD: String(process.pid) }).status).toBe(7)
+    expect(holder().pid).toBe(process.pid) // the outer lock stays
+    release()
+  })
+
+  it.each([[[]], [['run']], [['run', 'node']], [['run', '--']], [['go', '--', 'node']], [['run', '--nolock', '--', 'node']]])('refuses %j', (args) => {
+    const r = cli(args as string[])
+    expect(r.status).toBe(2)
+    expect(r.stderr).toMatch(/usage/)
+  })
+
+  it('treats a single argument as a command line', () => {
+    expect(commandLine(['npm run package:dir'])).toBe('npm run package:dir')
+    expect(commandLine(['npx', 'playwright', 'test', 'tests/e2e/git.e2e.spec.ts', '--grep', 'a b'])).toBe('npx playwright test tests/e2e/git.e2e.spec.ts --grep "a b"')
   })
 })
