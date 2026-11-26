@@ -104,6 +104,8 @@ export interface MapStructure {
   /** One per entity. Any `_tb_type` entity is editor structure, never a point or brush entity. */
   roles: EntityRole[]
   layersAndGroups: TbLayerOrGroup[]
+  /** One per entity: the layer or group entity it belongs to, or -1. May loop (see inheritFlags). */
+  parents: Int32Array
   /** One per entity: hidden or omitted itself, or through any parent layer or group. */
   hidden: Uint8Array
   omitted: Uint8Array

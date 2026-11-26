@@ -65,6 +65,12 @@ export interface FuncGodotOptions {
   signal?: AbortSignal
   /** Scene records per query; only tests change it. */
   pageSize?: number
+  /**
+   * Awaited before each page, each page's rows and each settings check. A caller with a time limit
+   * throws from it. A chain of database queries can settle without a timer ever running, so a signal
+   * fed by a timer is not enough there.
+   */
+  checkpoint?: () => void | Promise<void>
 }
 
 const NOT_FUNC_GODOT: FuncGodotJoin = { kind: 'not-func-godot' }
@@ -151,6 +157,10 @@ function settingsChecker(access: FileAccess, sourceId: string, prefix: string) {
  */
 export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, mapFileRecordId: string | number, options: FuncGodotOptions = {}): Promise<FuncGodotJoin> {
   const { signal } = options
+  const pause = async () => {
+    signal?.throwIfAborted()
+    await options.checkpoint?.()
+  }
   signal?.throwIfAborted()
   const map = await access.get(mapFileRecordId)
   if (!map || extOf(map) !== 'map') return NOT_FUNC_GODOT
@@ -166,15 +176,17 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
   signal?.throwIfAborted()
   const project = await projectOf(access, map)
   const empty = { kind: 'func-godot' as const, uid: imported.uid, scenes: [] as FuncGodotScene[], unknownScenes: 0 }
-  // A project.godot that could not be read still marks a project: what lies below it is not ours to
-  // link, and cannot be asked about through FileAccess.
-  const closed = await payload.find({
+  // Every project.godot of the source, in one query. One that could not be read still marks a
+  // project: what lies below it is not ours to link.
+  const marked = await payload.find({
     collection: 'files',
-    where: { and: [{ sourceId: { equals: map.sourceId } }, { name: { equals: 'project.godot' } }, { status: { in: UNREADABLE } }] },
+    where: { and: [{ sourceId: { equals: map.sourceId } }, { name: { like: 'project.godot' } }, { status: { in: ['present', ...UNREADABLE] } }] },
     pagination: false,
     depth: 0,
   })
-  const closedFolders = (closed.docs as FileDoc[]).map((d) => d.relPath.slice(0, d.relPath.lastIndexOf('/') + 1))
+  const markers = (marked.docs as FileDoc[]).filter((d) => d.name.toLowerCase() === 'project.godot' && d.kind === 'file' && d.class !== 'code')
+  const folderOf = (d: FileDoc) => d.relPath.slice(0, d.relPath.lastIndexOf('/') + 1)
+  const closedFolders = markers.filter((d) => d.status !== 'present').map(folderOf)
   // With no readable project above the map, an unreadable one there means the answer is unknown.
   if (!project) return { ...empty, inProject: false, resPath: null, incomplete: closedFolders.some((folder) => map.relPath.startsWith(folder)) }
 
@@ -185,7 +197,10 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
   const resPath = `res://${parts.slice(rootLength).join('/')}`
   const identity = { uid: imported.uid, resPath }
 
-  const boundaries = closedFolders.filter((folder) => folder.length > prefix.length && folder.startsWith(prefix))
+  const below = (folder: string) => folder.length > prefix.length && folder.startsWith(prefix)
+  const boundaries = closedFolders.filter(below)
+  // Projects of their own inside this one: their scenes are theirs.
+  const nested = markers.filter((d) => d.status === 'present').map(folderOf).filter(below)
   if (boundaries.some((folder) => map.relPath.startsWith(folder))) return { ...empty, inProject: false, resPath: null, incomplete: true }
 
   // Scenes whose record is not present are counted as unknown, never left out in silence.
@@ -197,7 +212,6 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
     { class: { not_equals: 'code' } },
   ]
   const limit = Math.max(1, Math.min(options.pageSize ?? PAGE_SIZE, PAGE_SIZE))
-  const projectByFolder = new Map<string, string | null>()
   const checkSettings = settingsChecker(access, map.sourceId, prefix)
   const scenes: FuncGodotScene[] = []
   let unknownScenes = 0
@@ -206,7 +220,7 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
   // By the last id seen, not by page number: a record that leaves the set must not shift the rest.
   let after: string | number | undefined
   for (;;) {
-    signal?.throwIfAborted()
+    await pause()
     const found = await payload.find({
       collection: 'files',
       where: { and: after === undefined ? where : [...where, { id: { greater_than: after } }] },
@@ -222,23 +236,16 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
         unknownScenes++
         continue
       }
-      const folder = scene.relPath.slice(0, scene.relPath.lastIndexOf('/') + 1)
-      let id = projectByFolder.get(folder)
-      if (id === undefined) {
-        signal?.throwIfAborted()
-        try {
-          id = (await projectOf(access, scene))?.id ?? null
-        } catch (e) {
-          if (!(e instanceof FileNotFoundError)) throw e
-          unknownScenes++ // gone since the query
-          continue
-        }
-        projectByFolder.set(folder, id)
-      }
-      if (id === null && folder.split('/').length - 1 > MAX_PROJECT_CLIMB) unknownScenes++
-      if (id === project.id) candidates.push(scene)
+      // Its nearest project.godot: a nested project's, else this one's, as far up as the climb goes.
+      const folder = folderOf(scene)
+      let nearest = prefix
+      for (const other of nested) if (other.length > nearest.length && folder.startsWith(other)) nearest = other
+      const up = folder.split('/').length - nearest.split('/').length
+      if (up > MAX_PROJECT_CLIMB) unknownScenes++
+      else if (nearest === prefix) candidates.push(scene)
     }
     if (candidates.length) {
+      await pause()
       const rows = await payload.find({
         collection: 'file-metadata',
         where: { and: [{ analyzer: { equals: 'godot' } }, { fileRecordId: { in: candidates.map((c) => String(c.id)) } }] },
@@ -259,7 +266,7 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
         if (!match.nodes.length) continue
         const nodes: FuncGodotSceneNode[] = []
         for (const node of match.nodes) {
-          signal?.throwIfAborted()
+          await pause()
           nodes.push(await checkSettings(node))
         }
         scenes.push({ fileRecordId: scene.id, nodes })

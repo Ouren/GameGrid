@@ -327,6 +327,33 @@ describe('findFuncGodotScenes', () => {
     expect(read).toEqual([`${MAP_REL}.import`])
   })
 
+  it('asks for the map\'s own project only once, not for every scene folder', async () => {
+    let asked = 0
+    const counting: FileAccess = {
+      ...access,
+      resolveSiblings: (id, refs) => {
+        asked++
+        return access.resolveSiblings(id, refs)
+      },
+    }
+    const r = await findFuncGodotScenes({ payload, access: counting }, (await fileDoc(MAP_REL)).id)
+    expect(await sceneNames(r)).toEqual(LINKED)
+    expect(asked).toBe(1)
+  })
+
+  it('runs its checkpoint between pages, and stops when the checkpoint throws', async () => {
+    let calls = 0
+    await join(MAP_REL, { pageSize: 1, checkpoint: async () => void calls++ })
+    expect(calls).toBeGreaterThan(3)
+    await expect(
+      join(MAP_REL, {
+        checkpoint: async () => {
+          throw new Error('out of time')
+        },
+      }),
+    ).rejects.toThrow('out of time')
+  })
+
   it('gives the same answer one scene at a time', async () => {
     const r = await join(MAP_REL, { pageSize: 1 })
     expect(await sceneNames(r)).toEqual(LINKED)

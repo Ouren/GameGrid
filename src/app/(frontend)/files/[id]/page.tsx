@@ -23,6 +23,7 @@ import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import config from '@/payload.config'
 import { getPreviewSource } from '@/preview'
+import { sharedFileAccess } from '@/runtime/shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,7 +54,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       depth: 1,
     }),
     payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
-    isCode ? Promise.resolve(null) : getPreviewSource(payload, id),
+    isCode ? Promise.resolve(null) : getPreviewSource(payload, id, { access: sharedFileAccess(payload) }),
   ])
   const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
   const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))

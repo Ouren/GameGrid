@@ -100,7 +100,7 @@ export class QuakeTimeLimitError extends Error {
   }
 }
 
-const SPAWN_CLASSES = ['info_player_start', 'info_player_coop', 'info_player_deathmatch']
+export const SPAWN_CLASSES = ['info_player_start', 'info_player_coop', 'info_player_deathmatch']
 const VARIANTS = ['quake2', 'quake3', 'hexen2'] as const
 
 const byCountThenName = <T extends { name: string }>(count: (item: T) => number) => {
@@ -120,7 +120,7 @@ function variantOf(map: QuakeMap): QuakeVariant {
 }
 
 /** `count` finite numbers within the coordinate cap, or null. */
-function numbers(value: string, count: number): number[] | null {
+export function numbers(value: string, count: number): number[] | null {
   if (value.length > 256) return null
   const words = value.trim().split(/\s+/)
   if (words.length !== count) return null
@@ -129,13 +129,13 @@ function numbers(value: string, count: number): number[] | null {
 }
 
 /** `angle`, else the yaw of `angles`. -1 and -2 (up and down) face yaw 0. */
-function yawOf(entity: QuakeEntity): number {
+export function yawOf(entity: QuakeEntity): number {
   const angle = entity.properties.get('angle')
   const yaw = angle !== undefined ? numbers(angle, 1)?.[0] : numbers(entity.properties.get('angles') ?? '', 3)?.[1]
   return yaw === undefined || yaw === -1 || yaw === -2 ? 0 : yaw
 }
 
-function spawnOf(starts: QuakeEntity[]): QuakeMapMetadata['spawn'] {
+export function spawnOf(starts: QuakeEntity[]): QuakeMapMetadata['spawn'] {
   for (const classname of SPAWN_CLASSES) {
     for (const entity of starts) {
       if (entity.properties.get('classname') !== classname) continue
