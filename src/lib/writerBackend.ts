@@ -5,13 +5,13 @@
  *  - thread: the same client in a worker thread (writerWorker.mjs), the default.
  * singleWriter decides who may speak to it and when; nothing here queues transactions.
  */
-import fs from 'node:fs'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 
 import { createClient, LibsqlError, type InStatement, type ResultSet } from '@libsql/client'
 import { ResultSetImpl } from '@libsql/core/util'
 
+import { firstExisting } from '../storage/appFiles'
 import { mayPoison, recoverFailedStatements } from './recoveringClient'
 
 export interface WriterBackend {
@@ -91,7 +91,7 @@ export function writerWorkerPath(env: NodeJS.ProcessEnv = process.env, cwd: stri
   // time from plain strings, so that the server bundler leaves the file alone.
   const dirs = env.GG_WORKER_DIR ? [env.GG_WORKER_DIR] : [[cwd, 'workers'].join(path.sep), [cwd, 'src', 'lib'].join(path.sep)]
   const tried = dirs.map((dir) => [dir, WORKER_FILE].join(path.sep))
-  const found = tried.find((file) => fs.existsSync(file))
+  const found = firstExisting(tried)
   if (!found) throw new Error(`The database writer is missing: ${tried.join(', ')}`)
   return found
 }

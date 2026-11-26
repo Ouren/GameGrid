@@ -415,16 +415,16 @@ describe('the writer thread', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const { client: busy } = await writer(true, { waitMs: 30_000, maxWaitMs: 1200 })
     const churn = async () => {
-      const tx = await client.transaction()
+      const tx = await busy.transaction()
       await sleep(150)
       await tx.rollback()
     }
     const queue = Array.from({ length: 12 }, () => churn().catch(() => undefined))
     started = Date.now()
-    await expect(client.execute(insert(1))).rejects.toThrow(/isn't responding.*Nothing of it ran/)
+    await expect(busy.execute(insert(1))).rejects.toThrow(/isn't responding.*Nothing of it ran/)
     expect(Date.now() - started).toBeGreaterThanOrEqual(1100)
     await Promise.all(queue)
-    expect(await count(client)).toBe(0)
+    expect(await count(busy)).toBe(0)
   })
 
   it('when the thread stops, everything fails at once and says so', async () => {
