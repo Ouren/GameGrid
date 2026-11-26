@@ -14,6 +14,9 @@ import { loadTaskDetail } from '@/components/app/loadTaskDetail'
 import { loadNotes } from '@/components/app/serverHelpers'
 import { changeText } from '@/components/app/taskDetailView'
 import { taskRef } from '@/components/app/tasksView'
+import { ReplacedDescription } from '@/components/tasks/github/ReplacedDescription'
+import { TaskGithubPanel } from '@/components/tasks/github/TaskGithubPanel'
+import { loadGithubLock } from '@/components/tasks/github/loadGithubLock'
 import config from '@/payload.config'
 
 export const dynamic = 'force-dynamic'
@@ -28,6 +31,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const data = await loadTaskDetail(payload, id)
   if (!data) notFound()
   const notes = await loadNotes(payload, 'tasks', id)
+  const lock = await loadGithubLock(payload, id)
 
   return (
     <SplitPane
@@ -52,8 +56,10 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                 {data.log.map((e) => (
                   <li key={e.id} data-testid="task-log-row" data-field={e.field} style={{ overflowWrap: 'anywhere', marginBottom: 4 }}>
                     <Text size="sm">{changeText(e, data.options)}</Text>
+                    {e.field === 'description' ? <ReplacedDescription from={e.from} /> : null}
                     <Text size="xs" c="dimmed">
                       {e.who ? `${e.who} · ` : ''}
+                      {e.source === 'github' ? <span data-testid="task-log-from-github">from GitHub · </span> : null}
                       <time dateTime={e.at}>{Number.isFinite(Date.parse(e.at)) ? new Date(e.at).toLocaleString() : e.at}</time>
                     </Text>
                   </li>
@@ -92,7 +98,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             <CopyText text={taskRef(data.task.ref)} label="Copy ref" testId="task-copy-ref" ariaLabel={`Copy the reference ${taskRef(data.task.ref)}`} />
           </Group>
         </div>
-        <TaskDetail task={data.task} options={data.options} defs={data.defs} />
+        <TaskGithubPanel taskId={id} projectId={data.task.projectId} profiles={data.options.profiles} />
+        <TaskDetail task={data.task} options={data.options} defs={data.defs} lock={lock} />
       </Stack>
     </SplitPane>
   )

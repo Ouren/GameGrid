@@ -1,0 +1,228 @@
+/**
+ * GitHub issues on tasks (T2 S3) in the PACKAGED app, against a mock GitHub on loopback: the real
+ * main-process broker, the real provider, scheduler and routes, and the screens. Connect a project
+ * through the repo picker, sync, match a GitHub user, link a task with its replace preview, the
+ * locks and "Edit on GitHub", the old description in the change log, a remote close, import, and
+ * unlink. Every request the app makes goes to the mock, and every one past sign-in is a GET.
+ */
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import fs from 'fs'
+import http from 'http'
+import os from 'os'
+import path from 'path'
+
+import { decideMockBase } from '../../src/desktop/githubMockBase'
+import { launchApp } from '../helpers/e2eApp'
+import { postJson } from '../helpers/reviewApi'
+
+test.describe.configure({ mode: 'serial' })
+
+const ACCESS = 'e2e-tasks-access-4c2e'
+const REPO = 'e2e-org/game'
+const REPO_ID = 901
+const WEB = ['https://github', 'com'].join('.')
+
+interface Issue {
+  number: number
+  title: string
+  body: string | null
+  state: 'open' | 'closed'
+  labels: string[]
+  assignees: string[]
+  pull?: boolean
+  updated_at: string
+}
+const issues: Issue[] = [
+  { number: 1, title: 'Walk cycle stutters', body: 'The **left foot** slips on frame 12.', state: 'open', labels: ['anim'], assignees: ['e2e-dev'], updated_at: '2026-11-20T10:00:00Z' },
+  { number: 2, title: 'Shader glow too strong', body: null, state: 'open', labels: ['vfx'], assignees: [], updated_at: '2026-11-20T11:00:00Z' },
+  { number: 3, title: 'Old crash', body: 'fixed', state: 'closed', labels: [], assignees: [], updated_at: '2026-11-20T12:00:00Z' },
+  { number: 4, title: 'Fix the walk cycle', body: 'Fixes #1', state: 'open', labels: [], assignees: [], pull: true, updated_at: '2026-11-20T13:00:00Z' },
+]
+
+const issueJson = (i: Issue) => ({
+  node_id: `I_${REPO_ID}_${i.number}`,
+  number: i.number,
+  title: i.title,
+  body: i.body,
+  state: i.state,
+  state_reason: null,
+  labels: i.labels.map((name) => ({ name })),
+  assignees: i.assignees.map((login) => ({ login })),
+  milestone: null,
+  html_url: `${WEB}/${REPO}/${i.pull ? 'pull' : 'issues'}/${i.number}`,
+  updated_at: i.updated_at,
+  ...(i.pull ? { pull_request: { url: `${WEB}/${REPO}/pull/${i.number}` } } : {}),
+})
+
+let server: http.Server
+let mockBase: string
+const seen: { method: string; path: string }[] = []
+let userData: string
+let app: ElectronApplication
+let page: Page
+let base: string
+let projectId: number
+let taskId: number
+let connectionId: number
+
+const env = () => ({ GG_E2E: '1', GG_GITHUB_MOCK_BASE: mockBase, GG_GITHUB_CLIENT_ID: '' })
+const post = (action: string) => page.evaluate(async (a) => (await (await fetch(`/git/github/${a}`, { method: 'POST' })).json()) as Record<string, unknown>, action)
+const getJson = (url: string) => page.evaluate(async (u) => (await (await fetch(u, { cache: 'no-store' })).json()) as Record<string, unknown>, url)
+
+test.beforeAll(async () => {
+  test.setTimeout(600_000)
+  server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const route = url.pathname
+    seen.push({ method: req.method ?? '', path: route })
+    const send = (code: number, body: unknown) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    if (route === '/login/device/code') return send(200, { device_code: 'e2e-device-77', user_code: 'TEST-0000', verification_uri: `${WEB}/login/device`, expires_in: 900, interval: 1 })
+    if (route === '/login/oauth/access_token') return send(200, { access_token: ACCESS, refresh_token: 'e2e-refresh-77', expires_in: 28800 })
+    if (req.headers.authorization !== `Bearer ${ACCESS}`) return send(401, {})
+    if (route === '/user') return send(200, { login: 'e2e-user', id: 42 })
+    if (route === '/user/installations') return send(200, { total_count: 1, installations: [{ id: 7 }] })
+    if (route === '/user/installations/7/repositories') return send(200, { total_count: 1, repositories: [{ id: REPO_ID, full_name: REPO }] })
+    if (route === `/repos/${REPO}`) return send(200, { id: REPO_ID, full_name: REPO })
+    if (route === `/repos/${REPO}/issues`) {
+      const since = url.searchParams.get('since')
+      const list = issues.filter((i) => !since || i.updated_at >= since).sort((a, b) => a.updated_at.localeCompare(b.updated_at))
+      return send(200, list.map(issueJson))
+    }
+    const one = new RegExp(`^/repos/${REPO}/issues/(\\d+)$`).exec(route)
+    if (one) {
+      const i = issues.find((x) => x.number === Number(one[1]))
+      return i ? send(200, issueJson(i)) : send(404, {})
+    }
+    return send(404, {})
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  mockBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-tasks-github-e2e-'))
+  fs.writeFileSync(path.join(userData, 'github-config.json'), JSON.stringify({ clientId: 'e2e-client-id' }))
+  ;({ app, page, base } = await launchApp(userData, env()))
+  const dirs = await app.evaluate(({ app: a }) => ({ userData: a.getPath('userData'), temp: a.getPath('temp') }))
+  const decision = decideMockBase({ env: { ...env(), GG_USER_DATA: userData }, userDataDir: fs.realpathSync.native(dirs.userData), tempDir: fs.realpathSync.native(dirs.temp) })
+  expect(decision, 'the mock must be accepted before any GitHub call').toEqual({ base: mockBase })
+  await expect.poll(async () => getJson('/git/github/status'), { timeout: 60_000 }).toMatchObject({ available: true, configured: true })
+  expect(await post('sign-in')).toMatchObject({ userCode: 'TEST-0000' })
+  await expect.poll(async () => (await post('sign-in-poll')).status, { timeout: 30_000, intervals: [1200] }).toBe('authorized')
+  const projects = (await getJson('/api/projects?limit=1&depth=0&sort=id')) as { docs: { id: number }[] }
+  projectId = projects.docs[0].id
+  const description = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'My own notes about the walk.' }] }] }
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Local walk cycle', description })
+  taskId = Number((made.body.doc as { id: number }).id)
+})
+
+test.afterAll(async () => {
+  await app?.close().catch(() => undefined)
+  server?.close()
+  fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+})
+
+test('connects the project through the repo picker, syncs, and matches a GitHub user', async () => {
+  await page.goto(`${base}/settings`)
+  const section = page.getByTestId('tgh-settings')
+  await section.scrollIntoViewIfNeeded()
+  await section.getByTestId('tgh-connect').click()
+  const repo = section.getByRole('checkbox', { name: REPO })
+  await expect(repo).toBeVisible()
+  await expect(repo).not.toBeChecked() // none is chosen by default
+  await repo.check()
+  await section.getByTestId('tgh-repos-save').click()
+  await expect(section.getByTestId('tgh-connected-repo')).toHaveText(REPO)
+
+  await section.getByTestId('tgh-sync-now').click()
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced: 4 issues read')
+
+  await section.getByTestId('tgh-login-add').click()
+  await section.getByTestId('tgh-login').fill('e2e-dev')
+  await section.getByTestId('tgh-login-profile').selectOption({ index: 1 })
+  await section.getByTestId('tgh-logins-save').click()
+  await expect(section.getByTestId('tgh-logins-ok')).toBeVisible()
+  const conns = (await getJson(`/runtime/task-connections?project=${projectId}`)) as { connections: { id: number; loginMap: unknown[] }[] }
+  connectionId = conns.connections[0].id
+  expect(conns.connections[0].loginMap).toHaveLength(1)
+})
+
+test('links a task after a preview of what it replaces, then locks the GitHub fields', async () => {
+  await page.goto(`${base}/tasks/${taskId}`)
+  const panel = page.getByTestId('tgh-panel')
+  await panel.getByTestId('tgh-link-ref').fill('#1')
+  await panel.getByTestId('tgh-link-preview').click()
+  const changes = panel.getByTestId('tgh-link-changes')
+  await expect(changes.locator('[data-field="title"]')).toContainText('“Local walk cycle” becomes “Walk cycle stutters”')
+  await expect(changes.locator('[data-field="description"]')).toContainText('replaced by the issue’s text')
+  await expect(changes.locator('[data-field="assignees"]')).toBeVisible()
+  // Nothing has changed yet: the preview writes nothing.
+  await expect(page.getByTestId('task-heading')).toHaveText('Local walk cycle')
+
+  await panel.getByTestId('tgh-link-confirm').click()
+  await expect(panel.getByTestId('tgh-linked')).toBeVisible()
+  await expect(page.getByTestId('task-heading')).toHaveText('Walk cycle stutters')
+  await expect(panel.getByTestId('tgh-issue-state')).toContainText('open')
+  await expect(panel.getByTestId('tgh-issue-label')).toHaveText('anim')
+  await expect(panel.getByTestId('tgh-pulls')).toContainText(`${REPO}#4`)
+  await expect(panel.getByTestId('tgh-pulls')).toContainText('will close it')
+
+  // The remote text, as formatted text and never HTML; the fields that come from GitHub are locked.
+  await expect(page.getByTestId('task-description').locator('strong')).toHaveText('left foot')
+  await expect(page.getByTestId('task-title')).toHaveAttribute('readonly', '')
+  await expect(page.getByTestId('task-description-edit')).toHaveCount(0)
+  await expect(page.getByTestId('task-edit-on-github').first()).toHaveAttribute('href', `${WEB}/${REPO}/issues/1`)
+  await expect(page.getByTestId('task-edit-on-github').first()).toHaveAttribute('target', '_blank')
+  await expect(page.getByTestId('task-status').locator('option[value="done"]')).toHaveCount(0)
+  await expect(page.getByTestId('task-assignees').getByRole('checkbox').first()).toBeDisabled()
+})
+
+test('the change log keeps the replaced description, shown on request', async () => {
+  const row = page.getByTestId('task-log-row').filter({ has: page.getByTestId('task-log-old-description') })
+  await expect(row).toHaveCount(1)
+  await expect(row.getByTestId('task-log-from-github')).toBeVisible()
+  await expect(row.getByTestId('task-log-old-body')).toHaveCount(0)
+  await row.getByTestId('task-log-old-toggle').click()
+  await expect(row.getByTestId('task-log-old-body')).toContainText('My own notes about the walk.')
+  await expect(row.getByTestId('task-log-old-truncated')).toHaveCount(0)
+})
+
+test('a close on GitHub arrives with the next sync, and the status follows it', async () => {
+  Object.assign(issues[0], { state: 'closed', updated_at: '2026-11-21T09:00:00Z' })
+  const synced = await page.evaluate(async (id) => (await fetch(`/runtime/task-connections/${id}/sync`, { method: 'POST' })).status, connectionId)
+  expect(synced).toBe(200)
+  await page.reload()
+  await expect(page.getByTestId('tgh-issue-state')).toContainText('closed')
+  await expect(page.getByTestId('task-status')).toBeDisabled()
+  await expect(page.getByTestId('task-status')).toHaveValue('done')
+})
+
+test('imports issues after a count and a preview, leaving linked issues and pull requests out', async () => {
+  await page.goto(`${base}/settings`)
+  const imp = page.getByTestId('tgh-import')
+  await imp.scrollIntoViewIfNeeded()
+  await imp.getByTestId('tgh-import-state').selectOption('all')
+  await imp.getByTestId('tgh-import-preview').click()
+  const result = imp.getByTestId('tgh-import-preview-result')
+  await expect(result).toContainText('2 issues would become tasks')
+  await expect(result).toContainText('1 already linked, left out')
+  await expect(result).not.toContainText('Fix the walk cycle')
+  await imp.getByTestId('tgh-import-run').click()
+  await expect(imp.getByTestId('tgh-import-ok')).toContainText('Imported 2 issues as tasks.')
+  const tasks = (await getJson(`/api/tasks?where[project][equals]=${projectId}&limit=50&depth=0`)) as { docs: { title: string }[] }
+  expect(tasks.docs.map((t) => t.title)).toEqual(expect.arrayContaining(['Shader glow too strong', 'Old crash']))
+})
+
+test('unlinks: the task stays as it is, as a local task again', async () => {
+  await page.goto(`${base}/tasks/${taskId}`)
+  const panel = page.getByTestId('tgh-panel')
+  await panel.getByTestId('tgh-unlink').click()
+  await panel.getByTestId('tgh-unlink-confirm').click()
+  await expect(panel.getByTestId('tgh-link-form')).toBeVisible()
+  await expect(page.getByTestId('task-heading')).toHaveText('Walk cycle stutters')
+  await expect(page.getByTestId('task-title')).not.toHaveAttribute('readonly', '')
+  await expect(page.getByTestId('task-description-edit')).toBeVisible()
+})
+
+test('every request went to the mock, and every one past sign-in was a read', async () => {
+  const api = seen.filter((r) => !r.path.startsWith('/login/'))
+  expect(api.length).toBeGreaterThan(0)
+  expect(api.filter((r) => r.method !== 'GET')).toEqual([])
+})
