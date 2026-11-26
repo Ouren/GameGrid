@@ -10,11 +10,12 @@ export interface FlyKeyLabels {
   next: string
   slower: string
   faster: string
+  identify: string
   /** False when the layout is not known: the names are then those of a US keyboard. */
   named: boolean
 }
 
-const US: Record<string, string> = { KeyE: 'E', KeyC: 'C', KeyQ: 'Q', KeyR: 'R', KeyN: 'N', Minus: '-', Equal: '=' }
+const US: Record<string, string> = { KeyE: 'E', KeyC: 'C', KeyQ: 'Q', KeyR: 'R', KeyN: 'N', KeyI: 'I', Minus: '-', Equal: '=' }
 
 /** `layout` is navigator.keyboard's layout map (code to character), or null where there is none. */
 export function flyKeyLabels(layout: ReadonlyMap<string, string> | null): FlyKeyLabels {
@@ -29,6 +30,7 @@ export function flyKeyLabels(layout: ReadonlyMap<string, string> | null): FlyKey
     next: name('KeyN'),
     slower: name('Minus'),
     faster: name('Equal'),
+    identify: name('KeyI'),
     named,
   }
 }

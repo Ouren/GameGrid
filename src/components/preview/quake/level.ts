@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 
 import { SURFACE, type GeometryBatch } from '@/engine/quake/geometryTypes'
+import { PICK_MARKER_RADIUS } from '@/engine/quake/pick'
 import { MARKER_FAMILY, paintColors, writeVisibleIndices, writeVisibleMarkers, type Box3, type ViewerScene, type ViewerView } from '@/engine/quake/viewerScene'
 
 import { normalizeDegrees, type Pose } from './flyController'
@@ -135,7 +136,7 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
   const count = scene.markers.entity.length
   let starts = 0
   for (const yaw of scene.markers.yaw) if (!Number.isNaN(yaw)) starts++
-  const markers = count ? instanced(new THREE.OctahedronGeometry(0.3), count, planes) : null
+  const markers = count ? instanced(new THREE.OctahedronGeometry(PICK_MARKER_RADIUS), count, planes) : null
   // A cone that points along +x (east, yaw 0), starting just outside its marker.
   const arrows = starts ? instanced(new THREE.ConeGeometry(0.22, 0.7, 10).rotateZ(-Math.PI / 2).translate(0.7, 0, 0), starts, planes) : null
 

@@ -12,17 +12,21 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import * as THREE from 'three'
 
 import { QUAKE_LIMITS } from '@/engine/quake/limits'
+import { pickFilter, type PickFilter } from '@/engine/quake/pick'
 import { defaultView, type ViewerItem, type ViewerNoticeKind, type ViewerScene } from '@/engine/quake/viewerScene'
 import type { PreviewSource } from '@/preview/types'
 import { defaultViewport, type ViewportPrefs } from '@/preview/viewport'
 
 import { GameIcon } from '../../app/GameIcon'
 import { Tip } from '../../app/Tip'
+import { notShown } from './entityList'
+import { EntityPanel } from './EntityPanel'
 import { fetchCapped } from './fetchCapped'
 import { aheadOf, flyLens, toQuake, type FlyMode, type Pose } from './flyController'
 import { ControlsList, FlyOverlay, FlySettingsPanel, ModeButtons } from './FlyUi'
 import { applyCeiling, applyPose, applyView, buildLevel, framing, keyedPosition, MARKER_COLOURS, startsCut, yawOfDirection, type LevelView } from './level'
 import { closeAll, loadTextures, type DecodedImage } from './loadTextures'
+import { Crosshair, ReadoutPanel } from './ReadoutUi'
 import { QUAKE_WORKER_DEADLINE_MS, runQuakeWorker } from './runQuakeWorker'
 import { useFly, type Fly } from './useFly'
 
@@ -178,7 +182,7 @@ function LevelScene({ view, ceiling, mode, onFirstFrame, ...cameraProps }: Scene
   const level = useMemo(() => buildLevel(preview.scene, preview.images), [preview])
   useEffect(() => () => level.dispose(), [level])
 
-  const { drawRef, controller, hooksRef } = fly
+  const { drawRef, controller, hooksRef, readoutRef } = fly
   useEffect(() => {
     drawRef.current = () => invalidate()
     invalidate()
@@ -217,6 +221,9 @@ function LevelScene({ view, ceiling, mode, onFirstFrame, ...cameraProps }: Scene
       if (moving) invalidate()
     }
     stampCanvas(gl, camera)
+    // What is under the crosshair follows the frames: a still view draws none, and picks nothing.
+    if (controller.mode() === 'orbit') readoutRef.current?.clear()
+    else readoutRef.current?.frame()
     hooksRef.current?.sample(toQuake(camera.position.toArray(), preview.scene.origin), yawOfDirection(camera.getWorldDirection(direction)))
     if (wasMoving.current && !moving) hooksRef.current?.flush()
     wasMoving.current = moving
@@ -350,7 +357,14 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const rootRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const controlsId = useId()
-  const fly = useFly(scene, prefs, rootRef, viewportRef)
+  // What the crosshair and "Go to" can see: what is drawn. Made when a toggle changes, not per pick.
+  const filter = useMemo(() => pickFilter(scene, { hidden, showTools, showSky, showMarkers }), [scene, hidden, showTools, showSky, showMarkers])
+  const filterRef = useRef<PickFilter>(filter)
+  // A layout effect: in place before the frame that shows the change is drawn.
+  useLayoutEffect(() => {
+    filterRef.current = filter
+  }, [filter])
+  const fly = useFly(scene, prefs, rootRef, viewportRef, filterRef)
   const { controller, mode } = fly
   const spawns = scene.spawns.length
 
@@ -387,7 +401,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
           style={{ background: backgroundCss(prefs.background), flex: '999 1 460px', minWidth: 0 }}
           tabIndex={0}
           role="group"
-          aria-label={mode === 'orbit' ? '3D view of the map. Arrow keys turn the view, plus and minus zoom, Enter flies.' : '3D view of the map, fly camera.'}
+          aria-label={contextLost ? '3D view of the map, paused.' : mode === 'orbit' ? '3D view of the map. Arrow keys turn the view, plus and minus zoom, Enter flies.' : '3D view of the map, fly camera.'}
           aria-describedby={controlsId}
           onKeyDown={onKeyDown}
         >
@@ -409,6 +423,9 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
             <Canvas
               key={canvasKey}
               frameloop="demand"
+              // Scrolling the page is no change of the picture. Measured with the scroll, the canvas's
+              // place counts as its size, and the whole map is drawn again. Nothing here uses it.
+              resize={{ scroll: false, debounce: { scroll: 50, resize: 0 } }}
               // No tone mapping: unlit textures show their own colours.
               flat
               camera={{ fov: prefs.fov, position: [10, 10, 10] }}
@@ -473,15 +490,18 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
           )}
 
           {!contextLost && <FlyOverlay mode={mode} refused={fly.refused} />}
+          {!contextLost && mode !== 'orbit' && <Crosshair table={scene.entities} under={fly.under} />}
         </div>
 
         <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+          {mode !== 'orbit' && !contextLost && <ReadoutPanel table={scene.entities} fly={fly} />}
           <ControlsList id={controlsId} fly={fly} spawns={spawns} />
           <FlySettingsPanel fly={fly} />
         </div>
       </div>
       <p className="gg-sr" role="status" data-testid="quake-camera-status">
-        {fly.announcement}
+        {/* A new node for each announcement, so that the same words twice are spoken twice. */}
+        <span key={fly.said.count}>{fly.said.text}</span>
       </p>
 
       <ul data-testid="quake-legend" aria-label="Marker colours" style={{ display: 'flex', gap: 16, flexWrap: 'wrap', listStyle: 'none', padding: 0, margin: '8px 0' }}>
@@ -493,6 +513,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
         ))}
       </ul>
       <Layers scene={scene} hidden={hidden} onToggle={toggle} />
+      <EntityPanel table={scene.entities} notShown={(row) => notShown(scene, row, filter)} onGoTo={fly.goTo} />
       <Notes source={source} scene={scene} />
     </div>
   )

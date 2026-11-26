@@ -72,6 +72,14 @@ export type FlyEvent =
   | { type: 'speed'; speed: number }
   /** `entered`: the jump also left the orbit view. */
   | { type: 'spawn'; index: number; count: number; entered: boolean }
+  /** The camera went to an entity of the list. */
+  | { type: 'goto'; name: string; entered: boolean; note?: string }
+  /** "Go to" was asked for while there is no picture. */
+  | { type: 'unavailable' }
+  /** There is no picture (the graphics context is lost), or there is one again. */
+  | { type: 'suspended'; suspended: boolean; mode: FlyMode }
+  /** The person asked what is under the crosshair. */
+  | { type: 'identify' }
   /** Something to see changed: draw a frame. */
   | { type: 'draw' }
 
@@ -239,8 +247,22 @@ export class FlyController {
 
   /** While there is no picture to look at, as after a lost graphics context, no lock is asked for. */
   setSuspended(suspended: boolean): void {
+    const changed = suspended !== this.suspended
     this.suspended = suspended
     if (suspended) this.release()
+    if (changed) this.emit({ type: 'suspended', suspended, mode: this.state })
+  }
+
+  /** "Go to" of the entity list: paused fly at `pose`, with no lock and without moving focus. */
+  goTo(pose: Pose, name: string, note = ''): void {
+    if (this.suspended) return this.emit({ type: 'unavailable' })
+    this.release()
+    this.view = copy(pose)
+    this.flown = true
+    const entered = this.state === 'orbit'
+    if (entered) this.setMode('fly-paused')
+    this.emit({ type: 'goto', name, entered, ...(note ? { note } : {}) })
+    this.draw()
   }
 
   /** The Fly button and Enter: fly, and ask for the pointer. Only ever from a user gesture. */
@@ -341,6 +363,7 @@ export class FlyController {
     }
     if (!input.repeat && input.code === 'KeyR') this.resetToSpawn()
     if (!input.repeat && input.code === 'KeyN') this.nextSpawn()
+    if (!input.repeat && input.code === 'KeyI' && !this.suspended) this.emit({ type: 'identify' })
     return false
   }
 

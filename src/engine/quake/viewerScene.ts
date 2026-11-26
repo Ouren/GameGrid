@@ -8,11 +8,13 @@
  * keep their winding.
  */
 import { numbers, SPAWN_CLASSES, yawOf } from './analyze'
+import { buildEntityTable, entityBuffers, type EntityTable } from './entities'
 import { buildGeometry } from './geometry'
 import { RANGE_STRIDE, SURFACE, type GeometryBatch, type QuakeGeometry, type Surface } from './geometryTypes'
 import { TEXTURE_OVERFLOW_NAME } from './limits'
 import { parseMap } from './map'
-import { storedName } from './storedText'
+import { buildPickData, type PickData } from './pick'
+import { HIDDEN_PATH, holdsAbsolutePath, storedName } from './storedText'
 import { inheritFlags, mapStructure } from './structure'
 import { entitySurface } from './surface'
 import { displayText } from './text'
@@ -129,6 +131,10 @@ export interface ViewerScene {
   items: ViewerItem[]
   itemsTotal: number
   markers: ViewerMarkers
+  /** What the crosshair is tested against (pick.ts). */
+  pick: PickData
+  /** What the entity list and the crosshair readout show (entities.ts). */
+  entities: EntityTable
   /** The map point at the viewer's zero, to give positions back in map units. */
   origin: [number, number, number]
   /** Player starts with a usable origin: info_player_start first, then coop, then deathmatch, each in file order. */
@@ -315,7 +321,7 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
       entity: item.entity,
       kind: item.kind,
       // Cut first: cleaning a long run of control characters is slow.
-      name: displayText(item.name.slice(0, VIEWER_LIMITS.nameChars)),
+      name: holdsAbsolutePath(item.name) ? HIDDEN_PATH : displayText(item.name.slice(0, VIEWER_LIMITS.nameChars)),
       hidden: item.hidden,
       omitFromExport: item.omitFromExport,
       parent: structure.parents[item.entity]!,
@@ -342,6 +348,17 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
   note('outliers', outliersOf(geometry))
   note('markers-truncated', markers.total - markers.entity.length)
 
+  const pick = buildPickData({
+    positions,
+    normals: geometry.normals,
+    indices,
+    ranges,
+    batches,
+    brushCount: map.brushCount,
+    triggerEntity,
+    markerPositions: markers.positions,
+  })
+
   return {
     positions,
     uvs: geometry.uvs,
@@ -359,6 +376,8 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
     items,
     itemsTotal: structure.layersAndGroups.length,
     markers,
+    pick,
+    entities: buildEntityTable(map, structure, { brushBounds: geometry.brushBounds, brushBuilt: geometry.brushBuilt, origin }, { unit: VIEWER_UNIT, familyOf, yawOf }),
     origin: [origin[0]!, origin[1]!, origin[2]!],
     spawns,
     spawn: spawns[0] ?? null,
@@ -386,8 +405,9 @@ export function transferListOf(scene: ViewerScene): ArrayBuffer[] {
     markers.family,
     markers.yaw,
     markers.entity,
+    ...Object.values(scene.pick),
   ]
-  return [...new Set(arrays.map((a) => a.buffer as ArrayBuffer))]
+  return [...new Set([...arrays.map((a) => a.buffer as ArrayBuffer), ...entityBuffers(scene.entities)])]
 }
 
 /** What the person has switched on. */

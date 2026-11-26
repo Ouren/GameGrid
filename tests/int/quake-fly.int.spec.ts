@@ -1065,7 +1065,7 @@ describe('the names of the keys', () => {
 
   it('names the keys from the layout map, AZERTY included', () => {
     const azerty = new Map(Object.entries({ KeyW: 'z', KeyA: 'q', KeyS: 's', KeyD: 'd', KeyE: 'e', KeyC: 'c', KeyQ: 'a', KeyR: 'r', KeyN: 'n', Minus: ')', Equal: '=' }))
-    expect(flyKeyLabels(azerty)).toEqual({ move: 'ZQSD', up: 'Space or E', down: 'C or A', spawn: 'R', next: 'N', slower: ')', faster: '=', named: true })
+    expect(flyKeyLabels(azerty)).toEqual({ move: 'ZQSD', up: 'Space or E', down: 'C or A', spawn: 'R', next: 'N', slower: ')', faster: '=', identify: 'I', named: true })
   })
 })
 
@@ -1168,5 +1168,99 @@ describe('saving the speed', () => {
     later.flush()
     vi.advanceTimersByTime(5000)
     expect(saved).toEqual([2, 3])
+  })
+})
+
+describe('going to an entity of the list', () => {
+  const target: Pose = { position: [4, 5, 6], yaw: 180, pitch: -20 }
+
+  it('from orbit it flies there, paused, asking for neither lock nor focus', () => {
+    const t = make({ spawns: [] })
+    t.controller.goTo(target, 'light')
+    expect(t.controller.mode()).toBe('fly-paused')
+    expect(t.controller.pose()).toEqual(target)
+    expect([t.lock.requests, t.lock.focused, t.controller.hasFlown()]).toEqual([0, 0, true])
+    expect(t.events.filter((e) => e.type === 'goto')).toEqual([{ type: 'goto', name: 'light', entered: true }])
+    expect(t.draws()).toBeGreaterThan(0)
+  })
+
+  it('in fly mode it moves, lets go of the keys and keeps its own copy; Fly after orbit comes back there', () => {
+    const t = make()
+    t.key('KeyW')
+    const pose: Pose = { position: [4, 5, 6], yaw: 180, pitch: -20 }
+    t.controller.goTo(pose, 'light')
+    pose.position[0] = 99
+    expect(t.controller.moving()).toBe(false)
+    expect(t.controller.pose()).toEqual(target)
+    expect(t.events.filter((e) => e.type === 'goto')).toEqual([{ type: 'goto', name: 'light', entered: false }])
+    t.controller.orbit()
+    t.controller.fly()
+    expect(t.controller.pose()).toEqual(target)
+  })
+
+  it('while locked it gives the pointer back', async () => {
+    const t = make()
+    await t.locked()
+    t.controller.goTo(target, 'light')
+    expect(t.lock.exits).toBe(1)
+    t.browserLock(false)
+    expect([t.controller.mode(), t.controller.pose()]).toEqual(['fly-paused', target])
+  })
+
+  it('the same place twice is two events, so that it can be said twice', () => {
+    const t = make()
+    t.controller.goTo(target, 'light')
+    t.controller.goTo(target, 'light')
+    expect(t.events.filter((e) => e.type === 'goto')).toHaveLength(2)
+  })
+})
+
+describe('asking what is under the crosshair', () => {
+  const asked = (t: ReturnType<typeof make>) => t.events.filter((e) => e.type === 'identify').length
+
+  it('I on the focused viewport asks, in fly mode only, once per press', () => {
+    const t = make()
+    t.key('KeyI')
+    t.key('KeyI', { repeat: true })
+    t.key('KeyI', { onViewport: false })
+    t.key('KeyI', { ctrlKey: true })
+    expect(asked(t)).toBe(1)
+    t.controller.orbit()
+    t.key('KeyI')
+    expect(asked(t)).toBe(1)
+  })
+
+  it('is named by the keyboard layout', () => {
+    expect(flyKeyLabels(null).identify).toBe('I')
+    expect(flyKeyLabels(new Map([['KeyI', 'c']])).identify).toBe('C')
+  })
+})
+
+describe('with no picture, as after a lost graphics context', () => {
+  it('answers nothing about the crosshair, and goes to no entity', () => {
+    const t = make()
+    t.controller.setSuspended(true)
+    const before = t.controller.pose()
+    t.events.length = 0
+    t.key('KeyI')
+    t.controller.goTo({ position: [9, 9, 9], yaw: 0, pitch: 0 }, 'light')
+    expect(t.events.filter((e) => e.type === 'identify' || e.type === 'goto')).toEqual([])
+    expect(t.controller.pose()).toEqual(before)
+    t.controller.setSuspended(false)
+    t.key('KeyI')
+    expect(t.events.filter((e) => e.type === 'identify')).toHaveLength(1)
+  })
+})
+
+describe('saying that there is no picture', () => {
+  it('says so when it changes, with the mode there is then', () => {
+    const t = make()
+    t.controller.setSuspended(true)
+    t.controller.setSuspended(true)
+    t.controller.setSuspended(false)
+    expect(t.events.filter((e) => e.type === 'suspended')).toEqual([
+      { type: 'suspended', suspended: true, mode: 'fly-paused' },
+      { type: 'suspended', suspended: false, mode: 'fly-paused' },
+    ])
   })
 })

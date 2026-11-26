@@ -7,9 +7,10 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 
 import { Tip } from '../../app/Tip'
+import { REFUSED_TEXT } from './flyAnnounce'
 import { FLY, type FlyMode } from './flyController'
 import { flyKeyLabels } from './flyLabels'
-import { REFUSED_TEXT, type Fly } from './useFly'
+import type { Fly } from './useFly'
 
 // A text button in the icon toolbar. Pressed is shown by fill, border and underline, not by colour alone.
 const button: CSSProperties = { width: 'auto', padding: '0 10px', whiteSpace: 'nowrap' }
@@ -82,6 +83,7 @@ export function ControlsList({ id, fly, spawns }: { id: string; fly: Fly; spawns
           ['Speed', `${keys.slower} and ${keys.faster}, or the mouse wheel`],
           [spawns ? 'Back to spawn' : 'Back to the middle', keys.spawn],
           ...(spawns > 1 ? ([['Next spawn', keys.next]] as [string, string][]) : []),
+          ['Say what is under the crosshair', keys.identify],
           ['Release the mouse', 'Esc'],
           ['Orbit view', 'Esc again, or the Orbit button'],
         ]
