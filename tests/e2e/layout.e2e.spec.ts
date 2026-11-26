@@ -51,6 +51,16 @@ async function stored(profileName: string): Promise<Record<string, { size?: numb
   return docs.find((d) => d.name === profileName)?.preferences?.layout
 }
 
+/**
+ * Wait until the profile has stored a collapse or an expand. The page saves it 400 ms later and a reload drops a save
+ * still waiting, so a test that toggles a panel back and forth waits for each state before the next step or test.
+ */
+async function savedCollapsed(region: string, collapsed: boolean) {
+  await expect
+    .poll(async () => (await stored('Default'))?.[region]?.collapsed, { timeout: 15_000, message: `${region} saved as ${collapsed ? 'collapsed' : 'open'}` })
+    .toBe(collapsed)
+}
+
 async function relaunch() {
   await app.close()
   ;({ app, page, base } = await launchApp(userData))
@@ -166,9 +176,11 @@ test.describe('3. collapse', () => {
     await page.getByTestId('collapse-sidebar').click()
     await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('rail-sidebar')).toBeVisible()
+    await savedCollapsed('sidebar', true)
     await page.getByTestId('collapse-sidebar').click()
     await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByTestId('rail-sidebar')).toHaveCount(0)
+    await savedCollapsed('sidebar', false)
   })
 
   test("[ toggles the sidebar and ] toggles the page's right panel (the folder tree on /files)", async () => {
@@ -181,13 +193,17 @@ test.describe('3. collapse', () => {
       if ((await expanded('sidebar')) === 'true') await page.keyboard.press('[')
       await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'false', { timeout: 5000 })
     }).toPass({ timeout: 60_000 })
+    await savedCollapsed('sidebar', true)
     await page.keyboard.press('[')
     await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'true')
+    await savedCollapsed('sidebar', false)
     const treeBefore = (await expanded('tree')) ?? 'true'
     await page.keyboard.press(']')
     await expect(page.getByTestId('collapse-tree')).not.toHaveAttribute('aria-expanded', treeBefore)
+    await savedCollapsed('tree', treeBefore === 'true')
     await page.keyboard.press(']')
     await expect(page.getByTestId('collapse-tree')).toHaveAttribute('aria-expanded', treeBefore)
+    await savedCollapsed('tree', treeBefore !== 'true')
   })
 
   test('typing [ or ] in a text field collapses nothing', async () => {
@@ -217,8 +233,10 @@ test.describe('3. collapse', () => {
     await page.locator('h1').first().click()
     await page.keyboard.press(']')
     await expect(page.getByTestId('collapse-aside')).toHaveAttribute('aria-expanded', 'false')
+    await savedCollapsed('aside', true)
     await page.keyboard.press(']')
     await expect(page.getByTestId('collapse-aside')).toHaveAttribute('aria-expanded', 'true')
+    await savedCollapsed('aside', false)
   })
 
   test('a collapsed panel stays collapsed after a reload', async () => {
