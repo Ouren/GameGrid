@@ -146,15 +146,22 @@ describe('the write-ahead log', () => {
 })
 
 describe.runIf(THREAD)('start-up with a writer that cannot start', () => {
-  // The database is already migrated, so start-up writes nothing: only the wait for the writer can fail it.
-  it('fails, naming the missing worker file', async () => {
-    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-no-worker-'))
-    vi.stubEnv('GG_WORKER_DIR', empty)
+  // The database is already migrated, so start-up writes nothing. The worker file exists and only
+  // later says it cannot open: nothing but start-up's wait for the writer can fail it.
+  it('fails with the reason the writer thread gives', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-broken-worker-'))
+    fs.writeFileSync(
+      path.join(dir, 'writerWorker.mjs'),
+      `import { parentPort } from 'node:worker_threads'
+       setTimeout(() => parentPort.postMessage({ ready: false, error: { message: 'stub cannot open' } }), 50)
+       parentPort.on('message', () => {})`,
+    )
+    vi.stubEnv('GG_WORKER_DIR', dir)
     try {
-      await expect(getPayload({ config, key: 'broken-writer' })).rejects.toThrow(/database writer is missing/)
+      await expect(getPayload({ config, key: 'broken-writer' })).rejects.toThrow(/could not open the database: stub cannot open/)
     } finally {
       vi.unstubAllEnvs()
-      fs.rmSync(empty, { recursive: true, force: true })
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })
