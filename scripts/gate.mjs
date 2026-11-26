@@ -2,7 +2,7 @@
 //   npm run ci:local              tests what changed since the last commit that passed here
 //   npm run ci:local:full         runs everything (always do this before a release build)
 //   npm run ci:local -- --dry-run lists what would run and why, and runs nothing
-//   node scripts/gate.mjs step lint|unit|e2e [playwright args]   one selected step, for CI (reads GG_*)
+//   node scripts/gate.mjs step lint|unit   one selected step, for CI (reads GG_*)
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -64,19 +64,19 @@ export function unitStep({ mode, files }) {
   ])
 }
 
-export function e2eStep({ mode, specs }, extra = []) {
+export function e2eStep({ mode, specs }) {
   if (mode === 'none') return console.log('\ne2e: skipped (no mapped app path or spec changed)')
   const filters = mode === 'all' ? [] : specs.map(specPath)
   // An empty list must never turn into "every spec" or pass without testing.
   if (mode !== 'all' && !filters.length) throw new StepFailed('e2e was selected, but no spec was named')
-  tool(`e2e ${mode === 'all' ? 'all specs' : specs.join(', ')} ${extra.join(' ')}`, '@playwright/test/cli.js', [
-    'test', '--config=playwright.config.ts', ...filters, ...extra,
+  tool(`e2e ${mode === 'all' ? 'all specs' : specs.join(', ')}`, '@playwright/test/cli.js', [
+    'test', '--config=playwright.config.ts', ...filters,
   ])
 }
 
 /** CI: run one step with the selection the plan job made. */
-function ciStep(name, extra) {
-  const picked = JSON.parse(process.env.GG_SELECTION || '{"unit":[],"specs":[],"lint":[]}')
+function ciStep(name) {
+  const picked = JSON.parse(process.env.GG_SELECTION || '{"unit":[],"lint":[]}')
   // A missing plan must never read as "skip".
   const mode = (v) => {
     if (!process.env[v]) throw new StepFailed(`${v} is not set`)
@@ -84,7 +84,6 @@ function ciStep(name, extra) {
   }
   if (name === 'lint') lintStep({ mode: mode('GG_LINT'), files: picked.lint })
   else if (name === 'unit') unitStep({ mode: mode('GG_UNIT'), files: picked.unit })
-  else if (name === 'e2e') e2eStep({ mode: mode('GG_E2E'), specs: picked.specs }, extra)
   else throw new StepFailed(`unknown step "${name}"`)
 }
 
@@ -159,7 +158,7 @@ function localGate({ full, dryRun, since }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2)
   try {
-    if (args[0] === 'step') ciStep(args[1], args.slice(2))
+    if (args[0] === 'step') ciStep(args[1])
     else {
       const since = args.find((a) => a.startsWith('--since='))?.slice('--since='.length)
       const unknown = args.find((a) => !['--full', '--dry-run'].includes(a) && !a.startsWith('--since='))
