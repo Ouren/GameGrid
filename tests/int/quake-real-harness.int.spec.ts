@@ -8,9 +8,9 @@ import path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { parseMap, sniffMap } from '@/engine/quake'
+import { buildGeometry, parseMap, sniffMap } from '@/engine/quake'
 
-import { simpleMap } from '../helpers/fixturesQuake'
+import { mapText, simpleMap, worldspawn } from '../helpers/fixturesQuake'
 import { assertUnchanged, snapshotTree } from '../helpers/readOnlyGuard'
 import { expectCheckedRun, readOnlyRun, scanMaps } from '../helpers/realQuakeScan'
 
@@ -41,6 +41,48 @@ describe('real-project walk', () => {
     const report = scanMaps(folder({ 'a.map': simpleMap() }))
     expect(report).toMatchObject({ mapNamedFiles: 1, parsed: 1, unreadableFiles: 0 })
     expectCheckedRun(report)
+  })
+
+  it('adds up the geometry of every map, as numbers only', () => {
+    // simpleMap has two box brushes.
+    const report = scanMaps(folder({ 'SECRET_ONE.map': simpleMap(), 'SECRET_TWO.map': simpleMap('standard') }))
+    const { buildMs, maxWorkUsed, ...counts } = report.geometry
+    expect(counts).toEqual({
+      polygons: 24,
+      vertices: 96,
+      triangles: 48,
+      // Per map: wall as normal and door as moving.
+      batches: 4,
+      droppedBrushes: { 'non-finite': 0, collinear: 0, 'out-of-bounds': 0, open: 0, 'too-few-faces': 0 },
+      partialResults: { work: 0, vertices: 0 },
+      approximateUvFaces: 12,
+      badTexturingFaces: 0,
+    })
+    // The larger of the two maps' work, not their sum.
+    const one = scanMaps(folder({ 'a.map': simpleMap() })).geometry.maxWorkUsed
+    expect(one).toBeGreaterThan(0)
+    expect(maxWorkUsed).toBe(one)
+    expect(buildMs).toBeGreaterThanOrEqual(0)
+    // No file name, texture name, classname or key value.
+    expect(JSON.stringify(report)).not.toMatch(/SECRET|wall|door|func_|Test Room|one\.wad/)
+  })
+
+  it('counts dropped brushes and partial results', () => {
+    const open = '{\n( 0 0 0 ) ( 0 1 0 ) ( 1 0 0 ) t 0 0 0 1 1\n}'
+    const dropped = scanMaps(folder({ 'a.map': mapText([worldspawn([open])]) }))
+    expect(dropped.geometry).toMatchObject({ polygons: 0, droppedBrushes: { open: 1 } })
+    const limited = scanMaps(folder({ 'a.map': simpleMap() }), { sniffMap, parseMap, buildGeometry: (map, structure) => buildGeometry(map, structure, { workBudget: 0 }) })
+    expect(limited.geometry.partialResults).toEqual({ work: 1, vertices: 0 })
+  })
+
+  it('fails the run, without the message, when the geometry builder throws', () => {
+    const throwing = (): never => {
+      throw new Error('SECRET_TEXTURE')
+    }
+    const report = scanMaps(folder({ 'a.map': simpleMap() }), { sniffMap, parseMap, buildGeometry: throwing })
+    expect(report.parseFailures).toEqual({ 'geometry builder threw': 1 })
+    expect(JSON.stringify(report)).not.toContain('SECRET')
+    expect(() => expectCheckedRun(report)).toThrow()
   })
 
   it('skips the source map of a code file before reading it', () => {

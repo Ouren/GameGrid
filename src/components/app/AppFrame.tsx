@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import React from 'react'
 
 import { GameIcon, type GameIconName } from './GameIcon'
+import { Mark, Wordmark } from './Logo'
 import { ProfileBar, ProfileGate } from './ProfileGate'
 import { ProjectSelector } from './ProjectSelector'
 import { useShellPauseGuard, useUserActivity } from './runtimeActivity'
@@ -42,7 +43,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   const nav = (
     <nav aria-label="Main" style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
       <Title order={3} mb="md">
-        GameGrid
+        <Wordmark />
       </Title>
       {NAV.map((n) => (
         <NavLink key={n.href} component={Link} href={n.href} label={n.label} title={n.hint} leftSection={<GameIcon name={n.icon} size={20} />} active={active(n.href)} aria-current={active(n.href) ? 'page' : undefined} />
@@ -65,7 +66,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
           <span aria-hidden="true">{'●'}</span> Debug logging on{debugForced ? ' (forced)' : ''}
         </Link>
       ) : null}
-      <SplitPane region="sidebar" side="left" label="Sidebar" sideChildren={nav}>
+      <SplitPane region="sidebar" side="left" label="Sidebar" sideChildren={nav} railMark={<Mark />}>
         <main id="main" tabIndex={-1} style={{ padding: 16, paddingBottom: debugOn ? 56 : 16, outline: 'none' }}>
           <ProfileGate>{children}</ProfileGate>
         </main>

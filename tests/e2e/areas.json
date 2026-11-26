@@ -20,13 +20,14 @@
   "noE2e": [
     { "paths": ["src/payload-types.ts"], "package": true, "why": "part of the Next build; no spec asserts types" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/api/graphql*/**", "src/app/(payload)/custom.scss"], "package": true, "why": "part of the Next build; no spec visits the admin or GraphQL pages" },
+    { "paths": ["assets/brand/**"], "package": true, "why": "the app icon ships in the package; no spec asserts it" },
     { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
-    { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
+    { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
     { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git"], "why": "repositories, commits, suggestions" },
-    { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/GithubConnect*"], "specs": ["github-signin"], "why": "sign-in, the main-process broker and its status routes" },
+    { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/Github*", "src/components/app/github*", "src/components/app/useGithubStatus*"], "specs": ["github-signin"], "why": "sign-in, the main-process broker and its status routes" },
     { "paths": ["src/tasks/**"], "specs": ["tasks-t1", "v1-complete", "review"], "why": "v1-complete creates tasks; review changes status through the task-aware UI" },
     { "paths": ["src/app/(frontend)/runtime/tasks/**", "src/app/(frontend)/runtime/milestones/**", "src/app/(frontend)/tasks/page.tsx"], "specs": ["tasks-t1", "v1-complete"], "why": "task query, board and progress" },
     { "paths": ["src/app/(frontend)/tasks/[id]/**", "src/app/(frontend)/tasks/mine/**", "src/app/(frontend)/milestones/**"], "specs": ["tasks-t1"], "why": "task and milestone pages" },

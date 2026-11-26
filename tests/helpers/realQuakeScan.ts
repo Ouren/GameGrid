@@ -8,7 +8,8 @@ import path from 'node:path'
 import { expect } from 'vitest'
 
 import { EngineParseError } from '@/engine/errors'
-import { mapStructure, parseMap, sniffMap } from '@/engine/quake'
+import { buildGeometry, mapStructure, parseMap, sniffMap } from '@/engine/quake'
+import type { BrushDropReason, QuakeGeometry } from '@/engine/quake/geometryTypes'
 import { QUAKE_LIMITS } from '@/engine/quake/limits'
 import { isCodeFile } from '@/lib/codeFiles'
 
@@ -69,8 +70,39 @@ const table = (m: Map<string, number>) => Object.fromEntries([...m.entries()].so
 /** Content-free error key: parser reasons keep their text (digits masked), anything else collapses. */
 const errorKey = (e: unknown): string => (e instanceof EngineParseError ? e.reason.replace(/\d+/g, 'N').slice(0, 80) : 'non-parser error')
 
+/** Sums over every built map. Fixed keys and numbers only. */
+function geometryTotals() {
+  return {
+    polygons: 0,
+    vertices: 0,
+    triangles: 0,
+    batches: 0,
+    droppedBrushes: { 'non-finite': 0, collinear: 0, 'out-of-bounds': 0, open: 0, 'too-few-faces': 0 } satisfies Record<BrushDropReason, number>,
+    partialResults: { work: 0, vertices: 0 } satisfies Record<NonNullable<QuakeGeometry['partial']>, number>,
+    maxWorkUsed: 0,
+    buildMs: 0,
+    approximateUvFaces: 0,
+    badTexturingFaces: 0,
+  }
+}
+
+function addGeometry(totals: ReturnType<typeof geometryTotals>, g: QuakeGeometry, ms: number): void {
+  totals.polygons += g.polygons
+  totals.vertices += g.positions.length / 3
+  totals.triangles += g.indices.length / 3
+  totals.batches += g.batches.length
+  for (const reason of Object.keys(totals.droppedBrushes) as BrushDropReason[]) totals.droppedBrushes[reason] += g.droppedBrushes[reason]
+  if (g.partial !== null) totals.partialResults[g.partial]++
+  totals.maxWorkUsed = Math.max(totals.maxWorkUsed, g.workUsed)
+  totals.buildMs += ms
+  totals.approximateUvFaces += g.approximateUvFaces
+  totals.badTexturingFaces += g.badTexturingFaces
+}
+
 /** Counts only. `readers` is replaced by the harness tests. */
-export function scanMaps(root: string, readers = { sniffMap, parseMap }) {
+export function scanMaps(root: string, readers: { sniffMap: typeof sniffMap; parseMap: typeof parseMap; buildGeometry?: typeof buildGeometry } = { sniffMap, parseMap }) {
+  const build = readers.buildGeometry ?? buildGeometry
+  const geometry = geometryTotals()
   const sniffed = new Map<string, number>()
   const dialects = new Map<string, number>()
   const warnings = new Map<string, number>()
@@ -99,7 +131,7 @@ export function scanMaps(root: string, readers = { sniffMap, parseMap }) {
     }
     try {
       const map = readers.parseMap(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength))
-      mapStructure(map)
+      const structure = mapStructure(map)
       parsed++
       totals.entities += map.entities.length
       totals.brushes += map.brushCount
@@ -108,6 +140,14 @@ export function scanMaps(root: string, readers = { sniffMap, parseMap }) {
       totals.brushPrimitives += map.primitiveCount
       bump(dialects, map.dialect)
       for (const w of map.warnings) bump(warnings, w.kind, w.count)
+      try {
+        const started = performance.now()
+        const built = build(map, structure)
+        addGeometry(geometry, built, performance.now() - started)
+      } catch {
+        // The builder must never throw. Its message is not kept.
+        bump(failures, 'geometry builder threw')
+      }
     } catch (e) {
       bump(failures, errorKey(e))
     }
@@ -125,6 +165,7 @@ export function scanMaps(root: string, readers = { sniffMap, parseMap }) {
     dialects: table(dialects),
     warnings: table(warnings),
     parseFailures: table(failures),
+    geometry: { ...geometry, buildMs: Math.round(geometry.buildMs) },
   }
 }
 

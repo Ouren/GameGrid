@@ -282,6 +282,9 @@ function testDisplayArea(): Rectangle | null {
   return found?.workArea ?? null
 }
 
+// The brand icon (not MIT, see assets/brand/LICENSE). dist-electron/ sits beside assets/, packaged or not.
+const APP_ICON = path.join(__dirname, '..', 'assets', 'brand', 'icon.ico')
+
 function createWindow(base: string): void {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
@@ -290,6 +293,7 @@ function createWindow(base: string): void {
     ...(testArea ? { x: testArea.x, y: testArea.y, show: false } : {}),
     minWidth: 1024,
     title: 'GameGrid',
+    icon: APP_ICON,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

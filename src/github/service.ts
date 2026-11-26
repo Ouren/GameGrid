@@ -37,11 +37,14 @@ const kindOf = (e: unknown) => (e instanceof GitHubError ? e.kind : 'network')
 export async function githubStatus(): Promise<GithubStatus> {
   const g = getGithub()
   if (!g) return { available: false, configured: false, signedIn: false, poller: 'idle' }
+  const configured = await g.adapter.isConfigured().catch(() => false)
+  // A Client ID set since the last check: don't go on saying there is none.
+  if (configured && g.poller.getStatus().state === 'not-configured') g.poller.resume()
   const p = g.poller.getStatus()
   const pending = g.pending && new Date(g.pending.expiresAt) > new Date() ? g.pending : undefined
   const status: GithubStatus = {
     available: true,
-    configured: await g.adapter.isConfigured().catch(() => false),
+    configured,
     signedIn: false,
     poller: p.state,
     lastRunAt: p.lastRunAt,
@@ -72,15 +75,18 @@ export async function githubStartSignIn(): Promise<GithubStatus['pendingSignIn']
 /** One check of the sign-in. The UI calls it every `intervalSec` seconds. */
 export async function githubPollSignIn(): Promise<SignInPoll> {
   const g = getGithub()
-  if (!g?.pending) return { status: 'none' }
+  const asked = g?.pending
+  if (!g || !asked) return { status: 'none' }
   let r: BrokerPoll
   try {
     r = await g.broker.pollSignIn(DEFAULT_ACCOUNT_ID)
   } catch (e) {
-    return { status: 'error', error: kindOf(e) }
+    return g.pending === asked ? { status: 'error', error: kindOf(e) } : { status: 'none' }
   }
+  // Cancelled or started again while this was out: the answer is about an old code.
+  if (g.pending !== asked) return { status: 'none' }
   if (r.status === 'pending') {
-    g.pending = { ...g.pending, intervalSec: r.intervalSec }
+    g.pending = { ...asked, intervalSec: r.intervalSec }
     return r
   }
   // After a lost connection the sign-in is still open; every other answer ends it.
@@ -90,6 +96,14 @@ export async function githubPollSignIn(): Promise<SignInPoll> {
     void g.poller.tick().catch(() => undefined) // first poll right away
   }
   return r
+}
+
+/** Ends a waiting sign-in without signing anyone out. */
+export async function githubCancelSignIn(): Promise<void> {
+  const g = getGithub()
+  if (!g) return
+  g.pending = undefined
+  await g.broker.cancelSignIn(DEFAULT_ACCOUNT_ID)
 }
 
 export async function githubSignOut(): Promise<void> {

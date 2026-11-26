@@ -82,6 +82,8 @@ interface Props {
   /** CSS height of the split. Default: fill the parent. */
   height?: string
   sideChildren: React.ReactNode
+  /** A small picture shown on the collapsed rail, above the label. */
+  railMark?: React.ReactNode
   children: React.ReactNode
 }
 
@@ -95,7 +97,7 @@ interface Props {
  * its place in the tree (only the side panel and handle come and go around it), and the side content lives in
  * its own node (see useContentHost).
  */
-export function SplitPane({ region, side, label, height, sideChildren, children }: Props) {
+export function SplitPane({ region, side, label, height, sideChildren, railMark, children }: Props) {
   const { prefs, set } = usePrefs()
   const saved = prefs.layout[region]
   const b = LAYOUT_BOUNDS[region]
@@ -223,6 +225,7 @@ export function SplitPane({ region, side, label, height, sideChildren, children 
   const sideBody = collapsed ? (
     <div className="gg-rail" data-testid={`rail-${region}`}>
       {toggleButton(false)}
+      {railMark}
       <span className="gg-railtext">{label}</span>
     </div>
   ) : (

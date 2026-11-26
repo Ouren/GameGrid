@@ -15,6 +15,8 @@ declare global {
       openFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
       revealFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
       openLogFolder?(): Promise<{ ok: boolean; reason?: string }>
+      /** The app confirms in its own dialog. 'busy': a change is already in progress. */
+      githubSetClientId?(clientId: string): Promise<{ ok: boolean; reason?: string }>
     }
   }
 }

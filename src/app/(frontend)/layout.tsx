@@ -7,6 +7,7 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { AppFrame } from '@/components/app/AppFrame'
+import { MARK_SRC } from '@/components/app/Logo'
 import config from '@/payload.config'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { parsePrefs } from '@/prefs/schema'
@@ -15,6 +16,7 @@ import { debugState, setDebugLogging } from '@/runtime/logs'
 
 export const metadata = {
   description: 'Local-first production tracker for games.',
+  icons: { icon: { url: MARK_SRC, type: 'image/svg+xml' } },
   title: { default: 'GameGrid', template: '%s \u00b7 GameGrid' },
 }
 

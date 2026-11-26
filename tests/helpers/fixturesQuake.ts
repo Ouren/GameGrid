@@ -264,3 +264,45 @@ export function sampleWad(kind: 'WAD2' | 'WAD3'): Uint8Array {
     { name: '*water', type, data: miptexLump({ name: '*water', width: 8, height: 8, paletteColours }) },
   ])
 }
+
+// ------------------------------------------------------------------ geometry solids
+
+export type FacePoints = readonly [Vec3, Vec3, Vec3]
+
+/** A brush from explicit face points. `tail` is everything after the texture name. Lists repeat. */
+export function brushOf(faces: readonly FacePoints[], texture: string | readonly string[] = 'wall', tail: string | readonly string[] = VALVE_TAIL): string {
+  const lines = faces.map((p, i) => {
+    const name = typeof texture === 'string' ? texture : texture[i % texture.length]!
+    const rest = typeof tail === 'string' ? tail : tail[i % tail.length]!
+    return `${p.map(point).join(' ')} ${name} ${rest}`
+  })
+  return `{\n${lines.join('\n')}\n}`
+}
+
+type Numbers3 = readonly [number | string, number | string, number | string]
+
+export const valveTail = (u: Numbers3, uOffset: number | string, v: Numbers3, vOffset: number | string, rotation: number | string, xScale: number | string, yScale: number | string): string =>
+  `[ ${u.join(' ')} ${uOffset} ] [ ${v.join(' ')} ${vOffset} ] ${rotation} ${xScale} ${yScale}`
+
+export const standardTail = (xOffset: number | string, yOffset: number | string, rotation: number | string, xScale: number | string, yScale: number | string): string =>
+  `${xOffset} ${yOffset} ${rotation} ${xScale} ${yScale}`
+
+/** The box 0..size cut by x + z <= size: five faces (-x, +y, -y, -z, slope). */
+export function wedgePoints(size = 64): FacePoints[] {
+  const box = boxPoints([0, 0, 0], [size, size, size])
+  return [box[1]!, box[2]!, box[3]!, box[5]!, [[size, 0, 0], [0, 0, size], [size, 1, 0]]]
+}
+
+/** A regular upright prism along Z: `sides` side faces, then the top and the bottom. */
+export function prismPoints(sides: number, radius: number, height: number, centre: Vec3 = [0, 0, 0]): FacePoints[] {
+  const [x, y, z] = centre
+  const ring = (i: number, up: number): Vec3 => {
+    const a = (2 * Math.PI * (i % sides)) / sides
+    return [x + radius * Math.cos(a), y + radius * Math.sin(a), z + up]
+  }
+  const faces: FacePoints[] = []
+  for (let i = 0; i < sides; i++) faces.push([ring(i, 0), ring(i, height), ring(i + 1, 0)])
+  faces.push([[x, y, z + height], [x, y + 1, z + height], [x + 1, y, z + height]])
+  faces.push([[x, y, z], [x + 1, y, z], [x, y + 1, z]])
+  return faces
+}

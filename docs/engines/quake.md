@@ -847,3 +847,42 @@ The owner cleared one Godot + FuncGodot project for testing. It was **read only*
 **What it changes:** brush-entity tinting (§2.7), what counts as a point entity (§1.1), hidden layers, `__TB_empty`, exponent numbers, loose PNG textures as the first texture path, the clipping tolerance (§2.2), and the first slice (§8). **Re-run with the three-way clipping now in §2.2:** the same 313 valid brushes, polygon, vertex, triangle and work counts, and bounds that come out exact (the earlier 0.01 growth is gone). The work budget in §6 is about a thousand times what this map needs, so it says nothing about large maps. With no player start, this map would open in orbit with the ceiling cut.
 
 **What it can't tell us:** Standard alignment, WAD or palette behaviour, escaping, patches, point-entity markers, or large-map performance.
+
+---
+
+## 12. Community sample check (2026-11-26)
+
+At the owner's request, six releases from the [Quaddicted database](https://www.quaddicted.com/db/v2/) were downloaded (checksums matched the database's) **only to look at how real files are formatted**. They are other people's work (and one the owner worked on): kept in a temporary folder outside every repository, **never committed, copied into fixtures or shipped**, and nothing in them was run. No QuakeC or other code in them was extracted or read. Only counts and format facts are recorded here.
+
+**`.map` (5 sources, three Valve 220 and two Standard):** the step 1 reader parsed all five with no failures or warnings: 3,962 entities, 9,252 brushes, 55,773 faces.
+- All use CRLF and TrenchBroom's `// Game:`, `// Format:`, `// entity N`, `// brush N` comments.
+- Exponent notation and non-integer coordinates are common.
+- `wad` lists use forward slashes; most hold **absolute** paths, so the file-name-only rule matters.
+- Faces of a Quake (Standard) map can carry extra numbers on **some** faces only (a few faces in one map had 1 to 3 more than usual): the trailing triple really is optional per face.
+- `_tb_` keys seen, adding to §11: `_tb_layer` (as a member reference), `_tb_layer_omit_from_export`, `_tb_layer_sort_index`, `_tb_def`, `_tb_mod`, `_tb_soft_map_bounds`, `_tb_linked_group_id`, `_tb_transformation`.
+- Names with `*`, `+`, `{` and `sky` prefixes occur, as do `skip`, `clip`, `trigger` and `__TB_empty`; some names have upper-case letters.
+
+**WAD2 (5 texture WADs and one `gfx.wad`):** all 228 textures in the texture WADs (type 0x44) passed the miptex header checks, with header and directory names equal. In the `gfx.wad`, `CONCHARS` has **type 0x45** and size 16,384 (answers §1.2 for that file). No WAD3 sample.
+
+**BSP, checked black-box (no code read):**
+
+| Claim | Result |
+|---|---|
+| BSP29 surfedges are int32 (§1.3, was [UNVERIFIED]) | **confirmed on 5 files:** `max(first+num)` equals length/4 and all 62,235 faces close |
+| BSP2 edge = 8 bytes (two u32), surfedge = int32 | **confirmed on 6 files** |
+| BSP2 face = 28 bytes: i32 plane, side, firstSurfedge, numSurfedges, texinfo; u8 styles[4]; i32 lightOffset | **confirmed on 6 files:** all 180,592 faces have fields in range and form closed loops (styles and lightOffset positions are fixed by the size, not tested by value) |
+| BSP2 marksurface 4, clipnode 12, node 44, leaf 44 | every lump length divides; field layout **not** tested (we do not read these) |
+| `.lit` = 8 + 3 × lighting length | **confirmed** for every sample that has a `.lit` |
+
+Not tested: winding side, `t / height`, lightmap extents and order, BSP30, 2PSB, Standard texture alignment.
+
+**For tests:** point `GG_REAL_QUAKE` at a folder of such samples to re-run the reader over them. Never add them to the repository.
+
+**Nine private reference maps** supplied by the owner (read in place; counts only, no names): all Valve 220, 0.4 to 24.6 MB, parsed with no failures or warnings. Together they hold about 46,000 brushes and 303,000 faces; the largest has 21,931 brushes, 131,556 faces, about 5,000 entities, 1,279 groups and 7 layers, one omitted from export. Up to 74 faces per brush; coordinates up to about 23,000. Most have a player start and many point entities.
+
+### Step 2 geometry on real maps
+
+`buildGeometry` on the owner's test project, the five community maps and the nine reference maps: **every brush built, none dropped, no partial result.** Largest case: 262,068 triangles, 20 MB of vertex buffers, 146 ms to build; most work used 4.7 million of the 40 million budget (Node on one machine; in-app timing is untested). A few faces per map produce no polygon (redundant planes). The two Standard community maps gave 10,309 faces with placeholder texture coordinates.
+
+**Rules settled while building (§2.2):** after clipping, a polygon that faces the same way as another and lies within epsilon of its plane **and inside its outline** is dropped (a plane-only test would punch holes); brush boxes are rounded outward when stored as float32; collinearity is computed so very small edges cannot underflow; with a batch cap below the number of surface classes, one fallback batch per class remains (test override only). Surface classnames match ignoring case.
+
