@@ -194,6 +194,7 @@ The "Edit on GitHub" rule is enforced in `validateTask`:
 - **The shared budget,** in Connections' `src/github/budget.ts`, is read from the `x-ratelimit-*` headers across commits and issues. Below 20% left, intervals stretch ×4. At 0, everything waits for the reset.
 - **Sync now:** one route (§7).
 - **Daily reconcile:** linked items not seen in 7 days get one `GET` each.
+- **Sync now also reconciles** every linked item of that connection (one `GET` each, the longest unseen first, at most 50), so a deleted issue shows as missing at once. At most once per 10 minutes per connection; the 10 minutes start only with a reconcile that asked GitHub something. Skipped while the shared budget is waiting. Its calls count against the shared budget like every other.
 - Sync runs only while the app is open.
 
 ### 4.4 Nothing is silently deleted
@@ -312,6 +313,6 @@ Errors are `{ error }`, with status:
   - unlink makes the task editable;
   - a `GGT-` commit shows on the task;
   - a deleted remote issue shows "missing on GitHub".
-  - *As built (S4):* every item above runs in the packaged app, against the loopback mock (tests/e2e/tasks-github.e2e.spec.ts), except the last. A deletion is found only by the daily reconcile of links not seen for 7 days (§4.3), so an e2e run cannot reach it without moving the clock. That path is covered by the int reconcile tests, and its words by `syncStateText`.
+  - *As built (S4):* every item above runs in the packaged app, against the loopback mock (tests/e2e/tasks-github.e2e.spec.ts). A deletion shows through Sync now's reconcile (§4.3).
 - **Performance (Optimizer):** a 20k-item `remote-items` search and a 500-item import, against the T1 bars: a first page in 300 ms or less, and no blocking call over 250 ms.
 - **The full gate:** `npm run ci:local`.

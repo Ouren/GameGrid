@@ -369,3 +369,61 @@ describe('review 13: a reconcile failure is not a sync failure', () => {
     expect((await all('task-links', { task: { equals: task.id } }))[0]).toMatchObject({ syncState: 'error', lastError: 'corrupt' })
   })
 })
+
+describe('Sync now reconciles every linked item, at most once per 10 minutes (lead, after S4)', () => {
+  it('a deleted issue is missing after Sync now; a second Sync now within 10 minutes asks GitHub nothing more', async () => {
+    const issues = [
+      { number: 1, title: 'kept', updated_at: later(1) },
+      { number: 2, title: 'deleted soon', updated_at: later(2) },
+    ]
+    const { broker, repos, conn, deps } = await setup([{ issues }])
+    await E.syncConnection(deps, conn.id)
+    const tasks = [await create('tasks', { project: conn.project, title: 'a' }), await create('tasks', { project: conn.project, title: 'b' })]
+    await E.linkTask(deps, { taskId: tasks[0].id, connectionId: conn.id, ref: '#1', dryRun: false })
+    await E.linkTask(deps, { taskId: tasks[1].id, connectionId: conn.id, ref: '#2', dryRun: false })
+    issues.splice(1, 1) // gone on GitHub: seen minutes ago, so the daily reconcile would not look at it for 7 days
+
+    let clock = new Date()
+    const gets: string[] = []
+    broker.onRequest = (p) => {
+      if (p.startsWith(`/repos/${repos[0].fullName}/issues/`)) gets.push(p) // single issues only: the list has a query
+    }
+    const sched = S.createTaskSyncScheduler({ ...deps, now: () => clock, schedule: () => () => undefined })
+    await sched.syncNow(conn.id)
+    expect(gets).toHaveLength(2) // both linked items, the recently seen one too
+    const link = async (t: Doc) => (await all('task-links', { task: { equals: t.id } }))[0]
+    expect(await link(tasks[1])).toMatchObject({ syncState: 'remote-missing' })
+    expect((await link(tasks[0])).syncState).not.toBe('remote-missing')
+    expect(await get('tasks', tasks[1].id)).toMatchObject({ title: 'deleted soon' }) // the task is kept
+
+    clock = new Date(clock.getTime() + 9 * 60_000)
+    await sched.syncNow(conn.id)
+    expect(gets).toHaveLength(2) // within 10 minutes: no reconcile
+
+    clock = new Date(clock.getTime() + 2 * 60_000)
+    await sched.syncNow(conn.id)
+    expect(gets).toHaveLength(4) // past 10 minutes: every linked item again
+  })
+
+  it('not while the shared budget is waiting, and never on a timer pass', async () => {
+    const { broker, repos, conn, deps } = await setup([{ issues: [{ number: 1, title: 'x', updated_at: later(1) }] }])
+    await E.syncConnection(deps, conn.id)
+    const task = await create('tasks', { project: conn.project, title: 't' })
+    await E.linkTask(deps, { taskId: task.id, connectionId: conn.id, ref: '#1', dryRun: false })
+    const gets: string[] = []
+    broker.onRequest = (p) => {
+      if (p.endsWith(`/repos/${repos[0].fullName}/issues/1`)) gets.push(p)
+    }
+    let wait = 30_000
+    const budget = { waitMs: () => wait, stretch: () => 1 }
+    const clock = new Date()
+    const sched = S.createTaskSyncScheduler({ ...deps, budget, now: () => clock, schedule: () => () => undefined })
+    await sched.syncNow(conn.id)
+    expect(gets).toHaveLength(0) // the budget is waiting: no reconcile by hand (the daily one finds nothing stale)
+    wait = 0
+    await sched.tick()
+    expect(gets).toHaveLength(0) // a timer pass never reconciles recently seen items
+    await sched.syncNow(conn.id)
+    expect(gets).toHaveLength(1)
+  })
+})
