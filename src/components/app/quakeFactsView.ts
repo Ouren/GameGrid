@@ -16,7 +16,7 @@ const FORMATS = new Map([
   ['standard', 'Standard'],
   ['valve220', 'Valve 220'],
   ['mixed', 'Mixed (Standard and Valve 220)'],
-  ['none', 'No textured faces'],
+  ['none', 'No brush faces'],
 ])
 
 const VARIANTS = new Map([
@@ -52,7 +52,7 @@ const UNSUPPORTED = new Map([
   ['short', 'cut short'],
   ['bad-size', 'with an unusable size'],
   ['too-large', 'too large'],
-  ['mip-out-of-bounds', 'with image data outside the lump'],
+  ['mip-out-of-bounds', 'with picture data outside its entry'],
 ])
 
 type Raw = Record<string, unknown>
@@ -75,7 +75,7 @@ function mapFacts(d: Raw): QuakeFacts | null {
   const title = 'Quake map'
   const only = (note: string): QuakeFacts => ({ title, rows: [], warnings: [], notes: [note] })
   if (d.tooLarge === true) return only('This map is over 64 MB, so GameGrid did not read it.')
-  if (d.tooComplex === true) return only('This map was too complex to read within GameGrid’s time and memory limits. It is tried again when the file changes.')
+  if (d.tooComplex === true) return only('This map was too complex to read within GameGrid’s time and memory limits. It is tried again when the file changes, or after a GameGrid update to its map reader.')
   const format = FORMATS.get(String(d.format))
   const entities = count(d.entities)
   const brushes = count(d.brushes)
