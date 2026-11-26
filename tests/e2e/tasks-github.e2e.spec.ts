@@ -3,7 +3,8 @@
  * main-process broker, the real provider, scheduler and routes, and the screens. Connect a project
  * through the repo picker, sync, match a GitHub user, link a task with its replace preview, the
  * locks and "Edit on GitHub", a local commit naming the task's GGT- ref listed on it (S4), the old
- * description in the change log, a remote close, import, and unlink. Every request the app makes
+ * description in the change log, a deleted issue shown missing after Sync now, a remote close,
+ * import, unlink and disconnect. Every request the app makes
  * goes to the mock, and every one past sign-in is a GET.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -39,6 +40,7 @@ const issues: Issue[] = [
   { number: 2, title: 'Shader glow too strong', body: null, state: 'open', labels: ['vfx'], assignees: [], updated_at: '2026-11-20T11:00:00Z' },
   { number: 3, title: 'Old crash', body: 'fixed', state: 'closed', labels: [], assignees: [], updated_at: '2026-11-20T12:00:00Z' },
   { number: 4, title: 'Fix the walk cycle', body: 'Fixes #1', state: 'open', labels: [], assignees: [], pull: true, updated_at: '2026-11-20T13:00:00Z' },
+  { number: 5, title: 'Placeholder music', body: null, state: 'open', labels: [], assignees: [], updated_at: '2026-11-20T14:00:00Z' },
 ]
 
 const issueJson = (i: Issue) => ({
@@ -168,7 +170,7 @@ test('connects the project through the repo picker, syncs, and matches a GitHub 
   await page.unroute('**/runtime/task-connections')
 
   await section.getByTestId('tgh-sync-now').click()
-  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced: 4 issues read')
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced: 5 issues read')
 
   await section.getByTestId('tgh-login-add').click()
   await section.getByTestId('tgh-login').fill('e2e-dev')
@@ -233,11 +235,33 @@ test('the change log keeps the replaced description, shown on request', async ()
   await expect(row.getByTestId('task-log-old-truncated')).toHaveCount(0)
 })
 
+test('a deleted issue shows "missing on GitHub" after Sync now, and its task is kept', async () => {
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Music task' })
+  const musicTask = Number((made.body.doc as { id: number }).id)
+  const linked = await page.evaluate(
+    async ({ id, connection }) => (await fetch(`/runtime/tasks/${id}/link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ connection, ref: '#5', dryRun: false }) })).status,
+    { id: musicTask, connection: connectionId },
+  )
+  expect(linked).toBe(200)
+  issues.splice(issues.findIndex((i) => i.number === 5), 1) // deleted on GitHub: the mock now answers 404 for it
+
+  // The button a producer presses: Sync now also checks every linked item (at most once per 10 minutes).
+  await page.goto(`${base}/settings`)
+  const section = page.getByTestId('tgh-settings')
+  await section.scrollIntoViewIfNeeded()
+  await section.getByTestId('tgh-sync-now').click()
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced:')
+
+  await page.goto(`${base}/tasks/${musicTask}`)
+  await expect(page.getByTestId('tgh-link-state')).toContainText('Missing on GitHub')
+  await expect(page.getByTestId('task-heading')).toHaveText('Placeholder music') // kept as it was
+})
+
 test('a close on GitHub arrives with the next sync, and the status follows it', async () => {
   Object.assign(issues[0], { state: 'closed', updated_at: '2026-11-21T09:00:00Z' })
   const synced = await page.evaluate(async (id) => (await fetch(`/runtime/task-connections/${id}/sync`, { method: 'POST' })).status, connectionId)
   expect(synced).toBe(200)
-  await page.reload()
+  await page.goto(`${base}/tasks/${taskId}`)
   await expect(page.getByTestId('tgh-issue-state')).toContainText('closed')
   await expect(page.getByTestId('task-status')).toBeDisabled()
   await expect(page.getByTestId('task-status')).toHaveValue('done')
@@ -285,7 +309,7 @@ test('disconnects: every task stays, and the focus goes to the section heading',
   await expect(section.getByTestId('tgh-connect')).toBeVisible()
   await expect(section.getByTestId('tgh-heading')).toBeFocused() // the Disconnect button is gone
   const tasks = (await getJson(`/api/tasks?where[project][equals]=${projectId}&limit=50&depth=0`)) as { docs: unknown[] }
-  expect(tasks.docs.length).toBeGreaterThanOrEqual(3) // the local task and the two imported ones
+  expect(tasks.docs.length).toBeGreaterThanOrEqual(4) // the two local tasks and the two imported ones
 })
 
 test('every request went to the mock, and every one past sign-in was a read', async () => {

@@ -703,10 +703,12 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
 }
 
 /**
- * The daily reconcile (§4.3): linked items not seen for 7 days get one GET each. A 404, 410 or a
- * move marks the item missing and its link `remote-missing`: the task is kept (§4.4).
+ * The reconcile (§4.3): linked items get one GET each, at most `max`, the longest unseen first. The
+ * daily one takes only items not seen for 7 days; the one after "Sync now" (`all`) takes every linked
+ * item, so a deletion shows at once. A 404, 410 or a move marks the item missing and its link
+ * `remote-missing`: the task is kept (§4.4).
  */
-export async function reconcile(deps: EngineDeps, connectionId: number, max = RECONCILE_MAX_PER_PASS): Promise<{ checked: number; missing: number; failed: number }> {
+export async function reconcile(deps: EngineDeps, connectionId: number, max = RECONCILE_MAX_PER_PASS, opts: { all?: boolean } = {}): Promise<{ checked: number; missing: number; failed: number }> {
   const { payload, provider } = deps
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
@@ -714,11 +716,13 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
   const connected = new Set(reposOf(conn).map((r) => r.fullName))
   const stale = new Date(now().getTime() - RECONCILE_STALE_DAYS * 86_400_000).toISOString()
   const links = await find(payload, COLLECTIONS.links, { connection: { equals: conn.id } })
-  const items = links.length ? await find(payload, COLLECTIONS.items, { and: [{ id: { in: links.map((l) => idOf(l.remoteItem)) } }, { lastSeenAt: { less_than: stale } }] }) : []
+  const linked = { id: { in: links.map((l) => idOf(l.remoteItem)) } }
+  const items = links.length ? await find(payload, COLLECTIONS.items, opts.all ? linked : { and: [linked, { lastSeenAt: { less_than: stale } }] }) : []
+  const seen = (i: Doc) => String(i.lastSeenAt ?? '')
   let missing = 0
   let checked = 0
   let failed = 0
-  for (const item of items.filter((i) => connected.has(String(i.repo))).slice(0, max)) {
+  for (const item of items.filter((i) => connected.has(String(i.repo))).sort((a, b) => seen(a).localeCompare(seen(b))).slice(0, max)) {
     checked++
     const at = now().toISOString()
     let fresh: { current: Doc; docs: Doc[] } | null = null
