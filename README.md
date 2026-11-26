@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/gamegrid-wordmark-dark.svg">
+  <img alt="GameGrid" src="assets/brand/gamegrid-wordmark-light.svg" width="480">
+</picture>
+
 # GameGrid
 
 ### Production tracking built for game development, on your own machine.
@@ -183,3 +188,5 @@ Electron runs a Next.js + Payload CMS server in a utility process, bound to `127
 ---
 
 **GameGrid is MIT licensed.** See [LICENSE](LICENSE). Bundled artwork is credited in the app under Settings > Credits.
+
+The logo files in [assets/brand/](assets/brand/LICENSE) are excluded from the MIT grant: the GameGrid name and logo are trademarks of the GameGrid owner, all rights reserved, not covered by the MIT license. Forks must replace them.
