@@ -21,7 +21,7 @@ export interface LinkedFile {
 /** "This export is out of date": shape + words + colour, never colour alone. */
 export function StaleBadge({ testId = 'stale-badge' }: { testId?: string }) {
   return (
-    <span data-testid={testId} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '2px solid var(--mantine-color-orange-7)', borderRadius: 4, padding: '0 6px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
+    <span data-testid={testId} title="A file this was made from has changed since the export was written" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '2px solid var(--mantine-color-orange-7)', borderRadius: 4, padding: '0 6px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
       <span aria-hidden="true">{'▲'}</span> Stale export
     </span>
   )

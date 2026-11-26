@@ -305,9 +305,9 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   if (error) return <p role="alert">{error}</p>
   return (
     <div data-viewport-preset={prefs.lighting.preset} data-view-mode={prefs.viewMode}>
-      <div style={{ height: 400, background: backgroundCss(prefs.background), position: 'relative' }}>
+      <div className="gg-vp" style={{ background: backgroundCss(prefs.background) }}>
         {contextLost ? (
-          <div role="alert" style={{ color: 'white', padding: 16 }}>
+          <div role="alert" style={{ color: 'white', padding: '72px 16px 16px' }}>
             Preview paused: the graphics context was lost.{' '}
             <button
               type="button"
@@ -336,36 +336,13 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
             {loaded && <Model loaded={loaded} clip={clip} playing={playing} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
           </Canvas>
         )}
+        <ViewportControls
+          prefs={prefs}
+          onChange={change}
+          onResetView={() => setResetTick((t) => t + 1)}
+          animation={loaded ? { clips: loaded.clips.map((c) => c.name), clip, playing, onClip: setClip, onPlaying: setPlaying } : undefined}
+        />
       </div>
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
-        <label>
-          <input
-            type="checkbox"
-            checked={prefs.viewMode === 'wireframe'}
-            onChange={(e) => change({ ...prefs, viewMode: e.target.checked ? 'wireframe' : 'shaded' })}
-            aria-label="Wireframe"
-          />{' '}
-          Wireframe
-        </label>
-        {loaded && loaded.clips.length > 0 && (
-          <>
-            <label>
-              Animation{' '}
-              <select value={clip} onChange={(e) => setClip(Number(e.target.value))} aria-label="Animation clip">
-                {loaded.clips.map((c, i) => (
-                  <option key={i} value={i}>
-                    {c.name || `Clip ${i + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" onClick={() => setPlaying((p) => !p)} aria-label={playing ? 'Pause animation' : 'Play animation'}>
-              {playing ? 'Pause' : 'Play'}
-            </button>
-          </>
-        )}
-      </div>
-      <ViewportControls prefs={prefs} onChange={change} onResetView={() => setResetTick((t) => t + 1)} />
     </div>
   )
 }

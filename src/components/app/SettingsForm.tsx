@@ -9,6 +9,7 @@ import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { NamingSettings } from './NamingSettings'
 import { TaskSettings } from './TaskSettings'
+import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { LENGTH_UNITS } from '@/prefs/schema'
@@ -22,9 +23,11 @@ function Section({ id, title, onReset, children }: { id: PrefsSection; title: st
         <Title order={2} size="h3" id={`h-${id}`}>
           {title}
         </Title>
-        <Button size="compact-sm" variant="default" onClick={onReset} aria-label={`Reset ${title} to defaults`}>
-          Reset
-        </Button>
+        <Tip label="Put only this section back to its defaults">
+          <Button size="compact-sm" variant="default" onClick={onReset} aria-label={`Reset ${title} to defaults`}>
+            Reset
+          </Button>
+        </Tip>
       </Group>
       <Stack gap="sm" maw={560}>
         {children}
@@ -146,6 +149,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           onChange={(x) => set('density', x as typeof prefs.density)}
           data={seg(['compact', 'comfortable', 'spacious'])}
         />
+        <Text size="xs" c="dimmed">
+          Sets how tall and closely spaced the rows are in the Files list.
+        </Text>
       </Section>
 
       <Section id="motion" title="Motion" onReset={() => reset('motion')}>
@@ -216,7 +222,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           </Text>
           <Slider aria-labelledby="lbl-exp" min={0.1} max={4} step={0.1} value={v.exposure} onChange={(n) => setVp({ exposure: n })} />
         </div>
-        <NativeSelect label="Tone mapping" data={[...TONE_MAPPINGS]} value={v.toneMapping} onChange={(e) => setVp({ toneMapping: e.currentTarget.value })} />
+        <NativeSelect label="Tone mapping" description="How bright colours are fitted to what the screen can show." data={[...TONE_MAPPINGS]} value={v.toneMapping} onChange={(e) => setVp({ toneMapping: e.currentTarget.value })} />
         <NativeSelect
           label="Lighting preset"
           data={LIGHTING_PRESETS.map((p) => ({ value: p, label: PRESET_LABELS[p] }))}
@@ -239,6 +245,13 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <Title order={2} size="h3" id="h-gh" mb="xs">
           GitHub
         </Title>
+        <Text size="sm" c="dimmed" mb="xs" maw={560}>
+          Lets GameGrid check linked repositories on GitHub for new commits. You link a folder to a repository on the{' '}
+          <a className="gg-link" href="/sources">
+            Sources page
+          </a>
+          .
+        </Text>
         <GithubConnect />
       </section>
 
@@ -249,7 +262,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           Credits
         </Title>
         <Text size="sm" maw={560}>
-          Icons made by Delapouite, from{' '}
+          Icons made by Delapouite, Lorc, Sbed and Guard13007, from{' '}
           <a className="gg-link" href="https://game-icons.net" target="_blank" rel="noopener noreferrer">
             game-icons.net
           </a>
@@ -266,8 +279,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           Export and import
         </Title>
         <Stack gap="sm" maw={560}>
-          <Textarea label="Settings as JSON" readOnly autosize minRows={3} maxRows={8} value={JSON.stringify(prefs, null, 2)} />
-          <Textarea label="Paste settings to import" autosize minRows={3} maxRows={8} value={importText} onChange={(e) => setImportText(e.currentTarget.value)} />
+          <Textarea label="Settings as JSON" description="Your current preferences. Copy this text to keep it or move it to another profile." readOnly autosize minRows={3} maxRows={8} value={JSON.stringify(prefs, null, 2)} />
+          <Textarea label="Paste settings to import" description="Importing replaces your current preferences." autosize minRows={3} maxRows={8} value={importText} onChange={(e) => setImportText(e.currentTarget.value)} />
           <Group>
             <Button
               disabled={!importText.trim()}
@@ -279,15 +292,18 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
             >
               Import
             </Button>
-            <Button
-              variant="default"
-              onClick={() => {
-                replaceAll({})
-                setNote('All settings reset to defaults.')
-              }}
-            >
-              Reset everything
-            </Button>
+            <Tip label="Puts all your preferences back to their defaults, without asking first">
+              <Button
+                variant="default"
+                color="red"
+                onClick={() => {
+                  replaceAll({})
+                  setNote('All settings reset to defaults.')
+                }}
+              >
+                Reset everything
+              </Button>
+            </Tip>
           </Group>
           {note ? (
             <Text size="sm" role="status">

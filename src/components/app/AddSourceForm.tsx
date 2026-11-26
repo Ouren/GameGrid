@@ -1,8 +1,10 @@
 'use client'
 
-import { Alert, Button, Stack, Text, TextInput } from '@mantine/core'
+import { Alert, Button, Group, Stack, Text, TextInput } from '@mantine/core'
 import { useRouter } from 'next/navigation'
 import React, { useState, useSyncExternalStore } from 'react'
+
+import { GameIcon } from './GameIcon'
 
 declare global {
   interface Window {
@@ -77,27 +79,29 @@ export function AddSourceForm({ os, project }: { os: string; project: { id: numb
       <Stack gap="sm" maw={560}>
         <TextInput
           label="Name"
+          description="A short label for this folder in GameGrid."
           data-testid="add-source-name"
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
           required
         />
-        <TextInput
-          label={`Folder path (${OS_LABEL[os] ?? os})`}
-          description={canPick ? 'Choose a folder, or type its full path.' : 'Type the full path of the folder. A native folder picker is available in the desktop app.'}
-          data-testid="add-source-path"
-          value={path}
-          onChange={(e) => setPath(e.currentTarget.value)}
-          required
-        />
+        <Group gap="xs" align="flex-end" wrap="nowrap">
+          <TextInput
+            label={`Folder path (${OS_LABEL[os] ?? os})`}
+            description={canPick ? 'Choose a folder, or type its full path.' : 'Type the full path of the folder. The folder picker works only in the desktop app, not in a browser.'}
+            data-testid="add-source-path"
+            value={path}
+            onChange={(e) => setPath(e.currentTarget.value)}
+            required
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <Button variant="default" onClick={() => void pick()} disabled={!canPick} leftSection={<GameIcon name="source" size={18} />} data-testid="add-source-pick">
+            Choose folder&hellip;
+          </Button>
+        </Group>
         <Text size="sm" data-testid="add-source-project">
           It will belong to the current project, <strong>{project.name}</strong>.
         </Text>
-        {canPick ? (
-          <Button variant="default" onClick={() => void pick()} data-testid="add-source-pick" w="fit-content">
-            Choose folder&hellip;
-          </Button>
-        ) : null}
         {error ? (
           <Alert color="red" role="alert" title="Not added" data-testid="source-error">
             {error}

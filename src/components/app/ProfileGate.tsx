@@ -3,7 +3,9 @@
 import { Button, Card, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import React, { useEffect, useState } from 'react'
 
+import { GameIcon } from './GameIcon'
 import { useModalPause } from './runtimeActivity'
+import { Tip } from './Tip'
 
 interface Profile {
   id: string | number
@@ -104,9 +106,12 @@ export function ProfileGate({ children }: { children: React.ReactNode }) {
   return (
     <Card withBorder maw={480} mx="auto" mt="xl" data-testid="profile-gate" role="dialog" aria-labelledby="pg-h">
       <Stack>
-        <Title order={1} size="h2" id="pg-h">
-          Who is using GameGrid?
-        </Title>
+        <Group gap="sm" wrap="nowrap">
+          <GameIcon name="person" size={32} />
+          <Title order={1} size="h2" id="pg-h">
+            Who is using GameGrid?
+          </Title>
+        </Group>
         <Text size="sm" c="dimmed">
           A profile keeps your own settings and recent items on this computer. There are no passwords.
         </Text>
@@ -185,12 +190,16 @@ export function ProfileBar() {
       />
       {mode === 'idle' ? (
         <Group gap={4}>
-          <Button size="compact-sm" variant="subtle" onClick={() => { setName(''); setMode('new') }}>
-            New
-          </Button>
-          <Button size="compact-sm" variant="subtle" onClick={() => { setName(current.name); setMode('rename') }}>
-            Rename
-          </Button>
+          <Tip label="Create another profile and switch to it">
+            <Button size="compact-sm" variant="subtle" onClick={() => { setName(''); setMode('new') }}>
+              New
+            </Button>
+          </Tip>
+          <Tip label="Rename the current profile">
+            <Button size="compact-sm" variant="subtle" onClick={() => { setName(current.name); setMode('rename') }}>
+              Rename
+            </Button>
+          </Tip>
         </Group>
       ) : (
         <form onSubmit={(e) => void submit(e)}>

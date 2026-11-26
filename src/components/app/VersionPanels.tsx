@@ -72,8 +72,8 @@ export function ReviewPanel({ versionId, status, createTaskDefault = true }: { v
             </Button>
           ))}
         </Group>
-        <TextInput label="Note (optional)" data-testid="review-note" value={note} maxLength={4000} onChange={(e) => setNote(e.currentTarget.value)} />
-        {choice === 'needs-changes' ? <Checkbox label="Create a task for these changes" data-testid="review-create-task" checked={makeTask} onChange={(e) => setTicked(e.currentTarget.checked)} /> : null}
+        <TextInput label="Note (optional)" description="Pick a status, then press Save review. The note is kept in the review history." data-testid="review-note" value={note} maxLength={4000} onChange={(e) => setNote(e.currentTarget.value)} />
+        {choice === 'needs-changes' ? <Checkbox label="Create a task for these changes" description="The task is linked to this version and uses your note as its description." data-testid="review-create-task" checked={makeTask} onChange={(e) => setTicked(e.currentTarget.checked)} /> : null}
         <Group>
           <Button ref={save} type="submit" loading={pending} data-testid="review-submit">
             Save review
@@ -126,7 +126,15 @@ export function PublishPanel({ versionId, files }: { versionId: number; files: {
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [pending, start] = useTransition()
 
-  if (files.length === 0) return <Text size="sm">This version has no files to publish.</Text>
+  if (files.length === 0)
+    return (
+      <>
+        <Text size="sm">This version has no files to publish.</Text>
+        <Text size="sm" c="dimmed">
+          Only files in this version that are on disk can be published.
+        </Text>
+      </>
+    )
 
   const confirm = () =>
     start(async () => {

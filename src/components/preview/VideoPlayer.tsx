@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { Hint } from '@/components/app/PageHeader'
+import { Tip } from '@/components/app/Tip'
 import type { PlayState, SyncBus } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 import { formatTime, frameAt, stepTime, usableFps } from '@/preview/videoTime'
@@ -168,12 +170,16 @@ export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: Vid
         <button type="button" onClick={toggle} aria-label={playing ? 'Pause video' : 'Play video'}>
           {playing ? 'Pause' : 'Play'}
         </button>
-        <button type="button" onClick={() => step(-1)} aria-label="Previous frame">
-          ◀ Frame
-        </button>
-        <button type="button" onClick={() => step(1)} aria-label="Next frame">
-          Frame ▶
-        </button>
+        <Tip label="Pause and go back one frame">
+          <button type="button" onClick={() => step(-1)} aria-label="Previous frame">
+            ◀ Frame
+          </button>
+        </Tip>
+        <Tip label="Pause and go forward one frame">
+          <button type="button" onClick={() => step(1)} aria-label="Next frame">
+            Frame ▶
+          </button>
+        </Tip>
         <span data-testid="video-readout">
           {formatTime(time)} / {formatTime(duration)} · frame {frame} · {source.fps ? `${Number(fps.toFixed(3))} fps` : `${fps} fps assumed`}
         </span>
@@ -184,6 +190,10 @@ export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: Vid
           <input type="checkbox" checked={!muted} onChange={(e) => setMuted(!e.target.checked)} aria-label="Sound" /> Sound
         </label>
       </div>
+      <Hint>
+        Click the picture to play or pause. Video starts muted; tick Sound to turn audio on.
+        {source.fps ? '' : ' The frame rate is not known, so frame numbers and steps are estimates.'}
+      </Hint>
     </div>
   )
 }

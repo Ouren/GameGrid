@@ -3,6 +3,8 @@
 import { Alert, Badge, Button, Code, Group, Stack, Text } from '@mantine/core'
 import React, { useCallback, useEffect, useState } from 'react'
 
+import { Tip } from './Tip'
+
 interface Pending {
   userCode: string
   verificationUri: string
@@ -130,7 +132,11 @@ export function GithubConnect() {
         <Badge variant="light" color={status.signedIn ? 'green' : 'gray'} aria-label={`GitHub: ${status.signedIn ? 'signed in' : 'signed out'}`}>
           {status.signedIn ? 'Signed in' : 'Signed out'}
         </Badge>
-        <Text size="sm">Polling: {POLLER_LABEL[status.poller]}</Text>
+        <Tip label="Polling is GameGrid checking linked repositories on GitHub for new commits">
+          <Text size="sm" tabIndex={0}>
+            Polling: {POLLER_LABEL[status.poller]}
+          </Text>
+        </Tip>
         {status.lastRunAt ? (
           <Text size="sm" c="dimmed">
             Last check {new Date(status.lastRunAt).toLocaleString()}

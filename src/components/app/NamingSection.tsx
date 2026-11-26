@@ -6,6 +6,7 @@ import React from 'react'
 
 import { CopyText } from './CopyText'
 import { NamingBadge } from './NamingBadge'
+import { Hint } from './PageHeader'
 import type { NamingView } from './namingView'
 
 /** The file page's "Naming" section: the rule, what is wrong, and a name to copy. GameGrid renames nothing. */
@@ -17,9 +18,12 @@ export function NamingSection({ view }: { view: NamingView }) {
         Naming
       </Title>
       {!result ? (
-        <Text size="sm" data-testid="file-naming-none">
-          No naming rule covers this file.
-        </Text>
+        <>
+          <Text size="sm" data-testid="file-naming-none">
+            No naming rule covers this file.
+          </Text>
+          <Hint>To have its name checked, make sure a rule in this project&rsquo;s settings covers it.</Hint>
+        </>
       ) : (
         <Stack gap={6}>
           <Group gap="xs">

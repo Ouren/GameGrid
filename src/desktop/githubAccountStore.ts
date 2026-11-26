@@ -66,6 +66,9 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
   let queue: Promise<unknown> = Promise.resolve()
   /** Bumped by erase(), so a write that was under way can't bring anything back. */
   let erased = 0
+  /** Files that should be gone but couldn't be deleted yet. */
+  const owed = new Set<string>()
+  const setAside = [`${file}.unreadable`, `${legacy}.unreadable`]
 
   const unavailable = () => new GitHubError('store_unavailable')
   const plain = (data: Map<string, StoredAccount>) => JSON.stringify({ v: 1, accounts: Object.fromEntries(data) })
@@ -75,13 +78,38 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
     return new Map(Object.entries(parsed.accounts))
   }
 
-  async function write(content: string): Promise<void> {
+  /** Tries each file, even after one fails. A file that stays is remembered for flush(). */
+  function remove(files: string[]): boolean {
+    let all = true
+    for (const f of files) {
+      try {
+        io.rmSync(f, { force: true })
+        owed.delete(f)
+      } catch {
+        // On Windows a scanner can hold a file it is reading. Emptying it often still works, and
+        // then no token is left in it, even after a restart.
+        try {
+          if (io.existsSync(f)) io.writeFileSync(f, '')
+        } catch {
+          // still held; flush() tries again
+        }
+        owed.add(f)
+        all = false
+      }
+    }
+    return all
+  }
+
+  async function write(content: string, began: number): Promise<void> {
+    owed.delete(temp) // about to be replaced, so no longer ours to delete
     io.writeFileSync(temp, cipher.encryptString(content), { mode: 0o600 })
     // Read it back before it replaces anything.
     if (cipher.decryptString(io.readFileSync(temp)) !== content) throw unavailable()
     for (let attempt = 1; ; attempt++) {
+      if (erased !== began) throw unavailable() // erased during a wait: never put the tokens back
       try {
         io.renameSync(temp, file)
+        owed.delete(file) // replaced: deleting it now would remove this newer sign-in
         return
       } catch (e) {
         // On Windows a scanner or backup tool can hold the target for a moment.
@@ -100,16 +128,12 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
       dirty = false
       const began = erased
       try {
-        await write(plain(accounts))
+        await write(plain(accounts), began)
         io.rmSync(legacy, { force: true })
         return true
       } catch {
         if (erased === began) dirty = true
-        try {
-          io.rmSync(temp, { force: true })
-        } catch {
-          // the next write replaces it
-        }
+        remove([temp])
         return false
       }
     })
@@ -119,13 +143,15 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
 
   async function read(): Promise<Map<string, StoredAccount>> {
     if (!cipher.isEncryptionAvailable()) throw unavailable()
+    // A file waiting to be deleted, or already emptied, holds nothing to load.
+    const present = (f: string) => !owed.has(f) && io.existsSync(f) && io.readFileSync(f).length > 0
     try {
-      if (io.existsSync(file)) {
+      if (present(file)) {
         accounts = readStore(file)
-        io.rmSync(legacy, { force: true })
+        remove([legacy])
         return accounts
       }
-      if (io.existsSync(legacy)) {
+      if (present(legacy)) {
         const old = tokensSchema.parse(JSON.parse(cipher.decryptString(io.readFileSync(legacy))))
         accounts = new Map([[DEFAULT_ACCOUNT_ID, { kind: 'github-app', state: 'signed-in', tokens: old }]])
         await save() // removes the old file only if this worked
@@ -151,8 +177,12 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
   return {
     load,
     save,
-    /** Retries a write that failed earlier. */
-    flush: (): Promise<boolean> => (dirty ? save() : Promise.resolve(true)),
+    /** Retries a deletion or a write that failed earlier. */
+    async flush(): Promise<boolean> {
+      const removed = owed.size === 0 || remove([...owed])
+      const written = !dirty || (await save())
+      return removed && written
+    },
     /** For sign-in and sign-out over a store that can't be read: keep it aside and start empty. */
     async recover(): Promise<Map<string, StoredAccount>> {
       try {
@@ -170,23 +200,17 @@ export function createAccountStore(dir: string, cipher: Cipher, io: StoreFs) {
     },
     /** Deletes the set-aside copies of unreadable files, which hold tokens too. Throws if one stays. */
     removeSetAside(): void {
-      try {
-        for (const f of [`${file}.unreadable`, `${legacy}.unreadable`]) io.rmSync(f, { force: true })
-      } catch {
-        throw unavailable()
-      }
+      if (!remove(setAside)) throw unavailable()
     },
-    /** Deletes every stored token. Throws if a file can't be removed. */
+    /**
+     * Deletes every stored token. Memory is emptied and a write under way is stopped first, and
+     * every file is tried even if one is held. Throws if one stays; flush() tries it again.
+     */
     erase(): void {
-      try {
-        // The .unreadable copies hold tokens too.
-        for (const f of [legacy, temp, file, `${file}.unreadable`, `${legacy}.unreadable`]) io.rmSync(f, { force: true })
-        erased++
-        accounts?.clear()
-        dirty = false
-      } catch {
-        throw unavailable()
-      }
+      erased++
+      accounts?.clear()
+      dirty = false
+      if (!remove([legacy, temp, file, ...setAside])) throw unavailable()
     },
   }
 }

@@ -23,6 +23,7 @@ import { ensureProfile } from '../helpers/e2eApp'
 import { ACTION_TIMEOUT_MS, displayEnv, launchArgs } from '../helpers/e2eCi'
 
 import { distinctColors } from '../helpers/fixturesPreview'
+import { HIDE_VIEWPORT_OVERLAYS } from '../helpers/viewportOverlays'
 
 const SAMPLES = process.env.GG_SAMPLES_DIR
 const OUT = path.resolve('test-results', 'samples')
@@ -200,9 +201,9 @@ test.describe('real samples in the packaged app', () => {
               finding.kind = 'fbx'
               finding.rendered = 'true'
               await expect
-                .poll(async () => distinctColors(await preview.screenshot()), { timeout: 60_000, intervals: [300, 600], message: 'more than one flat colour' })
+                .poll(async () => distinctColors(await preview.screenshot({ style: HIDE_VIEWPORT_OVERLAYS })), { timeout: 60_000, intervals: [300, 600], message: 'more than one flat colour' })
                 .toBeGreaterThanOrEqual(4)
-              const shot = await preview.screenshot()
+              const shot = await preview.screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
               finding.screenshot = path.join(OUT, `${safe}.png`)
               fs.writeFileSync(finding.screenshot, shot)
               finding.distinctColors = await distinctColors(shot)
@@ -227,9 +228,9 @@ test.describe('real samples in the packaged app', () => {
             finding.rendered = 'true'
             // Let the camera auto-fit settle, then look at the pixels.
             await expect
-              .poll(async () => distinctColors(await preview.screenshot()), { timeout: 60_000, intervals: [300, 600], message: 'more than one flat colour' })
+              .poll(async () => distinctColors(await preview.screenshot({ style: HIDE_VIEWPORT_OVERLAYS })), { timeout: 60_000, intervals: [300, 600], message: 'more than one flat colour' })
               .toBeGreaterThanOrEqual(4)
-            const shot = await preview.screenshot()
+            const shot = await preview.screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
             finding.screenshot = path.join(OUT, `${safe}.png`)
             fs.writeFileSync(finding.screenshot, shot)
             finding.distinctColors = await distinctColors(shot)

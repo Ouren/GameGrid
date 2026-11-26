@@ -28,7 +28,7 @@ export function ReviewBadge({ status, testId = 'review-status' }: { status: stri
 export function PublishBadge({ state }: { state: 'published' | 'changed' }) {
   const changed = state === 'changed'
   return (
-    <Badge variant={changed ? 'filled' : 'light'} color={changed ? 'orange' : 'grape'} data-testid="file-publish-badge" data-state={state} aria-label={changed ? 'Warning: changed since publish' : 'Published'}>
+    <Badge variant={changed ? 'filled' : 'light'} color={changed ? 'orange' : 'grape'} data-testid="file-publish-badge" data-state={state} title={changed ? 'The file no longer matches what was published: its contents differ, or it is missing' : undefined} aria-label={changed ? 'Warning: changed since publish' : 'Published'}>
       <span aria-hidden="true">{changed ? '▲' : '◆'}</span> {changed ? 'changed since publish' : 'published'}
     </Badge>
   )

@@ -48,7 +48,7 @@ export function OpenReveal({ fileId, isCode }: { fileId: number; isCode: boolean
     <div data-testid="open-reveal">
       <Group gap="xs">
         {canOpen ? (
-          <Button size="compact-md" variant="default" disabled={busy} onClick={() => void run('open')} data-testid="file-open" aria-describedby={isCode ? 'open-code-note' : undefined}>
+          <Button size="compact-md" variant="default" disabled={busy} onClick={() => void run('open')} data-testid="file-open" aria-describedby={isCode ? 'open-code-note' : undefined} title="Open with your computer's default app">
             Open
           </Button>
         ) : null}

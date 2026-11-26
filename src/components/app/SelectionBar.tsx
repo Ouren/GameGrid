@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import React, { useState, useTransition } from 'react'
 
 import { compareHref } from './compareTargets'
+import { Hint } from './PageHeader'
 import { addVersionToAsset, createAssetFromFiles, listAssets } from './assetActions'
 
 const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other']
@@ -82,6 +83,9 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
           </Button>
         </Group>
       ) : null}
+
+      {mode === 'asset' ? <Hint>This makes a new asset with the selected files as version 1.</Hint> : null}
+      {mode === 'version' ? <Hint>The selected files become the chosen asset&rsquo;s next version. The version number is assigned for you.</Hint> : null}
 
       {mode === 'asset' ? (
         <form

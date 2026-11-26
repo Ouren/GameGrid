@@ -1,10 +1,11 @@
-import { Button, Group, NativeSelect, TextInput, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Button, Group, NativeSelect, TextInput, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import { getPayload } from 'payload'
 import type { Where } from 'payload'
 import React from 'react'
 
 import { ExportSummary } from '@/components/app/ExportSummary'
+import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { currentProjectId } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
@@ -31,9 +32,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
 
   return (
     <>
-      <Title order={1} mb="md">
-        Versions
-      </Title>
+      <PageHeader icon="version" title="Versions" hint="Each version groups the files of one revision of an asset. Open one to review, compare or publish it." />
       <form method="get" action="/versions" role="search" aria-label="Filter versions">
         <Group align="flex-end" gap="sm" mb="sm">
           <TextInput label="Asset name" name="q" defaultValue={q} data-testid="versions-filter-q" />
@@ -48,7 +47,14 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
         {res.totalDocs} version{res.totalDocs === 1 ? '' : 's'}{res.totalDocs > res.docs.length ? ` (showing the newest ${res.docs.length})` : ''}
       </Text>
       {res.docs.length === 0 ? (
-        <Text>No versions yet. A version groups the files of one revision of an asset.</Text>
+        <>
+          <Text>No versions yet. A version groups the files of one revision of an asset.</Text>
+          <Hint>
+            {q || review
+              ? 'A filter is on. To see everything, clear the asset name, choose Any review status and press Filter.'
+              : 'To make one, select files on the Files page, then choose Create asset… or Add as new version of….'}
+          </Hint>
+        </>
       ) : (
         <Table aria-label="Versions" data-testid="versions-table">
           <TableThead>

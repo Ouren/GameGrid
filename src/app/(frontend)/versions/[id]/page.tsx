@@ -6,6 +6,8 @@ import React from 'react'
 
 import { CompareAction } from '@/components/app/CompareAction'
 import { VersionForm } from '@/components/app/EntityForms'
+import { GameIcon } from '@/components/app/GameIcon'
+import { Hint } from '@/components/app/PageHeader'
 import { PublishBadge, ReviewBadge } from '@/components/app/ReviewBadge'
 import { NoteThread } from '@/components/app/NoteThread'
 import { TaskList } from '@/components/app/TaskList'
@@ -81,9 +83,12 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         <Link className="gg-link" href="/versions">
           Back to versions
         </Link>
-        <Title order={1} mt="xs" data-testid="version-title">
-          {asset} v{version.number}
-        </Title>
+        <Group gap="sm" mt="xs" wrap="nowrap">
+          <GameIcon name="version" size={40} />
+          <Title order={1} data-testid="version-title" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+            {asset} v{version.number}
+          </Title>
+        </Group>
         {version.description ? <Text c="dimmed">{version.description}</Text> : null}
       </div>
 
@@ -124,7 +129,10 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           Files in this version
         </Title>
         {files.docs.length === 0 ? (
-          <Text size="sm">No files in this version.</Text>
+          <>
+            <Text size="sm">No files in this version.</Text>
+            <Hint>Search by name under Add files, below.</Hint>
+          </>
         ) : (
           <Table aria-label="Files in this version" maw={720}>
             <TableThead>
@@ -156,6 +164,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
             </TableTbody>
           </Table>
         )}
+        {files.docs.some((f) => states.get(String(f.id))?.published) ? <Hint>A file that is published from this version cannot be removed from it.</Hint> : null}
         <Title order={3} size="h4" mt="md" mb={4}>
           Add files
         </Title>
@@ -166,6 +175,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         <Title order={2} size="h3" id="cmp-h" mb="xs">
           Compare
         </Title>
+        <Hint>See a file from this version side by side with one from another version of the same asset.</Hint>
         <CompareAction
           versionId={id}
           total={files.docs.length}
@@ -179,6 +189,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         <Title order={2} size="h3" id="pub-h" mb="xs">
           Published outputs
         </Title>
+        <Hint>Publishing records a file as released, with a checksum (fingerprint) of its contents so later changes can be flagged. No file is copied or changed. Publishing the same file again from this version supersedes the earlier record.</Hint>
         <PublishPanel versionId={id} files={files.docs.filter((f) => f.status === 'present').map((f) => ({ id: Number(f.id), name: f.name }))} />
         <Title order={3} size="h4" mt="md" mb={4}>
           Publish history
@@ -192,7 +203,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
                 <Text span fw={600}>
                   {nameOf.get(idOf(p.file)) ?? `File ${idOf(p.file)}`}
                 </Text>{' '}
-                <Text span size="sm">
+                <Text span size="sm" title={p.status === 'current' ? undefined : 'Replaced by a later publish'}>
                   ({p.status === 'current' ? 'current' : 'superseded'})
                 </Text>{' '}
                 <Text span size="xs" c="dimmed">

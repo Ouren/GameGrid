@@ -401,6 +401,7 @@ if (!app.requestSingleInstanceLock()) {
         })
         return r.response === 1
       })
+      // 'busy' means a change is already in progress.
       return outcome === 'saved' ? { ok: true } : { ok: false, reason: outcome }
     } catch {
       return { ok: false, reason: 'failed' }
