@@ -15,7 +15,8 @@ import { JobQueue } from './queue'
 export * from './queue'
 export { WorkerPool, WorkerTimeoutError } from './workerPool'
 export type { WorkerPoolOptions, RunOptions } from './workerPool'
-export { offloadFbxScan, closeWorkers } from './offload'
+export { offloadFbxScan, offloadQuakeMap, closeWorkers } from './offload'
+export type { QuakeMapOutcome } from './offload'
 
 const G = globalThis as unknown as { __ggJobQueue?: JobQueue }
 

@@ -78,7 +78,8 @@ function geometryTotals() {
     triangles: 0,
     batches: 0,
     droppedBrushes: { 'non-finite': 0, collinear: 0, 'out-of-bounds': 0, open: 0, 'too-few-faces': 0 } satisfies Record<BrushDropReason, number>,
-    partialResults: { work: 0, vertices: 0 } satisfies Record<NonNullable<QuakeGeometry['partial']>, number>,
+    // The scan sets no `stop`, so a result is never partial because of time.
+    partialResults: { work: 0, vertices: 0 } satisfies Record<Exclude<NonNullable<QuakeGeometry['partial']>, 'time'>, number>,
     maxWorkUsed: 0,
     buildMs: 0,
     approximateUvFaces: 0,
@@ -92,7 +93,7 @@ function addGeometry(totals: ReturnType<typeof geometryTotals>, g: QuakeGeometry
   totals.triangles += g.indices.length / 3
   totals.batches += g.batches.length
   for (const reason of Object.keys(totals.droppedBrushes) as BrushDropReason[]) totals.droppedBrushes[reason] += g.droppedBrushes[reason]
-  if (g.partial !== null) totals.partialResults[g.partial]++
+  if (g.partial !== null && g.partial !== 'time') totals.partialResults[g.partial]++
   totals.maxWorkUsed = Math.max(totals.maxWorkUsed, g.workUsed)
   totals.buildMs += ms
   totals.approximateUvFaces += g.approximateUvFaces

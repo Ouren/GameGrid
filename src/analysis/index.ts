@@ -5,6 +5,8 @@ import { godotAnalyzer } from './godot'
 import { imageAnalyzer } from './image'
 import { objAnalyzer } from './obj'
 import { plyAnalyzer } from './ply'
+import { quakeMapAnalyzer } from './quakeMap'
+import { quakeWadAnalyzer } from './quakeWad'
 import { stlAnalyzer } from './stl'
 import type { Analyzer } from './types'
 import { unrealAnalyzer } from './unreal'
@@ -12,6 +14,6 @@ import { videoAnalyzer } from './video'
 
 export { analyzePending, runAnalysis } from './runner'
 export type { AnalysisDeps, AnalysisResult, Analyzer, FileDoc, RunReport } from './types'
-export { fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, imageAnalyzer, objAnalyzer, plyAnalyzer, stlAnalyzer, unrealAnalyzer, videoAnalyzer }
+export { fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, imageAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unrealAnalyzer, videoAnalyzer }
 
-export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, gamemakerAnalyzer, unrealAnalyzer, videoAnalyzer]
+export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, gamemakerAnalyzer, unrealAnalyzer, videoAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]

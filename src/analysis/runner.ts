@@ -3,7 +3,7 @@ import { isCodeFile } from '@/lib/codeFiles'
 
 import type { Where } from 'payload'
 
-import type { AnalysisDeps, Analyzer, FileDoc, RunReport } from './types'
+import { UnjudgedFileError, type AnalysisDeps, type Analyzer, type FileDoc, type RunReport } from './types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 2000)
 
@@ -51,7 +51,7 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
         report.skipped.push(analyzer.id)
         continue
       }
-      await runOne(deps, analyzer, file, checksum, existing?.id, report, opts.signal)
+      await runOne(deps, analyzer, file, checksum, existing, report, opts.signal)
     } catch (e) {
       report.failed.push({ analyzer: analyzer.id, error: errMsg(e) })
     }
@@ -64,18 +64,29 @@ async function runOne(
   analyzer: Analyzer,
   file: FileDoc,
   checksum: string,
-  existingId: string | number | undefined,
+  existing: { id: string | number; error?: string | null } | undefined,
   report: RunReport,
   signal?: AbortSignal,
 ): Promise<void> {
   const { payload, cache, access } = deps
   const fileRecordId = String(file.id)
+  const existingId = existing?.id
   let storing = false
   try {
     if (signal?.aborted) return // cancelled during the lookup
-    const result = await analyzer.analyze({ file, access, signal })
+    const result = await analyzer.analyze({ file, access, signal, previousError: existing?.error ?? undefined })
     if (signal?.aborted) return // the next pass over this file analyses it again
     storing = true
+    if (result.notApplicable) {
+      // Tags first: if that or the delete fails, the row is still there and the next pass tries again.
+      if (existingId !== undefined) {
+        await applyDerivedTags(payload, { relationTo: 'files', value: file.id }, analyzer.id, [])
+        await payload.delete({ collection: 'file-metadata', id: existingId, depth: 0 })
+        ;(report.removed ??= []).push(analyzer.id)
+      }
+      report.skipped.push(analyzer.id)
+      return
+    }
     let thumbnailKey: string | undefined
     if (result.thumbnail && result.thumbnail.byteLength > 0) {
       thumbnailKey = `thumbnails/${checksumHex(checksum) || String(file.id)}-256.webp`
@@ -101,6 +112,7 @@ async function runOne(
     if (signal?.aborted && !storing) return
     const error = errMsg(e)
     report.failed.push({ analyzer: analyzer.id, error })
+    if (e instanceof UnjudgedFileError) return
     try {
       // Keep data, checksum and version from the last success; only note the error.
       if (existingId !== undefined) await payload.update({ collection: 'file-metadata', id: existingId, data: { error }, depth: 0 })

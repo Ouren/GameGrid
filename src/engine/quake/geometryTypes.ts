@@ -94,8 +94,8 @@ export interface QuakeGeometry {
   /** Standard-format faces: their UVs are a placeholder and must be shown as approximate. */
   approximateUvFaces: number
   workUsed: number
-  /** Why the build stopped early, or null when complete. */
-  partial: null | 'work' | 'vertices'
+  /** Why the build stopped early, or null when complete. 'time' means `stop` asked for it. */
+  partial: null | 'work' | 'vertices' | 'time'
 }
 
 export interface GeometryOptions {
@@ -107,6 +107,8 @@ export interface GeometryOptions {
   /** Overrides for tests and for a smaller in-thread budget. Never above GEOMETRY_LIMITS. */
   workBudget?: number
   maxVertices?: number
+  /** Asked before each brush; true ends the build with partial 'time'. The caller owns the clock. */
+  stop?: () => boolean
   /**
    * The one exception: each surface class present keeps at least one fallback batch, so hidden
    * surfaces stay separate. A value below the number of classes present is exceeded.

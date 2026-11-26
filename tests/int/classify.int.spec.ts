@@ -17,6 +17,10 @@ describe('classify', () => {
     ['.gamegridignore', 'asset', 'other'],
     ['archive.tar.gz', 'asset', 'other'],
     ['a.b.png', 'asset', 'png'],
+    ['maps/start.map', 'asset', 'map'],
+    ['wads/BASE.WAD', 'asset', 'wad'],
+    // A source map of a script keeps the class every .map has: the name alone never makes it code.
+    ['web/app.js.map', 'asset', 'map'],
   ])('%s -> %s / %s', (rel, cls, type) => {
     expect(classify(rel)).toEqual({ class: cls, assetType: type })
   })

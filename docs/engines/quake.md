@@ -586,17 +586,34 @@ Moving focus does not release pointer lock by itself. On viewport focus out, win
 
 **`missing-textures` goes stale [repo].** The runner skips a file whose checksum and analyzer version are unchanged (`src/analysis/runner.ts`), so adding a WAD later never re-runs the map. The same applies to any stored sibling record id. **Proposal:** (1) store texture and WAD **names**, which depend only on the file; (2) resolve ids and missing textures live in the preview; (3) ship the `missing-textures` tag only together with re-analysis of maps when a WAD in the same source appears, changes or disappears (lead and File IO to design). Until then, leave the tag out.
 
-**Metadata** (`quake-map`):
+**Metadata** (`quake-map`, analyzer version 1, as built in phase 1 step 3):
 ```
-format ('standard' | 'valve220' | 'mixed'), variant, gameHint, formatHint,
-entities, pointEntities, brushEntities, brushes, faces, patches, invalidBrushes,
-classnames [{name, count}], textures [{name, faces}], wads [fileName],
+kind: 'quake-map' (always; the positive marker)
+format ('standard' | 'valve220' | 'mixed' | 'none'), variant ('quake' | 'quake2' | 'quake3' | 'hexen2'),
+gameHint, formatHint, entities, pointEntities, brushEntities, brushes, faces, patches,
+invalidBrushes, droppedBrushes [{reason, count}], classnames [{name, count}], classnamesTruncated,
+textures [{name, faces}], texturesTruncated, wads [fileName],
 message, sky, worldtype, mapversion, playerStarts,
-spawn {origin, yaw}, bounds {min, max} (Quake units), warnings [], truncated
+spawn {origin, yaw} | null, bounds {min, max} | null (Quake units), boundsPartial,
+approximateUvFaces, warnings [{kind, count, lines}], truncated, ranIn ('worker' | 'inline')
 ```
-`quake-bsp`: version, counts, bounds, entities, classnames, textures `[{name, width, height, embedded}]`, wads, worldspawn keys, hasLightmaps, hasVis, bspxLumps. `quake-wad`: flavour, entries, textures, byType, unsupported. Others: the fields listed in §1.
+- Two special rows hold nothing else: `{kind, tooComplex: true}` and `{kind, tooLarge: true}`. Both are tagged `quake` and `quake-map` only. Neither is run again until the file or the analyzer version changes.
+- `brushes` and `faces` count what the reader kept; `droppedBrushes` adds the geometry reasons (`non-finite`, `collinear`, `out-of-bounds`, `open`, `too-few-faces`) and the reader's (`too-many-faces`, `empty`). With `boundsPartial`, geometry stopped early and later brushes were not judged.
+- `playerStarts` counts the three spawn classes of §4.4. `spawn` is null without a start that has a usable origin. `origin` is the entity's, without the eye height.
+- `variant`: the `Format` or `Game` header hint, else patches or brush primitives (`quake3`), else three (`quake2`) or one (`hexen2`) extra numbers on **every** face.
+- Classnames are capped at `LIMITS.storedKeys`, textures at 2,048; both keep the most used.
+- A read that fails before the file is identified stores nothing (the extension may belong to another format); errors stored later never carry a file system message, which would hold a path.
+- Paths: free text (`message`, `sky`, `worldtype`, `mapversion`, the hints) that holds an absolute path is stored as null; a texture name or classname that is one keeps its last part.
+- `brushDef` blocks appear as the warning `brush-primitives-skipped`; unusable texturing numbers as `bad-texturing-faces`.
+- `mixed` gets both `quake-standard` and `valve220`; `none` gets neither.
 
-**Rules:** cap strings with `capText` and lists with `LIMITS.storedKeys` [repo]; store histograms as arrays and look things up with `Map`, never plain objects keyed by file content; **store WAD and mod file names only, never the raw `wad` or `_tb_def` values** (absolute paths reveal user names, and [repo] metadata and analyzer errors are shown on the file page and readable through the REST API). The same applies to `warnings` and thrown error text: never interpolate a raw reference, catch `OffLimitsRefError`, and cover this with a fixture. Bounds come from built geometry; if the work budget runs out, mark them partial. The map analyzer also returns a thumbnail (§2.10).
+**`quake-wad`** (version 1): `kind: 'quake-wad'`, `flavour` ('WAD2' | 'WAD3'), `entries`, `textures [{name, width, height}]` (directory names, at most 2,048), `texturesTruncated`, `byType [{type, count}]`, `unsupported [{reason, count}]`, `truncated`. Tags `quake`, `quake-wad`, `wad2` or `wad3`. Up to 64 MiB the file is read whole; above that, by exact ranges with at most 512 miptex headers, always flagged `truncated`.
+
+**Not applicable:** a `.map` that fails the sniff (or is named after a code file, which is never opened) and a `.wad` with another magic get no row, tag or error; an earlier row of that analyzer and its tags are removed. Such files are judged again on each full analysis pass.
+
+`quake-bsp`: version, counts, bounds, entities, classnames, textures `[{name, width, height, embedded}]`, wads, worldspawn keys, hasLightmaps, hasVis, bspxLumps. Others: the fields listed in §1.
+
+**Rules:** cap strings with `capText` and lists with `LIMITS.storedKeys` [repo]; store histograms as arrays and look things up with `Map`, never plain objects keyed by file content; **store WAD and mod file names only, never the raw `wad` or `_tb_def` values** (absolute paths reveal user names, and [repo] metadata and analyzer errors are shown on the file page and readable through the REST API). The same applies to `warnings` and thrown error text: never interpolate a raw reference, catch `OffLimitsRefError`, and cover this with a fixture. Bounds come from built geometry; if the work budget runs out, mark them partial. The map analyzer will also return a thumbnail (§2.10; not yet, that is step 4).
 
 ---
 
@@ -647,7 +664,7 @@ The face cap allows at most 5,859 brushes of 256 faces; the work budget stops su
 - **Paths from files:** only through `resolveSibling(s)`; no absolute path is ever opened (§2.5).
 - **Text:** for display, decode as Windows-1252 [design], replace control bytes, and render with React text nodes only. Quake reportedly uses high-bit and control bytes for coloured or special glyphs [UNVERIFIED]. **Strings used as file references** (`wad` entries, texture names used for loose images) differ: keep the raw bytes, try strict UTF-8 first and fall back to Windows-1252, or non-ASCII names never match the index. On case-sensitive roots an exact-case miss is reported as missing.
 - **Commands:** nothing from any config, profile or entity is executed.
-- **Threads:** analyzers run on the Next server's main thread (the job queue only schedules) and the runner passes no `signal` [repo]. Quake geometry therefore **must** run in a terminable worker thread (`src/jobs/workers/quakeMap.worker.ts` plus an offload function like the FBX one) with a wall-clock timeout and memory limits. Forwarding cancellation needs a runner and queue change. Any in-thread fallback skips bounds and marks them partial. The browser Worker gets a watchdog too.
+- **Threads:** analyzers run on the Next server's main thread (the job queue only schedules) [repo]. Quake geometry therefore **must** run in a terminable worker thread (`src/jobs/workers/quakeMap.worker.ts` plus an offload function like the FBX one) with a wall-clock timeout and memory limits. The browser Worker gets a watchdog too. **As built (step 3):** the analyzer passes the runner's cancel signal on; Quake has its own pool of one worker (V8 old space capped at 1 GiB). Limits act in this order: the work budget (a stored partial result); a 45 s clock checked inside the run, counted from when the worker gets the task (a result cut only by the clock is an error row, tried again later); a 90 s hard kill. One hard kill proves nothing (a computer that slept also runs timers out): it is stored as an error naming the file checksum and analyzer version, and tried again later. Running out of memory (`ERR_WORKER_OUT_OF_MEMORY`) is treated the same way. Only a second stop of the same kind on the same bytes, in a later run, stores `tooComplex`. With `GG_WORKER_DIR` unset the same function runs in-thread with the same budget and clock and gives the same result (`ranIn: 'inline'`); set but broken is an error, with no fallback.
 - **GPU:** keep context-loss handling and dispose geometry and textures on unmount.
 
 **BSP model ranges:** require `0 ≤ first ≤ first + num ≤ faceCount` and emit each face at most once (visited bitmap), so overlapping models cannot multiply work. Range-check light data and require finite extents with `1 ≤ w, h ≤ 128`, written as positive tests so NaN fails.

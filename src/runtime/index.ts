@@ -151,9 +151,10 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
             return h.promise.then(
               (report) => {
                 finished()
-                const { ran, failed } = (report ?? {}) as { ran?: string[]; failed?: unknown[] }
+                const { ran, failed, removed } = (report ?? {}) as { ran?: string[]; failed?: unknown[]; removed?: string[] }
                 if (failed?.length) failedAnalyses.add(h.key)
-                if (ran?.length) publishRuntimeEvent({ name: 'analysisDone', data: { sourceId: id, fileId: /^\d+$/.test(h.key) ? Number(h.key) : h.key } })
+                // A removal changes what an open page shows as much as a new result does.
+                if (ran?.length || removed?.length) publishRuntimeEvent({ name: 'analysisDone', data: { sourceId: id, fileId: /^\d+$/.test(h.key) ? Number(h.key) : h.key } })
               },
               () => {
                 finished() // a failed or cancelled analysis is not fatal here
