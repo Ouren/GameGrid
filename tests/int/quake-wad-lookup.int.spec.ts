@@ -406,6 +406,22 @@ describe('hostile rows', () => {
     expect(got.wads).toHaveLength(1)
   })
 
+  it('keeps the second spelling of a file on its one entry, so that no name is lost', async () => {
+    // A folder that ignores case: both spellings reach one record.
+    const folds = {
+      resolveSiblings: async (_id: string | number, refs: readonly string[]) =>
+        refs.map((ref) => (resolveRef(MAP.relPath, ref).toLowerCase() === 'r/a/b/c/d/e/f/a.wad' ? ({ id: 7, relPath: 'r/a/b/c/d/e/f/a.wad', size: 10 } as FileDoc) : null)),
+    } as unknown as FileAccess
+    const got = await findQuakeTextureFiles(folds, MAP, row(['A.wad', 'b.wad', 'a.wad']))
+    expect(got.wads).toEqual([{ name: 'A.wad', aliases: ['a.wad'], position: 0, fileRecordId: 7, size: 10 }])
+    expect(got.missing).toEqual(['b.wad'])
+    expect([...got.wads.flatMap((w) => [w.name, ...(w.aliases ?? [])]), ...got.missing].sort()).toEqual(['A.wad', 'a.wad', 'b.wad'])
+  })
+
+  it.each([2999.5, 0.5, 1.5])('never rejects a time limit with a fraction (%d)', async (totalMs) => {
+    await expect(findQuakeTextureFiles(standIn().access, MAP, row(['a.wad']), { totalMs, refs: 25.7 })).resolves.toMatchObject({ wads: [] })
+  })
+
   it('400 seeded rows: never rejects, stays in bounds, asks only safe references', async () => {
     const PARTS = ['a', '.wad', '..', '/', '\\', '%', '%2e', '%2F', '?', '#', ':', '\u0000', ' ', '__proto__', 'constructor', '.', 'C:', 'file:', '\ud800', 'x'.repeat(200), 'é']
     const base = Number(process.env.FUZZ_SEED ?? 20261126)

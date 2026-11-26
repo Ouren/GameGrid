@@ -33,7 +33,9 @@ type Id = string | number
 export interface QuakeWadFile {
   /** As stored in the row. */
   name: string
-  /** Its place in the row's list. A gap before it is a WAD that is not in `wads`. */
+  /** Later spellings of the row that reached this same file, as on a folder that ignores case. */
+  aliases?: string[]
+  /** Its place in the row's list. A gap before it is a WAD that is not in `wads`, or an alias. */
   position: number
   fileRecordId: Id
   /** The size on the file record, or null when it has none. */
@@ -47,7 +49,10 @@ export type QuakePaletteFile =
   /** The search failed or stopped early: there may be one. */
   | { state: 'unsearched' }
 
-/** Each different name of the row's first 64 entries is in one of the four lists, in list order. */
+/**
+ * Each different name of the row's first 64 entries is in one of the four lists, in list order; a
+ * second spelling of a file already listed is among that entry's aliases.
+ */
 export interface QuakeTextureFiles {
   /** The WADs that were found, in list order: the first that holds a texture is to win. */
   wads: QuakeWadFile[]
@@ -94,7 +99,8 @@ interface Search {
 }
 
 function searchOf(access: FileAccess, mapId: Id, limits: QuakeWadLookupLimits): Search {
-  const totalMs = lowered(limits.totalMs, QUAKE_WAD_LOOKUP.totalMs)
+  // A whole number: AbortSignal.timeout takes no fraction, and a remaining time is often one.
+  const totalMs = Math.floor(lowered(limits.totalMs, QUAKE_WAD_LOOKUP.totalMs))
   // The timer ends a wait on something that never answers; the check ends a chain that never waits.
   const signal = AbortSignal.timeout(totalMs)
   const check = deadline(totalMs)
@@ -182,13 +188,18 @@ export async function findQuakeTextureFiles(access: FileAccess, map: { id: Id; r
   const { found, open } = await findWads(search, map.relPath, usable)
 
   const out: QuakeTextureFiles = { wads: [], missing: [], unsearched: [], refused: [], stoppedEarly: stored.length > QUAKE_WAD_LOOKUP.wads || open.size > 0, palette }
-  const files = new Set<Id>()
+  const files = new Map<Id, QuakeWadFile>()
   for (const name of listed) {
     const doc = found.get(name)
     if (doc) {
       // Two spellings of one file on a folder that ignores case: the first stands for both.
-      if (!files.has(doc.id)) out.wads.push({ name, position: stored.indexOf(name), fileRecordId: doc.id, size: doc.size ?? null })
-      files.add(doc.id)
+      const known = files.get(doc.id)
+      if (known) (known.aliases ??= []).push(name)
+      else {
+        const entry: QuakeWadFile = { name, position: stored.indexOf(name), fileRecordId: doc.id, size: doc.size ?? null }
+        files.set(doc.id, entry)
+        out.wads.push(entry)
+      }
     } else if (wadRefName(name) === null) out.refused.push(name)
     else if (open.has(name)) out.unsearched.push(name)
     else out.missing.push(name)
