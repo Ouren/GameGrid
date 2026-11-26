@@ -261,6 +261,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <Title order={2} size="h3" id="h-credits" mb="xs">
           Credits
         </Title>
+        <Text size="sm" maw={560} mb="xs">
+          GameGrid logo © the owner, all rights reserved
+        </Text>
         <Text size="sm" maw={560}>
           Icons made by Delapouite, Lorc, Sbed and Guard13007, from{' '}
           <a className="gg-link" href="https://game-icons.net" target="_blank" rel="noopener noreferrer">
