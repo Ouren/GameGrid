@@ -14,6 +14,15 @@ const ROOT = process.cwd()
 const FOLDER = path.join(ROOT, 'src', 'jobs', 'workers')
 const entries = fs.readdirSync(FOLDER).filter((f) => f.endsWith('.worker.ts'))
 const ALLOWED = /^src\/(engine|jobs\/workers)\//
+/**
+ * More a worker may take, by name, each still pure CPU work with no file access. The Markdown worker
+ * (T2, docs/contracts/tasks-t2.md §6) maps issue text onto the note allowlist: its mapping in
+ * src/tasks, the allowlist in src/model/noteBody.ts (with zod), and the micromark GFM parser.
+ */
+const EXTRA: Record<string, RegExp> = {
+  'markdown.worker.ts':
+    /^(src\/tasks\/(markdown|markdownParse|markdownGuard|remoteText|constants)\.ts|src\/model\/noteBody\.ts|node_modules\/(zod|micromark|micromark-[^/]+|mdast-util-[^/]+|unist-util-[^/]+|character-entities|decode-named-character-reference|ccount|devlop|markdown-table|zwitch|longest-streak)\/)/,
+}
 
 async function bundle(entryPoint: string) {
   return build({
@@ -35,6 +44,13 @@ describe('worker bundles', () => {
     expect(entries).toEqual(expect.arrayContaining(['fbxScan.worker.ts', 'quakeMap.worker.ts']))
   })
 
+  it('the Markdown worker carries the parser and the allowlist, and never payload or storage', async () => {
+    const result = await bundle(path.join(FOLDER, 'markdown.worker.ts'))
+    const inputs = Object.keys(result.metafile.inputs)
+    expect(inputs).toEqual(expect.arrayContaining(['src/tasks/markdownParse.ts', 'src/model/noteBody.ts']))
+    expect(inputs.filter((f) => /(^|\/)(node_modules\/(payload|@payloadcms|sharp|@img)\/|src\/(storage|github|collections)\/)/.test(f))).toEqual([])
+  })
+
   // The thumbnail is drawn in the Quake worker and encoded by its caller (docs/engines/quake.md §2.10).
   it('the Quake worker carries the rasterizer and not sharp', async () => {
     const result = await bundle(path.join(FOLDER, 'quakeMap.worker.ts'))
@@ -51,7 +67,7 @@ describe('worker bundles', () => {
     expect(result.warnings).toEqual([])
     const inputs = Object.keys(result.metafile.inputs)
     expect(inputs).toContain(`src/jobs/workers/${name}`)
-    expect(inputs.filter((f) => !ALLOWED.test(f))).toEqual([])
+    expect(inputs.filter((f) => !ALLOWED.test(f) && !EXTRA[name]?.test(f))).toEqual([])
     const external = Object.values(result.metafile.outputs).flatMap((o) => o.imports.map((i) => i.path))
     expect(external.filter((p) => !p.startsWith('node:'))).toEqual([])
     const code = result.outputFiles[0]!.text
