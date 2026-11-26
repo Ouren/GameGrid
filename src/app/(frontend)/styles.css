@@ -472,3 +472,20 @@ body {
   border-radius: 6px;
   pointer-events: none;
 }
+
+/* ---- GameGrid logo: black lettering on light, white on dark ----------------------------------- */
+.gg-wordmark {
+  display: block;
+  width: 100%;
+  max-width: 200px;
+  height: auto;
+}
+
+.gg-wordmark-dark,
+:root[data-mantine-color-scheme='dark'] .gg-wordmark-light {
+  display: none;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-wordmark-dark {
+  display: block;
+}

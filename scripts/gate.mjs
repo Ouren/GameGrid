@@ -13,7 +13,7 @@ import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
 import { changesSince, checkMap, describe, git, listSpecs, loadMap, select, specPath } from './test-select.mjs'
 
 // What goes into the packaged app. A change here after the build means that build is stale.
-export const SOURCES = ['src', 'electron', 'vendor', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json']
+export const SOURCES = ['src', 'electron', 'vendor', 'assets', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json']
 const LINTED = /^(src|electron|scripts|tests)\//
 
 /** A file in the git folder, so it is never committed. */
