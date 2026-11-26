@@ -369,6 +369,36 @@ Search order [design]: a palette chosen in Settings **from files already indexed
 
 **Fallback:** no palette means each texture is drawn in a flat colour derived from a hash of its name, shaded by the index value, so walls stay distinct. It will not look like Quake, and a banner says "No palette found: colours are placeholders" with how to add one.
 
+### As built (1b-1 and 1b-2)
+
+**Nothing calls any of this yet.** There is no UI, `getPreviewSource` and `PreviewSource` are unchanged, the viewer still says that WAD textures are not shown, and no banner exists.
+
+**1b-1: pixels and palettes** (`src/engine/quake/pixels.ts`, `palette.ts`; pure, browser-safe, exported by the index). Bad input throws only `EngineParseError` with format `quake`.
+- **Exact reads.** `planMiptex(header, entry, fileSize, kind)` takes the lump's first 40 bytes (`MIPTEX_HEADER_BYTES`). It uses the existing `parseMiptexHeader` (all four mips must fit the lump, the lump the file) and returns file ranges: `mip0`, exactly width × height bytes, and for WAD3 `wad3Palette`, from the count after mip 3 (`offsets[3] + (w>>3) × (h>>3)`). That range is at most 770 bytes, so it takes one read; the directory size only shortens it, at the lump's end. Only entries the directory reader marked `miptex` are planned (no compressed lumps, no `CONCHARS`).
+- **Decoding.** `decodeMiptex` takes a plan and exactly the mip 0 bytes, checks the size and palette again, then charges the budget, then allocates. `decodeMiptexLump` does both from a lump in memory. The result is straight (not premultiplied) RGBA, first row first.
+- **Palettes.** `parsePaletteLmp` takes exactly 768 bytes. `parseWad3Palette` takes a count of 0 to 256 whose colours fit; trailing bytes are allowed. An index at or past a short count is **opaque black**. A WAD3 lump always uses its own palette. A WAD3 lump without room for one is an error, not a placeholder.
+- **Cut-out:** a name starting `{` makes index 255 `(0, 0, 0, 0)`, in WAD2, WAD3 and placeholder colours alike, even past a short WAD3 count. The name is the caller's lookup name: by default the directory name, else the header name (`textureName`, as the WAD analyzer lists them). No colour is spread into see-through pixels, so **linear or mipmap filtering of straight alpha would darken cut-out edges**; 1b-3 has to premultiply, dilate or alpha-test with that in mind.
+- **Placeholders:** `placeholderPalette(name)` is one tint per texture, from an FNV-1a hash of the first 256 characters (ASCII case folded), times a straight ramp over the index from 35 % to 100 %. Only the name and the index go in. Whether neighbouring walls look distinct enough on real textures has not been looked at.
+- **Budget:** `TextureBudget` is 256 MiB of RGBA (`QUAKE_LIMITS.textureDecodedBytes`; a caller can only lower it). One is shared by a preview, and overlapping lumps are charged each time. A texture that does not fit answers `{ ok: false, reason: 'over-budget' }` and is not charged: draw the checker. Side (4,096) and pixel (4 M) caps are errors. It does not count loose images, which the viewer caps with a total of its own: 1b-3 must decide how the two share the 256 MiB.
+
+**1b-2: where the files are** (`findQuakeTextureFiles(access, map, rowData, limits)` in `src/preview/quakeWads.ts`). It asks only `access.resolveSiblings`; no file is opened, and sizes are the file records'.
+- **Result:** `wads` (found, in list order, each with its `position` in the stored list), `missing` (looked for everywhere), `unsearched` (a limit or failure came first), `refused` (not a plain file name ending in `.wad`; never looked up), `stoppedEarly` (WAD search only) and `palette` (`found`, `none` or `unsearched`). It never rejects. A WAD found after an `unsearched` position cannot be said to win a texture.
+- **Order:** the map's folder, `wads/`, `textures/`, then the same three in up to 4 parents, never above the source root. One batch per level, for the names still open, so a found WAD is the best placed one. Names are encoded literally. Two spellings that reach one file give one entry.
+- **What is lost against step 2 above:** the stored row keeps **file names only**, so a relative entry is **not** first tried at its own path. A WAD in any other folder (`../gfx/x.wad`) is reported missing, and a different file of the same name in a searched folder would be taken instead. Entries that differ only in folder or case were merged by the analyzer. It also cuts a name at 255 characters (such a name will not be found) and the list at 64; a list it cut cannot be told apart here (the row's one `truncated` flag covers many things), so `stoppedEarly` does not report it.
+- **Palette:** `gfx/palette.lmp`, then `palette.lmp`, in the map's folder, then in each of 4 parents (**our choice**: step 2's depth; §2.6 gives none). The first of exactly 768 bytes by its record wins; another size is passed over. Nothing with a folder named `addons`, any case, at any depth **below the source root**, is taken. A source added from inside an `addons/` folder has no such folder in its paths and is **not** covered.
+- **Bounds:** 64 row entries, 2,000 references (the palette's 10 first, then at most 64 × 15 for WADs), 3 s, with the clock looked at between queries and a timer for a query that never answers. A query already started is not cancelled.
+- **Case** follows the root: on a case-sensitive one `wads/`, `textures/`, `gfx/` and `palette.lmp` must be lower case, and WAD names must match exactly.
+
+**Tested** (`quake-pixels`, `quake-wad-lookup`): lumps and palettes we generate (the palettes are computed from the index), our broken-lump corpus, 400 seeded fuzz cases for each of `planMiptex`, `decodeMiptex`, `decodeMiptexLump`, `parsePaletteLmp`, `parseWad3Palette`, whole broken WADs and hostile rows; the lookup also end to end with the real indexer and analyzer, on this machine's case-insensitive file system.
+**Not tested:** no real WAD's pixels have been decoded or compared by eye with an editor's (§12 checked WAD2 headers only; there is no WAD3 sample, so the palette's position is from §1.2 alone). The `{` rule in ports stays [UNVERIFIED]. No case-sensitive root, network folder, packaged app or real project's WAD layout. Memory near the 256 MiB budget.
+
+**1b-3 must still:**
+- fetch header, directory, miptex headers and the planned ranges from the raw route, requiring **206 with a matching `Content-Range`**, and abort on any other answer or a changed ETag; coalesce reads and cap their count and bytes, and headers at 8,192 per WAD (§2.5);
+- read each WAD's directory into one case-folded `Map` (first entry wins, duplicates flagged), and let the **first WAD** in list order that holds a name win, saying so when an earlier one was `unsearched`;
+- order WAD textures before loose images (§2.5), check the palette's bytes (exactly 768 read), and give it to WAD2 only;
+- call the lookup from the preview source within that request's time, pass app routes (a contract change for `PreviewSource`), and add the notices and the placeholder banner;
+- later still: the WAD2 `0x40` palette lump and the palette chosen in Settings.
+
 ### 2.7 Entities and special surfaces
 
 | Content | Default drawing |

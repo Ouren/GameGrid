@@ -100,6 +100,12 @@ describe('browser bundle of the Quake readers and workerScope', () => {
     expect(Object.values(result.metafile!.outputs).flatMap((o) => o.imports)).toEqual([])
   })
 
+  it('includes the pixel and palette readers, through the index', () => {
+    const inputs = Object.keys(result.metafile!.inputs)
+    expect(inputs).toContain('src/engine/quake/pixels.ts')
+    expect(inputs).toContain('src/engine/quake/palette.ts')
+  })
+
   it('has no window guard, Buffer, process or __dirname in the output', () => {
     expect(scan(outputText(result))).toEqual([])
   })
