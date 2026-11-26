@@ -148,8 +148,33 @@ async function startServer(): Promise<string> {
   return serverBase
 }
 
+/**
+ * The packaged Markdown worker (src/jobs/workers/markdown.worker.ts) loads from the folder the
+ * server is given as GG_WORKER_DIR, and formats: issue bodies are only ever parsed there.
+ */
+async function checkMarkdownWorker(): Promise<{ ok: boolean; error?: string }> {
+  const { Worker } = await import('node:worker_threads')
+  const script = path.join(serverDir(), 'workers', 'markdown.worker.cjs')
+  if (!fs.existsSync(script)) return { ok: false, error: 'markdown.worker.cjs is missing' }
+  const worker = new Worker(script)
+  try {
+    return await new Promise((resolve) => {
+      const t = setTimeout(() => resolve({ ok: false, error: 'no answer in 20 s' }), 20_000)
+      worker.on('error', (e) => (clearTimeout(t), resolve({ ok: false, error: String(e) })))
+      worker.on('message', (m: { ready?: boolean; id?: number; ok?: boolean; result?: unknown }) => {
+        if (m.ready) return worker.postMessage({ id: 1, payload: { markdown: 'Some **bold** text' } })
+        clearTimeout(t)
+        resolve(m.ok && JSON.stringify(m.result).includes('"bold"') ? { ok: true } : { ok: false, error: JSON.stringify(m).slice(0, 300) })
+      })
+    })
+  } finally {
+    await worker.terminate()
+  }
+}
+
 async function smoke(base: string): Promise<void> {
   const health = await waitForHealth(base)
+  const markdownWorker = await checkMarkdownWorker()
   const name = `smoke-${Date.now()}`
   const created = await fetch(`${base}/api/projects`, {
     method: 'POST',
@@ -171,6 +196,7 @@ async function smoke(base: string): Promise<void> {
     health,
     roundTrip: { wrote: name, read: read.name ?? null },
     homePageServed: homeServed,
+    markdownWorker,
     homeStatus,
     homeHead: page.slice(0, 300),
     boundTo: base,

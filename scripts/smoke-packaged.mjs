@@ -57,6 +57,8 @@ child.on('exit', () => {
     'busy_timeout > 0': Number(r.health?.busyTimeout) > 0,
     'bound to 127.0.0.1': String(r.boundTo).startsWith('http://127.0.0.1:'),
     packaged: r.packaged === true,
+    // Remote Markdown is only ever parsed in this worker (src/tasks/markdownBody.ts).
+    'Markdown worker loads and formats': r.markdownWorker?.ok === true,
   }
   let failed = false
   for (const [k, v] of Object.entries(checks)) {

@@ -11,6 +11,7 @@ import type { Payload, PayloadRequest } from 'payload'
 import { chunked, inTransaction } from '../../model/tx'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
+import type { NoteDoc } from '../../model/noteBody'
 import { bodyToDocSafe, mirrorBodyDoc } from '../markdownBody'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
@@ -163,20 +164,31 @@ export function errorText(e: unknown): string {
 
 // ---- the mirror ------------------------------------------------------------------------------------------
 
+/** A remote item, with its body already made into a note document when it changed. */
+export type PreparedItem = RemoteItemData & { bodyDoc?: NoteDoc | null }
+
 /**
- * An issue body as a note document. The parse is bounded (markdownGuard.ts) but synchronous: after a
- * slow one, the event loop gets a turn before the next item, so a page of large bodies never holds
- * every other request back for its whole length.
+ * Makes the bodies that changed into note documents (contract §6), BEFORE any transaction: the parse
+ * runs in a worker with a time limit (markdownBody.ts), and no transaction waits on it. A body the
+ * mirror already holds unchanged is not parsed again.
  */
-async function parseBody(markdown: string) {
-  const started = performance.now()
-  const doc = bodyToDocSafe(markdown)
-  if (performance.now() - started > 20) await new Promise((r) => setImmediate(r))
-  return doc
+export async function prepareBodies(payload: Payload, connectionId: number, items: RemoteItemData[]): Promise<PreparedItem[]> {
+  if (!items.length) return items
+  const out: PreparedItem[] = []
+  for (const part of chunked(items, 100)) {
+    const existing = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { remoteId: { in: part.map((i) => i.remoteId) } }] })
+    const byRemote = new Map(existing.map((d) => [String(d.remoteId), d]))
+    for (const item of part) {
+      const doc = byRemote.get(item.remoteId)
+      const same = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
+      out.push(same ? item : { ...item, bodyDoc: await bodyToDocSafe(String(item.bodyMarkdown ?? '')) })
+    }
+  }
+  return out
 }
 
 /** Writes items into the mirror (insert or update by remoteId, then by repo and number). Returns their docs. */
-export async function upsertItems(payload: Payload, req: PayloadRequest, connectionId: number, items: RemoteItemData[], at: string): Promise<Doc[]> {
+export async function upsertItems(payload: Payload, req: PayloadRequest, connectionId: number, items: PreparedItem[], at: string): Promise<Doc[]> {
   const out: Doc[] = []
   for (const part of chunked(items, 100)) {
     const ids = part.map((i) => i.remoteId)
@@ -185,9 +197,11 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
     for (const item of part) {
       let doc = byRemote.get(item.remoteId)
       if (!doc) doc = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { repo: { equals: item.repo } }, { number: { equals: item.number } }] }, req)
-      // The body is parsed once, here, and only when it changed (contract §6; lead S2 review, blocker 8).
+      // Nothing is parsed here, inside the transaction: prepareBodies made the changed bodies first. A
+      // changed body that was not prepared is stored without a document (shown as plain text) and
+      // made on the next sync.
       const sameBody = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
-      const data = { connection: connectionId, ...item, ...(sameBody ? {} : { bodyDoc: await parseBody(String(item.bodyMarkdown ?? '')) }), missing: false, lastSeenAt: at }
+      const data = { connection: connectionId, ...item, ...(sameBody || item.bodyDoc !== undefined ? {} : { bodyDoc: null }), missing: false, lastSeenAt: at }
       const saved = doc
         ? await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: data as never, req, depth: 0 })
         : await payload.create({ collection: COLLECTIONS.items as never, data: data as never, req, depth: 0 })
@@ -338,13 +352,14 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
         continue
       }
       const at = now().toISOString()
+      const prepared = await prepareBodies(payload, conn.id, page.items)
       // The page's mirror rows commit on their own. Then each linked task in its own transaction.
       // The cursor moves LAST, so a crash or failure in between only re-reads the page next pass.
       const status = await inTransaction(payload, async (req) => {
         const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
         if (!current) return { state: 'gone' as const }
         if (!reposOf(current).some((r) => r.fullName === repo.fullName)) return { state: 'removed' as const }
-        return { state: 'ok' as const, current, docs: await upsertItems(payload, req, conn.id, page.items, at) }
+        return { state: 'ok' as const, current, docs: await upsertItems(payload, req, conn.id, prepared, at) }
       })
       if (status.state === 'gone') return { ...result, state: 'gone' }
       if (status.state === 'ok') {
@@ -509,11 +524,11 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   if ('error' in ref) throw new SyncError(ref.error)
 
   const stored = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: ref.repo } }, { number: { equals: ref.number } }] })
-  let fetched: RemoteItemData | undefined
+  let fetched: PreparedItem | undefined
   if (!stored || stored.missing) {
     const got = await provider.get(String(conn.accountId), ref.repo, ref.number)
     if ('missing' in got) throw new SyncError(`No issue #${ref.number} in ${ref.repo}.`, 404)
-    fetched = got.item
+    fetched = (await prepareBodies(payload, conn.id, [got.item]))[0]
   }
   // Any mirror row for this issue, missing or not, may already be linked to another task (review 11).
   if (stored && (await one(payload, COLLECTIONS.links, { remoteItem: { equals: stored.id } }))) throw new SyncError('That issue is already linked to another task.', 409)
@@ -706,11 +721,12 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
     let fresh: { current: Doc; docs: Doc[] } | null = null
     try {
       const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
+      const ready = 'item' in got ? (await prepareBodies(payload, conn.id, [got.item]))[0] : null
       const docs = await inTransaction(payload, async (req) => {
         // The same re-read as a sync page: never bring back a removed repo's or a gone connection's rows.
         const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
         if (!current || !reposOf(current).some((r) => r.fullName === String(item.repo))) return null
-        if ('item' in got) return { current, docs: await upsertItems(payload, req, conn.id, [got.item], at) }
+        if ('item' in got) return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
         {
           missing++
           await payload.update({ collection: COLLECTIONS.items as never, id: item.id, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })

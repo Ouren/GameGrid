@@ -334,35 +334,33 @@ describe('F: mentions need a name boundary, and home text the full URL', () => {
 describe('review blocker 8: a remote body is parsed once, when the mirror row is written', () => {
   it('a re-sync of the same body, task views and linking never parse it again', async () => {
     const MB = await import('@/tasks/markdownBody')
-    const MP = await import('@/tasks/markdownParse')
     const H = await import('@/tasks/httpSync')
     const RT = await import('@/tasks/sync/runtime')
-    let parses = 0
-    MB.useMarkdownParser((md) => {
-      parses++
-      return MP.parseMarkdown(md)
-    })
+    const { useMarkdownWorker } = await import('../helpers/markdownWorker')
+    const stop = await useMarkdownWorker()
+    const start = MB.markdownStats.parses
+    const parses = () => MB.markdownStats.parses - start
     try {
       const { broker, repos, conn, deps, provider, advance } = await setup([{ issues: [{ number: 1, title: 'Remote', body: 'Some **bold** text', updated_at: later(1) }] }])
       RT.setTaskSyncRuntime({ provider, accounts: () => broker.accounts() })
       await E.syncConnection(deps, conn.id)
-      expect(parses).toBe(1)
+      expect(parses()).toBe(1)
       const item = (await all('remote-items', { connection: { equals: conn.id } }))[0]
-      expect(JSON.stringify(item.bodyDoc)).toContain('bold')
+      expect(JSON.stringify(item.bodyDoc)).toContain('"bold"') // the mark: formatted, in the worker
       advance(10)
       await E.syncConnection(deps, conn.id) // GitHub's since is inclusive: the same item comes back
       const [task] = await linkedTasks(conn, deps, 1)
       for (let i = 0; i < 3; i++) expect((await H.handleTaskGithub(payload, String(task.id))).status).toBe(200)
-      expect(parses).toBe(1)
-      expect(JSON.stringify((await get('tasks', task.id)).description)).toContain('bold')
+      expect(parses()).toBe(1)
+      expect(JSON.stringify((await get('tasks', task.id)).description)).toContain('"bold"')
       // A changed body is parsed once more.
       Object.assign(broker.repos.get(repos[0].fullName.toLowerCase())!.issues[0], { body: 'Now _italic_', updated_at: later(20) })
       advance(10)
       await E.syncConnection(deps, conn.id)
-      expect(parses).toBe(2)
-      expect(JSON.stringify((await get('tasks', task.id)).description)).toContain('italic')
+      expect(parses()).toBe(2)
+      expect(JSON.stringify((await get('tasks', task.id)).description)).toContain('"italic"')
     } finally {
-      MB.useMarkdownParser(MP.parseMarkdown)
+      await stop()
     }
   })
 })

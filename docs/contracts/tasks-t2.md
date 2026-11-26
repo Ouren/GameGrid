@@ -229,12 +229,16 @@ New dependencies (MIT, checked 2026-11-26): `mdast-util-from-markdown` 2.1, `mda
 
 `markdownToDoc(md)`:
 1. Cut the input at 64 KB (on a whole character).
-2. **Pre-check** (`markdownGuard.ts`, linear). The parser is synchronous and grows much faster than linearly on some shapes, so text past any of these limits skips it and gets the plain-paragraph fallback straight away: 20 KB or 1,500 lines outside fenced code; 6 containers opened on one line, or a marker indented more than 24 columns; 600 container lines, or 120 opening two or more; 500 emphasis delimiters (`* _ ~`) in a paragraph or 2,500 in all; 250 brackets (`[ ]`) in a paragraph or 1,200 in all; 1,500 `<` or backticks; 2,400 `|`. Measured against the real parser: any text that passes parses in under 200 ms, and so does every flood that does not (tests in `tasks-markdown-parse.int.spec.ts`).
+2. **Pre-check** (`markdownGuard.ts`, linear). The parser is synchronous and grows much faster than linearly on some shapes, so text past any of these limits skips it and gets the plain-paragraph fallback straight away: 20 KB or 1,500 lines (lines end at 
+, 
+ or a lone , as the parser's do; text that looks fenced counts at a quarter, never not at all); 6 containers opened on one line, or a marker indented more than 24 columns; 600 container lines, or 120 opening two or more; 500 emphasis delimiters (`* _ ~`) in a paragraph or 2,500 in all; 250 brackets (`[ ]`) in a paragraph or 1,200 in all; 1,500 `<` or backticks; 2,400 `|`. The check is a fast path, not the bound: see the time limit below.
 3. Parse with HTML **off**. Raw HTML becomes literal text.
 4. Map the result onto the **note allowlist** (`src/model/noteBody.ts`): paragraphs, headings 1–3, lists, quotes, code, bold, italic, strike, inline code and links.
 5. Validate with `validateNoteBody`. If the document exceeds a limit, fall back to plain paragraphs. Any failure in the parse or the mapping (a stack overflow included) also falls back. The output is never refused, never raw, and the function never throws. The mapping itself is depth-limited and never recursive without a bound.
 
-This runs once per new body, when the mirror row is written (`remote-items.bodyDoc`).
+**The time limit** (the real bound). The parse never runs on the server's event loop. It runs in a worker thread (`src/jobs/workers/markdown.worker.ts`, bundled into the packaged app like the FBX worker and found through `GG_WORKER_DIR`), one parse at a time. A parse that takes more than 250 ms terminates the worker and gets the plain fallback; a new worker starts at once for the next one. With no worker (development), bodies get the plain fallback. Tested: every known hostile shape finishes in under 300 ms through `bodyToDocSafe` (`tasks-markdown-parse.int.spec.ts`), and the packaged smoke test loads the worker.
+
+This runs once per new body, before the mirror row is written (`remote-items.bodyDoc`), outside any database transaction. Views, links, imports and retries read the stored document and never parse; a row without one shows the plain text until the next sync.
 
 Mapping rules:
 - **Images** become a link reading "🖼 alt (image on GitHub)", and nothing loads.

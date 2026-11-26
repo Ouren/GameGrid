@@ -81,39 +81,41 @@ export function markdownIsTame(md: string): boolean {
   let brackets = 0
   let paraDelimiters = 0
   let paraBrackets = 0
+  // What looks like a fenced code block counts at a quarter: fences parse cheaply, but this check does
+  // not follow CommonMark's fence rules (closer length, info strings, HTML blocks), so a fake fence
+  // must never hide text from it (lead S2 review round 3). The worker's time limit is the real bound.
   let fenced = false
-  for (const line of md.split('\n')) {
-    // Inside a top-level fenced code block nothing is parsed as Markdown: count nothing there.
-    if (/^ {0,3}(```|~~~)/.test(line)) {
-      fenced = !fenced
-      continue
-    }
-    if (fenced) continue
-    weight += line.length + 1
-    if (weight > L.maxWeight || ++lines > L.maxLines) return false
+  // micromark ends a line at \r\n, \n and a lone \r: so does this check.
+  for (const line of md.split(/\r\n|\r|\n/)) {
+    if (/^ {0,3}(```|~~~)/.test(line)) fenced = !fenced
+    const w = fenced ? 0.25 : 1
+    weight += (line.length + 1) * w
+    lines += w
+    if (weight > L.maxWeight || lines > L.maxLines) return false
     if (!line.trim()) {
       paraDelimiters = 0
       paraBrackets = 0
       continue
     }
+    // Nesting counts in full everywhere: a deep line is costly whatever surrounds it.
     const { depth, indent } = lineNesting(line)
     if (depth > L.maxLineNesting) return false
     if (depth > 0 && indent > L.maxMarkerIndent) return false
-    if (depth >= 1 && ++containerLines > L.maxContainerLines) return false
-    if (depth >= 2 && ++deepLines > L.maxDeepLines) return false
+    if (depth >= 1 && (containerLines += w) > L.maxContainerLines) return false
+    if (depth >= 2 && (deepLines += w) > L.maxDeepLines) return false
     for (let i = 0; i < line.length; i++) {
       const c = line.charCodeAt(i)
       if (c === 42 || c === 95 || c === 126) {
         // * _ ~
-        delimiters++
-        paraDelimiters++
+        delimiters += w
+        paraDelimiters += w
       } else if (c === 91 || c === 93) {
         // [ ]
-        brackets++
-        paraBrackets++
-      } else if (c === 60) angles++ // <
-      else if (c === 96) backticks++ // `
-      else if (c === 124) pipes++ // |
+        brackets += w
+        paraBrackets += w
+      } else if (c === 60) angles += w // <
+      else if (c === 96) backticks += w // `
+      else if (c === 124) pipes += w // |
     }
     if (paraDelimiters > L.maxParagraphDelimiters || delimiters > L.maxDelimiters) return false
     if (paraBrackets > L.maxParagraphBrackets || brackets > L.maxBrackets) return false
