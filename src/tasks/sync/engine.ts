@@ -11,7 +11,8 @@ import type { Payload, PayloadRequest } from 'payload'
 import { chunked, inTransaction } from '../../model/tx'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
-import { bodyToDoc, taskTitleFromRemote } from '../remoteText'
+import { bodyToDocSafe } from '../markdownBody'
+import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { ProviderError } from '../providers/types'
 import type { BrokerAccount, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
@@ -123,7 +124,7 @@ export function targetFields(item: Record<string, unknown>, task: Record<string,
   const assignees = [...new Set([...keep, ...remote])].slice(0, 20)
   return {
     title: taskTitleFromRemote(String(item.title ?? ''), Number(item.number)),
-    description: bodyToDoc(String(item.bodyMarkdown ?? '')),
+    description: bodyToDocSafe(String(item.bodyMarkdown ?? '')),
     status,
     assignees,
   }
