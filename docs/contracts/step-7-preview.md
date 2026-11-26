@@ -40,6 +40,11 @@ export type PreviewSource =
 export function getPreviewSource(payload: Payload, fileRecordId: string | number): Promise<PreviewSource>
 ```
 
+Amendment (Quake step 6, approved by the lead). Later steps added other kinds; these lines cover only the Quake map one (docs/engines/quake.md §2.8):
+- `PreviewSource` gains `{ kind: 'quake-map'; url: string; fileRecordId: string | number; textures: { name: string; url: string }[]; wads: string[]; texturesIncomplete?: boolean }`. It is not a model source, so it gets no poster.
+- `getPreviewSource(payload, fileRecordId, deps?: { access?: FileAccess; inCompare?: boolean })`. Without file access a map gives `none` ("preview unavailable"); in Compare it gives `none` ("maps are not available in Compare yet"). The file page calls `getFilePagePreview` (src/preview/filePage.ts), which uses file access of its own for one request; a page never calls `sharedFileAccess()`.
+- One exception to "never reads file bytes": for a map, the `.map.import` file beside it is read through FileAccess.
+
 - glb, gltf → `mesh` of that file.
 - png, jpg, jpeg, webp, gif → `image`.
 - GameMaker sprite `.yy` (file-metadata `gamemaker`, resourceType `sprite`) → `sprite` from `frameFiles[].fileRecordId` (skip nulls; `none` if no frames). fps from `playbackSpeed` when `playbackSpeedType` is 0 (frames per second), else 15, clamped 1–60.
