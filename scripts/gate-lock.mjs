@@ -1,0 +1,240 @@
+// One gate at a time on this machine: several running together slow each other until timing tests fail.
+// The lock is one file in the temp folder that names its holder. Used by scripts/gate.mjs, and for any other
+// heavy job:   node scripts/gate-lock.mjs run [--no-lock] -- <command> [args]
+import { spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+export const LOCK_FILE = path.join(os.tmpdir(), 'gg-gate.lock')
+// Set for the commands run under a lock, so that a gate started by one of them does not wait for itself.
+const HELD = 'GG_GATE_LOCK_HELD'
+// Windows answers these for a moment while another process is removing the file.
+const BRIEF = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const MAX_BRIEF = 30
+const OLD_GUARD_MS = 60_000
+
+/** CI runs one job per machine (the same test as E2E_CI in tests/helpers/e2eCi.ts). --no-lock skips on purpose. */
+export const skipsLock = (env, noLock) => Boolean(noLock || env.CI || env.GG_E2E_CI === '1')
+
+export function pidAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    // EPERM: it exists, but is not ours to signal.
+    return e.code === 'EPERM'
+  }
+}
+
+/** The holder, null if there is no lock, or { pid: null } for a file that is not a lock. */
+function readHolder(file) {
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    if (e.code === 'ENOENT') return null
+    throw e
+  }
+  try {
+    const holder = JSON.parse(text)
+    if (Number.isInteger(holder?.pid) && holder.pid > 0) return holder
+  } catch {
+    // not JSON
+  }
+  return { pid: null }
+}
+
+/** Creates the lock with its content already in it, so that no reader ever sees half a file. */
+function tryCreate(file, record) {
+  const draft = `${file}.${record.token}`
+  fs.writeFileSync(draft, JSON.stringify(record))
+  try {
+    fs.linkSync(draft, file)
+    return true
+  } catch (e) {
+    if (e.code === 'EEXIST') return false
+    throw e
+  } finally {
+    fs.rmSync(draft, { force: true })
+  }
+}
+
+/**
+ * Removes a stale lock and returns its holder, or null. Only one process at a time may remove another's lock,
+ * and it reads the file again first: otherwise a second waiter could delete the first one's new lock.
+ */
+function removeStale(file, alive) {
+  const guard = `${file}.takeover`
+  try {
+    fs.mkdirSync(guard)
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e
+    // A process that died between these few lines leaves the guard behind.
+    try {
+      if (Date.now() - fs.statSync(guard).mtimeMs > OLD_GUARD_MS) fs.rmdirSync(guard)
+    } catch {
+      // someone else removed it
+    }
+    return null
+  }
+  try {
+    const holder = readHolder(file)
+    if (!holder || (holder.pid !== null && alive(holder.pid))) return null
+    fs.rmSync(file, { force: true })
+    return holder
+  } finally {
+    fs.rmdirSync(guard)
+  }
+}
+
+const who = (h) => (h.pid === null ? 'an unreadable file' : `${h.worktree} (${h.branch})`)
+
+/**
+ * Waits for the lock, takes it, and returns the function that releases it.
+ * @param {{ info: { pid: number, worktree: string, branch: string }, file?: string, now?: () => number,
+ *   sleep?: (ms: number) => Promise<unknown>, alive?: (pid: number) => boolean, log?: (line: string) => void,
+ *   stop?: () => boolean, pollMs?: number, reportMs?: number }} options
+ */
+export async function acquireLock({
+  info,
+  file = LOCK_FILE,
+  now = Date.now,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  alive = pidAlive,
+  log = console.log,
+  stop = () => false,
+  pollMs = 2000,
+  reportMs = 30_000,
+}) {
+  const token = randomUUID()
+  let reported = null
+  let brief = 0
+  for (;;) {
+    if (stop()) throw new Error('interrupted while waiting for the gate lock')
+    try {
+      if (tryCreate(file, { ...info, startedAt: new Date(now()).toISOString(), token })) break
+      const holder = readHolder(file)
+      brief = 0
+      if (!holder) continue // released just now
+      if (holder.pid === null || !alive(holder.pid)) {
+        const gone = removeStale(file, alive)
+        if (gone) {
+          const why = gone.pid === null ? 'it names no process' : `process ${gone.pid} is gone`
+          log(`taking over a stale gate lock from ${who(gone)}: ${why}`)
+          continue
+        }
+      } else if (reported === null || now() - reported >= reportMs) {
+        reported = now()
+        // The process and file are named for the rare case of a reused process id: delete the file by hand.
+        log(`waiting for the gate lock held by ${who(holder)} since ${new Date(holder.startedAt).toLocaleString()} [process ${holder.pid}, ${file}]`)
+      }
+    } catch (e) {
+      if (!BRIEF.has(e.code) || ++brief > MAX_BRIEF) throw e
+    }
+    await sleep(pollMs)
+  }
+
+  return function release() {
+    try {
+      if (readHolder(file)?.token === token) fs.rmSync(file, { force: true, maxRetries: 5, retryDelay: 100 })
+    } catch (e) {
+      // The next run finds this process gone and takes the lock over.
+      console.warn(`gate lock: could not remove ${file}: ${e.message}`)
+    }
+  }
+}
+
+// A step runs without blocking Node, so that Ctrl+C is seen while it runs and the lock gets released.
+let stepRunning = false
+let interrupted = false
+export const wasInterrupted = () => interrupted
+
+/** Runs one command, showing its output. Resolves with its exit code, or null if it did not start or was killed. */
+export async function runStep(cmd, args, options = {}) {
+  stepRunning = true
+  const status = await new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: 'inherit', ...options })
+    child.on('error', () => resolve(null))
+    child.on('close', resolve)
+  })
+  stepRunning = false
+  return status
+}
+
+const gitText = (args) => {
+  const r = spawnSync('git', args, { encoding: 'utf8' })
+  return r.status === 0 ? r.stdout.trim() : ''
+}
+
+/** Whether this process runs inside a command whose lock is still held. */
+export const insideLock = (env, file) => Boolean(env[HELD]) && String(readHolder(file)?.pid) === env[HELD]
+
+/** Runs fn as the only heavy job on this machine, and releases the lock however it ends. */
+export async function withGateLock(noLock, fn) {
+  // GG_GATE_LOCK_FILE is for tests, which must never touch the real lock.
+  const file = process.env.GG_GATE_LOCK_FILE || LOCK_FILE
+  if (skipsLock(process.env, noLock) || insideLock(process.env, file)) {
+    if (noLock) console.log('\ngate lock: skipped (--no-lock)')
+    return fn()
+  }
+  let release = () => undefined
+  const onSignal = () => {
+    // Let a running step shut down first. With none, or on a second Ctrl+C, leave at once.
+    if (interrupted || !stepRunning) {
+      release()
+      process.exit(130)
+    }
+    interrupted = true
+  }
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']
+  for (const s of signals) process.on(s, onSignal)
+  const before = process.env[HELD]
+  try {
+    release = await acquireLock({
+      file,
+      info: {
+        pid: process.pid,
+        worktree: path.resolve(gitText(['rev-parse', '--show-toplevel']) || process.cwd()),
+        branch: gitText(['branch', '--show-current']) || 'detached HEAD',
+      },
+    })
+    process.on('exit', release)
+    process.env[HELD] = String(process.pid)
+    return await fn()
+  } finally {
+    release()
+    process.off('exit', release)
+    for (const s of signals) process.off(s, onSignal)
+    if (before === undefined) delete process.env[HELD]
+    else process.env[HELD] = before
+  }
+}
+
+/** One argument is a shell command line. Several are one program and its arguments, quoted as needed. */
+export const commandLine = (args) =>
+  args.length === 1 ? args[0] : args.map((a) => (/^[\w@+=:,.\/\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)).join(' ')
+
+async function cli(argv) {
+  const split = argv.indexOf('--')
+  const own = argv.slice(0, split)
+  const command = argv.slice(split + 1)
+  if (split < 1 || own[0] !== 'run' || own.slice(1).some((a) => a !== '--no-lock') || !command.length) {
+    console.error('usage: node scripts/gate-lock.mjs run [--no-lock] -- <command> [args]')
+    return 2
+  }
+  const status = await withGateLock(own.includes('--no-lock'), () => runStep(commandLine(command), [], { shell: true }))
+  return interrupted ? 130 : (status ?? 1)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  cli(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(`gate-lock: ${e.stack ?? e}`)
+      process.exit(interrupted ? 130 : 1)
+    },
+  )
+}

@@ -12,6 +12,7 @@ import net from 'node:net'
 import path from 'node:path'
 
 import { isOpenable } from './openable'
+import { isAppOrigin } from './origin'
 
 const HOST = '127.0.0.1'
 const smokeOut = process.env.GG_SMOKE_OUT
@@ -202,7 +203,7 @@ function startPosterLoop(base: string): void {
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
     })
     win.webContents.on('will-navigate', (e, url) => {
-      if (!url.startsWith(base)) e.preventDefault()
+      if (!isAppOrigin(url, base)) e.preventDefault()
     })
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     return win
@@ -295,7 +296,7 @@ function createWindow(base: string): void {
   })
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(base)) {
+    if (!isAppOrigin(url, base)) {
       e.preventDefault()
       if (url.startsWith('https://')) void shell.openExternal(url)
     }
@@ -320,7 +321,7 @@ if (!app.requestSingleInstanceLock()) {
   // fetches the real path with its per-launch token, so no page ever sees or chooses a path.
   const shellAction = async (event: Electron.IpcMainInvokeEvent, fileId: unknown, purpose: 'open' | 'reveal') => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || !event.senderFrame?.url.startsWith(serverBase)) return { ok: false, reason: 'not-allowed' }
+    if (!win || !isAppOrigin(event.senderFrame?.url ?? '', serverBase)) return { ok: false, reason: 'not-allowed' }
     if (typeof fileId !== 'string' && typeof fileId !== 'number') return { ok: false, reason: 'bad-id' }
     let p: string
     try {
@@ -379,7 +380,7 @@ if (!app.requestSingleInstanceLock()) {
 
   ipcMain.handle('gamegrid:pick-folder', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || !event.senderFrame?.url.startsWith('http://127.0.0.1:')) return null
+    if (!win || !isAppOrigin(event.senderFrame?.url ?? '', serverBase)) return null
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Add a folder to GameGrid' })
     return r.canceled || r.filePaths.length === 0 ? null : { path: r.filePaths[0] }
   })

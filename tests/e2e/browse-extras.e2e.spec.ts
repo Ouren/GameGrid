@@ -9,6 +9,8 @@
  */
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import fs from 'fs'
+import http from 'http'
+import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 
@@ -212,6 +214,38 @@ test.describe('6. open and reveal (shell stubbed)', () => {
     await expect.poll(() => recorded().text.includes(realPath(REL.png)), { timeout: 30_000, message: 'open of photo.png to be recorded' }).toBe(true)
     await expect(page.getByTestId('open-reveal-message')).toContainText('Opened with your default app')
   })
+})
+
+// ------------------------------------------------------------------ the window stays on the app's own origin
+
+test("a URL that only starts like the app's address does not load in the window", async () => {
+  await openFiles()
+  // Another server on this computer stands in for a foreign host: after the "@", it is the URL's real host.
+  let hits = 0
+  const foreign = http.createServer((_req, res) => {
+    hits += 1
+    res.end('<!doctype html><title>foreign</title>')
+  })
+  await new Promise<void>((resolve) => foreign.listen(0, '127.0.0.1', resolve))
+  try {
+    const url = `${base}@127.0.0.1:${(foreign.address() as AddressInfo).port}/`
+    // Added after the app's own handler, so it sees that handler's decision.
+    const decision = app.evaluate(({ BrowserWindow }, origin) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith(`${origin}/files`))!
+      return new Promise<boolean>((resolve) => win.webContents.once('will-navigate', (e) => resolve(e.defaultPrevented)))
+    }, base)
+    // A round trip to the main process, so the listener is in place before the page navigates.
+    await app.evaluate(() => undefined)
+    await page.evaluate((to) => {
+      setTimeout(() => window.location.assign(to), 0)
+    }, url)
+    expect(await decision, 'the app refused the navigation').toBe(true)
+    expect(hits, 'the other server was never asked').toBe(0)
+    expect(new URL(page.url()).origin).toBe(base)
+  } finally {
+    foreign.closeAllConnections()
+    await new Promise((resolve) => foreign.close(resolve))
+  }
 })
 
 // ------------------------------------------------------------------ 7. review summary export
