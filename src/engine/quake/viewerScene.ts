@@ -7,7 +7,7 @@
  * geometry's origin. That is a turn about X with determinant +1: nothing is mirrored and triangles
  * keep their winding.
  */
-import { numbers, SPAWN_CLASSES, spawnOf, yawOf } from './analyze'
+import { numbers, SPAWN_CLASSES, yawOf } from './analyze'
 import { buildGeometry } from './geometry'
 import { RANGE_STRIDE, SURFACE, type GeometryBatch, type QuakeGeometry, type Surface } from './geometryTypes'
 import { TEXTURE_OVERFLOW_NAME } from './limits'
@@ -25,6 +25,8 @@ export const VIEWER_LIMITS = {
   /** Characters of a layer or group name. */
   nameChars: 200,
   listedMissingTextures: 500,
+  /** Player starts the camera can go to. */
+  spawns: 256,
 } as const
 
 /** Map units per three.js unit. */
@@ -70,6 +72,13 @@ export interface ViewerItem {
   omitFromExport: boolean
   /** The layer or group entity holding this one, or -1. */
   parent: number
+}
+
+export interface ViewerSpawn {
+  /** The entity's origin: the eye is above it. */
+  position: [number, number, number]
+  /** Degrees from east toward north. */
+  yaw: number
 }
 
 export interface ViewerMarkers {
@@ -120,7 +129,12 @@ export interface ViewerScene {
   items: ViewerItem[]
   itemsTotal: number
   markers: ViewerMarkers
-  spawn: { position: [number, number, number]; yaw: number } | null
+  /** The map point at the viewer's zero, to give positions back in map units. */
+  origin: [number, number, number]
+  /** Player starts with a usable origin: info_player_start first, then coop, then deathmatch, each in file order. */
+  spawns: ViewerSpawn[]
+  /** The first of `spawns`: where the camera starts. */
+  spawn: ViewerSpawn | null
   /** What to frame: without stray brushes. The markers' box when there is no geometry. */
   framingBounds: Box3 | null
   bounds: Box3 | null
@@ -189,6 +203,20 @@ function markersOf(map: QuakeMap, structure: MapStructure, origin: readonly numb
     total,
     truncated: total > kept,
   }
+}
+
+function spawnsOf(map: QuakeMap, structure: MapStructure, origin: readonly number[]): ViewerSpawn[] {
+  const found: ViewerSpawn[] = []
+  for (const classname of SPAWN_CLASSES) {
+    for (const index of structure.playerStarts) {
+      if (found.length === VIEWER_LIMITS.spawns) return found
+      const start = map.entities[index]!
+      if (start.properties.get('classname') !== classname) continue
+      const at = numbers(start.properties.get('origin') ?? '', 3)
+      if (at) found.push({ position: toThree(at[0]!, at[1]!, at[2]!, origin), yaw: yawOf(start) })
+    }
+  }
+  return found
 }
 
 function boxOfPoints(points: Float32Array): Box3 | null {
@@ -295,7 +323,7 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
   )
 
   const markers = markersOf(map, structure, origin)
-  const start = spawnOf(structure.playerStarts.map((i) => map.entities[i]!).filter((e) => SPAWN_CLASSES.includes(e.properties.get('classname')!)))
+  const spawns = spawnsOf(map, structure, origin)
 
   let brushesDrawn = 0
   for (const built of geometry.brushBuilt) brushesDrawn += built
@@ -331,7 +359,9 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
     items,
     itemsTotal: structure.layersAndGroups.length,
     markers,
-    spawn: start ? { position: toThree(...start.origin, origin), yaw: start.yaw } : null,
+    origin: [origin[0]!, origin[1]!, origin[2]!],
+    spawns,
+    spawn: spawns[0] ?? null,
     framingBounds: boxToThree(geometry.framingBounds, origin) ?? boxOfPoints(markers.positions),
     bounds: boxToThree(geometry.bounds, origin) ?? boxOfPoints(markers.positions),
     counts: { entities: map.entities.length, brushes: map.brushCount, brushesDrawn, faces: map.faceCount },

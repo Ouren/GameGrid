@@ -8,6 +8,7 @@ import * as THREE from 'three'
 import { SURFACE, type GeometryBatch } from '@/engine/quake/geometryTypes'
 import { MARKER_FAMILY, paintColors, writeVisibleIndices, writeVisibleMarkers, type Box3, type ViewerScene, type ViewerView } from '@/engine/quake/viewerScene'
 
+import { normalizeDegrees, type Pose } from './flyController'
 import type { DecodedImage } from './loadTextures'
 
 export const MARKER_COLOURS: { family: keyof typeof MARKER_FAMILY; colour: string; label: string }[] = [
@@ -250,6 +251,17 @@ export function framing(box: Box3, all: Box3 | null, fovDeg: number, aspect: num
   const reach = all ? Math.max(...[0, 1, 2].map((a) => Math.max(Math.abs(all.min[a]! - target[a]!), Math.abs(all.max[a]! - target[a]!)))) * 2 : 0
   const far = Math.min(Math.max(distance + radius * 20, distance + reach), near * 100_000)
   return { position: position.toArray(), target, near, far: Math.max(far, distance + radius * 2) }
+}
+
+/** Puts the camera at a fly pose: yaw and pitch only. A camera looks along -z, which is north, the map's yaw 90. */
+export function applyPose(camera: THREE.Camera, pose: Pose): void {
+  camera.position.fromArray(pose.position)
+  camera.rotation.set(THREE.MathUtils.degToRad(pose.pitch), THREE.MathUtils.degToRad(pose.yaw - 90), 0, 'YXZ')
+}
+
+/** The map yaw (degrees from east toward north) of a viewer-space direction. */
+export function yawOfDirection(direction: { x: number; z: number }): number {
+  return normalizeDegrees(THREE.MathUtils.radToDeg(Math.atan2(0 - direction.z, direction.x)))
 }
 
 const KEY_TURN = Math.PI / 24

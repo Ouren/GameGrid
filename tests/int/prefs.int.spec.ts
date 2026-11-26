@@ -41,6 +41,14 @@ describe('preferences schema', () => {
     expect(p.viewport.lighting.preset).toBe('neutral')
   })
 
+  it('keeps the fly camera with the viewport, and a patch of another viewport field leaves it alone', () => {
+    const a = setPref(DEFAULT_PREFS, 'viewport', { fly: { speed: 2, sensitivity: 0.5, invertY: true, fov: 85 } })
+    expect(a.viewport.fly).toEqual({ speed: 2, sensitivity: 0.5, invertY: true, fov: 85 })
+    expect(setPref(a, 'viewport', { grid: false }).viewport.fly).toEqual(a.viewport.fly)
+    expect(parsePrefs(JSON.stringify(a)).viewport.fly).toEqual(a.viewport.fly)
+    expect(resetSection(a, 'viewport').viewport.fly).toEqual(DEFAULT_PREFS.viewport.fly)
+  })
+
   it('set and reset only touch their section', () => {
     const a = setPref(DEFAULT_PREFS, 'fileBrowser', { layout: 'grid' })
     expect(a.fileBrowser.layout).toBe('grid')
