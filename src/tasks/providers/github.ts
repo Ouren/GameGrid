@@ -5,6 +5,8 @@
  */
 import { z } from 'zod'
 
+import { REPO_PART, isRepoName } from '../refs'
+import { capUtf8, cleanOneLine } from '../remoteText'
 import { ProviderError } from './types'
 import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider } from './types'
 
@@ -12,7 +14,6 @@ const API = 'https://api.github.com'
 export const MAX_PAGES_PER_PASS = 10
 export const BODY_MAX = 64 * 1024
 export const TITLE_MAX = 256
-const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/
 
 const issueSchema = z.object({
   node_id: z.string().min(1).max(200),
@@ -25,7 +26,8 @@ const issueSchema = z.object({
   assignees: z.array(z.object({ login: z.string() })).nullable().optional(),
   milestone: z.object({ title: z.string() }).nullable().optional(),
   html_url: z.string(),
-  updated_at: z.string(),
+  // A bad date is a corrupt response (never a RangeError later on).
+  updated_at: z.string().refine((v) => Number.isFinite(Date.parse(v)), 'not a date'),
   pull_request: z.unknown().optional(),
 })
 const reposSchema = z.object({ repositories: z.array(z.object({ id: z.number().int(), full_name: z.string() })) })
@@ -34,7 +36,7 @@ const repoSchema = z.object({ id: z.number().int(), full_name: z.string() })
 
 /** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
 function repoOfUrl(url: string): string | null {
-  const m = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/\d+$/.exec(url)
+  const m = new RegExp(`^https://github\\.com/(${REPO_PART})/(?:issues|pull)/\\d+$`).exec(url)
   return m ? m[1] : null
 }
 
@@ -47,11 +49,13 @@ function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData 
     kind: raw.pull_request !== undefined && raw.pull_request !== null ? 'pull' : 'issue',
     state: raw.state,
     stateReason: raw.state_reason ?? null,
-    title: raw.title.slice(0, TITLE_MAX),
-    bodyMarkdown: (raw.body ?? '').slice(0, BODY_MAX),
-    labels: labels.slice(0, 100).map((l) => l.slice(0, 50)),
-    assignees: (raw.assignees ?? []).slice(0, 50).map((a) => a.login.slice(0, 39)),
-    milestone: raw.milestone?.title?.slice(0, 120) ?? null,
+    // One-line remote text is cleaned on the way into the mirror (contract §6): no control or bidi
+    // characters, capped without splitting a character. The body is capped at 64 KB of UTF-8.
+    title: cleanOneLine(raw.title, TITLE_MAX),
+    bodyMarkdown: capUtf8(raw.body ?? '', BODY_MAX),
+    labels: labels.slice(0, 100).map((l) => cleanOneLine(l, 50)).filter(Boolean),
+    assignees: (raw.assignees ?? []).slice(0, 50).map((a) => cleanOneLine(a.login, 39)).filter(Boolean),
+    milestone: raw.milestone?.title ? cleanOneLine(raw.milestone.title, 120) || null : null,
     // Only github.com issue and PR URLs are kept; anything else becomes the canonical form.
     url: repoOfUrl(raw.html_url) ? raw.html_url : `https://github.com/${repo}/issues/${raw.number}`,
     remoteUpdatedAt: new Date(raw.updated_at).toISOString(),
@@ -78,6 +82,7 @@ function failFor(res: BrokerResponse, now: Date): ProviderError {
   }
   if (res.status === 404) return new ProviderError('not_found')
   if (res.status === 401) return new ProviderError('unauthorized')
+  if (res.status === 410) return new ProviderError('not_found')
   return new ProviderError(res.status >= 500 ? 'network' : 'corrupt')
 }
 
@@ -124,7 +129,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
   }
 
   const checkRepo = (repo: string) => {
-    if (!REPO.test(repo)) throw new ProviderError('not_found')
+    if (!isRepoName(repo)) throw new ProviderError('not_found')
   }
 
   return {
@@ -185,7 +190,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         for (let page = 1; rp && page <= MAX_PAGES_PER_PASS; page++) {
           const res = await get(accountId, rp)
           if (res.status !== 200) throw failFor(res, now())
-          for (const r of parse(reposSchema, res.json).repositories) if (REPO.test(r.full_name)) out.push({ fullName: r.full_name, repoId: r.id })
+          for (const r of parse(reposSchema, res.json).repositories) if (isRepoName(r.full_name)) out.push({ fullName: r.full_name, repoId: r.id })
           rp = nextPath(res)
         }
       }
@@ -200,7 +205,11 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         const r = parse(repoSchema, res.json)
         return { repo: { fullName: r.full_name, repoId: r.id } }
       }
-      if ((res.status === 301 || res.status === 307 || res.status === 302) && res.movedTo) return { movedTo: res.movedTo }
+      if ((res.status === 301 || res.status === 307 || res.status === 302) && res.movedTo) {
+        // GitHub points a renamed repo at /repositories/{id}: the id, not the new name (review 3).
+        const byId = /^\/repositories\/(\d{1,15})(?:[/?].*)?$/.exec(res.movedTo)
+        return byId ? { movedToId: Number(byId[1]) } : { movedTo: res.movedTo }
+      }
       if (res.status === 404 || res.status === 410) return { missing: true }
       throw failFor(res, now())
     },

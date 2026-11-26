@@ -10,7 +10,7 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import { chunked, inTransaction } from '../../model/tx'
 import { writeTaskEvents } from '../events'
-import { parseIssueRef } from '../refs'
+import { REPO_PART, parseIssueRef } from '../refs'
 import { bodyToDoc, taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { ProviderError } from '../providers/types'
@@ -109,14 +109,17 @@ const cursorOf = (conn: Doc): Record<string, RepoCursor> =>
  *  - title and description: the remote's;
  *  - status: closed means done; open moves done back to todo and otherwise keeps the local status;
  *  - assignees: remote logins mapped to profiles win; local assignees whose profile is not in the
- *    login map are kept (they have no GitHub side to disagree with).
+ *    login map are kept (they have no GitHub side to disagree with). Only profiles in `known` (the
+ *    ones that still exist) are ever assigned, so a deleted profile never fails a sync (review 12).
  */
-export function targetFields(item: Record<string, unknown>, task: Record<string, unknown> | null, loginMap: LoginMapEntry[]): SyncedFields {
+export function targetFields(item: Record<string, unknown>, task: Record<string, unknown> | null, loginMap: LoginMapEntry[], known?: ReadonlySet<number>): SyncedFields {
   const status = item.state === 'closed' ? 'done' : !task || task.status === 'done' ? 'todo' : String(task.status)
   const byLogin = new Map(loginMap.map((e) => [String(e.login).toLowerCase(), Number(e.profile)]))
   const mapped = new Set(loginMap.map((e) => Number(e.profile)))
   const keep = idsOf(task?.assignees).filter((p) => !mapped.has(p))
-  const remote = (Array.isArray(item.assignees) ? (item.assignees as string[]) : []).map((l) => byLogin.get(String(l).toLowerCase())).filter((p): p is number => p !== undefined)
+  const remote = (Array.isArray(item.assignees) ? (item.assignees as string[]) : [])
+    .map((l) => byLogin.get(String(l).toLowerCase()))
+    .filter((p): p is number => p !== undefined && (!known || known.has(p)))
   const assignees = [...new Set([...keep, ...remote])].slice(0, 20)
   return {
     title: taskTitleFromRemote(String(item.title ?? ''), Number(item.number)),
@@ -124,6 +127,13 @@ export function targetFields(item: Record<string, unknown>, task: Record<string,
     status,
     assignees,
   }
+}
+
+/** The login map's profiles that still exist. */
+export async function knownProfiles(payload: Payload, loginMap: LoginMapEntry[], req?: PayloadRequest): Promise<Set<number>> {
+  const ids = [...new Set(loginMap.map((e) => Number(e.profile)).filter((n) => Number.isInteger(n) && n > 0))]
+  if (!ids.length) return new Set()
+  return new Set((await find(payload, 'profiles', { id: { in: ids } }, req)).map((p) => p.id))
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -140,6 +150,15 @@ export function diffSynced(task: Doc, target: SyncedFields): FieldChange[] {
 }
 
 const patchOf = (changes: FieldChange[]) => Object.fromEntries(changes.map((c) => [c.field, c.to]))
+
+/** A short, safe error text for a link or repo: the validation message or the error kind, never a stack. */
+export function errorText(e: unknown): string {
+  const data = (e as { data?: { errors?: { message?: unknown }[] } } | undefined)?.data
+  const msg = data?.errors?.[0]?.message
+  if (typeof msg === 'string') return msg.slice(0, 200)
+  if (e instanceof ProviderError) return e.kind
+  return e instanceof Error ? e.name.slice(0, 60) : 'error'
+}
 
 // ---- the mirror ------------------------------------------------------------------------------------------
 
@@ -163,23 +182,33 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
   return out
 }
 
-/** Applies mirror items to the tasks linked to them. Returns how many tasks changed. */
+/**
+ * Applies mirror items to the tasks linked to them. One task that cannot take the remote values
+ * (it fails validation) is recorded on its link as syncState 'error' and never stops the others
+ * (review 12). Returns how many tasks changed.
+ */
 async function applyToLinked(payload: Payload, req: PayloadRequest, conn: Doc, items: Doc[], at: string): Promise<number> {
   if (!items.length) return 0
   const links = await find(payload, COLLECTIONS.links, { remoteItem: { in: items.map((i) => i.id) } }, req)
+  if (!links.length) return 0
   const itemById = new Map(items.map((i) => [i.id, i]))
+  const known = await knownProfiles(payload, loginMapOf(conn), req)
   let changed = 0
   for (const link of links) {
     const item = itemById.get(idOf(link.remoteItem) as number)
     const task = (await one(payload, 'tasks', { id: { equals: idOf(link.task) } }, req)) as Doc | undefined
     if (!item || !task) continue
-    const target = targetFields(item, task, loginMapOf(conn))
+    const target = targetFields(item, task, loginMapOf(conn), known)
     const changes = diffSynced(task, target)
-    if (changes.length) {
-      await withContext(req, remoteCtx(), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
-      changed++
+    try {
+      if (changes.length) {
+        await withContext(req, remoteCtx(), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
+        changed++
+      }
+      await payload.update({ collection: COLLECTIONS.links as never, id: link.id, data: { base: target, syncState: 'linked', lastSyncedAt: at, lastError: null } as never, req, depth: 0 })
+    } catch (e) {
+      await payload.update({ collection: COLLECTIONS.links as never, id: link.id, data: { syncState: 'error', lastError: errorText(e) } as never, req, depth: 0 })
     }
-    await payload.update({ collection: COLLECTIONS.links as never, id: link.id, data: { base: target, syncState: 'linked', lastSyncedAt: at, lastError: null } as never, req, depth: 0 })
   }
   return changed
 }
@@ -187,107 +216,170 @@ async function applyToLinked(payload: Payload, req: PayloadRequest, conn: Doc, i
 // ---- one sync pass ---------------------------------------------------------------------------------------
 
 export interface SyncResult {
-  state: 'idle' | 'needs-signin' | 'paused' | 'error'
+  /**
+   * idle: done (some repos may have failed: see repoErrors). waiting: GitHub asked us to wait until
+   * retryAt; this is not a failure (review 2). error: every repo failed. needs-signin / paused: the
+   * account. gone: the connection was disconnected during the pass.
+   */
+  state: 'idle' | 'waiting' | 'needs-signin' | 'paused' | 'error' | 'gone'
   items: number
   tasksChanged: number
   more: boolean
   error?: string
+  retryAt?: string
+  /** Per repo: the error kind for a repo that failed this pass (the others carried on, review 4). */
+  repoErrors?: Record<string, string>
 }
 
-const repoFromMovedPath = (path: string | undefined): string | null => {
-  const m = /^\/repos\/([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})(?:[/?].*)?$/.exec(path ?? '')
-  return m ? m[1] : null
-}
+/** Errors that stop the whole pass: the account, or GitHub asking us to wait. Others are per repo. */
+const ACCOUNT_LEVEL = new Set(['unauthorized', 'not_configured', 'rate_limited', 'refused', 'store_unavailable'])
 
 /**
  * One pass over a connection: check the account, then each repo's change feed into the mirror and
- * onto linked tasks. Each repo's page is one transaction, and the cursor moves in that same
- * transaction. Provider errors come back as a state; anything unexpected is thrown.
+ * onto linked tasks.
+ *  - Each repo's page is one transaction. Inside it the connection is read again: a repo removed
+ *    meanwhile (setRepos) is skipped, a disconnected connection ends the pass, and the cursor is
+ *    merged into the stored value rather than overwritten (review 15).
+ *  - A failing repo is recorded on its cursor and the next repo is polled (review 4); only account
+ *    errors and rate limits end the pass.
+ *  - A rate limit returns state 'waiting' with retryAt and is never stored as an error (review 2).
  */
 export async function syncConnection(deps: EngineDeps, connectionId: number): Promise<SyncResult> {
   const { payload, provider } = deps
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
-  const setConn = (data: Record<string, unknown>) => payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: data as never, depth: 0 })
+  const setConn = async (data: Record<string, unknown>) => {
+    // The connection may have been disconnected meanwhile: then there is nothing to update.
+    if (!(await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }))) return false
+    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: data as never, depth: 0 })
+    return true
+  }
+  const result: SyncResult = { state: 'idle', items: 0, tasksChanged: 0, more: false }
 
   // The account: signed in, and the same GitHub user as when connected (§2).
   if (deps.accounts) {
     const account = (await deps.accounts()).find((a) => a.accountId === conn.accountId)
     if (!account || account.state !== 'signed-in') {
       await setConn({ state: 'needs-signin', lastError: 'unauthorized' })
-      return { state: 'needs-signin', items: 0, tasksChanged: 0, more: false, error: 'unauthorized' }
+      return { ...result, state: 'needs-signin', error: 'unauthorized' }
     }
     if (account.userId !== undefined) {
       if (conn.accountUserId == null) await setConn({ accountUserId: account.userId })
       else if (Number(conn.accountUserId) !== account.userId) {
         await setConn({ state: 'paused', lastError: 'account-changed' })
-        return { state: 'paused', items: 0, tasksChanged: 0, more: false, error: 'account-changed' }
+        return { ...result, state: 'paused', error: 'account-changed' }
       }
     }
   }
 
-  let items = 0
-  let tasksChanged = 0
-  let more = false
-  const cursors = { ...cursorOf(conn) }
   await setConn({ state: 'polling' })
-  try {
-    for (const repo of reposOf(conn)) {
+  const repoErrors: Record<string, string> = {}
+  let tried = 0
+  for (const repo of reposOf(conn)) {
+    tried++
+    const before = cursorOf(conn)[repo.fullName] ?? {}
+    try {
       let page
       try {
-        page = await provider.changes(String(conn.accountId), repo.fullName, cursors[repo.fullName] ?? {})
+        page = await provider.changes(String(conn.accountId), repo.fullName, { etag: before.etag, since: before.since })
       } catch (e) {
         if (e instanceof ProviderError && e.kind === 'not_found') {
-          // A renamed repo answers with a redirect on /repos/{o}/{r}: follow the rename, record it.
-          const r = await provider.resolveRepo(String(conn.accountId), repo.fullName)
-          const renamed = 'movedTo' in r ? repoFromMovedPath(r.movedTo) : 'repo' in r && r.repo.fullName !== repo.fullName ? r.repo.fullName : null
+          const renamed = await findRename(provider, String(conn.accountId), repo)
           if (renamed) {
-            await renameRepo(payload, conn, repo.fullName, renamed)
-            if (cursors[repo.fullName]) {
-              cursors[renamed] = cursors[repo.fullName]
-              delete cursors[repo.fullName]
-            }
-            continue
+            await renameRepo(payload, conn.id, repo.fullName, renamed)
+            continue // the next pass polls it under its new name
           }
         }
         throw e
       }
-      if (page.notModified) continue
+      if (page.notModified) {
+        if (before.error) await saveRepoCursor(payload, conn.id, repo.fullName, { etag: before.etag, since: before.since })
+        continue
+      }
       const at = now().toISOString()
-      await inTransaction(payload, async (req) => {
+      const status = await inTransaction(payload, async (req) => {
+        const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
+        if (!current) return 'gone' as const
+        if (!reposOf(current).some((r) => r.fullName === repo.fullName)) return 'removed' as const
         const docs = await upsertItems(payload, req, conn.id, page.items, at)
-        tasksChanged += await applyToLinked(payload, req, conn, docs, at)
-        cursors[repo.fullName] = page.cursor
+        result.tasksChanged += await applyToLinked(payload, req, current, docs, at)
+        const cursors = { ...cursorOf(current), [repo.fullName]: page.cursor }
         await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { cursor: cursors } as never, req, depth: 0 })
+        return 'ok' as const
       })
-      items += page.items.length
-      more ||= page.more
+      if (status === 'gone') return { ...result, state: 'gone' }
+      if (status === 'ok') {
+        result.items += page.items.length
+        result.more ||= page.more
+      }
+    } catch (e) {
+      const kind = e instanceof ProviderError ? e.kind : 'internal'
+      if (e instanceof ProviderError && ACCOUNT_LEVEL.has(kind)) {
+        if (kind === 'rate_limited') {
+          // Waiting is not a failure: keep the connection's state, say when to come back.
+          await setConn({ state: 'idle', lastError: 'rate_limited' })
+          return { ...result, state: 'waiting', error: kind, retryAt: (e.retryAt ?? new Date(now().getTime() + 60_000)).toISOString() }
+        }
+        await setConn({ state: 'needs-signin', lastError: kind })
+        return { ...result, state: 'needs-signin', error: kind }
+      }
+      repoErrors[repo.fullName] = kind
+      await saveRepoCursor(payload, conn.id, repo.fullName, { ...before, error: kind, errorAt: now().toISOString() })
     }
-    await setConn({ state: 'idle', lastPolledAt: now().toISOString(), lastError: null })
-    return { state: 'idle', items, tasksChanged, more }
-  } catch (e) {
-    const kind = e instanceof ProviderError ? e.kind : 'network'
-    const state = kind === 'unauthorized' || kind === 'not_configured' ? 'needs-signin' : 'error'
-    await setConn({ state, lastError: kind })
-    if (e instanceof ProviderError) return { state, items, tasksChanged, more, error: kind }
-    throw e
   }
+  const failed = Object.keys(repoErrors).length
+  const allFailed = tried > 0 && failed === tried
+  const state = allFailed ? 'error' : 'idle'
+  const lastError = failed ? (allFailed ? Object.values(repoErrors)[0] : `${failed} of ${tried} repos failed`) : null
+  await setConn({ state, lastPolledAt: now().toISOString(), lastError })
+  return { ...result, state, ...(failed ? { repoErrors, error: lastError ?? undefined } : {}) }
+}
+
+/** Saves one repo's cursor into the stored map (merged, never a stale snapshot), if it is still connected. */
+async function saveRepoCursor(payload: Payload, connectionId: number, repo: string, cursor: RepoCursor): Promise<void> {
+  await inTransaction(payload, async (req) => {
+    const current = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
+    if (!current || !reposOf(current).some((r) => r.fullName === repo)) return
+    await payload.update({ collection: COLLECTIONS.connections as never, id: connectionId, data: { cursor: { ...cursorOf(current), [repo]: cursor } } as never, req, depth: 0 })
+  })
+}
+
+/**
+ * Where a repo went, when its feed answered not found. GitHub's redirect for a renamed repo names
+ * its id (/repositories/{id}); the new name is found in the installation's repo list by that id,
+ * which must be the id stored for this repo (review 3).
+ */
+async function findRename(provider: TaskProvider, accountId: string, repo: ConnectionRepo): Promise<string | null> {
+  const r = await provider.resolveRepo(accountId, repo.fullName)
+  if ('repo' in r) return r.repo.repoId === repo.repoId && r.repo.fullName !== repo.fullName ? r.repo.fullName : null
+  if ('movedToId' in r) {
+    if (r.movedToId !== repo.repoId) return null
+    const found = (await provider.listRepos(accountId)).find((x) => x.repoId === repo.repoId)
+    return found && found.fullName !== repo.fullName ? found.fullName : null
+  }
+  if ('movedTo' in r) {
+    const m = new RegExp(`^/repos/(${REPO_PART})(?:[/?].*)?$`).exec(r.movedTo)
+    return m ? m[1] : null
+  }
+  return null
 }
 
 /** A repo was renamed on the remote: update the connection and the mirror rows, in one transaction. */
-async function renameRepo(payload: Payload, conn: Doc, from: string, to: string): Promise<void> {
+async function renameRepo(payload: Payload, connectionId: number, from: string, to: string): Promise<void> {
   await inTransaction(payload, async (req) => {
-    const repos = reposOf(conn).map((r) => (r.fullName === from ? { ...r, fullName: to } : r))
-    const cursors = cursorOf(conn)
-    const moved = { ...cursors, [to]: cursors[from] ?? {} }
-    delete moved[from]
-    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { repos, cursor: moved } as never, req, depth: 0 })
-    await payload.update({ collection: COLLECTIONS.items as never, where: { and: [{ connection: { equals: conn.id } }, { repo: { equals: from } }] } as never, data: { repo: to } as never, req, depth: 0 })
-    conn.repos = repos
-    conn.cursor = moved
+    const current = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
+    if (!current || !reposOf(current).some((r) => r.fullName === from)) return
+    const repos = reposOf(current).map((r) => (r.fullName === from ? { ...r, fullName: to } : r))
+    const cursors = { ...cursorOf(current) }
+    const kept = cursors[from]
+    delete cursors[from]
+    if (kept) cursors[to] = { etag: kept.etag, since: kept.since }
+    await payload.update({ collection: COLLECTIONS.connections as never, id: connectionId, data: { repos, cursor: cursors } as never, req, depth: 0 })
+    await payload.update({ collection: COLLECTIONS.items as never, where: { and: [{ connection: { equals: connectionId } }, { repo: { equals: from } }] } as never, data: { repo: to } as never, req, depth: 0 })
   })
 }
+
 
 // ---- link, unlink, import ------------------------------------------------------------------------------
 
@@ -322,17 +414,17 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   const ref = parseIssueRef(input.ref, reposOf(conn).map((r) => r.fullName))
   if ('error' in ref) throw new SyncError(ref.error)
 
-  let stored = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: ref.repo } }, { number: { equals: ref.number } }] })
+  const stored = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: ref.repo } }, { number: { equals: ref.number } }] })
   let fetched: RemoteItemData | undefined
   if (!stored || stored.missing) {
     const got = await provider.get(String(conn.accountId), ref.repo, ref.number)
     if ('missing' in got) throw new SyncError(`No issue #${ref.number} in ${ref.repo}.`, 404)
     fetched = got.item
-    if (stored?.missing) stored = undefined
   }
+  // Any mirror row for this issue, missing or not, may already be linked to another task (review 11).
   if (stored && (await one(payload, COLLECTIONS.links, { remoteItem: { equals: stored.id } }))) throw new SyncError('That issue is already linked to another task.', 409)
   const source = (fetched ?? stored) as Doc
-  const target = targetFields(source, task, loginMapOf(conn))
+  const target = targetFields(source, task, loginMapOf(conn), await knownProfiles(payload, loginMapOf(conn)))
   const changes = diffSynced(task, target)
   const summary = { repo: String(source.repo), number: Number(source.number), title: String(source.title), url: String(source.url), kind: String(source.kind), state: String(source.state) }
   if (input.dryRun) return { linked: false, changes, item: summary }
@@ -381,6 +473,9 @@ export interface ImportResult {
   capped: boolean
   first: { repo: string; number: number; title: string }[]
   created?: number
+  /** Items that could not become tasks (skipped, the rest imported). */
+  failed?: number
+  failures?: { number: number; error: string }[]
 }
 
 /** Mirror items an import would bring in: issues only, not missing, not linked, matching the filter, by number. */
@@ -415,22 +510,30 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
     first: chosen.slice(0, IMPORT_PREVIEW).map((i) => ({ repo: String(i.repo), number: Number(i.number), title: taskTitleFromRemote(String(i.title), Number(i.number)) })),
   }
   if (dryRun) return result
+  // Each item is its own transaction: one item that cannot become a task is counted and skipped,
+  // and never undoes or stops the others (review 12).
+  const known = await knownProfiles(payload, loginMapOf(conn))
   let created = 0
+  const failures: { number: number; error: string }[] = []
   for (const part of chunked(chosen, 50)) {
-    const at = now().toISOString()
-    await inTransaction(payload, async (req) => {
-      for (const item of part) {
-        const target = targetFields(item, null, loginMapOf(conn))
-        const task = (await withContext(req, remoteCtx(profileId), () =>
-          payload.create({ collection: 'tasks', data: { project: idOf(conn.project), ...target, priority: 'none' } as never, req, depth: 0 }),
-        )) as unknown as Doc
-        await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: item.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })
+    for (const item of part) {
+      const at = now().toISOString()
+      try {
+        await inTransaction(payload, async (req) => {
+          const target = targetFields(item, null, loginMapOf(conn), known)
+          const task = (await withContext(req, remoteCtx(profileId), () =>
+            payload.create({ collection: 'tasks', data: { project: idOf(conn.project), ...target, priority: 'none' } as never, req, depth: 0 }),
+          )) as unknown as Doc
+          await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: item.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })
+        })
         created++
+      } catch (e) {
+        failures.push({ number: Number(item.number), error: errorText(e) })
       }
-    })
+    }
     await new Promise<void>((resolve) => setImmediate(resolve))
   }
-  return { ...result, created }
+  return { ...result, created, failed: failures.length, ...(failures.length ? { failures: failures.slice(0, 20) } : {}) }
 }
 
 // ---- disconnecting, removing a repo, reconciling ----------------------------------------------------------
@@ -491,32 +594,43 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
  * The daily reconcile (§4.3): linked items not seen for 7 days get one GET each. A 404, 410 or a
  * move marks the item missing and its link `remote-missing`: the task is kept (§4.4).
  */
-export async function reconcile(deps: EngineDeps, connectionId: number, max = RECONCILE_MAX_PER_PASS): Promise<{ checked: number; missing: number }> {
+export async function reconcile(deps: EngineDeps, connectionId: number, max = RECONCILE_MAX_PER_PASS): Promise<{ checked: number; missing: number; failed: number }> {
   const { payload, provider } = deps
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
+  const connected = new Set(reposOf(conn).map((r) => r.fullName))
   const stale = new Date(now().getTime() - RECONCILE_STALE_DAYS * 86_400_000).toISOString()
   const links = await find(payload, COLLECTIONS.links, { connection: { equals: conn.id } })
   const items = links.length ? await find(payload, COLLECTIONS.items, { and: [{ id: { in: links.map((l) => idOf(l.remoteItem)) } }, { lastSeenAt: { less_than: stale } }] }) : []
   let missing = 0
   let checked = 0
-  for (const item of items.slice(0, max)) {
+  let failed = 0
+  for (const item of items.filter((i) => connected.has(String(i.repo))).slice(0, max)) {
     checked++
-    const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
     const at = now().toISOString()
-    await inTransaction(payload, async (req) => {
-      if ('item' in got) {
-        const docs = await upsertItems(payload, req, conn.id, [got.item], at)
-        await applyToLinked(payload, req, conn, docs, at)
-      } else {
-        missing++
-        await payload.update({ collection: COLLECTIONS.items as never, id: item.id, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
-        await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'remote-missing', lastError: got.reason } as never, req, depth: 0 })
-      }
-    })
+    try {
+      const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
+      await inTransaction(payload, async (req) => {
+        if ('item' in got) {
+          const docs = await upsertItems(payload, req, conn.id, [got.item], at)
+          await applyToLinked(payload, req, conn, docs, at)
+        } else {
+          missing++
+          await payload.update({ collection: COLLECTIONS.items as never, id: item.id, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
+          await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'remote-missing', lastError: got.reason } as never, req, depth: 0 })
+        }
+      })
+    } catch (e) {
+      // The account or a rate limit ends the reconcile; anything else is that item's problem only (review 13).
+      if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) throw e
+      failed++
+      await payload
+        .update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'error', lastError: errorText(e) } as never, depth: 0 })
+        .catch(() => undefined)
+    }
   }
-  return { checked, missing }
+  return { checked, missing, failed }
 }
 
 /** Connections of a project. */

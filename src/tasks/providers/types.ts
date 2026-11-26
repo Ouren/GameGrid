@@ -89,6 +89,9 @@ export interface RemoteItemData {
 export interface RepoCursor {
   etag?: string
   since?: string
+  /** The last error kind for this repo alone (one failing repo never stops the others). */
+  error?: string
+  errorAt?: string
 }
 
 export interface RepoPage {
@@ -106,7 +109,8 @@ export interface RemoteRepo {
   repoId: number
 }
 
-export type RepoResolution = { repo: RemoteRepo } | { movedTo: string } | { missing: true }
+/** movedToId: GitHub's redirect for a renamed repo names its id (/repositories/{id}), not its new name. */
+export type RepoResolution = { repo: RemoteRepo } | { movedTo: string } | { movedToId: number } | { missing: true }
 
 /** A read-mode task provider (contract §3). Writes arrive in T3. */
 export interface TaskProvider {

@@ -42,6 +42,10 @@ export class FakeGithubBroker implements GithubBrokerLike {
   /** The next responses to force, consumed first: a status with headers, or a thrown error kind. */
   forced: ((Partial<BrokerResponse> & { status: number }) | { throw: string })[] = []
   installations = [{ id: 7, repos: [] as string[] }]
+  /** Runs before each request is answered, e.g. to change things in the middle of a sync pass. */
+  onRequest?: (path: string) => Promise<void> | void
+  /** Optional delay per request, to make passes overlap in tests. */
+  delayMs = 0
 
   addRepo(fullName: string, id: number, issues: MockIssue[] = []): MockRepo {
     const r = { id, fullName, issues }
@@ -58,6 +62,8 @@ export class FakeGithubBroker implements GithubBrokerLike {
     if (r.method !== 'GET') throw Object.assign(new Error('refused'), { kind: 'refused' })
     if (!r.path.startsWith('/')) throw Object.assign(new Error('refused'), { kind: 'refused' })
     this.calls.push(`GET ${r.path}`)
+    if (this.delayMs) await new Promise((res) => setTimeout(res, this.delayMs))
+    await this.onRequest?.(r.path)
     const account = this.accountList.find((a) => a.accountId === r.accountId)
     if (!account || account.state !== 'signed-in') throw Object.assign(new Error('unauthorized'), { kind: 'unauthorized' })
     const forced = this.forced.shift()
@@ -128,7 +134,8 @@ export class FakeGithubBroker implements GithubBrokerLike {
     if (!m) return this.status(404)
     const repo = this.repos.get(m[1].toLowerCase())
     if (!repo) return this.status(404)
-    if (repo.renamedTo) return this.status(301, { movedTo: `/repos/${repo.renamedTo}${m[2] ?? ''}` })
+    // As GitHub does: a renamed repo redirects to /repositories/{id}/..., not to its new name.
+    if (repo.renamedTo) return this.status(301, { movedTo: `/repositories/${repo.id}${m[2] ?? ''}` })
     const rest = m[2] ?? ''
     if (rest === '') return this.ok({ id: repo.id, full_name: repo.fullName })
     if (rest === '/issues') {

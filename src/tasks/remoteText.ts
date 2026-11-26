@@ -16,9 +16,36 @@ const ONE_LINE_BAD = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
 /** Drops a lone surrogate (half an emoji) so the text is well-formed. */
 const wellFormed = (s: string) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
 
+/** Cuts to at most `max` UTF-16 units without splitting a surrogate pair (half an emoji). */
+export function sliceWhole(s: string, max: number): string {
+  const cut = s.slice(0, max)
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+}
+
 /** A one-line remote name (title, label, login): controls and bidi characters removed, capped. */
 export function cleanOneLine(s: string, max: number): string {
-  return wellFormed(String(s ?? '')).replace(ONE_LINE_BAD, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim()
+  // Line breaks and tabs become spaces; every other control or bidi character is removed outright.
+  const flat = wellFormed(String(s ?? '')).replace(/[\t\n\r\u000b\u000c]/g, ' ').replace(ONE_LINE_BAD, '')
+  return sliceWhole(flat.replace(/\s+/g, ' ').trim(), max).trim()
+}
+
+/**
+ * Caps text at `maxBytes` of UTF-8 (the mirror's 64 KB body cap, contract §1), cutting on a
+ * character boundary so no half-character is ever stored. The result is well-formed.
+ */
+export function capUtf8(s: string, maxBytes: number): string {
+  const text = wellFormed(String(s ?? ''))
+  if (text.length * 3 <= maxBytes) return text // cheap: even all-3-byte text fits
+  let bytes = 0
+  let end = 0
+  for (const c of text) {
+    const cp = c.codePointAt(0) as number
+    const n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+    if (bytes + n > maxBytes) break
+    bytes += n
+    end += c.length
+  }
+  return text.slice(0, end)
 }
 
 /** A task title from an issue title. Never empty: an empty remote title becomes "(untitled #n)". */

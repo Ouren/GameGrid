@@ -85,7 +85,10 @@ describe('GitHub provider', () => {
     await expect(provider.changes(ACC, repo, {})).rejects.toMatchObject({ kind: 'corrupt' })
     broker.forced.push({ throw: 'unauthorized' })
     await expect(provider.changes(ACC, repo, {})).rejects.toMatchObject({ kind: 'unauthorized' })
-    await expect(provider.changes(ACC, '../etc', {})).rejects.toMatchObject({ kind: 'not_found' })
+    // A path-like "repo" is refused before any request is made (it never reaches a broker path).
+    const before = broker.calls.length
+    for (const bad of ['../etc', 'o/..', '-x/y', 'a/b/c']) await expect(provider.changes(ACC, bad, {})).rejects.toMatchObject({ kind: 'not_found' })
+    expect(broker.calls.length).toBe(before)
   })
 
   it('feeds the shared budget and waits on it before every request, without calling the broker', async () => {
@@ -112,8 +115,10 @@ describe('GitHub provider', () => {
     expect(await provider.get(ACC, repo, 2)).toEqual({ missing: true, reason: 'gone' })
     expect(await provider.get(ACC, repo, 3)).toEqual({ missing: true, reason: 'moved' })
     expect(await provider.get(ACC, repo, 99)).toEqual({ missing: true, reason: 'not_found' })
-    broker.repos.get(repo.toLowerCase())!.renamedTo = `${repo}-renamed`
-    expect(await provider.resolveRepo(ACC, repo)).toEqual({ movedTo: `/repos/${repo}-renamed` })
+    const r = broker.repos.get(repo.toLowerCase())!
+    r.renamedTo = `${repo}-renamed`
+    // GitHub redirects a renamed repo to /repositories/{id}: the provider reports the id.
+    expect(await provider.resolveRepo(ACC, repo)).toEqual({ movedToId: r.id })
   })
 })
 
@@ -204,7 +209,7 @@ describe('nothing is silently deleted (§4.4)', () => {
     await E.linkTask(deps, { taskId: task.id, connectionId: conn.id, ref: '#1', dryRun: false })
     broker.repos.get(repo.toLowerCase())!.issues[0].fate = 'gone'
     const future = () => new Date(Date.now() + 8 * 86_400_000)
-    expect(await E.reconcile({ ...deps, now: future }, conn.id)).toEqual({ checked: 1, missing: 1 })
+    expect(await E.reconcile({ ...deps, now: future }, conn.id)).toEqual({ checked: 1, missing: 1, failed: 0 })
     const [link] = await all('task-links', { task: { equals: task.id } })
     expect(link.syncState).toBe('remote-missing')
     expect((await get('tasks', task.id)).title).toBe('Doomed')
@@ -243,6 +248,8 @@ describe('nothing is silently deleted (§4.4)', () => {
     const renamed = `${repo}-v2`
     broker.repos.set(renamed.toLowerCase(), { ...r, fullName: renamed })
     r.renamedTo = renamed
+    // The installation now lists the repo under its new name, with the same id.
+    broker.installations[0].repos = broker.installations[0].repos.map((x) => (x === repo ? renamed : x))
     await E.syncConnection(deps, conn.id)
     const after = await get('task-connections', conn.id)
     expect((after.repos as { fullName: string }[])[0].fullName).toBe(renamed)

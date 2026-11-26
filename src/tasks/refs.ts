@@ -7,7 +7,14 @@
  *  - Closing keywords (close, closes, closed, fix, fixes, fixed, resolve, resolves, resolved).
  */
 
-const REPO_PART = '[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}'
+/**
+ * owner/name as GitHub allows it: an owner of letters, digits and hyphens (starting with a letter
+ * or digit, up to 39), and a name of letters, digits, '.', '-' and '_' that is not '.' or '..'.
+ * Anything else (a path like '../x') is never a repo, so it never reaches a broker path.
+ */
+export const REPO_PART = '[A-Za-z0-9][A-Za-z0-9-]{0,38}\\/(?!\\.\\.?(?![A-Za-z0-9_.-]))[A-Za-z0-9_.-]{1,100}'
+const REPO_WHOLE = new RegExp(`^${REPO_PART}$`)
+export const isRepoName = (s: string): boolean => REPO_WHOLE.test(s)
 
 export interface IssueRef {
   repo: string
