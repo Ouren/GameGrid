@@ -137,7 +137,11 @@ test('text editing works in the note editor', async () => {
   await editingWorks(editor, async () => (await editor.innerText()).replace(/\n/g, ''), 'note editor')
 })
 
-test('closing the window still quits the app', async () => {
+test('closing the window still quits the app, with the hidden poster window open', async () => {
+  // The 3D poster loop (electron/main.ts) keeps a hidden window of its own once it has rendered a model.
+  await expect
+    .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), { timeout: 180_000, message: 'the hidden poster window to exist' })
+    .toBeGreaterThan(1)
   await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), clipboardBefore)
   const exited = app.waitForEvent('close', { timeout: 30_000 })
   const win = await app.browserWindow(page)

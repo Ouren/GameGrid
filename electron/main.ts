@@ -353,6 +353,8 @@ function createWindow(base: string): void {
     },
   })
   if (app.isPackaged) addWindowKeys(win)
+  // Closing this window quits. "window-all-closed" alone never fires while the hidden poster window is open.
+  win.on('closed', () => app.quit())
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
     if (!isAppOrigin(url, base)) {
