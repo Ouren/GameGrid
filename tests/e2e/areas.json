@@ -13,6 +13,7 @@
   "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
+    { "when": ["src/app/**"], "tests": ["tests/int/server-page-file-access.int.spec.ts"] },
     { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts", "tests/int/quake-worker-bundle.int.spec.ts", "tests/int/quake-worker.int.spec.ts"] },
     { "when": ["src/engine/quake/**", "src/engine/errors.ts", "src/engine/workerScope.ts", "src/components/preview/quake/**"], "tests": ["tests/int/quake-browser-safety.int.spec.ts"] },
     { "when": ["src/engine/quake/**", "src/engine/errors.ts"], "tests": ["tests/int/quake-worker-bundle.int.spec.ts", "tests/int/quake-worker.int.spec.ts", "tests/int/quake-analyze-fuzz.int.spec.ts"] }
