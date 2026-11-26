@@ -7,9 +7,8 @@
  *    appeared after the last listing but before then never gets an event;
  *  - after every scan the watcher caused, even one that found nothing: files can land behind its
  *    listing and their events be dropped;
- *  - after any scan that changed the index, until one finds nothing new: that also covers a write
- *    batch that failed to commit without saying so, and files deleted before the watcher ever
- *    reported them.
+ *  - after any scan that changed the index, until one finds nothing new: that also covers files
+ *    deleted before the watcher ever reported them.
  * A follow-up that finds nothing asks for no other, so the scans stop. There is no periodic
  * rescan: after that, a change with no event waits for the next event or an on-demand scan.
  */

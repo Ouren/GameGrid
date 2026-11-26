@@ -15,7 +15,7 @@ import { folderSourceHooks, startRuntime } from './runtime'
 import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
-import { singleWriter } from './lib/singleWriter'
+import { reportFailedCommits, singleWriter } from './lib/singleWriter'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { auditCollections } from './audits/collections'
 import { taskCollections } from './collections/TaskCollections'
@@ -73,6 +73,8 @@ export default buildConfig({
     // All write transactions on one reused connection: the client opens a new native connection per
     // transaction and the native module leaks ~160 KB each, which crashed big indexes (0xC0000005).
     if (process.env.GG_SINGLE_WRITER !== 'off') singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
+    // Before any transaction, migrations included: Payload otherwise reports a failed COMMIT as success.
+    reportFailedCommits(payload.db)
     // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
     await payload.db.migrate({ migrations: migrations as unknown as Migration[] })
     // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.

@@ -16,6 +16,9 @@
  *
  * A transaction that waits more than `waitMs` for its turn fails with DatabaseBusyError instead of
  * hanging; the usual cause is a second transaction started inside a first without sharing it.
+ *
+ * A second fix lives here too: reportFailedCommits, so that a COMMIT that fails is not reported as
+ * a success.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 
@@ -51,6 +54,125 @@ export class DatabaseBusyError extends Error {
   constructor(waitMs: number) {
     super(`The database is busy: another write has been open for more than ${Math.round(waitMs / 1000)} seconds.`)
     this.name = 'DatabaseBusyError'
+  }
+}
+
+type CommitOutcome = { failure?: { error: unknown } }
+type TransactionId = number | string
+
+/** The parts of Payload's drizzle adapter that a transaction goes through. */
+type CommitReportingDb = {
+  drizzle: { transaction: (work: (tx: unknown) => Promise<unknown>, config?: unknown) => Promise<unknown> }
+  beginTransaction: (...args: unknown[]) => Promise<TransactionId | null>
+  commitTransaction: (id: TransactionId | Promise<TransactionId>) => Promise<void>
+  rollbackTransaction: (id: TransactionId | Promise<TransactionId>) => Promise<void>
+  migrate: (...args: unknown[]) => Promise<void>
+  payload: { logger: { info: (...args: unknown[]) => void } }
+  __ggReportsFailedCommits?: true
+}
+
+/** The line Payload's migrate logs once a migration's up() has returned, which is BEFORE its COMMIT. */
+const saysMigrated = (line: unknown): boolean => {
+  const message = typeof line === 'string' ? line : (line as { msg?: unknown } | null)?.msg
+  return typeof message === 'string' && message.startsWith('Migrated:')
+}
+
+/**
+ * Makes `payload.db.commitTransaction` reject when the COMMIT fails.
+ *
+ * The bug: Payload's beginTransaction runs the whole transaction inside `drizzle.transaction()` and
+ * catches its rejection only to report a failure to BEGIN. A COMMIT that failed (disk full, I/O
+ * error, busy, a deferred foreign key) was rolled back and then swallowed, so commitTransaction
+ * resolved: creates, updates and deletes reported success with nothing stored, and a migration
+ * logged "Migrated" and let the next one run. It does not depend on the single writer.
+ *
+ * So the rejection is noted where it still exists, on drizzle's transaction, and thrown by the
+ * commit of that same transaction. It counts only once the work had finished, which is when COMMIT
+ * is what failed; a rollback rejects too and stays quiet. Install it before the first transaction
+ * (migrations included). An adapter it does not recognise stops start-up.
+ *
+ * It also holds back each migration's "Migrated:" log line until that migration has committed.
+ *
+ * All of this leans on how Payload and drizzle are written now: tests/int/commit-failure-pin
+ * fails when an upgrade changes that (docs/upstream/payload-commit-failure.md).
+ */
+export function reportFailedCommits(adapter: unknown): void {
+  const db = adapter as CommitReportingDb
+  if (db.__ggReportsFailedCommits) return
+  for (const name of ['beginTransaction', 'commitTransaction', 'rollbackTransaction', 'migrate'] as const) {
+    if (typeof db[name] !== 'function') throw new Error(`reportFailedCommits: the database adapter has no ${name}`)
+  }
+  if (typeof db.drizzle?.transaction !== 'function') throw new Error('reportFailedCommits: the database adapter has no drizzle.transaction')
+  db.__ggReportsFailedCommits = true
+
+  // Which outcome the drizzle transaction being started belongs to.
+  const starting = new AsyncLocalStorage<CommitOutcome>()
+  const outcomes = new Map<TransactionId, CommitOutcome>()
+
+  const transaction = db.drizzle.transaction.bind(db.drizzle)
+  db.drizzle.transaction = (work, config) => {
+    const outcome = starting.getStore()
+    let committing = false
+    return transaction(async (tx) => {
+      const result = await work(tx)
+      committing = true
+      return result
+    }, config).catch((error: unknown) => {
+      if (committing && outcome) outcome.failure = { error }
+      throw error
+    })
+  }
+
+  const begin = db.beginTransaction.bind(db)
+  db.beginTransaction = async (...args) => {
+    const outcome: CommitOutcome = {}
+    const id = await starting.run(outcome, () => begin(...args))
+    if (id !== null) outcomes.set(id, outcome)
+    return id
+  }
+
+  // "Migrated:" lines waiting for their commit; null outside migrate().
+  let held: unknown[][] | null = null
+  let writeHeld: (line: unknown[]) => void = () => undefined
+
+  const commit = db.commitTransaction.bind(db)
+  db.commitTransaction = async (incoming) => {
+    const id = await incoming
+    const outcome = outcomes.get(id)
+    outcomes.delete(id)
+    await commit(id) // resolves only once drizzle's transaction has settled, either way
+    if (outcome?.failure) {
+      held?.splice(0)
+      throw outcome.failure.error
+    }
+    held?.splice(0).forEach(writeHeld)
+  }
+
+  const rollback = db.rollbackTransaction.bind(db)
+  db.rollbackTransaction = async (incoming) => {
+    const id = await incoming
+    outcomes.delete(id)
+    held?.splice(0)
+    await rollback(id)
+  }
+
+  const migrate = db.migrate.bind(db)
+  db.migrate = async (...args) => {
+    const logger = db.payload.logger
+    const info = logger.info
+    const lines: unknown[][] = []
+    held = lines
+    writeHeld = (line) => info.apply(logger, line)
+    logger.info = (...line) => {
+      if (saysMigrated(line[0])) lines.push(line)
+      else info.apply(logger, line)
+    }
+    try {
+      await migrate(...args)
+    } finally {
+      held = null
+      logger.info = info
+    }
   }
 }
 
@@ -122,7 +244,12 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
     const finish = async (sql: 'COMMIT' | 'ROLLBACK') => {
       if (!open) return
       try {
-        await writer.execute(sql)
+        // COMMIT goes through exec (executeMultiple), never a prepared statement: libsql 0.4.7
+        // leaves a prepared COMMIT that failed un-reset, ROLLBACK or not. This one connection then
+        // keeps its old snapshot, and as soon as anyone else writes, every later BEGIN fails with
+        // SQLITE_BUSY_SNAPSHOT and its reads are stale, until a restart.
+        if (sql === 'COMMIT') await writer.executeMultiple(sql)
+        else await writer.execute(sql)
       } catch (e) {
         // A failed COMMIT leaves SQLite inside the transaction. This connection is shared by every
         // later transaction, so end it now or nothing could ever be written again.
