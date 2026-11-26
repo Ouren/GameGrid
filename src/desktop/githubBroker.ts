@@ -73,8 +73,11 @@ export interface GithubBrokerDeps {
 }
 
 export interface MainGithubBroker extends GitHubBroker {
-  /** Sets the App's client id, only if `confirm` says yes. Signs out accounts on another App. */
-  changeClientId(id: unknown, confirm: (id: string) => Promise<boolean>): Promise<'saved' | 'cancelled' | 'invalid'>
+  /**
+   * Sets the App's client id, only if `confirm` says yes. Signs out accounts that aren't known to be
+   * on the new App. 'busy': a change is already in progress.
+   */
+  changeClientId(id: unknown, confirm: (id: string) => Promise<boolean>): Promise<'saved' | 'cancelled' | 'invalid' | 'busy'>
   /** Before quit: retries a token write that failed. */
   flush(): Promise<boolean>
 }
@@ -94,6 +97,8 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
   const identified = new Set<string>()
   /** True while the client id is being changed: no sign-in may start on the old App. */
   let changing = false
+  /** True from the question about a new client id until the change is finished. */
+  let asking = false
   const gen = (id: string) => generations.get(id) ?? 0
   const bump = (id: string) => {
     generations.set(id, gen(id) + 1)
@@ -226,7 +231,11 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     const current = deps.clientId.get()
     if (current) {
       for (const [id, a] of accounts) {
-        if (a.clientId && a.clientId !== current && (a.tokens || a.state === 'signed-in')) {
+        if (!a.clientId && a.tokens) {
+          // A migrated sign-in belongs to the App configured now; remember it, so a later change shows.
+          a.clientId = current
+          await store.save()
+        } else if (a.clientId && a.clientId !== current && (a.tokens || a.state === 'signed-in')) {
           bump(id)
           await needsSignIn(a)
         }
@@ -436,7 +445,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     else if (!(await store.save())) throw new GitHubError('store_unavailable')
   }
 
-  return {
+  const api: MainGithubBroker = {
     async isConfigured() {
       return !!deps.clientId.get()
     },
@@ -508,45 +517,59 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     async changeClientId(value, confirm) {
       const next = typeof value === 'string' ? value.trim() : ''
       if (!isClientId(next)) return 'invalid'
-      if (!(await confirm(next))) return 'cancelled'
-      if (changing) return 'cancelled'
-      const before = deps.clientId.get()
-      if (deps.clientId.preview(next) === before) {
-        deps.clientId.set(next) // nothing changes now (the environment variable wins)
-        return 'saved'
-      }
-      const after = deps.clientId.preview(next)
-      // Old sign-ins go first. The new id is saved only once none of them can survive on disk; if
-      // that fails, this throws and the old id stays.
-      changing = true
+      // One at a time, from the question on: the user is never asked about a change that can't happen.
+      if (asking) return 'busy'
+      asking = true
       try {
-        flows.clear()
-        starts.set(DEFAULT_ACCOUNT_ID, (starts.get(DEFAULT_ACCOUNT_ID) ?? 0) + 1)
-        let accounts: Map<string, StoredAccount> | undefined
-        try {
-          accounts = await store.load()
-        } catch {
-          accounts = undefined
-        }
-        if (!accounts) {
-          // Locked or unreadable: it can't be checked, so it goes. Deleting needs no encryption.
-          bump(DEFAULT_ACCOUNT_ID)
-          store.erase()
-        } else {
-          for (const [id, a] of [...accounts]) {
-            const owner = a.clientId ?? before // a migrated account may have no id of its own yet
-            if (owner !== undefined && owner !== after) await signOut(id)
-          }
-          // What's in memory isn't proof of what's on disk (an earlier erase may have failed), so
-          // with nothing to keep, the files are deleted again here.
-          if (accounts.size === 0) store.erase()
-          else store.removeSetAside()
-        }
-        deps.clientId.set(next)
+        if (!(await confirm(next))) return 'cancelled'
+        await apply(next)
+        return 'saved'
       } finally {
-        changing = false
+        asking = false
       }
-      return 'saved'
     },
   }
+
+  /** Changes the id the user confirmed. */
+  async function apply(next: string): Promise<void> {
+    const before = deps.clientId.get()
+    const after = deps.clientId.preview(next)
+    if (after === before) {
+      deps.clientId.set(next) // nothing changes now (the environment variable wins)
+      return
+    }
+    // Old sign-ins go first. The new id is saved only once none of them can survive on disk; if
+    // that fails, this throws and the old id stays.
+    changing = true
+    try {
+      flows.clear()
+      starts.set(DEFAULT_ACCOUNT_ID, (starts.get(DEFAULT_ACCOUNT_ID) ?? 0) + 1)
+      let accounts: Map<string, StoredAccount> | undefined
+      try {
+        accounts = await store.load()
+      } catch {
+        accounts = undefined
+      }
+      if (!accounts) {
+        // Locked or unreadable: it can't be checked, so it goes. Deleting needs no encryption.
+        bump(DEFAULT_ACCOUNT_ID)
+        store.erase()
+      } else {
+        // A migrated account has no id of its own to compare, so it goes too: it was signed in with
+        // an App we can't name.
+        for (const [id, a] of [...accounts]) {
+          if (a.clientId !== after) await signOut(id)
+        }
+        // What's in memory isn't proof of what's on disk (an earlier erase may have failed), so
+        // with nothing to keep, the files are deleted again here.
+        if (accounts.size === 0) store.erase()
+        else store.removeSetAside()
+      }
+      deps.clientId.set(next)
+    } finally {
+      changing = false
+    }
+  }
+
+  return api
 }

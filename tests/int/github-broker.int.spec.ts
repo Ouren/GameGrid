@@ -7,7 +7,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { LEGACY_FILE, STORE_FILE } from '@/desktop/githubAccountStore'
+import { createAccountStore, LEGACY_FILE, STORE_FILE } from '@/desktop/githubAccountStore'
 import { CONFIG_FILE } from '@/desktop/githubClientId'
 import { decideMockBase } from '@/desktop/githubMockBase'
 import { createIpcBroker, handleBrokerMessage, isBrokerMessage, type ParentPort } from '@/desktop/ipcBroker'
@@ -156,10 +156,11 @@ describe('races and failures found in review', () => {
     expect(await t.broker.pollSignIn(ID)).toEqual({ status: 'none' })
   })
 
-  it('setting a first client id keeps a migrated sign-in', async () => {
+  it('an id change drops a migrated sign-in, even when no id was configured before', async () => {
     const t = setup({ account: { kind: 'github-app', state: 'signed-in', login: 'test-user', tokens: { accessToken: FAKE_TOKEN } }, clientId: undefined })
-    await t.broker.changeClientId(OTHER, async () => true)
-    expect(await t.tokens()).toEqual({ accessToken: FAKE_TOKEN })
+    expect(await t.broker.changeClientId(OTHER, async () => true)).toBe('saved')
+    expect(await t.tokens()).toBeNull()
+    expect(fs.existsSync(path.join(t.dir, STORE_FILE))).toBe(false)
   })
 
   it('a repeat sign-in that cannot be saved keeps the previous one', async () => {
@@ -257,7 +258,7 @@ describe('sign-out sticks (security review)', () => {
 
   it.each([
     ['no account is kept', null],
-    ['a migrated account is kept', { kind: 'github-app' as const, state: 'signed-in' as const, login: 'test-user', tokens: { accessToken: FAKE_TOKEN } }],
+    ['an account of the new App is kept', { ...signedInAccount(), clientId: 'another-client-id' }],
   ])('a client id change removes set-aside token files when %s', async (_name, account) => {
     const t = setup({ account, clientId: undefined })
     const copies = [`${STORE_FILE}.unreadable`, `${LEGACY_FILE}.unreadable`].map((f) => path.join(t.dir, f))
@@ -335,6 +336,117 @@ describe('sign-out sticks (security review)', () => {
     expect(await t.broker.pollSignIn(ID)).toEqual({ status: 'none' })
     await t.broker.accounts()
     expect(await t.tokens()).toBeNull()
+  })
+})
+
+describe('broker follow-ups', () => {
+  const OTHER = 'another-client-id'
+
+  it('a locked temp file during sign-out neither brings the tokens back nor stays for good', async () => {
+    let renameFails = true
+    let tempLocked = true
+    const retrying = deferred()
+    const io = {
+      ...fs,
+      renameSync: (a: fs.PathLike, b: fs.PathLike) => {
+        if (renameFails) {
+          renameFails = false // the next try, after the sign-out, would succeed
+          retrying.resolve()
+          throw Object.assign(new Error('scanner'), { code: 'EPERM' })
+        }
+        fs.renameSync(a, b)
+      },
+      rmSync: (f: fs.PathLike, o?: fs.RmOptions) => {
+        if (tempLocked && String(f).endsWith('.tmp')) throw Object.assign(new Error('scanner'), { code: 'EBUSY' })
+        fs.rmSync(f, o)
+      },
+    }
+    const t = setup({ account: rotating(), io })
+    t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
+    t.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['success']))
+    await t.broker.startSignIn(ID)
+    t.advance(5000)
+    const poll = t.broker.pollSignIn(ID)
+    await retrying.promise
+    await expect(t.broker.signOut(ID)).rejects.toMatchObject({ kind: 'store_unavailable' })
+    expect(await poll).toEqual({ status: 'none' })
+    expect(await t.tokens()).toBeNull()
+    // Everything that could be deleted is gone, the token file included.
+    expect(fs.existsSync(path.join(t.dir, STORE_FILE))).toBe(false)
+    tempLocked = false
+    expect(await t.broker.flush()).toBe(true)
+    expect(fs.readdirSync(t.dir)).toEqual([CONFIG_FILE])
+  })
+
+  it('a deletion still owed never removes a newer sign-in', async () => {
+    let locked = true
+    const io = {
+      ...fs,
+      rmSync: (f: fs.PathLike, o?: fs.RmOptions) => {
+        if (locked && String(f).endsWith(STORE_FILE)) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+        fs.rmSync(f, o)
+      },
+    }
+    const t = setup({ io })
+    await expect(t.broker.signOut(ID)).rejects.toMatchObject({ kind: 'store_unavailable' })
+    t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
+    t.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['success']))
+    await t.broker.startSignIn(ID)
+    t.advance(5000)
+    expect(await t.broker.pollSignIn(ID)).toEqual({ status: 'authorized' })
+    locked = false
+    await t.broker.flush()
+    await t.broker.accounts()
+    expect(fs.existsSync(path.join(t.dir, STORE_FILE))).toBe(true)
+    expect(await t.tokens()).toMatchObject({ accessToken: FAKE_TOKEN })
+  })
+
+  it.each([STORE_FILE, LEGACY_FILE])('a sign-out before anything was loaded sticks while %s is held, and after a restart', async (held) => {
+    let locked = true
+    const io = {
+      ...fs,
+      rmSync: (f: fs.PathLike, o?: fs.RmOptions) => {
+        if (locked && String(f).endsWith(held)) throw Object.assign(new Error('scanner'), { code: 'EBUSY' })
+        fs.rmSync(f, o)
+      },
+    }
+    let canDecrypt = false
+    const cipher = { ...testCipher, isEncryptionAvailable: () => canDecrypt }
+    const t = setup({ account: held === STORE_FILE ? signedInAccount() : null, cipher, io })
+    if (held === LEGACY_FILE) fs.writeFileSync(path.join(t.dir, LEGACY_FILE), testCipher.encryptString(JSON.stringify({ accessToken: FAKE_TOKEN })))
+    await expect(t.broker.signOut(ID)).rejects.toMatchObject({ kind: 'store_unavailable' })
+    canDecrypt = true
+    expect(await t.broker.accounts()).toEqual([])
+    // A restart while the file is still held.
+    const again = createAccountStore(t.dir, testCipher, io)
+    expect([...(await again.load()).values()].filter((a) => a.tokens)).toEqual([])
+    locked = false
+    await t.broker.flush()
+    expect(fs.existsSync(path.join(t.dir, held))).toBe(false)
+  })
+
+  it('a migrated sign-in takes the configured id, so a later change outside the app is noticed', async () => {
+    const t = setup({ account: { kind: 'github-app', state: 'signed-in', login: 'test-user', tokens: { accessToken: FAKE_TOKEN } } })
+    expect(await t.broker.accounts()).toMatchObject([{ state: 'signed-in' }])
+    t.clientId.set(OTHER) // the file edited by hand
+    await expect(t.broker.request(get())).rejects.toMatchObject({ kind: 'unauthorized' })
+    expect(t.gh.requests).toEqual([])
+  })
+
+  it('a second client id change is told one is in progress, without asking the user', async () => {
+    const t = setup()
+    const gate = deferred()
+    const first = t.broker.changeClientId(OTHER, async () => {
+      await gate.promise
+      return true
+    })
+    const confirm = vi.fn(async () => true)
+    expect(await t.broker.changeClientId('a-third-client-id', confirm)).toBe('busy')
+    expect(confirm).not.toHaveBeenCalled()
+    gate.resolve()
+    expect(await first).toBe('saved')
+    expect(t.clientId.get()).toBe(OTHER)
+    expect(await t.broker.changeClientId('a-third-client-id', confirm)).toBe('saved')
   })
 })
 
