@@ -11,6 +11,7 @@
  * worker. With no worker (dev, or one that cannot start), the plain fallback is used: remote text is
  * still shown, only not formatted.
  */
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 
@@ -27,23 +28,35 @@ const BOOT_TIMEOUT_MS = 10_000
 /** Counts, for tests and diagnostics. */
 export const markdownStats = { parses: 0, timeouts: 0, fallbacks: 0, workerStarts: 0 }
 
-type Pending = { id: number; resolve: (v: unknown) => void; reject: (e: unknown) => void }
+/** Who asked: a person waiting on the screen goes before the background sync (lead round-2 review). */
+export type ParsePriority = 'user' | 'background'
 
-/** One worker, one parse at a time; a parse past the limit terminates it. */
+/** Tuning, changed only by tests. */
+export const markdownWorkerTuning = { bootTimeoutMs: BOOT_TIMEOUT_MS }
+
+type Pending = { id: number; worker: Worker; resolve: (v: unknown) => void; reject: (e: unknown) => void }
+type Job = { markdown: string; timeoutMs: number; resolve: (v: unknown) => void; reject: (e: unknown) => void }
+
+/**
+ * One worker, one parse at a time, in two lanes: user parses first, then background ones. A parse
+ * past its limit terminates the worker, and so does a start-up past BOOT_TIMEOUT_MS.
+ */
 class MarkdownWorker {
   private worker?: Worker
   private ready?: Promise<void>
   private pending?: Pending
   private nextId = 0
-  private queue: Promise<unknown> = Promise.resolve()
+  private readonly lanes: Record<ParsePriority, Job[]> = { user: [], background: [] }
+  private running = false
 
   constructor(private readonly script: string) {}
 
-  /** Runs one parse after the ones before it. Rejects on a timeout or any worker failure. */
-  parse(markdown: string, timeoutMs: number): Promise<unknown> {
-    const run = this.queue.then(() => this.runOne(markdown, timeoutMs))
-    this.queue = run.catch(() => undefined)
-    return run
+  /** Queues one parse. Rejects on a timeout or any worker failure. */
+  parse(markdown: string, timeoutMs: number, priority: ParsePriority): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      this.lanes[priority].push({ markdown, timeoutMs, resolve, reject })
+      void this.drain()
+    })
   }
 
   async close(): Promise<void> {
@@ -52,13 +65,38 @@ class MarkdownWorker {
     await w?.terminate().catch(() => undefined)
   }
 
+  private async drain(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    try {
+      for (let job = this.next(); job; job = this.next()) {
+        try {
+          job.resolve(await this.runOne(job.markdown, job.timeoutMs))
+        } catch (e) {
+          job.reject(e)
+        }
+      }
+    } finally {
+      this.running = false
+    }
+  }
+
+  private next(): Job | undefined {
+    return this.lanes.user.shift() ?? this.lanes.background.shift()
+  }
+
   private start(): Promise<void> {
     if (this.ready && this.worker) return this.ready
     markdownStats.workerStarts++
     const worker = new Worker(this.script, { resourceLimits: { maxOldGenerationSizeMb: 256 } })
     this.worker = worker
     this.ready = new Promise<void>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('markdown worker did not start')), BOOT_TIMEOUT_MS)
+      const t = setTimeout(() => {
+        // A worker that never says it is ready is stopped and forgotten: the next parse starts a new one.
+        if (this.worker === worker) this.reset()
+        void worker.terminate().catch(() => undefined)
+        reject(new Error('markdown worker did not start'))
+      }, markdownWorkerTuning.bootTimeoutMs)
       worker.on('message', (m: { ready?: boolean; id?: number; ok?: boolean; result?: unknown; error?: { message?: string } }) => {
         if (m.ready) {
           clearTimeout(t)
@@ -66,7 +104,7 @@ class MarkdownWorker {
           return
         }
         const p = this.pending
-        if (!p || p.id !== m.id) return
+        if (!p || p.worker !== worker || p.id !== m.id) return
         this.pending = undefined
         if (m.ok) p.resolve(m.result)
         else p.reject(new Error(m.error?.message ?? 'parse failed'))
@@ -75,8 +113,12 @@ class MarkdownWorker {
         clearTimeout(t)
         reject(e)
         if (this.worker === worker) this.reset()
-        this.pending?.reject(e instanceof Error ? e : new Error('markdown worker stopped'))
-        this.pending = undefined
+        // Only this worker's own parse fails: a late exit of an old worker leaves the new one alone.
+        const p = this.pending
+        if (p?.worker === worker) {
+          this.pending = undefined
+          p.reject(e instanceof Error ? e : new Error('markdown worker stopped'))
+        }
       }
       worker.on('error', die)
       worker.on('exit', () => die(new Error('markdown worker exited')))
@@ -98,12 +140,13 @@ class MarkdownWorker {
         markdownStats.timeouts++
         this.reset()
         void worker.terminate().catch(() => undefined)
-        reject(new Error('markdown parse timed out'))
+        reject(new TimedOut())
         // A fresh worker starts now, so the next parse does not wait for it to load.
         void this.start().catch(() => undefined)
       }, timeoutMs)
       this.pending = {
         id,
+        worker,
         resolve: (v) => (clearTimeout(timer), resolve(v)),
         reject: (e) => (clearTimeout(timer), reject(e)),
       }
@@ -116,6 +159,27 @@ class MarkdownWorker {
     this.ready = undefined
   }
 }
+
+class TimedOut extends Error {
+  constructor() {
+    super('markdown parse timed out')
+  }
+}
+
+/**
+ * Bodies whose parse ran out of time, by checksum: they go straight to the plain text until they
+ * change, so one hostile issue costs the worker its time once, not on every sync (lead round-2
+ * review). Bounded: the oldest are forgotten first.
+ */
+const TIMED_OUT_MAX = 2000
+const timedOut = new Set<string>()
+const checksum = (md: string) => createHash('sha256').update(md).digest('base64')
+function rememberTimedOut(key: string) {
+  timedOut.add(key)
+  if (timedOut.size > TIMED_OUT_MAX) timedOut.delete(timedOut.values().next().value as string)
+}
+/** For tests. */
+export const forgetTimedOutBodies = () => timedOut.clear()
 
 const G = globalThis as unknown as { __ggMarkdownWorker?: { dir: string; w: MarkdownWorker } }
 
@@ -146,17 +210,21 @@ const plain = (md: string) => {
  * parses on the calling thread: costly text, a parse past PARSE_TIMEOUT_MS, a worker failure or no
  * worker at all give the plain fallback.
  */
-export async function bodyToDocSafe(markdown: string, timeoutMs = PARSE_TIMEOUT_MS): Promise<NoteDoc | null> {
+export async function bodyToDocSafe(markdown: string, opts: number | { timeoutMs?: number; priority?: ParsePriority } = {}): Promise<NoteDoc | null> {
+  const { timeoutMs = PARSE_TIMEOUT_MS, priority = 'background' } = typeof opts === 'number' ? { timeoutMs: opts } : opts
   const md = sliceWhole(String(markdown ?? ''), MARKDOWN_MAX)
   if (!md.trim()) return null
   if (!markdownIsTame(md)) return plain(md)
   const w = worker()
   if (!w) return plain(md)
+  const key = checksum(md)
+  if (timedOut.has(key)) return plain(md)
   try {
     markdownStats.parses++
-    const doc = await w.parse(md, timeoutMs)
+    const doc = await w.parse(md, timeoutMs, priority)
     return doc ? validateNoteBody(doc) : null
-  } catch {
+  } catch (e) {
+    if (e instanceof TimedOut) rememberTimedOut(key)
     return plain(md)
   }
 }

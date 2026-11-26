@@ -323,8 +323,9 @@ describe('the parse runs in a worker with a hard time limit (round 3, part A)', 
     expect(performance.now() - started).toBeLessThan(PARSE_TIMEOUT_MS)
     expect(slow).toEqual(bodyToDoc(text))
     expect(markdownStats.timeouts).toBe(before.timeouts + 1)
-    // The next parse starts a fresh worker and formats as usual.
-    const next = await bodyToDocSafe(text)
+    // The next parse (of another body: this one is now remembered as too slow) uses the fresh
+    // worker that started at once, and formats as usual.
+    const next = await bodyToDocSafe(text + '\n- one more')
     expect(markdownStats.workerStarts).toBe(before.workerStarts + 1)
     expect(types(next).has('bulletList')).toBe(true)
     expect(JSON.stringify(next)).toContain('item 399')

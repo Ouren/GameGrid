@@ -12,7 +12,7 @@ import { chunked, inTransaction } from '../../model/tx'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
 import type { NoteDoc } from '../../model/noteBody'
-import { bodyToDocSafe, mirrorBodyDoc } from '../markdownBody'
+import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBody'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { ProviderError } from '../providers/types'
@@ -172,7 +172,7 @@ export type PreparedItem = RemoteItemData & { bodyDoc?: NoteDoc | null }
  * runs in a worker with a time limit (markdownBody.ts), and no transaction waits on it. A body the
  * mirror already holds unchanged is not parsed again.
  */
-export async function prepareBodies(payload: Payload, connectionId: number, items: RemoteItemData[]): Promise<PreparedItem[]> {
+export async function prepareBodies(payload: Payload, connectionId: number, items: RemoteItemData[], priority: ParsePriority = 'background'): Promise<PreparedItem[]> {
   if (!items.length) return items
   const out: PreparedItem[] = []
   for (const part of chunked(items, 100)) {
@@ -181,7 +181,10 @@ export async function prepareBodies(payload: Payload, connectionId: number, item
     for (const item of part) {
       const doc = byRemote.get(item.remoteId)
       const same = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
-      out.push(same ? item : { ...item, bodyDoc: await bodyToDocSafe(String(item.bodyMarkdown ?? '')) })
+      out.push(same ? item : { ...item, bodyDoc: await bodyToDocSafe(String(item.bodyMarkdown ?? ''), { priority }) })
+      // A body the pre-check refuses is made into plain text right here, on this thread: let other
+      // requests run between items, so a page of long bodies never holds them all back (lead round 2, F1).
+      await new Promise((r) => setImmediate(r))
     }
   }
   return out
@@ -528,7 +531,7 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   if (!stored || stored.missing) {
     const got = await provider.get(String(conn.accountId), ref.repo, ref.number)
     if ('missing' in got) throw new SyncError(`No issue #${ref.number} in ${ref.repo}.`, 404)
-    fetched = (await prepareBodies(payload, conn.id, [got.item]))[0]
+    fetched = (await prepareBodies(payload, conn.id, [got.item], 'user'))[0] // someone is waiting: ahead of the sync
   }
   // Any mirror row for this issue, missing or not, may already be linked to another task (review 11).
   if (stored && (await one(payload, COLLECTIONS.links, { remoteItem: { equals: stored.id } }))) throw new SyncError('That issue is already linked to another task.', 409)
