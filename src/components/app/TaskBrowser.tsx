@@ -9,6 +9,7 @@ import { TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, fileViews, readTaskFilt
 import type { TaskFilterGroup, TaskView } from '@/prefs/filterState'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
+import { Hint } from './PageHeader'
 import { SavedViews } from './SavedViews'
 import { TaskBoard } from './TaskBoard'
 import type { BoardBy } from './TaskBoard'
@@ -16,6 +17,7 @@ import { TaskFilterBar } from './TaskFilterBar'
 import type { TaskOptions } from './taskDetailView'
 import { countText, groupLabel, groupRows, loadedText, queryUrl, rowKeys } from './taskQueryView'
 import type { GroupCount, QueryPage, QueryRow } from './taskQueryView'
+import { Tip } from './Tip'
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueText, safeColor, statusWord } from './tasksView'
 
 type SortKey = (typeof TASK_SORT_KEYS)[number]
@@ -238,9 +240,11 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
           <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={TASK_BOARD_BYS.map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
         )}
         <SavedViews<TaskView> views={views} otherCount={fileViews(all).length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...next] })} />
-        <Button variant="default" data-testid="tasks-refresh" onClick={reload}>
-          Refresh
-        </Button>
+        <Tip label="Load the list again to pick up changes made elsewhere">
+          <Button variant="default" data-testid="tasks-refresh" onClick={reload}>
+            Refresh
+          </Button>
+        </Tip>
       </Group>
       <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
 
@@ -265,9 +269,12 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
       ) : !fresh ? null : state.layout === 'board' ? (
         <TaskBoard by={state.boardBy} rows={fresh.rows} counts={fresh.groups} capped={fresh.capped} options={options} onMoved={moved} onStale={reload} />
       ) : !fresh.rows.length ? (
-        <Text size="sm" data-testid="task-empty">
-          {state.filter.clauses.length ? 'No tasks match these filters.' : 'No tasks yet.'}
-        </Text>
+        <>
+          <Text size="sm" data-testid="task-empty">
+            {state.filter.clauses.length ? 'No tasks match these filters.' : 'No tasks yet.'}
+          </Text>
+          <Hint>{state.filter.clauses.length ? 'Change or remove a filter to see more of this project\u2019s tasks.' : 'Use the New task button above to add the first one.'}</Hint>
+        </>
       ) : (
         <div style={{ overflowX: 'auto' }}>
           <Table aria-label="Tasks" data-testid="task-table">

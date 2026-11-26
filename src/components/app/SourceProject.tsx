@@ -36,7 +36,7 @@ export function SourceProject({ sourceId, sourceName, projectId, projects }: { s
   return (
     <Group gap="xs" wrap="nowrap" align="center">
       {value === null ? (
-        <span data-testid="source-unassigned" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '2px solid var(--mantine-color-orange-7)', borderRadius: 4, padding: '0 6px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
+        <span data-testid="source-unassigned" title="This folder belongs to no project yet"style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '2px solid var(--mantine-color-orange-7)', borderRadius: 4, padding: '0 6px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
           <span aria-hidden="true">{'▲'}</span> Unassigned
         </span>
       ) : null}

@@ -172,7 +172,7 @@ export function HistoryList({ url, withFiles = false, emptyText, refresh = 0 }: 
                     'unknown'
                   )}
                 </TableTd>
-                <TableTd style={{ whiteSpace: 'nowrap' }}>
+                <TableTd style={{ whiteSpace: 'nowrap' }} title={e.type === 'restored' ? 'A missing file that was found again' : undefined}>
                   <span aria-hidden="true" style={{ display: 'inline-block', width: 18, fontWeight: 700, color: kind.color }}>
                     {kind.icon}
                   </span>

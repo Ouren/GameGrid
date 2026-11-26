@@ -1,10 +1,12 @@
-import { Text, Title } from '@mantine/core'
+import { Group, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { GameIcon } from '@/components/app/GameIcon'
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
+import { Hint } from '@/components/app/PageHeader'
 import { TaskMiniList } from '@/components/app/TaskMiniList'
 import { dueText, localDay } from '@/components/app/tasksView'
 import config from '@/payload.config'
@@ -28,12 +30,16 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
       <Link className="gg-link" href="/milestones">
         Back to milestones
       </Link>
-      <Title order={1} mt="xs" mb="xs" data-testid="milestone-heading" style={{ overflowWrap: 'anywhere' }}>
-        {m.title}
-      </Title>
+      <Group gap="sm" mt="xs" mb="xs" wrap="nowrap">
+        <GameIcon name="milestone" size={32} />
+        <Title order={1} data-testid="milestone-heading" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+          {m.title}
+        </Title>
+      </Group>
       <Text size="sm" mb="sm" data-testid="milestone-due-text">
         {closed ? 'Closed' : 'Open'}. {m.dueOn ? `Due ${dueText(m.dueOn, closed ? 'done' : 'todo', today)}` : 'No due date'}.
       </Text>
+      {m.total ? null : <Hint>To add work to this milestone, open a task and choose it in the Milestone field.</Hint>}
       <div style={{ maxWidth: 420, marginBottom: 12 }}>
         <MilestoneProgress done={m.done} total={m.total} label={m.title} />
       </div>

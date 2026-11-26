@@ -30,6 +30,7 @@ import {
   REL,
   writePreviewProject,
 } from '../helpers/fixturesPreview'
+import { HIDE_VIEWPORT_OVERLAYS } from '../helpers/viewportOverlays'
 
 function packagedExecutable(): string {
   const latest = path.resolve('release', 'latest.txt')
@@ -164,7 +165,7 @@ test('GameMaker sprite page animates through its three frame colours', { tag: '@
   await expect
     .poll(
       async () => {
-        const shot = await preview.screenshot()
+        const shot = await preview.screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
         shots.push(shot)
         if (shots.length <= 12) fs.writeFileSync(testInfo.outputPath(`sprite-${shots.length}.png`), shot)
         const dom = await dominantColor(shot)
@@ -201,13 +202,13 @@ test('Godot MeshInstance3D scene page renders the coloured cube', async ({}, tes
   await expect(preview).toHaveAttribute('data-kind', 'mesh')
   await expect(preview).toHaveAttribute('data-rendered', 'true')
 
-  let shot = await preview.screenshot()
+  let shot = await preview.screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
   let share = 0
   // The camera auto-fits and the first frames can be partial: wait for the cube to fill the view.
   await expect
     .poll(
       async () => {
-        shot = await preview.screenshot()
+        shot = await preview.screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
         share = await hueShare(shot, CUBE_COLOR)
         return share
       },

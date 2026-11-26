@@ -4,6 +4,7 @@ import { Button, Checkbox, Group, Text } from '@mantine/core'
 import React, { useState, useTransition } from 'react'
 
 import { exportSummary } from './reviewActions'
+import { Tip } from './Tip'
 
 /** "Export summary" for the versions in the current view. Builds the Markdown on the server and downloads it here. */
 export function ExportSummary({ review, q }: { review?: string; q?: string }) {
@@ -31,9 +32,11 @@ export function ExportSummary({ review, q }: { review?: string; q?: string }) {
   return (
     <div data-testid="export-summary">
       <Group gap="sm" align="center">
-        <Button variant="default" loading={pending} onClick={run} data-testid="export-summary-button">
-          Export summary
-        </Button>
+        <Tip label="Downloads a Markdown report of every version that matches the applied filter, including published outputs.">
+          <Button variant="default" loading={pending} onClick={run} data-testid="export-summary-button">
+            Export summary
+          </Button>
+        </Tip>
         <Checkbox size="xs" label="Include history" checked={history} onChange={(e) => setHistory(e.currentTarget.checked)} data-testid="export-include-history" />
         <Checkbox size="xs" label="Include notes" checked={notes} onChange={(e) => setNotes(e.currentTarget.checked)} data-testid="export-include-notes" />
       </Group>

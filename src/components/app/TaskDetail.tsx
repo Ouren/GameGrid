@@ -8,9 +8,11 @@ import React, { useState } from 'react'
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { FieldDef } from './CustomFieldsForm'
 import { searchFilesToAdd } from './assetActions'
+import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
 import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailView'
+import { Tip } from './Tip'
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, safeColor, statusWord } from './tasksView'
 
 const TITLE_MAX = 256
@@ -76,7 +78,7 @@ export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[]): R
   return out
 }
 
-function Checks({ legend, items, chosen, onChange, testId, color }: { legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean }) {
+function Checks({ legend, items, chosen, onChange, testId, color, emptyHint }: { emptyHint?: React.ReactNode; legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean }) {
   return (
     <fieldset data-testid={testId} style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>{legend}</legend>
@@ -97,7 +99,10 @@ function Checks({ legend, items, chosen, onChange, testId, color }: { legend: st
           ))}
         </Group>
       ) : (
-        <Text size="sm">None yet.</Text>
+        <>
+          <Text size="sm">None yet.</Text>
+          {emptyHint ? <Hint>{emptyHint}</Hint> : null}
+        </>
       )}
     </fieldset>
   )
@@ -128,6 +133,7 @@ function FilePicker({ files, onChange, error }: { files: TaskFile[]; onChange: (
           </li>
         ))}
       </ul>
+      <Hint>Files you link or unlink here are saved when you save the task.</Hint>
       <Group gap="xs" align="flex-end">
         <TextInput
           size="xs"
@@ -276,9 +282,9 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
               {errors.assignees}
             </Text>
           ) : null}
-          {moved ? null : <Checks legend="Labels" testId="task-labels" items={options.labels} chosen={d.labels} onChange={(labels) => set({ labels })} color />}
+          {moved ? null : <Checks legend="Labels" testId="task-labels" items={options.labels} chosen={d.labels} onChange={(labels) => set({ labels })} color emptyHint={<>Add labels for this project in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.</>} />}
           {task.owner ? (
-            <Text size="sm" data-testid="task-owner-text">
+            <Text size="sm" data-testid="task-owner-text" title="An older free-text owner field. It is read-only.">
               Owner (text): {task.owner}
             </Text>
           ) : null}
@@ -290,9 +296,13 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             </Alert>
           ) : null}
           <Group>
-            <Button type="submit" loading={busy} disabled={!dirty} data-testid="task-save">
-              Save task
-            </Button>
+            <Tip label="Nothing to save: no fields have changed" disabled={dirty}>
+              <span>
+                <Button type="submit" loading={busy} disabled={!dirty} data-testid="task-save">
+                  Save task
+                </Button>
+              </span>
+            </Tip>
             {confirming ? (
               <Group gap="xs" role="group" aria-label="Delete this task?">
                 <Text size="sm">Delete this task and its comments?</Text>
@@ -316,6 +326,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
         <Title order={2} size="h3" id="td-h" mb="xs">
           Description
         </Title>
+        {editingText ? <Hint>The description is saved with its own button, separately from the task fields above.</Hint> : null}
         {editingText ? (
           <RichTextEditor id="task-description-form" initial={task.description ?? undefined} placeholder="Describe the task" submitLabel="Save description" keepContent allowEmpty onSubmit={saveText} onCancel={() => setEditingText(false)} />
         ) : (

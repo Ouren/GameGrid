@@ -5,6 +5,8 @@ import React, { useCallback, useEffect, useState, useTransition } from 'react'
 
 import { deleteDefinition, listDefinitions, reorderDefinitions, saveDefinition } from './definitionActions'
 import type { DefinitionRow } from './definitionActions'
+import { Hint } from './PageHeader'
+import { Tip } from './Tip'
 
 const ENTITY_LABEL = { assets: 'Assets', versions: 'Versions', tasks: 'Tasks' } as const
 const TYPE_LABEL: Record<string, string> = { text: 'Text', number: 'Number', boolean: 'Yes / no', select: 'Choice from a list', date: 'Date', url: 'Web link (http or https)' }
@@ -109,7 +111,13 @@ export function FieldDefinitionsSettings() {
       />
 
       {rows === null ? <Text size="sm">Loading&hellip;</Text> : null}
-      {rows && rows.length === 0 ? <Text size="sm" mt="xs">No custom fields for {ENTITY_LABEL[entity].toLowerCase()} yet.</Text> : null}
+      {rows && rows.length === 0 ? (
+        <>
+          <Text size="sm" mt="xs">No custom fields for {ENTITY_LABEL[entity].toLowerCase()} yet.</Text>
+          <Hint>Use the button below to define one. It then appears on the forms for {ENTITY_LABEL[entity].toLowerCase()}.</Hint>
+        </>
+      ) : null}
+      {rows && rows.length > 1 ? <Hint>Forms show the fields in the order listed here.</Hint> : null}
       <Stack gap={4} component="ul" aria-label="Custom fields, in the order they are shown" mt="xs" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {(rows ?? []).map((r, i) => (
           <li key={r.id} data-testid="fd-row" data-key={r.key}>
@@ -144,9 +152,11 @@ export function FieldDefinitionsSettings() {
                   </Button>
                 </>
               ) : (
-                <Button size="compact-sm" variant="subtle" color="red" data-testid="fd-delete" aria-label={`Delete field ${r.label}`} onClick={() => setConfirming(r.id)}>
-                  Delete
-                </Button>
+                <Tip label="Asks first. Values already saved under this field stay in the data.">
+                  <Button size="compact-sm" variant="subtle" color="red" data-testid="fd-delete" aria-label={`Delete field ${r.label}`} onClick={() => setConfirming(r.id)}>
+                    Delete
+                  </Button>
+                </Tip>
               )}
             </Group>
           </li>
@@ -178,7 +188,7 @@ export function FieldDefinitionsSettings() {
               error={errors.key ? <span data-testid="fd-error-key" role="alert">{errors.key}</span> : undefined}
               onChange={(e) => setDraft({ ...draft, key: e.currentTarget.value })}
             />
-            <TextInput label="Label" data-testid="fd-label" value={draft.label} maxLength={120} error={errors.label ? <span data-testid="fd-error-label" role="alert">{errors.label}</span> : undefined} onChange={(e) => setDraft({ ...draft, label: e.currentTarget.value })} />
+            <TextInput label="Label" description="The name people see on the form." data-testid="fd-label" value={draft.label} maxLength={120} error={errors.label ? <span data-testid="fd-error-label" role="alert">{errors.label}</span> : undefined} onChange={(e) => setDraft({ ...draft, label: e.currentTarget.value })} />
             <NativeSelect label="Type" data-testid="fd-type" value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.currentTarget.value })} data={Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label }))} />
             {draft.type === 'select' ? (
               <Textarea

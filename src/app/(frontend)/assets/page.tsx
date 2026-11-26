@@ -1,8 +1,9 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
 import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { currentProjectId } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
 
@@ -16,11 +17,9 @@ export default async function AssetsPage() {
 
   return (
     <>
-      <Title order={1} mb="md">
-        Assets
-      </Title>
+      <PageHeader icon="asset" title="Assets" hint="The assets of the current project. An asset collects files into numbered versions that can be reviewed." />
       {res.docs.length === 0 ? (
-        <Text>No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</Text>
+        <Hint>No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</Hint>
       ) : (
         <Table aria-label="Assets" data-testid="assets-table">
           <TableThead>

@@ -15,6 +15,7 @@ import sharp from 'sharp'
 
 import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
 import { buildPbrGlb, clippedShares, meanBrightness, PBR_SPHERES, renderDifference } from '../helpers/fixturesPbr'
+import { HIDE_VIEWPORT_OVERLAYS } from '../helpers/viewportOverlays'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -116,7 +117,8 @@ async function canvasSettled(): Promise<void> {
 
 const shot = async (): Promise<Buffer> => {
   await canvasSettled()
-  return canvas().screenshot()
+  // The controls are drawn over the canvas: left out of the picture, so only the render is compared.
+  return canvas().screenshot({ style: HIDE_VIEWPORT_OVERLAYS })
 }
 
 /** The spheres' bounding box (set by the framing test); comparisons use it, since the spheres are a few percent of the canvas. */

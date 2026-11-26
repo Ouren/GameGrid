@@ -3,6 +3,7 @@
 import { Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
+import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
 import { setReviewToTask } from './taskSettingsActions'
 import { safeColor } from './tasksView'
@@ -44,7 +45,7 @@ function RowActions({ name, dirty, onSave, onDelete, deleteNote }: { name: strin
     </Group>
   ) : (
     <Group gap="xs">
-      <Button type="button" size="compact-md" variant="default" disabled={!dirty} aria-label={`Save ${name}`} onClick={onSave}>
+      <Button type="button" size="compact-md" variant="default" disabled={!dirty} aria-label={`Save ${name}`} title={dirty ? 'Save your changes to this row' : 'Nothing to save: this row has not been changed'} onClick={onSave}>
         Save
       </Button>
       <Button type="button" size="compact-md" variant="subtle" color="red" data-testid="task-setting-delete" aria-label={`Delete ${name}`} onClick={() => setConfirming(true)}>
@@ -189,6 +190,7 @@ export function TaskSettings({ projectId, projectName }: { projectId: number; pr
             <Title order={3} size="h4">
               Labels
             </Title>
+            {data.labels.length ? null : <Hint>No labels yet. Add one below to put it on this project&rsquo;s tasks.</Hint>}
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {data.labels.map((l) => (
                 <LabelItem key={l.id} row={l} onSave={(p) => void send(`/api/task-labels/${l.id}`, 'PATCH', p, 'Label saved.')} onDelete={() => void send(`/api/task-labels/${l.id}`, 'DELETE', undefined, 'Label deleted.')} />
@@ -216,6 +218,7 @@ export function TaskSettings({ projectId, projectName }: { projectId: number; pr
             <Title order={3} size="h4">
               Milestones
             </Title>
+            {data.milestones.length ? null : <Hint>None yet. A milestone groups tasks, with an optional due date. Add one below.</Hint>}
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {data.milestones.map((m) => (
                 <MilestoneItem key={m.id} row={m} onSave={(p) => void send(`/api/milestones/${m.id}`, 'PATCH', p, 'Milestone saved.')} onDelete={() => void send(`/api/milestones/${m.id}`, 'DELETE', undefined, 'Milestone deleted.')} />

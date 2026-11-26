@@ -4,6 +4,7 @@ import { Button, Group, Stack, Text, TextInput } from '@mantine/core'
 import React, { useState, useTransition } from 'react'
 
 import { addTag, hideTag, resetTag } from './tagActions'
+import { Tip } from './Tip'
 
 export interface EditableTag {
   name: string
@@ -27,13 +28,17 @@ export function TagEditor({ fileId, tags, hidden }: { fileId: number; tags: Edit
               {t.source === 'derived' ? 'derived from the file' : 'added by you'}
             </Text>
             {t.source === 'manual' ? (
-              <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Remove tag ${t.name}`} onClick={() => start(() => resetTag(fileId, t.name))}>
-                Remove
-              </Button>
+              <Tip label="Remove the tag you added">
+                <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Remove tag ${t.name}`} onClick={() => start(() => resetTag(fileId, t.name))}>
+                  Remove
+                </Button>
+              </Tip>
             ) : (
-              <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Hide tag ${t.name}`} onClick={() => start(() => hideTag(fileId, t.name))}>
-                Hide
-              </Button>
+              <Tip label="Hide this tag on this file. You can restore it.">
+                <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Hide tag ${t.name}`} onClick={() => start(() => hideTag(fileId, t.name))}>
+                  Hide
+                </Button>
+              </Tip>
             )}
           </Group>
         ))}

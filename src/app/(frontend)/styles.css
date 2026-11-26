@@ -65,6 +65,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* A heading is a whole word: it never splits mid-word, which also keeps its column at least that wide. */
+.mantine-Table-th {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 /* Resizable panels: the drag handle (a separator), collapsed rails, and the focus ring. */
 .gg-sep {
   /* A real width: the library sets flex-basis: auto inline, which beats a flex shorthand here and left the handle 0 px wide. */
@@ -141,4 +147,328 @@ body {
 .gg-debug:focus-visible {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: 2px;
+}
+
+/* ---- Shared look (UX pass) ------------------------------------------------------------------ */
+.gg-icon {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 4px;
+}
+
+.gg-page-header {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.gg-page-header-text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.gg-page-header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.gg-page-hint {
+  margin: 4px 0 0;
+  max-width: 75ch;
+  line-height: 1.5;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-page-header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.gg-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 75ch;
+  margin: 4px 0 8px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-hint > .gg-icon {
+  margin-top: 2px;
+}
+
+/* Plain HTML controls and content in the page. :where keeps specificity at zero, and :not([class])
+   leaves Mantine's and our own classed elements alone. */
+:where(main) :where(button:is(:not([class]), [class='']), select:is(:not([class]), [class='']), input:is(:not([class]), [class='']):not([type='checkbox'], [type='radio'], [type='range'], [type='color']), textarea:is(:not([class]), [class=''])) {
+  font: inherit;
+  font-size: 0.875rem;
+  min-height: 30px;
+  padding: 4px 10px;
+  color: var(--mantine-color-text);
+  background: var(--mantine-color-body);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 6px;
+}
+
+:where(main) :where(button:is(:not([class]), [class=''])) {
+  cursor: pointer;
+  background: var(--mantine-color-default);
+  font-weight: 500;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+:where(main) :where(button:is(:not([class]), [class='']):hover:not(:disabled)) {
+  background: var(--mantine-color-default-hover);
+  border-color: var(--mantine-primary-color-filled);
+}
+
+:where(main) :where(button:is(:not([class]), [class='']):disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+:where(main) :where(input[type='checkbox'], input[type='radio'], input[type='range']) {
+  accent-color: var(--mantine-primary-color-filled);
+}
+
+:where(main) :where(button:is(:not([class]), [class='']), select:is(:not([class]), [class='']), input:is(:not([class]), [class='']), textarea:is(:not([class]), [class='']), summary, a):focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
+:where(main) :where(summary) {
+  cursor: pointer;
+}
+
+:where(main) :where(h2, h3) {
+  line-height: 1.3;
+}
+
+:where(main) :where(table:not([class])) {
+  border-collapse: collapse;
+}
+
+:where(main) :where(table:not([class]) th, table:not([class]) td) {
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+:where(main) .mantine-Table-tbody .mantine-Table-tr:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+:where(main) :where(code:not([class])) {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--mantine-color-default-hover);
+}
+
+/* ---- 3D viewport overlays ------------------------------------------------------------------- */
+.gg-vp {
+  position: relative;
+  height: clamp(420px, 62vh, 640px);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.gg-vp-bar {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px;
+  color: #f1f3f5;
+  background: rgba(16, 18, 22, 0.86);
+  border: 1px solid #5c6370;
+  border-radius: 8px;
+}
+
+.gg-vp-tools {
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 68px);
+}
+
+.gg-vp-anim {
+  bottom: 40px;
+  left: 8px;
+  max-width: calc(100% - 28px);
+}
+
+.gg-vp-tool {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 6px;
+}
+
+.gg-vp-tool:hover {
+  background: #343a46;
+}
+
+/* A toggle is its checkbox, stretched invisibly over the icon. */
+.gg-vp-tool > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Pressed shows as a filled, outlined tile with a bar under it, not by colour alone. */
+.gg-vp-tool:has(> input:checked) {
+  background: #1c4f82;
+  border-color: #74c0fc;
+}
+
+.gg-vp-tool:has(> input:checked)::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  width: 16px;
+  height: 3px;
+  background: #fff;
+}
+
+.gg-vp-tool:focus-visible,
+.gg-vp-tool:has(> input:focus-visible),
+.gg-vp-bar select:focus-visible,
+.gg-vp-panel :is(summary, select, input):focus-visible {
+  outline: 2px solid #ffd43b;
+  outline-offset: 1px;
+}
+
+.gg-vp-bar select,
+.gg-vp-panel select {
+  min-height: 30px;
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  color: #f1f3f5;
+  background: #1c1f26;
+  border: 1px solid #5c6370;
+  border-radius: 6px;
+}
+
+.gg-vp-panel {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  /* The box around the closed button and open panel must not swallow clicks on the canvas or toolbar. */
+  pointer-events: none;
+}
+
+.gg-vp-panel > summary,
+.gg-vp-panel-body {
+  pointer-events: auto;
+}
+
+.gg-vp-panel > summary {
+  list-style: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+  background: rgba(16, 18, 22, 0.86);
+  border: 1px solid #5c6370;
+  border-radius: 8px;
+}
+
+.gg-vp-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.gg-vp-panel[open] > summary {
+  background: #1c4f82;
+  border-color: #74c0fc;
+}
+
+.gg-vp-panel-body {
+  box-sizing: border-box;
+  width: min(264px, calc(100cqw - 16px));
+  max-height: calc(clamp(420px, 62vh, 640px) - 108px);
+  margin-top: 6px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  color: #f1f3f5;
+  font-size: 0.8125rem;
+  background: rgba(16, 18, 22, 0.94);
+  border: 1px solid #5c6370;
+  border-radius: 8px;
+}
+
+.gg-vp-panel-body fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+
+.gg-vp-panel-body legend {
+  padding: 0 0 6px;
+  font-weight: 700;
+}
+
+.gg-vp-field {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.gg-vp-field input[type='range'] {
+  width: 100%;
+  min-width: 0;
+  accent-color: #74c0fc;
+}
+
+.gg-vp-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.gg-vp-hint {
+  position: absolute;
+  z-index: 1;
+  right: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  color: #f1f3f5;
+  background: rgba(16, 18, 22, 0.78);
+  border-radius: 6px;
+  pointer-events: none;
 }

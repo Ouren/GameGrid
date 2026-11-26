@@ -7,8 +7,10 @@ import React, { useState, useTransition } from 'react'
 
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { CustomValues, FieldDef } from './CustomFieldsForm'
+import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
 import { TASK_STATUS_LABEL } from './taskStatus'
+import { Tip } from './Tip'
 
 const STATUS_GLYPH: Record<string, string> = { todo: '○', 'in-progress': '◑', blocked: '■', done: '✓' }
 const STATUS_COLOR: Record<string, string> = { todo: 'gray', 'in-progress': 'blue', blocked: 'red', done: 'green' }
@@ -119,9 +121,13 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
           </Alert>
         ) : null}
         <Group>
-          <Button type="submit" loading={pending} disabled={!d.title.trim()} data-testid={editing ? 'task-save' : 'task-create'}>
-            {editing ? 'Save task' : 'Add task'}
-          </Button>
+          <Tip label="Type a title first" disabled={Boolean(d.title.trim())}>
+            <span>
+              <Button type="submit" loading={pending} disabled={!d.title.trim()} data-testid={editing ? 'task-save' : 'task-create'}>
+                {editing ? 'Save task' : 'Add task'}
+              </Button>
+            </span>
+          </Tip>
           {onCancel ? (
             <Button type="button" variant="subtle" onClick={onCancel} data-testid="task-cancel">
               Cancel
@@ -138,7 +144,7 @@ export function NewTask({ projectId, assets, versions, defs }: { projectId: numb
   const [open, setOpen] = useState(false)
   return (
     <div>
-      <Button variant="default" aria-expanded={open} data-testid="task-new" onClick={() => setOpen((o) => !o)} mb="xs">
+      <Button aria-expanded={open} data-testid="task-new" onClick={() => setOpen((o) => !o)} mb="xs">
         New task
       </Button>
       {open ? <TaskForm projectId={projectId} assets={assets} versions={versions} defs={defs} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} /> : null}
@@ -178,9 +184,12 @@ export function TaskList({ projectId, tasks, assets, versions, defs, fixed }: { 
         </Text>
       ) : null}
       {tasks.length === 0 ? (
-        <Text size="sm" data-testid="task-empty">
-          No tasks yet.
-        </Text>
+        <>
+          <Text size="sm" data-testid="task-empty">
+            No tasks yet.
+          </Text>
+          <Hint>{fixed ? 'Type a title above to add one. It is linked to this page automatically.' : 'Type a title above to add one.'}</Hint>
+        </>
       ) : (
         <ul aria-label="Tasks" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {tasks.map((t) => (

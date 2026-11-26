@@ -5,6 +5,15 @@ import React, { useCallback, useEffect, useState } from 'react'
 
 import { useRuntimeEvents } from './useRuntimeEvents'
 
+const STATE_TEXT: Record<string, string> = {
+  starting: 'Getting ready: waiting for a scan to finish',
+  watching: 'Watching the folder for changes',
+  offline: 'The folder cannot be reached right now',
+  error: 'GameGrid could not start watching this folder',
+  'not started': 'This folder is not being watched yet',
+  unknown: 'The status could not be read',
+}
+
 interface SourceStatus {
   id: string | number
   state: string
@@ -75,9 +84,14 @@ export function RuntimeStatus({ sourceId }: { sourceId: string }) {
 
   return (
     <span data-testid="runtime-status" data-state={state} data-phase={phase}>
-      <Badge color={color} variant="light" aria-label={`Source status: ${state}`}>
+      <Badge color={color} variant="light" aria-label={`Source status: ${state}`} title={STATE_TEXT[state]}>
         {state}
       </Badge>
+      {state === 'offline' || state === 'error' ? (
+        <Text span size="xs" ml="xs">
+          {STATE_TEXT[state]}
+        </Text>
+      ) : null}
       {progress ? (
         <span data-testid="scan-progress" style={{ display: 'inline-block', minWidth: 220, marginLeft: 8, verticalAlign: 'middle' }}>
           <Text size="xs" role="status" aria-live="polite">
@@ -90,9 +104,11 @@ export function RuntimeStatus({ sourceId }: { sourceId: string }) {
           {s.pendingAnalysis} waiting for analysis
         </Text>
       ) : null}
-      <Button size="compact-sm" variant="default" ml="xs" onClick={() => void rescan()} disabled={busy || !reached} data-testid="rescan" aria-label="Rescan this folder">
-        Rescan
-      </Button>
+      <span style={{ display: 'inline-block', marginLeft: 'var(--mantine-spacing-xs)' }}>
+          <Button size="compact-sm" variant="default" onClick={() => void rescan()} disabled={busy || !reached} data-testid="rescan" aria-label="Rescan this folder" title={!reached ? 'The status could not be read, so a rescan cannot be started' : busy ? 'This folder is busy. Rescan is available when it finishes.' : 'Check the folder on disk again for changes'}>
+          Rescan
+        </Button>
+      </span>
       {note ? (
         <Text span size="xs" ml="xs" role="status">
           {note}

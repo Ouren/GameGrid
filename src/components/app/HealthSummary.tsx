@@ -6,15 +6,21 @@ import React from 'react'
 import type { AuditListEntry } from '@/audits/types'
 
 import { countsText } from './auditView'
+import { GameIcon } from './GameIcon'
+import { Hint } from './PageHeader'
 import { NamingBadge } from './NamingBadge'
 import { NoProjectFolders } from './NoProjectFolders'
 
 export function HealthSummary({ projectName, audits, hasFolders }: { projectName: string; audits: AuditListEntry[]; hasFolders: boolean }) {
   return (
     <section aria-labelledby="health-h" data-testid="health-summary" style={{ marginTop: 24 }}>
-      <Title order={2} size="h3" id="health-h" mb="xs">
-        Health of {projectName}
-      </Title>
+      <Group gap="xs" mb="xs">
+        <GameIcon name="health" size={24} />
+        <Title order={2} size="h3" id="health-h">
+          Health of {projectName}
+        </Title>
+      </Group>
+      {hasFolders ? <Hint>From each audit&rsquo;s latest run. Open an audit to see its findings.</Hint> : null}
       {!hasFolders ? (
         // Old runs over no files would read as "Clear": a false all clear is worse than no summary.
         <NoProjectFolders />

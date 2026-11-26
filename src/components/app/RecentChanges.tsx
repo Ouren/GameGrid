@@ -7,6 +7,7 @@ import React, { useMemo, useState } from 'react'
 import { HistoryList } from './HistoryList'
 import { SINCE_CHOICES, recentUrl, sinceIso } from './recentQuery'
 import type { RecentFilters, SinceChoice } from './recentQuery'
+import { Tip } from './Tip'
 
 const TYPES = [
   { value: '', label: 'All changes' },
@@ -70,16 +71,18 @@ export function RecentChanges({ sources }: { sources: { id: string; name: string
             }}
           />
         ) : null}
-        <Button
-          variant="default"
-          data-testid="recent-refresh"
-          onClick={() => {
-            setClock(Date.now())
-            setRound((n) => n + 1)
-          }}
-        >
-          Refresh
-        </Button>
+        <Tip label="Read the list again, counting the chosen period from now">
+          <Button
+            variant="default"
+            data-testid="recent-refresh"
+            onClick={() => {
+              setClock(Date.now())
+              setRound((n) => n + 1)
+            }}
+          >
+            Refresh
+          </Button>
+        </Tip>
       </Group>
       <HistoryList refresh={round} url={url} withFiles emptyText={filters.source || filters.type || filters.since !== 'any' ? 'No changes match these filters.' : 'No changes yet. Add a folder on the Sources page and GameGrid records what happens to its files.'} />
     </Stack>

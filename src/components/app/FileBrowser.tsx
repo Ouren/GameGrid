@@ -25,6 +25,7 @@ import { TypeIcon } from './TypeIcon'
 import { FolderTree } from './FolderTree'
 import { FileNamingBadge } from './NamingBadge'
 import { TagChips } from './TagChips'
+import { Tip } from './Tip'
 import { useVisibleFiles } from './runtimeActivity'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
@@ -34,6 +35,8 @@ const PAGE = 60
 const SORT_LABELS: Record<(typeof SORT_KEYS)[number], string> = { name: 'Name', relPath: 'Path', size: 'Size', assetType: 'Type', mtimeMs: 'Modified' }
 const ROW_H = { compact: 28, comfortable: 36, spacious: 44 } as const
 const LIST_COLS = '24px 28px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(160px,3fr)'
+/** Space at both sides of the header and every row, so checkboxes and group arrows do not touch the list's edge. */
+const EDGE = { paddingInline: 10, boxSizing: 'border-box' } as const
 const CHECK_STYLE: React.CSSProperties = { width: 20, height: 20, margin: 2, cursor: 'pointer' }
 
 export function formatSize(n: number, mode: 'iec' | 'si'): string {
@@ -374,7 +377,7 @@ export function FileBrowser() {
         data-testid="file-row"
         data-file-id={r.id}
         {...common}
-        style={{ display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
+        style={{ ...EDGE, display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
       >
         <span role="gridcell">
           <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
@@ -410,7 +413,7 @@ export function FileBrowser() {
   const listArea = (
     <div ref={sizeRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       {fb.layout === 'list' ? (
-        <div role="toolbar" aria-label="Sort the list by column" data-testid="files-header" style={{ display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: 32, overflow: 'hidden', scrollbarGutter: 'stable', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+        <div role="toolbar" aria-label="Sort the list by column" data-testid="files-header" style={{ ...EDGE, display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: 32, overflow: 'hidden', scrollbarGutter: 'stable', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
           <span />
           <span />
           {(
@@ -471,7 +474,7 @@ export function FileBrowser() {
             if ('h' in e) {
               const g = groups![e.h]
               return (
-                <div key={it.key} role="row" aria-rowindex={it.index + 1} data-testid="group-header" data-group={g.label} aria-expanded={!g.collapsed} data-collapsed={g.collapsed ? 'true' : 'false'} style={{ ...box, display: 'flex', alignItems: 'center', background: 'var(--mantine-color-default-hover)', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+                <div key={it.key} role="row" aria-rowindex={it.index + 1} data-testid="group-header" data-group={g.label} aria-expanded={!g.collapsed} data-collapsed={g.collapsed ? 'true' : 'false'} style={{ ...box, ...EDGE, display: 'flex', alignItems: 'center', background: 'var(--mantine-color-default-hover)', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
                   <span role="gridcell" style={{ display: 'contents' }}>
                     <Button size="compact-sm" variant="subtle" data-testid="group-toggle" aria-expanded={!g.collapsed} aria-label={`${g.label}, ${g.count} file${g.count === 1 ? '' : 's'}, ${g.collapsed ? 'collapsed' : 'expanded'}`} onClick={() => toggleGroup(g.key)}>
                       <span aria-hidden="true">{g.collapsed ? '\u25B8' : '\u25BE'}</span>&nbsp;{g.label}&nbsp;<span data-testid="group-count">({g.count})</span>
@@ -481,7 +484,7 @@ export function FileBrowser() {
               )
             }
             return (
-              <div key={it.key} role={fb.layout === 'grid' ? 'row' : 'presentation'} aria-rowindex={it.index + 1} style={box}>
+              <div key={it.key} role={fb.layout === 'grid' ? 'row' : 'presentation'} aria-rowindex={it.index + 1} style={fb.layout === 'grid' ? { ...box, ...EDGE } : box}>
                 {fb.layout === 'grid'
                   ? Array.from({ length: e.n }, (_, c) => e.f + c).map((i) => renderRow(rowAt(i), i, fb.thumbSize, true))
                   : renderRow(rowAt(e.f), e.f, 24, false)}
@@ -501,9 +504,11 @@ export function FileBrowser() {
       <Group align="flex-end" gap="sm" mb="sm" role="search" aria-label="Filter files">
         <TextInput label="Search" aria-label="Search by name or path" data-testid="files-filter-q" value={q} onChange={(e) => setQ(e.currentTarget.value)} />
         <NativeSelect label="Sort by" value={fb.sortKey} onChange={(e) => set('fileBrowser', { sortKey: e.currentTarget.value as (typeof SORT_KEYS)[number] })} data={SORT_KEYS.map((k) => ({ value: k, label: SORT_LABELS[k] }))} />
-        <Button variant="default" onClick={() => set('fileBrowser', { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' })} aria-label={`Sort order: ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}. Activate to reverse`}>
-          {fb.sortDir === 'asc' ? 'A to Z' : 'Z to A'}
-        </Button>
+        <Tip label="Reverse the sort order">
+          <Button variant="default" onClick={() => set('fileBrowser', { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' })} aria-label={`Sort order: ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}. Activate to reverse`}>
+            {fb.sortDir === 'asc' ? 'A to Z' : 'Z to A'}
+          </Button>
+        </Tip>
         <SegmentedControl aria-label="Layout" data-testid="files-layout" value={fb.layout} onChange={(v) => set('fileBrowser', { layout: v as 'grid' | 'list' })} data={[{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }]} />
         <NativeSelect label="Group by" data-testid="group-by" value={groupBy} onChange={(e) => setGroupBy(e.currentTarget.value as GroupBy)} data={GROUP_BYS.map((g) => ({ value: g, label: GROUP_LABEL[g] }))} />
         {grouped ? (
@@ -535,9 +540,11 @@ export function FileBrowser() {
             })
           }}
         />
-        <Button variant="default" onClick={refresh} data-testid="files-refresh">
-          Refresh
-        </Button>
+        <Tip label="Reload the list now. It also updates when files change on disk.">
+          <Button variant="default" onClick={refresh} data-testid="files-refresh">
+            Refresh
+          </Button>
+        </Tip>
       </Group>
 
       <FilterBar group={group} onChange={setGroup} ignored={Math.max(0, sp.getAll('c').length - group.clauses.length)} />
@@ -548,7 +555,7 @@ export function FileBrowser() {
         {folder ? ' in the selected folder' : ''}. Code files are not listed.
       </Text>
 
-      <div style={{ height: 'calc(100vh - 215px)', minHeight: 360 }}>
+      <div style={{ height: 'calc(100vh - 245px)', minHeight: 360 }}>
         {fb.showTree ? (
           <SplitPane region="tree" side="left" label="Folders" height="100%" sideChildren={<FolderTree sources={tree.sources} dirs={tree.dirs} selected={folder} onSelect={setFolder} />}>
             {listArea}

@@ -41,6 +41,9 @@ export function LargeFileLimits({ projectId, rows }: { projectId: number; rows: 
         }}
       >
         <Stack gap={6} mt="xs">
+          <Text size="xs" c="dimmed">
+            Files over the limit for their kind are reported. Leave a box empty to use the default. 1 MB here is 1024 &times; 1024 bytes.
+          </Text>
           {rows.map((r) => (
             <TextInput
               key={r.kind}

@@ -1,8 +1,9 @@
-import { Text, Title } from '@mantine/core'
+import { Text } from '@mantine/core'
 import { getPayload } from 'payload'
 import React from 'react'
 
 import { MyTasksLists } from '@/components/app/MyTasks'
+import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { currentProfileId } from '@/components/app/serverHelpers'
 import { localDay } from '@/components/app/tasksView'
 import config from '@/payload.config'
@@ -18,12 +19,8 @@ export default async function MyTasksPage() {
   const today = localDay()
   return (
     <>
-      <Title order={1} mb="xs">
-        My tasks
-      </Title>
-      <Text size="sm" mb="md">
-        Tasks assigned to your profile, in every project.
-      </Text>
+      <PageHeader icon="person" title="My tasks" hint="Tasks assigned to your profile, in every project." />
+      <Hint>One task can be in more than one list: for example, an overdue task is also listed under Open.</Hint>
       {me === null ? (
         <Text size="sm" role="alert">
           Could not tell which profile you are.

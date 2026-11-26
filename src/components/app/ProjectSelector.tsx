@@ -7,6 +7,7 @@ import React, { useEffect, useState, useTransition } from 'react'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
 import { createProject, listProjects, selectProject } from './projectActions'
+import { Tip } from './Tip'
 
 /**
  * The current project, in the sidebar. With one project it is just its name and a "New project" button;
@@ -83,9 +84,11 @@ export function ProjectSelector() {
           </Group>
         </form>
       ) : (
-        <Button size="compact-sm" variant="subtle" data-testid="project-new" onClick={() => setAdding(true)}>
-          New project
-        </Button>
+        <Tip label="Tasks, assets and versions are kept per project" position="right">
+          <Button size="compact-sm" variant="subtle" data-testid="project-new" onClick={() => setAdding(true)}>
+            New project
+          </Button>
+        </Tip>
       )}
       {error ? (
         <Text size="xs" c="red" role="alert" data-testid="project-error">

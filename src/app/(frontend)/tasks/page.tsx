@@ -1,7 +1,7 @@
-import { Title } from '@mantine/core'
 import { getPayload } from 'payload'
 import React, { Suspense } from 'react'
 
+import { PageHeader } from '@/components/app/PageHeader'
 import { NewTask } from '@/components/app/TaskList'
 import { TaskBrowser } from '@/components/app/TaskBrowser'
 import { loadTaskOptions } from '@/components/app/loadTaskDetail'
@@ -18,9 +18,7 @@ export default async function TasksPage() {
   const [options, defs] = await Promise.all([loadTaskOptions(payload, projectId), fieldDefsFor(payload, 'tasks')])
   return (
     <>
-      <Title order={1} mb="md">
-        Tasks
-      </Title>
+      <PageHeader icon="tasks" title="Tasks" hint="Plan and track the work in the current project, as a list or a board." />
       <NewTask projectId={projectId} assets={options.assets.map((a) => ({ id: a.id, label: a.name }))} versions={options.versions.map((v) => ({ id: v.id, label: v.name }))} defs={defs} />
       <Suspense fallback={null}>
         <TaskBrowser key={projectId} projectId={projectId} options={options} />

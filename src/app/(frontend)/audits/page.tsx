@@ -1,10 +1,10 @@
-import { Text, Title } from '@mantine/core'
 import { getPayload } from 'payload'
 import React, { Suspense } from 'react'
 
 import { DEFAULT_LIMITS, SIZE_KINDS, limitsFor } from '@/audits/largeFiles'
 import { AuditsView } from '@/components/app/AuditsView'
 import { NoProjectFolders } from '@/components/app/NoProjectFolders'
+import { PageHeader } from '@/components/app/PageHeader'
 import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
 
@@ -22,12 +22,7 @@ export default async function AuditsPage() {
   const hasFolders = await projectHasFolders(payload, project.id)
   return (
     <>
-      <Title order={1} mb={4}>
-        Audits
-      </Title>
-      <Text mb="md" c="dimmed">
-        Checks for the project {project.name}.
-      </Text>
+      <PageHeader icon="audit" title="Audits" hint={<>Checks for the project {project.name}.</>} />
       {hasFolders ? (
         <Suspense>
           <AuditsView key={project.id} projectId={project.id} sizeLimits={sizeLimits} />
