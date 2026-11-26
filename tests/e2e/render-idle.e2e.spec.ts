@@ -2,7 +2,10 @@
  * Render on demand, in the PACKAGED app: a 3D preview draws a frame only when something changes.
  * Idle means NO frames (the canvas's data-frames counter) and NO WebGL draw calls over two seconds,
  * counted on the context itself so that any other render loop would show too. Input, a resize and a
- * setting change draw again; a playing clip keeps drawing, but not while paused or offscreen.
+ * setting change draw again; a playing clip keeps drawing, but not while paused or offscreen. In a
+ * Quake map, the crosshair readout and the entity list draw nothing: only a change of the view does.
+ * That no readout TIMER runs while the view is still cannot be told apart here from the page's other
+ * timers: tests/int/quake-entities.int.spec.ts checks that.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
@@ -12,7 +15,7 @@ import path from 'path'
 import { addFolder, ensureProfile, launchApp, setWindowWidth, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
 import { animatedCubeGlb, REL, writePreviewProject } from '../helpers/fixturesPreview'
-import { ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
+import { GALLERY_MAP, ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
 
 test.describe.configure({ mode: 'serial' })
@@ -51,6 +54,15 @@ async function drawnDuring(ms: number): Promise<Counts> {
 async function expectIdle(label: string): Promise<void> {
   await expect.poll(async () => (await drawnDuring(500)).draws, { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` }).toBe(0)
   expect(await drawnDuring(IDLE_MS), `${label}: nothing drawn while idle`).toEqual({ frames: 0, draws: 0 })
+}
+
+/** The action must draw nothing at all, then or in the two seconds after it. */
+async function expectNothingDrawn(label: string, action: () => Promise<unknown>): Promise<void> {
+  await expectIdle(`before ${label}`)
+  const before = await counts()
+  await action()
+  await page.waitForTimeout(IDLE_MS)
+  expect(await counts(), `${label}: draws nothing`).toEqual(before)
 }
 
 /** The action must draw at least one frame, and drawing must stop again. */
@@ -173,6 +185,52 @@ test('a Quake map in fly mode: idle while paused and still, drawing only while a
   await page.getByTestId('file-tab-history').click()
   await expectIdle('History tab, with the key still down')
   await page.keyboard.up('KeyW')
+})
+
+test('a Quake map: the readout and the entity list draw only when the view changes', async () => {
+  await open(GALLERY_MAP)
+  const name = page.getByTestId('quake-readout-name')
+  const status = page.getByTestId('quake-camera-status')
+  await expect(name).toHaveText('monster_probe')
+  const viewport = page.getByRole('group', { name: /3D view of the map/ })
+  await viewport.focus()
+  await expectIdle('at the player start')
+  // The readout, as the page changes it while nothing moves.
+  const readout = page.getByTestId('quake-readout')
+  await readout.evaluate((el) => {
+    el.setAttribute('data-changes', '0')
+    new MutationObserver((changes) => {
+      const inside = changes.filter((change) => !(change.target === el && change.type === 'attributes')).length
+      if (inside) el.setAttribute('data-changes', String(Number(el.getAttribute('data-changes')) + inside))
+    }).observe(el, { subtree: true, childList: true, characterData: true, attributes: true })
+  })
+  await page.waitForTimeout(IDLE_MS)
+  await expect(readout, 'a still view does not touch the readout').toHaveAttribute('data-changes', '0')
+  // Asking picks at once and says what is there: the page changes, the picture does not.
+  await expectNothingDrawn('asking what is under the crosshair', async () => {
+    await page.keyboard.press('KeyI')
+    await expect(status).toContainText('Under the crosshair: monster_probe.')
+  })
+  await page.keyboard.down('ArrowRight')
+  await expect(name).toHaveText('func_door', { timeout: 15_000 * TIMEOUT_SCALE })
+  await page.keyboard.up('ArrowRight')
+  await expectIdle('turned to the door')
+
+  const filter = page.getByTestId('quake-entity-filter')
+  // Moving to the list takes the focus from the viewport, which draws nothing either.
+  await expectNothingDrawn('filtering the list', async () => {
+    await filter.fill('func')
+    await expect(page.getByTestId('quake-entity')).toHaveCount(1)
+  })
+  await expectNothingDrawn('showing an entity', async () => {
+    await page.getByTestId('quake-entity-select').click()
+    await expect(page.getByTestId('quake-entities').getByTestId('quake-entity-keys')).toBeVisible()
+  })
+  await filter.fill('monster')
+  await expectRedrawThenIdle('Go to', () => page.getByTestId('quake-entity-goto').click())
+  await expect(name).toHaveText('monster_probe')
+  await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
+  await expectNothingDrawn('filtering in orbit', () => filter.fill(''))
 })
 
 test('a playing clip keeps drawing; paused or offscreen it does not', async () => {

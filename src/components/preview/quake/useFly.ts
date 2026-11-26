@@ -2,10 +2,12 @@
 
 /**
  * The fly camera of one loaded map, for React: the controller, its events on the viewport, the saved
- * preferences, the key names and what is announced. Nothing here sets React state per frame.
+ * preferences, the key names, what is announced, what is under the crosshair and "Go to". Nothing
+ * here sets React state per frame.
  */
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
+import type { PickFilter } from '@/engine/quake/pick'
 import { VIEWER_UNIT, type ViewerScene } from '@/engine/quake/viewerScene'
 import type { ViewportPrefs } from '@/preview/viewport'
 
@@ -13,15 +15,12 @@ import { useViewportPrefs } from '../useViewportPrefs'
 import { browserFlyDom } from './browserFlyDom'
 import { createCameraHooks, type CameraHooks } from './cameraHooks'
 import { createDeferredSave } from './deferredSave'
+import { classnameOf, crosshairText } from './entityList'
+import { announceFly, sayText, SILENT } from './flyAnnounce'
 import { bindFly } from './flyBindings'
 import { FLY, FlyController, startPoses, type FlyMode, type FlySettings } from './flyController'
-
-const ANNOUNCE: Record<FlyMode, string> = {
-  orbit: 'Orbit view.',
-  'fly-paused': 'Fly camera, paused. Press Enter on the 3D view to look around with the mouse.',
-  'fly-locked': 'Fly camera, looking with the mouse. Press Escape to release the pointer.',
-}
-export const REFUSED_TEXT = 'The mouse could not be captured. Try again in a moment.'
+import { goToEntity } from './goTo'
+import { createReadout, READOUT, readoutAt, type Readout } from './readout'
 
 type Keyboard = { getLayoutMap?: () => Promise<ReadonlyMap<string, string>> }
 
@@ -44,11 +43,15 @@ function useLayoutNames(): ReadonlyMap<string, string> | null {
   return layout
 }
 
-export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObject<HTMLDivElement | null>, viewportRef: RefObject<HTMLDivElement | null>) {
+/** `filterRef` holds what is switched on now: the crosshair and "Go to" see what is drawn. */
+export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObject<HTMLDivElement | null>, viewportRef: RefObject<HTMLDivElement | null>, filterRef: RefObject<PickFilter>) {
   const [controller] = useState(() => new FlyController({ ...startPoses(scene), settings: prefs.fly, unit: VIEWER_UNIT, now: () => performance.now() }))
   const [mode, setMode] = useState<FlyMode>(() => controller.mode())
   const [refused, setRefused] = useState(false)
-  const [announcement, setAnnouncement] = useState('')
+  const [said, setSaid] = useState(SILENT)
+  /** What is under the crosshair: a row of the entity table, or one of READOUT. Set only when it changes. */
+  const [under, setUnder] = useState<number>(READOUT.nothing)
+  const readoutRef = useRef<Readout | null>(null)
   const [settings, setSettings] = useState<FlySettings>(prefs.fly)
   const layout = useLayoutNames()
   /** Set by the canvas: draws one frame. */
@@ -72,6 +75,28 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
   }
   useEffect(() => controller.setSettings(JSON.parse(savedKey) as FlySettings), [savedKey, controller])
 
+  /** For the I key and the button beside the readout: what is under the crosshair, said once. */
+  const identify = useCallback(() => {
+    const now = readoutRef.current?.now() ?? READOUT.nothing
+    setSaid((before) => sayText(before, crosshairText(scene.entities, now)))
+  }, [scene])
+
+  // The picking, and with it the hold on the pick data, ends with the viewer.
+  useEffect(() => {
+    const readout = createReadout({
+      pick: () => (controller.mode() === 'orbit' ? READOUT.nothing : readoutAt(scene, controller.pose(), filterRef.current)),
+      show: setUnder,
+      now: () => performance.now(),
+    })
+    readoutRef.current = readout
+    // For the frames drawn before this ran.
+    if (controller.mode() !== 'orbit') readout.frame()
+    return () => {
+      readout.dispose()
+      readoutRef.current = null
+    }
+  }, [scene, controller, filterRef])
+
   useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
@@ -84,25 +109,23 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
     const saver = createDeferredSave<FlySettings>((fly) => targetRef.current.save?.({ ...targetRef.current.base, fly }), FLY.saveDelayMs)
     saverRef.current = saver
     const unbind = bindFly(controller, browserFlyDom(viewport), (event) => {
+      if (event.type === 'draw') {
+        // Never while the preview is hidden. No React state here: a mouse sends many of these.
+        if (viewport.offsetWidth > 0) drawRef.current?.()
+        return
+      }
+      if (event.type === 'speed') {
+        setSettings(controller.currentSettings())
+        saver.later(controller.currentSettings())
+        return
+      }
+      if (event.type === 'identify') return identify()
       if (event.type === 'mode') {
         written.mode(event.mode)
         setMode(event.mode)
-        setAnnouncement(ANNOUNCE[event.mode])
-      } else if (event.type === 'refused') {
-        setRefused(event.refused)
-        // Cleared when a new request starts, so that a second refusal is a change and is spoken.
-        setAnnouncement((said) => (event.refused ? REFUSED_TEXT : said === REFUSED_TEXT ? '' : said))
-      } else if (event.type === 'speed') {
-        setSettings(controller.currentSettings())
-        saver.later(controller.currentSettings())
-      } else if (event.type === 'spawn') {
-        // One text for both: two updates in one action would speak only the last.
-        const at = `At player start ${event.index + 1} of ${event.count}.`
-        setAnnouncement(event.entered ? `${ANNOUNCE['fly-paused']} ${at}` : at)
-      } else if (viewport.offsetWidth > 0) {
-        // Never while the preview is hidden.
-        drawRef.current?.()
-      }
+      } else if (event.type === 'refused') setRefused(event.refused)
+      else if (event.type === 'suspended' && event.suspended) readoutRef.current?.clear()
+      setSaid((before) => announceFly(before, event))
     })
     written.mode(controller.mode())
     return () => {
@@ -113,7 +136,7 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
       hooksRef.current = null
       saverRef.current = null
     }
-  }, [controller, rootRef, viewportRef])
+  }, [controller, rootRef, viewportRef, identify])
 
   /** A control in the fly panel: applied at once, saved when it is committed. */
   const change = (patch: Partial<FlySettings>) => {
@@ -125,7 +148,16 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
   }
   const commit = () => saverRef.current?.now(controller.currentSettings())
 
-  return { controller, mode, refused, announcement, settings, change, commit, layout, drawRef, hooksRef }
+  /** Paused fly looking at a row of the entity table. The focus stays where it is, in the list. */
+  const goTo = (row: number) => {
+    const pose = goToEntity(scene, row, filterRef.current, controller.currentSettings().fov)
+    if (!pose) return
+    controller.goTo(pose, classnameOf(scene.entities, row))
+    // The list is below the picture, which may be scrolled out of view.
+    viewportRef.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  return { controller, mode, refused, said, under, identify, goTo, settings, change, commit, layout, drawRef, hooksRef, readoutRef }
 }
 
 export type Fly = ReturnType<typeof useFly>

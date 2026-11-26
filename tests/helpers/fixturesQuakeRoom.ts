@@ -1,8 +1,8 @@
 /**
  * The viewer fixture for the packaged-app specs, all written by us: a closed room with a floor
  * picture of four differently coloured quarters under textures/, a pillar in a second layer, a light,
- * a player start and one texture that does not exist. And a second map with no player start. No game
- * files.
+ * a player start and one texture that does not exist. A second map with no player start, and a
+ * gallery with one thing to look at on each side of its player start. No game files.
  */
 import fs from 'fs'
 import path from 'path'
@@ -30,6 +30,14 @@ export const ROOM_MAP = 'maps/room.map'
 export const BROKEN_MAP = 'maps/broken.map'
 /** No player start: the preview opens it in orbit. */
 export const OPEN_MAP = 'maps/open.map'
+/** For the crosshair and the entity list: see galleryMap. */
+export const GALLERY_MAP = 'maps/gallery.map'
+/** The gallery's player start, with the eye. It looks north. */
+export const GALLERY_EYE: Vec3 = [256, 256, 62]
+/** Made-up paths in the gallery's values: neither the readout nor the list may show them. */
+export const GALLERY_SECRET = 'nobody'
+/** Where "Go to" puts the camera, as the test hooks say it. Worked out in quake-entities.int.spec.ts. */
+export const GALLERY_GO_TO = { monster: { position: '256.00,284.77,98.12', yaw: '90.00' }, door: { position: '102.17,256.00,183.31', yaw: '0.00' } }
 /** The room map's player start, with the eye 22 units up, in map units. It looks north (+Y). */
 export const ROOM_EYE: Vec3 = [192, 128, 62]
 export const PILLAR_LAYER = 'Pillar layer'
@@ -73,6 +81,27 @@ export function openMap(): string {
   ])
 }
 
+/**
+ * From the player start: a monster marker to the north, a door (a brush entity) across the east, a
+ * wall of the world to the west, and to the south a light behind a trigger, which is hidden until the
+ * tool brushes are shown. Besides: a marker in a layer the file hides, and an entity with nowhere to
+ * go.
+ */
+export function galleryMap(): string {
+  const solid = (min: Vec3, max: Vec3) => boxBrush({ min, max, texture: '__TB_empty' })
+  return mapText([
+    worldspawn([solid([0, 0, 0], [512, 512, 16]), solid([96, 96, 16], [112, 416, 128])], [['wad', `C:/Users/${GALLERY_SECRET}/wads/probe.wad`]]),
+    entity([['classname', 'info_player_start'], ['origin', '256 256 40'], ['angle', '90']]),
+    entity([['classname', 'monster_probe'], ['origin', '256 384 62'], ['targetname', 'ahead'], ['note', `C:/Users/${GALLERY_SECRET}/secret.txt`]]),
+    entity([['classname', 'func_door'], ['targetname', 'east door']], [solid([400, 96, 16], [416, 416, 128])]),
+    entity([['classname', 'trigger_once']], [solid([160, 160, 16], [352, 176, 128])]),
+    entity([['classname', 'light'], ['origin', '256 128 62'], ['light', '200']]),
+    tbLayer('1', 'Kept back', [['_tb_layer_hidden', '1']]),
+    entity([['classname', 'item_hidden'], ['origin', '64 64 32'], ['_tb_layer', '1']]),
+    entity([['classname', 'trigger_relay']]),
+  ])
+}
+
 /** Reads as a map at first, then breaks: the analyzer stores an error for it. */
 export const BROKEN_TEXT = '{\n"classname" "worldspawn"\n{\n( 0 0 0 ) ( 0 1 0 ) ( 1 0 0 ) wall 0 0 0 1 1\n( broken\n'
 
@@ -95,6 +124,7 @@ export async function writeQuakeRoom(root: string): Promise<void> {
   }
   write(ROOM_MAP, roomMap())
   write(OPEN_MAP, openMap())
+  write(GALLERY_MAP, galleryMap())
   write('textures/floor.png', await floorPng())
   const [r, g, b] = PILLAR_COLOUR
   write('textures/pillar.png', await sharp({ create: { width: 64, height: 64, channels: 3, background: { r, g, b } } }).png().toBuffer())

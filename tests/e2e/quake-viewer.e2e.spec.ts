@@ -5,7 +5,9 @@
  * the ceiling cut and the layer toggle change the picture, a broken map shows its message, and
  * Compare says maps are not there yet. Pixel checks use sharp with tolerances, never baselines.
  * The fly camera (§4): where the preview opens, keys only with the viewport focused, Esc to orbit, the
- * History tab. No test takes a real pointer lock on purpose, and none stands for a real keyboard's
+ * History tab. The crosshair readout and the entity list (§2.3, §4.5): what is read out while facing
+ * each side of a gallery of our own, what the list shows and hides, and where "Go to" puts the camera
+ * (the expected places are worked out in tests/int/quake-entities.int.spec.ts). No test takes a real pointer lock on purpose, and none stands for a real keyboard's
  * Esc: those are checked by hand (docs/engines/quake.md §4).
  * Every wait is a wait-for-condition; a fixed pause only comes before checking that nothing happened.
  */
@@ -17,7 +19,7 @@ import sharp from 'sharp'
 
 import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
-import { BROKEN_MAP, FLOOR_COLOURS, OPEN_MAP, PILLAR_COLOUR, PILLAR_LAYER, ROOM_EYE, ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
+import { BROKEN_MAP, FLOOR_COLOURS, GALLERY_GO_TO, GALLERY_MAP, GALLERY_SECRET, OPEN_MAP, PILLAR_COLOUR, PILLAR_LAYER, ROOM_EYE, ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
 import { HIDE_VIEWPORT_OVERLAYS } from '../helpers/viewportOverlays'
 
@@ -326,6 +328,167 @@ test('a map without a player start opens in orbit with the ceiling cut, and Fly 
   await mode(/^fly-(paused|locked)$/)
   await expect(viewer()).toHaveAttribute('data-camera-position', '120.00,128.00,48.00')
   await expect(viewer()).toHaveAttribute('data-camera-yaw', '90.00')
+})
+
+const readoutName = () => page.getByTestId('quake-readout-name')
+const cameraStatus = () => page.getByTestId('quake-camera-status')
+const listed = () => page.getByTestId('quake-entity')
+const filterBy = (text: string) => page.getByTestId('quake-entity-filter').fill(text)
+
+/** Holds a key until the crosshair reads `name`. The turn may go a little past that. */
+async function turnUntil(key: string, name: string): Promise<void> {
+  await page.keyboard.down(key)
+  try {
+    await expect(readoutName()).toHaveText(name, { timeout: 15_000 * TIMEOUT_SCALE })
+  } finally {
+    await page.keyboard.up(key)
+  }
+}
+
+test('while flying, the readout names what the crosshair faces, and changes on turning', async () => {
+  await openMap(GALLERY_MAP)
+  await mode('fly-paused')
+  await expect(page.getByTestId('quake-crosshair')).toBeAttached()
+  // The crosshair is in the middle of the picture.
+  const picture = (await canvas().boundingBox())!
+  const middle = await page.getByTestId('quake-crosshair').evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    return { x: box.x, y: box.y }
+  })
+  const pictureInPage = await canvas().evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    return { x: box.x, y: box.y }
+  })
+  expect(Math.abs(middle.x - pictureInPage.x - picture.width / 2)).toBeLessThanOrEqual(2)
+  expect(Math.abs(middle.y - pictureInPage.y - picture.height / 2)).toBeLessThanOrEqual(2)
+
+  await expect(readoutName()).toHaveText('monster_probe')
+  await expect(page.getByTestId('quake-crosshair-name')).toHaveText('monster_probe')
+  const readout = page.getByTestId('quake-readout')
+  await expect(readout).toContainText('Point entity, monster marker')
+  await expect(readout).toContainText('ahead')
+  await expect(readout).toContainText('(hidden: holds a file path)')
+  await expect(readout).not.toContainText(GALLERY_SECRET)
+  // Not a live region: it would speak all the time. Nothing is announced for it by itself.
+  await expect(readout.locator('[aria-live], [role="status"], [role="alert"]')).toHaveCount(0)
+  await expect(cameraStatus()).toHaveText('')
+
+  // A switch in the display panel reaches the crosshair: what is not drawn is not picked.
+  const display = page.getByTestId('quake-display').locator('summary')
+  await display.click()
+  await page.getByTestId('quake-show-markers').uncheck()
+  await expect(readoutName()).toHaveText('Nothing')
+  await page.getByTestId('quake-show-markers').check()
+  await expect(readoutName()).toHaveText('monster_probe')
+  await display.click()
+
+  await viewport().focus()
+  await turnUntil('ArrowRight', 'func_door')
+  await expect(readout).toContainText('east door')
+  await page.keyboard.press('KeyR')
+  await expect(readoutName()).toHaveText('monster_probe')
+  await turnUntil('ArrowLeft', 'The world')
+  await expect(readout.getByTestId('quake-entity-keys')).toHaveCount(0)
+  await expect(cameraStatus()).not.toContainText('crosshair')
+  await page.keyboard.press('KeyI')
+  await expect(cameraStatus()).toHaveText('Under the crosshair: the world.')
+
+  await page.getByTestId('quake-orbit').click()
+  await mode('orbit')
+  await expect(readout).toHaveCount(0)
+  await expect(page.getByTestId('quake-crosshair')).toHaveCount(0)
+})
+
+test('a second reset to the same player start is a new announcement', async () => {
+  await openMap(GALLERY_MAP)
+  await viewport().focus()
+  await page.keyboard.press('KeyR')
+  await expect(cameraStatus()).toHaveText('At player start 1 of 1.')
+  // A screen reader speaks what changes: the same words must arrive as a new node.
+  await cameraStatus().evaluate((status) => {
+    status.setAttribute('data-added', '0')
+    new MutationObserver((changes) => {
+      const added = changes.reduce((n, change) => n + change.addedNodes.length, 0)
+      status.setAttribute('data-added', String(Number(status.getAttribute('data-added')) + added))
+    }).observe(status, { childList: true, subtree: true })
+  })
+  await page.keyboard.press('KeyR')
+  await expect(cameraStatus()).not.toHaveAttribute('data-added', '0')
+  await expect(cameraStatus()).toHaveText('At player start 1 of 1.')
+})
+
+test('the entity list filters, shows keys with paths hidden, marks hidden layers and says why there is no Go to', async () => {
+  await openMap(GALLERY_MAP)
+  const count = page.getByTestId('quake-entity-count')
+  await expect(listed()).toHaveCount(7)
+  await expect(count).toHaveText('7 entities shown.')
+
+  await filterBy('MONSTER')
+  await expect(listed()).toHaveCount(1)
+  await expect(count).toHaveText('1 entity shown. 6 of 7 do not match the filter.')
+  await expect(listed()).toContainText('Point entity, monster marker')
+  const select = page.getByTestId('quake-entity-select')
+  await expect(select).toHaveAttribute('aria-expanded', 'false')
+  await select.focus()
+  await page.keyboard.press('Enter')
+  await expect(select).toHaveAttribute('aria-expanded', 'true')
+  const keys = listed().getByTestId('quake-entity-keys')
+  await expect(keys).toContainText('ahead')
+  await expect(keys).toContainText('(hidden: holds a file path)')
+  await expect(page.getByTestId('quake-entities')).not.toContainText(GALLERY_SECRET)
+
+  await filterBy('item_hidden')
+  await expect(listed()).toContainText('Hidden: its layer or group is switched off')
+  await page.getByTestId('quake-layers').getByLabel(/Layer: Kept back/).check()
+  await expect(listed()).not.toContainText('Hidden:')
+
+  await filterBy('trigger_relay')
+  await expect(page.getByTestId('quake-entity-nogoto')).toHaveText('No Go to: it has no origin and no brushes.')
+  await expect(page.getByTestId('quake-entity-goto')).toHaveCount(0)
+
+  await filterBy('nothing like this')
+  await expect(listed()).toHaveCount(0)
+  await expect(count).toHaveText('No entity matches the filter. 7 of 7 do not match the filter.')
+})
+
+test('Go to moves the camera to look at the entity; from orbit it switches to paused fly', async () => {
+  await openMap(GALLERY_MAP)
+  await page.getByTestId('quake-orbit').click()
+  await mode('orbit')
+  await filterBy('func_door')
+  await page.getByRole('button', { name: /^Go to func_door, entity \d+$/ }).click()
+  await mode('fly-paused')
+  expect(await page.evaluate(() => document.pointerLockElement === null)).toBe(true)
+  await expect(viewer()).toHaveAttribute('data-camera-position', GALLERY_GO_TO.door.position)
+  await expect(viewer()).toHaveAttribute('data-camera-yaw', GALLERY_GO_TO.door.yaw)
+  await expect(readoutName()).toHaveText('func_door')
+  await expect(cameraStatus()).toContainText('Looking at func_door.')
+
+  // While flying already, and by keyboard.
+  await filterBy('monster_probe')
+  await page.getByTestId('quake-entity-goto').focus()
+  await page.keyboard.press('Enter')
+  await expect(viewer()).toHaveAttribute('data-camera-position', GALLERY_GO_TO.monster.position)
+  await expect(viewer()).toHaveAttribute('data-camera-yaw', GALLERY_GO_TO.monster.yaw)
+  await expect(readoutName()).toHaveText('monster_probe')
+  await expect(cameraStatus()).toHaveText('Looking at monster_probe.')
+})
+
+test('after a lost graphics context the status does not say to press Enter', async () => {
+  await openMap(GALLERY_MAP)
+  await page.getByTestId('quake-orbit').click()
+  await page.getByTestId('quake-reset-spawn').click()
+  await expect(cameraStatus()).toContainText('Press Enter')
+  await canvas().evaluate((el) => (el as HTMLCanvasElement).getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext())
+  await expect(preview().getByRole('alert')).toContainText('the graphics context was lost')
+  await expect(cameraStatus()).toHaveText('')
+  await expect(page.getByTestId('quake-readout')).toHaveCount(0)
+  await expect(page.getByTestId('quake-crosshair')).toHaveCount(0)
+  await page.getByTestId('quake-reset-spawn').click()
+  await expect(cameraStatus()).not.toContainText('Press Enter')
+  await preview().getByRole('button', { name: 'Reload preview' }).click()
+  await expect(cameraStatus()).toContainText('Press Enter')
+  await expect(readoutName()).toHaveText('monster_probe')
 })
 
 test('the worker is ended once it has answered, while the map page stays open', async () => {

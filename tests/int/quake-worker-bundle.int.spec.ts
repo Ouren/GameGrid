@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { build } from 'esbuild'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 const ROOT = process.cwd()
@@ -38,8 +39,82 @@ const BUILTINS: Record<string, readonly string[]> = {
 /** The imports left in a worker's bundle that it may not have. */
 const strayExternals = (name: string, external: string[]): string[] => [...new Set(external.filter((p) => !(BUILTINS[name] ?? []).includes(p)))]
 
+const FORBIDDEN_TEXT = [/require\(["']sharp/, /require\(["']payload/, /@\/storage/, /require\(["'](node:)?fs/, /getBuiltinModule/, /process\.binding/]
+
+/** Members that load a module: require, Node's own loader, and the two doors to native code. */
+const LOADERS: ReadonlySet<string> = new Set(['require', '_load', 'dlopen', 'binding'])
+
+/** The text of a key written as a literal: `'require'`, `['require']`. */
+const literalKey = (name: ts.PropertyName): string | null => {
+  const inner = ts.isComputedPropertyName(name) ? name.expression : name
+  return ts.isStringLiteralLike(inner) ? inner.text : null
+}
+
+/**
+ * A read of such a member, by name or by a literal in brackets, or require taken out of an object under
+ * a quoted key. Not seen, and not looked for: a key held in a variable, Reflect.get, eval, Function.
+ */
+const readsLoader = (node: ts.Node): boolean =>
+  (ts.isPropertyAccessExpression(node) && LOADERS.has(node.name.text)) ||
+  (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && LOADERS.has(node.argumentExpression.text)) ||
+  (ts.isBindingElement(node) && node.propertyName !== undefined && literalKey(node.propertyName) === 'require')
+
+/** The identifier is only the name of a key or member, which loads nothing. */
+const isMemberName = (node: ts.Identifier): boolean => {
+  const parent = node.parent
+  return (ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent) || ts.isPropertyDeclaration(parent) || ts.isPropertySignature(parent)) && parent.name === node
+}
+
+function walk(file: string, code: string, visit: (node: ts.Node) => void): void {
+  const each = (node: ts.Node): void => {
+    visit(node)
+    ts.forEachChild(node, each)
+  }
+  each(ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS))
+}
+
+/**
+ * Ways to load a module that esbuild's metafile cannot name. In the OUTPUT the only allowed use of
+ * `require` is a call with one literal string (esbuild lists that one), and the same goes for
+ * `import()`; `__glob` is what esbuild makes of a partly computed specifier. In the SOURCES,
+ * `module.require` and its like are looked for too: esbuild rewrites a direct one into a plain
+ * `require` call.
+ */
+function unnamedLoads(output: string, sources: readonly [string, string][]): string[] {
+  const found = new Set<string>()
+  walk('out.js', output, (node) => {
+    if (readsLoader(node)) found.add('a member that loads a module')
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && !(node.arguments[0] && ts.isStringLiteral(node.arguments[0]))) found.add('a computed import()')
+    if (!ts.isIdentifier(node)) return
+    if (node.text === '__glob') found.add('a partly computed specifier')
+    if (node.text !== 'require' || isMemberName(node)) return
+    const parent = node.parent
+    // The name in `x.require` is reported above.
+    if (ts.isPropertyAccessExpression(parent) && parent.name === node) return
+    if (!(ts.isCallExpression(parent) && parent.expression === node && parent.arguments.length === 1 && ts.isStringLiteral(parent.arguments[0]!))) found.add('a require that is not a call with one literal')
+  })
+  for (const [file, code] of sources) {
+    // Most files do not hold the word at all.
+    if (code.includes('require')) {
+      walk(file, code, (node) => {
+        if (readsLoader(node)) found.add(`a property called require in ${path.basename(file)}`)
+      })
+    }
+  }
+  return [...found]
+}
+
+/** Everything in a worker's bundle that the rules refuse, apart from where its sources come from. */
+function violations(name: string, result: Awaited<ReturnType<typeof bundle>>): string[] {
+  const external = Object.values(result.metafile.outputs).flatMap((o) => o.imports.map((i) => i.path))
+  const code = result.outputFiles[0]!.text
+  // The paths in the metafile are relative to the working directory; `result.sources` was read there.
+  return [...strayExternals(name, external), ...FORBIDDEN_TEXT.filter((forbidden) => forbidden.test(code)).map(String), ...unnamedLoads(code, result.sources)]
+}
+
+/** The bundle, with the text of every source in it, read while the files are still there. */
 async function bundle(entryPoint: string) {
-  return build({
+  const result = await build({
     absWorkingDir: ROOT,
     entryPoints: [entryPoint],
     outfile: path.join(os.tmpdir(), 'gg-worker-bundle-never-written', 'out.cjs'),
@@ -51,6 +126,22 @@ async function bundle(entryPoint: string) {
     metafile: true,
     logLevel: 'silent',
   })
+  const sources = Object.keys(result.metafile.inputs).map((file): [string, string] => [file, fs.readFileSync(path.resolve(ROOT, file), 'utf8')])
+  return { ...result, sources }
+}
+
+/** A probe worker with a file beside it, bundled the same way. */
+async function probe(code: string) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-worker-probe-'))
+  try {
+    fs.mkdirSync(path.join(dir, 'sib'))
+    fs.writeFileSync(path.join(dir, 'sib', 'a.js'), 'module.exports = 1\n')
+    const entry = path.join(dir, 'probe.worker.ts')
+    fs.writeFileSync(entry, code)
+    return await bundle(entry)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 describe('worker bundles', () => {
@@ -70,6 +161,41 @@ describe('worker bundles', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  // What esbuild cannot name in its metafile: each is bundled like a worker, and must be refused.
+  it.each<[string, string]>([
+    ['a computed require', 'require(name)'],
+    ['a joined require', "require('node:' + name)"],
+    ['a template require', 'require(`node:${name}`)'],
+    ['a relative computed require', "require('./sib/' + name)"],
+    ['a computed dynamic import', 'void import(name)'],
+    ['a template dynamic import', 'void import(`node:${name}`)'],
+    ['a relative computed dynamic import', "void import('./sib/' + name)"],
+    ['require kept as a value', 'const load = require\nload(name)'],
+    ['module.require', 'module.require(name)'],
+    ['module.require of an allowed built-in', "module.require('node:worker_threads')"],
+    ["module['require']", "module['require'](name)"],
+    ['module?.require', "module?.require('node:worker_threads')"],
+    ['module.require through another name', "const m = module\nm.require('node:worker_threads')"],
+    ['module.require kept as a value', 'const load = module.require\nload.call(module, name)'],
+    ['globalThis.require', ';(globalThis as any).require(name)'],
+    ['require taken out under a quoted key', "const { 'require': load } = module as any\nload(name)"],
+    ['require taken out under a computed key', "const { ['require']: load } = module as any\nload(name)"],
+    ["Node's own loader", '(module as any).constructor._load(name)'],
+    ['a native addon', ';(process as any).dlopen({}, name)'],
+    ['process.binding in brackets', ";(process as any)['binding']('fs')"],
+    ['process?.binding', ";(process as any)?.binding('fs')"],
+  ])('every worker is refused %s', async (_, code) => {
+    const found = await probe(`import { parentPort } from 'node:worker_threads'\nconst name = String(parentPort)\n${code}\n`)
+    for (const worker of Object.keys(BUILTINS)) expect(violations(worker, found), worker).not.toEqual([])
+  })
+
+  it('is not set off by a literal require, a property called require, or words in comments and strings', async () => {
+    const found = await probe(
+      "import { parentPort } from 'node:worker_threads'\n// require(name), import(name), module.require\nconst options = { require: true, note: 'module.require(x) import(y)' }\nparentPort?.postMessage([options, require('node:worker_threads')])\n",
+    )
+    expect(violations('quakeMap.worker.ts', found)).toEqual([])
   })
 
   it('the Markdown worker carries the parser and the allowlist, and never payload or storage', async () => {
@@ -96,9 +222,6 @@ describe('worker bundles', () => {
     const inputs = Object.keys(result.metafile.inputs)
     expect(inputs).toContain(`src/jobs/workers/${name}`)
     expect(inputs.filter((f) => !ALLOWED.test(f) && !EXTRA[name]?.test(f))).toEqual([])
-    const external = Object.values(result.metafile.outputs).flatMap((o) => o.imports.map((i) => i.path))
-    expect(strayExternals(name, external)).toEqual([])
-    const code = result.outputFiles[0]!.text
-    for (const forbidden of [/require\(["']sharp/, /require\(["']payload/, /@\/storage/, /require\(["'](node:)?fs/, /getBuiltinModule/, /process\.binding/]) expect(code).not.toMatch(forbidden)
+    expect(violations(name, result)).toEqual([])
   })
 })
