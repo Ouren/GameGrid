@@ -1,17 +1,15 @@
 name: build
 
 # Every push, pull request and manual run: the blocking Windows jobs, testing what changed since the last
-# successful run on the branch (docs/ci.md). full_e2e on a manual run adds the whole e2e suite, non-blocking.
+# successful run on the branch (docs/ci.md). Only the @smoke e2e tests run here. The whole e2e suite runs on a
+# pushed major version tag (v1.0.0, v2.0.0), where it blocks, or on a manual run with full_e2e, where it does not.
 on:
   push:
     branches: [main, 'v1/*']
+    # This pattern also matches tags such as v1.2.0.0. The plan job's "release" output is the strict check.
+    tags: ['v*.0.0']
   pull_request:
     branches: [main, 'v1/*']
-  # The nightly full e2e is paused by the owner (2026-11-25) until the 3D preview fixes land.
-  # To restore it, uncomment these three lines.
-  # schedule:
-  #   # Runs on the default branch only.
-  #   - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
       defender_exclusion:
@@ -35,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  # The event is part of the group so that a push does not cancel a nightly or manual run.
+  # The event is part of the group so that a push does not cancel a manual run.
   group: build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
@@ -64,7 +62,7 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       unit: ${{ steps.plan.outputs.unit }}
       package: ${{ steps.plan.outputs.package }}
-      e2e: ${{ steps.plan.outputs.e2e }}
+      release: ${{ steps.plan.outputs.release }}
       lint: ${{ steps.plan.outputs.lint }}
       selection: ${{ steps.plan.outputs.selection }}
     steps:
@@ -167,7 +165,7 @@ jobs:
       - run: npm run smoke:packaged
       # Runs even if the license or packaged smoke step failed.
       # --reporter replaces the config's list, so tmpReporter has to be named again.
-      # Only the smoke set blocks. Selected specs run in windows-e2e-selected; the whole suite is full_e2e.
+      # Only the smoke set runs here. Other specs run locally (npm run ci:local); the whole suite is windows-e2e-full.
       - name: e2e smoke set
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: npm run test:e2e -- --grep @smoke --global-timeout=480000 --reporter=list,html,./tests/helpers/tmpReporter.ts
@@ -176,8 +174,8 @@ jobs:
         env:
           PLAYWRIGHT_HTML_OPEN: never
       - name: Upload packaged app
-        # About 190 MB, so only for main, manual runs, and runs whose selected e2e job needs it.
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || needs.plan.outputs.e2e == 'selected') }}
+        # About 190 MB, so only for main, manual runs and releases.
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gamegrid-windows-unpacked
@@ -198,49 +196,14 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # The specs of the changed areas, whole. Non-blocking while 3D specs fail on CI (docs/ci.md). When every
-  # spec is selected this job is skipped, as in a full run: the smoke set blocks and full_e2e runs the rest.
-  windows-e2e-selected:
-    name: windows e2e for the changed areas (non-blocking)
-    needs: [plan, windows-build]
-    if: ${{ !cancelled() && needs.plan.outputs.e2e == 'selected' && !(github.event_name == 'workflow_dispatch' && inputs.full_e2e) }}
-    runs-on: windows-latest
-    continue-on-error: true
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - uses: ./.github/actions/packaged-app
-      - name: e2e for the changed areas
-        run: node scripts/gate.mjs step e2e --global-timeout=1320000 --reporter=list,html,./tests/helpers/tmpReporter.ts
-        shell: bash
-        timeout-minutes: 25
-        env:
-          GG_E2E: ${{ needs.plan.outputs.e2e }}
-          GG_SELECTION: ${{ needs.plan.outputs.selection }}
-          PLAYWRIGHT_HTML_OPEN: never
-      - name: Upload Playwright report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-report-windows-selected
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 7
-          if-no-files-found: warn
-
   windows-e2e-full:
-    name: windows full e2e ${{ matrix.shard }}/3 (non-blocking)
+    name: windows full e2e ${{ matrix.shard }}/3
     needs: [plan, windows-build]
     # Runs even when the build job failed after packaging (for example in the smoke set).
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)) }}
+    if: ${{ !cancelled() && (needs.plan.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)) }}
     runs-on: windows-latest
-    continue-on-error: true
+    # A release must pass the whole suite. A manual run only reports.
+    continue-on-error: ${{ needs.plan.outputs.release != 'true' }}
     timeout-minutes: 45
     strategy:
       # One failing shard must not hide the results of the others.

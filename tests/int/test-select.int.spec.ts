@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { dirtyReason, mayRecord } from '../../scripts/gate.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
-import { checkMap, globToRegExp, listSpecs, loadMap, pickBaseline, runsPath, select } from '../../scripts/test-select.mjs'
+import { checkMap, findBaseline, globToRegExp, listSpecs, loadMap, pickBaseline, refPlan, runsPath, select } from '../../scripts/test-select.mjs'
 
 const map = loadMap()
 const run = (...files: string[]) => select({ changes: files.map((file) => ({ status: 'M', file })), map })
@@ -155,6 +155,49 @@ describe('the CI baseline', () => {
 
   it('ignores a successful commit that is not in this history', () => {
     expect(pickBaseline({ branch: 'feature', branchRuns: [pushed('gone')], isUsable: () => false }).base).toBeNull()
+  })
+})
+
+describe('release tags', () => {
+  const tagRun = (name: string, event = 'push') => ({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: name, GITHUB_EVENT_NAME: event })
+  const lookups = async (plan: { full: boolean; branch: string | null }) => {
+    const asked: string[] = []
+    const picked = await findBaseline({ ...plan, fetchRuns: async (b: string) => (asked.push(b), []), isUsable: () => true })
+    return { asked, base: picked.base }
+  }
+
+  it.each(['v1.0.0', 'v2.0.0', 'v10.0.0'])('treats a pushed %s as a release that runs everything, with no baseline lookup', async (name) => {
+    const plan = refPlan(tagRun(name))
+    expect(plan).toEqual({ branch: null, full: true, release: true })
+    expect(await lookups(plan)).toEqual({ asked: [], base: null })
+    expect(select({ changes: [], map, full: plan.full }).mode).toBe('full')
+  })
+
+  it.each(['v1.1.0', 'v1.0.1', 'v1.2.0.0', 'v1.0.0-rc.0.0', 'v0.0.0', 'vnext.0.0'])('runs everything for the tag %s, but it is no release', (name) => {
+    expect(refPlan(tagRun(name))).toEqual({ branch: null, full: true, release: false })
+  })
+
+  it('does not call a manual run on a major tag a release', () => {
+    expect(refPlan(tagRun('v1.0.0', 'workflow_dispatch')).release).toBe(false)
+  })
+
+  it('looks nothing up without a branch, even if a full run was not asked for', async () => {
+    expect(await lookups({ full: false, branch: null })).toEqual({ asked: [], base: null })
+  })
+
+  it('keeps a branch push changed-only, even for a branch named like a version', async () => {
+    const plan = refPlan({ GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'v1.0.0', GITHUB_EVENT_NAME: 'push' })
+    expect(plan).toEqual({ branch: 'v1.0.0', full: false, release: false })
+    expect((await lookups(plan)).asked).toEqual(['v1.0.0', 'main'])
+  })
+
+  it('runs the whole e2e suite only for a release or a manual full_e2e, and blocks only a release', () => {
+    const workflow = fs.readFileSync('.github/workflows/build.yml', 'utf8')
+    expect(workflow).toContain("tags: ['v*.0.0']")
+    expect(workflow).not.toMatch(/schedule|cron|nightly|e2e-selected/)
+    const job = workflow.slice(workflow.indexOf('  windows-e2e-full:'), workflow.indexOf('  untested-platforms:'))
+    expect(job).toContain("needs.plan.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)")
+    expect(job).toContain("continue-on-error: ${{ needs.plan.outputs.release != 'true' }}")
   })
 })
 

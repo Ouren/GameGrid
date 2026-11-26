@@ -215,6 +215,39 @@ export function describe(sel, base, allSpecs) {
 export const runsPath = (branch) =>
   `actions/workflows/build.yml/runs?branch=${encodeURIComponent(branch)}&event=push&status=success&per_page=100`
 
+/** A release tag: vN.0.0. Stricter than the workflow's tag pattern. */
+export const isMajorTag = (name) => /^v[1-9]\d*\.0\.0$/.test(name)
+
+/**
+ * What the ref and the inputs ask for. A tag has no branch, so it has no baseline and runs everything.
+ * Only a PUSHED major tag is a release; a manual run on one is not.
+ * @param {Record<string, string | undefined>} env the GitHub Actions variables
+ */
+export function refPlan(env) {
+  const tag = env.GITHUB_REF_TYPE === 'tag'
+  return {
+    branch: tag ? null : env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || null,
+    full: tag || env.GG_FULL === 'true',
+    release: tag && env.GITHUB_EVENT_NAME === 'push' && isMajorTag(env.GITHUB_REF_NAME ?? ''),
+  }
+}
+
+/**
+ * The baseline for a run. A full run, or one without a branch, looks nothing up. fetchRuns returns null when
+ * the list cannot be read, which runs everything.
+ * @param {{ full: boolean, branch: string | null, fetchRuns: (branch: string) => Promise<any[] | null>, isUsable: (sha: string) => boolean }} input
+ */
+export async function findBaseline({ full, branch, fetchRuns, isUsable }) {
+  if (full || !branch) return { base: null, why: 'a full run' }
+  const unreadable = { base: null, why: 'the list of earlier runs could not be read' }
+  const branchRuns = await fetchRuns(branch)
+  if (branchRuns === null) return unreadable
+  const own = pickBaseline({ branch, branchRuns, isUsable })
+  if (own.base || branch === 'main') return own
+  const mainRuns = await fetchRuns('main')
+  return mainRuns === null ? unreadable : pickBaseline({ branch, branchRuns, mainRuns, isUsable })
+}
+
 /**
  * The newest commit in this history that a successful push run of this branch tested; failing that, one of
  * main's. Cancelled, timed-out and failed runs never count, and neither does the push's previous commit: its
@@ -234,8 +267,7 @@ export function pickBaseline({ branch, branchRuns, mainRuns = [], isUsable }) {
 
 async function ciMain() {
   const env = process.env
-  const full = env.GG_FULL === 'true' || env.GITHUB_EVENT_NAME === 'schedule'
-  const branch = env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME
+  const { branch, full, release } = refPlan(env)
   const isUsable = (sha) => git(['merge-base', '--is-ancestor', sha, 'HEAD']) !== null
   // null means "unknown", which runs everything.
   const fetchRuns = async (name) => {
@@ -249,19 +281,7 @@ async function ciMain() {
     }
   }
 
-  let picked = { base: null, why: 'a full run' }
-  if (!full) {
-    const unreadable = { base: null, why: 'the list of earlier runs could not be read' }
-    const branchRuns = await fetchRuns(branch)
-    if (branchRuns === null) picked = unreadable
-    else {
-      picked = pickBaseline({ branch, branchRuns, isUsable })
-      if (!picked.base && branch !== 'main') {
-        const mainRuns = await fetchRuns('main')
-        picked = mainRuns === null ? unreadable : pickBaseline({ branch, branchRuns, mainRuns, isUsable })
-      }
-    }
-  }
+  const picked = await findBaseline({ full, branch, fetchRuns, isUsable })
 
   const map = loadMap()
   const specs = listSpecs()
@@ -269,7 +289,10 @@ async function ciMain() {
   if (problems.length) throw new Error(problems.join('\n'))
   const sel = select({ changes: full ? [] : changesSince(picked.base), map, full, noBaselineReason: picked.why })
 
-  const summary = describe(sel, picked.base, specs)
+  const e2eNote = release
+    ? 'A major version tag: the whole e2e suite runs here, and it blocks.'
+    : 'Of the e2e tests, this workflow runs only the @smoke set, when it packages. Run the e2e specs listed above locally (`npm run ci:local`). The whole suite runs on a major version tag, or on a manual run with full_e2e.'
+  const summary = `${describe(sel, picked.base, specs)}\n\n${e2eNote}`
   console.log(summary)
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary + '\n')
   if (env.GITHUB_OUTPUT) {
@@ -277,10 +300,10 @@ async function ciMain() {
       mode: sel.mode,
       unit: sel.unit.mode,
       package: String(sel.package),
-      e2e: sel.e2e.mode,
+      release: String(release),
       lint: sel.lint.mode,
       // Paths from a pushed commit reach the later jobs only as JSON in an environment variable.
-      selection: JSON.stringify({ unit: sel.unit.files, specs: sel.e2e.specs, lint: sel.lint.files }),
+      selection: JSON.stringify({ unit: sel.unit.files, lint: sel.lint.files }),
     }
     fs.appendFileSync(env.GITHUB_OUTPUT, Object.entries(out).map(([k, v]) => `${k}=${v}\n`).join(''))
   }

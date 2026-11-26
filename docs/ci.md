@@ -42,15 +42,17 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
   Failed, cancelled and timed-out runs, pull request runs, manual runs and the push's previous commit never count.
   A push that only touches docs (like `docs/**` or `*.md`) runs the cheap checks and the secret scan, and nothing else.
 - **Workflow and action edits** (`.github/**`) run everything, so every blocking job runs.
-- **e2e on CI:** only the `@smoke` set blocks. When some specs are selected, they run whole in a separate
-  **non-blocking** job. A failure there does not fail the run, so the baseline still moves on: read that job's result.
-  **Once the 3D fixes land,** make selected e2e blocking: remove `continue-on-error` from `windows-e2e-selected`. That
-  also closes this baseline gap. Both this and the next point are accepted for now.
-- **When everything, or every spec, is selected,** CI runs only the `@smoke` e2e tests. The whole e2e suite is
-  **`full_e2e`** on a manual run (three shards, not blocking).
+- **e2e on CI:** only the `@smoke` set runs, and it blocks. It runs whenever the app is packaged. The other selected
+  specs do not run on GitHub: the job summary lists them, and `npm run ci:local` runs them.
+- **Full e2e runs only on major versions** (the owner's rule), in three shards:
+  - **A pushed major version tag** (`v1.0.0`, `v2.0.0`) runs everything with no baseline, and the full e2e
+    **blocks**: a release must pass it. Tags such as `v1.1.0`, `v1.0.1` or `v1.0.0-rc.1` start no run. One such as
+    `v1.2.0.0` matches the workflow's pattern and runs everything, but without the full e2e.
+  - **A manual run with `full_e2e`** runs it without blocking.
+- **Between releases, GitHub checks only the smoke set.** A passing run, and the baseline it sets, say nothing about
+  the other e2e specs.
 - **Locally,** all selected e2e tests block `npm run ci:local`.
 - **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite.
-- **Nightly:** paused until the 3D preview fixes land.
 - **macOS and Linux:** tabled by the owner on 2026-11-25. They run only in a manual run with `other_os` turned on.
 
 ## The "local gate (windows)" status
