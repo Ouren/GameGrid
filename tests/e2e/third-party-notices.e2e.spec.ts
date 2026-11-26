@@ -11,14 +11,21 @@ test('Settings > Credits shows the notices only when asked, in a box the keyboar
   const { app, page, base } = await launchApp(userData)
   try {
     await ensureProfile(page, base, 'Tester')
-    await page.goto(`${base}/settings`)
+    const asked: string[] = []
+    page.on('request', (r) => {
+      if (r.url().includes('/runtime/third-party-notices')) asked.push(r.url())
+    })
+    await page.goto(`${base}/settings`, { waitUntil: 'networkidle' })
     const toggle = page.getByTestId('notices-toggle')
     await expect(toggle).toHaveText('Show third-party notices')
     await expect(page.getByTestId('notices-text')).toHaveCount(0)
+    expect(asked, 'nothing is asked for before the click').toEqual([])
     await toggle.click()
     const box = page.getByRole('region', { name: 'Third-party license notices' })
     await expect(box).toContainText('GNU Lesser General Public License, version 3')
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByTestId('notices-status')).toHaveText('Notices loaded.')
+    expect(asked).toHaveLength(1)
     await toggle.press('Tab')
     await expect(box).toBeFocused()
     await toggle.click()

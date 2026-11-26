@@ -3,9 +3,16 @@
 import { Button, Group, Stack, Text } from '@mantine/core'
 import React, { useEffect, useId, useRef, useState } from 'react'
 
-import { loadNotices } from './loadNotices'
+import { loadNotices, type Notices } from './loadNotices'
 
-type State = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ok'; text: string } | { kind: 'unavailable' }
+type State = { kind: 'idle' } | { kind: 'loading' } | Notices
+
+const MESSAGES = {
+  loading: 'Loading the notices…',
+  ok: 'Notices loaded.',
+  missing: 'The notices are not available. They are made when GameGrid is packaged, so a development copy has none.',
+  failed: 'Could not read the notices.',
+}
 
 /** Settings > Credits: the license notices that ship with the app, read only when asked for. */
 export function ThirdPartyNotices() {
@@ -22,15 +29,16 @@ export function ThirdPartyNotices() {
     const abort = new AbortController()
     request.current = abort
     setState({ kind: 'loading' })
-    const text = await loadNotices((url, init) => fetch(url, init), abort.signal)
-    if (abort.signal.aborted) return
-    setState(text === null ? { kind: 'unavailable' } : { kind: 'ok', text })
+    const result = await loadNotices((url, init) => fetch(url, init), abort.signal)
+    if (!abort.signal.aborted) setState(result)
   }
+
+  const retry = state.kind === 'missing' || state.kind === 'failed'
 
   // Text already read is kept; a failure is asked again.
   const toggle = () => {
     setOpen(!open)
-    if (!open && (state.kind === 'idle' || state.kind === 'unavailable')) void load()
+    if (!open && (state.kind === 'idle' || retry)) void load()
   }
 
   return (
@@ -41,11 +49,12 @@ export function ThirdPartyNotices() {
       <Button ref={toggleRef} variant="default" size="compact-md" data-testid="notices-toggle" aria-expanded={open} aria-controls={boxId} onClick={toggle}>
         {open ? 'Hide third-party notices' : 'Show third-party notices'}
       </Button>
+      {/* Always in the page, so that a screen reader hears each change. */}
+      <Text size="sm" role="status" data-testid="notices-status" className={state.kind === 'ok' ? 'gg-sr' : undefined}>
+        {open && state.kind !== 'idle' ? MESSAGES[state.kind] : ''}
+      </Text>
       <div id={boxId} hidden={!open} style={{ alignSelf: 'stretch', minWidth: 0 }}>
-        <Text size="sm" role="status" data-testid="notices-status">
-          {state.kind === 'loading' ? 'Loading the notices…' : state.kind === 'unavailable' ? 'The notices are not available. They are made when GameGrid is packaged, so a development copy has none.' : ''}
-        </Text>
-        {state.kind === 'unavailable' ? (
+        {retry ? (
           <Group mt="xs">
             <Button
               variant="default"
