@@ -34,8 +34,14 @@ function scalar(field: string, v: unknown): unknown {
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
-/** What changed between two versions of a task. Empty for a no-op update. */
-export function diffTask(before: Doc, after: Doc): TaskEventRow[] {
+/** The most of an old description the log keeps when it was replaced by a link (T2 lead decision 2). */
+export const KEPT_DESCRIPTION_MAX = 64 * 1024
+
+/**
+ * What changed between two versions of a task. Empty for a no-op update. With `keepOld` (a link
+ * replacing local text), the description row keeps the old document in `from`, up to 64 KB.
+ */
+export function diffTask(before: Doc, after: Doc, opts: { keepOld?: boolean } = {}): TaskEventRow[] {
   const rows: TaskEventRow[] = []
   for (const f of SCALARS) {
     const a = scalar(f, before[f])
@@ -48,7 +54,10 @@ export function diffTask(before: Doc, after: Doc): TaskEventRow[] {
     if (!sameJson(a, b)) rows.push({ field: f, from: a, to: b })
   }
   for (const f of OPAQUE) {
-    if (!sameJson(before[f], after[f])) rows.push({ field: f, from: null, to: null })
+    if (sameJson(before[f], after[f])) continue
+    const old = before[f] ?? null
+    const keep = opts.keepOld && f === 'description' && old !== null && JSON.stringify(old).length <= KEPT_DESCRIPTION_MAX
+    rows.push({ field: f, from: keep ? old : null, to: null })
   }
   return rows
 }
@@ -72,10 +81,12 @@ export async function writeTaskEvents(payload: Payload, req: PayloadRequest | un
   // The task's lasting number (File IO's `ref`): row ids can be reused after a delete, refs never are.
   const taskId = idOf(task.ref) ?? idOf(task)
   const taskTitle = String(task.title ?? '').slice(0, TASK_LIMITS.titleMax)
+  // Changes the sync engine applies on behalf of GitHub are marked as such (T2 contract §1).
+  const source = (req?.context as { ggSource?: unknown } | undefined)?.ggSource === 'github' ? 'github' : 'local'
   for (const r of rows) {
     await payload.create({
       collection: 'task-events' as never,
-      data: { task: taskId, taskTitle, at, ...(profile !== null ? { profile } : {}), field: r.field, from: r.from ?? null, to: r.to ?? null } as never,
+      data: { task: taskId, taskTitle, at, source, ...(profile !== null ? { profile } : {}), field: r.field, from: r.from ?? null, to: r.to ?? null } as never,
       req,
       depth: 0,
     })
@@ -85,5 +96,5 @@ export async function writeTaskEvents(payload: Payload, req: PayloadRequest | un
 /** The log for one task (by its `ref`), newest first. */
 export async function taskEvents(payload: Payload, taskRef: number, limit = 200) {
   const res = await payload.find({ collection: 'task-events' as never, where: { task: { equals: taskRef } } as never, sort: '-id', limit, depth: 0 })
-  return res.docs as unknown as { id: number; task: number; taskTitle: string; at: string; profile?: number | null; field: string; from: unknown; to: unknown }[]
+  return res.docs as unknown as { id: number; task: number; taskTitle: string; at: string; source?: 'local' | 'github'; profile?: number | null; field: string; from: unknown; to: unknown }[]
 }

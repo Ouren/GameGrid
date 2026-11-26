@@ -1,0 +1,154 @@
+/**
+ * A fake of the main-process broker (docs/contracts/tasks-t2.md §2) over an in-memory mock of the
+ * GitHub REST API, for T2 tests. No network, no tokens, no real repos: every name here is made up.
+ * Shapes follow GitHub's documented responses (issues, installations, repositories), written fresh.
+ */
+import { createHash } from 'crypto'
+
+import type { BrokerAccount, BrokerRequest, BrokerResponse, GithubBrokerLike } from '@/tasks/providers/types'
+
+export interface MockIssue {
+  number: number
+  title: string
+  body?: string | null
+  state?: 'open' | 'closed'
+  state_reason?: string | null
+  labels?: string[]
+  assignees?: string[]
+  milestone?: string | null
+  pull?: boolean
+  updated_at: string
+  /** 'gone' answers 410, 'moved' answers 301 for this issue. */
+  fate?: 'gone' | 'moved'
+}
+
+export interface MockRepo {
+  id: number
+  fullName: string
+  issues: MockIssue[]
+  /** When set, /repos/<fullName>... answers 301 pointing here. */
+  renamedTo?: string
+}
+
+const API = 'https://api.github.com'
+
+export class FakeGithubBroker implements GithubBrokerLike {
+  repos = new Map<string, MockRepo>()
+  accountList: BrokerAccount[] = [{ accountId: 'github-app:default', kind: 'github-app', login: 'tester', label: 'Test account', userId: 1001, state: 'signed-in' }]
+  /** Items per page for list endpoints (GitHub's per_page cap is 100; tests use less). */
+  pageSize = 100
+  /** Calls, as "GET <path>", for assertions. */
+  calls: string[] = []
+  /** The next responses to force, consumed first: a status with headers, or a thrown error kind. */
+  forced: ((Partial<BrokerResponse> & { status: number }) | { throw: string })[] = []
+  installations = [{ id: 7, repos: [] as string[] }]
+
+  addRepo(fullName: string, id: number, issues: MockIssue[] = []): MockRepo {
+    const r = { id, fullName, issues }
+    this.repos.set(fullName.toLowerCase(), r)
+    this.installations[0].repos.push(fullName)
+    return r
+  }
+
+  async accounts(): Promise<BrokerAccount[]> {
+    return this.accountList.map((a) => ({ ...a }))
+  }
+
+  async request(r: BrokerRequest): Promise<BrokerResponse> {
+    if (r.method !== 'GET') throw Object.assign(new Error('refused'), { kind: 'refused' })
+    if (!r.path.startsWith('/')) throw Object.assign(new Error('refused'), { kind: 'refused' })
+    this.calls.push(`GET ${r.path}`)
+    const account = this.accountList.find((a) => a.accountId === r.accountId)
+    if (!account || account.state !== 'signed-in') throw Object.assign(new Error('unauthorized'), { kind: 'unauthorized' })
+    const forced = this.forced.shift()
+    if (forced) {
+      if ('throw' in forced) throw Object.assign(new Error(forced.throw), { kind: forced.throw })
+      return { headers: {}, json: null, ...forced }
+    }
+    return this.route(r)
+  }
+
+  private ok(json: unknown, extra: Record<string, string> = {}): BrokerResponse {
+    return { status: 200, headers: { 'x-ratelimit-remaining': '4999', 'x-ratelimit-limit': '5000', 'x-ratelimit-resource': 'core', ...extra }, json }
+  }
+
+  private status(status: number, extra: Partial<BrokerResponse> = {}): BrokerResponse {
+    return { status, headers: {}, json: null, ...extra }
+  }
+
+  /** Pages a list the way GitHub does, with a Link rel="next" header on the API host. */
+  private page(path: string, list: unknown[], etagOf?: string, ifNoneMatch?: string): BrokerResponse {
+    const url = new URL(API + path)
+    const per = Math.min(Number(url.searchParams.get('per_page') ?? '30'), this.pageSize)
+    const page = Number(url.searchParams.get('page') ?? '1')
+    const slice = list.slice((page - 1) * per, page * per)
+    const headers: Record<string, string> = {}
+    if (page * per < list.length) {
+      url.searchParams.set('page', String(page + 1))
+      headers.link = `<${url.toString()}>; rel="next"`
+    }
+    if (etagOf !== undefined && page === 1) {
+      const etag = `W/"${createHash('sha1').update(etagOf).digest('hex')}"`
+      if (ifNoneMatch === etag) return this.status(304, { headers: { etag } })
+      headers.etag = etag
+    }
+    return this.ok(slice, headers)
+  }
+
+  private issueJson(repo: MockRepo, i: MockIssue) {
+    return {
+      node_id: `I_${repo.id}_${i.number}`,
+      number: i.number,
+      title: i.title,
+      body: i.body ?? null,
+      state: i.state ?? 'open',
+      state_reason: i.state_reason ?? null,
+      labels: (i.labels ?? []).map((name) => ({ name })),
+      assignees: (i.assignees ?? []).map((login) => ({ login })),
+      milestone: i.milestone ? { title: i.milestone } : null,
+      html_url: `https://github.com/${repo.fullName}/${i.pull ? 'pull' : 'issues'}/${i.number}`,
+      updated_at: i.updated_at,
+      ...(i.pull ? { pull_request: { url: `${API}/repos/${repo.fullName}/pulls/${i.number}` } } : {}),
+    }
+  }
+
+  private route(r: BrokerRequest): BrokerResponse {
+    const url = new URL(API + r.path)
+    const p = url.pathname
+    if (p === '/user/installations') return this.ok({ total_count: this.installations.length, installations: this.installations.map((i) => ({ id: i.id })) })
+    let m = /^\/user\/installations\/(\d+)\/repositories$/.exec(p)
+    if (m) {
+      const id = Number(m[1])
+      const inst = this.installations.find((i) => i.id === id)
+      if (!inst) return this.status(404)
+      const repos = inst.repos.map((n) => this.repos.get(n.toLowerCase())).filter((x): x is MockRepo => !!x)
+      return this.ok({ total_count: repos.length, repositories: repos.map((x) => ({ id: x.id, full_name: x.fullName })) })
+    }
+    m = /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(p)
+    if (!m) return this.status(404)
+    const repo = this.repos.get(m[1].toLowerCase())
+    if (!repo) return this.status(404)
+    if (repo.renamedTo) return this.status(301, { movedTo: `/repos/${repo.renamedTo}${m[2] ?? ''}` })
+    const rest = m[2] ?? ''
+    if (rest === '') return this.ok({ id: repo.id, full_name: repo.fullName })
+    if (rest === '/issues') {
+      const since = url.searchParams.get('since')
+      const list = repo.issues
+        .filter((i) => !i.fate && (!since || i.updated_at >= since))
+        .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.number - b.number)
+        .map((i) => this.issueJson(repo, i))
+      const base = r.path.replace(/[?&]page=\d+/, '')
+      return this.page(r.path, list, JSON.stringify([base, list]), r.etag)
+    }
+    m = /^\/issues\/(\d+)$/.exec(rest)
+    if (m) {
+      const n = Number(m[1])
+      const issue = repo.issues.find((i) => i.number === n)
+      if (!issue) return this.status(404)
+      if (issue.fate === 'gone') return this.status(410)
+      if (issue.fate === 'moved') return this.status(301, { movedTo: `/repos/elsewhere/other/issues/${issue.number}` })
+      return this.ok(this.issueJson(repo, issue))
+    }
+    return this.status(404)
+  }
+}
