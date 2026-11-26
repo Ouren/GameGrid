@@ -9,6 +9,7 @@ import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { NamingSettings } from './NamingSettings'
 import { TaskSettings } from './TaskSettings'
+import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { usePrefs } from '@/prefs/PrefsProvider'
@@ -275,6 +276,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           </a>
           .
         </Text>
+        <ThirdPartyNotices />
       </section>
 
       <section aria-labelledby="h-io">

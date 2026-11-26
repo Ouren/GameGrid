@@ -4,7 +4,29 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { launchApp, packagedExecutable } from '../helpers/e2eApp'
+import { ensureProfile, launchApp, packagedExecutable } from '../helpers/e2eApp'
+
+test('Settings > Credits shows the notices only when asked, in a box the keyboard can reach', async () => {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-notices-ui-e2e-'))
+  const { app, page, base } = await launchApp(userData)
+  try {
+    await ensureProfile(page, base, 'Tester')
+    await page.goto(`${base}/settings`)
+    const toggle = page.getByTestId('notices-toggle')
+    await expect(toggle).toHaveText('Show third-party notices')
+    await expect(page.getByTestId('notices-text')).toHaveCount(0)
+    await toggle.click()
+    const box = page.getByRole('region', { name: 'Third-party license notices' })
+    await expect(box).toContainText('GNU Lesser General Public License, version 3')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await toggle.press('Tab')
+    await expect(box).toBeFocused()
+    await toggle.click()
+    await expect(box).toBeHidden()
+  } finally {
+    await app.close()
+  }
+})
 
 test('the packaged app ships and serves the third-party notices', async () => {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-notices-e2e-'))
