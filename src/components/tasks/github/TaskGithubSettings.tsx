@@ -414,6 +414,9 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
   const [error, setError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   const connectButton = useReturnFocus(connecting)
+  // After a connect or a disconnect the button that was pressed is gone: the focus goes to the heading.
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focusHeading = () => setTimeout(() => heading.current?.focus(), 0)
 
   const load = useCallback(async () => {
     const r = await getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)
@@ -433,7 +436,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
   const signedIn = status ? connectState(status) === 'signed-in' : false
   return (
     <section aria-labelledby="tgh-h" data-testid="tgh-settings">
-      <Title order={3} size="h4" id="tgh-h" mb="xs">
+      <Title ref={heading} tabIndex={-1} order={3} size="h4" id="tgh-h" mb="xs" data-testid="tgh-heading">
         GitHub issues for {projectName}
       </Title>
       <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It never writes to GitHub.</Hint>
@@ -460,7 +463,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
               </Link>
             </Alert>
           ) : null}
-          <Connected conn={conn} onChange={setConn} onGone={() => setConn(null)} />
+          <Connected conn={conn} onChange={setConn} onGone={() => (setConn(null), focusHeading())} />
         </>
       ) : failed || !status ? (
         failed ? (
@@ -497,6 +500,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
             if (!r.ok) return r.error
             setConn(r.doc.connection)
             setConnecting(false)
+            focusHeading()
           }}
         />
       ) : (

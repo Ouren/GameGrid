@@ -1,6 +1,6 @@
 # Setting up the GameGrid GitHub App (read and link)
 
-> **Status:** written for T2 (reading and linking GitHub issues). The app-side steps are for whoever administers your GitHub organisation. The GameGrid steps work once T2 ships; until then they are **planned**.
+> **Status:** available (T2: reading and linking GitHub issues). The app-side steps are for whoever administers your GitHub organisation; the GameGrid steps are for each person.
 
 GameGrid reads your GitHub issues and pull requests through a **GitHub App** that your organisation installs. Each person signs in with their own GitHub account on their own computer. GameGrid has no server: nothing goes through us, and your sign-in is kept in your computer's secure storage, never in GameGrid's database.
 
@@ -29,7 +29,7 @@ On GitHub: **Organisation settings → Developer settings → GitHub Apps → Ne
 
 **Leave everything else at "No access"**, including all write permissions. In this version GameGrid only reads: it can't create, edit, close or delete anything on GitHub.
 
-After creating it, copy the App's **Client ID** (not the client secret; GameGrid never needs a secret). Until the GitHub settings screen ships, it goes in GameGrid's `github-config.json` or the `GG_GITHUB_CLIENT_ID` environment variable ([github-sign-in.md](github-sign-in.md) has the details). After that, it goes under Settings → GitHub.
+After creating it, copy the App's **Client ID** (not the client secret; GameGrid never needs a secret). Each person enters it under **Settings → GitHub → GitHub App Client ID** ([github-sign-in.md](github-sign-in.md) has the details, and the `github-config.json` alternative).
 
 ## 2. Install it on the repos you choose
 
@@ -37,17 +37,18 @@ From the App's page: **Install App** → your organisation → **Only select rep
 
 ## 3. In GameGrid (each person)
 
-1. **Settings → GitHub:** with the Client ID set (above), **Sign in**. GameGrid shows a short code; enter it on the GitHub page it opens.
-2. **Open a project → Settings → Tasks → Connect GitHub.** Pick the repos this project uses. **None is connected by default.**
-3. **Optional:** match GitHub users to GameGrid profiles, so assignees come across.
-4. **Link** a task to an issue (paste `#123`, `owner/repo#123` or the issue link), or **Import** issues by label, milestone or state. Import always shows a count and a preview first.
+1. **Settings → GitHub:** enter the Client ID (above), then **Sign in**. GameGrid shows a short code; enter it on the GitHub page it opens.
+2. **With the project selected, Settings → Tasks → GitHub issues → Connect GitHub.** Tick the repos this project uses (at most 20). **None is ticked by default.**
+3. **Optional:** under **GitHub users and profiles**, match GitHub users to GameGrid profiles, so assignees come across.
+4. **Link** a task to an issue from the task's page (the GitHub section under the form: paste `#123`, `owner/repo#123` or the issue link), or **Import** issues by repo, state, labels or milestone in Settings → Tasks. Both always show a preview first: what linking replaces, or how many issues an import makes into tasks.
 
 ## What GameGrid does with GitHub
 
 - It reads issues and pull requests of connected repos about every 5 minutes while it's open, or when you click **Sync now**. It stays well inside GitHub's usage limits and slows down by itself if they run low.
 - On a linked task, the **title, description, open/closed state and matched assignees come from GitHub**. Those fields show "Edit on GitHub". While the issue is open you can still move the task between To do, In progress and Blocked. Priority, due date, local labels, milestones and asset links stay yours.
 - Linking shows you first what it will replace. Your old title and description are kept in the task's history.
-- Issue text is shown as plain formatted text. Web code never runs, pictures don't load, and links open in your normal browser, never inside GameGrid.
+- Issue text is shown as formatted text (headings, lists, bold, links, code, tables). Web code never runs, pictures don't load, and links open in your normal browser, never inside GameGrid. Very long or very complex issue text (roughly over 20 KB) is shown unformatted, as plain paragraphs, so a huge issue can never slow GameGrid down.
+- A linked task's page lists the pull requests and commits that mention the issue or name the task's reference (for example `GGT-12`), and which of them will close the issue.
 
 ## What GameGrid never does
 
