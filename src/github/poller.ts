@@ -59,6 +59,8 @@ export function createGithubPoller(deps: PollerDeps) {
     })
   const db = deps.payload as unknown as Loose
   const status: PollerStatus = { state: 'idle', waitingUntil: {}, failures: {} }
+  /** Per repo: times in a row it was moved or missing. Kept apart so they never count toward a pause. */
+  const gone: Record<string, number> = {}
   let cancel: (() => void) | undefined
   let running = false
   let running_tick: Promise<void> | undefined
@@ -106,6 +108,7 @@ export function createGithubPoller(deps: PollerDeps) {
       })
     }
     delete status.failures[r.id]
+    delete gone[r.id]
     delete status.waitingUntil[r.id]
     // Remaining 0 on a good response: wait for the reset before the next call.
     if (page.rateRemaining === 0 && page.rateResetAt) status.waitingUntil[r.id] = page.rateResetAt.toISOString()
@@ -145,11 +148,14 @@ export function createGithubPoller(deps: PollerDeps) {
               status.waitingUntil[r.id] = e.retryAt.toISOString() // waiting is not a failure
               continue
             }
-            const n = (status.failures[r.id] ?? 0) + 1
-            status.failures[r.id] = n
+            // A repo that moved or is gone is that repo's own problem: it backs off alone, up to a limit.
+            const own = kind === 'moved' || kind === 'not_found'
+            const count = own ? gone : status.failures
+            const n = (count[r.id] ?? 0) + 1
+            count[r.id] = n
             // Back off 1, 2, 4 ... intervals for this repo.
-            status.waitingUntil[r.id] = new Date(now().getTime() + intervalMs * 2 ** (n - 1)).toISOString()
-            if (n >= MAX_FAILURES) {
+            status.waitingUntil[r.id] = new Date(now().getTime() + intervalMs * 2 ** Math.min(n - 1, own ? 4 : 30)).toISOString()
+            if (!own && n >= MAX_FAILURES) {
               status.state = 'paused'
               return
             }
@@ -196,6 +202,7 @@ export function createGithubPoller(deps: PollerDeps) {
     resume() {
       status.state = 'idle'
       status.failures = {}
+      for (const id of Object.keys(gone)) delete gone[id]
       status.waitingUntil = {}
     },
   }
