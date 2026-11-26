@@ -192,7 +192,11 @@ export function threadBackend(url: string, busyTimeoutMs: number, file: string =
     pending.delete(m.id)
     holdProcess()
     // Dead before the caller hears of it, so that nothing it does next reaches the connection.
-    if (m.stuck) die('it could not end a transaction')
+    if (m.stuck) {
+      die('it could not end a transaction')
+      // Lets go of the write lock, and no longer keeps the process alive.
+      void worker.terminate()
+    }
     if (m.error) waiting.reject(toError(m.error))
     else waiting.resolve(m)
   })
@@ -208,6 +212,9 @@ export function threadBackend(url: string, busyTimeoutMs: number, file: string =
       try {
         worker.postMessage({ id, op, stmt })
       } catch (e) {
+        // The worker never saw it, but a statement that fails loses its transaction (mayPoison),
+        // here as on the server thread. Posted now, so it is ahead of anything sent after.
+        if (op === 'execute') send('lose').catch(() => undefined)
         return reject(new TypeError(`This value cannot be saved in the database: ${(e as Error).message}`))
       }
       pending.set(id, { op, resolve, reject })

@@ -138,6 +138,11 @@ async function run({ op, stmt }) {
     if (inside && !db.inTransaction) lost = true
     return plainResult(await pending.catch(failed))
   }
+  // A statement of this transaction could not even be sent here.
+  if (op === 'lose') {
+    if (!lost) await failed(new TypeError('unsendable statement')).catch(() => undefined)
+    return
+  }
   if (op === 'commit') {
     if (lost) {
       inside = false

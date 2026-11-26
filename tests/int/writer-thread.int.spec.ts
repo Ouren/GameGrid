@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
 
 import { createClient, type Client, type InStatement, type ResultSet } from '@libsql/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -283,6 +284,19 @@ describe.each([
     await stillHealthy(url, client)
   })
 
+  it('a value that cannot be bound, or even sent to the thread, loses the transaction too', async () => {
+    const { url, client } = await writer(thread)
+    const tx = await client.transaction()
+    await tx.execute(insert(1))
+    const bad = tx.execute({ sql: 'INSERT INTO t (n) VALUES (?)', args: [(() => 1) as never] })
+    const behind = tx.execute(insert(2))
+    expect((await Promise.allSettled([bad, behind])).map((r) => r.status)).toEqual(['rejected', 'rejected'])
+    await expect(tx.commit()).rejects.toMatchObject({ code: 'TRANSACTION_LOST' })
+    await tx.rollback()
+    expect(await count(client)).toBe(0)
+    await stillHealthy(url, client)
+  })
+
   it('what is committed is visible only after COMMIT, and writesSettled waits for it', async () => {
     const { client } = await writer(thread)
     const tx = await client.transaction()
@@ -327,6 +341,30 @@ describe('the writer thread', () => {
       await stillHealthy(url, client)
       await client.execute('DELETE FROM t')
     }
+  })
+
+  it('a writer that says it is stuck is ended, with everything still waiting on it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-wt-'))
+    dirs.push(dir)
+    const fake = path.join(dir, 'stuck.mjs')
+    fs.writeFileSync(
+      fake,
+      `import { parentPort } from 'node:worker_threads'
+       parentPort.postMessage({ ready: true, pragmas: { journal_mode: 'wal', synchronous: 2, foreign_keys: 1 } })
+       let first = true
+       parentPort.on('message', ({ id }) => {
+         if (first) parentPort.postMessage({ id, error: { message: 'no' }, stuck: true })
+         first = false
+       })`,
+    )
+    const terminate = vi.spyOn(Worker.prototype, 'terminate')
+    const backend = threadBackend('file:unused.db', 100, fake)
+    cleanup.push(() => backend.close())
+    await backend.ready
+    const both = await Promise.allSettled([backend.execute('SELECT 1'), backend.execute('SELECT 2')])
+    expect(both.map((r) => r.status)).toEqual(['rejected', 'rejected'])
+    expect(backend.dead()?.message).toMatch(/could not end a transaction/)
+    expect(terminate).toHaveBeenCalled()
   })
 
   it('writes on the main client wait their turn without freezing the server', async () => {
