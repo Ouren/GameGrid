@@ -19,6 +19,7 @@ import { defaultViewport, type ViewportPrefs } from '@/preview/viewport'
 
 import { GameIcon } from '../../app/GameIcon'
 import { Tip } from '../../app/Tip'
+import { notShown } from './entityList'
 import { EntityPanel } from './EntityPanel'
 import { fetchCapped } from './fetchCapped'
 import { aheadOf, flyLens, toQuake, type FlyMode, type Pose } from './flyController'
@@ -512,7 +513,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
         ))}
       </ul>
       <Layers scene={scene} hidden={hidden} onToggle={toggle} />
-      <EntityPanel table={scene.entities} hidden={filter.hidden} onGoTo={fly.goTo} />
+      <EntityPanel table={scene.entities} notShown={(row) => notShown(scene, row, filter)} onGoTo={fly.goTo} />
       <Notes source={source} scene={scene} />
     </div>
   )

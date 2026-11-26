@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { EntityPanel } from '@/components/preview/quake/EntityPanel'
-import { classnameOf, crosshairText, ENTITY_PAGE, entityDetails, familyText, filterEntities, lowerClassnames, noGoToReason, pageOf } from '@/components/preview/quake/entityList'
+import { classnameOf, crosshairText, ENTITY_PAGE, goToNote, listSummary, notShown, entityDetails, familyText, filterEntities, lowerClassnames, noGoToReason, pageOf } from '@/components/preview/quake/entityList'
 import { forwardOf, toQuake, type FlyEvent, type Pose } from '@/components/preview/quake/flyController'
 import { announceFly, SILENT, sayText, type Said } from '@/components/preview/quake/flyAnnounce'
 import { GO_TO, goToEntity, goToPose } from '@/components/preview/quake/goTo'
@@ -199,6 +199,84 @@ describe('hiding paths that something unseen stands before', () => {
   })
 })
 
+describe('an entity that is not drawn says so (UX/UI)', () => {
+  const scene = () =>
+    build(
+      mapText([
+        worldspawn([box([0, 0, 0], [64, 64, 16])]),
+        entity([['classname', 'func_door']], [box([100, 0, 0], [132, 32, 32])]),
+        entity([['classname', 'trigger_once']], [box([200, 0, 0], [232, 32, 32])]),
+        entity([['classname', 'func_clip']], [box([300, 0, 0], [332, 32, 32], 'clip')]),
+        entity([['classname', 'func_sky']], [box([400, 0, 0], [432, 32, 32], 'sky1')]),
+        point('light', '1 2 3'),
+        tbLayer('1', 'Kept back', [['_tb_layer_hidden', '1']]),
+        entity([['classname', 'item_hidden'], ['origin', '1 2 3'], ['_tb_layer', '1']]),
+      ]),
+    )
+  const filterOf = (s: ViewerScene, over: Partial<{ showTools: boolean; showSky: boolean; showMarkers: boolean }> = {}) => pickFilter(s, { ...view(s), showTools: false, showSky: true, ...over })
+  const note = (s: ViewerScene, classname: string, over = {}) => notShown(s, rowOf(s.entities, classname), filterOf(s, over))
+
+  it('says nothing about what is drawn', () => {
+    const s = scene()
+    for (const name of ['func_door', 'func_sky', 'light']) expect(note(s, name)).toBeNull()
+    expect(note(s, 'trigger_once', { showTools: true })).toBeNull()
+  })
+
+  it.each<[string, object, string]>([
+    ['trigger_once', {}, 'turn on Show trigger and tool brushes'],
+    ['func_clip', {}, 'turn on Show trigger and tool brushes'],
+    ['func_sky', { showSky: false }, 'turn on Show sky'],
+    ['light', { showMarkers: false }, 'turn on Show point entity markers'],
+    ['item_hidden', {}, 'turn on its layer or group'],
+    ['item_hidden', { showMarkers: false }, 'turn on its layer or group and Show point entity markers'],
+  ])('%s with %j: %s', (name, over, remedy) => {
+    expect(note(scene(), name, over)).toEqual({ kind: 'off', remedy })
+  })
+
+  it('says which point entities are past the marker limit', () => {
+    const s = scene()
+    const row = rowOf(s.entities, 'light')
+    const capped = { ...s, markers: { ...s.markers, entity: s.markers.entity.filter((e) => e !== s.entities.entity[row]) } }
+    expect(notShown(capped, row, filterOf(s))).toEqual({ kind: 'no-marker' })
+  })
+
+  it('puts it in the row and in what Go to announces', () => {
+    const s = scene()
+    const html = renderToStaticMarkup(createElement(EntityPanel, { table: s.entities, notShown: (row: number) => notShown(s, row, filterOf(s)), onGoTo: () => {} }))
+    expect(html).toContain('Not shown: turn on Show trigger and tool brushes.')
+    expect(html).toContain('Hidden: its layer or group is switched off')
+    expect(goToNote({ kind: 'off', remedy: 'turn on Show sky' })).toBe('It is not shown: turn on Show sky.')
+    expect(goToNote({ kind: 'no-marker' })).toBe('It has no marker: the viewer draws at most 20,000.')
+    expect(goToNote(null)).toBe('')
+    expect(announceFly(SILENT, { type: 'goto', name: 'trigger_once', entered: false, note: 'It is not shown: turn on Show sky.' }).text).toBe('Looking at trigger_once. It is not shown: turn on Show sky.')
+  })
+
+  it('says the preview is paused when Go to has no picture', () => {
+    expect(announceFly(SILENT, { type: 'unavailable' }).text).toBe('The preview is paused: use Reload preview.')
+  })
+})
+
+describe('the count above the list, in one and in many (UX/UI)', () => {
+  const first = (matches: number) => pageOf(Uint32Array.from({ length: matches }, (_, i) => i), 0)
+  it.each<[number, number, string]>([
+    [1, 7, '1 entity shown. 6 of 7 do not match the filter.'],
+    [6, 7, '6 entities shown. 1 of 7 does not match the filter.'],
+    [0, 7, 'No entity matches the filter.'],
+    [51, 51, 'Showing 1 to 50 of 51 entities: 1 is on another page.'],
+    [52, 52, 'Showing 1 to 50 of 52 entities: 2 are on other pages.'],
+  ])('%d of %d', (matches, total, text) => {
+    expect(listSummary(first(matches), matches, total)).toBe(text)
+  })
+
+  it('draws a page button that cannot be used as one', () => {
+    const many = build(mapText([worldspawn([box([0, 0, 0], [64, 64, 16])]), ...Array.from({ length: 60 }, (_, i) => point('light', `${i} 0 0`))]))
+    const html = renderToStaticMarkup(createElement(EntityPanel, { table: many.entities, notShown: () => null, onGoTo: () => {} }))
+    const button = (id: string) => new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`).exec(html)![0]
+    expect(button('quake-entity-previous')).toMatch(/opacity:0\.45;cursor:default/)
+    expect(button('quake-entity-next')).not.toMatch(/opacity/)
+  })
+})
+
 describe('the entity list', () => {
   const many = build(mapText([worldspawn(), ...Array.from({ length: 65_535 }, (_, i) => entity([['classname', i % 3 === 0 ? 'Monster_Army' : 'light']]))]))
   const t = many.entities
@@ -226,14 +304,14 @@ describe('the entity list', () => {
   })
 
   it('puts one page of rows in the document, however long the list', () => {
-    const html = renderToStaticMarkup(createElement(EntityPanel, { table: t, hidden: new Uint8Array(65_536), onGoTo: () => {} }))
+    const html = renderToStaticMarkup(createElement(EntityPanel, { table: t, notShown: () => null, onGoTo: () => {} }))
     expect(html.match(/data-testid="quake-entity"/g)).toHaveLength(ENTITY_PAGE)
     expect(html).toContain('Showing 1 to 50 of 65535 entities: 65485 are on other pages.')
   })
 
   it('shows markup in a classname as text', () => {
     const table = build(mapText([worldspawn(), entity([['classname', '<img src=x onerror=alert(1)>']])])).entities
-    const html = renderToStaticMarkup(createElement(EntityPanel, { table, hidden: new Uint8Array(2), onGoTo: () => {} }))
+    const html = renderToStaticMarkup(createElement(EntityPanel, { table, notShown: () => null, onGoTo: () => {} }))
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
     expect(html).not.toContain('<img')
   })

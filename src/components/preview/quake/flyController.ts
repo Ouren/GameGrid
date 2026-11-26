@@ -73,7 +73,9 @@ export type FlyEvent =
   /** `entered`: the jump also left the orbit view. */
   | { type: 'spawn'; index: number; count: number; entered: boolean }
   /** The camera went to an entity of the list. */
-  | { type: 'goto'; name: string; entered: boolean }
+  | { type: 'goto'; name: string; entered: boolean; note?: string }
+  /** "Go to" was asked for while there is no picture. */
+  | { type: 'unavailable' }
   /** There is no picture (the graphics context is lost), or there is one again. */
   | { type: 'suspended'; suspended: boolean; mode: FlyMode }
   /** The person asked what is under the crosshair. */
@@ -252,14 +254,14 @@ export class FlyController {
   }
 
   /** "Go to" of the entity list: paused fly at `pose`, with no lock and without moving focus. */
-  goTo(pose: Pose, name: string): void {
-    if (this.suspended) return
+  goTo(pose: Pose, name: string, note = ''): void {
+    if (this.suspended) return this.emit({ type: 'unavailable' })
     this.release()
     this.view = copy(pose)
     this.flown = true
     const entered = this.state === 'orbit'
     if (entered) this.setMode('fly-paused')
-    this.emit({ type: 'goto', name, entered })
+    this.emit({ type: 'goto', name, entered, ...(note ? { note } : {}) })
     this.draw()
   }
 

@@ -8,26 +8,25 @@ import { useDeferredValue, useId, useMemo, useState } from 'react'
 import { ENTITY_LIMITS, type EntityTable } from '@/engine/quake/entities'
 
 import { EntityKeys } from './EntityKeys'
-import { classnameOf, familyText, filterEntities, lowerClassnames, noGoToReason, pageOf, type EntityPage } from './entityList'
+import { classnameOf, familyText, filterEntities, listSummary, lowerClassnames, noGoToReason, pageOf, type Unshown } from './entityList'
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+/** A page button that cannot be used must not look as if it could. */
+const unusable = { opacity: 0.45, cursor: 'default' } as const
 
-function summary(shown: EntityPage, matches: number, total: number): string {
-  if (total === 0) return 'This map has no point or brush entities.'
-  const filtered = matches === total ? '' : ` ${total - matches} of ${total} do not match the filter.`
-  if (matches === 0) return `No entity matches the filter.${filtered}`
-  if (shown.notShown === 0) return `${count(matches, 'entity', 'entities')} shown.${filtered}`
-  return `Showing ${shown.from} to ${shown.to} of ${matches} entities: ${shown.notShown} are on other pages.${filtered}`
+function unshownText(unshown: Unshown | null): string {
+  if (!unshown) return ''
+  if (unshown.kind === 'no-marker') return '. No marker is drawn: the viewer draws at most 20,000'
+  return unshown.remedy === 'turn on its layer or group' ? '. Hidden: its layer or group is switched off' : `. Not shown: ${unshown.remedy}.`
 }
 
 interface Props {
   table: EntityTable
-  /** Per map entity: 1 when it, or a layer or group that holds it, is switched off. */
-  hidden: Uint8Array
+  /** What keeps a row's entity from being drawn, if anything. */
+  notShown: (row: number) => Unshown | null
   onGoTo: (row: number) => void
 }
 
-export function EntityPanel({ table, hidden, onGoTo }: Props) {
+export function EntityPanel({ table, notShown, onGoTo }: Props) {
   const [filter, setFilter] = useState('')
   const [wanted, setWanted] = useState(0)
   const [selected, setSelected] = useState(-1)
@@ -62,11 +61,11 @@ export function EntityPanel({ table, hidden, onGoTo }: Props) {
         />
       </label>
       <p role="status" data-testid="quake-entity-count" style={{ margin: '4px 0' }}>
-        {summary(shown, matches.length, table.entity.length)}
+        {listSummary(shown, matches.length, table.entity.length)}
       </p>
       {table.rowsCut > 0 && (
         <p style={{ margin: '4px 0' }}>
-          This map holds more entity text than the viewer keeps ({ENTITY_LIMITS.textBudget.toLocaleString('en-US')} characters): {count(table.rowsCut, 'entity lacks', 'entities lack')} some or all keys.
+          This map holds more entity text than the viewer keeps ({ENTITY_LIMITS.textBudget.toLocaleString('en-US')} characters): {table.rowsCut} {table.rowsCut === 1 ? 'entity lacks' : 'entities lack'} some or all keys.
         </p>
       )}
       {/* A new list for each page and filter, so that it starts at its top. */}
@@ -84,7 +83,7 @@ export function EntityPanel({ table, hidden, onGoTo }: Props) {
                 </button>
                 <span>
                   {familyText(table, row)}
-                  {hidden[entity] ? '. Hidden: its layer or group is switched off' : ''}
+                  {unshownText(notShown(row))}
                 </span>
                 {why === null ? (
                   <button type="button" data-testid="quake-entity-goto" aria-label={`Go to ${name}, entity ${entity}`} onClick={() => onGoTo(row)}>
@@ -101,13 +100,13 @@ export function EntityPanel({ table, hidden, onGoTo }: Props) {
       </ul>
       {shown.pages > 1 && (
         <div role="group" aria-label="Entity pages" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
-          <button type="button" data-testid="quake-entity-previous" aria-disabled={shown.page === 0} onClick={() => turn(shown.page - 1)}>
+          <button type="button" data-testid="quake-entity-previous" aria-disabled={shown.page === 0} style={shown.page === 0 ? unusable : undefined} onClick={() => turn(shown.page - 1)}>
             Previous page
           </button>
           <span>
             Page {shown.page + 1} of {shown.pages}
           </span>
-          <button type="button" data-testid="quake-entity-next" aria-disabled={shown.page === shown.pages - 1} onClick={() => turn(shown.page + 1)}>
+          <button type="button" data-testid="quake-entity-next" aria-disabled={shown.page === shown.pages - 1} style={shown.page === shown.pages - 1 ? unusable : undefined} onClick={() => turn(shown.page + 1)}>
             Next page
           </button>
         </div>

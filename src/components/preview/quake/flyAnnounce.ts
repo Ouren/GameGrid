@@ -36,7 +36,9 @@ export function announceFly(said: Said, event: FlyEvent): Said {
     case 'spawn':
       return sayText(said, entering(said, event.entered, `At player start ${event.index + 1} of ${event.count}.`))
     case 'goto':
-      return sayText(said, entering(said, event.entered, `Looking at ${event.name}.`))
+      return sayText(said, entering(said, event.entered, [`Looking at ${event.name}.`, event.note].filter(Boolean).join(' ')))
+    case 'unavailable':
+      return sayText(said, 'The preview is paused: use Reload preview.')
     case 'refused':
       if (event.refused) return sayText(said, REFUSED_TEXT)
       // Taken back when a new request starts.

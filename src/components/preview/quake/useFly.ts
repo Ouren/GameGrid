@@ -15,7 +15,7 @@ import { useViewportPrefs } from '../useViewportPrefs'
 import { browserFlyDom } from './browserFlyDom'
 import { createCameraHooks, type CameraHooks } from './cameraHooks'
 import { createDeferredSave } from './deferredSave'
-import { classnameOf, crosshairText } from './entityList'
+import { classnameOf, crosshairText, goToNote, notShown } from './entityList'
 import { announceFly, sayText, SILENT } from './flyAnnounce'
 import { bindFly } from './flyBindings'
 import { FLY, FlyController, startPoses, type FlyMode, type FlySettings } from './flyController'
@@ -152,7 +152,7 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
   const goTo = (row: number) => {
     const pose = goToEntity(scene, row, filterRef.current, controller.currentSettings().fov)
     if (!pose) return
-    controller.goTo(pose, classnameOf(scene.entities, row))
+    controller.goTo(pose, classnameOf(scene.entities, row), goToNote(notShown(scene, row, filterRef.current)))
     // The list is below the picture, which may be scrolled out of view.
     viewportRef.current?.scrollIntoView({ block: 'nearest' })
   }

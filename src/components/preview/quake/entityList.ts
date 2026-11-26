@@ -3,7 +3,9 @@
  * words for one entity. Pure. At most one page of rows is ever rendered.
  */
 import { PAIR_CUT, TARGET, type EntityTable } from '@/engine/quake/entities'
-import { MARKER_FAMILY, type MarkerFamily } from '@/engine/quake/viewerScene'
+import { RANGE_STRIDE, SURFACE } from '@/engine/quake/geometryTypes'
+import type { PickFilter } from '@/engine/quake/pick'
+import { MARKER_FAMILY, VIEWER_LIMITS, type MarkerFamily, type ViewerScene } from '@/engine/quake/viewerScene'
 
 import { READOUT } from './readout'
 
@@ -108,4 +110,73 @@ export function crosshairText(table: EntityTable, under: number): string {
   if (under === READOUT.nothing) return 'Nothing under the crosshair.'
   if (under === READOUT.world) return 'Under the crosshair: the world.'
   return `Under the crosshair: ${classnameOf(table, under)}. ${familyText(table, under)}. Its keys are listed beside the view.`
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** The line above the list. */
+export function listSummary(shown: EntityPage, matches: number, total: number): string {
+  if (total === 0) return 'This map has no point or brush entities.'
+  if (matches === 0) return 'No entity matches the filter.'
+  const others = total - matches
+  const filtered = others === 0 ? '' : ` ${others} of ${total} ${others === 1 ? 'does' : 'do'} not match the filter.`
+  if (shown.notShown === 0) return `${count(matches, 'entity', 'entities')} shown.${filtered}`
+  return `Showing ${shown.from} to ${shown.to} of ${matches} entities: ${shown.notShown} ${shown.notShown === 1 ? 'is on another page' : 'are on other pages'}.${filtered}`
+}
+
+/** What keeps an entity of the list from being drawn: switches that are off, or the marker limit. */
+export type Unshown = { kind: 'off'; remedy: string } | { kind: 'no-marker' }
+
+/** How an entity's brushes are drawn: always, or only with a switch on. */
+const DRAWN = { always: 1, tool: 2, sky: 4 } as const
+
+type Drawn = Pick<ViewerScene, 'batches' | 'ranges' | 'triggerEntity' | 'markers' | 'entities'>
+const drawnByScene = new WeakMap<ViewerScene['ranges'], { surfaces: Map<number, number>; marked: Set<number> }>()
+
+/** Worked out once for a map: the ranges can be as many as the brushes. */
+function drawnOf(scene: Drawn) {
+  let known = drawnByScene.get(scene.ranges)
+  if (known && known.marked.size === scene.markers.entity.length) return known
+  const surfaces = new Map<number, number>()
+  let range = 0
+  for (const batch of scene.batches) {
+    const end = batch.indexStart + batch.indexCount
+    const tool = batch.surface === SURFACE.tool || batch.surface === SURFACE.trigger
+    for (; range < scene.ranges.length && scene.ranges[range]! < end; range += RANGE_STRIDE) {
+      const entity = scene.ranges[range + 3]!
+      const bit = tool || scene.triggerEntity[entity] ? DRAWN.tool : batch.surface === SURFACE.sky ? DRAWN.sky : DRAWN.always
+      surfaces.set(entity, (surfaces.get(entity) ?? 0) | bit)
+    }
+  }
+  known = { surfaces, marked: new Set(scene.markers.entity) }
+  drawnByScene.set(scene.ranges, known)
+  return known
+}
+
+/** Null when something of the entity is drawn, or when it has nothing that could be. */
+export function notShown(scene: Drawn, row: number, filter: PickFilter): Unshown | null {
+  const entity = scene.entities.entity[row]!
+  const { surfaces, marked } = drawnOf(scene)
+  const off: string[] = []
+  if (filter.hidden[entity]) off.push('its layer or group')
+  if (scene.entities.brush[row]) {
+    const bits = surfaces.get(entity) ?? 0
+    const visible = (bits & DRAWN.always) !== 0 || ((bits & DRAWN.tool) !== 0 && filter.showTools) || ((bits & DRAWN.sky) !== 0 && filter.showSky)
+    if (bits && !visible) {
+      const switches: string[] = []
+      if (bits & DRAWN.tool && !filter.showTools) switches.push('Show trigger and tool brushes')
+      if (bits & DRAWN.sky && !filter.showSky) switches.push('Show sky')
+      off.push(switches.join(' or '))
+    }
+  } else if (scene.entities.target[row] === TARGET.origin) {
+    if (!marked.has(entity) && marked.size >= Math.min(VIEWER_LIMITS.markers, scene.markers.entity.length)) return { kind: 'no-marker' }
+    if (!filter.showMarkers) off.push('Show point entity markers')
+  }
+  return off.length ? { kind: 'off', remedy: `turn on ${off.join(' and ')}` } : null
+}
+
+/** What "Go to" adds to its announcement, so that a view of something else is not taken for the target. */
+export function goToNote(unshown: Unshown | null): string {
+  if (!unshown) return ''
+  return unshown.kind === 'off' ? `It is not shown: ${unshown.remedy}.` : 'It has no marker: the viewer draws at most 20,000.'
 }

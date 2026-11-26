@@ -448,7 +448,7 @@ test('the entity list filters, shows keys with paths hidden, marks hidden layers
 
   await filterBy('nothing like this')
   await expect(listed()).toHaveCount(0)
-  await expect(count).toHaveText('No entity matches the filter. 7 of 7 do not match the filter.')
+  await expect(count).toHaveText('No entity matches the filter.')
 })
 
 test('Go to moves the camera to look at the entity; from orbit it switches to paused fly', async () => {
@@ -472,6 +472,12 @@ test('Go to moves the camera to look at the entity; from orbit it switches to pa
   await expect(viewer()).toHaveAttribute('data-camera-yaw', GALLERY_GO_TO.monster.yaw)
   await expect(readoutName()).toHaveText('monster_probe')
   await expect(cameraStatus()).toHaveText('Looking at monster_probe.')
+
+  // A trigger is not drawn until its switch is on: the row and the announcement both say so.
+  await filterBy('trigger_once')
+  await expect(listed()).toContainText('Not shown: turn on Show trigger and tool brushes.')
+  await page.getByTestId('quake-entity-goto').click()
+  await expect(cameraStatus()).toHaveText('Looking at trigger_once. It is not shown: turn on Show trigger and tool brushes.')
 })
 
 test('after a lost graphics context the status does not say to press Enter', async () => {
