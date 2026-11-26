@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { currentOs } from '@/storage'
 
+import { simpleMap } from '../helpers/fixturesQuake'
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-events-'))
 process.env.DATABASE_URL = `file:${path.join(tmp, 'test.db').replace(/\\/g, '/')}`
 process.env.PAYLOAD_SECRET ||= 'test-secret'
@@ -105,6 +107,29 @@ describe('GET /runtime/events', () => {
     await waitFor(() => l.isDone(), 'the stream to end')
     await waitFor(() => rt.runtimeSubscriberCount() === base, 'the subscriber to be released')
   })
+
+  it('says analysisDone when a run only removes an old result: a map overwritten by a web source map', async () => {
+    const ac = new AbortController()
+    const l = listen(await connect(ac.signal))
+    await waitFor(() => l.raw().includes('connected'), 'the stream to open')
+    fs.writeFileSync(path.join(root, 'level.map'), simpleMap())
+    await waitFor(() => l.frames.some((f) => f.name === 'fileAdded' && f.data.relPath === 'level.map'), 'fileAdded')
+    const id = l.frames.find((f) => f.name === 'fileAdded' && f.data.relPath === 'level.map')!.data.fileId
+    const done = () => l.frames.filter((f) => f.name === 'analysisDone' && f.data.fileId === id).length
+    const mapRows = async () =>
+      (await payload.count({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: String(id) } }, { analyzer: { equals: 'quake-map' } }] } })).totalDocs
+    const idle = () => rt.getRuntimeStatus().sources[0]!.pendingAnalysis === 0
+    await waitFor(async () => done() >= 1 && (await mapRows()) === 1 && idle(), 'analysisDone for the map')
+    // Let every event of the first write arrive, so that only the removal can add one.
+    await new Promise((r) => setTimeout(r, 3000))
+    const before = done()
+
+    fs.writeFileSync(path.join(root, 'level.map'), JSON.stringify({ version: 3, sources: [], mappings: '' }))
+    await waitFor(async () => (await mapRows()) === 0, 'the old row to be removed')
+    await waitFor(() => done() > before, 'analysisDone after the row was removed', 15000)
+    ac.abort()
+    await waitFor(() => l.isDone(), 'the stream to end')
+  }, 90000)
 
   it('reports a new file as fileAdded, then analysisDone, with ids and relative paths only', async () => {
     const ac = new AbortController()

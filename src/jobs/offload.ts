@@ -77,8 +77,16 @@ export interface QuakeOffloadOptions {
   workBudget?: number
   /** Used when the pool is created, so it takes effect after closeWorkers(). */
   heapMb?: number
-  /** An earlier run on these same bytes was stopped at the time limit: another stop is final. */
-  timedOutBefore?: boolean
+  /** How an earlier run on these same bytes was stopped. Only a second stop of that kind is final. */
+  stoppedBefore?: 'time' | 'memory'
+}
+
+/** The worker ran out of memory. Once, that says as much about the computer as about the file. */
+export class QuakeMemoryError extends Error {
+  constructor() {
+    super('quake: the map worker ran out of memory')
+    this.name = 'QuakeMemoryError'
+  }
 }
 
 const tooComplex = (): QuakeMapOutcome => ({ tags: ['quake', 'quake-map'], metadata: { kind: 'quake-map', tooComplex: true } })
@@ -99,10 +107,11 @@ function quakePool(dir: string, heapMb: number): WorkerPool {
  * unset, the same function runs in-thread with the same limits except the hard kill. A folder that is
  * set but broken is an error, with no fallback.
  *
- * One stop at the time limit proves nothing about the file (a computer that slept also runs timers
- * out): it rejects with WorkerTimeoutError, to be tried again later. The result is the final
- * `tooComplex` only with `timedOutBefore`, or when the worker ran out of memory. A cancel rejects
- * with JobCancelledError. Time spent waiting for the worker does not count against any limit.
+ * One stop proves nothing about the file: a computer that slept also runs timers out, and one short
+ * of memory can end a run that is normally fine. A first stop rejects (WorkerTimeoutError or
+ * QuakeMemoryError), to be tried again later; the result is the final `tooComplex` only when
+ * `stoppedBefore` names the same kind. A cancel rejects with JobCancelledError. Time spent waiting
+ * for the worker does not count against any limit.
  */
 export async function offloadQuakeMap(bytes: Uint8Array, signal?: AbortSignal, options: QuakeOffloadOptions = {}): Promise<QuakeMapOutcome> {
   if (signal?.aborted) throw new JobCancelledError()
@@ -119,10 +128,13 @@ export async function offloadQuakeMap(bytes: Uint8Array, signal?: AbortSignal, o
   } catch (e) {
     if (e instanceof JobCancelledError || signal?.aborted) throw new JobCancelledError()
     if (e instanceof WorkerTimeoutError) {
-      if (options.timedOutBefore) return tooComplex()
+      if (options.stoppedBefore === 'time') return tooComplex()
       throw e
     }
-    if ((e as NodeJS.ErrnoException | undefined)?.code === 'ERR_WORKER_OUT_OF_MEMORY') return tooComplex()
+    if ((e as NodeJS.ErrnoException | undefined)?.code === 'ERR_WORKER_OUT_OF_MEMORY') {
+      if (options.stoppedBefore === 'memory') return tooComplex()
+      throw new QuakeMemoryError()
+    }
     if (e instanceof Error && PASSED_ON.has(e.name)) throw e
     // Anything else (a missing or broken script, a crash) may name the worker folder.
     throw new Error('Quake worker failed')

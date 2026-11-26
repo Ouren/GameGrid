@@ -6,7 +6,7 @@
  */
 import { EngineParseError } from '@/engine/errors'
 import { QUAKE_LIMITS, sniffMap } from '@/engine/quake'
-import { offloadQuakeMap, type QuakeOffloadOptions } from '@/jobs/offload'
+import { offloadQuakeMap, QuakeMemoryError, type QuakeOffloadOptions } from '@/jobs/offload'
 import { WorkerTimeoutError } from '@/jobs/workerPool'
 import { isCodeFile } from '@/lib/codeFiles'
 
@@ -39,15 +39,18 @@ export const createQuakeMapAnalyzer = (options: QuakeOffloadOptions = {}): Analy
 
     const bytes = await withoutPaths(() => access.readBytes(file.id, QUAKE_LIMITS.mapBytes))
     signal?.throwIfAborted()
-    // The note names these bytes and this analyzer version, so an older stop never counts.
-    const stopNote = `quake: the map worker was stopped at its time limit (${file.checksum}, version ${VERSION})`
+    // A note names the kind of stop, these bytes and this analyzer version, so no other stop counts.
+    const note = (what: string): string => `quake: the map worker ${what} (${file.checksum}, version ${VERSION})`
+    const notes = { time: note('was stopped at its time limit'), memory: note('ran out of memory') }
+    const stoppedBefore = (['time', 'memory'] as const).find((kind) => previousError === notes[kind])
     try {
-      const { tags, metadata } = await offloadQuakeMap(bytes, signal, { ...options, timedOutBefore: previousError === stopNote })
+      const { tags, metadata } = await offloadQuakeMap(bytes, signal, { ...options, stoppedBefore })
       signal?.throwIfAborted()
       return { tags, metadata: { ...metadata } }
     } catch (e) {
-      // Stored on the row as the error: if a later run is stopped too, the result is tooComplex.
-      if (e instanceof WorkerTimeoutError) throw new Error(stopNote)
+      // Stored on the row as the error: if a later run is stopped the same way, it is tooComplex.
+      if (e instanceof WorkerTimeoutError) throw new Error(notes.time)
+      if (e instanceof QuakeMemoryError) throw new Error(notes.memory)
       throw e
     }
   },

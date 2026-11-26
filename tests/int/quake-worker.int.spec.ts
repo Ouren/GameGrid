@@ -180,7 +180,7 @@ describe('hard kill', () => {
   it('a hard kill after an earlier run of the same file also timed out gives tooComplex', async () => {
     const fake = fakeWorker('hung-again', '')
     use(fake.dir)
-    expect(await settled(offloadQuakeMap(map(), undefined, { timeoutMs: 800, timedOutBefore: true }))).toEqual({
+    expect(await settled(offloadQuakeMap(map(), undefined, { timeoutMs: 800, stoppedBefore: 'time' }))).toEqual({
       ok: { tags: ['quake', 'quake-map'], metadata: { kind: 'quake-map', tooComplex: true } },
     })
     expect(fake.tasks()).toHaveLength(1)
@@ -189,7 +189,7 @@ describe('hard kill', () => {
   it('an earlier timeout does not matter when this run answers', async () => {
     const fake = fakeWorker('fine-now', `answer({ kind: 'quake-map', seen })`)
     use(fake.dir)
-    expect(await settled(offloadQuakeMap(map(), undefined, { timedOutBefore: true }))).toHaveProperty('ok.metadata.seen', 1)
+    expect(await settled(offloadQuakeMap(map(), undefined, { stoppedBefore: 'time' }))).toHaveProperty('ok.metadata.seen', 1)
   }, 30_000)
 
   it('waiting for the one worker does not count: two maps behind a slow one both finish', async () => {
@@ -223,10 +223,19 @@ describe('out of memory', () => {
     expect((error as NodeJS.ErrnoException).code).toBe('ERR_WORKER_OUT_OF_MEMORY')
   }, 30_000)
 
-  it('is terminal at once: tooComplex, no retry', async () => {
-    const fake = fakeWorker('oom', `const keep = []; for (;;) keep.push(new Array(100000).fill(keep.length + 0.5))`)
+  const hog = `const keep = []; for (;;) keep.push(new Array(100000).fill(keep.length + 0.5))`
+
+  it.each([undefined, 'time' as const])('once (earlier stop: %s) is a retryable error, never tooComplex', async (stoppedBefore) => {
+    const fake = fakeWorker(`oom-${stoppedBefore}`, hog)
     use(fake.dir)
-    expect(await settled(offloadQuakeMap(map(), undefined, { heapMb: 32 }), 25_000)).toEqual({
+    expect(await settled(offloadQuakeMap(map(), undefined, { heapMb: 32, stoppedBefore }), 25_000)).toMatchObject({ error: 'QuakeMemoryError' })
+    expect(fake.tasks()).toHaveLength(1)
+  }, 30_000)
+
+  it('after an earlier run of the same file also ran out of memory gives tooComplex', async () => {
+    const fake = fakeWorker('oom-again', hog)
+    use(fake.dir)
+    expect(await settled(offloadQuakeMap(map(), undefined, { heapMb: 32, stoppedBefore: 'memory' }), 25_000)).toEqual({
       ok: { tags: ['quake', 'quake-map'], metadata: { kind: 'quake-map', tooComplex: true } },
     })
     expect(fake.tasks()).toHaveLength(1)
@@ -236,7 +245,7 @@ describe('out of memory', () => {
     const fake = fakeWorker('oom-then-fine', `if (seen === 1) { const keep = []; for (;;) keep.push(new Array(100000).fill(keep.length + 0.5)) } answer({ kind: 'quake-map', seen })`)
     use(fake.dir)
     const results = await Promise.all([1, 2].map(() => settled(offloadQuakeMap(map(), undefined, { heapMb: 32 }), 25_000)))
-    expect(results[0]).toHaveProperty('ok.metadata.tooComplex', true)
+    expect(results[0]).toMatchObject({ error: 'QuakeMemoryError' })
     expect(results[1]).toHaveProperty('ok.metadata.seen', 2)
   }, 30_000)
 })

@@ -82,6 +82,7 @@ async function runOne(
       if (existingId !== undefined) {
         await applyDerivedTags(payload, { relationTo: 'files', value: file.id }, analyzer.id, [])
         await payload.delete({ collection: 'file-metadata', id: existingId, depth: 0 })
+        ;(report.removed ??= []).push(analyzer.id)
       }
       report.skipped.push(analyzer.id)
       return

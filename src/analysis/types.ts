@@ -53,4 +53,6 @@ export interface RunReport {
   ran: string[]
   skipped: string[]
   failed: { analyzer: string; error: string }[]
+  /** Analyzers (also in `skipped`) whose earlier result and tags this run removed. */
+  removed?: string[]
 }

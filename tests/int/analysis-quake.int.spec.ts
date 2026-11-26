@@ -261,6 +261,30 @@ describe('a map worker that has to be stopped', () => {
     expect((await runAnalysis(only(short), file.id)).skipped).toEqual(['quake-map'])
   }, 60_000)
 
+  it('running out of memory once is a retryable error too; the second time stores tooComplex', async () => {
+    const hog = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-quake-hog-'))
+    fs.writeFileSync(
+      path.join(hog, 'quakeMap.worker.cjs'),
+      "require('node:worker_threads').parentPort.on('message', () => { const keep = []; for (;;) keep.push(new Array(100000).fill(keep.length + 0.5)) })",
+    )
+    fs.writeFileSync(path.join(env.root, 'maps', 'big.map'), simpleMap())
+    await scan()
+    const file = await fileOf('maps/big.map')
+    await closeWorkers() // the heap cap is set when the pool is made
+    process.env.GG_WORKER_DIR = hog
+    const small = createQuakeMapAnalyzer({ heapMb: 32 })
+    try {
+      expect((await runAnalysis(only(small), file.id)).failed).toHaveLength(1)
+      expect((await mapRow('maps/big.map')).error).toMatch(/ran out of memory/)
+      expect((await mapRow('maps/big.map')).data ?? null).toBeNull()
+      expect((await runAnalysis(only(small), file.id)).ran).toEqual(['quake-map'])
+      expect(await mapRow('maps/big.map')).toMatchObject({ error: null, data: { kind: 'quake-map', tooComplex: true } })
+    } finally {
+      await closeWorkers()
+      fs.rmSync(hog, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   it('a timeout of an older version of the file does not count against the new one', async () => {
     fs.writeFileSync(path.join(env.root, 'maps', 'changed.map'), simpleMap())
     await scan()
