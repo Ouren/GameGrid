@@ -341,6 +341,35 @@ describe('the watchdog over two steps', () => {
   })
 })
 
+describe('a map that FuncGodot builds: the preview shows what Godot will show', () => {
+  // 'both' is in the WAD and in the folder the map's FuncGodot settings name; 'FLOOR' is in the WAD and
+  // beside the map in a plain textures/ folder.
+  const built = () =>
+    source({
+      textures: [
+        { name: 'loose', url: '/files/2/raw' },
+        { name: 'both', url: '/files/3/raw', configured: true },
+        { name: 'FLOOR', url: '/files/4/raw' },
+      ],
+    })
+
+  it('draws the configured folder’s image over a WAD texture of the same name, and the WAD for the rest', async () => {
+    const { got, images } = await load(built())
+    expect(isPixelImage(imageOf(got, 'both')!), 'the folder wins').toBe(false)
+    expect(images.asked).toContain('/files/3/raw')
+    expect(got.origins.has('both')).toBe(false)
+    expect(got.wad!.textures.flatMap((t) => t.names)).not.toContain('both')
+    // A name the configured folder does not have still comes from the WAD, ahead of a plain loose image.
+    for (const name of ['floor', 'FLOOR', '{bars']) expect(isPixelImage(imageOf(got, name)!), name).toBe(true)
+    expect(images.asked).not.toContain('/files/4/raw')
+  })
+
+  it('does not call the texture missing from the WADs when the folder gives it', async () => {
+    const { got } = await load(built())
+    expect(got.scene.missingTextures).not.toContain('both')
+  })
+})
+
 describe('WAD textures in the three.js level', () => {
   it('uploads their pixels as they are: straight alpha, unflipped, with mipmaps', async () => {
     const { got } = await load()

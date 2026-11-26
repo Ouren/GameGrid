@@ -45,6 +45,10 @@ Amendment (Quake step 6, approved by the lead). Later steps added other kinds; t
 - `getPreviewSource(payload, fileRecordId, deps?: { access?: FileAccess; inCompare?: boolean })`. Without file access a map gives `none` ("preview unavailable"); in Compare it gives `none` ("maps are not available in Compare yet"). The file page calls `getFilePagePreview` (src/preview/filePage.ts), which uses file access of its own for one request; a page never calls `sharedFileAccess()`.
 - One exception to "never reads file bytes": for a map, the `.map.import` file beside it is read through FileAccess.
 
+Amendment (Quake 1b-3, approved by the lead; docs/engines/quake.md "As built (1b-3)"). It replaces the `wads: string[]` of the amendment above:
+- The `quake-map` source has `name: string`, `textures: { name: string; url: string; configured?: true }[]` (`configured`: from the folder the map's FuncGodot settings name, which comes before a WAD texture of the same name), `wads: { name: string; url: string; afterUnsearched?: boolean }[]` (found, in list order), `paletteUrl?: string`, `paletteUnsearched?: boolean`, `missingWads: string[]`, `unsearchedWads: string[]`, `wadSearchStopped?: boolean` and `texturesIncomplete?: boolean`.
+- `PreviewSource` gains `{ kind: 'quake-wad'; name: string; url: string; fileRecordId: string | number; paletteUrl?: string; paletteUnsearched?: boolean }`, the texture sheet of a `.wad`. Like `quake-map` it is not a model source. It needs file access, and in Compare it gives `none`.
+
 - glb, gltf → `mesh` of that file.
 - png, jpg, jpeg, webp, gif → `image`.
 - GameMaker sprite `.yy` (file-metadata `gamemaker`, resourceType `sprite`) → `sprite` from `frameFiles[].fileRecordId` (skip nulls; `none` if no frames). fps from `playbackSpeed` when `playbackSpeedType` is 0 (frames per second), else 15, clamped 1–60.

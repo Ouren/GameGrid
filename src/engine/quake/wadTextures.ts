@@ -14,6 +14,7 @@ import { SURFACE } from './geometryTypes'
 import { TEXTURE_OVERFLOW_NAME } from './limits'
 import { parseWad3Palette, type QuakePalette } from './palette'
 import { decodeMiptex, MIPTEX_HEADER_BYTES, planMiptex, TextureBudget, textureName, type ByteRange, type DecodedTexture, type MiptexPlan } from './pixels'
+import { storedName } from './storedText'
 import { textureSurface } from './surface'
 import type { WadEntry, WadHeader, WadKind } from './types'
 import { parseWadDirectory, parseWadHeader } from './wad'
@@ -36,6 +37,8 @@ export interface WadRequest {
   wads: WadRef[]
   /** The user's palette file, for WAD2 textures. */
   paletteUrl?: string
+  /** Texture names, as stored, that no WAD is to give: something else comes first for them. */
+  skip?: string[]
 }
 
 export interface WadReadOptions {
@@ -305,7 +308,8 @@ const gaveUp = (session: Session, error: unknown): 'failed' | 'changed' | 'time'
 export async function readMapWadTextures(request: WadRequest, names: readonly string[], options: WadReadOptions = {}): Promise<MapWadTextures> {
   const session = sessionOf(request.paletteUrl, options)
   const out: MapWadTextures = { textures: [], wads: [], palette: 'not-needed', decodedBytes: 0, overBudget: [] }
-  let open = [...new Set(names)]
+  const skip = new Set(request.skip)
+  let open = [...new Set(names)].filter((name) => !skip.has(name) && !skip.has(storedName(name).text))
 
   for (const [at, ref] of request.wads.entries()) {
     const outcome: WadOutcome = { name: ref.name, state: 'not-needed', duplicates: 0, duplicateNames: [], unusable: 0 }

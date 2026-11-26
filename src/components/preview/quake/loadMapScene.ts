@@ -39,7 +39,10 @@ const sizesOf = (images: ReadonlyMap<string, DecodedImage>): ViewerTextureSize[]
 
 function wadRequest(source: MapSource, baseUrl: string): WadRequest {
   const absolute = (url: string) => new URL(url, baseUrl).href
+  // What the map's FuncGodot settings folder holds is what Godot will show: no WAD stands in for it.
+  const configured = source.textures.filter((t) => t.configured).map((t) => t.name)
   return {
+    ...(configured.length ? { skip: configured } : {}),
     wads: source.wads.map(({ name, url }) => ({ name, url: absolute(url) })),
     ...(source.paletteUrl === undefined ? {} : { paletteUrl: absolute(source.paletteUrl) }),
   }

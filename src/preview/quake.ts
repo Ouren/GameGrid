@@ -201,7 +201,8 @@ async function configuredFolder(payload: Payload, access: FileAccess, map: MapFi
 // ------------------------------------------------------------------ loose images
 
 interface Lookup {
-  found: { name: string; id: Id }[]
+  /** `first`: found in the first of the folders. */
+  found: { name: string; id: Id; first: boolean }[]
   /** The lookup stopped before it had tried every folder for every name. */
   incomplete: boolean
 }
@@ -212,7 +213,7 @@ interface Lookup {
  */
 async function lookUp(access: FileAccess, mapId: Id, names: string[], folders: string[], refLimit: number, signal: AbortSignal, check: () => Promise<void>): Promise<Lookup> {
   const { extensions, refsPerCall } = QUAKE_TEXTURE_LOOKUP
-  const found = new Map<string, Id>()
+  const found = new Map<string, { id: Id; first: boolean }>()
   let unresolved = names
   let room = refLimit
   let incomplete = false
@@ -233,7 +234,7 @@ async function lookUp(access: FileAccess, mapId: Id, names: string[], folders: s
         docs.forEach((doc, i) => {
           const name = unresolved[Math.floor((at + i) / extensions.length)]!
           // The first extension in the list wins.
-          if (doc && !found.has(name)) found.set(name, doc.id)
+          if (doc && !found.has(name)) found.set(name, { id: doc.id, first: folder === folders[0] })
         })
       }
       unresolved = unresolved.filter((name) => !found.has(name))
@@ -242,11 +243,11 @@ async function lookUp(access: FileAccess, mapId: Id, names: string[], folders: s
   } catch {
     incomplete = true
   }
-  return { found: names.flatMap((name) => (found.has(name) ? [{ name, id: found.get(name)! }] : [])), incomplete }
+  return { found: names.flatMap((name) => (found.has(name) ? [{ name, ...found.get(name)! }] : [])), incomplete }
 }
 
-async function textures(payload: Payload, access: FileAccess, map: MapFile, names: string[], limits: QuakeLookupLimits, total: AbortSignal, totalCheck: () => Promise<void>, found: (join: FuncGodotJoin) => void): Promise<Lookup> {
-  if (names.length === 0) return { found: [], incomplete: false }
+async function textures(payload: Payload, access: FileAccess, map: MapFile, names: string[], limits: QuakeLookupLimits, total: AbortSignal, totalCheck: () => Promise<void>, found: (join: FuncGodotJoin) => void): Promise<Lookup & { hasConfigured: boolean }> {
+  if (names.length === 0) return { found: [], incomplete: false, hasConfigured: false }
   let configured: string | null = null
   // The configured folder was not searched because finding it failed or took too long.
   let gaveUp = false
@@ -270,7 +271,7 @@ async function textures(payload: Payload, access: FileAccess, map: MapFile, name
   if (configured !== null) folders.unshift(relativeFolderRef(map.relPath, configured))
   const refs = Math.min(limits.refs ?? QUAKE_TEXTURE_LOOKUP.refs, QUAKE_TEXTURE_LOOKUP.refs)
   const result = await lookUp(access, map.id, names, [...new Set(folders)], refs, total, totalCheck)
-  return { found: result.found, incomplete: gaveUp || result.incomplete }
+  return { found: result.found, incomplete: gaveUp || result.incomplete, hasConfigured: configured !== null }
 }
 
 // ------------------------------------------------------------------ the WADs and the palette
@@ -349,7 +350,7 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
     name: file.name,
     url: rawUrl(file.id),
     fileRecordId: file.id,
-    textures: result.found.map((t) => ({ name: t.name, url: rawUrl(t.id) })),
+    textures: result.found.map((t) => ({ name: t.name, url: rawUrl(t.id), ...(result.hasConfigured && t.first ? { configured: true as const } : {}) })),
     ...wads,
   }
   if (result.incomplete || data.texturesTruncated === true || (Array.isArray(data.textures) && data.textures.length > QUAKE_TEXTURE_LOOKUP.names)) {

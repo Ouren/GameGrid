@@ -15,8 +15,12 @@ export type PreviewSource =
       name: string
       url: string
       fileRecordId: string | number
-      /** The loose images found, by stored texture name. A WAD texture of the same name comes first. */
-      textures: { name: string; url: string }[]
+      /**
+       * The loose images found, by stored texture name. A WAD texture of the same name comes first,
+       * except over an image that is `configured`: from the folder the map's FuncGodot settings name,
+       * which is what Godot will show.
+       */
+      textures: { name: string; url: string; configured?: true }[]
       /**
        * The WADs found, by the file name the map lists, in its order: the first that holds a texture
        * wins. `afterUnsearched`: an earlier WAD of the list was not searched.

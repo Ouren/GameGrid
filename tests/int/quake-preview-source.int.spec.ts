@@ -449,6 +449,14 @@ describe('FuncGodot texture folder', () => {
     expect(await brickOf(dir)).toBe(want)
   })
 
+  it('marks the images that come from the configured folder, and no others', async () => {
+    const s = await mapSource('one/maps/level.map')
+    const marked = s.textures.map((t) => [t.name, t.configured ?? false] as const)
+    expect(Object.fromEntries(marked)).toEqual({ brick: true, metal: true, only_fallback: false })
+    // A map outside Godot has no configured folder.
+    expect((await mapSource('plain/maps/level.map')).textures.some((t) => t.configured)).toBe(false)
+  })
+
   it('falls back to textures/ when the scene search fails or takes too long, and still previews', async () => {
     const file = await record('one/maps/level.map')
     const brick = async (s: PreviewSource) => (await chosen(s as MapSource))['brick']
