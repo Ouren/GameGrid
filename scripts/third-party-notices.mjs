@@ -174,7 +174,8 @@ export function collect(root) {
         }
         standard = { license, author: person(pkg.author), text: standardText(license) }
       }
-      return { id, name: pkg.name, license, files, standard, dirs }
+      const repository = typeof pkg.repository === 'string' ? pkg.repository : (pkg.repository?.url ?? null)
+      return { id, name: pkg.name, license, files, standard, dirs, repository }
     })
 }
 
@@ -211,9 +212,10 @@ function libvipsText(sharp) {
     'under the Mozilla Public License 1.1. All three texts follow.',
     '',
     'Source code:',
-    '  libvips:                         https://github.com/libvips/libvips',
-    '  the build that makes the binary: https://github.com/lovell/sharp-libvips',
-    '    (it downloads the source of each library at the versions listed below)',
+    '  libvips: https://www.libvips.org/',
+    '  The binary is built by the sharp-libvips project, whose address is in the list below. Its build',
+    '  scripts download the source of each library at the versions listed below.',
+    ...(sharp.repository ? [`  The binary package names this repository: ${sharp.repository}`] : []),
     '',
     "--- The binary package's own list of libraries and their terms ---",
     read('README.md'),

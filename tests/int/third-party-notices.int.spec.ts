@@ -75,13 +75,14 @@ describe('third-party notices', () => {
   })
 
   it('writes the full LGPL, GPL and MPL texts for the libvips that sharp ships', () => {
-    addPackage('.next/standalone/node_modules/@img/sharp-win32-x64', { name: '@img/sharp-win32-x64', version: '1.0.0', license: 'Apache-2.0 AND LGPL-3.0-or-later' }, {
+    addPackage('.next/standalone/node_modules/@img/sharp-win32-x64', { name: '@img/sharp-win32-x64', version: '1.0.0', license: 'Apache-2.0 AND LGPL-3.0-or-later', repository: { url: 'git+https://example.invalid/sharp.git' } }, {
       LICENSE: 'Apache License', 'README.md': '| cairo | Mozilla Public License 1.1 |', 'versions.json': '{"vips":"8.0.0"}',
     })
     const { text } = generate(root)
     expect(text).toContain('| cairo | Mozilla Public License 1.1 |')
     expect(text).toContain('{"vips":"8.0.0"}')
-    expect(text).toContain('https://github.com/lovell/sharp-libvips')
+    expect(text).toContain('https://www.libvips.org/')
+    expect(text).toContain('The binary package names this repository: git+https://example.invalid/sharp.git')
     // A line from the end of each, so that a cut-off text fails.
     expect(text).toContain('permanent authorization for you to choose that version')
     expect(text).toContain('END OF TERMS AND CONDITIONS')
