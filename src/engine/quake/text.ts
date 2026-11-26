@@ -110,24 +110,31 @@ function trimBlank(s: string): string {
 
 /** File names from the worldspawn `wad` value. Folders and drive letters are never kept. */
 export function wadFileNames(value: string): string[] {
+  return wadList(value).names
+}
+
+/** wadFileNames, saying also whether a name or the list was cut. */
+export function wadList(value: string): { names: string[]; cut: boolean } {
   const names: string[] = []
   const seen = new Set<string>()
+  let cut = false
   for (const entry of value.split(';')) {
-    if (names.length >= MAX_WAD_NAMES) break
     const path = entry.replaceAll('\\', '/')
     let name = path.slice(path.lastIndexOf('/') + 1)
     // A drive-relative entry has a drive letter (a crafted one, several) and no slash.
     name = trimBlank(name.slice(name.lastIndexOf(':') + 1))
     if (name === '' || name === '.' || name === '..' || /\p{Cc}/u.test(name)) continue
     if (name.length > MAX_WAD_NAME_CHARS) {
+      cut = true
       name = name.slice(0, MAX_WAD_NAME_CHARS)
       const last = name.charCodeAt(name.length - 1)
       if (last >= 0xd800 && last <= 0xdbff) name = name.slice(0, -1)
     }
     const key = name.toLowerCase()
     if (seen.has(key)) continue
+    if (names.length >= MAX_WAD_NAMES) return { names, cut: true }
     seen.add(key)
     names.push(name)
   }
-  return names
+  return { names, cut }
 }
