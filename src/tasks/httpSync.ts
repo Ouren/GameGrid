@@ -4,17 +4,17 @@
  * origin. Remote text leaves here only as the safe document (§6) or as cleaned plain text. Server only.
  */
 import { sql } from '@payloadcms/db-sqlite'
-import type { Payload } from 'payload'
+import { ValidationError, type Payload } from 'payload'
 
 import { rowReader } from '../lib/pagedRows'
 import { getCurrentProfile } from '../profiles'
 import { assertSameOrigin } from '../runtime/http'
 import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
-import { bodyToDocSafe } from './markdownBody'
+import { mirrorBodyDoc } from './markdownBody'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, connectionsOf, disconnect, importItems, linkTask, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importItems, linkTask, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
@@ -33,6 +33,19 @@ function runtime() {
   return rt
 }
 
+/** Unique indexes two racing requests can hit: the first one won (review nit). */
+const RACE_409: Record<string, string> = {
+  [COLLECTIONS.connections]: 'This project already has a GitHub connection.',
+  [COLLECTIONS.links]: 'That task or issue is already linked.',
+}
+
+function raceMessage(e: unknown): string | null {
+  if (!(e instanceof ValidationError)) return null
+  const data = (e as { data?: { collection?: string; errors?: { message?: string }[] } }).data
+  const unique = (data?.errors ?? []).some((x) => /unique/i.test(String(x.message ?? '')))
+  return unique && data?.collection ? (RACE_409[data.collection] ?? null) : null
+}
+
 /** Engine and provider errors as HTTP errors with safe messages. */
 async function guard(run: () => Promise<Response>): Promise<Response> {
   return queryError('task-sync', async () => {
@@ -43,8 +56,11 @@ async function guard(run: () => Promise<Response>): Promise<Response> {
       if (e instanceof ProviderError) {
         if (e.kind === 'unauthorized' || e.kind === 'not_configured') throw new HttpError('Sign in to GitHub again.', 409)
         if (e.kind === 'rate_limited') throw new HttpError('GitHub asked us to wait. Try again in a minute.', 429)
+        if (e.kind === 'not_found') throw new HttpError('GitHub has no such repo or issue, or it has moved.', 404)
         throw new HttpError('GitHub could not be reached or answered oddly. Try again later.', 502)
       }
+      const race = raceMessage(e)
+      if (race) throw new HttpError(race, 409)
       throw e
     }
   })
@@ -169,12 +185,26 @@ export function handleDeleteConnection(payload: Payload, rawId: string, req: Req
   })
 }
 
+/**
+ * For a GET that calls GitHub: only this app's own pages may ask. A browser sends no Origin on a
+ * same-origin GET, but it does send Sec-Fetch-Site (Chromium, so Electron, sends it to localhost).
+ * Anything else, a cross-site <img> or fetch, or a request with neither header, is refused: such a
+ * request could not read the answer, but it could spend the shared GitHub budget (review finding 4).
+ */
+function assertOwnPage(req: Request): Response | null {
+  if (req.headers.get('sec-fetch-site') === 'same-origin') return null
+  return assertSameOrigin(req)
+}
+
 /** GET /runtime/task-connections/repos?account= — the repo picker. */
 export function handleListRepos(_payload: Payload, req: Request): Promise<Response> {
   return guard(async () => {
-    const account = query(req).get('account') ?? ''
-    if (!account) throw new HttpError('account is required')
-    return json({ repos: await runtime().provider.listRepos(account) })
+    const refused = assertOwnPage(req)
+    if (refused) return refused
+    const accountId = query(req).get('account') ?? ''
+    if (!accountId) throw new HttpError('account is required')
+    if (!(await runtime().accounts()).some((a) => a.accountId === accountId)) throw new HttpError('no such GitHub account', 404)
+    return json({ repos: await runtime().provider.listRepos(accountId) })
   })
 }
 
@@ -219,7 +249,7 @@ export function handleSearchItems(payload: Payload, rawId: string, req: Request)
     const cursor = q.get('cursor')
     if (cursor && !ID.test(cursor)) throw new HttpError('cursor is not valid')
     const text = (q.get('q') ?? '').trim().slice(0, 200)
-    const label = (q.get('label') ?? '').slice(0, 50).toLowerCase()
+    const label = foldLabel((q.get('label') ?? '').slice(0, 50))
     const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
     const number = /^#?(\d{1,9})$/.exec(text)
     const rows = await rowReader(payload).all<{ id: number; repo: string; number: number; title: string | null; state: string; kind: string; labels: string | null; milestone: string | null; url: string; missing: number | null; task_id: number | null }>(
@@ -346,7 +376,7 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
         assignees: list(item.assignees, 39),
         milestone: item.milestone ? cleanOneLine(String(item.milestone), 120) : null,
         missing: Boolean(item.missing),
-        body: bodyToDocSafe(String(item.bodyMarkdown ?? '')),
+        body: mirrorBodyDoc(item),
       },
       pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
       commits,

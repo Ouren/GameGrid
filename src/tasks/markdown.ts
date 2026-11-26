@@ -13,7 +13,10 @@
  */
 import { NOTE_LIMITS, NoteBodyError, isSafeHref, validateNoteBody } from '../model/noteBody'
 import type { NoteDoc, NoteNode } from '../model/noteBody'
-import { bodyToDoc } from './remoteText'
+import { markdownIsTame } from './markdownGuard'
+import { bodyToDoc, sliceWhole } from './remoteText'
+
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff
 
 /** The parts of an mdast node this module reads (mdast-util-from-markdown + mdast-util-gfm). */
 export interface MdNode {
@@ -47,26 +50,46 @@ function textNodes(s: string, marks: Mark[]): NoteNode[] {
   const t = clean(s)
   if (!t) return []
   const out: NoteNode[] = []
-  for (let i = 0; i < t.length; i += NOTE_LIMITS.maxTextChars) {
-    const part = t.slice(i, i + NOTE_LIMITS.maxTextChars)
+  // Split on whole characters: a part never ends in the first half of a surrogate pair.
+  for (let i = 0; i < t.length; ) {
+    let end = Math.min(t.length, i + NOTE_LIMITS.maxTextChars)
+    if (end < t.length && isHighSurrogate(t.charCodeAt(end - 1))) end--
+    const part = t.slice(i, end)
     out.push(marks.length ? { type: 'text', text: part, marks: marks.map((m) => ({ ...m })) } : { type: 'text', text: part })
+    i = end
   }
   return out
 }
 
 const withMark = (marks: Mark[], m: Mark): Mark[] => (marks.some((x) => x.type === m.type) ? marks : [...marks, m])
 
-/** Plain text of a subtree (for alt text, table cells, flattened blocks). */
-export function plainText(n: MdNode): string {
-  if (n.type === 'image') return n.alt ?? ''
-  if (n.type === 'break') return '\n'
-  if (typeof n.value === 'string' && !n.children) return n.value
-  return (n.children ?? []).map(plainText).join('')
+/**
+ * Plain text of a subtree (for alt text, table cells, flattened blocks). Iterative, with an explicit
+ * stack: a tree thousands of levels deep never overflows the call stack (lead S2 review, blocker 7).
+ */
+export function plainText(root: MdNode): string {
+  const parts: string[] = []
+  const stack: MdNode[] = [root]
+  while (stack.length) {
+    const n = stack.pop()!
+    if (n.type === 'image') parts.push(n.alt ?? '')
+    else if (n.type === 'break') parts.push('\n')
+    else if (typeof n.value === 'string' && !n.children) parts.push(n.value)
+    else if (n.children) for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i])
+  }
+  return parts.join('')
 }
 
-/** Inline content: text with marks, hard breaks. */
-function inline(nodes: MdNode[] | undefined, marks: Mark[]): NoteNode[] {
+/** Inline formatting deeper than this becomes plain text (the editor gains nothing past a few marks). */
+const MAX_INLINE_DEPTH = 24
+
+/** Inline content: text with marks, hard breaks. Depth-limited, like blocks. */
+function inline(nodes: MdNode[] | undefined, marks: Mark[], depth = 0): NoteNode[] {
   const out: NoteNode[] = []
+  if (depth >= MAX_INLINE_DEPTH) {
+    for (const n of nodes ?? []) out.push(...textNodes(plainText(n), marks))
+    return out
+  }
   for (const n of nodes ?? []) {
     switch (n.type) {
       case 'text':
@@ -76,13 +99,13 @@ function inline(nodes: MdNode[] | undefined, marks: Mark[]): NoteNode[] {
         out.push(...textNodes(n.value ?? '', marks))
         break
       case 'strong':
-        out.push(...inline(n.children, withMark(marks, { type: 'bold' })))
+        out.push(...inline(n.children, withMark(marks, { type: 'bold' }), depth + 1))
         break
       case 'emphasis':
-        out.push(...inline(n.children, withMark(marks, { type: 'italic' })))
+        out.push(...inline(n.children, withMark(marks, { type: 'italic' }), depth + 1))
         break
       case 'delete':
-        out.push(...inline(n.children, withMark(marks, { type: 'strike' })))
+        out.push(...inline(n.children, withMark(marks, { type: 'strike' }), depth + 1))
         break
       case 'inlineCode':
         // Code takes no other formatting, as in the editor.
@@ -94,7 +117,7 @@ function inline(nodes: MdNode[] | undefined, marks: Mark[]): NoteNode[] {
       case 'link': {
         const href = n.url ?? ''
         const inner = marks.some((m) => m.type === 'link') ? marks : isSafeHref(href) ? withMark(marks, { type: 'link', attrs: { href } }) : marks
-        const kids = inline(n.children, inner)
+        const kids = inline(n.children, inner, depth + 1)
         out.push(...(kids.length ? kids : textNodes(href, inner)))
         break
       }
@@ -214,15 +237,18 @@ export function mdastToDoc(tree: MdNode, raw: string): NoteDoc | null {
 
 export const MARKDOWN_MAX = 64 * 1024
 
-/** GitHub Markdown → a safe note document, with the parser passed in (markdownParse.ts gives the real one). */
+/**
+ * GitHub Markdown → a safe note document, with the parser passed in (markdownParse.ts gives the real
+ * one). Text the pre-check (markdownGuard.ts) finds too costly to parse, and any failure in the parse
+ * or the mapping (a RangeError included), gives the plain fallback: this never throws.
+ */
 export function markdownToDocWith(parse: (md: string) => MdNode, markdown: string): NoteDoc | null {
-  const md = String(markdown ?? '').slice(0, MARKDOWN_MAX)
+  const md = sliceWhole(String(markdown ?? ''), MARKDOWN_MAX)
   if (!md.trim()) return null
-  let tree: MdNode
+  if (!markdownIsTame(md)) return bodyToDoc(md)
   try {
-    tree = parse(md)
+    return mdastToDoc(parse(md), md)
   } catch {
     return bodyToDoc(md)
   }
-  return mdastToDoc(tree, md)
 }

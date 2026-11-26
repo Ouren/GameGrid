@@ -10,7 +10,7 @@
  * Mock GitHub only: no network.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { CollectionBeforeValidateHook, Payload } from 'payload'
+import type { CollectionBeforeChangeHook, CollectionBeforeValidateHook, Payload } from 'payload'
 
 import { FakeGithubBroker } from '../helpers/fakeGithubBroker'
 import { boot, tempDb } from '../helpers/reviewFixtures'
@@ -103,18 +103,19 @@ describe('A: a failing error mark is never swallowed', () => {
       if (originalDoc?.id === task.id) throw new Error('hook refused this task')
       return data
     }
-    // The link's error mark (an update by `where`) fails too, as if the database were gone.
-    const holder = payload as unknown as { update: typeof payload.update }
-    const orig = holder.update.bind(payload)
-    holder.update = ((args: { collection: string; where?: unknown; data?: { syncState?: string } }) => {
-      if (args.collection === 'task-links' && args.where && args.data?.syncState === 'error') return Promise.reject(new Error('disk I/O error'))
-      return orig(args as never)
-    }) as typeof payload.update
+    // The link's error mark fails INSIDE Payload's own operation (a real beforeChange hook on
+    // task-links), as a failing write would: not a stubbed payload.update (review finding 5).
+    const markFails: CollectionBeforeChangeHook = ({ data }) => {
+      if ((data as { syncState?: string }).syncState === 'error') throw new Error('disk I/O error')
+      return data
+    }
+    const linkHooks = (payload.collections['task-links'].config.hooks.beforeChange ??= [])
+    linkHooks.unshift(markFails)
     let r: Awaited<ReturnType<typeof E.syncConnection>>
     try {
       r = await withTaskHook(refuse, () => E.syncConnection(deps, conn.id))
     } finally {
-      holder.update = orig as typeof payload.update
+      linkHooks.splice(linkHooks.indexOf(markFails), 1)
     }
     expect(r.state).toBe('error')
     expect(r.repoErrors).toEqual({ [repos[0].fullName]: 'internal' })
@@ -327,5 +328,41 @@ describe('F: mentions need a name boundary, and home text the full URL', () => {
     for (const c of [0x200e, 0x200f, 0x061c]) expect(text.includes(ch(c))).toBe(false)
     expect(item.labels).toEqual(['bug', 'ui'])
     expect(JSON.stringify(item.assignees)).toContain('dev')
+  })
+})
+
+describe('review blocker 8: a remote body is parsed once, when the mirror row is written', () => {
+  it('a re-sync of the same body, task views and linking never parse it again', async () => {
+    const MB = await import('@/tasks/markdownBody')
+    const MP = await import('@/tasks/markdownParse')
+    const H = await import('@/tasks/httpSync')
+    const RT = await import('@/tasks/sync/runtime')
+    let parses = 0
+    MB.useMarkdownParser((md) => {
+      parses++
+      return MP.parseMarkdown(md)
+    })
+    try {
+      const { broker, repos, conn, deps, provider, advance } = await setup([{ issues: [{ number: 1, title: 'Remote', body: 'Some **bold** text', updated_at: later(1) }] }])
+      RT.setTaskSyncRuntime({ provider, accounts: () => broker.accounts() })
+      await E.syncConnection(deps, conn.id)
+      expect(parses).toBe(1)
+      const item = (await all('remote-items', { connection: { equals: conn.id } }))[0]
+      expect(JSON.stringify(item.bodyDoc)).toContain('bold')
+      advance(10)
+      await E.syncConnection(deps, conn.id) // GitHub's since is inclusive: the same item comes back
+      const [task] = await linkedTasks(conn, deps, 1)
+      for (let i = 0; i < 3; i++) expect((await H.handleTaskGithub(payload, String(task.id))).status).toBe(200)
+      expect(parses).toBe(1)
+      expect(JSON.stringify((await get('tasks', task.id)).description)).toContain('bold')
+      // A changed body is parsed once more.
+      Object.assign(broker.repos.get(repos[0].fullName.toLowerCase())!.issues[0], { body: 'Now _italic_', updated_at: later(20) })
+      advance(10)
+      await E.syncConnection(deps, conn.id)
+      expect(parses).toBe(2)
+      expect(JSON.stringify((await get('tasks', task.id)).description)).toContain('italic')
+    } finally {
+      MB.useMarkdownParser(MP.parseMarkdown)
+    }
   })
 })

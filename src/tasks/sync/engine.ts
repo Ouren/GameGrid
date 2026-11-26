@@ -11,7 +11,7 @@ import type { Payload, PayloadRequest } from 'payload'
 import { chunked, inTransaction } from '../../model/tx'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
-import { bodyToDocSafe } from '../markdownBody'
+import { bodyToDocSafe, mirrorBodyDoc } from '../markdownBody'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { ProviderError } from '../providers/types'
@@ -124,7 +124,7 @@ export function targetFields(item: Record<string, unknown>, task: Record<string,
   const assignees = [...new Set([...keep, ...remote])].slice(0, 20)
   return {
     title: taskTitleFromRemote(String(item.title ?? ''), Number(item.number)),
-    description: bodyToDocSafe(String(item.bodyMarkdown ?? '')),
+    description: mirrorBodyDoc(item),
     status,
     assignees,
   }
@@ -163,6 +163,18 @@ export function errorText(e: unknown): string {
 
 // ---- the mirror ------------------------------------------------------------------------------------------
 
+/**
+ * An issue body as a note document. The parse is bounded (markdownGuard.ts) but synchronous: after a
+ * slow one, the event loop gets a turn before the next item, so a page of large bodies never holds
+ * every other request back for its whole length.
+ */
+async function parseBody(markdown: string) {
+  const started = performance.now()
+  const doc = bodyToDocSafe(markdown)
+  if (performance.now() - started > 20) await new Promise((r) => setImmediate(r))
+  return doc
+}
+
 /** Writes items into the mirror (insert or update by remoteId, then by repo and number). Returns their docs. */
 export async function upsertItems(payload: Payload, req: PayloadRequest, connectionId: number, items: RemoteItemData[], at: string): Promise<Doc[]> {
   const out: Doc[] = []
@@ -171,9 +183,11 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
     const existing = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { remoteId: { in: ids } }] }, req)
     const byRemote = new Map(existing.map((d) => [String(d.remoteId), d]))
     for (const item of part) {
-      const data = { connection: connectionId, ...item, missing: false, lastSeenAt: at }
       let doc = byRemote.get(item.remoteId)
       if (!doc) doc = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { repo: { equals: item.repo } }, { number: { equals: item.number } }] }, req)
+      // The body is parsed once, here, and only when it changed (contract §6; lead S2 review, blocker 8).
+      const sameBody = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
+      const data = { connection: connectionId, ...item, ...(sameBody ? {} : { bodyDoc: await parseBody(String(item.bodyMarkdown ?? '')) }), missing: false, lastSeenAt: at }
       const saved = doc
         ? await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: data as never, req, depth: 0 })
         : await payload.create({ collection: COLLECTIONS.items as never, data: data as never, req, depth: 0 })
@@ -219,14 +233,21 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
     } catch (e) {
       // An apply error: retried from the mirror with a back-off (retryErroredLinks). If even this mark
       // fails, the error goes up: the repo turns 'internal' and its cursor is not saved, so the
-      // update is fetched again rather than lost (lead S2 item A).
+      // update is fetched again rather than lost (lead S2 item A). Written BY ID: Payload's update by
+      // `where` records a failed document in result.errors and resolves, which would hide it (review
+      // finding 5). A link deleted meanwhile (unlinked) answers 404: then there is nothing to mark.
       const again = link.syncState === 'error' && link.errorKind === 'apply'
-      await payload.update({
-        collection: COLLECTIONS.links as never,
-        where: { id: { equals: link.id } } as never,
-        data: { syncState: 'error', errorKind: 'apply', lastError: errorText(e), lastErrorAt: at, errorCount: again ? (Number(link.errorCount) || 0) + 1 : 1 } as never,
-        depth: 0,
-      })
+      try {
+        await payload.update({
+          collection: COLLECTIONS.links as never,
+          id: link.id,
+          data: { syncState: 'error', errorKind: 'apply', lastError: errorText(e), lastErrorAt: at, errorCount: again ? (Number(link.errorCount) || 0) + 1 : 1 } as never,
+          depth: 0,
+        })
+      } catch (markError) {
+        if ((markError as { status?: number }).status === 404 && !(await one(payload, COLLECTIONS.links, { id: { equals: link.id } }))) continue
+        throw markError
+      }
     }
   }
   return changed
@@ -361,6 +382,13 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
   await setConn({ state, lastPolledAt: now().toISOString(), lastError })
   return { ...result, state, ...(failed ? { repoErrors, error: lastError ?? undefined } : {}) }
 }
+
+/**
+ * How labels compare, in import (here) and in search (httpSync, in SQL): A-Z fold to a-z and nothing
+ * else, as SQLite's lower() does, so the two always agree (review nit). A label with other capital
+ * letters matches when typed as it is.
+ */
+export const foldLabel = (s: string) => s.replace(/[A-Z]+/g, (m) => m.toLowerCase())
 
 export const RETRY_ERRORED_MAX = 50
 /** A link's error fields once it applies cleanly again. */
@@ -551,8 +579,8 @@ async function importCandidates(payload: Payload, conn: Doc, filter: ImportFilte
   if (filter.state && filter.state !== 'all') and.push({ state: { equals: filter.state } })
   if (filter.milestone) and.push({ milestone: { equals: filter.milestone } })
   const all = (await payload.find({ collection: COLLECTIONS.items as never, where: { and } as never, sort: 'number', limit: 0, pagination: false, depth: 0 })).docs as unknown as Doc[]
-  const wanted = (filter.labels ?? []).map((l) => l.toLowerCase())
-  const matching = wanted.length ? all.filter((i) => wanted.every((w) => (Array.isArray(i.labels) ? (i.labels as string[]) : []).some((l) => l.toLowerCase() === w))) : all
+  const wanted = (filter.labels ?? []).map(foldLabel)
+  const matching = wanted.length ? all.filter((i) => wanted.every((w) => (Array.isArray(i.labels) ? (i.labels as string[]) : []).some((l) => foldLabel(l) === w))) : all
   const linked = new Set<number>()
   for (const part of chunked(matching.map((i) => i.id), 400)) {
     for (const l of await find(payload, COLLECTIONS.links, { remoteItem: { in: part } })) linked.add(idOf(l.remoteItem) as number)

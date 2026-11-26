@@ -57,6 +57,11 @@ export const RemoteItems: CollectionConfig = {
     { name: 'title', type: 'text' },
     /** UNTRUSTED text from GitHub, kept raw and capped by the writer. Never render it as it is. */
     { name: 'bodyMarkdown', type: 'textarea' },
+    /**
+     * bodyMarkdown as a safe note document (contract §6), made ONCE when the mirror row is written,
+     * so views, links and retries never parse remote Markdown again (lead S2 review, blocker 8).
+     */
+    { name: 'bodyDoc', type: 'json' },
     { name: 'labels', type: 'json' },
     { name: 'assignees', type: 'json' },
     { name: 'milestone', type: 'text' },

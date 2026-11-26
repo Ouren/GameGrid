@@ -32,7 +32,8 @@ const ACC = 'github-app:default'
 const later = (min: number) => new Date(Date.UTC(2026, 10, 1, 10, min)).toISOString().replace('.000', '')
 const send = (method: string, path: string, body?: unknown, origin: string | null = base) =>
   new Request(`${base}${path}`, { method, headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
-const getReq = (path: string) => new Request(`${base}${path}`)
+/** A GET as this app's own page sends it (Chromium adds Sec-Fetch-Site to localhost). */
+const getReq = (path: string, headers: Record<string, string> = { 'sec-fetch-site': 'same-origin' }) => new Request(`${base}${path}`, { headers })
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const out = async (r: Response) => ({ status: r.status, json: (await r.json()) as Record<string, any> })
 const create = async (collection: string, data: Record<string, unknown>) => (await payload.create({ collection, data, depth: 0 } as never)) as unknown as Doc
@@ -165,5 +166,60 @@ describe('sync, search, import, link', () => {
     broker.forced.push({ status: 403, headers: { 'retry-after': '20' }, limited: 'secondary' })
     expect((await H.handleListRepos(payload, getReq(`/runtime/task-connections/repos?account=${ACC}`))).status).toBe(429)
     void id
+  })
+
+  it('racing requests on a unique index answer 409, never 500 (review nit)', async () => {
+    const env = install([{ number: 1, title: 'x', updated_at: later(1) }])
+    const project = await create('projects', { name: `race-${++n}` })
+    const body = { project: project.id, accountId: ACC, repos: [{ fullName: env.repo, repoId: env.repoId }] }
+    // A double-click on Connect: both requests pass the "no connection yet" check.
+    const both = await Promise.all([0, 1].map(() => H.handleCreateConnection(payload, send('POST', '/runtime/task-connections', body))))
+    const statuses = both.map((r) => r.status).sort()
+    expect(statuses[1]).toBe(409)
+    expect(statuses[0]).toBeLessThan(300)
+    const id = (await out(both.find((r) => r.status < 300)!)).json.connection.id as number
+    await H.handleSyncNow(payload, String(id), send('POST', `/runtime/task-connections/${id}/sync`))
+    const task = await create('tasks', { project: project.id, title: 't' })
+    const links = await Promise.all(
+      [0, 1].map(() => H.handleLink(payload, String(task.id), send('POST', `/runtime/tasks/${task.id}/link`, { connection: id, ref: '#1', dryRun: false }))),
+    )
+    expect(links.map((r) => r.status).sort()).toEqual([200, 409])
+  })
+
+  it('labels compare the same way in search and in import: A-Z fold, other letters as typed (review nit)', async () => {
+    const { id } = await connected([
+      { number: 1, title: 'Cyrillic', labels: ['Ошибка'], updated_at: later(1) },
+      { number: 2, title: 'Ascii', labels: ['Bug'], updated_at: later(2) },
+    ])
+    const search = async (label: string) =>
+      (await out(await H.handleSearchItems(payload, String(id), getReq(`/runtime/task-connections/${id}/items?label=${encodeURIComponent(label)}`)))).json.rows.map((r: { number: number }) => r.number)
+    const preview = async (label: string) =>
+      (await out(await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: { labels: [label] }, dryRun: true })))).json
+    expect(await search('bug')).toEqual([2])
+    expect(await search('Ошибка')).toEqual([1])
+    expect(await search('ошибка')).toEqual([])
+    expect((await preview('bug')).count).toBe(1)
+    expect((await preview('Ошибка')).count).toBe(1)
+    expect((await preview('ошибка')).count).toBe(0)
+  })
+
+  it('the repo picker refuses other sites and unknown accounts, without calling GitHub (review finding 4)', async () => {
+    const { broker } = await connected([{ number: 1, title: 'x', updated_at: later(1) }])
+    let calls = 0
+    broker.onRequest = async () => {
+      calls++
+    }
+    const path = `/runtime/task-connections/repos?account=${ACC}`
+    expect((await H.handleListRepos(payload, getReq(path, { 'sec-fetch-site': 'cross-site' }))).status).toBe(403)
+    expect((await H.handleListRepos(payload, getReq(path, { 'sec-fetch-site': 'same-site' }))).status).toBe(403)
+    expect((await H.handleListRepos(payload, getReq(path, {}))).status).toBe(403)
+    expect((await H.handleListRepos(payload, getReq(path, { origin: 'http://evil.example.test' }))).status).toBe(403)
+    expect(calls).toBe(0)
+    expect((await H.handleListRepos(payload, getReq('/runtime/task-connections/repos?account=github-app:other'))).status).toBe(404)
+    expect(calls).toBe(0)
+    expect((await H.handleListRepos(payload, getReq(path, { origin: new URL(base).origin }))).status).toBe(200)
+    expect((await H.handleListRepos(payload, getReq(path))).status).toBe(200)
+    expect(calls).toBeGreaterThan(0)
+    broker.onRequest = undefined
   })
 })

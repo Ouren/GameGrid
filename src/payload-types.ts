@@ -711,6 +711,15 @@ export interface RemoteItem {
   stateReason?: string | null;
   title?: string | null;
   bodyMarkdown?: string | null;
+  bodyDoc?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   labels?:
     | {
         [k: string]: unknown;
@@ -1437,6 +1446,7 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   stateReason?: T;
   title?: T;
   bodyMarkdown?: T;
+  bodyDoc?: T;
   labels?: T;
   assignees?: T;
   milestone?: T;

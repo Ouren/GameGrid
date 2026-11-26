@@ -66,6 +66,7 @@ The local mirror of every issue and PR polled from a connected repo. It feeds th
 | `state` | `open` or `closed` |
 | `stateReason`, `title` | `title` is capped at 256 characters. |
 | `bodyMarkdown` | **Untrusted**, kept raw and capped at 64 KB. Rendered only through §6. |
+| `bodyDoc` | `bodyMarkdown` as a safe document (§6), made **once**, when the row is written with a new body. Views, links, imports and retries read it and never parse again. |
 | `labels` | json, names only |
 | `assignees` | json, logins only |
 | `milestone` | The title. |
@@ -227,10 +228,13 @@ The "Edit on GitHub" rule is enforced in `validateTask`:
 New dependencies (MIT, checked 2026-11-26): `mdast-util-from-markdown` 2.1, `mdast-util-gfm` 3.1 and `micromark-extension-gfm` 3.0.
 
 `markdownToDoc(md)`:
-1. Cut the input at 64 KB.
-2. Parse with HTML **off**. Raw HTML becomes literal text.
-3. Map the result onto the **note allowlist** (`src/model/noteBody.ts`): paragraphs, headings 1–3, lists, quotes, code, bold, italic, strike, inline code and links.
-4. Validate with `validateNoteBody`. If the document exceeds a limit, fall back to plain paragraphs. The output is never refused, and never raw.
+1. Cut the input at 64 KB (on a whole character).
+2. **Pre-check** (`markdownGuard.ts`, linear). The parser is synchronous and grows much faster than linearly on some shapes, so text past any of these limits skips it and gets the plain-paragraph fallback straight away: 20 KB or 1,500 lines outside fenced code; 6 containers opened on one line, or a marker indented more than 24 columns; 600 container lines, or 120 opening two or more; 500 emphasis delimiters (`* _ ~`) in a paragraph or 2,500 in all; 250 brackets (`[ ]`) in a paragraph or 1,200 in all; 1,500 `<` or backticks; 2,400 `|`. Measured against the real parser: any text that passes parses in under 200 ms, and so does every flood that does not (tests in `tasks-markdown-parse.int.spec.ts`).
+3. Parse with HTML **off**. Raw HTML becomes literal text.
+4. Map the result onto the **note allowlist** (`src/model/noteBody.ts`): paragraphs, headings 1–3, lists, quotes, code, bold, italic, strike, inline code and links.
+5. Validate with `validateNoteBody`. If the document exceeds a limit, fall back to plain paragraphs. Any failure in the parse or the mapping (a stack overflow included) also falls back. The output is never refused, never raw, and the function never throws. The mapping itself is depth-limited and never recursive without a bound.
+
+This runs once per new body, when the mirror row is written (`remote-items.bodyDoc`).
 
 Mapping rules:
 - **Images** become a link reading "🖼 alt (image on GitHub)", and nothing loads.
@@ -249,7 +253,7 @@ Mapping rules:
 | `POST /runtime/task-connections` | `{ project, accountId, repos }` |
 | `PATCH /runtime/task-connections/:id` | repos, pollSec, loginMap |
 | `DELETE /runtime/task-connections/:id` | Disconnects (§4.4). |
-| `GET /runtime/task-connections/repos?account=` | The repo picker. |
+| `GET /runtime/task-connections/repos?account=` | The repo picker. It calls GitHub, so only the app's own pages may ask: `Sec-Fetch-Site: same-origin` or a same-origin `Origin`, else 403. An unknown account is 404. |
 | `POST /runtime/task-connections/:id/sync` | Sync now. |
 | `GET /runtime/task-connections/:id/items?q=&state=&kind=&label=&cursor=` | Searches `remote-items`. |
 | `POST /runtime/task-connections/:id/import` | `{ filter, dryRun }` |
@@ -257,7 +261,10 @@ Mapping rules:
 | `POST /runtime/tasks/:id/unlink` | |
 | `GET /runtime/tasks/:id/github` | The link, the remote item (with the body as a safe doc), PR refs, commits and the "will close" notes. |
 
-Errors are `{ error }`, with status 400, 403, 404 or 409.
+Errors are `{ error }`, with status:
+- 400: a bad request; 403: not same-origin; 404: no such thing, or GitHub has no such repo or issue (or it moved);
+- 409: a conflict (already linked, already connected, also when two requests race on the same unique index), or sign in to GitHub again;
+- 429: GitHub asked us to wait; 502: GitHub could not be reached or answered oddly; 503: GitHub is not set up in this copy of GameGrid.
 
 ## 8. The App setup guide (Task Tracking, `docs/integrations/github-app-setup.md`)
 
