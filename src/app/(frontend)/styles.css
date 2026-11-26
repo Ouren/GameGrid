@@ -65,6 +65,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* A heading is a whole word: it never splits mid-word, which also keeps its column at least that wide. */
+.mantine-Table-th {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 /* Resizable panels: the drag handle (a separator), collapsed rails, and the focus ring. */
 .gg-sep {
   /* A real width: the library sets flex-basis: auto inline, which beats a flex shorthand here and left the handle 0 px wide. */
