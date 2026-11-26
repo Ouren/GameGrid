@@ -36,6 +36,12 @@ copy(path.join(root, 'public'), path.join(standalone, 'public'))
   console.log(`prepare-standalone: bundled ${entries.length} worker(s)`)
 }
 
+// The database writer thread is plain JavaScript that runs as it is; it uses the server's own packages.
+fs.mkdirSync(path.join(standalone, 'workers'), { recursive: true })
+for (const file of ['writerWorker.mjs', 'mayPoison.mjs']) {
+  fs.copyFileSync(path.join(root, 'src', 'lib', file), path.join(standalone, 'workers', file))
+}
+
 // Never ship a local dev database or env file inside the app.
 for (const f of fs.readdirSync(standalone)) {
   if (/^\.env/.test(f) || /\.db(-wal|-shm)?$/.test(f)) fs.rmSync(path.join(standalone, f), { force: true })
