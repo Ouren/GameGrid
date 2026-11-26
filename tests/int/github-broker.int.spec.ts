@@ -450,6 +450,47 @@ describe('broker follow-ups', () => {
   })
 })
 
+describe('cancelling a sign-in', () => {
+  it('ends the waiting code and leaves the saved account alone', async () => {
+    const t = setup({ account: { kind: 'github-app', state: 'needs-signin', login: 'test-user', userId: 1, clientId: FAKE_CLIENT_ID } })
+    t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
+    t.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['success']))
+    await t.broker.startSignIn(ID)
+    await t.broker.cancelSignIn(ID)
+    t.advance(5000)
+    expect(await t.broker.pollSignIn(ID)).toEqual({ status: 'none' })
+    expect(t.gh.count(ACCESS_TOKEN_ROUTE)).toBe(0)
+    expect(await t.broker.accounts()).toMatchObject([{ state: 'needs-signin', login: 'test-user' }])
+  })
+
+  it('wins over a sign-in that is being saved, and keeps the account that was there', async () => {
+    let hold = true
+    const retrying = deferred()
+    const io = {
+      ...fs,
+      renameSync: (a: fs.PathLike, b: fs.PathLike) => {
+        if (hold) {
+          hold = false // the next try, after the cancel, succeeds
+          retrying.resolve()
+          throw Object.assign(new Error('scanner'), { code: 'EPERM' })
+        }
+        fs.renameSync(a, b)
+      },
+    }
+    const t = setup({ account: rotating(), io })
+    t.gh.on(DEVICE_CODE_ROUTE, () => deviceStart(5, 900))
+    t.gh.on(ACCESS_TOKEN_ROUTE, deviceScript(['success']))
+    await t.broker.startSignIn(ID)
+    t.advance(5000)
+    const poll = t.broker.pollSignIn(ID)
+    await retrying.promise
+    await t.broker.cancelSignIn(ID)
+    expect(await poll).toEqual({ status: 'none' })
+    expect(await t.tokens()).toMatchObject({ accessToken: OLD_ACCESS })
+    expect(testCipher.decryptString(fs.readFileSync(path.join(t.dir, STORE_FILE)))).not.toContain(FAKE_TOKEN)
+  })
+})
+
 describe('what a request may do', () => {
   it.each([
     ['a write', get('/repos/o/r/issues', { method: 'POST' as 'GET' })],

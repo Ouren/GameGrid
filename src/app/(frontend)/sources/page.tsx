@@ -3,6 +3,7 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { AddSourceForm } from '@/components/app/AddSourceForm'
+import { GithubSignInState } from '@/components/app/GithubSignInState'
 import { GitRepos } from '@/components/app/GitRepos'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
@@ -73,6 +74,7 @@ export default async function SourcesPage() {
       <Title order={2} size="h3" mt="xl" mb="sm">
         Git repositories
       </Title>
+      <GithubSignInState />
       <GitRepos />
     </>
   )

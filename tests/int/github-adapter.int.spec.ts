@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
-import { createGithubAdapter, createGithubPoller, DEFAULT_ACCOUNT_ID, GitHubError } from '@/github'
+import { createGithubAdapter, createGithubPoller, DEFAULT_ACCOUNT_ID, getGithub, GitHubError, startGithubPolling, stopGithubPolling, type GitHubBroker } from '@/github'
+import { githubCancelSignIn, githubPollSignIn, githubStartSignIn, githubStatus } from '@/github/service'
 
 import {
   COMMITS_ROUTE,
@@ -100,6 +101,57 @@ describe('github adapter (mocked API)', () => {
     expect(await tokens()).toBeNull()
     await expect(adapter.listCommits(repo)).rejects.toMatchObject({ kind: 'unauthorized' })
     expect(gh.requests).toHaveLength(0)
+  })
+})
+
+/** The status and sign-in functions behind the Settings screen, over a stand-in broker. */
+describe('sign-in service', () => {
+  const start = (n: number) => ({ userCode: `CODE-${n}`, verificationUri: 'about:blank', expiresAt: new Date(Date.now() + 60_000).toISOString(), intervalSec: 1 })
+  const rig = (over: Partial<GitHubBroker> = {}) => {
+    let started = 0
+    const broker: GitHubBroker = {
+      isConfigured: async () => true,
+      accounts: async () => [],
+      startSignIn: async () => start(++started),
+      pollSignIn: async () => ({ status: 'pending', intervalSec: 1 }),
+      cancelSignIn: async () => undefined,
+      signOut: async () => undefined,
+      request: async () => ({ status: 200, headers: {}, json: [] }),
+      ...over,
+    }
+    startGithubPolling(fakePayload([]).payload, { broker, intervalMs: 3_600_000 })
+    return broker
+  }
+  afterEach(() => stopGithubPolling())
+
+  it('a late answer about a cancelled code leaves the newer sign-in alone', async () => {
+    let answer!: () => void
+    rig({ pollSignIn: () => new Promise((resolve) => (answer = () => resolve({ status: 'none' }))) })
+    await githubStartSignIn()
+    const late = githubPollSignIn()
+    await githubCancelSignIn()
+    await githubStartSignIn()
+    answer()
+    expect(await late).toEqual({ status: 'none' })
+    expect((await githubStatus()).pendingSignIn?.userCode).toBe('CODE-2')
+  })
+
+  it('cancel clears the waiting code without signing out', async () => {
+    const calls: string[] = []
+    rig({ cancelSignIn: async () => void calls.push('cancel'), signOut: async () => void calls.push('sign-out') })
+    await githubStartSignIn()
+    await githubCancelSignIn()
+    expect(calls).toEqual(['cancel'])
+    expect((await githubStatus()).pendingSignIn).toBeUndefined()
+  })
+
+  it('once a Client ID is set, the poller no longer says "not configured"', async () => {
+    let configured = false
+    rig({ isConfigured: async () => configured })
+    await getGithub()!.poller.tick()
+    expect((await githubStatus()).poller).toBe('not-configured')
+    configured = true
+    expect((await githubStatus()).poller).toBe('idle')
   })
 })
 
