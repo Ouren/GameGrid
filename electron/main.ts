@@ -5,7 +5,7 @@
  * Smoke mode (GG_SMOKE_OUT=<file>): no window; does a Payload write/read round trip over HTTP,
  * writes the result as JSON to that file, and quits. Used by scripts/smoke-packaged.mjs.
  */
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -18,6 +18,7 @@ import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
+import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
 const HOST = '127.0.0.1'
 const smokeOut = process.env.GG_SMOKE_OUT
@@ -229,7 +230,7 @@ function startPosterLoop(base: string): void {
       show: false,
       width: 512,
       height: 512,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, devTools: !app.isPackaged },
     })
     win.webContents.on('will-navigate', (e, url) => {
       if (!isAppOrigin(url, base)) e.preventDefault()
@@ -311,6 +312,29 @@ function testDisplayArea(): Rectangle | null {
 // The brand icon (not MIT, see assets/brand/LICENSE). dist-electron/ sits beside assets/, packaged or not.
 const APP_ICON = path.join(__dirname, '..', 'assets', 'brand', 'icon.ico')
 
+/** The zoom and full screen keys the default menu used to provide (see windowKeys.ts). */
+function addWindowKeys(win: BrowserWindow): void {
+  win.webContents.on('before-input-event', (event, input) => {
+    const action = windowKeyAction(input)
+    if (!action) return
+    event.preventDefault()
+    if (action === 'full-screen') win.setFullScreen(!win.isFullScreen())
+    else {
+      const level = action === 'zoom-reset' ? 0 : win.webContents.getZoomLevel() + (action === 'zoom-in' ? ZOOM_STEP : -ZOOM_STEP)
+      win.webContents.setZoomLevel(level)
+    }
+  })
+}
+
+/**
+ * Packaged builds have no menu, so no Ctrl+W, reload or DevTools shortcut; dev builds keep Electron's
+ * default one. macOS needs a menu for Quit and the editing keys, so it gets those two only.
+ */
+function setPackagedMenu(): void {
+  if (!app.isPackaged) return
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null)
+}
+
 function createWindow(base: string): void {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
@@ -325,8 +349,10 @@ function createWindow(base: string): void {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, 'preload.cjs'),
+      devTools: !app.isPackaged,
     },
   })
+  if (app.isPackaged) addWindowKeys(win)
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
     if (!isAppOrigin(url, base)) {
@@ -448,6 +474,9 @@ if (!app.requestSingleInstanceLock()) {
     void github?.flush() // a token write that failed earlier
     server?.kill()
   })
+
+  // Before "ready": Electron then never builds its default menu.
+  setPackagedMenu()
 
   void app.whenReady().then(async () => {
     try {
