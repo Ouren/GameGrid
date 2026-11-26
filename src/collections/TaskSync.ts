@@ -57,6 +57,11 @@ export const RemoteItems: CollectionConfig = {
     { name: 'title', type: 'text' },
     /** UNTRUSTED text from GitHub, kept raw and capped by the writer. Never render it as it is. */
     { name: 'bodyMarkdown', type: 'textarea' },
+    /**
+     * bodyMarkdown as a safe note document (contract §6), made ONCE when the mirror row is written,
+     * so views, links and retries never parse remote Markdown again (lead S2 review, blocker 8).
+     */
+    { name: 'bodyDoc', type: 'json' },
     { name: 'labels', type: 'json' },
     { name: 'assignees', type: 'json' },
     { name: 'milestone', type: 'text' },
@@ -82,6 +87,14 @@ export const TaskLinks: CollectionConfig = {
     { name: 'linkedAt', type: 'text' },
     { name: 'lastSyncedAt', type: 'text' },
     { name: 'lastError', type: 'text' },
+    /**
+     * Where an 'error' came from: 'apply' (the task refused the mirror's values; retried from the
+     * mirror with a back-off) or 'fetch' (reading the item failed; the next sync or reconcile reads it again).
+     */
+    { name: 'errorKind', type: 'select', options: ['apply', 'fetch'] },
+    { name: 'lastErrorAt', type: 'text' },
+    /** Apply failures in a row, for the retry back-off. */
+    { name: 'errorCount', type: 'number', defaultValue: 0 },
   ],
 }
 

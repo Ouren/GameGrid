@@ -56,18 +56,29 @@ const subjectOf = (message: string) => message.split('\n', 1)[0].slice(0, 200)
  */
 const mentionsNumber = (col: SQL, prefix: string, n: number): SQL => sql`(${col} GLOB ${`*${prefix}${n}[^0-9]*`} OR ${col} GLOB ${`*${prefix}${n}`})`
 
+/** A character that cannot be part of an owner or repo name, nor the "/" between them (GLOB class). */
+const NOT_NAME = '[^a-z0-9_./-]'
+
 /**
- * Text that can point at issue `repo`#`n` (review 9, scoped by repo before any LIMIT):
- *  - in the issue's own repo (`home` true): a bare #n, or its /issues/n or /pull/n URL;
- *  - in any other connected repo: only an explicit owner/repo#n or the full URL, matched in
- *    lower case (repo names compare case-insensitively; isRepoName keeps GLOB's * ? [ out of them).
+ * Like mentionsNumber, but `text` + `n` must also start the text or follow a NOT_NAME character, so
+ * "bob/repo#1" never matches inside "superbob/repo#1" and a bare "#1" never inside "other/repo#1"
+ * (lead S2 item F). `col` is already lower case.
+ */
+const mentionsBounded = (col: SQL, text: string, n: number): SQL =>
+  sql`(${col} GLOB ${`${text}${n}[^0-9]*`} OR ${col} GLOB ${`${text}${n}`} OR ${col} GLOB ${`*${NOT_NAME}${text}${n}[^0-9]*`} OR ${col} GLOB ${`*${NOT_NAME}${text}${n}`})`
+
+/**
+ * Text that can point at issue `repo`#`n` (review 9, scoped by repo before any LIMIT), matched in
+ * lower case (repo names compare case-insensitively; isRepoName keeps GLOB's * ? [ out of them):
+ *  - anywhere: an explicit owner/repo#n with a name boundary, or the issue's or pull's full URL;
+ *  - in the issue's own repo (`home` true) also a bare #n, which no name may come right before.
  */
 function pointsAtIssue(col: SQL, repo: string, n: number, home: boolean): SQL {
   const lower = repo.toLowerCase()
   const lc = sql`lower(${col})`
-  const explicit = sql`(${mentionsNumber(lc, `${lower}#`, n)} OR ${mentionsNumber(lc, `github.com/${lower}/issues/`, n)} OR ${mentionsNumber(lc, `github.com/${lower}/pull/`, n)})`
+  const explicit = sql`(${mentionsBounded(lc, `${lower}#`, n)} OR ${mentionsNumber(lc, `github.com/${lower}/issues/`, n)} OR ${mentionsNumber(lc, `github.com/${lower}/pull/`, n)})`
   if (!home) return explicit
-  return sql`(${mentionsNumber(col, '#', n)} OR ${mentionsNumber(col, '/issues/', n)} OR ${mentionsNumber(col, '/pull/', n)})`
+  return sql`(${mentionsBounded(lc, '#', n)} OR ${explicit})`
 }
 
 /** Commits that reference the task, newest first. Issue mentions count only in commits of connected repos (§5). */

@@ -12,10 +12,23 @@ import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
 import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailView'
+import { statusChoices, type GithubLock } from '../tasks/github/githubTasksView'
+
 import { Tip } from './Tip'
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, safeColor, statusWord } from './tasksView'
 
 const TITLE_MAX = 256
+
+/** "Edit on GitHub" for a field that comes from a linked issue: opens the issue in the system browser. */
+function GithubEdit({ lock }: { lock: GithubLock }) {
+  return lock.url.startsWith('https://') && !lock.missing ? (
+    <a className="gg-link" href={lock.url} target="_blank" rel="noreferrer noopener" data-testid="task-edit-on-github">
+      Edit on GitHub
+    </a>
+  ) : (
+    <span data-testid="task-edit-on-github">Comes from GitHub ({lock.missing ? 'missing there now' : `${lock.repo}#${lock.number}`}).</span>
+  )
+}
 
 interface Draft {
   title: string
@@ -78,9 +91,9 @@ export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[]): R
   return out
 }
 
-function Checks({ legend, items, chosen, onChange, testId, color, emptyHint }: { emptyHint?: React.ReactNode; legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean }) {
+function Checks({ legend, items, chosen, onChange, testId, color, emptyHint, disabled }: { emptyHint?: React.ReactNode; legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean; disabled?: boolean }) {
   return (
-    <fieldset data-testid={testId} style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
+    <fieldset data-testid={testId} disabled={disabled} style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>{legend}</legend>
       {items.length ? (
         <Group gap="sm" style={{ maxHeight: 140, overflowY: 'auto' }}>
@@ -180,7 +193,11 @@ function FilePicker({ files, onChange, error }: { files: TaskFile[]; onChange: (
 }
 
 /** Everything about one task, edited in place; the description is saved on its own. */
-export function TaskDetail({ task, options, defs }: { task: TaskDetailData; options: TaskOptions; defs: FieldDef[] }) {
+export function TaskDetail({ task, options, defs, lock }: { task: TaskDetailData; options: TaskOptions; defs: FieldDef[]; /** Set when the task is linked to a GitHub issue (T2): those fields come from GitHub. */ lock?: GithubLock | null }) {
+  const status = statusChoices(TASK_STATUSES, task.status, lock)
+  const onGithub = lock ? (
+    <GithubEdit lock={lock} />
+  ) : null
   const router = useRouter()
   const [d, setD] = useState<Draft>(() => draftOf(task))
   const [base, setBase] = useState(task)
@@ -246,9 +263,9 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
         }}
       >
         <Stack gap="xs" maw={720}>
-          <TextInput label="Title" data-testid="task-title" required maxLength={TITLE_MAX} value={d.title} error={errors.title} onChange={(e) => set({ title: e.currentTarget.value })} />
+          <TextInput label="Title" data-testid="task-title" required maxLength={TITLE_MAX} value={d.title} error={errors.title} readOnly={Boolean(lock)} variant={lock ? 'filled' : undefined} description={lock ? onGithub : undefined} onChange={(e) => set({ title: e.currentTarget.value })} />
           <Group align="flex-end" gap="xs">
-            <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => set({ status: e.currentTarget.value })} data={TASK_STATUSES.map((s) => ({ value: s, label: statusWord(s) }))} />
+            <NativeSelect label="Status" data-testid="task-status" value={d.status} disabled={status.locked} description={status.note ?? undefined} onChange={(e) => set({ status: e.currentTarget.value })} data={status.choices.map((s) => ({ value: s, label: statusWord(s) }))} />
             <NativeSelect label="Priority" data-testid="task-priority" value={d.priority} onChange={(e) => set({ priority: e.currentTarget.value })} data={TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p]! }))} />
             {/* The value stays the YYYY-MM-DD text: it is never turned into a time, so it cannot shift a day. */}
             <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueDate} error={errors.dueDate} onChange={(e) => set({ dueDate: e.currentTarget.value })} />
@@ -276,7 +293,8 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
               </Link>
             ) : null}
           </Group>
-          <Checks legend="Assignees" testId="task-assignees" items={options.profiles} chosen={d.assignees} onChange={(assignees) => set({ assignees })} />
+          <Checks legend="Assignees" testId="task-assignees" items={options.profiles} chosen={d.assignees} disabled={Boolean(lock)} onChange={(assignees) => set({ assignees })} />
+          {lock ? <Hint>Assignees come from the issue’s assignees matched to profiles in Settings, Tasks. {onGithub}</Hint> : null}
           {errors.assignees ? (
             <Text size="sm" c="red" role="alert">
               {errors.assignees}
@@ -332,9 +350,13 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
         ) : (
           <Stack gap="xs" align="flex-start">
             {task.description ? <RichTextView key={task.updatedAt} doc={task.description} testId="task-description" /> : <Text size="sm">No description.</Text>}
-            <Button size="compact-md" variant="default" data-testid="task-description-edit" onClick={() => setEditingText(true)}>
-              Edit description
-            </Button>
+            {lock ? (
+              <Text size="sm">The description comes from GitHub. {onGithub}</Text>
+            ) : (
+              <Button size="compact-md" variant="default" data-testid="task-description-edit" onClick={() => setEditingText(true)}>
+                Edit description
+              </Button>
+            )}
           </Stack>
         )}
       </section>

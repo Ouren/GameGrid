@@ -66,6 +66,7 @@ The local mirror of every issue and PR polled from a connected repo. It feeds th
 | `state` | `open` or `closed` |
 | `stateReason`, `title` | `title` is capped at 256 characters. |
 | `bodyMarkdown` | **Untrusted**, kept raw and capped at 64 KB. Rendered only through §6. |
+| `bodyDoc` | `bodyMarkdown` as a safe document (§6), made **once**, when the row is written with a new body. Views, links, imports and retries read it and never parse again. |
 | `labels` | json, names only |
 | `assignees` | json, logins only |
 | `milestone` | The title. |
@@ -87,6 +88,10 @@ At most one link per task in T2.
 | `syncState` | `linked`, `remote-missing` or `error` |
 | `linkedAt`, `lastSyncedAt` | |
 | `lastError` | |
+| `errorKind` | For `error`: `apply` (the task refused the remote values) or `fetch` (reading the item failed, as in a reconcile) |
+| `lastErrorAt`, `errorCount` | When the last apply failed, and how many times in a row |
+
+A link whose **apply** failed is tried again from the mirror at the end of each pass: oldest failure first, at most 50 a pass, and only once its back-off has passed (5 minutes, doubling with each failure in a row, at most 6 hours). A **fetch** error is never retried from the mirror: the next sync page or reconcile that reads the item fixes it. If even recording an apply error fails, the repo fails as `internal` and its cursor does not move, so the update is fetched again.
 
 Deleting a task deletes its link row. That deletion is recorded in task-events, and the remote is never touched.
 
@@ -201,7 +206,7 @@ The "Edit on GitHub" rule is enforced in `validateTask`:
 
 - **Link:** pick an item from the repo (searching `remote-items`), or paste `#123`, `owner/repo#123` or an issue URL from a connected repo.
   - **Preview first (lead decision 2):** `POST /runtime/tasks/:id/link` with `dryRun: true` returns `{ changes: [{ field, from, to }] }` for the synced fields that would change. When the title or description differ, the UI asks before linking (`dryRun: false`). Without `dryRun: false`, nothing is written.
-  - **On link:** the synced fields take the remote values. Every replaced value is written to task-events with `source: 'github'` and its **old value kept** (`from` holds it; for the description, `from` holds the old document capped at 64 KB, so the history can always show what was replaced). This is the one place where task-events keeps description content.
+  - **On link:** the synced fields take the remote values. Every replaced value is written to task-events with `source: 'github'` and its **old value kept** (`from` holds it; for the description, `from` is the old document itself when its JSON is 64 KB or less, and otherwise `{ truncated: true, doc }`, where `doc` keeps the leading blocks that fit, or the first block's text cut until it fits; so the history can always show what was replaced). This is the one place where task-events keeps description content.
 - **Import:**
   - Filter by repo, state, labels and milestone, then **dry-run**, which returns the count and the first 20 titles. Confirm to create tasks.
   - At most 500 per import.
@@ -214,6 +219,7 @@ The "Edit on GitHub" rule is enforced in `validateTask`:
 - **`GGT-<ref>`** in a commit message links the commit to the task with that `ref` (never the row id). `explicitRefs` becomes `/\b(GGT?)-(\d{1,9})\b/g`. `GG-` stays a version, and the two patterns can't match each other.
 - **`#123`, `owner/repo#123` and GitHub issue and PR URLs,** in commits of a **connected** repo, link to the task linked to that item. They never resolve outside connected repos.
 - **Closing keywords** in commit messages and in polled PR bodies (`fixes`, `closes`, `resolves` and their forms, `#n`) show "will close #n" on the task. **GameGrid never changes status itself:** the next poll brings the closed state in.
+- **What counts as a mention:** in text from the issue's own repo, a bare `#n`; anywhere, `owner/repo#n` or the issue's or pull's full URL. A bare `#n` or `owner/repo#n` counts only where no name character comes right before it, so `superowner/repo#n` and `other/repo#n` never count as `owner/repo#n` or a bare `#n`.
 - **PR refs:** PRs in `remote-items` whose bodies mention a linked issue are listed on the task, read-only.
 - `commitsForTask(taskId)` and `pullsForTask(taskId)` are computed from stored data, like `linkCommitsToVersions`.
 
@@ -222,10 +228,17 @@ The "Edit on GitHub" rule is enforced in `validateTask`:
 New dependencies (MIT, checked 2026-11-26): `mdast-util-from-markdown` 2.1, `mdast-util-gfm` 3.1 and `micromark-extension-gfm` 3.0.
 
 `markdownToDoc(md)`:
-1. Cut the input at 64 KB.
-2. Parse with HTML **off**. Raw HTML becomes literal text.
-3. Map the result onto the **note allowlist** (`src/model/noteBody.ts`): paragraphs, headings 1–3, lists, quotes, code, bold, italic, strike, inline code and links.
-4. Validate with `validateNoteBody`. If the document exceeds a limit, fall back to plain paragraphs. The output is never refused, and never raw.
+1. Cut the input at 64 KB (on a whole character).
+2. **Pre-check** (`markdownGuard.ts`, linear). The parser is synchronous and grows much faster than linearly on some shapes, so text past any of these limits skips it and gets the plain-paragraph fallback straight away: 20 KB or 1,500 lines (lines end at 
+, 
+ or a lone , as the parser's do; text that looks fenced counts at a quarter, never not at all); 6 containers opened on one line, or a marker indented more than 24 columns; 600 container lines, or 120 opening two or more; 500 emphasis delimiters (`* _ ~`) in a paragraph or 2,500 in all; 250 brackets (`[ ]`) in a paragraph or 1,200 in all; 1,500 `<` or backticks; 2,400 `|`. The check is a fast path, not the bound: see the time limit below.
+3. Parse with HTML **off**. Raw HTML becomes literal text.
+4. Map the result onto the **note allowlist** (`src/model/noteBody.ts`): paragraphs, headings 1–3, lists, quotes, code, bold, italic, strike, inline code and links.
+5. Validate with `validateNoteBody`. If the document exceeds a limit, fall back to plain paragraphs. Any failure in the parse or the mapping (a stack overflow included) also falls back. The output is never refused, never raw, and the function never throws. The mapping itself is depth-limited and never recursive without a bound.
+
+**The time limit** (the real bound). The parse never runs on the server's event loop. It runs in a worker thread (`src/jobs/workers/markdown.worker.ts`, bundled into the packaged app like the FBX worker and found through `GG_WORKER_DIR`), one parse at a time. A parse that takes more than 250 ms terminates the worker and gets the plain fallback; a new worker starts at once for the next one. With no worker (development), bodies get the plain fallback. A body whose parse ran out of time is remembered by its checksum and gets the plain fallback straight away until it changes, so a hostile issue costs the worker its time once. Parses for someone waiting (Link) go ahead of the background sync's. A worker that does not start within 10 s is stopped and replaced on the next parse. Between items, the sync yields to other requests. Tested: every known hostile shape finishes in under 300 ms through `bodyToDocSafe` (`tasks-markdown-parse.int.spec.ts`), and the packaged smoke test loads the worker.
+
+This runs once per new body, before the mirror row is written (`remote-items.bodyDoc`), outside any database transaction. Views, links, imports and retries read the stored document and never parse; a row without one shows the plain text until the next sync.
 
 Mapping rules:
 - **Images** become a link reading "🖼 alt (image on GitHub)", and nothing loads.
@@ -244,7 +257,7 @@ Mapping rules:
 | `POST /runtime/task-connections` | `{ project, accountId, repos }` |
 | `PATCH /runtime/task-connections/:id` | repos, pollSec, loginMap |
 | `DELETE /runtime/task-connections/:id` | Disconnects (§4.4). |
-| `GET /runtime/task-connections/repos?account=` | The repo picker. |
+| `GET /runtime/task-connections/repos?account=` | The repo picker. It calls GitHub, so only the app's own pages may ask: `Sec-Fetch-Site: same-origin` or a same-origin `Origin`, else 403. An unknown account is 404. |
 | `POST /runtime/task-connections/:id/sync` | Sync now. |
 | `GET /runtime/task-connections/:id/items?q=&state=&kind=&label=&cursor=` | Searches `remote-items`. |
 | `POST /runtime/task-connections/:id/import` | `{ filter, dryRun }` |
@@ -252,7 +265,10 @@ Mapping rules:
 | `POST /runtime/tasks/:id/unlink` | |
 | `GET /runtime/tasks/:id/github` | The link, the remote item (with the body as a safe doc), PR refs, commits and the "will close" notes. |
 
-Errors are `{ error }`, with status 400, 403, 404 or 409.
+Errors are `{ error }`, with status:
+- 400: a bad request; 403: not same-origin; 404: no such thing, or GitHub has no such repo or issue (or it moved);
+- 409: a conflict (already linked, already connected, also when two requests race on the same unique index), or sign in to GitHub again;
+- 429: GitHub asked us to wait; 502: GitHub could not be reached or answered oddly; 503: GitHub is not set up in this copy of GameGrid.
 
 ## 8. The App setup guide (Task Tracking, `docs/integrations/github-app-setup.md`)
 

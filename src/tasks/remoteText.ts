@@ -63,14 +63,14 @@ export function bodyToDoc(markdown: string): NoteDoc | null {
     .map((l) => l.replace(/\t/g, '  ').trim())
     .filter(Boolean)
     .slice(0, MAX_PARAGRAPHS)
-    .map((l) => l.slice(0, NOTE_LIMITS.maxTextChars))
+    .map((l) => sliceWhole(l, NOTE_LIMITS.maxTextChars))
   if (!lines.length) return null
   const doc: NoteDoc = { type: 'doc', content: lines.map((l) => ({ type: 'paragraph', content: [{ type: 'text', text: l }] })) }
   try {
     return validateNoteBody(doc)
   } catch {
     // Over a size limit: keep what fits rather than refusing remote text.
-    const short = lines.join(' ').slice(0, NOTE_LIMITS.maxTextChars)
+    const short = sliceWhole(lines.join(' '), NOTE_LIMITS.maxTextChars)
     return validateNoteBody({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: short }] }] })
   }
 }

@@ -12,6 +12,8 @@ import { TASK_SYNC_CASCADES, taskSyncCascades } from '@/collections/TaskSync'
 import { down, up } from '@/migrations/20261126_012229_tasks_t2'
 import { down as refsDown, up as refsUp } from '@/migrations/20261126_012300_commit_refs_ggt'
 import { down as uniqueDown, up as uniqueUp } from '@/migrations/20261126_025651_task_links_item_unique'
+import { down as errorKindDown, up as errorKindUp } from '@/migrations/20261126_053213_task_links_error_kind'
+import { down as bodyDocDown, up as bodyDocUp } from '@/migrations/20261126_065515_remote_items_body_doc'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -191,6 +193,8 @@ describe('the tasks_t2 migration', () => {
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
     // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(bodyDocDown)
+    await migrate(errorKindDown)
     await migrate(uniqueDown)
     await migrate(down)
 
@@ -212,6 +216,8 @@ describe('the tasks_t2 migration', () => {
     }
     const atT2 = async () => {
       for (const present of ['task_connections', 'remote_items', 'task_links']) expect(await tables()).toContain(present)
+      expect(await columns('remote_items')).toContain('body_doc')
+      for (const c of ['error_kind', 'last_error_at', 'error_count']) expect(await columns('task_links')).toContain(c)
       expect(await db().all(sql`SELECT DISTINCT source FROM task_events`)).toEqual([{ source: 'local' }])
       expect(await db().all(sql`PRAGMA foreign_key_check`)).toEqual([])
     }
@@ -222,7 +228,7 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    for (const [steps, check] of [[[up, uniqueUp], atT2], [[uniqueDown, down], atT1], [[up, uniqueUp], atT2]] as const) {
+    for (const [steps, check] of [[[up, uniqueUp, errorKindUp, bodyDocUp], atT2], [[bodyDocDown, errorKindDown, uniqueDown, down], atT1], [[up, uniqueUp, errorKindUp, bodyDocUp], atT2]] as const) {
       for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)
       await check()
@@ -266,6 +272,20 @@ describe('one task per remote item', () => {
       expect(await index()).toEqual([{ unique }])
       expect(await links()).toEqual(kept)
     }
+  }, 60_000)
+})
+
+describe('the task_links error_kind migration', () => {
+  it('backfills links already in error as apply errors, due at once, and leaves the others alone (review finding 6)', async () => {
+    const failed = await linked('backfill failed')
+    const fine = await linked('backfill fine')
+    await migrate(errorKindDown)
+    // As S1 left them: an error with no kind.
+    await db().run(sql`UPDATE task_links SET sync_state = 'error', last_error = 'refused' WHERE id = ${failed.link.id}`)
+    await migrate(errorKindUp)
+    const row = async (id: number) => (await db().all(sql`SELECT sync_state, error_kind, error_count, last_error_at, last_error FROM task_links WHERE id = ${id}`))[0]
+    expect(await row(failed.link.id)).toEqual({ sync_state: 'error', error_kind: 'apply', error_count: 1, last_error_at: null, last_error: 'refused' })
+    expect(await row(fine.link.id)).toEqual({ sync_state: 'linked', error_kind: null, error_count: 0, last_error_at: null, last_error: null })
   }, 60_000)
 })
 

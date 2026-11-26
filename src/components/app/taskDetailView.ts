@@ -45,6 +45,8 @@ export interface ChangeEntry {
   field: string
   from: unknown
   to: unknown
+  /** 'github' when the change came from a linked issue (T2), else 'local'. */
+  source?: 'github' | 'local'
 }
 
 const FIELD_WORD: Record<string, string> = { dueDate: 'due date', files: 'linked files', customFields: 'custom fields' }

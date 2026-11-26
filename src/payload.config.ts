@@ -11,6 +11,7 @@ import { GitCommits, GitRepos } from './collections/Git'
 import { modelCollections } from './collections/Model'
 import { createIpcBroker, hasDesktopParent } from './desktop/ipcBroker'
 import { startGithubPolling } from './github'
+import { startTaskSync } from './tasks/sync/start'
 import { folderSourceHooks, startRuntime } from './runtime'
 import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
@@ -79,7 +80,11 @@ export default buildConfig({
     if (process.env.GG_AUTOSTART === '1') {
       await startRuntime(payload)
       // GitHub polling (step 8): the Electron main process holds the tokens and makes the calls.
-      if (hasDesktopParent()) startGithubPolling(payload, { broker: createIpcBroker() })
+      if (hasDesktopParent()) {
+        startGithubPolling(payload, { broker: createIpcBroker() })
+        // Issue sync (T2) reads through the same broker and shares its rate budget.
+        startTaskSync(payload)
+      }
     }
   },
 })
