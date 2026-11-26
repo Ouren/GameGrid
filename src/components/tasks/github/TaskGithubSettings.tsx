@@ -7,7 +7,7 @@
  */
 import { Alert, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
@@ -15,7 +15,8 @@ import { connectState, sourcesLine } from '@/components/app/githubView'
 import { useGithubStatus } from '@/components/app/useGithubStatus'
 import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
-import { REPO_MAX, connectionStateText, sortRepos, type ConnectionRepo, type ImportPreview, type LoginMapEntry, type TaskConnection } from './githubTasksView'
+import { escapeCancels, useReturnFocus } from './useReturnFocus'
+import { REPO_MAX, connectionStateText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
 
@@ -40,11 +41,14 @@ function Message({ msg, testId }: { msg: Msg; testId: string }) {
 }
 
 /** The repos the GitHub App is installed on, to tick (at most 20). */
-function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen: ConnectionRepo[]; onSave: (repos: ConnectionRepo[]) => Promise<void>; onCancel?: () => void; saveLabel: string; removing?: boolean }) {
+/** onSave answers an error to show under the buttons, or nothing when it worked: the picker stays, so Save is the retry. */
+function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen: ConnectionRepo[]; onSave: (repos: ConnectionRepo[]) => Promise<string | void>; onCancel?: () => void; saveLabel: string; removing?: boolean }) {
   const [repos, setRepos] = useState<ConnectionRepo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [picked, setPicked] = useState<ConnectionRepo[]>(chosen)
   const [busy, setBusy] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let live = true
@@ -56,7 +60,7 @@ function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen:
     return () => {
       live = false
     }
-  }, [])
+  }, [attempt])
 
   const has = (r: ConnectionRepo) => picked.some((p) => p.repoId === r.repoId)
   const dropped = chosen.filter((c) => !picked.some((p) => p.repoId === c.repoId))
@@ -64,9 +68,14 @@ function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen:
     <fieldset data-testid="tgh-repo-picker" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>Repos for this project</legend>
       {error ? (
-        <Text size="sm" c="red" role="alert" data-testid="tgh-repos-error">
-          {error}
-        </Text>
+        <Group gap="xs" align="center">
+          <Text size="sm" c="red" role="alert" data-testid="tgh-repos-error">
+            {error}
+          </Text>
+          <Button type="button" size="compact-sm" variant="default" data-testid="tgh-repos-retry" onClick={() => (setError(null), setAttempt(attempt + 1))}>
+            Try again
+          </Button>
+        </Group>
       ) : repos === null ? (
         <Text size="sm" role="status">
           Asking GitHub for the repos the App is installed on…
@@ -107,8 +116,10 @@ function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen:
           data-testid="tgh-repos-save"
           onClick={async () => {
             setBusy(true)
-            await onSave(picked)
+            setSaveError(null)
+            const failed = await onSave(picked)
             setBusy(false)
+            if (failed) setSaveError(failed)
           }}
         >
           {saveLabel}
@@ -119,6 +130,11 @@ function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen:
           </Button>
         ) : null}
       </Group>
+      {saveError ? (
+        <Alert color="red" role="alert" mt={4} data-testid="tgh-repos-save-error">
+          {saveError} The choice is kept: {saveLabel} again to retry.
+        </Alert>
+      ) : null}
     </fieldset>
   )
 }
@@ -127,21 +143,49 @@ function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen:
 function LoginMatches({ conn, onSaved }: { conn: TaskConnection; onSaved: (c: TaskConnection) => void }) {
   const [rows, setRows] = useState<{ login: string; profile: string }[]>(() => conn.loginMap.map((e) => ({ login: e.login, profile: String(e.profile) })))
   const [profiles, setProfiles] = useState<{ id: number; name: string }[]>([])
+  const [profilesError, setProfilesError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const [msg, setMsg] = useState<Msg>(null)
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
-    void getJson<{ docs: { id: number; name: string }[] }>('/api/profiles?limit=200&depth=0&sort=name').then((r) => r.ok && setProfiles(r.body.docs))
-  }, [])
+    let live = true
+    void getJson<{ docs: { id: number; name: string }[] }>('/api/profiles?limit=200&depth=0&sort=name').then((r) => {
+      if (!live) return
+      if (r.ok) setProfiles(r.body.docs)
+      else setProfilesError(r.error)
+    })
+    return () => {
+      live = false
+    }
+  }, [attempt])
   const save = async () => {
-    const loginMap: LoginMapEntry[] = rows.filter((r) => r.login.trim() && r.profile).map((r) => ({ login: r.login.trim(), profile: Number(r.profile) }))
+    // A row with only one half filled in is not saved: say so, and keep it on screen to finish.
+    const { loginMap, half } = splitLoginRows(rows)
+    setBusy(true)
     const r = await apiSend<{ connection: TaskConnection }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { loginMap }, 'Could not save the matches.')
+    setBusy(false)
     if (!r.ok) return setMsg({ text: r.error, bad: true })
-    setMsg({ text: 'Saved. Assignees follow on the next sync.', bad: false })
     onSaved(r.doc.connection)
+    if (half.length) {
+      setRows(rows.filter((row) => row.login.trim() || row.profile))
+      return setMsg({ text: halfRowsText(loginMap.length, half), bad: true })
+    }
+    setMsg({ text: 'Saved. Assignees follow on the next sync.', bad: false })
   }
   return (
     <fieldset data-testid="tgh-logins" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>GitHub users and profiles</legend>
       <Hint>An issue’s assignees become the task’s assignees only for the GitHub users matched here. Others are left out.</Hint>
+      {profilesError ? (
+        <Group gap="xs" align="center">
+          <Text size="sm" c="red" role="alert" data-testid="tgh-profiles-error">
+            The profiles could not be loaded, so none can be chosen. {profilesError}
+          </Text>
+          <Button type="button" size="compact-sm" variant="default" onClick={() => (setProfilesError(null), setAttempt(attempt + 1))}>
+            Try again
+          </Button>
+        </Group>
+      ) : null}
       <Stack gap={4}>
         {rows.map((row, i) => (
           <Group key={i} gap="xs" align="flex-end">
@@ -164,7 +208,7 @@ function LoginMatches({ conn, onSaved }: { conn: TaskConnection; onSaved: (c: Ta
         <Button type="button" size="compact-md" variant="default" data-testid="tgh-login-add" onClick={() => setRows([...rows, { login: '', profile: '' }])}>
           Add a match
         </Button>
-        <Button type="button" size="compact-md" data-testid="tgh-logins-save" onClick={() => void save()}>
+        <Button type="button" size="compact-md" loading={busy} data-testid="tgh-logins-save" onClick={() => void save()}>
           Save matches
         </Button>
       </Group>
@@ -200,6 +244,7 @@ function ImportIssues({ conn }: { conn: TaskConnection }) {
     setMsg({ text: `Imported ${r.doc.created ?? 0} issues as tasks.${failed}`, bad: Boolean(r.doc.failed) })
   }
   const changed = () => setPreview(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
   return (
     <fieldset data-testid="tgh-import" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>Import issues as tasks</legend>
@@ -220,7 +265,7 @@ function ImportIssues({ conn }: { conn: TaskConnection }) {
         />
         <TextInput size="xs" label="Labels (all of, comma-separated)" data-testid="tgh-import-labels" value={labels} maxLength={300} onChange={(e) => (setLabels(e.currentTarget.value), changed())} />
         <TextInput size="xs" label="Milestone" data-testid="tgh-import-milestone" value={milestone} maxLength={120} onChange={(e) => (setMilestone(e.currentTarget.value), changed())} />
-        <Button type="button" size="compact-md" variant="default" loading={busy && !preview} data-testid="tgh-import-preview" onClick={() => void run(true)}>
+        <Button type="button" size="compact-md" variant="default" ref={previewButton} loading={busy && !preview} data-testid="tgh-import-preview" onClick={() => void run(true)}>
           Preview
         </Button>
       </Group>
@@ -248,7 +293,7 @@ function ImportIssues({ conn }: { conn: TaskConnection }) {
               <Button type="button" size="compact-md" loading={busy} data-testid="tgh-import-run" onClick={() => void run(false)}>
                 Import {preview.count} issue{preview.count === 1 ? '' : 's'}
               </Button>
-              <Button type="button" size="compact-md" variant="subtle" onClick={() => setPreview(null)}>
+              <Button type="button" size="compact-md" variant="subtle" onClick={() => (setPreview(null), previewButton.current?.focus())}>
                 Cancel
               </Button>
             </Group>
@@ -265,6 +310,9 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   const [msg, setMsg] = useState<Msg>(null)
   const [syncing, setSyncing] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const editButton = useReturnFocus(editing)
+  const disconnectButton = useReturnFocus(confirming)
   const state = connectionStateText(conn)
 
   const syncNow = async () => {
@@ -282,16 +330,24 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   }
 
   const disconnect = async () => {
+    setLeaving(true)
     const r = await apiSend<{ unlinked: number }>(`/runtime/task-connections/${conn.id}`, 'DELETE', undefined, 'Could not disconnect.')
+    setLeaving(false)
     if (!r.ok) return setMsg({ text: r.error, bad: true })
     onGone()
   }
 
   return (
     <Stack gap="sm" data-testid="tgh-connected">
-      <Text size="sm" data-testid="tgh-state" c={state.attention ? 'orange' : undefined} role="status">
-        {state.text}
-      </Text>
+      {state.attention ? (
+        <Alert color="orange" role="status" data-testid="tgh-state">
+          {state.text}
+        </Alert>
+      ) : (
+        <Text size="sm" data-testid="tgh-state" role="status">
+          {state.text}
+        </Text>
+      )}
       {editing ? (
         <RepoPicker
           chosen={conn.repos}
@@ -300,7 +356,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
           onCancel={() => setEditing(false)}
           onSave={async (repos) => {
             const r = await apiSend<{ connection: TaskConnection; unlinked: number }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { repos }, 'Could not save the repos.')
-            if (!r.ok) return setMsg({ text: r.error, bad: true })
+            if (!r.ok) return r.error
             onChange(r.doc.connection)
             setEditing(false)
             setMsg({ text: r.doc.unlinked ? `Repos saved. ${r.doc.unlinked} task${r.doc.unlinked === 1 ? ' was' : 's were'} unlinked and kept as local tasks.` : 'Repos saved.', bad: false })
@@ -318,7 +374,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
           ) : (
             <Text size="sm">none yet</Text>
           )}
-          <Button type="button" size="compact-sm" variant="default" data-testid="tgh-repos-edit" onClick={() => setEditing(true)}>
+          <Button ref={editButton} type="button" size="compact-sm" variant="default" data-testid="tgh-repos-edit" onClick={() => setEditing(true)}>
             Change repos
           </Button>
         </Group>
@@ -332,9 +388,9 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
       <LoginMatches conn={conn} onSaved={onChange} />
       {conn.repos.length ? <ImportIssues conn={conn} /> : null}
       {confirming ? (
-        <Group gap="xs" role="group" aria-label="Disconnect GitHub?">
+        <Group gap="xs" role="group" aria-label="Disconnect GitHub?" onKeyDown={escapeCancels(() => setConfirming(false))}>
           <Text size="sm">Disconnect this project from GitHub? Every linked task stays, as a local task. Nothing changes on GitHub.</Text>
-          <Button type="button" size="compact-md" color="red" data-testid="tgh-disconnect-confirm" onClick={() => void disconnect()}>
+          <Button type="button" size="compact-md" color="red" loading={leaving} data-testid="tgh-disconnect-confirm" onClick={() => void disconnect()}>
             Disconnect
           </Button>
           <Button type="button" size="compact-md" variant="subtle" autoFocus onClick={() => setConfirming(false)}>
@@ -343,7 +399,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
         </Group>
       ) : (
         <div>
-          <Button type="button" size="compact-md" variant="subtle" color="red" data-testid="tgh-disconnect" onClick={() => setConfirming(true)}>
+          <Button ref={disconnectButton} type="button" size="compact-md" variant="subtle" color="red" data-testid="tgh-disconnect" onClick={() => setConfirming(true)}>
             Disconnect GitHub
           </Button>
         </div>
@@ -353,16 +409,22 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
 }
 
 export function TaskGithubSettings({ projectId, projectName }: { projectId: number; projectName: string }) {
-  const { status, failed } = useGithubStatus()
+  const { status, failed, reload } = useGithubStatus()
   const [conn, setConn] = useState<TaskConnection | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
+  const connectButton = useReturnFocus(connecting)
 
   const load = useCallback(async () => {
     const r = await getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)
     if (r.ok) setConn(r.body.connections[0] ?? null)
     else setError(r.error)
   }, [projectId])
+  const retry = () => {
+    setError(null)
+    setConn(undefined)
+    void load()
+  }
   useEffect(() => {
     const t = setTimeout(() => void load(), 0)
     return () => clearTimeout(t)
@@ -376,25 +438,45 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
       </Title>
       <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It never writes to GitHub.</Hint>
       {error ? (
-        <Text size="sm" c="red" role="alert">
-          {error}
+        <Group gap="xs" align="center">
+          <Text size="sm" c="red" role="alert" data-testid="tgh-load-error">
+            {error}
+          </Text>
+          <Button type="button" size="compact-sm" variant="default" data-testid="tgh-load-retry" onClick={retry}>
+            Try again
+          </Button>
+        </Group>
+      ) : conn === undefined ? (
+        <Text size="sm" role="status" data-testid="tgh-loading">
+          Loading…
         </Text>
-      ) : conn === undefined ? null : conn ? (
+      ) : conn ? (
         <>
           {status && !signedIn ? (
-            <Text size="sm" c="orange" data-testid="tgh-signin-note">
+            <Alert color="orange" role="status" data-testid="tgh-signin-note">
               {sourcesLine(status).text}{' '}
               <Link className="gg-link" href="/settings#h-gh">
                 GitHub settings
               </Link>
-            </Text>
+            </Alert>
           ) : null}
           <Connected conn={conn} onChange={setConn} onGone={() => setConn(null)} />
         </>
       ) : failed || !status ? (
         failed ? (
-          <Text size="sm">GameGrid could not check the GitHub sign-in.</Text>
-        ) : null
+          <Group gap="xs" align="center">
+            <Text size="sm" role="alert">
+              GameGrid could not check the GitHub sign-in.
+            </Text>
+            <Button type="button" size="compact-sm" variant="default" onClick={() => void reload()}>
+              Try again
+            </Button>
+          </Group>
+        ) : (
+          <Text size="sm" role="status">
+            Loading…
+          </Text>
+        )
       ) : !signedIn ? (
         <Text size="sm" data-testid="tgh-signin-note">
           {sourcesLine(status).text}{' '}
@@ -411,13 +493,14 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
           onCancel={() => setConnecting(false)}
           onSave={async (repos) => {
             const r = await apiSend<{ connection: TaskConnection }>('/runtime/task-connections', 'POST', { project: projectId, accountId: DEFAULT_ACCOUNT_ID, repos }, 'Could not connect.')
-            if (!r.ok) return setError(r.error)
+            // Shown inside the picker, which stays usable: Connect again is the retry.
+            if (!r.ok) return r.error
             setConn(r.doc.connection)
             setConnecting(false)
           }}
         />
       ) : (
-        <Button type="button" size="compact-md" data-testid="tgh-connect" onClick={() => setConnecting(true)}>
+        <Button ref={connectButton} type="button" size="compact-md" data-testid="tgh-connect" onClick={() => setConnecting(true)}>
           Connect GitHub
         </Button>
       )}

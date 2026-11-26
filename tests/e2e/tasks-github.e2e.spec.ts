@@ -128,8 +128,22 @@ test('connects the project through the repo picker, syncs, and matches a GitHub 
   await expect(repo).toBeVisible()
   await expect(repo).not.toBeChecked() // none is chosen by default
   await repo.check()
+
+  // A failed connect is said inside the picker, which keeps the choice: Connect again is the retry.
+  let failOnce = true
+  await page.route('**/runtime/task-connections', async (route) => {
+    if (route.request().method() === 'POST' && failOnce) {
+      failOnce = false
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Could not connect.' }) })
+    }
+    return route.fallback()
+  })
+  await section.getByTestId('tgh-repos-save').click()
+  await expect(section.getByTestId('tgh-repos-save-error')).toContainText('Could not connect.')
+  await expect(repo).toBeChecked()
   await section.getByTestId('tgh-repos-save').click()
   await expect(section.getByTestId('tgh-connected-repo')).toHaveText(REPO)
+  await page.unroute('**/runtime/task-connections')
 
   await section.getByTestId('tgh-sync-now').click()
   await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced: 4 issues read')
@@ -147,6 +161,14 @@ test('connects the project through the repo picker, syncs, and matches a GitHub 
 test('links a task after a preview of what it replaces, then locks the GitHub fields', async () => {
   await page.goto(`${base}/tasks/${taskId}`)
   const panel = page.getByTestId('tgh-panel')
+  await expect(panel).toBeVisible()
+  // The panel loads after the page, so it sits below the form and never pushes it down.
+  const below = await page.evaluate(() => {
+    const form = document.querySelector('[data-testid="task-title"]')
+    const p = document.querySelector('[data-testid="tgh-panel"]')
+    return Boolean(form && p && form.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+  expect(below).toBe(true)
   await panel.getByTestId('tgh-link-ref').fill('#1')
   await panel.getByTestId('tgh-link-preview').click()
   const changes = panel.getByTestId('tgh-link-changes')
@@ -213,6 +235,12 @@ test('imports issues after a count and a preview, leaving linked issues and pull
 test('unlinks: the task stays as it is, as a local task again', async () => {
   await page.goto(`${base}/tasks/${taskId}`)
   const panel = page.getByTestId('tgh-panel')
+  // Escape cancels the confirm, and the focus goes back to the button that opened it.
+  await panel.getByTestId('tgh-unlink').click()
+  await expect(panel.getByTestId('tgh-unlink-confirm')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel.getByTestId('tgh-unlink-confirm')).toHaveCount(0)
+  await expect(panel.getByTestId('tgh-unlink')).toBeFocused()
   await panel.getByTestId('tgh-unlink').click()
   await panel.getByTestId('tgh-unlink-confirm').click()
   await expect(panel.getByTestId('tgh-link-form')).toBeVisible()

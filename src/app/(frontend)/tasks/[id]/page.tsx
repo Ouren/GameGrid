@@ -98,8 +98,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             <CopyText text={taskRef(data.task.ref)} label="Copy ref" testId="task-copy-ref" ariaLabel={`Copy the reference ${taskRef(data.task.ref)}`} />
           </Group>
         </div>
-        <TaskGithubPanel taskId={id} projectId={data.task.projectId} profiles={data.options.profiles} />
         <TaskDetail task={data.task} options={data.options} defs={data.defs} lock={lock} />
+        {/* Below the form: it loads after the page, and must not push the form down as it appears. */}
+        <TaskGithubPanel taskId={id} projectId={data.task.projectId} profiles={data.options.profiles} />
       </Stack>
     </SplitPane>
   )

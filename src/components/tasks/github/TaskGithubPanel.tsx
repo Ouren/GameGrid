@@ -9,12 +9,13 @@
 import { Alert, Badge, Button, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
 
-import { changeLine, issueRef, syncStateText, type LinkPreview, type TaskConnection, type TaskGithubData } from './githubTasksView'
+import { escapeCancels, useReturnFocus } from './useReturnFocus'
+import { changeLine, commitLine, issueRef, syncStateText, type LinkPreview, type TaskConnection, type TaskGithubData } from './githubTasksView'
 
 type Named = { id: number; name: string }
 
@@ -41,11 +42,15 @@ function Outside({ href, children, testId }: { href: string; children: React.Rea
 function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: number; onChanged: () => void }) {
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const unlinkButton = useReturnFocus(confirming)
   const { link, item } = data
   if (!link) return null
   const state = syncStateText(link, item)
   const unlink = async () => {
+    setBusy(true)
     const r = await apiSend(`/runtime/tasks/${taskId}/unlink`, 'POST', undefined, 'Could not unlink.')
+    setBusy(false)
     if (!r.ok) return setError(r.error)
     onChanged()
   }
@@ -64,9 +69,15 @@ function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: num
           </Text>
         </Group>
       ) : null}
-      <Text size="sm" c={state.attention ? 'orange' : 'dimmed'} role="status" data-testid="tgh-link-state">
-        {state.text}
-      </Text>
+      {state.attention ? (
+        <Alert color="orange" role="status" data-testid="tgh-link-state">
+          {state.text}
+        </Alert>
+      ) : (
+        <Text size="sm" c="dimmed" role="status" data-testid="tgh-link-state">
+          {state.text}
+        </Text>
+      )}
       {item && (item.labels.length || item.milestone) ? (
         <Group gap={4} aria-label="On GitHub">
           {item.labels.map((l) => (
@@ -103,15 +114,31 @@ function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: num
           </ul>
         </div>
       ) : null}
+      {data.commits.length ? (
+        <div>
+          <Text size="sm" fw={500}>
+            Commits that mention it
+          </Text>
+          <ul style={{ margin: 0, paddingLeft: 18 }} data-testid="tgh-commits">
+            {data.commits.map((c) => (
+              <li key={c.oid}>
+                <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
+                  {commitLine(c)}
+                </Text>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {error ? (
         <Text size="sm" c="red" role="alert">
           {error}
         </Text>
       ) : null}
       {confirming ? (
-        <Group gap="xs" role="group" aria-label="Unlink from GitHub?">
+        <Group gap="xs" role="group" aria-label="Unlink from GitHub?" onKeyDown={escapeCancels(() => setConfirming(false))}>
           <Text size="sm">Unlink? The task stays as it is now, as a local task. Nothing changes on GitHub.</Text>
-          <Button type="button" size="compact-md" color="red" data-testid="tgh-unlink-confirm" onClick={() => void unlink()}>
+          <Button type="button" size="compact-md" color="red" loading={busy} data-testid="tgh-unlink-confirm" onClick={() => void unlink()}>
             Unlink
           </Button>
           <Button type="button" size="compact-md" variant="subtle" autoFocus onClick={() => setConfirming(false)}>
@@ -120,7 +147,7 @@ function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: num
         </Group>
       ) : (
         <div>
-          <Button type="button" size="compact-md" variant="subtle" data-testid="tgh-unlink" onClick={() => setConfirming(true)}>
+          <Button ref={unlinkButton} type="button" size="compact-md" variant="subtle" data-testid="tgh-unlink" onClick={() => setConfirming(true)}>
             Unlink from GitHub
           </Button>
         </div>
@@ -136,6 +163,7 @@ function LinkForm({ taskId, connections, profiles, onChanged }: { taskId: number
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const names = new Map(profiles.map((p) => [p.id, p.name]))
+  const previewButton = useRef<HTMLButtonElement>(null)
   const send = async (dryRun: boolean) => {
     if (!ref.trim()) return setError('Paste an issue: #123, owner/repo#123 or its link.')
     setBusy(true)
@@ -172,7 +200,7 @@ function LinkForm({ taskId, connections, profiles, onChanged }: { taskId: number
               setPreview(null)
             }}
           />
-          <Button type="submit" size="compact-md" variant="default" loading={busy && !preview} data-testid="tgh-link-preview">
+          <Button ref={previewButton} type="submit" size="compact-md" variant="default" loading={busy && !preview} data-testid="tgh-link-preview">
             Preview
           </Button>
         </Group>
@@ -205,7 +233,7 @@ function LinkForm({ taskId, connections, profiles, onChanged }: { taskId: number
             <Button type="button" size="compact-md" loading={busy} data-testid="tgh-link-confirm" onClick={() => void send(false)}>
               {preview.changes.length ? 'Link and replace' : 'Link'}
             </Button>
-            <Button type="button" size="compact-md" variant="subtle" onClick={() => setPreview(null)}>
+            <Button type="button" size="compact-md" variant="subtle" onClick={() => (setPreview(null), previewButton.current?.focus())}>
               Cancel
             </Button>
           </Group>
@@ -246,8 +274,11 @@ export function TaskGithubPanel({ taskId, projectId, profiles }: { taskId: numbe
         GitHub
       </Title>
       {data === null ? (
-        <Alert color="orange" role="status">
-          GameGrid could not load this task’s GitHub link.
+        <Alert color="orange" role="status" data-testid="tgh-panel-error">
+          GameGrid could not load this task’s GitHub link.{' '}
+          <Button type="button" size="compact-sm" variant="default" onClick={() => void load()}>
+            Try again
+          </Button>
         </Alert>
       ) : data.link ? (
         <Linked data={data} taskId={taskId} onChanged={changed} />

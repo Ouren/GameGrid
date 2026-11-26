@@ -166,3 +166,26 @@ function when(iso: string): string {
   const t = Date.parse(iso)
   return Number.isFinite(t) ? new Date(t).toLocaleString() : iso
 }
+
+/** One commit that mentions the issue: "abc1234 Subject (author, date), will close it". */
+export function commitLine(c: TaskGithubData['commits'][number]): string {
+  const date = Number.isFinite(Date.parse(c.authoredAt)) ? new Date(c.authoredAt).toLocaleDateString() : ''
+  const meta = [c.authorName, date].filter(Boolean).join(', ')
+  return `${c.oid.slice(0, 7)} ${c.subject}${meta ? ` (${meta})` : ''}${c.closes ? ', will close it' : ''}`
+}
+
+/**
+ * The login matches to save, and the rows with only one half filled in, which are not saved and are
+ * named in the message instead of being dropped without a word (UX review of S3, item 5).
+ */
+export function splitLoginRows(rows: { login: string; profile: string }[]): { loginMap: LoginMapEntry[]; half: { login: string; profile: string }[] } {
+  const half = rows.filter((r) => Boolean(r.login.trim()) !== Boolean(r.profile))
+  const loginMap = rows.filter((r) => r.login.trim() && r.profile).map((r) => ({ login: r.login.trim(), profile: Number(r.profile) }))
+  return { loginMap, half }
+}
+
+/** What Save matches says when some rows were left half filled in. */
+export function halfRowsText(saved: number, half: { login: string }[]): string {
+  const names = half.map((h) => h.login.trim() || '(no user)').join(', ')
+  return `Saved ${saved} match${saved === 1 ? '' : 'es'}. ${half.length} row${half.length === 1 ? ' needs' : 's need'} both a GitHub user and a profile and ${half.length === 1 ? 'was' : 'were'} not saved: ${names}.`
+}

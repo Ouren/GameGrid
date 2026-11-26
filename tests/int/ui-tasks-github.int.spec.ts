@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { changeLine, connectionStateText, oldDescriptionOf, sortRepos, statusChoices, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
+import { changeLine, commitLine, connectionStateText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, statusChoices, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
 
 const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'old' }] }] }
 const ALL = ['todo', 'in-progress', 'blocked', 'done'] as const
@@ -77,5 +77,35 @@ describe('the repo picker', () => {
   it('lists the chosen repos first, then by name', () => {
     const r = (fullName: string, repoId: number) => ({ fullName, repoId })
     expect(sortRepos([r('z/a', 1), r('a/b', 2), r('m/c', 3)], [r('m/c', 3)]).map((x) => x.fullName)).toEqual(['m/c', 'a/b', 'z/a'])
+  })
+})
+
+describe('commits that mention the issue', () => {
+  const c = { oid: '0123456789abcdef', subject: 'Fix the foot', authorName: 'Ada', authoredAt: '2026-11-20T10:00:00Z', closes: false }
+  it('short id, subject, author and date', () => {
+    const line = commitLine(c)
+    expect(line.startsWith('0123456 Fix the foot (Ada, ')).toBe(true)
+    expect(line).toContain(new Date(c.authoredAt).toLocaleDateString())
+  })
+  it('leaves out what is not known, and says when it closes the issue', () => {
+    expect(commitLine({ ...c, authorName: '', authoredAt: 'not a date' })).toBe('0123456 Fix the foot')
+    expect(commitLine({ ...c, authorName: '', authoredAt: '', closes: true })).toBe('0123456 Fix the foot, will close it')
+  })
+})
+
+describe('login matches with a half-filled row (UX review, item 5)', () => {
+  it('saves the full rows and names the half ones, empty rows ignored', () => {
+    const { loginMap, half } = splitLoginRows([
+      { login: ' ada ', profile: '1' },
+      { login: 'bo', profile: '' },
+      { login: '', profile: '2' },
+      { login: '  ', profile: '' },
+    ])
+    expect(loginMap).toEqual([{ login: 'ada', profile: 1 }])
+    expect(half.map((h) => h.login)).toEqual(['bo', ''])
+    expect(halfRowsText(loginMap.length, half)).toBe('Saved 1 match. 2 rows need both a GitHub user and a profile and were not saved: bo, (no user).')
+  })
+  it('nothing half filled: nothing to say', () => {
+    expect(splitLoginRows([{ login: 'a', profile: '1' }]).half).toEqual([])
   })
 })

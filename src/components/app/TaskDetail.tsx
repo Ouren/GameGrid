@@ -263,7 +263,7 @@ export function TaskDetail({ task, options, defs, lock }: { task: TaskDetailData
         }}
       >
         <Stack gap="xs" maw={720}>
-          <TextInput label="Title" data-testid="task-title" required maxLength={TITLE_MAX} value={d.title} error={errors.title} readOnly={Boolean(lock)} description={lock ? onGithub : undefined} onChange={(e) => set({ title: e.currentTarget.value })} />
+          <TextInput label="Title" data-testid="task-title" required maxLength={TITLE_MAX} value={d.title} error={errors.title} readOnly={Boolean(lock)} variant={lock ? 'filled' : undefined} description={lock ? onGithub : undefined} onChange={(e) => set({ title: e.currentTarget.value })} />
           <Group align="flex-end" gap="xs">
             <NativeSelect label="Status" data-testid="task-status" value={d.status} disabled={status.locked} description={status.note ?? undefined} onChange={(e) => set({ status: e.currentTarget.value })} data={status.choices.map((s) => ({ value: s, label: statusWord(s) }))} />
             <NativeSelect label="Priority" data-testid="task-priority" value={d.priority} onChange={(e) => set({ priority: e.currentTarget.value })} data={TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p]! }))} />
