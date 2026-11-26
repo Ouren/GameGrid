@@ -315,9 +315,13 @@ test.describe('B1 preferences', () => {
     await page.goto(`${base}/settings`)
     await expect(page.getByTestId('pref-theme')).toBeVisible()
     // Every save is slow, so the second change is still waiting its turn when the app is told to quit.
-    await page.route('**/api/profiles/*', async (route) => {
-      if (route.request().method() === 'PATCH') await new Promise((r) => setTimeout(r, 800))
-      await route.continue().catch(() => undefined)
+    // Delayed inside the page: Playwright stalls routed requests for good once close() is called.
+    await page.evaluate(() => {
+      const send = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        if (init?.method === 'PATCH' && String(input).includes('/api/profiles/')) await new Promise((r) => setTimeout(r, 800))
+        return send(input, init)
+      }
     })
     // It starts as dark and ends as light, so losing the saves cannot look like success.
     expect(await storedTheme(), 'the stored theme before this test').toBe('dark')
