@@ -410,8 +410,10 @@ describe('the writer thread', () => {
     await slow.commit()
     await (await patient).rollback()
 
-    // Holder after holder, each within the limit: still no write waits more than the total.
+    // Holder after holder, each within the limit: still no write waits more than the total. Its own
+    // writer, with a holder limit far above what a 150 ms holder can take on a loaded machine.
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { client: busy } = await writer(true, { waitMs: 30_000, maxWaitMs: 1200 })
     const churn = async () => {
       const tx = await client.transaction()
       await sleep(150)
