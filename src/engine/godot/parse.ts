@@ -33,6 +33,25 @@ export interface GodotNode {
   parent?: string
   /** ExtResource id of the instanced scene. */
   instance?: string
+  /** FuncGodot's map properties, when the node has any (docs/engines/quake.md §2.9). */
+  mapFile?: GodotNodeMapFile
+}
+/**
+ * One of the few property values that are kept: a string as written, or only why it was not kept
+ * ('long': over LIMITS.storedString as written, never decoded; 'type': not a string, never built).
+ * Nothing here says the string is a safe path: the analyzer decides that.
+ */
+export type GodotMapString = { value: string } | { rejected: 'long' | 'type' }
+/** `map_settings`: only an ExtResource reference is accepted. */
+export type GodotMapSettingsRef = { ext: string } | { rejected: 'long' | 'type' }
+export interface GodotNodeMapFile {
+  localMap?: GodotMapString
+  globalMap?: GodotMapString
+  settings?: GodotMapSettingsRef
+}
+export interface GodotFuncGodotDirs {
+  baseTextureDir?: GodotMapString
+  baseMaterialDir?: GodotMapString
 }
 export interface GodotDoc {
   kind: 'scene' | 'resource'
@@ -40,6 +59,10 @@ export interface GodotDoc {
   uid?: string
   /** `type` of a gd_resource header. */
   resourceType?: string
+  /** `script_class` of a gd_resource header, only when it is an identifier. */
+  scriptClass?: string
+  /** The folders of a FuncGodotMapSettings resource, from its `[resource]` section. */
+  funcGodot?: GodotFuncGodotDirs
   /** Type of the `[resource]` section's resource (same as the header's for .tres). */
   resourceSectionType?: string
   extResources: GodotExtResource[]
@@ -54,8 +77,13 @@ const CODE_KEYS = new Set(['script/source', 'code', 'source_code', 'expression',
 const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/y
 const IDENT = /[A-Za-z_][A-Za-z0-9_]*/y
 const ATTR = /[A-Za-z0-9_/.:-]+/y
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
+const EXT_CALL = 'ExtResource('
+const SETTINGS_CLASS = 'FuncGodotMapSettings'
 
 type Attrs = Record<string, GodotValue>
+/** The one section of a kind whose named properties are kept; null: every value is only consumed. */
+type KeepTarget = { node: GodotNode } | { settingsOf: GodotDoc } | null
 
 class Parser {
   i = 0
@@ -216,21 +244,79 @@ class Parser {
     }
     if (id === 'ExtResource' || id === 'SubResource') {
       this.i++
-      this.ws()
-      let rid: string
-      if (s[this.i] === '"') rid = this.string(true)
-      else {
-        const n = this.match(NUMBER)
-        if (n === null) this.fail('expected a resource id')
-        rid = String(Number(n))
-      }
-      this.ws()
-      if (s[this.i] !== ')') this.fail('expected ")"')
-      this.i++
-      return { ref: id === 'ExtResource' ? 'ext' : 'sub', id: rid }
+      const rid = this.refId(() => (keep ? this.string(true) : (this.string(false), '')))
+      return { ref: id === 'ExtResource' ? 'ext' : 'sub', id: rid ?? '' }
     }
     this.skipParens()
     return { opaque: id }
+  }
+
+  /**
+   * The inside of a resource reference, from just after "(" to past ")": a quoted id, read by
+   * `readQuoted`, or a number, normalised. null: the id is not kept (a number written longer than
+   * `maxNumber`).
+   */
+  refId(readQuoted: () => string | null, maxNumber = Infinity): string | null {
+    this.ws()
+    let rid: string | null
+    if (this.s[this.i] === '"') rid = readQuoted()
+    else {
+      const n = this.match(NUMBER)
+      if (n === null) this.fail('expected a resource id')
+      rid = n.length > maxNumber ? null : String(Number(n))
+    }
+    this.ws()
+    if (this.s[this.i] !== ')') this.fail('expected ")"')
+    this.i++
+    return rid
+  }
+
+  /** A string of at most LIMITS.storedString characters as written: measured first, decoded only then. */
+  cappedString(): string | null {
+    const start = this.i
+    this.string(false)
+    if (this.i - start - 2 > LIMITS.storedString) return null
+    // Without an escape the value is the text as written: one slice. string(true) builds a character
+    // at a time, which holds many times the string's size while the document is kept.
+    const written = this.s.slice(start + 1, this.i - 1)
+    if (!written.includes('\\')) return written
+    this.i = start
+    return this.string(true)
+  }
+
+  mapString(): GodotMapString {
+    this.ws()
+    if (this.s[this.i] !== '"') {
+      this.value(0, false)
+      return { rejected: 'type' }
+    }
+    const value = this.cappedString()
+    return value === null ? { rejected: 'long' } : { value }
+  }
+
+  mapSettingsRef(): GodotMapSettingsRef {
+    this.ws()
+    if (!this.s.startsWith(EXT_CALL, this.i)) {
+      this.value(0, false)
+      return { rejected: 'type' }
+    }
+    this.i += EXT_CALL.length
+    const ext = this.refId(() => this.cappedString(), LIMITS.storedString)
+    return ext === null ? { rejected: 'long' } : { ext }
+  }
+
+  /** One property value. Only the named keys of `target` are kept; a later one replaces an earlier. */
+  property(target: KeepTarget, key: string): void {
+    if (target && 'node' in target) {
+      if (key === 'local_map_file') return void ((target.node.mapFile ??= {}).localMap = this.mapString())
+      if (key === 'global_map_file') return void ((target.node.mapFile ??= {}).globalMap = this.mapString())
+      if (key === 'map_settings') return void ((target.node.mapFile ??= {}).settings = this.mapSettingsRef())
+    } else if (target) {
+      const doc = target.settingsOf
+      if (key === 'base_texture_dir') return void ((doc.funcGodot ??= {}).baseTextureDir = this.mapString())
+      if (key === 'base_material_dir') return void ((doc.funcGodot ??= {}).baseMaterialDir = this.mapString())
+    }
+    this.value(0, false)
   }
 
   run(): GodotDoc {
@@ -252,12 +338,14 @@ class Parser {
         if (typeof attrs.format === 'number') doc.format = attrs.format
         if (typeof attrs.uid === 'string') doc.uid = attrs.uid
         if (typeof attrs.type === 'string') doc.resourceType = attrs.type
+        if (tag === 'gd_resource' && typeof attrs.script_class === 'string' && IDENTIFIER.test(attrs.script_class)) doc.scriptClass = attrs.script_class
         first = false
       } else if (tag === 'gd_scene' || tag === 'gd_resource') {
         this.fail('duplicate file header')
       }
       let codeSection = false
       let subIndex = -1
+      let target: KeepTarget = null
       if (tag === 'ext_resource') {
         const path = text(attrs.path)
         const id = text(attrs.id)
@@ -284,17 +372,19 @@ class Parser {
         const inst = attrs.instance
         if (inst && typeof inst === 'object' && !Array.isArray(inst) && 'ref' in inst && inst.ref === 'ext' && typeof inst.id === 'string') n.instance = inst.id
         doc.nodes.push(n)
+        target = { node: n }
       } else if (tag === 'resource') {
         doc.resourceSectionType = doc.resourceType
+        if (doc.kind === 'resource' && doc.scriptClass === SETTINGS_CLASS) target = { settingsOf: doc }
       }
-      this.body(doc, codeSection, subIndex)
+      this.body(doc, codeSection, subIndex, target)
     }
     if (first) this.fail('empty file')
     return doc
   }
 
-  /** `key = value` lines up to the next section header. Values are consumed, never kept. */
-  body(doc: GodotDoc, codeSection: boolean, subIndex: number): void {
+  /** `key = value` lines up to the next section header. Values are consumed; see `property`. */
+  body(doc: GodotDoc, codeSection: boolean, subIndex: number, target: KeepTarget): void {
     const s = this.s
     for (;;) {
       this.ws()
@@ -310,7 +400,7 @@ class Parser {
       this.ws()
       if (s[this.i] !== '=') this.fail('expected "=" after property name')
       this.i++
-      this.value(0, false)
+      this.property(codeSection ? null : target, key)
       if (!codeSection && CODE_KEYS.has(key)) {
         doc.embeddedCodeSkipped++
         if (subIndex >= 0) doc.subResources[subIndex].skippedCode = true

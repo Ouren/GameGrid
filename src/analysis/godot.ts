@@ -4,8 +4,9 @@
  * resolved only through FileAccess.resolveSibling. Contract: docs/contracts/step-6-engine.md §2.
  */
 import { EngineParseError } from '@/engine/errors'
-import { parseGodotText } from '@/engine/godot/parse'
+import { parseGodotText, type GodotDoc, type GodotExtResource, type GodotMapString, type GodotNode } from '@/engine/godot/parse'
 import { capText, LIMITS } from '@/engine/limits'
+import { isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
 import { CodeFileExcludedError, OffLimitsRefError, type FileAccess } from '@/storage/fileAccess'
 
 import type { Analyzer, FileDoc } from './types'
@@ -44,12 +45,106 @@ function resRemainder(path: string): string | null {
   return out.length ? out.join('/') : null
 }
 
+// ------------------------------------------------------------------ FuncGodot (docs/engines/quake.md §2.9)
+
+/** Most distinct settings paths looked up per file: one for each node that can be listed. */
+const MAX_SETTINGS_LOOKUPS = MAX_MAP_NODES
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
+
+interface MapNode {
+  name: string
+  localMapFile?: string
+  globalMapFile?: string
+  /** A global_map_file was set but is not stored. Holds nothing of its value. */
+  globalOverride?: true
+  settingsPath?: string
+  settingsFileRecordId?: string | number
+  /** The node names settings that cannot be told: no other settings may stand in. */
+  settingsUnresolved?: true
+  /** A value was dropped. This is not the same as a value that was never set. */
+  unusable?: true
+}
+
+/** A value to store, if it is well formed. `dropped` is false for one that is unset or empty. */
+function wellFormed(raw: GodotMapString | undefined, valid: (value: string) => boolean): { value?: string; dropped: boolean } {
+  if (raw === undefined || ('value' in raw && raw.value === '')) return { dropped: false }
+  return 'value' in raw && valid(raw.value) ? { value: raw.value, dropped: false } : { dropped: true }
+}
+
+/** ext_resource ids to resources; null for an id used twice. Over-long ids never match anything. */
+function extResourcesById(list: GodotExtResource[]): Map<string, GodotExtResource | null> {
+  const out = new Map<string, GodotExtResource | null>()
+  for (const e of list) if (e.id.length <= LIMITS.storedString) out.set(e.id, out.has(e.id) ? null : e)
+  return out
+}
+
+/** What may be stored of one node; null when it has nothing to list. `cut`: something was dropped. */
+function mapNode(node: GodotNode, byId: () => Map<string, GodotExtResource | null>): { entry: MapNode; cut: boolean } | null {
+  if (!node.mapFile) return null
+  const { localMap, globalMap, settings } = node.mapFile
+  const local = wellFormed(localMap, isMapFileRef)
+  const global = wellFormed(globalMap, isMapFileRef)
+  const entry: MapNode = { name: capText(node.name).replace(CONTROL, '') }
+  let dropped = local.dropped || global.dropped
+  if (local.value !== undefined) entry.localMapFile = local.value
+  if (global.value !== undefined) entry.globalMapFile = global.value
+  if (global.dropped) entry.globalOverride = true
+  if (settings) {
+    const ext = 'ext' in settings ? byId().get(settings.ext) : undefined
+    if (!ext) entry.settingsUnresolved = true
+    else if (isResPath(ext.path)) entry.settingsPath = ext.path
+    else {
+      entry.settingsUnresolved = true
+      dropped = true
+    }
+  }
+  if (dropped) entry.unusable = true
+  if (entry.localMapFile === undefined && entry.globalMapFile === undefined && !entry.globalOverride && !entry.unusable) return null
+  // A settings id too long to keep was cut too, but the map path beside it stays good.
+  const longSettings = settings !== undefined && 'rejected' in settings && settings.rejected === 'long'
+  return { entry, cut: dropped || longSettings || node.name.length > LIMITS.storedString }
+}
+
+/** The nodes to store: filtered first, then capped. */
+function mapNodesOf(doc: GodotDoc): { nodes: MapNode[]; cut: boolean } {
+  let ids: Map<string, GodotExtResource | null> | undefined
+  const byId = () => (ids ??= extResourcesById(doc.extResources))
+  const nodes: MapNode[] = []
+  let cut = false
+  for (const node of doc.nodes) {
+    const found = mapNode(node, byId)
+    if (!found) continue
+    if (nodes.length === MAX_MAP_NODES) return { nodes, cut: true }
+    nodes.push(found.entry)
+    cut ||= found.cut
+  }
+  return { nodes, cut }
+}
+
+type FolderKey = 'baseTextureDir' | 'baseMaterialDir'
+/** `rejected` names the folders that were set and not kept: they are not the same as unset. */
+type FuncGodotFolders = Partial<Record<FolderKey, string>> & { rejected?: FolderKey[] }
+
+/** The two folders of a FuncGodotMapSettings resource. No defaults: unset stays unset. */
+function funcGodotDirs(doc: GodotDoc): { dirs: FuncGodotFolders; cut: boolean } {
+  const dirs: FuncGodotFolders = {}
+  let cut = false
+  for (const key of ['baseTextureDir', 'baseMaterialDir'] as const) {
+    const { value, dropped } = wellFormed(doc.funcGodot?.[key], (v) => isResPath(v, { directory: true }))
+    if (value !== undefined) dirs[key] = value
+    if (dropped) (dirs.rejected ??= []).push(key)
+    cut ||= dropped
+  }
+  return { dirs, cut }
+}
+
 const MESH_PATH = /\.(glb|gltf|mesh|res)$/i
 const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprite3D']
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  version: 1,
+  /** 2: FuncGodot's map properties, settings folders and script_class. */
+  version: 2,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -59,6 +154,15 @@ export const godotAnalyzer: Analyzer = {
 
     signal?.throwIfAborted()
     const up = await projectDepth(access, file)
+    const lookup = async (ref: string): Promise<string | number | null> => {
+      signal?.throwIfAborted()
+      try {
+        return (await access.resolveSibling(file.id, ref))?.id ?? null
+      } catch (e) {
+        if (!(e instanceof OffLimitsRefError || e instanceof CodeFileExcludedError)) throw e
+        return null // escaping, code or malformed references are simply unresolved
+      }
+    }
     const resolved = new Map<string, string | number | null>()
     let truncated = false
     const extResources: { type: string; path: string; fileRecordId: string | number | null }[] = []
@@ -69,19 +173,34 @@ export const godotAnalyzer: Analyzer = {
         const ref = '../'.repeat(up) + rest
         if (resolved.has(ref)) id = resolved.get(ref) ?? null
         else if (resolved.size < MAX_RESOLVED) {
-          signal?.throwIfAborted()
-          try {
-            id = (await access.resolveSibling(file.id, ref))?.id ?? null
-          } catch (e) {
-            if (!(e instanceof OffLimitsRefError || e instanceof CodeFileExcludedError)) throw e
-            id = null // escaping, code or malformed references are simply unresolved
-          }
+          id = await lookup(ref)
           resolved.set(ref, id)
         }
       }
       if (e.type.length > LIMITS.storedString || e.path.length > LIMITS.storedString) truncated = true
       extResources.push({ type: capText(e.type), path: capText(e.path), fileRecordId: id })
     }
+
+    // Settings are looked up apart: from any ext resource, however far down the list, and by their
+    // literal names.
+    const mapNodes = mapNodesOf(doc)
+    const settings = new Map<string, string | number | null>()
+    for (const node of mapNodes.nodes) {
+      const path = node.settingsPath
+      if (up === null || path === undefined) continue
+      const segments = resSegments(path)
+      if (segments.length === 0) continue
+      let id = settings.get(path)
+      if (id === undefined) {
+        if (settings.size >= MAX_SETTINGS_LOOKUPS) continue
+        id = await lookup('../'.repeat(up) + literalRef(segments.join('/')))
+        settings.set(path, id)
+      }
+      if (id !== null) node.settingsFileRecordId = id
+    }
+    const funcGodot = funcGodotDirs(doc)
+    const scriptClassCut = (doc.scriptClass ?? '').length > LIMITS.storedString
+    if (mapNodes.cut || funcGodot.cut || scriptClassCut) truncated = true
 
     // A Map: node types are untrusted keys (`constructor`, `__proto__`, ...).
     const counts = new Map<string, number>()
@@ -108,6 +227,9 @@ export const godotAnalyzer: Analyzer = {
     if (doc.format !== undefined) metadata.format = doc.format
     if (doc.uid) metadata.uid = capText(doc.uid)
     if (doc.resourceType) metadata.resourceType = capText(doc.resourceType)
+    if (doc.scriptClass && !scriptClassCut) metadata.scriptClass = doc.scriptClass
+    if (mapNodes.nodes.length) metadata.mapNodes = mapNodes.nodes
+    if (Object.keys(funcGodot.dirs).length) metadata.funcGodot = funcGodot.dirs
     if (truncated || doc.extResources.length > MAX_LISTED || (doc.uid ?? '').length > LIMITS.storedString || (doc.resourceType ?? '').length > LIMITS.storedString) metadata.truncated = true
 
     const tags = ['godot', doc.kind === 'scene' ? 'godot-scene' : 'godot-resource']
