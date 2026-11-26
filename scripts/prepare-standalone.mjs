@@ -3,6 +3,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { bundlesDir } from './third-party-notices.mjs'
+
 const root = process.cwd()
 const standalone = path.join(root, '.next', 'standalone')
 if (!fs.existsSync(path.join(standalone, 'server.js'))) {
@@ -22,8 +24,10 @@ copy(path.join(root, 'public'), path.join(standalone, 'public'))
   const { build } = await import('esbuild')
   const workerSrc = path.join(root, 'src', 'jobs', 'workers')
   const entries = fs.existsSync(workerSrc) ? fs.readdirSync(workerSrc).filter((f) => f.endsWith('.worker.ts')) : []
+  const inputs = {}
   for (const f of entries) {
-    await build({
+    const { metafile } = await build({
+      metafile: true,
       entryPoints: [path.join(workerSrc, f)],
       outfile: path.join(standalone, 'workers', f.replace(/\.ts$/, '.cjs')),
       bundle: true,
@@ -32,7 +36,11 @@ copy(path.join(root, 'public'), path.join(standalone, 'public'))
       target: 'node22',
       logLevel: 'warning',
     })
+    Object.assign(inputs, metafile.inputs)
   }
+  // Which packages went in, for the third-party notices.
+  fs.mkdirSync(bundlesDir(root), { recursive: true })
+  fs.writeFileSync(path.join(bundlesDir(root), 'workers.json'), JSON.stringify({ inputs }))
   console.log(`prepare-standalone: bundled ${entries.length} worker(s)`)
 }
 

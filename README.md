@@ -144,6 +144,8 @@ npm run package:dir        # builds the desktop app into release/<timestamp>/
 
 To build a Windows installer instead, run `npm run package:installer`. It is unsigned, so Windows SmartScreen warns about it; see [docs/installer.md](docs/installer.md).
 
+Every build writes the license notices of the packages it ships; see [docs/third-party-notices.md](docs/third-party-notices.md).
+
 Run the app from `release/<timestamp>/`, click **Add folder**, and point it at your project.
 
 For development, `npm run dev` serves the web UI at http://localhost:3000. Desktop-only features such as the folder picker and opening files aren't available there.
