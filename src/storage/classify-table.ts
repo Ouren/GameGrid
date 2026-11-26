@@ -13,6 +13,9 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   psd: 'psd', kra: 'kra', aseprite: 'aseprite', exr: 'exr', hdr: 'hdr', svg: 'svg',
   // engine text files
   tscn: 'tscn', tres: 'tres', scn: 'scn', yy: 'yy', yyp: 'yyp',
+  // Quake family. The names say nothing more: .map is also a source map or a linker map, and only
+  // the analyzer's tags identify a Quake file.
+  map: 'map', wad: 'wad',
   // video: container headers are read and the app plays them
   mp4: 'video', m4v: 'video', webm: 'video', mov: 'video',
   // tracked only

@@ -13,15 +13,16 @@
   "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
-    { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts"] },
-    { "when": ["src/engine/quake/**", "src/engine/errors.ts", "src/engine/workerScope.ts"], "tests": ["tests/int/quake-browser-safety.int.spec.ts"] }
+    { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts", "tests/int/quake-worker-bundle.int.spec.ts", "tests/int/quake-worker.int.spec.ts"] },
+    { "when": ["src/engine/quake/**", "src/engine/errors.ts", "src/engine/workerScope.ts"], "tests": ["tests/int/quake-browser-safety.int.spec.ts"] },
+    { "when": ["src/engine/quake/**", "src/engine/errors.ts"], "tests": ["tests/int/quake-worker-bundle.int.spec.ts", "tests/int/quake-worker.int.spec.ts", "tests/int/quake-analyze-fuzz.int.spec.ts"] }
   ],
   "fallback": { "paths": ["src/**", "vendor/**"], "why": "shared code that no narrower area names" },
   "noE2e": [
     { "paths": ["src/payload-types.ts"], "package": true, "why": "part of the Next build; no spec asserts types" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/api/graphql*/**", "src/app/(payload)/custom.scss"], "package": true, "why": "part of the Next build; no spec visits the admin or GraphQL pages" },
     { "paths": ["assets/brand/**"], "package": true, "why": "the app icon ships in the package; no spec asserts it" },
-    { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
+    { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/installer.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
     { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
@@ -41,6 +42,7 @@
     { "paths": ["src/preview/viewport.ts"], "specs": ["ux", "layout"], "why": "also read by preferences" },
     { "paths": ["src/components/preview/**"], "specs": ["preview", "samples", "v1-complete", "viewport", "top5", "layout", "naming-audits", "render-idle"], "why": "the preview panel" },
     { "paths": ["src/jobs/workers/**", "src/jobs/offload.ts"], "specs": ["preview", "samples", "v1-complete"], "why": "FBX worker; samples skips without real models" },
+    { "paths": ["src/analysis/quake*", "src/engine/quake/**", "src/jobs/workers/**", "src/jobs/offload.ts"], "specs": ["quake-analyzers"], "why": "Quake rows, and the Quake worker in the packaged app" },
     { "paths": ["src/runtime/poster.ts", "src/runtime/posters.ts", "src/runtime/focusState.ts", "src/app/(frontend)/runtime/posters/**", "src/app/(frontend)/runtime/focus/**", "src/app/(frontend)/posters/**", "src/app/(frontend)/files/*/poster/**", "src/components/app/PosterHost*"], "specs": ["preview", "viewport", "v1-complete"], "why": "no spec asserts posters; this only runs the loop" },
     { "paths": ["src/app/(frontend)/files/*/raw/**", "src/app/(frontend)/files/*/sibling/**", "src/runtime/fileResponse.ts"], "specs": ["preview", "samples", "v1-complete", "viewport", "top5", "ux", "render-idle"], "why": "file bytes for previews and thumbnails" },
     { "paths": ["src/app/(frontend)/files/*/thumbnail/**"], "specs": ["ux", "preview"], "why": "ux asserts a thumbnail" },

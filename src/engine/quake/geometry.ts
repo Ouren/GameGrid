@@ -659,6 +659,10 @@ export function buildGeometry(map: QuakeMap, structure: MapStructure, options: G
   const byEntity: (Surface | undefined)[] = new Array(map.entities.length)
 
   for (let brush = 0; brush < map.brushCount; brush++) {
+    if (options.stop?.()) {
+      partial = 'time'
+      break
+    }
     const result = builder.build(brush)
     if (result === 'work') {
       partial = 'work'

@@ -3,7 +3,7 @@ import { isCodeFile } from '@/lib/codeFiles'
 
 import type { Where } from 'payload'
 
-import type { AnalysisDeps, Analyzer, FileDoc, RunReport } from './types'
+import { UnjudgedFileError, type AnalysisDeps, type Analyzer, type FileDoc, type RunReport } from './types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 2000)
 
@@ -12,11 +12,51 @@ const checksumHex = (checksum: string): string => checksum.replace(/^[a-z0-9]+:/
 
 const asId = (id: string | number): string | number => (typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id)
 
+// ------------------------------------------------------------------ thumbnail keys
+// A key comes from the checksum, so rows share it: byte-identical files, and any two analyzers of one
+// file. Storing a thumbnail (the file, then the row that refers to it) and releasing one (the lookup
+// for references, then the delete) therefore take turns, per key. Without that, a row could be
+// written between the lookup and the delete and be left pointing at nothing. One process writes this
+// cache; the turns are held on globalThis so that two copies of this module share them.
+
+const G = globalThis as unknown as { __ggThumbnailTurns?: Map<string, Promise<unknown>> }
+
+/** Runs `task` after every earlier task for `key` has settled. */
+function inTurn<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const turns = (G.__ggThumbnailTurns ??= new Map())
+  const result = (turns.get(key) ?? Promise.resolve()).then(task)
+  const settled: Promise<unknown> = result
+    .catch(() => undefined)
+    .then(() => {
+      if (turns.get(key) === settled) turns.delete(key)
+    })
+  turns.set(key, settled)
+  return result
+}
+
+/**
+ * Deletes a cached thumbnail that no metadata row refers to any more. Call it only once the row that
+ * owned `key` is stored without it, or is gone. It never fails the analysis: when the lookup or the
+ * delete does not work, the file stays in the cache.
+ */
+async function releaseThumbnail({ payload, cache }: AnalysisDeps, key: string): Promise<void> {
+  try {
+    await inTurn(key, async () => {
+      const references = await payload.find({ collection: 'file-metadata', where: { thumbnailKey: { equals: key } }, limit: 1, depth: 0 })
+      // Anything but a clear "none" keeps the file: a lookup without a list throws here.
+      if (references.docs.length === 0) await cache.delete(key)
+    })
+  } catch {
+    // A thumbnail left behind costs a little space; a wrong delete would break another row.
+  }
+}
+
 /**
  * Runs every accepting analyzer on one file record. Never throws: failures are recorded on the
- * analyzer's row (previous data and tags stay), and reported.
+ * analyzer's row (previous data and tags stay), and reported. Once `signal` is aborted no further
+ * analyzer starts, and one that has not finished stores nothing, not even an error.
  */
-export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | number): Promise<RunReport> {
+export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | number, opts: { signal?: AbortSignal } = {}): Promise<RunReport> {
   const report: RunReport = { fileRecordId, ran: [], skipped: [], failed: [] }
   const { payload, analyzers } = deps
   let file: FileDoc
@@ -29,6 +69,7 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
   if (file.class === 'code' || isCodeFile(file.name) || file.status !== 'present') return report
 
   for (const analyzer of analyzers) {
+    if (opts.signal?.aborted) break
     try {
       if (!analyzer.accepts(file)) continue
       const checksum = file.checksum
@@ -49,7 +90,7 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
         report.skipped.push(analyzer.id)
         continue
       }
-      await runOne(deps, analyzer, file, checksum, existing?.id, report)
+      await runOne(deps, analyzer, file, checksum, existing, report, opts.signal)
     } catch (e) {
       report.failed.push({ analyzer: analyzer.id, error: errMsg(e) })
     }
@@ -62,35 +103,68 @@ async function runOne(
   analyzer: Analyzer,
   file: FileDoc,
   checksum: string,
-  existingId: string | number | undefined,
+  existing: { id: string | number; error?: string | null; thumbnailKey?: string | null } | undefined,
   report: RunReport,
+  signal?: AbortSignal,
 ): Promise<void> {
   const { payload, cache, access } = deps
   const fileRecordId = String(file.id)
+  const existingId = existing?.id
+  let storing = false
   try {
-    const result = await analyzer.analyze({ file, access })
-    let thumbnailKey: string | undefined
-    if (result.thumbnail && result.thumbnail.byteLength > 0) {
-      thumbnailKey = `thumbnails/${checksumHex(checksum) || String(file.id)}-256.webp`
-      await cache.put(thumbnailKey, result.thumbnail)
+    if (signal?.aborted) return // cancelled during the lookup
+    const result = await analyzer.analyze({ file, access, signal, previousError: existing?.error ?? undefined })
+    if (signal?.aborted) return // the next pass over this file analyses it again
+    storing = true
+    if (result.notApplicable) {
+      // Tags first: if that or the delete fails, the row is still there and the next pass tries again.
+      if (existingId !== undefined) {
+        await applyDerivedTags(payload, { relationTo: 'files', value: file.id }, analyzer.id, [])
+        await payload.delete({ collection: 'file-metadata', id: existingId, depth: 0 })
+        ;(report.removed ??= []).push(analyzer.id)
+        if (existing?.thumbnailKey && !signal?.aborted) await releaseThumbnail(deps, existing.thumbnailKey)
+      }
+      report.skipped.push(analyzer.id)
+      return
     }
+    const thumbnail = result.thumbnail && result.thumbnail.byteLength > 0 ? result.thumbnail : undefined
+    const thumbnailKey = thumbnail ? `thumbnails/${checksumHex(checksum) || String(file.id)}-256.webp` : undefined
+    // After a failure to make the picture the row goes on referring to the one it had.
+    const keptKey = !thumbnail && result.thumbnailFailed ? (existing?.thumbnailKey ?? undefined) : undefined
     const data = {
       fileRecordId,
       analyzer: analyzer.id,
       analyzerVersion: analyzer.version,
       checksum,
       data: result.metadata as { [k: string]: unknown },
-      thumbnailKey: thumbnailKey ?? null,
+      thumbnailKey: thumbnailKey ?? keptKey ?? null,
       error: null,
       analyzedAt: new Date().toISOString(),
     }
-    if (existingId !== undefined) await payload.update({ collection: 'file-metadata', id: existingId, data, depth: 0 })
-    else await payload.create({ collection: 'file-metadata', data, depth: 0 })
+    const writeRow = async (): Promise<void> => {
+      if (existingId !== undefined) await payload.update({ collection: 'file-metadata', id: existingId, data, depth: 0 })
+      else await payload.create({ collection: 'file-metadata', data, depth: 0 })
+    }
+    if (thumbnail && thumbnailKey) {
+      await inTurn(thumbnailKey, async () => {
+        await cache.put(thumbnailKey, thumbnail)
+        await writeRow()
+      })
+    } else {
+      await writeRow()
+    }
     await applyDerivedTags(payload, { relationTo: 'files', value: file.id }, analyzer.id, result.tags)
     report.ran.push(analyzer.id)
+    // Last, so that nothing is deleted after any failure. Only a stored result without a thumbnail
+    // gives one up; an error keeps the row's old data and key.
+    if (!thumbnailKey && !keptKey && existing?.thumbnailKey && !signal?.aborted) await releaseThumbnail(deps, existing.thumbnailKey)
   } catch (e) {
+    // A cancel is not the file's fault. A failed write is recorded even then: without the error a row
+    // that was half stored would count as done.
+    if (signal?.aborted && !storing) return
     const error = errMsg(e)
     report.failed.push({ analyzer: analyzer.id, error })
+    if (e instanceof UnjudgedFileError) return
     try {
       // Keep data, checksum and version from the last success; only note the error.
       if (existingId !== undefined) await payload.update({ collection: 'file-metadata', id: existingId, data: { error }, depth: 0 })
