@@ -10,6 +10,7 @@ import { Tip } from '../../app/Tip'
 import { REFUSED_TEXT } from './flyAnnounce'
 import { FLY, type FlyMode } from './flyController'
 import { flyKeyLabels } from './flyLabels'
+import { fullWidthSlider } from './uiStyles'
 import type { Fly } from './useFly'
 
 // A text button in the icon toolbar. Pressed is shown by fill, border and underline, not by colour alone.
@@ -125,7 +126,7 @@ function Slider({ testId, label, tip, shown, min, max, step, value, onLive, onCo
         <span>{label}</span>
         <span aria-hidden="true">{shown}</span>
       </span>
-      <input ref={ref} type="range" data-testid={testId} min={min} max={max} step={step} value={value} aria-label={label} aria-valuetext={shown} style={{ width: '100%' }} onChange={(e) => onLive(Number(e.target.value))} />
+      <input ref={ref} type="range" data-testid={testId} min={min} max={max} step={step} value={value} aria-label={label} aria-valuetext={shown} style={fullWidthSlider} onChange={(e) => onLive(Number(e.target.value))} />
     </label>
   )
 }

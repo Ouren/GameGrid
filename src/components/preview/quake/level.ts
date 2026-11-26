@@ -33,7 +33,27 @@ export interface LevelView extends ViewerView {
   ceiling?: number | null
 }
 
+export type RenderMode = 'textured' | 'flat' | 'wireframe'
+export const HIGHLIGHT_COLOUR = '#ff3df2'
+
+export interface Look {
+  mode: RenderMode
+  /** The texture (an index of `ViewerScene.textures`) whose faces are painted in one bright colour. */
+  highlight: number | null
+}
+
+/** What the view modes tell apart. */
+type Style = 'solid' | 'tool' | 'sky' | 'liquid'
+
+/** The materials of the other view modes: made once with the level, shared by its batches. */
+interface LookMaterials {
+  flat: Record<Style, THREE.MeshBasicMaterial>
+  wireframe: Record<Style, THREE.MeshBasicMaterial>
+  highlight: THREE.MeshBasicMaterial
+}
+
 export interface Level {
+  looks: LookMaterials
   geometry: THREE.BufferGeometry
   index: THREE.BufferAttribute
   color: THREE.BufferAttribute
@@ -91,6 +111,49 @@ function materialOf(batch: GeometryBatch, picture: () => THREE.Texture, planes: 
   }
 }
 
+function lookMaterials(planes: THREE.Plane[]): LookMaterials {
+  const make = (more: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ clippingPlanes: planes, ...more })
+  const see = { transparent: true, depthWrite: false }
+  const lines = { wireframe: true }
+  const solidLines = make({ ...lines, color: '#dcdcdc', vertexColors: true })
+  return {
+    flat: {
+      solid: make({ color: '#b4b4b4', vertexColors: true }),
+      tool: make({ ...see, color: TOOL_COLOUR, opacity: 0.35 }),
+      sky: make({ color: SKY_COLOUR }),
+      liquid: make({ ...see, color: '#4f8fb0', vertexColors: true, opacity: 0.65 }),
+    },
+    wireframe: { solid: solidLines, tool: make({ ...lines, color: TOOL_COLOUR }), sky: make({ ...lines, color: SKY_COLOUR }), liquid: solidLines },
+    highlight: make({ color: HIGHLIGHT_COLOUR, vertexColors: true }),
+  }
+}
+
+function styleOf(batch: GeometryBatch): Style {
+  if (batch.surface === SURFACE.tool || batch.surface === SURFACE.trigger) return 'tool'
+  if (batch.surface === SURFACE.sky) return 'sky'
+  return batch.surface === SURFACE.liquid ? 'liquid' : 'solid'
+}
+
+/**
+ * The view mode and the highlighted texture: only which material each batch is drawn with changes.
+ * Nothing is made, changed or rewritten, so every mode comes back exactly as it was. (For wireframe
+ * three.js itself makes one line index buffer for the geometry, keeps it and frees it with it.)
+ * True when some batch is now drawn otherwise.
+ */
+export function applyLook(level: Level, scene: ViewerScene, look: Look): boolean {
+  if (!level.mesh) return false
+  const shown = level.mesh.material as THREE.Material[]
+  let changed = false
+  scene.batches.forEach((batch, i) => {
+    const lit = look.highlight !== null && look.highlight >= 0 && batch.texture === look.highlight
+    const wanted = lit ? level.looks.highlight : look.mode === 'textured' ? level.materials[i]! : level.looks[look.mode][styleOf(batch)]
+    if (shown[i] === wanted) return
+    shown[i] = wanted
+    changed = true
+  })
+  return changed
+}
+
 function instanced(geometry: THREE.BufferGeometry, capacity: number, planes: THREE.Plane[]): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial({ clippingPlanes: planes }), capacity)
   // The colour buffer is made once, here.
@@ -119,6 +182,7 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
     return texture
   }
   const materials = scene.batches.map((batch) => materialOf(batch, () => pictureFor(batch), planes))
+  const looks = lookMaterials(planes)
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(scene.positions, 3))
@@ -127,7 +191,8 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
   geometry.setAttribute('color', color)
   const index = new THREE.BufferAttribute(new Uint32Array(scene.indices.length), 1).setUsage(THREE.DynamicDrawUsage)
   geometry.setIndex(index)
-  const mesh = scene.indices.length ? new THREE.Mesh(geometry, materials) : null
+  // A list of its own: a view mode swaps what is in it.
+  const mesh = scene.indices.length ? new THREE.Mesh(geometry, [...materials]) : null
   if (mesh) {
     geometry.computeBoundingSphere()
     mesh.frustumCulled = false
@@ -148,6 +213,7 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
     index,
     color,
     materials,
+    looks,
     mesh,
     markers,
     arrows,
@@ -156,6 +222,7 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
     dispose() {
       geometry.dispose()
       for (const material of materials) material.dispose()
+      for (const material of new Set([...Object.values(looks.flat), ...Object.values(looks.wireframe), looks.highlight])) material.dispose()
       for (const texture of textures.values()) texture.dispose()
       for (const each of [markers, arrows]) {
         if (!each) continue

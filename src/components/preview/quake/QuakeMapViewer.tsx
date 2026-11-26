@@ -24,11 +24,15 @@ import { EntityPanel } from './EntityPanel'
 import { fetchCapped } from './fetchCapped'
 import { aheadOf, flyLens, toQuake, type FlyMode, type Pose } from './flyController'
 import { ControlsList, FlyOverlay, FlySettingsPanel, ModeButtons } from './FlyUi'
-import { applyCeiling, applyPose, applyView, buildLevel, framing, keyedPosition, MARKER_COLOURS, startsCut, yawOfDirection, type LevelView } from './level'
+import { applyCeiling, applyLook, applyPose, applyView, buildLevel, framing, keyedPosition, MARKER_COLOURS, startsCut, yawOfDirection, type LevelView, type Look, type RenderMode } from './level'
+import { LevelFactsPanel } from './LevelFactsPanel'
 import { closeAll, loadTextures, type DecodedImage } from './loadTextures'
+import { OverviewPanel } from './OverviewPanel'
 import { Crosshair, ReadoutPanel } from './ReadoutUi'
 import { QUAKE_WORKER_DEADLINE_MS, runQuakeWorker } from './runQuakeWorker'
+import { TextureSheetPanel } from './TextureSheetPanel'
 import { useFly, type Fly } from './useFly'
+import { brightnessFilter, ViewModeControls } from './ViewModeControls'
 
 type MapSource = Extract<PreviewSource, { kind: 'quake-map' }>
 
@@ -167,12 +171,13 @@ function OrbitCamera({ preview, prefs, resetTick, keysRef, fly }: CameraProps) {
 
 interface SceneProps extends CameraProps {
   view: LevelView
+  look: Look
   ceiling: number | null
   mode: FlyMode
   onFirstFrame: () => void
 }
 
-function LevelScene({ view, ceiling, mode, onFirstFrame, ...cameraProps }: SceneProps) {
+function LevelScene({ view, look, ceiling, mode, onFirstFrame, ...cameraProps }: SceneProps) {
   const { preview, fly } = cameraProps
   const { camera, gl, invalidate } = useThree()
   const drawn = useRef(false)
@@ -205,6 +210,11 @@ function LevelScene({ view, ceiling, mode, onFirstFrame, ...cameraProps }: Scene
     applied.current = true
     invalidate()
   }, [level, preview, view, invalidate])
+
+  // The view mode and the highlighted texture: materials only, no buffer is written.
+  useEffect(() => {
+    if (applyLook(level, preview.scene, look)) invalidate()
+  }, [level, preview, look, invalidate])
 
   // Apart from the toggles: a slider drag moves the plane and rewrites nothing.
   useEffect(() => {
@@ -353,6 +363,10 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const [resetTick, setResetTick] = useState(0)
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
+  const [renderMode, setRenderMode] = useState<RenderMode>('textured')
+  const [brightness, setBrightness] = useState(1)
+  const [highlightTexture, setHighlightTexture] = useState<number | null>(null)
+  const look = useMemo<Look>(() => ({ mode: renderMode, highlight: highlightTexture }), [renderMode, highlightTexture])
   const keysRef = useRef<KeyHandler | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -426,6 +440,8 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
               // Scrolling the page is no change of the picture. Measured with the scroll, the canvas's
               // place counts as its size, and the whole map is drawn again. Nothing here uses it.
               resize={{ scroll: false, debounce: { scroll: 50, resize: 0 } }}
+              // On the canvas's own element: the brightness changes no pixel of the render, and draws nothing.
+              style={{ filter: brightnessFilter(brightness) }}
               // No tone mapping: unlit textures show their own colours.
               flat
               camera={{ fov: prefs.fov, position: [10, 10, 10] }}
@@ -439,7 +455,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
                 })
               }}
             >
-              <LevelScene preview={preview} view={view} ceiling={ceiling} mode={mode} fly={fly} prefs={prefs} resetTick={resetTick} keysRef={keysRef} onFirstFrame={onFirstFrame} />
+              <LevelScene preview={preview} view={view} look={look} ceiling={ceiling} mode={mode} fly={fly} prefs={prefs} resetTick={resetTick} keysRef={keysRef} onFirstFrame={onFirstFrame} />
             </Canvas>
           )}
 
@@ -467,6 +483,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
                 <Check testId="quake-show-sky" tip="Sky brushes in a flat colour. Hide them to see in" label="Show sky" checked={showSky} onChange={setShowSky} />
                 <Check testId="quake-show-markers" tip="A coloured mark at each point entity" label="Show point entity markers" checked={showMarkers} onChange={setShowMarkers} />
               </fieldset>
+              <ViewModeControls mode={renderMode} onMode={setRenderMode} brightness={brightness} onBrightness={setBrightness} />
             </div>
           </details>
 
@@ -494,6 +511,8 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
         </div>
 
         <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+          {/* First: the readout appears when flying starts, and must not push the plan out from under the pointer. */}
+          <OverviewPanel scene={scene} filter={filter} fly={fly} />
           {mode !== 'orbit' && !contextLost && <ReadoutPanel table={scene.entities} fly={fly} />}
           <ControlsList id={controlsId} fly={fly} spawns={spawns} />
           <FlySettingsPanel fly={fly} />
@@ -512,6 +531,8 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
           </li>
         ))}
       </ul>
+      <LevelFactsPanel scene={scene} images={preview.images} fileName={source.name} />
+      <TextureSheetPanel scene={scene} images={preview.images} selected={highlightTexture} onSelect={setHighlightTexture} showTools={showTools} showSky={showSky} hasWads={source.wads.length > 0} />
       <Layers scene={scene} hidden={hidden} onToggle={toggle} />
       <EntityPanel table={scene.entities} notShown={(row) => notShown(scene, row, filter)} onGoTo={fly.goTo} />
       <Notes source={source} scene={scene} />

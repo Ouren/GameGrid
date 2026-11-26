@@ -9,8 +9,9 @@ type Target = { dataset: Record<string, string | undefined> }
 
 const fixed = (n: number) => (Math.round(n * 100) / 100 + 0).toFixed(2)
 
-export function createCameraHooks(element: () => Target | null, now: () => number) {
-  let waiting: { position: string; yaw: string } | null = null
+/** `told` is told what was written, at the same rate: the overview's arrow follows it. */
+export function createCameraHooks(element: () => Target | null, now: () => number, told?: (position: Vec3, yaw: number) => void) {
+  let waiting: { position: string; yaw: string; at: Vec3; turned: number } | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let written = -Infinity
 
@@ -24,6 +25,7 @@ export function createCameraHooks(element: () => Target | null, now: () => numbe
     if (!waiting || !target) return
     target.dataset.cameraPosition = waiting.position
     target.dataset.cameraYaw = waiting.yaw
+    told?.(waiting.at, waiting.turned)
     waiting = null
     written = now()
   }
@@ -34,7 +36,8 @@ export function createCameraHooks(element: () => Target | null, now: () => numbe
       if (target) target.dataset.cameraMode = mode
     },
     sample(position: Vec3, yaw: number): void {
-      waiting = { position: position.map(fixed).join(','), yaw: fixed(normalizeDegrees(Math.round(yaw * 100) / 100)) }
+      const turned = normalizeDegrees(Math.round(yaw * 100) / 100)
+      waiting = { position: position.map(fixed).join(','), yaw: fixed(turned), at: position, turned }
       const left = written + FLY.hookThrottleMs - now()
       if (left <= 0) flush()
       else timer ??= setTimeout(flush, left)

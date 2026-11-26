@@ -11,7 +11,7 @@ export type PreviewSource =
    * the loose images found, by stored texture name; `wads` the WAD file names the map lists, whose
    * textures are not shown yet. `texturesIncomplete`: not every name was looked up everywhere.
    */
-  | { kind: 'quake-map'; url: string; fileRecordId: string | number; textures: { name: string; url: string }[]; wads: string[]; texturesIncomplete?: boolean }
+  | { kind: 'quake-map'; name: string; url: string; fileRecordId: string | number; textures: { name: string; url: string }[]; wads: string[]; texturesIncomplete?: boolean }
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */

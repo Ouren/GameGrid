@@ -7,7 +7,11 @@
  * The fly camera (§4): where the preview opens, keys only with the viewport focused, Esc to orbit, the
  * History tab. The crosshair readout and the entity list (§2.3, §4.5): what is read out while facing
  * each side of a gallery of our own, what the list shows and hides, and where "Go to" puts the camera
- * (the expected places are worked out in tests/int/quake-entities.int.spec.ts). No test takes a real pointer lock on purpose, and none stands for a real keyboard's
+ * (the expected places are worked out in tests/int/quake-entities.int.spec.ts). The views for people who
+ * do not build levels (§2.7): a click and the keyboard on the overview, a texture of the contact sheet,
+ * the view modes and brightness, the level facts, and the links between a FuncGodot map and its scene
+ * on both file pages (the expected places are worked out in quake-views-fixture.int.spec.ts).
+ * No test takes a real pointer lock on purpose, and none stands for a real keyboard's
  * Esc: those are checked by hand (docs/engines/quake.md §4).
  * Every wait is a wait-for-condition; a fixed pause only comes before checking that nothing happened.
  */
@@ -19,7 +23,24 @@ import sharp from 'sharp'
 
 import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
-import { BROKEN_MAP, FLOOR_COLOURS, GALLERY_GO_TO, GALLERY_MAP, GALLERY_SECRET, OPEN_MAP, PILLAR_COLOUR, PILLAR_LAYER, ROOM_EYE, ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
+import {
+  BROKEN_MAP,
+  FLOOR_COLOURS,
+  GALLERY_GO_TO,
+  GALLERY_MAP,
+  GALLERY_SECRET,
+  GODOT_MAP,
+  GODOT_PLAIN_SCENE,
+  GODOT_SCENE,
+  HIGHLIGHT_RGB,
+  OPEN_MAP,
+  OVERVIEW_CLICK,
+  PILLAR_COLOUR,
+  PILLAR_LAYER,
+  ROOM_EYE,
+  ROOM_MAP,
+  writeQuakeRoom,
+} from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
 import { HIDE_VIEWPORT_OVERLAYS } from '../helpers/viewportOverlays'
 
@@ -519,6 +540,204 @@ test('Compare says maps are not available there yet', async () => {
   const b = (await fileByPath(page, base, BROKEN_MAP)).id
   await page.goto(`${base}/compare?a=${a}&b=${b}`)
   await expect(page.getByTestId('compare-pane').getByRole('status')).toHaveText(['No preview: maps are not available in Compare yet', 'No preview: maps are not available in Compare yet'])
+})
+
+/** Opens one of the panels that start closed. */
+const openPanel = (testId: string) => page.getByTestId(testId).locator('summary').first().click()
+
+const overview = () => page.getByTestId('quake-overview')
+const overviewMap = () => page.getByTestId('quake-overview-map')
+const drawn = () => expect(overview()).toHaveAttribute('data-state', 'drawn', { timeout: 20_000 * TIMEOUT_SCALE })
+
+/** Clicks the overview at fractions of its width and height. */
+async function clickOverview([fx, fy]: readonly number[]): Promise<void> {
+  const box = (await overviewMap().boundingBox())!
+  await overviewMap().click({ position: { x: box.width * fx!, y: box.height * fy! } })
+}
+
+/** The camera within a click's accuracy of a map place: a pixel of the page is about a map unit. */
+async function expectNear([x, y, z]: readonly number[]): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const [gotX, gotY, gotZ] = await at()
+        const near = Math.abs(gotX - x!) < 4 && Math.abs(gotY - y!) < 4 && Math.abs(gotZ - z!) < 0.05
+        return near ? 'there' : `at ${gotX} ${gotY} ${gotZ}`
+      },
+      { message: `the camera near ${x} ${y} ${z}` },
+    )
+    .toBe('there')
+}
+
+test('a click on the overview flies there, at eye height on the floor shown, without the pointer', async () => {
+  await openRoom()
+  await page.getByTestId('quake-orbit').click()
+  await mode('orbit')
+  await openPanel('quake-overview-panel')
+  await drawn()
+  await expect(page.getByTestId('quake-overview-arrow'), 'no arrow without a fly camera').toBeHidden()
+
+  // The slider keeps inside the panel: no side margins on top of its full width.
+  const panel = (await overview().boundingBox())!
+  const slider = (await page.getByTestId('quake-overview-floor').boundingBox())!
+  expect(slider.x + slider.width).toBeLessThanOrEqual(panel.x + panel.width + 0.5)
+
+  await overviewMap().scrollIntoViewIfNeeded()
+  const planAt = (await overviewMap().boundingBox())!.y
+  await clickOverview(OVERVIEW_CLICK.at)
+  await mode('fly-paused')
+  // The readout that appears with flying is below the plan: the plan stays under the pointer.
+  await expect(page.getByTestId('quake-readout')).toBeVisible()
+  expect((await overviewMap().boundingBox())!.y).toBeCloseTo(planAt, 0)
+  await expectNear(OVERVIEW_CLICK.position)
+  await expect(viewer()).toHaveAttribute('data-camera-yaw', '90.00')
+  expect(await page.evaluate(() => document.pointerLockElement === null)).toBe(true)
+  await expect(cameraStatus()).toContainText('At the place picked on the overview.')
+  // The arrow is where the click was.
+  const arrow = page.getByTestId('quake-overview-arrow')
+  await expect(arrow).toBeVisible()
+  await expect.poll(async () => Math.abs(Number(await arrow.getAttribute('data-left')) - OVERVIEW_CLICK.at[0] * 100)).toBeLessThan(1.5)
+  expect(Math.abs(Number(await arrow.getAttribute('data-top')) - OVERVIEW_CLICK.at[1] * 100)).toBeLessThan(1.5)
+
+  // By keyboard: the pointer starts on the camera, moves west, and Enter goes there.
+  const [x] = await at()
+  await overviewMap().focus()
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByTestId('quake-overview-status')).toContainText('Pointer at X')
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => (await at())[0], { message: 'west of where it was' }).toBeLessThan(x - 3)
+
+  // The whole level: the same place is now on top of the roof.
+  await page.getByTestId('quake-overview-floor').focus()
+  await page.keyboard.press('End')
+  await drawn()
+  await clickOverview(OVERVIEW_CLICK.at)
+  await expect.poll(async () => (await at())[2]).toBeCloseTo(112 + (OVERVIEW_CLICK.position[2] - 16), 1)
+})
+
+test('choosing a texture on the sheet paints its faces, and choosing it again takes that away', async () => {
+  await openOrbitRoom()
+  await poll(() => countOf(FLOOR_COLOURS.topLeft), 'the floor').toBeGreaterThan(500)
+  const floorPixels = await countOf(FLOOR_COLOURS.topLeft)
+  const before = await countOf(HIGHLIGHT_RGB)
+  await openPanel('quake-textures')
+  const tile = page.getByTestId('quake-texture').filter({ hasText: 'floor' })
+  await expect(tile).toContainText('64 × 64 px')
+  await expect(tile).toContainText('1 face')
+  await expect(page.getByTestId('quake-texture').filter({ hasText: 'nothere' })).toHaveAttribute('data-state', 'failed')
+
+  await tile.click()
+  await expect(tile).toHaveAttribute('aria-pressed', 'true')
+  await poll(() => countOf(HIGHLIGHT_RGB), 'the floor is painted').toBeGreaterThan(before + 1000)
+  await poll(() => countOf(FLOOR_COLOURS.topLeft), 'in place of its picture').toBeLessThan(floorPixels / 20)
+  await tile.click()
+  await expect(tile).toHaveAttribute('aria-pressed', 'false')
+  await poll(() => countOf(HIGHLIGHT_RGB), 'no paint').toBeLessThan(before + 20)
+  await poll(() => countOf(FLOOR_COLOURS.topLeft), 'the picture again').toBeGreaterThan(floorPixels * 0.95)
+})
+
+test('the view modes and the brightness change the picture, and it all comes back', async () => {
+  await openOrbitRoom()
+  await poll(() => countOf(FLOOR_COLOURS.topLeft), 'the floor').toBeGreaterThan(500)
+  const textured = await countOf(FLOOR_COLOURS.topLeft)
+  const back = async (what: string) => {
+    await poll(() => countOf(FLOOR_COLOURS.topLeft), what).toBeGreaterThan(textured * 0.95)
+    expect(await countOf(FLOOR_COLOURS.topLeft), what).toBeLessThan(textured * 1.05)
+  }
+  await openPanel('quake-display')
+  for (const name of ['flat', 'wireframe'] as const) {
+    await page.getByTestId(`quake-mode-${name}`).check()
+    await poll(() => countOf(FLOOR_COLOURS.topLeft), `no picture when ${name}`).toBeLessThan(textured / 20)
+    await page.getByTestId('quake-mode-textured').check()
+    await back(`textured after ${name}`)
+  }
+  await page.getByTestId('quake-brightness').fill('0.5')
+  await poll(() => countOf(FLOOR_COLOURS.topLeft), 'darker').toBeLessThan(textured / 20)
+  await page.getByTestId('quake-brightness').fill('1')
+  await back('at full brightness again')
+})
+
+test('the level facts name the level and count what it holds', async () => {
+  await openRoom()
+  await openPanel('quake-level-facts')
+  await expect(page.getByTestId('quake-fact-name')).toHaveText('room.map')
+  await expect(page.getByTestId('quake-fact-size')).toContainText('288 west to east × 288 south to north × 112 high')
+  await expect(page.getByTestId('quake-fact-layers')).toContainText('1 layer besides the default one, 0 groups')
+  await expect(page.getByTestId('quake-fact-textures')).toContainText('2 shown, 1 missing')
+  await expect(page.getByTestId('quake-fact-classes')).toContainText('info_player_start')
+})
+
+test('a map links to the scene built from it, and the scene links back', async () => {
+  const id = async (rel: string) => (await fileByPath(page, base, rel)).id
+  const asked: string[] = []
+  const note = (request: { url(): string }) => void (request.url().endsWith('/quake-links') && asked.push(new URL(request.url()).pathname))
+  page.on('request', note)
+  await openMap(GODOT_MAP)
+  const links = page.getByTestId('quake-links')
+  await expect(links).toContainText('Built into scene')
+  // The preview searched the project for its textures: the page has the links, and asks for nothing.
+  await pause()
+  expect(asked).toEqual([])
+  await links.getByRole('link', { name: GODOT_SCENE }).click()
+  await expect(page).toHaveURL(new RegExp(`/files/${await id(GODOT_SCENE)}$`))
+  await expect(links).toContainText('Built from map')
+  await links.getByRole('link', { name: GODOT_MAP }).click()
+  await expect(page).toHaveURL(new RegExp(`/files/${await id(GODOT_MAP)}$`))
+  await expect(links).toContainText('Built into scene')
+  // A scene that names no map, and a map outside Godot, say nothing about it.
+  for (const rel of [GODOT_PLAIN_SCENE, ROOM_MAP]) {
+    await page.goto(`${base}/files/${await id(rel)}`)
+    await expect(page.getByTestId('file-title')).toBeVisible()
+    await expect(links).toHaveCount(0)
+    await expect(page.getByTestId('quake-links-finding')).toHaveCount(0)
+  }
+  // Only the linked scene's page had anything to ask for.
+  expect([...new Set(asked)]).toEqual([`/files/${await id(GODOT_SCENE)}/quake-links`])
+  page.off('request', note)
+})
+
+/**
+ * The link lookup is held in the browser's request for it. A page that waited for the links itself
+ * would send no such request: there would be no placeholder and nothing to hold, so this test would
+ * fail, however fast the lookup. The heading and the tag are checked while the request is still held.
+ */
+test('a slow search for linked maps holds up neither the page nor adding a tag', async () => {
+  const scene = (await fileByPath(page, base, GODOT_SCENE)).id
+  const url = `**/files/${scene}/quake-links`
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let held = 0
+  let answered = false
+  await page.route(url, async (route) => {
+    held++
+    await gate
+    answered = true
+    await route.continue()
+  })
+  try {
+    await page.goto(`${base}/files/${scene}`)
+    const finding = page.getByTestId('quake-links-finding')
+    await expect(finding).toHaveText('Finding linked maps…')
+    await expect.poll(() => held, { message: 'the links are being fetched' }).toBe(1)
+    await expect(page.getByTestId('file-title')).toBeVisible()
+    await page.getByTestId('tag-add-input').fill('e2e-links-wait')
+    await page.getByTestId('tag-add-submit').click()
+    await expect(page.getByTestId('tag-row').filter({ hasText: 'e2e-links-wait' })).toBeVisible({ timeout: 20_000 * TIMEOUT_SCALE })
+    // Both happened with the answer still held.
+    expect(answered).toBe(false)
+    await expect(finding).toBeVisible()
+    await expect(page.getByTestId('quake-links')).toHaveCount(0)
+
+    release()
+    await expect(page.getByTestId('quake-links').getByRole('link', { name: GODOT_MAP })).toBeVisible({ timeout: 20_000 * TIMEOUT_SCALE })
+    await expect(finding).toHaveCount(0)
+    // Adding the tag rendered the page again without asking a second time.
+    expect(held).toBe(1)
+  } finally {
+    release()
+    await page.unroute(url)
+  }
 })
 
 test('no console or page errors', () => {

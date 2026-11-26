@@ -233,6 +233,20 @@ describe('an entity that is not drawn says so (UX/UI)', () => {
     expect(note(scene(), name, over)).toEqual({ kind: 'off', remedy })
   })
 
+  it('asks for both switches for sky faces of a trigger, which need both to be drawn', () => {
+    const s = build(mapText([worldspawn([box([0, 0, 0], [64, 64, 16])]), entity([['classname', 'trigger_once']], [box([100, 0, 0], [132, 32, 32], 'sky1')])]))
+    const noteOf = (over: object) => notShown(s, rowOf(s.entities, 'trigger_once'), pickFilter(s, { ...view(s), showTools: false, showSky: true, ...over }))
+    expect(noteOf({ showTools: true, showSky: true })).toBeNull()
+    expect(noteOf({ showTools: true, showSky: false })).toEqual({ kind: 'off', remedy: 'turn on Show sky' })
+    expect(noteOf({ showTools: false, showSky: true })).toEqual({ kind: 'off', remedy: 'turn on Show trigger and tool brushes' })
+    expect(noteOf({ showTools: false, showSky: false })).toEqual({ kind: 'off', remedy: 'turn on Show trigger and tool brushes and Show sky' })
+  })
+
+  it('promises nothing for an entity that no switch or layer could draw', () => {
+    const s = build(mapText([worldspawn([box([0, 0, 0], [64, 64, 16])]), tbLayer('1', 'Kept back', [['_tb_layer_hidden', '1']]), entity([['classname', 'trigger_relay'], ['_tb_layer', '1']])]))
+    expect(notShown(s, rowOf(s.entities, 'trigger_relay'), pickFilter(s, { ...view(s), showTools: false, showSky: true }))).toBeNull()
+  })
+
   it('says which point entities are past the marker limit', () => {
     const s = scene()
     const row = rowOf(s.entities, 'light')
@@ -272,8 +286,10 @@ describe('the count above the list, in one and in many (UX/UI)', () => {
     const many = build(mapText([worldspawn([box([0, 0, 0], [64, 64, 16])]), ...Array.from({ length: 60 }, (_, i) => point('light', `${i} 0 0`))]))
     const html = renderToStaticMarkup(createElement(EntityPanel, { table: many.entities, notShown: () => null, onGoTo: () => {} }))
     const button = (id: string) => new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`).exec(html)![0]
-    expect(button('quake-entity-previous')).toMatch(/opacity:0\.45;cursor:default/)
-    expect(button('quake-entity-next')).not.toMatch(/opacity/)
+    // Text and border only: fading the whole button would fade its focus ring too.
+    expect(button('quake-entity-previous')).toContain('color:GrayText;border-color:GrayText;cursor:default')
+    expect(button('quake-entity-previous')).not.toContain('opacity')
+    expect(button('quake-entity-next')).not.toContain('GrayText')
   })
 })
 
@@ -567,6 +583,11 @@ describe('what the screen reader status says', () => {
   it('says where Go to went, and that the camera now flies when it was orbiting', () => {
     expect(say({ type: 'goto', name: 'func_door', entered: false }).text).toBe('Looking at func_door.')
     expect(say({ type: 'goto', name: 'func_door', entered: true }).text).toMatch(/^Fly camera, paused\..* Looking at func_door\.$/)
+  })
+
+  it('says that the camera is at a place picked on the overview: it looks level there, not at it', () => {
+    expect(say({ type: 'place', entered: false }).text).toBe('At the place picked on the overview.')
+    expect(say({ type: 'place', entered: true }).text).toMatch(/^Fly camera, paused\..* At the place picked on the overview\.$/)
   })
 
   it('says nothing for what changes often, and what is asked for', () => {
