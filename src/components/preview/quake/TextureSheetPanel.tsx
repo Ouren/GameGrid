@@ -10,11 +10,17 @@ import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSS
 import type { ViewerScene } from '@/engine/quake/viewerScene'
 
 import type { DecodedImage } from './loadTextures'
-import { filterSheet, fitInside, highlightNote, sheetPage, sheetTextures, type SheetTexture } from './textureSheet'
+import { filterSheet, fitInside, highlightNote, sheetPage, sheetTextures, type SheetPage, type SheetTexture } from './textureSheet'
+import { unusableButton } from './uiStyles'
 
 const TILE = 64
 const frame: CSSProperties = { width: TILE, height: TILE, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #8888', borderRadius: 4 }
 const errorTile: CSSProperties = { ...frame, border: '2px dashed #c92a2a', fontSize: '0.7rem', textAlign: 'center', lineHeight: 1.2 }
+
+function sheetSummary(page: SheetPage, matches: number, all: number): string {
+  if (matches === 0) return all === 0 ? 'This map has no textures.' : 'No texture matches the filter.'
+  return matches === 1 ? '1 texture shown.' : `Textures ${page.from} to ${page.to} of ${matches}.`
+}
 
 const WITHOUT: Record<Exclude<SheetTexture['state'], 'picture'>, string> = {
   failed: 'No picture: not found or unreadable',
@@ -42,7 +48,9 @@ function Picture({ image }: { image: DecodedImage }) {
   return <canvas ref={ref} aria-hidden="true" data-testid="quake-texture-picture" />
 }
 
-function Tile({ texture, image, chosen, onChoose }: { texture: SheetTexture; image: DecodedImage | undefined; chosen: boolean; onChoose: () => void }) {
+/** `mark` is said on the chosen tile only. */
+function Tile({ texture, image, mark, onChoose }: { texture: SheetTexture; image: DecodedImage | undefined; mark: 'highlighted' | 'chosen' | null; onChoose: () => void }) {
+  const chosen = mark !== null
   return (
     <li style={{ display: 'flex' }}>
       <button
@@ -68,7 +76,7 @@ function Tile({ texture, image, chosen, onChoose }: { texture: SheetTexture; ima
           <span style={{ display: 'block', fontSize: '0.85rem' }}>{texture.size ? `${texture.size.width} × ${texture.size.height} px` : WITHOUT[texture.state as keyof typeof WITHOUT]}</span>
           <span style={{ display: 'block', fontSize: '0.85rem' }}>
             {texture.faces.toLocaleString('en-US')} {texture.faces === 1 ? 'face' : 'faces'}
-            {chosen ? ', highlighted' : ''}
+            {mark ? `, ${mark}` : ''}
           </span>
         </span>
       </button>
@@ -84,9 +92,11 @@ interface Props {
   onSelect: (index: number | null) => void
   showTools: boolean
   showSky: boolean
+  /** The map lists WAD files, whose textures are not on the sheet. */
+  hasWads: boolean
 }
 
-function Sheet({ scene, images, selected, onSelect, showTools, showSky }: Props) {
+function Sheet({ scene, images, selected, onSelect, showTools, showSky, hasWads }: Props) {
   const filterBoxRef = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState('')
   const [wanted, setWanted] = useState(0)
@@ -120,35 +130,43 @@ function Sheet({ scene, images, selected, onSelect, showTools, showSky }: Props)
         }}
       />
       <p role="status" data-testid="quake-texture-count" style={{ margin: '4px 0' }}>
-        {matches.length === 0 ? (all.length === 0 ? 'This map has no textures.' : 'No texture matches the filter.') : `Textures ${page.from} to ${page.to} of ${matches.length}.`} Textures inside WAD files are not shown yet.
+        {sheetSummary(page, matches.length, all.length)}
+      </p>
+      {hasWads && <p style={{ margin: '4px 0' }}>Textures inside WAD files are not shown yet.</p>}
+      {/* Always there: a region that appears together with its words is not read out. */}
+      <p role="status" data-testid="quake-texture-chosen" style={{ margin: chosen ? '4px 0' : 0, overflowWrap: 'anywhere' }}>
+        {chosen && `Chosen: ${chosen.name || '(no name)'}. ${note ?? 'Its faces are shown in one bright colour in the 3D view; faces in switched-off layers stay hidden.'}`}
       </p>
       {chosen && (
-        <p data-testid="quake-texture-chosen" style={{ margin: '4px 0', overflowWrap: 'anywhere' }}>
-          Chosen: {chosen.name || '(no name)'}. {note ?? 'Its faces are shown in one bright colour in the 3D view; faces in switched-off layers stay hidden.'}{' '}
-          <button type="button" data-testid="quake-texture-clear" onClick={() => {
-            // The button goes away with the highlight: the focus must not go with it.
+        <button
+          type="button"
+          data-testid="quake-texture-clear"
+          style={{ marginBottom: 4 }}
+          onClick={() => {
+            // The button goes away with the choice: the focus must not go with it.
             filterBoxRef.current?.focus()
             onSelect(null)
-          }}>
-            Stop highlighting
-          </button>
-        </p>
+          }}
+        >
+          {note === null ? 'Stop highlighting' : 'Clear choice'}
+        </button>
       )}
       <ul key={`${page.page}:${applied}`} style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 420, overflow: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 6 }}>
         {page.shown.map((texture) => {
           const source = scene.textures[texture.index]!.source
-          return <Tile key={texture.index} texture={texture} image={source === null ? undefined : images.get(source)} chosen={selected === texture.index} onChoose={() => onSelect(selected === texture.index ? null : texture.index)} />
+          const mark = selected !== texture.index ? null : note === null ? 'highlighted' : 'chosen'
+          return <Tile key={texture.index} texture={texture} image={source === null ? undefined : images.get(source)} mark={mark} onChoose={() => onSelect(selected === texture.index ? null : texture.index)} />
         })}
       </ul>
       {page.pages > 1 && (
         <div role="group" aria-label="Texture pages" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
-          <button type="button" data-testid="quake-texture-previous" aria-disabled={page.page === 0} onClick={() => turn(page.page - 1)}>
+          <button type="button" data-testid="quake-texture-previous" aria-disabled={page.page === 0} style={page.page === 0 ? unusableButton : undefined} onClick={() => turn(page.page - 1)}>
             Previous page
           </button>
           <span>
             Page {page.page + 1} of {page.pages}
           </span>
-          <button type="button" data-testid="quake-texture-next" aria-disabled={page.page === page.pages - 1} onClick={() => turn(page.page + 1)}>
+          <button type="button" data-testid="quake-texture-next" aria-disabled={page.page === page.pages - 1} style={page.page === page.pages - 1 ? unusableButton : undefined} onClick={() => turn(page.page + 1)}>
             Next page
           </button>
         </div>

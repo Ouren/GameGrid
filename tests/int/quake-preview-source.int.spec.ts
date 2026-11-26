@@ -388,7 +388,8 @@ describe('the file page', () => {
 
   it('is what the file page calls', () => {
     const page = fs.readFileSync(path.resolve('src/app/(frontend)/files/[id]/page.tsx'), 'utf8')
-    expect(page).toContain('getFilePagePreview(payload, id)')
+    expect(page).toContain('getFilePageWithLinks(payload, file)')
+    expect(fs.readFileSync(path.resolve('src/preview/filePage.ts'), 'utf8')).toContain('getFilePagePreview(payload, file.id,')
     expect(page).not.toContain('sharedFileAccess')
   })
 })
@@ -436,6 +437,22 @@ describe('FuncGodot texture folder', () => {
     const started = Date.now()
     expect(await brick(await quakeMapSource(payload, file as never, { access: hanging }, { joinMs: 50 }))).toBe('one/textures/brick.png')
     expect(Date.now() - started).toBeLessThan(3000)
+  })
+
+  it('hands out its scene search for this request only when the search ran to its end', async () => {
+    const run = async (deps: Partial<Parameters<typeof quakeMapSource>[2]> = {}, limits = {}, rel = 'one/maps/level.map') => {
+      const joins: unknown[] = []
+      await quakeMapSource(payload, (await record(rel)) as never, { access, onSceneJoin: (join) => void joins.push(join), ...deps }, limits)
+      return joins
+    }
+    const done = await run()
+    expect(done).toHaveLength(1)
+    expect(done[0]).toMatchObject({ kind: 'func-godot', inProject: true })
+    // A map outside Godot: the search ran, and its answer is that there is nothing to link.
+    expect(await run({}, {}, 'plain/maps/level.map')).toEqual([{ kind: 'not-func-godot' }])
+    // Failed, or stopped at its limit: there is no result to reuse.
+    expect(await run({ access: { ...access, resolveSibling: async () => Promise.reject(new Error('boom')) } })).toEqual([])
+    expect(await run({ access: { ...access, resolveSibling: () => new Promise(() => {}) } }, { joinMs: 50 })).toEqual([])
   })
 
   it('keeps its time limit when queries answer without ever letting a timer run', async () => {

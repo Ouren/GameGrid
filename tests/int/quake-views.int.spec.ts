@@ -390,12 +390,16 @@ describe('the overview\'s first floor on a very tall level', () => {
 })
 
 describe('what the overview\'s status says', () => {
+  // "Drawing…" is not among these: it is shown beside the plan and never spoken (quake-ui.int.spec.ts).
   it.each<[Parameters<typeof overviewStatus>, string]>([
-    [[true, undefined, 'Pointer at X 1, Y 2.'], 'Drawing the overview…'],
-    [[false, 'drawn', 'Pointer at X 1, Y 2.'], 'Pointer at X 1, Y 2.'],
-    [[false, 'partial', 'Pointer at X 1, Y 2.'], 'This level is too large to draw whole: parts of the overview are missing. Pointer at X 1, Y 2.'],
-    [[false, 'empty', 'Pointer at X 1, Y 2.'], 'Nothing is at or below this height. Pointer at X 1, Y 2.'],
-    [[false, 'empty', ''], 'Nothing is at or below this height.'],
+    [[undefined, '', false], ''],
+    [['drawn', 'Pointer at X 1, Y 2.', false], 'Pointer at X 1, Y 2.'],
+    [['partial', 'Pointer at X 1, Y 2.', false], 'This level is too large to draw whole: parts of the overview are missing. Pointer at X 1, Y 2.'],
+    [['partial', '', true], 'This level is too large to draw whole: parts of the overview are missing.'],
+    [['empty', 'Pointer at X 1, Y 2.', false], 'Nothing is at or below this height. Pointer at X 1, Y 2.'],
+    [['empty', '', false], 'Nothing is at or below this height.'],
+    // With no cut, height is not the reason.
+    [['empty', '', true], 'Nothing is drawn here: the plan leaves out switched-off layers, hidden tool brushes and sky.'],
   ])('%j', (args, text) => {
     expect(overviewStatus(...args)).toBe(text)
   })

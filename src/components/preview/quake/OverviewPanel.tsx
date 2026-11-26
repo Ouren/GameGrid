@@ -15,6 +15,7 @@ import { VIEWER_UNIT, type ViewerScene } from '@/engine/quake/viewerScene'
 
 import { toQuake } from './flyController'
 import { arrowPlace, createOverviewCache, defaultFloorStep, FLOOR_STEPS, floorCut, overviewKey, overviewStatus, runOverview } from './overviewModel'
+import { fullWidthSlider } from './uiStyles'
 import type { Fly } from './useFly'
 
 /** Pixels the keyboard pointer moves by, without and with Shift. */
@@ -33,11 +34,13 @@ interface Shown {
   cut: number | null
 }
 
+const busyNote: CSSProperties = { position: 'absolute', left: 4, bottom: 4, margin: 0, padding: '1px 6px', borderRadius: 4, fontSize: '0.8rem', pointerEvents: 'none', color: '#f1f3f5', background: 'rgba(16, 18, 22, 0.78)' }
+
 const marker: CSSProperties = { position: 'absolute', pointerEvents: 'none', width: 22, height: 22, transform: 'translate(-50%, -50%)' }
 
 function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame }) {
   const [step, setStep] = useState(() => defaultFloorStep(scene))
-  const [drawn, setDrawn] = useState<{ key: string; status: OverviewPicture['status'] } | null>(null)
+  const [drawn, setDrawn] = useState<{ key: string; status: OverviewPicture['status']; whole: boolean } | null>(null)
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
   const [said, setSaid] = useState('')
   const [cache] = useState(() => createOverviewCache<OverviewPicture>())
@@ -62,7 +65,7 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
       if (!context) return
       context.putImageData(new ImageData(picture.pixels, OVERVIEW.size, OVERVIEW.size), 0, 0)
       shownRef.current = { picture, cut }
-      setDrawn({ key, status: picture.status })
+      setDrawn({ key, status: picture.status, whole: cut === null })
     }
     const kept = cache.get(key)
     if (kept) {
@@ -104,6 +107,9 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
   }
 
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    // The click says where now: a keyboard pointer left behind would take Enter back to its old place.
+    setPointer(null)
+    setSaid('')
     const box = event.currentTarget.getBoundingClientRect()
     if (!(box.width > 0 && box.height > 0)) return
     go(((event.clientX - box.left) / box.width) * frame.size, ((event.clientY - box.top) / box.height) * frame.size)
@@ -145,29 +151,37 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
 
   return (
     <div data-testid="quake-overview" data-state={busy ? 'drawing' : drawn.status} style={{ maxWidth: OVERVIEW.size }}>
-      <div
-        data-testid="quake-overview-map"
-        tabIndex={0}
-        role="application"
-        aria-label="Overview from above, north up. Go to a place."
-        aria-describedby={helpId}
-        onClick={onClick}
-        onKeyDown={onKeyDown}
-        onBlur={() => {
-          setPointer(null)
-          setSaid('')
-        }}
-        style={{ position: 'relative', width: '100%', aspectRatio: '1', cursor: 'crosshair', overflow: 'hidden' }}
-      >
-        <canvas ref={canvasRef} width={OVERVIEW.size} height={OVERVIEW.size} aria-hidden="true" style={{ display: 'block', width: '100%', height: '100%' }} />
-        {/* Points east before it is turned. Only the fly camera has a place on the plan. */}
-        <span ref={arrowRef} data-testid="quake-overview-arrow" aria-hidden="true" hidden={mode === 'orbit'} style={marker}>
-          <svg viewBox="0 0 22 22" width="22" height="22">
-            <path d="M21 11 L3 3 L8 11 L3 19 Z" fill="#fff" stroke="#000" strokeWidth="1.5" />
-          </svg>
-        </span>
-        {pointer && (
-          <span aria-hidden="true" data-testid="quake-overview-pointer" style={{ ...marker, left: `${(pointer.x / frame.size) * 100}%`, top: `${(pointer.y / frame.size) * 100}%`, width: 14, height: 14, border: '2px solid #fff', boxShadow: '0 0 0 1px #000', borderRadius: '50%' }} />
+      <div style={{ position: 'relative' }}>
+        <div
+          data-testid="quake-overview-map"
+          tabIndex={0}
+          role="application"
+          aria-label="Overview from above, north up. Go to a place."
+          aria-describedby={helpId}
+          onClick={onClick}
+          onKeyDown={onKeyDown}
+          onBlur={() => {
+            setPointer(null)
+            setSaid('')
+          }}
+          style={{ position: 'relative', width: '100%', aspectRatio: '1', cursor: 'crosshair', overflow: 'hidden' }}
+        >
+          <canvas ref={canvasRef} width={OVERVIEW.size} height={OVERVIEW.size} aria-hidden="true" style={{ display: 'block', width: '100%', height: '100%' }} />
+          {/* Points east before it is turned. Only the fly camera has a place on the plan. */}
+          <span ref={arrowRef} data-testid="quake-overview-arrow" aria-hidden="true" hidden={mode === 'orbit'} style={marker}>
+            <svg viewBox="0 0 22 22" width="22" height="22">
+              <path d="M21 11 L3 3 L8 11 L3 19 Z" fill="#fff" stroke="#000" strokeWidth="1.5" />
+            </svg>
+          </span>
+          {pointer && (
+            <span aria-hidden="true" data-testid="quake-overview-pointer" style={{ ...marker, left: `${(pointer.x / frame.size) * 100}%`, top: `${(pointer.y / frame.size) * 100}%`, width: 14, height: 14, border: '2px solid #fff', boxShadow: '0 0 0 1px #000', borderRadius: '50%' }} />
+          )}
+        </div>
+        {/* Over the plan, so that nothing moves as it comes and goes; not part of any live region. */}
+        {busy && (
+          <p data-testid="quake-overview-busy" style={busyNote}>
+            Drawing the overview…
+          </p>
         )}
       </div>
       <label htmlFor={sliderId} style={{ display: 'block', marginTop: 4 }}>
@@ -176,6 +190,7 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
       <input
         id={sliderId}
         type="range"
+        aria-label="Floor"
         data-testid="quake-overview-floor"
         title="Everything above this height is left out, so that one floor can be seen at a time"
         min={0}
@@ -183,7 +198,7 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
         step={1}
         value={Math.floor(step)}
         aria-valuetext={floorWords}
-        style={{ width: '100%' }}
+        style={fullWidthSlider}
         onChange={(e) => {
           setStep(Number(e.target.value))
           setSaid('')
@@ -193,7 +208,7 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
         North is up. Click a place to fly there. By keyboard: focus the plan, move the pointer with the arrow keys (Shift for larger steps) and press Enter. Sky is not drawn here, and switched-off layers and hidden tool brushes are left out. White lines are where the cut goes through walls.
       </p>
       <p role="status" data-testid="quake-overview-status" style={{ margin: '4px 0', fontSize: '0.85rem' }}>
-        {overviewStatus(busy, drawn?.status, said)}
+        {overviewStatus(drawn?.status, said, drawn?.whole ?? false)}
       </p>
     </div>
   )

@@ -9,9 +9,7 @@ import { ENTITY_LIMITS, type EntityTable } from '@/engine/quake/entities'
 
 import { EntityKeys } from './EntityKeys'
 import { classnameOf, familyText, filterEntities, listSummary, lowerClassnames, noGoToReason, pageOf, type Unshown } from './entityList'
-
-/** A page button that cannot be used must not look as if it could. Its focus ring keeps its full strength. */
-const unusable = { color: 'GrayText', borderColor: 'GrayText', cursor: 'default' } as const
+import { unusableButton } from './uiStyles'
 
 function unshownText(unshown: Unshown | null): string {
   if (!unshown) return ''
@@ -100,13 +98,13 @@ export function EntityPanel({ table, notShown, onGoTo }: Props) {
       </ul>
       {shown.pages > 1 && (
         <div role="group" aria-label="Entity pages" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 4 }}>
-          <button type="button" data-testid="quake-entity-previous" aria-disabled={shown.page === 0} style={shown.page === 0 ? unusable : undefined} onClick={() => turn(shown.page - 1)}>
+          <button type="button" data-testid="quake-entity-previous" aria-disabled={shown.page === 0} style={shown.page === 0 ? unusableButton : undefined} onClick={() => turn(shown.page - 1)}>
             Previous page
           </button>
           <span>
             Page {shown.page + 1} of {shown.pages}
           </span>
-          <button type="button" data-testid="quake-entity-next" aria-disabled={shown.page === shown.pages - 1} style={shown.page === shown.pages - 1 ? unusable : undefined} onClick={() => turn(shown.page + 1)}>
+          <button type="button" data-testid="quake-entity-next" aria-disabled={shown.page === shown.pages - 1} style={shown.page === shown.pages - 1 ? unusableButton : undefined} onClick={() => turn(shown.page + 1)}>
             Next page
           </button>
         </div>

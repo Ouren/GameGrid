@@ -166,7 +166,7 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
    */
   const goToPlace = (position: Pose['position']) => {
     const yaw = controller.hasFlown() ? controller.pose().yaw : FLY.fallbackYaw
-    controller.goTo({ position, yaw, pitch: 0 }, 'the place picked on the overview')
+    controller.goToPlace({ position, yaw, pitch: 0 })
   }
 
   return { controller, mode, refused, said, under, identify, goTo, goToPlace, settings, change, commit, layout, drawRef, hooksRef, readoutRef, cameraListenerRef }

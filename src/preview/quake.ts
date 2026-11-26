@@ -10,7 +10,7 @@
  */
 import type { Payload } from 'payload'
 
-import { findFuncGodotScenes } from '@/analysis/quakeFuncGodot'
+import { findFuncGodotScenes, type FuncGodotJoin } from '@/analysis/quakeFuncGodot'
 import { FUNC_GODOT_ROW_VERSION, isResPath, literalRef, resSegments } from '@/engine/quake/funcgodot'
 import { QUAKE_LIMITS, TEXTURE_OVERFLOW_NAME } from '@/engine/quake/limits'
 import { textureSurface } from '@/engine/quake/surface'
@@ -50,6 +50,12 @@ export interface QuakePreviewDeps {
   access?: FileAccess
   /** Compare has no map viewer yet. */
   inCompare?: boolean
+  /**
+   * Told, before the source is returned, what the search for the map's Godot scenes found, so that
+   * the same request need not search again. Not told when no search was run, or when it failed or
+   * stopped at a limit.
+   */
+  onSceneJoin?: (join: FuncGodotJoin) => void
 }
 
 type Id = string | number
@@ -196,8 +202,10 @@ async function onlyProjectSettings(payload: Payload, access: FileAccess, map: Ma
 }
 
 /** The root-relative texture folder that the map's FuncGodot settings configure, or null. */
-async function configuredFolder(payload: Payload, access: FileAccess, map: MapFile, signal: AbortSignal, check: () => Promise<void>): Promise<string | null> {
+async function configuredFolder(payload: Payload, access: FileAccess, map: MapFile, signal: AbortSignal, check: () => Promise<void>, found: (join: FuncGodotJoin) => void): Promise<string | null> {
   const join = await findFuncGodotScenes({ payload, access }, map.id, { signal, checkpoint: check })
+  // Returned, so it ran to its end: what follows may still run out of time without undoing that.
+  found(join)
   if (join.kind !== 'func-godot' || !join.inProject || join.resPath === null) return null
   // The project folder: the map's path without the part that res:// stands for.
   const prefix = map.relPath.slice(0, map.relPath.length - (join.resPath.length - 'res://'.length))
@@ -266,7 +274,7 @@ async function lookUp(access: FileAccess, mapId: Id, names: string[], folders: s
   return { found: names.flatMap((name) => (found.has(name) ? [{ name, id: found.get(name)! }] : [])), incomplete }
 }
 
-async function textures(payload: Payload, access: FileAccess, map: MapFile, names: string[], limits: QuakeLookupLimits, total: AbortSignal, totalCheck: () => Promise<void>): Promise<Lookup> {
+async function textures(payload: Payload, access: FileAccess, map: MapFile, names: string[], limits: QuakeLookupLimits, total: AbortSignal, totalCheck: () => Promise<void>, found: (join: FuncGodotJoin) => void): Promise<Lookup> {
   if (names.length === 0) return { found: [], incomplete: false }
   let configured: string | null = null
   // The configured folder was not searched because finding it failed or took too long.
@@ -280,7 +288,7 @@ async function textures(payload: Payload, access: FileAccess, map: MapFile, name
       await joinCheck()
       await totalCheck()
     }
-    configured = await within(configuredFolder(payload, access, map, join, check), join)
+    configured = await within(configuredFolder(payload, access, map, join, check, found), join)
   } catch (e) {
     gaveUp = true
     // Too slow, or an error: the textures/ folders are still tried. Only the name is logged: messages can hold paths.
@@ -327,7 +335,10 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
 
   const listed = Array.isArray(data.textures) ? data.textures.slice(0, QUAKE_TEXTURE_LOOKUP.names) : []
   const names = [...new Set(listed.flatMap((t) => textureRefName(record(t)?.name) ?? []))]
-  const result = await textures(payload, access, file, names, limits, total, totalCheck)
+  let join: FuncGodotJoin | null = null
+  const result = await textures(payload, access, file, names, limits, total, totalCheck, (found) => void (join = found))
+  // Once, here: a search that was given up on and ends after this is nobody's.
+  if (join) deps.onSceneJoin?.(join)
 
   const out: Extract<PreviewSource, { kind: 'quake-map' }> = {
     kind: 'quake-map',

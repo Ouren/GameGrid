@@ -34,10 +34,16 @@ export function defaultFloorStep(scene: FloorScene): number {
   return Math.min(Math.max(((wanted - low) / (high - low)) * FLOOR_STEPS, 0), FLOOR_STEPS)
 }
 
-/** The overview's status line. Where the keyboard pointer is comes after anything else to say. */
-export function overviewStatus(busy: boolean, status: OverviewPicture['status'] | undefined, said: string): string {
-  if (busy) return 'Drawing the overview…'
-  const about = status === 'partial' ? 'This level is too large to draw whole: parts of the overview are missing.' : status === 'empty' ? 'Nothing is at or below this height.' : ''
+const NOTHING_BELOW = 'Nothing is at or below this height.'
+const NOTHING_AT_ALL = 'Nothing is drawn here: the plan leaves out switched-off layers, hidden tool brushes and sky.'
+
+/**
+ * What the overview says out loud: about the picture shown now (`whole`: it has no cut), then where
+ * the keyboard pointer is. That a picture is being drawn is shown, never said: a drag of the slider
+ * would say it at every step.
+ */
+export function overviewStatus(status: OverviewPicture['status'] | undefined, said: string, whole: boolean): string {
+  const about = status === 'partial' ? 'This level is too large to draw whole: parts of the overview are missing.' : status === 'empty' ? (whole ? NOTHING_AT_ALL : NOTHING_BELOW) : ''
   return [about, said].filter(Boolean).join(' ')
 }
 

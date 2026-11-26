@@ -37,6 +37,8 @@ export function announceFly(said: Said, event: FlyEvent): Said {
       return sayText(said, entering(said, event.entered, `At player start ${event.index + 1} of ${event.count}.`))
     case 'goto':
       return sayText(said, entering(said, event.entered, [`Looking at ${event.name}.`, event.note].filter(Boolean).join(' ')))
+    case 'place':
+      return sayText(said, entering(said, event.entered, 'At the place picked on the overview.'))
     case 'unavailable':
       return sayText(said, 'The preview is paused: use Reload preview.')
     case 'refused':

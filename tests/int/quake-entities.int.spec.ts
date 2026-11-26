@@ -585,6 +585,11 @@ describe('what the screen reader status says', () => {
     expect(say({ type: 'goto', name: 'func_door', entered: true }).text).toMatch(/^Fly camera, paused\..* Looking at func_door\.$/)
   })
 
+  it('says that the camera is at a place picked on the overview: it looks level there, not at it', () => {
+    expect(say({ type: 'place', entered: false }).text).toBe('At the place picked on the overview.')
+    expect(say({ type: 'place', entered: true }).text).toMatch(/^Fly camera, paused\..* At the place picked on the overview\.$/)
+  })
+
   it('says nothing for what changes often, and what is asked for', () => {
     const before = say({ type: 'mode', mode: 'orbit' })
     for (const event of [{ type: 'draw' }, { type: 'speed', speed: 2 }, { type: 'identify' }] as FlyEvent[]) expect(announceFly(before, event)).toBe(before)

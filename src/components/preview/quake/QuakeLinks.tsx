@@ -1,6 +1,7 @@
 /**
- * "Built into scene" and "Built from map" on a file page (docs/engines/quake.md §2.9). A server
- * component: what to say is decided in src/preview/quakeLinks.ts. Paths are React text.
+ * "Built into scene" and "Built from map" on a file page (docs/engines/quake.md §2.9). It only draws:
+ * what to say is decided in src/preview/quakeLinks.ts. Used by the server page, and by
+ * QuakeLinksLoader in the browser. Paths are React text.
  */
 import Link from 'next/link'
 

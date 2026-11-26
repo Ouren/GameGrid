@@ -1207,6 +1207,18 @@ describe('going to an entity of the list', () => {
     expect([t.controller.mode(), t.controller.pose()]).toEqual(['fly-paused', target])
   })
 
+  it('a place picked on the overview is its own event, with the same rules as an entity', () => {
+    const t = make({ spawns: [] })
+    t.controller.goToPlace(target)
+    expect([t.controller.mode(), t.controller.pose(), t.lock.requests, t.lock.focused]).toEqual(['fly-paused', target, 0, 0])
+    expect(t.events.filter((e) => e.type === 'goto' || e.type === 'place')).toEqual([{ type: 'place', entered: true }])
+    t.controller.setSuspended(true)
+    t.events.length = 0
+    t.controller.goToPlace({ position: [9, 9, 9], yaw: 0, pitch: 0 })
+    expect(t.events).toEqual([{ type: 'unavailable' }])
+    expect(t.controller.pose()).toEqual(target)
+  })
+
   it('the same place twice is two events, so that it can be said twice', () => {
     const t = make()
     t.controller.goTo(target, 'light')

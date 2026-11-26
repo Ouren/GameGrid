@@ -5,15 +5,18 @@
  * every scene could answer. A map that is not a FuncGodot map and a scene with no map node get
  * nothing at all.
  *
- * This runs inside a page request: the time is limited, by a timer and by a clock looked at between
- * queries (a chain of database queries can settle without any timer firing), what was found before
- * the limit is kept, and nothing here fails the page. There is no hint that a scene may be out of
- * date: what is stored does not count the nodes FuncGodot generated, so nothing would justify one.
+ * The page never waits for a lookup: a map's page shows what the preview's own search found, and
+ * otherwise the browser asks GET /files/:id/quake-links once it has the page. A lookup's time is
+ * limited, by a timer and by a clock looked at between queries (a chain of database queries can
+ * settle without any timer firing), what was found before the limit is kept, and nothing here fails
+ * the page. There is no hint that a scene may be out of date: what is stored does not count the
+ * nodes FuncGodot generated, so nothing would justify one.
  */
 import type { Payload } from 'payload'
 
 import { findFuncGodotScenes, type FuncGodotJoin, type FuncGodotScene } from '@/analysis/quakeFuncGodot'
-import { findFuncGodotMaps, type FuncGodotLinkedMap, type FuncGodotMaps, type UnlinkedReason } from '@/analysis/quakeFuncGodotReverse'
+import { findFuncGodotMaps, mayNameMap, type FuncGodotLinkedMap, type FuncGodotMaps, type UnlinkedReason } from '@/analysis/quakeFuncGodotReverse'
+import { isCodeFile } from '@/lib/codeFiles'
 import { createFileAccess, localAdapter } from '@/storage'
 import type { FileAccess } from '@/storage/fileAccess'
 
@@ -27,7 +30,8 @@ export const QUAKE_LINKS = {
 } as const
 
 export interface QuakeLinksView {
-  heading: 'Built into scene' | 'Built from map' | 'Godot links'
+  /** "Built …" only above a link; otherwise what the section is about. */
+  heading: 'Built into scene' | 'Built from map' | 'Godot scenes' | 'Godot maps'
   links: { id: string; relPath: string }[]
   /** Links beyond the ones listed. */
   more: number
@@ -40,10 +44,11 @@ interface Linked {
   relPath: string
 }
 
-function viewOf(heading: QuakeLinksView['heading'], found: Linked[], notes: string[]): QuakeLinksView {
+function viewOf(map: boolean, found: Linked[], notes: string[]): QuakeLinksView {
   const sorted = [...found].sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0))
+  const built = map ? 'Built into scene' : 'Built from map'
   return {
-    heading,
+    heading: sorted.length ? built : map ? 'Godot scenes' : 'Godot maps',
     links: sorted.slice(0, QUAKE_LINKS.listed).map((each) => ({ id: String(each.fileRecordId), relPath: each.relPath })),
     more: Math.max(0, sorted.length - QUAKE_LINKS.listed),
     notes,
@@ -53,49 +58,64 @@ function viewOf(heading: QuakeLinksView['heading'], found: Linked[], notes: stri
 /** A map's page. */
 export function mapLinksView(join: FuncGodotJoin): QuakeLinksView | null {
   if (join.kind === 'not-func-godot') return null
-  const heading = 'Built into scene'
   if (join.kind === 'import-unreadable') {
-    return viewOf(heading, [], ['Unknown: the last scan could not read this map’s .map.import file, so which scenes are built from it cannot be told.'])
+    return viewOf(true, [], ['Unknown: the last scan could not read this map’s .map.import file, so which scenes are built from it cannot be told.'])
   }
   if (!join.inProject) {
-    return viewOf(heading, [], [join.incomplete ? 'Unknown: the project.godot above this map could not be read.' : 'No project.godot is above this map, so no scene can be linked to it.'])
+    return viewOf(true, [], [join.incomplete ? 'Unknown: the project.godot above this map could not be read.' : 'No project.godot is above this map, so no scene can be linked to it.'])
   }
   const notes: string[] = []
   if (join.incomplete) {
     const why = join.unknownScenes
-      ? `${join.unknownScenes} ${join.unknownScenes === 1 ? 'scene' : 'scenes'} of this Godot project cannot answer (not analyzed yet, out of date or unreadable).`
+      ? `${join.unknownScenes} ${join.unknownScenes === 1 ? 'scene' : 'scenes'} of this Godot project could not be checked (not analyzed yet, out of date or unreadable).`
       : 'What a map node of some scene names could not be kept or compared.'
     notes.push(join.scenes.length ? `There may be more: ${why}` : `Unknown whether a scene is built from this map: ${why}`)
   } else if (join.scenes.length === 0) {
     notes.push('No text scene (.tscn) of this Godot project names this map. Binary scenes are not read.')
   }
-  return viewOf(heading, join.scenes, notes)
+  return viewOf(true, join.scenes, notes)
 }
 
-const UNLINKED: Record<UnlinkedReason, string> = {
-  untrusted: 'Unknown: a map setting of a node could not be kept, so which map that node builds cannot be told.',
-  'not-found': 'A map node names a map by a path that no file of this Godot project has.',
-  'uid-not-found': 'A map node names a map by an id that no map of this Godot project has in its .map.import file.',
-  'not-func-godot': 'A map node names a map that has no FuncGodot import file (.map.import), so it is not linked.',
-  unreadable: 'Unknown: a map that a node names, or a .map.import file that could be it, could not be read.',
-  'not-checked': 'Unknown: a map that a node names could not be told apart, because not every map could be checked or a .map.import has no id.',
+/** For one, and for several: how many is said. */
+const UNLINKED: Record<UnlinkedReason, (count: number) => string> = {
+  untrusted: (n) =>
+    n === 1
+      ? 'Unknown: a map setting of a node could not be kept, so which map that node builds cannot be told.'
+      : `Unknown: ${n} map settings of nodes could not be kept, so which maps they name cannot be told.`,
+  'not-found': (n) =>
+    n === 1 ? 'A map node names a map by a path that no file of this Godot project has.' : `Map nodes name ${n} paths that no file of this Godot project has.`,
+  'uid-not-found': (n) =>
+    n === 1
+      ? 'A map node names a map by an id that no map of this Godot project has in its .map.import file.'
+      : `Map nodes name ${n} ids that no map of this Godot project has in its .map.import file.`,
+  'not-func-godot': (n) =>
+    n === 1
+      ? 'A map node names a map that has no FuncGodot import file (.map.import), so it is not linked.'
+      : `Map nodes name ${n} maps that have no FuncGodot import file (.map.import), so they are not linked.`,
+  unreadable: (n) =>
+    n === 1
+      ? 'Unknown: a map that a node names, or a .map.import file that could be it, could not be read.'
+      : `Unknown: ${n} maps that nodes name, or .map.import files that could be them, could not be read.`,
+  'not-checked': (n) =>
+    n === 1
+      ? 'Unknown: a map that a node names could not be told apart, because not every map could be checked or a .map.import has no id.'
+      : `Unknown: ${n} maps that nodes name could not be told apart, because not every map could be checked or a .map.import has no id.`,
 }
 
 /** A scene's page. */
 export function sceneLinksView(result: FuncGodotMaps): QuakeLinksView | null {
   if (result.kind === 'no-map-node') return null
-  const heading = 'Built from map'
   if (result.kind === 'unknown') {
-    return viewOf(heading, [], [
+    return viewOf(false, [], [
       result.reason === 'scene-not-analyzed'
         ? 'Unknown: this scene has no current analysis, so whether it is built from a map cannot be told yet.'
         : 'Unknown: a project.godot above this scene could not be read.',
     ])
   }
-  if (!result.inProject) return viewOf(heading, [], ['A node of this scene names a map, but no project.godot is above the scene, so the map cannot be found.'])
-  const notes = result.unresolved.map((each) => UNLINKED[each.reason])
+  if (!result.inProject) return viewOf(false, [], ['A node of this scene names a map, but no project.godot is above the scene, so the map cannot be found.'])
+  const notes = result.unresolved.map((each) => UNLINKED[each.reason](each.count))
   if (result.incomplete && result.maps.length) notes.push('There may be more maps than the ones listed.')
-  return viewOf(heading, result.maps, notes)
+  return viewOf(false, result.maps, notes)
 }
 
 export interface QuakeLinksLimits {
@@ -118,9 +138,9 @@ const extOf = (file: LinkedFile): string => (file.ext ?? file.name.split('.').po
 /** The lookup did not finish. `found` is what it had; `known`, that there is something to link. */
 function stopped(map: boolean, known: boolean, found: Linked[], late: boolean): QuakeLinksView {
   const why = late ? 'it took too long' : 'it could not be completed'
-  if (!known) return viewOf('Godot links', [], [map ? `Could not check whether Godot scenes are built from this map: ${why}.` : `Could not check which map this scene is built from: ${why}.`])
+  if (!known) return viewOf(map, [], [map ? `Could not check whether Godot scenes are built from this map: ${why}.` : `Could not check which map this scene is built from: ${why}.`])
   const what = map ? 'scenes' : 'maps'
-  return viewOf(map ? 'Built into scene' : 'Built from map', found, [
+  return viewOf(map, found, [
     found.length ? `The search stopped early because ${why}, so there may be more ${what}.` : `Unknown: the search stopped because ${why}, so which ${what} belong here cannot be told.`,
   ])
 }
@@ -160,17 +180,7 @@ export async function quakeLinks(payload: Payload, file: LinkedFile, access: Fil
   }
 }
 
-/**
- * Runs the links lookup once the preview has its answer. Both search the Godot project on one thread
- * with one database, each against its own clock: side by side, each had about half the time, and a
- * map could open without the textures of its configured folder.
- */
-export function previewThenLinks<T>(preview: Promise<unknown>, links: () => Promise<T>): Promise<T> {
-  // A preview that fails fails the page by its own promise, not through this one.
-  return preview.then(links, links)
-}
-
-/** For the file page: file access of its own for this one request (see src/preview/filePage.ts). */
+/** With file access of its own for this one request (see src/preview/filePage.ts). */
 export async function getFilePageQuakeLinks(payload: Payload, file: LinkedFile): Promise<QuakeLinksView | null> {
   const access = createFileAccess({ payload, adapter: localAdapter })
   try {
@@ -179,4 +189,86 @@ export async function getFilePageQuakeLinks(payload: Payload, file: LinkedFile):
     // Not awaited: closing waits for every folder still being opened, and one on a dead share never is.
     void access.close().catch(() => undefined)
   }
+}
+
+// ------------------------------------------------------------------ what the page shows
+
+/** The links ready to show; or that the browser is to ask for them; or nothing at all. */
+export type FilePageQuakeLinks = { view: QuakeLinksView } | { finding: 'scenes' | 'maps' } | null
+
+/**
+ * Whether a lookup could find anything to say, told by one query: a map needs a `.map.import` beside
+ * it, a scene a node that names a map, unless its stored result cannot say. "Yes" may turn out to be
+ * nothing; "no" never hides an answer.
+ */
+async function canHaveLinks(payload: Payload, file: LinkedFile & PageFile, map: boolean): Promise<boolean> {
+  if (!map) return mayNameMap(payload, file)
+  if (isCodeFile(file.name.replace(/\.map$/i, ''))) return false
+  const wanted = `${file.relPath}.import`.normalize('NFC')
+  // `like` ignores the case of ASCII letters only, so the others are left out of what is asked for.
+  // It finds too much, never too little; the names are compared here.
+  const found = await payload.find({
+    collection: 'files',
+    where: { and: [{ sourceId: { equals: file.sourceId } }, { relPath: { like: wanted.replace(/[^\x21-\x7e]+/g, ' ') } }, { status: { in: ['present', 'error', 'offline'] } }] },
+    limit: IMPORT_MATCHES,
+    depth: 0,
+  })
+  // Whether upper and lower case are one name depends on the folder: the lookup decides that.
+  const folded = wanted.toLowerCase()
+  return found.hasNextPage || found.docs.some((doc) => String(doc.relPath).normalize('NFC').toLowerCase() === folded)
+}
+
+const IMPORT_MATCHES = 50
+
+interface PageFile {
+  relPath: string
+  sourceId: string
+  checksum?: string | null
+}
+
+/**
+ * What a file's page does about links. `join` is what the preview's search found for this request,
+ * or null. Never rejects.
+ */
+export async function filePageQuakeLinks(payload: Payload, file: LinkedFile, join: FuncGodotJoin | null): Promise<FilePageQuakeLinks> {
+  const ext = extOf(file)
+  if ((ext !== 'map' && ext !== 'tscn') || file.class === 'code' || file.status !== 'present') return null
+  const map = ext === 'map'
+  if (map && join) {
+    const view = mapLinksView(join)
+    return view && { view }
+  }
+  const finding = { finding: map ? ('scenes' as const) : ('maps' as const) }
+  try {
+    return (await canHaveLinks(payload, file as LinkedFile & PageFile, map)) ? finding : null
+  } catch (e) {
+    // The lookup will say what is wrong.
+    console.warn('[files] could not tell whether there are Godot links:', e instanceof Error ? e.name : 'unknown')
+    return finding
+  }
+}
+
+// ------------------------------------------------------------------ the route
+
+const answer = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' } })
+
+/** GET /files/:id/quake-links: read-only, `{ view }`. Errors are fixed sentences, never a path. */
+export async function handleQuakeLinks(payload: Payload, rawId: string): Promise<Response> {
+  if (!/^\d{1,15}$/.test(rawId)) return answer({ error: 'not found' }, 404)
+  try {
+    const found = await payload.find({ collection: 'files', where: { id: { equals: Number(rawId) } }, limit: 1, depth: 0 })
+    const file = found.docs[0]
+    if (!file) return answer({ error: 'not found' }, 404)
+    return answer({ view: await getFilePageQuakeLinks(payload, file as unknown as LinkedFile) })
+  } catch (e) {
+    console.error('[files] unexpected error while looking for Godot links:', e instanceof Error ? e.name : 'unknown')
+    return answer({ error: 'could not look for linked files' }, 500)
+  }
+}
+
+/** What a file page's links are worked out from, as one string: tags and notes are not in it. */
+export function linksRevision(checksum: string | null | undefined, rows: readonly { analyzer?: string | null; updatedAt?: string | null }[]): string {
+  const own = rows.filter((r) => r.analyzer === 'godot' || r.analyzer === 'quake-map').map((r) => `${r.analyzer}:${r.updatedAt}`)
+  return [checksum ?? '', ...own.sort()].join('|')
 }

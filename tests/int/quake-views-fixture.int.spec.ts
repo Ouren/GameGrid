@@ -16,6 +16,7 @@ import { pickFilter } from '@/engine/quake/pick'
 import { buildViewerScene, defaultView, VIEWER_UNIT } from '@/engine/quake/viewerScene'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model'
+import { getFilePageWithLinks } from '@/preview/filePage'
 import { getFilePageQuakeLinks } from '@/preview/quakeLinks'
 import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
 
@@ -85,6 +86,15 @@ describe('the tiny Godot project', () => {
   it('links the map to its scene and the scene to its map', async () => {
     expect(await links(GODOT_MAP)).toMatchObject({ heading: 'Built into scene', links: [{ relPath: GODOT_SCENE }], notes: [] })
     expect(await links(GODOT_SCENE)).toMatchObject({ heading: 'Built from map', links: [{ relPath: GODOT_MAP }], notes: [] })
+  })
+
+  // What the app spec stands on: the scene's links are fetched by the browser, the map's are on the page.
+  it('has the map page carry its links, and leaves the scene page to fetch them', async () => {
+    const page = async (rel: string) => (await getFilePageWithLinks(payload, (await record(rel)) as never)).links
+    expect(await page(GODOT_MAP)).toMatchObject({ view: { links: [{ relPath: GODOT_SCENE }] } })
+    expect(await page(GODOT_SCENE)).toEqual({ finding: 'maps' })
+    expect(await page(GODOT_PLAIN_SCENE)).toBeNull()
+    expect(await page('maps/room.map')).toBeNull()
   })
 
   it('shows nothing for the scene with no map node, and for a map outside Godot', async () => {

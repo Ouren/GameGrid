@@ -577,12 +577,22 @@ test('a click on the overview flies there, at eye height on the floor shown, wit
   await drawn()
   await expect(page.getByTestId('quake-overview-arrow'), 'no arrow without a fly camera').toBeHidden()
 
+  // The slider keeps inside the panel: no side margins on top of its full width.
+  const panel = (await overview().boundingBox())!
+  const slider = (await page.getByTestId('quake-overview-floor').boundingBox())!
+  expect(slider.x + slider.width).toBeLessThanOrEqual(panel.x + panel.width + 0.5)
+
+  await overviewMap().scrollIntoViewIfNeeded()
+  const planAt = (await overviewMap().boundingBox())!.y
   await clickOverview(OVERVIEW_CLICK.at)
   await mode('fly-paused')
+  // The readout that appears with flying is below the plan: the plan stays under the pointer.
+  await expect(page.getByTestId('quake-readout')).toBeVisible()
+  expect((await overviewMap().boundingBox())!.y).toBeCloseTo(planAt, 0)
   await expectNear(OVERVIEW_CLICK.position)
   await expect(viewer()).toHaveAttribute('data-camera-yaw', '90.00')
   expect(await page.evaluate(() => document.pointerLockElement === null)).toBe(true)
-  await expect(cameraStatus()).toContainText('Looking at the place picked on the overview.')
+  await expect(cameraStatus()).toContainText('At the place picked on the overview.')
   // The arrow is where the click was.
   const arrow = page.getByTestId('quake-overview-arrow')
   await expect(arrow).toBeVisible()
@@ -660,9 +670,15 @@ test('the level facts name the level and count what it holds', async () => {
 
 test('a map links to the scene built from it, and the scene links back', async () => {
   const id = async (rel: string) => (await fileByPath(page, base, rel)).id
+  const asked: string[] = []
+  const note = (request: { url(): string }) => void (request.url().endsWith('/quake-links') && asked.push(new URL(request.url()).pathname))
+  page.on('request', note)
   await openMap(GODOT_MAP)
   const links = page.getByTestId('quake-links')
   await expect(links).toContainText('Built into scene')
+  // The preview searched the project for its textures: the page has the links, and asks for nothing.
+  await pause()
+  expect(asked).toEqual([])
   await links.getByRole('link', { name: GODOT_SCENE }).click()
   await expect(page).toHaveURL(new RegExp(`/files/${await id(GODOT_SCENE)}$`))
   await expect(links).toContainText('Built from map')
@@ -674,6 +690,53 @@ test('a map links to the scene built from it, and the scene links back', async (
     await page.goto(`${base}/files/${await id(rel)}`)
     await expect(page.getByTestId('file-title')).toBeVisible()
     await expect(links).toHaveCount(0)
+    await expect(page.getByTestId('quake-links-finding')).toHaveCount(0)
+  }
+  // Only the linked scene's page had anything to ask for.
+  expect([...new Set(asked)]).toEqual([`/files/${await id(GODOT_SCENE)}/quake-links`])
+  page.off('request', note)
+})
+
+/**
+ * The link lookup is held in the browser's request for it. A page that waited for the links itself
+ * would send no such request: there would be no placeholder and nothing to hold, so this test would
+ * fail, however fast the lookup. The heading and the tag are checked while the request is still held.
+ */
+test('a slow search for linked maps holds up neither the page nor adding a tag', async () => {
+  const scene = (await fileByPath(page, base, GODOT_SCENE)).id
+  const url = `**/files/${scene}/quake-links`
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let held = 0
+  let answered = false
+  await page.route(url, async (route) => {
+    held++
+    await gate
+    answered = true
+    await route.continue()
+  })
+  try {
+    await page.goto(`${base}/files/${scene}`)
+    const finding = page.getByTestId('quake-links-finding')
+    await expect(finding).toHaveText('Finding linked maps…')
+    await expect.poll(() => held, { message: 'the links are being fetched' }).toBe(1)
+    await expect(page.getByTestId('file-title')).toBeVisible()
+    await page.getByTestId('tag-add-input').fill('e2e-links-wait')
+    await page.getByTestId('tag-add-submit').click()
+    await expect(page.getByTestId('tag-row').filter({ hasText: 'e2e-links-wait' })).toBeVisible({ timeout: 20_000 * TIMEOUT_SCALE })
+    // Both happened with the answer still held.
+    expect(answered).toBe(false)
+    await expect(finding).toBeVisible()
+    await expect(page.getByTestId('quake-links')).toHaveCount(0)
+
+    release()
+    await expect(page.getByTestId('quake-links').getByRole('link', { name: GODOT_MAP })).toBeVisible({ timeout: 20_000 * TIMEOUT_SCALE })
+    await expect(finding).toHaveCount(0)
+    // Adding the tag rendered the page again without asking a second time.
+    expect(held).toBe(1)
+  } finally {
+    release()
+    await page.unroute(url)
   }
 })
 

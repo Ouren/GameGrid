@@ -5,6 +5,7 @@
 import { useId } from 'react'
 
 import type { RenderMode } from './level'
+import { fullWidthSlider } from './uiStyles'
 
 export const BRIGHTNESS = { min: 0.5, max: 2.5, step: 0.05 } as const
 
@@ -50,7 +51,7 @@ export function ViewModeControls({ mode, onMode, brightness, onBrightness }: Pro
           max={BRIGHTNESS.max}
           step={BRIGHTNESS.step}
           value={brightness}
-          style={{ width: '100%' }}
+          style={fullWidthSlider}
           onChange={(e) => onBrightness(Number(e.target.value))}
         />
       </label>

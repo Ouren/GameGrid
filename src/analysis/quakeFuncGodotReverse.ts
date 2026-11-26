@@ -109,6 +109,39 @@ function named(list: unknown[]): { uids: Set<string>; paths: Set<string>; untrus
   return { uids, paths, untrusted, nodes }
 }
 
+/** A scene's stored `godot` row, when it speaks for the bytes the file has now and can be used. */
+function currentRow(
+  scene: { checksum?: string | null },
+  stored: { checksum?: string | null; analyzerVersion?: number | null; error?: string | null; data?: unknown } | undefined,
+): { row: FuncGodotSceneRow | null; data: Record<string, unknown> | null } {
+  // As in the other direction: a row of other bytes than the file has now says nothing about it.
+  const current = stored && scene.checksum && stored.checksum === scene.checksum
+  const row: FuncGodotSceneRow | null = current ? { analyzerVersion: stored.analyzerVersion ?? FUNC_GODOT_ROW_VERSION - 1, error: stored.error, data: stored.data } : null
+  const data = record(row?.data)
+  return row && !row.error && row.analyzerVersion >= FUNC_GODOT_ROW_VERSION && data ? { row, data } : { row: null, data: null }
+}
+
+const mapNodesOf = (data: Record<string, unknown>): unknown[] => (Array.isArray(data.mapNodes) ? data.mapNodes : [])
+
+const godotRowOf = async (payload: FuncGodotDeps['payload'], sceneId: string | number) =>
+  (
+    await payload.find({
+      collection: 'file-metadata',
+      where: { and: [{ analyzer: { equals: 'godot' } }, { fileRecordId: { equals: String(sceneId) } }] },
+      limit: 1,
+      depth: 0,
+    })
+  ).docs[0]
+
+/**
+ * One query: false only when the scene's current stored result has no node that names a map, so that
+ * findFuncGodotMaps would say 'no-map-node'.
+ */
+export async function mayNameMap(payload: FuncGodotDeps['payload'], scene: { id: string | number; checksum?: string | null }): Promise<boolean> {
+  const { data } = currentRow(scene, await godotRowOf(payload, scene.id))
+  return !data || named(mapNodesOf(data)).nodes > 0
+}
+
 /** The records of a source that `keep` accepts, read in pages by id, up to `limit` of those. */
 async function recordsOf(
   deps: FuncGodotDeps,
@@ -174,24 +207,14 @@ export async function findFuncGodotMaps(deps: FuncGodotDeps, sceneFileRecordId: 
   signal?.throwIfAborted()
   const scene = await access.get(sceneFileRecordId)
   if (!scene || extOf(scene) !== SCENE_EXT) return NO_MAP_NODE
-  const found = await payload.find({
-    collection: 'file-metadata',
-    where: { and: [{ analyzer: { equals: 'godot' } }, { fileRecordId: { equals: String(scene.id) } }] },
-    limit: 1,
-    depth: 0,
-  })
-  const stored = found.docs[0]
-  // As in the other direction: a row of other bytes than the file has now says nothing about it.
-  const current = stored && scene.checksum && stored.checksum === scene.checksum
-  const row: FuncGodotSceneRow | null = current ? { analyzerVersion: stored.analyzerVersion ?? FUNC_GODOT_ROW_VERSION - 1, error: stored.error, data: stored.data } : null
-  const data = record(row?.data)
-  if (!row || row.error || !(row.analyzerVersion >= FUNC_GODOT_ROW_VERSION) || !data) {
+  const { row, data } = currentRow(scene, await godotRowOf(payload, scene.id))
+  if (!row || !data) {
     // Without a single FuncGodot import in the folder there is nothing it could be linked to.
     await pause()
     const any = await payload.find({ collection: 'files', where: { and: importsOf(scene.sourceId) }, limit: 1, depth: 0 })
     return any.docs.length ? { kind: 'unknown', reason: 'scene-not-analyzed' } : NO_MAP_NODE
   }
-  const list: unknown[] = Array.isArray(data.mapNodes) ? data.mapNodes : []
+  const list = mapNodesOf(data)
   const refs = named(list)
   if (refs.nodes === 0) return NO_MAP_NODE
   options.onMapNode?.()

@@ -511,8 +511,9 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
         </div>
 
         <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-          {mode !== 'orbit' && !contextLost && <ReadoutPanel table={scene.entities} fly={fly} />}
+          {/* First: the readout appears when flying starts, and must not push the plan out from under the pointer. */}
           <OverviewPanel scene={scene} filter={filter} fly={fly} />
+          {mode !== 'orbit' && !contextLost && <ReadoutPanel table={scene.entities} fly={fly} />}
           <ControlsList id={controlsId} fly={fly} spawns={spawns} />
           <FlySettingsPanel fly={fly} />
         </div>
@@ -531,7 +532,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
         ))}
       </ul>
       <LevelFactsPanel scene={scene} images={preview.images} fileName={source.name} />
-      <TextureSheetPanel scene={scene} images={preview.images} selected={highlightTexture} onSelect={setHighlightTexture} showTools={showTools} showSky={showSky} />
+      <TextureSheetPanel scene={scene} images={preview.images} selected={highlightTexture} onSelect={setHighlightTexture} showTools={showTools} showSky={showSky} hasWads={source.wads.length > 0} />
       <Layers scene={scene} hidden={hidden} onToggle={toggle} />
       <EntityPanel table={scene.entities} notShown={(row) => notShown(scene, row, filter)} onGoTo={fly.goTo} />
       <Notes source={source} scene={scene} />

@@ -11,10 +11,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { analyzePending, defaultAnalyzers } from '@/analysis'
 import { findFuncGodotScenes } from '@/analysis/quakeFuncGodot'
-import { findFuncGodotMaps, REVERSE_LIMITS, type FuncGodotMaps } from '@/analysis/quakeFuncGodotReverse'
+import { findFuncGodotMaps, REVERSE_LIMITS, type FuncGodotMaps, type UnlinkedReason } from '@/analysis/quakeFuncGodotReverse'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model'
-import { getFilePageQuakeLinks, mapLinksView, previewThenLinks, QUAKE_LINKS, quakeLinks, sceneLinksView, type QuakeLinksView } from '@/preview/quakeLinks'
+import { filePageQuakeLinks, getFilePageQuakeLinks, handleQuakeLinks, mapLinksView, QUAKE_LINKS, quakeLinks, sceneLinksView, type QuakeLinksView } from '@/preview/quakeLinks'
+import { getFilePageWithLinks } from '@/preview/filePage'
 import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
 import type { FileAccess } from '@/storage/fileAccess'
 
@@ -482,6 +483,46 @@ describe('what the pages say', () => {
     expect(sceneLinksView({ kind: 'no-map-node' })).toBeNull()
   })
 
+  it('says how many paths, ids and settings are not linked, when there are several', () => {
+    const unlinked = (reason: UnlinkedReason, count: number) => sceneLinksView({ kind: 'scene', inProject: true, maps: [], unresolved: [{ reason, count }], incomplete: false })!.notes[0]!
+    const reasons: UnlinkedReason[] = ['untrusted', 'not-found', 'uid-not-found', 'not-func-godot', 'unreadable', 'not-checked']
+    for (const reason of reasons) {
+      expect(unlinked(reason, 1), reason).not.toMatch(/\d/)
+      expect(unlinked(reason, 3), reason).toMatch(/\b3\b/)
+      expect(unlinked(reason, 3), reason).not.toMatch(/\bA (map|path|node)\b/)
+      // What was unknown for one is unknown for several.
+      expect(unlinked(reason, 3).startsWith('Unknown'), reason).toBe(unlinked(reason, 1).startsWith('Unknown'))
+    }
+    expect(unlinked('not-found', 3)).toBe('Map nodes name 3 paths that no file of this Godot project has.')
+  })
+
+  it('counts them on a real scene that names two maps that are not there', async () => {
+    const r = await mapsOf('game/scenes/to-code.tscn')
+    await whileRow('game/scenes/by-uid.tscn', { data: { mapNodes: [{ localMapFile: 'res://maps/gone.map' }, { localMapFile: 'res://maps/lost.map' }] } }, async () => {
+      expect(words(await page('game/scenes/by-uid.tscn'))).toBe('Map nodes name 2 paths that no file of this Godot project has.')
+    })
+    expect(asScene(r).unresolved.every((u) => u.count === 1)).toBe(true)
+  })
+
+  it('heads a section with no link in it by what it is about, never by "Built …"', async () => {
+    const base = { kind: 'func-godot' as const, uid: 'uid://a', inProject: true, resPath: 'res://a.map', scenes: [] }
+    expect(mapLinksView({ ...base, unknownScenes: 0, incomplete: false })!.heading).toBe('Godot scenes')
+    expect(mapLinksView({ ...base, unknownScenes: 2, incomplete: true })!.heading).toBe('Godot scenes')
+    expect(mapLinksView({ kind: 'import-unreadable' })!.heading).toBe('Godot scenes')
+    expect(sceneLinksView({ kind: 'unknown', reason: 'scene-not-analyzed' })!.heading).toBe('Godot maps')
+    expect((await page('game/scenes/missing.tscn'))!.heading).toBe('Godot maps')
+    expect((await page(MAP, sourceId, { totalMs: 0 }))!.heading).toBe('Godot scenes')
+    expect((await page('game/scenes/by-uid.tscn', sourceId, { totalMs: 0 }))!.heading).toBe('Godot maps')
+  })
+
+  it('says that scenes could not be checked', () => {
+    const base = { kind: 'func-godot' as const, uid: 'uid://a', inProject: true, resPath: 'res://a.map', scenes: [] }
+    expect(mapLinksView({ ...base, unknownScenes: 1, incomplete: true })!.notes[0]).toBe(
+      'Unknown whether a scene is built from this map: 1 scene of this Godot project could not be checked (not analyzed yet, out of date or unreadable).',
+    )
+    expect(mapLinksView({ ...base, unknownScenes: 2, incomplete: true })!.notes[0]).toContain('2 scenes of this Godot project could not be checked (')
+  })
+
   it('lists a bounded number of links and says how many more there are', () => {
     const scenes = Array.from({ length: QUAKE_LINKS.listed + 7 }, (_, i) => ({ fileRecordId: i + 1, relPath: `s/${String(i).padStart(3, '0')}.tscn`, nodes: [] }))
     const view = mapLinksView({ kind: 'func-godot', uid: null, inProject: true, resPath: 'res://a.map', scenes, unknownScenes: 0, incomplete: false })!
@@ -533,23 +574,6 @@ describe('what the pages say', () => {
     }
   }, 12_000)
 
-  it('starts only once the preview has its answer, so that they do not halve each other\'s time', async () => {
-    const order: string[] = []
-    let finish = () => {}
-    const preview = new Promise<void>((resolve) => (finish = resolve)).then(() => void order.push('preview'))
-    const after = previewThenLinks(preview, async () => {
-      order.push('links')
-      return null
-    })
-    await new Promise((r) => setTimeout(r, 10))
-    expect(order).toEqual([])
-    finish()
-    await after
-    expect(order).toEqual(['preview', 'links'])
-    // A preview that fails does not take the links with it.
-    await expect(previewThenLinks(Promise.reject(new Error('x')), async () => null)).resolves.toBeNull()
-  })
-
   it('a failure never breaks the page, and its words hold no path', async () => {
     const broken = new Proxy(access, {
       get: (target, name) =>
@@ -589,9 +613,137 @@ describe('what the pages say', () => {
 
   it('is what the file page shows', () => {
     const source = fs.readFileSync(path.resolve('src/app/(frontend)/files/[id]/page.tsx'), 'utf8')
-    expect(source).toContain('previewThenLinks(preview, () => getFilePageQuakeLinks(payload, file))')
-    expect(source).toContain('<QuakeLinks view={links} />')
+    expect(source).toContain('getFilePageWithLinks(payload, file)')
+    expect(source).toContain('<QuakeLinks view={links.view} />')
+    expect(source).toContain('<QuakeLinksLoader key={id} fileId={id} finding={links.finding} revision={linksRevision(file.checksum, metadata.docs)} />')
+    // The page never runs or waits for the lookup itself: the browser asks for it once it has the page,
+    // so it also cannot take time from the preview's search.
+    expect(source).not.toMatch(/getFilePageQuakeLinks|quakeLinks\(|findFuncGodot/)
     expect(source).not.toContain('sharedFileAccess')
+  })
+})
+
+describe('the file page: one search of the Godot project', () => {
+  /** A payload that keeps what was asked of it. */
+  function recording(log: { collection: string; where: string }[]): Payload {
+    return new Proxy(payload, {
+      get(target, name) {
+        const value = Reflect.get(target, name) as unknown
+        if (typeof value !== 'function') return value
+        const bound = (value as (a: unknown) => unknown).bind(target)
+        if (name !== 'find') return bound
+        return (args: { collection: string; where?: unknown }) => (log.push({ collection: args.collection, where: JSON.stringify(args.where ?? {}) }), bound(args))
+      },
+    })
+  }
+  /** Scans of the project's scenes that were started: the first page of each. */
+  const sceneScans = (log: { collection: string; where: string }[]) => log.filter((q) => q.collection === 'files' && q.where.includes('"ext":{"equals":"tscn"}') && !q.where.includes('greater_than')).length
+  const markerQueries = (log: { collection: string; where: string }[]) => log.filter((q) => q.collection === 'files' && q.where.includes('"name":{"like":"project.godot"}')).length
+
+  it('a FuncGodot map page with texture names scans the scenes exactly once, and has its links at once', async () => {
+    const log: { collection: string; where: string }[] = []
+    const { source, links } = await getFilePageWithLinks(recording(log), (await fileDoc(MAP)) as never)
+    expect(source?.kind).toBe('quake-map')
+    expect(links && 'view' in links ? links.view.links.map((l) => l.relPath) : links).toEqual(LINKED_TO_LEVEL)
+    expect(sceneScans(log)).toBe(1)
+    expect(markerQueries(log)).toBe(1)
+  })
+
+  /** What the browser does when the page says so: it asks the route. */
+  const ask = async (id: string | number, from: Payload = payload) => {
+    const response = await handleQuakeLinks(from, String(id))
+    return { status: response.status, headers: response.headers, body: (await response.json()) as { view?: QuakeLinksView | null; error?: string } }
+  }
+
+  it("searches again, from the route, when the preview's search failed", async () => {
+    let failed = false
+    const failingOnce = new Proxy(payload, {
+      get(target, name) {
+        const value = Reflect.get(target, name) as unknown
+        if (typeof value !== 'function') return value
+        const bound = (value as (a: unknown) => unknown).bind(target)
+        if (name !== 'find') return bound
+        return (args: { collection: string; where?: unknown }) => {
+          if (!failed && JSON.stringify(args.where ?? {}).includes('"ext":{"equals":"tscn"}')) {
+            failed = true
+            return Promise.reject(new Error('busy'))
+          }
+          return bound(args)
+        }
+      },
+    })
+    const doc = await fileDoc(MAP)
+    const { links } = await getFilePageWithLinks(failingOnce, doc as never)
+    expect(failed).toBe(true)
+    expect(links).toEqual({ finding: 'scenes' })
+    expect((await ask(doc.id)).body.view!.links.map((l) => l.relPath)).toEqual(LINKED_TO_LEVEL)
+  })
+
+  it('does not search on the page when the preview did not: a scene is asked about afterwards', async () => {
+    const log: { collection: string; where: string }[] = []
+    const { links } = await getFilePageWithLinks(recording(log), (await fileDoc('game/scenes/by-uid.tscn')) as never)
+    expect(links).toEqual({ finding: 'maps' })
+    // No .map.import and no project.godot was looked for: the page did not run the lookup.
+    expect(log.filter((q) => q.where.includes('.map.import') || q.where.includes('project.godot'))).toEqual([])
+  })
+
+  const pending = async (rel: string) => filePageQuakeLinks(payload, (await fileDoc(rel)) as never, null)
+
+  it.each([MAP, 'game/maps/copy_a.map', 'game/maps/Cafe\u0301/niv\u00e9.map', 'game/maps/Cased.map', 'game/maps/other.map'])('says it is looking for scenes where a .map.import is beside the map: %s', async (rel) => {
+    expect(await pending(rel)).toEqual({ finding: 'scenes' })
+  })
+
+  it.each(['game/maps/plain.map', 'game/web/app.js.map', 'game/scenes/no-node.tscn', 'game/res.tres', 'game/project.godot'])('shows no placeholder for %s, which cannot have links', async (rel) => {
+    expect(await pending(rel)).toBeNull()
+  })
+
+  it('asks one query to tell whether there can be links', async () => {
+    for (const rel of [MAP, 'game/maps/plain.map', 'game/scenes/by-uid.tscn', 'game/scenes/no-node.tscn']) {
+      const log: { collection: string; where: string }[] = []
+      await filePageQuakeLinks(recording(log), (await fileDoc(rel)) as never, null)
+      expect(log, rel).toHaveLength(1)
+    }
+  })
+
+  it('still looks when a record cannot say: an import that could not be read, a scene row that is not current', async () => {
+    await whileStatus(`${MAP}.import`, 'error', async () => expect(await pending(MAP)).toEqual({ finding: 'scenes' }))
+    for (const data of [{ error: 'godot: broken' }, { checksum: 'sha256:00' }, { analyzerVersion: 1 }]) {
+      await whileRow('game/scenes/no-node.tscn', data, async () => expect(await pending('game/scenes/no-node.tscn')).toEqual({ finding: 'maps' }))
+    }
+  })
+
+  it('a failing check shows the placeholder and leaves the rest to the route, never a broken page', async () => {
+    const broken = new Proxy(payload, {
+      get: (target, name) => (name === 'find' ? () => Promise.reject(new Error('C:/Users/nobody/db is locked')) : Reflect.get(target, name)),
+    })
+    await expect(filePageQuakeLinks(broken, (await fileDoc(MAP)) as never, null)).resolves.toEqual({ finding: 'scenes' })
+    const answer = await ask((await fileDoc(MAP)).id, broken)
+    expect(answer.status).toBe(500)
+    expect(answer.body).toEqual({ error: 'could not look for linked files' })
+  })
+
+  it('answers the route with the view, uncached, and refuses what is no file', async () => {
+    const found = await ask((await fileDoc('game/scenes/by-uid.tscn')).id)
+    expect(found.status).toBe(200)
+    expect(found.headers.get('cache-control')).toBe('no-store')
+    expect(found.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(found.headers.get('cross-origin-resource-policy')).toBe('same-origin')
+    expect(found.body.view!.links.map((l) => l.relPath)).toEqual([MAP])
+    expect(JSON.stringify(found.body)).not.toContain(path.basename(env.base))
+    expect((await ask((await fileDoc('game/project.godot')).id)).body).toEqual({ view: null })
+    for (const bad of ['abc', '1.5', '-1', '999999999', '1'.repeat(40)]) {
+      const refused = await handleQuakeLinks(payload, bad)
+      expect(refused.status, bad).toBe(404)
+      expect(await refused.json()).toEqual({ error: 'not found' })
+    }
+  })
+
+  it('has a read-only route', () => {
+    const route = fs.readFileSync(path.resolve('src/app/(frontend)/files/[id]/quake-links/route.ts'), 'utf8')
+    expect(route).toContain('handleQuakeLinks(payload, id)')
+    expect(route).toContain("export const dynamic = 'force-dynamic'")
+    expect([...route.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1])).toEqual(['GET'])
+    expect(route).not.toContain('sharedFileAccess')
   })
 })
 

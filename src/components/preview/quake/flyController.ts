@@ -74,6 +74,8 @@ export type FlyEvent =
   | { type: 'spawn'; index: number; count: number; entered: boolean }
   /** The camera went to an entity of the list. */
   | { type: 'goto'; name: string; entered: boolean; note?: string }
+  /** The camera went to a place picked on the overview: it is there, looking level. */
+  | { type: 'place'; entered: boolean }
   /** "Go to" was asked for while there is no picture. */
   | { type: 'unavailable' }
   /** There is no picture (the graphics context is lost), or there is one again. */
@@ -253,15 +255,25 @@ export class FlyController {
     if (changed) this.emit({ type: 'suspended', suspended, mode: this.state })
   }
 
-  /** "Go to" of the entity list: paused fly at `pose`, with no lock and without moving focus. */
+  /** "Go to" of the entity list: paused fly at `pose`, looking at the entity. */
   goTo(pose: Pose, name: string, note = ''): void {
+    this.arrive(pose, (entered) => ({ type: 'goto', name, entered, ...(note ? { note } : {}) }))
+  }
+
+  /** A click on the overview: paused fly at `pose`. */
+  goToPlace(pose: Pose): void {
+    this.arrive(pose, (entered) => ({ type: 'place', entered }))
+  }
+
+  /** Paused fly at `pose`, with no lock and without moving focus. */
+  private arrive(pose: Pose, said: (entered: boolean) => FlyEvent): void {
     if (this.suspended) return this.emit({ type: 'unavailable' })
     this.release()
     this.view = copy(pose)
     this.flown = true
     const entered = this.state === 'orbit'
     if (entered) this.setMode('fly-paused')
-    this.emit({ type: 'goto', name, entered, ...(note ? { note } : {}) })
+    this.emit(said(entered))
     this.draw()
   }
 
