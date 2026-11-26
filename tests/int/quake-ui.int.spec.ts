@@ -464,7 +464,7 @@ describe('the texture sheet of a .wad page', () => {
     expect(t.workers[0]!.sent[0]).not.toHaveProperty('paletteUrl', expect.any(String))
     const placeholders = entry('wall', { pixels: { width: 8, height: 8, rgba: new Uint8ClampedArray(256), cutout: false, colours: 'placeholder' } })
     await t.answer({ ok: true, sheet: sheet({ palette: 'none', entries: [placeholders] }) })
-    expect(one('quake-palette-banner').textContent).toContain('No palette found: colours are placeholders.')
+    expect(one('quake-palette-banner').textContent).toContain('No palette found, so colours are placeholders.')
     expect(one('quake-palette-banner').textContent).toContain('WAD’s folder')
   })
 
@@ -490,7 +490,28 @@ describe('the texture sheet of a .wad page', () => {
     await t.show()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     await act(async () => void t.workers[0]!.onerror?.({} as ErrorEvent))
-    expect(document.querySelector('[role="alert"]')!.textContent).toContain('Could not preview')
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe('Could not preview this file. Reload the page to try again.')
+    expect(all('quake-loading')).toHaveLength(0)
+  })
+
+  it('keeps one live region from "Reading the WAD" to the result, so that the result is announced', async () => {
+    const t = harness()
+    await t.show()
+    const region = one('quake-loading')
+    expect(region.textContent).toBe('Reading the WAD…')
+    await t.answer({ ok: true, sheet: sheet() })
+    expect(region.isConnected, 'the same node').toBe(true)
+    expect(region.getAttribute('role')).toBe('status')
+    expect(region.textContent).toBe('WAD2 texture archive: 2 textures listed.')
+    expect(all('quake-loading')).toHaveLength(0)
+  })
+
+  it('names the scrolling list of tiles, and puts a checker behind the pictures', async () => {
+    const t = harness()
+    await t.show()
+    await t.answer({ ok: true, sheet: sheet() })
+    expect(one('quake-texture').closest('ul')!.getAttribute('aria-label')).toBe('Textures')
+    expect(one('quake-texture-picture').getAttribute('style')).toContain('gradient')
   })
 
   it('ends the worker on another source and on unmount, and forgets the old sheet at once', async () => {

@@ -582,7 +582,7 @@ test('without a palette file the banner says so, and the colours are placeholder
   await openMap(BARE_WAD_MAP)
   await mode('orbit')
   await expect(page.getByTestId('quake-palette-banner')).toBeVisible()
-  await expect(page.getByTestId('quake-palette-banner')).toContainText('No palette found: colours are placeholders.')
+  await expect(page.getByTestId('quake-palette-banner')).toContainText('No palette found, so some colours are placeholders.')
   await expect(page.getByTestId('quake-palette-banner')).toContainText('gfx/palette.lmp')
   await poll(() => countOf(PLACEHOLDER_FLOOR), 'the floor in its placeholder colour').toBeGreaterThan(500)
   expect(await countOf(WAD_FLOOR_COLOUR), 'not the palette’s colour').toBeLessThan(50)
@@ -609,7 +609,7 @@ test('a .wad file has a texture sheet of its own, drawn without WebGL', async ()
 
   await page.goto(`${base}/files/${(await fileByPath(page, base, BARE_WAD2_FILE)).id}`)
   await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 * TIMEOUT_SCALE })
-  await expect(page.getByTestId('quake-palette-banner')).toContainText('No palette found: colours are placeholders.')
+  await expect(page.getByTestId('quake-palette-banner')).toContainText('No palette found, so colours are placeholders.')
   await expect.poll(pixel).toEqual([...PLACEHOLDER_FLOOR, 255])
 })
 

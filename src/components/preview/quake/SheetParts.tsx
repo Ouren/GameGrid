@@ -13,6 +13,8 @@ import { unusableButton } from './uiStyles'
 import { isPixelImage, shrinkRgba } from './wadImages'
 
 const TILE = 64
+/** Shows through the see-through texels of a cut-out; an opaque picture covers it. */
+const CHECKER: CSSProperties = { backgroundImage: 'repeating-conic-gradient(#8887 0% 25%, transparent 0% 50%)', backgroundSize: '8px 8px' }
 const frame: CSSProperties = { width: TILE, height: TILE, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #8888', borderRadius: 4 }
 const errorTile: CSSProperties = { ...frame, border: '2px dashed #c92a2a', fontSize: '0.7rem', textAlign: 'center', lineHeight: 1.2 }
 
@@ -42,7 +44,7 @@ function Picture({ image }: { image: DecodedImage }) {
       canvas.width = 0
     }
   }, [image])
-  return <canvas ref={ref} aria-hidden="true" data-testid="quake-texture-picture" />
+  return <canvas ref={ref} aria-hidden="true" data-testid="quake-texture-picture" style={CHECKER} />
 }
 
 const line: CSSProperties = { display: 'block', fontSize: '0.85rem' }
@@ -154,7 +156,7 @@ export function SheetTiles({ list, imageOf, empty, markOf, onChoose, filterRef, 
         {sheetSummary(page, matches.length, list.length, empty)}
       </p>
       {children}
-      <ul key={`${page.page}:${applied}`} style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 420, overflow: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 6 }}>
+      <ul key={`${page.page}:${applied}`} aria-label="Textures" style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 420, overflow: 'auto', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 6 }}>
         {page.shown.map((texture) => (
           <Tile key={texture.index} texture={texture} image={imageOf(texture)} mark={markOf?.(texture) ?? null} onChoose={onChoose && (() => onChoose(texture))} />
         ))}

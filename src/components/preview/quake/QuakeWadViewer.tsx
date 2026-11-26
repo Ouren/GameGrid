@@ -19,10 +19,9 @@ import { paletteBanner, wadSheetNotes } from './wadNotes'
 
 type WadSource = Extract<PreviewSource, { kind: 'quake-wad' }>
 
-function Sheet({ source, sheet, onRendered, onEmpty }: { source: WadSource; sheet: WadSheet; onRendered: () => void; onEmpty?: () => void }) {
+function Sheet({ sheet, onRendered, onEmpty }: { sheet: WadSheet; onRendered: () => void; onEmpty?: () => void }) {
   const { list, images } = useMemo(() => wadSheetTextures(sheet), [sheet])
   const notes = useMemo(() => wadSheetNotes(sheet), [sheet])
-  const banner = paletteBanner(sheet.palette, source.paletteUnsearched === true, 'WAD', sheet.entries.some((e) => e.pixels?.colours === 'placeholder'))
   const pictures = images.size
   const lost = sheet.flavour === null
 
@@ -34,25 +33,25 @@ function Sheet({ source, sheet, onRendered, onEmpty }: { source: WadSource; shee
 
   if (lost) {
     return (
-      <div data-testid="quake-wad-viewer">
-        <div role="alert">
-          Could not read this WAD file.
-          <WadNoteList notes={notes} />
-        </div>
+      <div role="alert">
+        Could not read this WAD file.
+        <WadNoteList notes={notes} />
       </div>
     )
   }
   return (
-    <div data-testid="quake-wad-viewer">
-      <PaletteBanner text={banner} />
-      <p style={{ margin: '0 0 4px' }}>
-        {sheet.flavour} texture archive: {sheet.entries.length.toLocaleString('en-US')} {sheet.entries.length === 1 ? 'texture' : 'textures'} listed.
-      </p>
-      <SheetTiles list={list} empty="This WAD has no textures that can be shown." imageOf={(texture) => images.get(texture.index)}>
-        <WadNoteList notes={notes} />
-      </SheetTiles>
-    </div>
+    <SheetTiles list={list} empty="This WAD has no textures that can be shown." imageOf={(texture) => images.get(texture.index)}>
+      <WadNoteList notes={notes} />
+    </SheetTiles>
   )
+}
+
+const bannerOf = (source: WadSource, sheet: WadSheet) =>
+  sheet.flavour === null ? null : paletteBanner(sheet.palette, source.paletteUnsearched === true, 'WAD', sheet.entries.some((e) => e.pixels?.colours === 'placeholder'))
+
+function summaryOf(sheet: WadSheet): string {
+  if (sheet.flavour === null) return ''
+  return `${sheet.flavour} texture archive: ${sheet.entries.length.toLocaleString('en-US')} ${sheet.entries.length === 1 ? 'texture' : 'textures'} listed.`
 }
 
 interface Props {
@@ -86,13 +85,16 @@ export function QuakeWadViewer({ source, onRendered, onEmpty, createWorker }: Pr
     return () => abort.abort()
   }, [key, createWorker])
 
-  if (failedKey === key) return <p role="alert">Could not preview this file. The Analysis section may say why.</p>
-  if (loaded?.key !== key) {
-    return (
-      <p role="status" data-testid="quake-loading">
-        Reading the WAD…
+  if (failedKey === key) return <p role="alert">Could not preview this file. Reload the page to try again.</p>
+  const sheet = loaded?.key === key ? loaded.sheet : null
+  return (
+    <div data-testid={sheet ? 'quake-wad-viewer' : undefined}>
+      {sheet && <PaletteBanner text={bannerOf(source, sheet)} />}
+      {/* One node from the wait to the result: a region that arrives with its text is not announced. */}
+      <p role="status" data-testid={sheet ? undefined : 'quake-loading'} style={{ margin: '0 0 4px' }}>
+        {sheet ? summaryOf(sheet) : 'Reading the WAD…'}
       </p>
-    )
-  }
-  return <Sheet key={key} source={source} sheet={loaded.sheet} onRendered={onRendered} onEmpty={onEmpty} />
+      {sheet && <Sheet key={key} sheet={sheet} onRendered={onRendered} onEmpty={onEmpty} />}
+    </div>
+  )
 }

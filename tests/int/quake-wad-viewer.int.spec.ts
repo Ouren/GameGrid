@@ -454,7 +454,7 @@ describe('what is said about the WADs', () => {
   it('names the WADs that are missing and those not searched', () => {
     const said = text(source({ wads: [], missingWads: ['gone.wad', 'x.wad'], unsearchedWads: ['y.pk3'], wadSearchStopped: true }), null)
     expect(said).toContain('WAD files not found: gone.wad, x.wad.')
-    expect(said).toContain('Not searched for: y.pk3.')
+    expect(said).toContain('Not searched for, as it is not a .wad file name: y.pk3.')
     expect(said).toContain('stopped early')
     expect(said).not.toContain('not shown yet')
   })
@@ -483,9 +483,25 @@ describe('what is said about the WADs', () => {
     expect(text(source({ wads: [{ name: 'one.wad', url: '/files/1/raw', afterUnsearched: true }] }), report([outcome('one.wad', 'read')], [0]))).toContain('compiler')
   })
 
+  it('says why a name was not searched for when it is not a .wad file name', () => {
+    const said = text(source({ wads: [], unsearchedWads: ['far.wad', 'base', 'y.pk3'], wadSearchStopped: true }), null)
+    expect(said).toContain('Not searched for: far.wad.')
+    expect(said).toContain('Not searched for, as they are not .wad file names: base, y.pk3.')
+  })
+
+  it('says to rescan when a WAD of the map could not be read', () => {
+    expect(text(source(), report([outcome('one.wad', 'failed')]))).toContain('one.wad could not be read, so none of its textures is shown. Rescan the folder, then reload.')
+  })
+
+  it('speaks of one duplicate and of several, and says when the list of names is cut', () => {
+    expect(text(source(), report([outcome('one.wad', 'read', { duplicates: 1, duplicateNames: ['Wall'] })], [0]))).toContain('one.wad holds 1 texture whose name it already has, ignoring case (Wall);')
+    const many = Array.from({ length: 20 }, (_, i) => 'n' + i)
+    expect(text(source(), report([outcome('one.wad', 'read', { duplicates: 25, duplicateNames: many })], [0]))).toContain('n19, and 5 more);')
+  })
+
   it('flags duplicate names, textures that could not be decoded and the memory limit', () => {
     const said = text(source(), report([outcome('one.wad', 'read', { duplicates: 2, duplicateNames: ['Wall', 'WALL'], unusable: 3 })], [0], { overBudget: ['a', 'b'] }))
-    expect(said).toContain('one.wad holds 2 textures under a name it already has')
+    expect(said).toContain('one.wad holds 2 textures whose names it already has')
     expect(said).toContain('Wall, WALL')
     expect(said).toContain('3 textures in one.wad could not be decoded')
     expect(said).toContain('2 WAD textures did not fit the memory limit')
@@ -495,12 +511,14 @@ describe('what is said about the WADs', () => {
     expect(paletteBanner('used', false, 'map', false)).toBeNull()
     expect(paletteBanner('not-needed', false, 'map', false)).toBeNull()
     expect(paletteBanner('none', false, 'map', false), 'nothing was drawn in placeholder colours').toBeNull()
-    const none = paletteBanner('none', false, 'map', true)!
-    expect(none).toMatch(/^No palette found: colours are placeholders\./)
-    for (const words of ['palette.lmp', 'gfx/palette.lmp', '768 bytes', 'the map’s folder', '4 folders above', 'Settings is not possible yet']) expect(none).toContain(words)
-    expect(paletteBanner('none', false, 'WAD', true)).toContain('the WAD’s folder')
-    expect(paletteBanner('none', true, 'map', true)).toContain('stopped early')
-    expect(paletteBanner('unusable', false, 'map', true)).toMatch(/^The palette file could not be used: colours are placeholders\./)
+    const how = (folder: string) =>
+      'For the real colours, add your game’s palette.lmp (768 bytes) to the ' + folder + ' folder or a gfx folder in it, or up to 4 folders above in the same folder source. Then rescan the folder and reload this page. Palettes under a folder named addons are ignored.'
+    // On a map some pictures may still be right (a WAD3 has its own colours); a WAD2 sheet has none.
+    expect(paletteBanner('none', false, 'map', true)).toBe('No palette found, so some colours are placeholders. ' + how('map’s'))
+    expect(paletteBanner('none', false, 'WAD', true)).toBe('No palette found, so colours are placeholders. ' + how('WAD’s'))
+    expect(paletteBanner('none', true, 'map', true)).toBe('No palette found, so some colours are placeholders. The search for a palette stopped early, so reloading may find one. ' + how('map’s'))
+    expect(paletteBanner('unusable', false, 'map', true)).toBe('The palette file could not be used, so some colours are placeholders. ' + how('map’s'))
+    expect(paletteBanner('unusable', false, 'WAD', true)).toBe('The palette file could not be used, so colours are placeholders. ' + how('WAD’s'))
   })
 
   it('says what a WAD sheet leaves out', () => {
@@ -508,6 +526,28 @@ describe('what is said about the WADs', () => {
     const said = wadSheetNotes(sheet).map((n) => n.text).join('\n')
     expect(said).toContain('a limit')
     expect(said).toContain('12 more textures are not listed')
-    expect(said).toContain('3 other lumps')
+    expect(said).toContain('3 other lumps (not a texture, or compressed) are not shown.')
+    expect(wadSheetNotes({ ...sheet, otherLumps: 1 }).map((n) => n.text).join('\n')).toContain('1 other lump (not a texture, or compressed) is not shown.')
+  })
+
+  it.each([
+    ['failed', 'could not be read', 'Rescan the folder, then reload.'],
+    ['changed', 'changed while it was read', 'Rescan the folder, then reload.'],
+    ['limit', 'a limit on reading', 'Reload the page to try again.'],
+    ['time', 'took too long', 'Reload the page to try again.'],
+  ] as const)('says that none is shown, and what to do, when a WAD that was %s never opened', (state, why, next) => {
+    const said = wadSheetNotes({ flavour: null, state, entries: [], omitted: 0, otherLumps: 0, palette: 'not-needed', decodedBytes: 0 }).map((n) => n.text).join('\n')
+    expect(said).toContain(why)
+    expect(said).toContain('none of its textures is shown. ' + next)
+    expect(said).not.toContain('some of its textures')
+  })
+
+  it('counts the tiles that have no picture', () => {
+    const entry = (problem: 'bad' | 'over-budget') => ({ name: 'x', width: null, height: null, duplicate: false, pixels: null, problem })
+    const said = (problems: ('bad' | 'over-budget')[]) =>
+      wadSheetNotes({ flavour: 'WAD2', state: 'read', entries: problems.map(entry), omitted: 0, otherLumps: 0, palette: 'used', decodedBytes: 0 }).map((n) => n.text).join('\n')
+    expect(said(['bad'])).toBe('1 texture could not be decoded.')
+    expect(said(['bad', 'bad', 'over-budget', 'over-budget'])).toBe('2 textures could not be decoded.\n2 textures did not fit the memory limit for textures.')
+    expect(said(['over-budget'])).toBe('1 texture did not fit the memory limit for textures.')
   })
 })
