@@ -53,7 +53,7 @@ describe('validateTask', () => {
     await refused(create('tasks', { project: p.id, title: '   ' }), /title is required/)
     await refused(create('tasks', { project: p.id, title: 'x'.repeat(257) }), /at most 256/)
     await refused(create('tasks', { project: p.id, title: 'bad\u0007bell' }), /not allowed/)
-    await refused(create('tasks', { project: p.id, title: 'sneaky ‮ txt' }), /not allowed/)
+    await refused(create('tasks', { project: p.id, title: 'sneaky \u202e txt' }), /not allowed/)
   })
 
   it('checks the title only when it changes (an old long title never blocks a status change)', async () => {

@@ -49,11 +49,11 @@ const mkProject = async () => (await payload.create({ collection: 'projects', da
 const doc = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })
 
 describe('tasks_fts', () => {
-  it('exists after a fresh install, as the last migration Payload recorded', async () => {
+  it('exists after a fresh install, recorded by Payload with every other migration', async () => {
     expect(await tables()).toContain('tasks_fts')
-    expect(migrations.at(-1)!.name).toBe('20261125_080000_task_search')
     const ran = async () => (await payload.find({ collection: 'payload-migrations', limit: 0, pagination: false, depth: 0 })).docs.map((d) => d.name)
     const first = await ran()
+    expect(first).toEqual(expect.arrayContaining(migrations.map((m) => m.name)))
     expect(first).toContain('20261125_080000_task_search')
     // Running the migrations again (every app start does) changes nothing.
     await payload.db.migrate({ migrations: migrations as never })

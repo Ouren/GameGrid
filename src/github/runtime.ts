@@ -6,6 +6,7 @@
 import type { Payload } from 'payload'
 
 import { createGithubAdapter } from './adapter'
+import { getGithubBudget } from './budget'
 import { createGithubPoller } from './poller'
 import type { GithubPoller, PollerStatus } from './poller'
 import type { GitHubBroker, SignInStart } from './broker'
@@ -27,8 +28,10 @@ export interface StartGithubOptions {
 
 export function startGithubPolling(payload: Payload, opts: StartGithubOptions): GitHostAdapter {
   stopGithubPolling()
-  const adapter = createGithubAdapter({ broker: opts.broker })
-  const poller = createGithubPoller({ payload, adapter, intervalMs: opts.intervalMs })
+  // The broker makes every call (D6); the poller shares the one rate budget with issue sync (§4.3).
+  const budget = getGithubBudget()
+  const adapter = createGithubAdapter({ broker: opts.broker, budget })
+  const poller = createGithubPoller({ payload, adapter, budget, intervalMs: opts.intervalMs })
   G.__ggGithub = { poller, adapter, broker: opts.broker }
   poller.start()
   return adapter

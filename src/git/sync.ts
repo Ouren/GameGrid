@@ -253,6 +253,7 @@ export async function linkCommitsToVersions(payload: Payload, repoId: string): P
         for (const vid of fileToVersions.get(joinRel(rootRel, p)) ?? []) add(vid, c, 'files')
       }
       for (const ref of ((c.explicitRefs as string[]) ?? explicitRefs(String(c.message ?? '')))) {
+        if (!ref.startsWith('GG-')) continue // GGT- names a task, not a version
         const vid = ref.slice(3)
         if (versionIds.has(vid)) add(vid, c, 'explicit')
       }

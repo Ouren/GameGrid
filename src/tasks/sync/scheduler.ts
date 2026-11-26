@@ -1,0 +1,205 @@
+/**
+ * The task sync scheduler (docs/contracts/tasks-t2.md §4.3), on the pattern of src/github/poller.ts:
+ * one pass at a time, each connection on its own `pollSec`, a per-connection wait after errors with
+ * exponential back-off, a pause after 3 failures, a daily reconcile, and the shared GitHub budget.
+ * Runs only while the app is open; nothing starts by itself (step S4 wires it to the real broker).
+ *
+ *  - Every pass, timer or "Sync now", runs through ONE queue, so a connection is never synced twice
+ *    at the same time (review 2).
+ *  - A rate limit is a wait until GitHub's retry time (at least 60 s), never a failure (review 1).
+ *  - Reconcile errors are separate from sync failures and never pause a connection (review 13).
+ * Server only.
+ */
+
+import { ProviderError } from '../providers/types'
+import { COLLECTIONS, reconcile, syncConnection, type EngineDeps, type SyncResult } from './engine'
+
+export const TICK_MS = 30_000
+export const MAX_FAILURES = 3
+export const RECONCILE_EVERY_MS = 24 * 3600_000
+/** The least a rate limit waits, whatever GitHub's headers say. */
+export const MIN_RATE_WAIT_MS = 60_000
+
+/** What the scheduler reads from the shared budget (Connections' src/github/budget.ts). */
+export interface BudgetLike {
+  /** ms to wait before the next call; 0 when free. */
+  waitMs(now?: Date): number
+  /** Poll-interval multiplier: 1 normally, more when the budget runs low. */
+  stretch(now?: Date): number
+}
+
+const freeBudget: BudgetLike = { waitMs: () => 0, stretch: () => 1 }
+
+export interface SchedulerDeps extends EngineDeps {
+  budget?: BudgetLike
+  tickMs?: number
+  /** Injected for tests; defaults to setTimeout. Must return a cancel function. */
+  schedule?: (fn: () => void, ms: number) => () => void
+}
+
+export interface ConnectionStatus {
+  waitingUntil?: string
+  failures: number
+  lastReconcileAt?: string
+  lastReconcileError?: string
+  last?: SyncResult
+}
+
+type Conn = Record<string, unknown> & { id: number }
+
+export function createTaskSyncScheduler(deps: SchedulerDeps) {
+  const now = deps.now ?? (() => new Date())
+  const budget = deps.budget ?? freeBudget
+  const tickMs = deps.tickMs ?? TICK_MS
+  const schedule =
+    deps.schedule ??
+    ((fn, ms) => {
+      const t = setTimeout(fn, ms)
+      t.unref?.()
+      return () => clearTimeout(t)
+    })
+  const status = new Map<number, ConnectionStatus>()
+  let running = false
+  let cancel: (() => void) | undefined
+  /** The one queue every pass goes through. */
+  let queue: Promise<unknown> = Promise.resolve()
+  let ticking = false
+
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = queue.then(fn, fn)
+    queue = next.catch(() => undefined)
+    return next
+  }
+
+  const statusOf = (id: number) => {
+    let s = status.get(id)
+    if (!s) status.set(id, (s = { failures: 0 }))
+    return s
+  }
+
+  const setState = (id: number, state: string) =>
+    deps.payload.update({ collection: COLLECTIONS.connections as never, id, data: { state } as never, depth: 0 }).catch(() => undefined)
+
+  function waitFor(s: ConnectionStatus, retryAt: string | Date | undefined, t: Date) {
+    const at = retryAt ? new Date(retryAt).getTime() : 0
+    s.waitingUntil = new Date(Math.max(Number.isFinite(at) ? at : 0, t.getTime() + MIN_RATE_WAIT_MS)).toISOString()
+  }
+
+  async function failed(id: number, s: ConnectionStatus, t: Date) {
+    s.failures++
+    s.waitingUntil = new Date(t.getTime() + tickMs * 2 ** (s.failures - 1)).toISOString()
+    if (s.failures >= MAX_FAILURES) await setState(id, 'paused')
+  }
+
+  /** Runs inside the queue only. */
+  async function runOne(conn: Conn, force: boolean): Promise<void> {
+    const s = statusOf(conn.id)
+    const t = now()
+    if (!force) {
+      if (conn.state === 'paused' || conn.state === 'needs-signin' || conn.state === 'polling') return
+      if (s.waitingUntil && new Date(s.waitingUntil) > t) return
+      const last = conn.lastPolledAt ? new Date(String(conn.lastPolledAt)).getTime() : 0
+      const every = Math.max(60, Number(conn.pollSec ?? 300)) * 1000 * budget.stretch(t)
+      if (t.getTime() - last < every) return
+    }
+    let r: SyncResult
+    try {
+      r = await syncConnection(deps, conn.id)
+    } catch (e) {
+      // The pass threw after marking the connection 'polling': clear that, or every later tick would
+      // skip it as busy (lead S1 verification). 'error' is retried and counts toward the pause.
+      await setState(conn.id, 'error')
+      if (e instanceof ProviderError && e.kind === 'rate_limited') {
+        waitFor(s, e.retryAt, t)
+        return
+      }
+      await failed(conn.id, s, t)
+      return
+    }
+    s.last = r
+    if (r.state === 'waiting') {
+      waitFor(s, r.retryAt, t) // waiting is not a failure
+      return
+    }
+    if (r.state === 'error') {
+      await failed(conn.id, s, t)
+      return
+    }
+    if (r.state !== 'idle') return // needs-signin, paused, gone: nothing more to do
+    s.failures = 0
+    delete s.waitingUntil
+    if (!s.lastReconcileAt || t.getTime() - new Date(s.lastReconcileAt).getTime() >= RECONCILE_EVERY_MS) {
+      // Reconcile on its own: its errors never count as sync failures, and it is not retried every pass.
+      s.lastReconcileAt = t.toISOString()
+      try {
+        await reconcile(deps, conn.id)
+        delete s.lastReconcileError
+      } catch (e) {
+        s.lastReconcileError = e instanceof ProviderError ? e.kind : 'internal'
+        if (e instanceof ProviderError && e.kind === 'rate_limited') waitFor(s, e.retryAt, t)
+      }
+    }
+  }
+
+  const connections = async () =>
+    (await deps.payload.find({ collection: COLLECTIONS.connections as never, limit: 0, pagination: false, depth: 0 })).docs as unknown as Conn[]
+
+  /** One pass over every due connection, through the queue. A second tick while one is queued is skipped. */
+  async function tick(): Promise<void> {
+    if (ticking) return
+    ticking = true
+    try {
+      await serial(async () => {
+        if (budget.waitMs(now()) > 0) return
+        for (const c of await connections()) {
+          if (budget.waitMs(now()) > 0) return
+          await runOne(c, false)
+        }
+      })
+    } finally {
+      ticking = false
+    }
+  }
+
+  /** "Sync now": resumes a paused or failing connection and polls it, through the same queue. */
+  async function syncNow(connectionId: number): Promise<SyncResult | undefined> {
+    return serial(async () => {
+      status.set(connectionId, { failures: 0, lastReconcileAt: status.get(connectionId)?.lastReconcileAt })
+      await deps.payload.update({ collection: COLLECTIONS.connections as never, id: connectionId, data: { state: 'idle' } as never, depth: 0 })
+      const conn = (await deps.payload.findByID({ collection: COLLECTIONS.connections as never, id: connectionId, depth: 0 })) as unknown as Conn
+      await runOne(conn, true)
+      return statusOf(connectionId).last
+    })
+  }
+
+  function loop() {
+    if (!running) return
+    cancel = schedule(() => {
+      void tick()
+        .catch(() => undefined)
+        .finally(loop)
+    }, tickMs)
+  }
+
+  return {
+    tick,
+    syncNow,
+    status: (id: number): ConnectionStatus => ({ ...statusOf(id) }),
+    /** Starts the timer. A 'polling' state left by an earlier run of the app is cleared first. */
+    async start() {
+      if (running) return
+      running = true
+      await serial(async () => {
+        for (const c of await connections()) if (c.state === 'polling') await setState(c.id, 'idle')
+      })
+      loop()
+    },
+    stop() {
+      running = false
+      cancel?.()
+      cancel = undefined
+    },
+  }
+}
+
+export type TaskSyncScheduler = ReturnType<typeof createTaskSyncScheduler>

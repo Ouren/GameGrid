@@ -7,6 +7,7 @@ import type { CollectionBeforeChangeHook, CollectionBeforeValidateHook, Collecti
 import { ValidationError } from 'payload'
 
 import { labelHooks, milestoneHooks } from '../tasks/hooks'
+import { taskSyncCollections } from './TaskSync'
 
 const open = { read: () => true, create: () => true, update: () => true, delete: () => true }
 
@@ -137,7 +138,9 @@ export const TaskEvents: CollectionConfig = {
     // Any value: a status is a bare string, which the default JSON check refuses. Only the server writes.
     { name: 'from', type: 'json', validate: () => true },
     { name: 'to', type: 'json', validate: () => true },
+    /** Where the change came from. A synced change ('github') has no profile. */
+    { name: 'source', type: 'select', options: ['local', 'github'], defaultValue: 'local' },
   ],
 }
 
-export const taskCollections: CollectionConfig[] = [Milestones, TaskLabels, TaskEvents]
+export const taskCollections: CollectionConfig[] = [Milestones, TaskLabels, TaskEvents, ...taskSyncCollections]

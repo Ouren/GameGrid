@@ -27,7 +27,8 @@ export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, 
 
 /** Writes task-events rows: one per changed field on update (none for a no-op), one `create` row on create. */
 export const tasksAfterChange: CollectionAfterChangeHook = async ({ doc, previousDoc, operation, req }) => {
-  const rows = operation === 'create' ? [{ field: 'create', from: null, to: null }] : diffTask(previousDoc ?? {}, doc)
+  const keepOld = (req.context as { ggKeepOld?: unknown } | undefined)?.ggKeepOld === true
+  const rows = operation === 'create' ? [{ field: 'create', from: null, to: null }] : diffTask(previousDoc ?? {}, doc, { keepOld })
   await writeTaskEvents(req.payload, req, doc, rows)
   return doc
 }
@@ -53,6 +54,10 @@ export const tasksBeforeDelete: CollectionBeforeDeleteHook = async ({ id, req })
   } finally {
     if (before === undefined) delete ctx[TASK_DELETE_CONTEXT]
     else ctx[TASK_DELETE_CONTEXT] = before
+  }
+  // A linked task's link goes with it (T2 contract §1). The remote issue is never touched.
+  if ((req.payload.collections as Record<string, unknown>)['task-links']) {
+    await req.payload.delete({ collection: 'task-links' as never, where: { task: { equals: id } } as never, req })
   }
 }
 

@@ -1,0 +1,121 @@
+/**
+ * Connected issue trackers (docs/contracts/tasks-t2.md §1): a project's connection, the local
+ * mirror of the polled issues and pull requests, and the link from a task to one of them. REST can
+ * only read these; src/tasks writes them through the local API. No token is ever stored here.
+ * Deletes are explicit: src/tasks removes link and mirror rows before a task or a connection.
+ */
+import type { SQLiteSchemaHook } from '@payloadcms/db-sqlite'
+import type { CollectionConfig } from 'payload'
+
+const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
+
+export const TaskConnections: CollectionConfig = {
+  slug: 'task-connections',
+  admin: { defaultColumns: ['project', 'provider', 'state', 'lastPolledAt'] },
+  access: readOnly,
+  indexes: [{ fields: ['project', 'provider'], unique: true }],
+  fields: [
+    { name: 'project', type: 'relationship', relationTo: 'projects', required: true },
+    { name: 'provider', type: 'select', options: ['github'], required: true },
+    /** The broker's id for the account. Never a token. */
+    { name: 'accountId', type: 'text', required: true },
+    /** The GitHub user id when connected. */
+    { name: 'accountUserId', type: 'number' },
+    /** [{ fullName: 'owner/name', repoId }], picked by the user. */
+    { name: 'repos', type: 'json', defaultValue: [] },
+    { name: 'mode', type: 'select', options: ['read'], defaultValue: 'read', required: true },
+    { name: 'pollSec', type: 'number', defaultValue: 300, min: 60, required: true },
+    /** [{ login, profile }]. Logins only, never emails. */
+    { name: 'loginMap', type: 'json', defaultValue: [] },
+    /** Per repo { etag, since, commentsEtag? }, owned by the provider. */
+    { name: 'cursor', type: 'json', defaultValue: {} },
+    { name: 'state', type: 'select', options: ['idle', 'polling', 'paused', 'needs-signin', 'error'], defaultValue: 'idle', required: true },
+    { name: 'lastPolledAt', type: 'text' },
+    /** An error kind only. */
+    { name: 'lastError', type: 'text' },
+  ],
+}
+
+export const RemoteItems: CollectionConfig = {
+  slug: 'remote-items',
+  admin: { useAsTitle: 'title', defaultColumns: ['repo', 'number', 'kind', 'state'] },
+  access: readOnly,
+  indexes: [
+    { fields: ['connection', 'repo', 'number'], unique: true },
+    { fields: ['connection', 'remoteId'], unique: true },
+    { fields: ['connection', 'remoteUpdatedAt'] },
+  ],
+  fields: [
+    { name: 'connection', type: 'relationship', relationTo: 'task-connections', required: true },
+    /** The GraphQL node id. */
+    { name: 'remoteId', type: 'text', required: true },
+    { name: 'repo', type: 'text', required: true },
+    { name: 'number', type: 'number', required: true },
+    { name: 'kind', type: 'select', options: ['issue', 'pull'] },
+    { name: 'state', type: 'select', options: ['open', 'closed'] },
+    { name: 'stateReason', type: 'text' },
+    { name: 'title', type: 'text' },
+    /** UNTRUSTED text from GitHub, kept raw and capped by the writer. Never render it as it is. */
+    { name: 'bodyMarkdown', type: 'textarea' },
+    { name: 'labels', type: 'json' },
+    { name: 'assignees', type: 'json' },
+    { name: 'milestone', type: 'text' },
+    { name: 'url', type: 'text' },
+    { name: 'remoteUpdatedAt', type: 'text' },
+    { name: 'missing', type: 'checkbox', defaultValue: false },
+    { name: 'lastSeenAt', type: 'text' },
+  ],
+}
+
+export const TaskLinks: CollectionConfig = {
+  slug: 'task-links',
+  admin: { defaultColumns: ['task', 'remoteItem', 'syncState'] },
+  access: readOnly,
+  fields: [
+    /** At most one link per task, and one task per remote item. */
+    { name: 'task', type: 'relationship', relationTo: 'tasks', required: true, unique: true },
+    { name: 'connection', type: 'relationship', relationTo: 'task-connections', required: true, index: true },
+    { name: 'remoteItem', type: 'relationship', relationTo: 'remote-items', required: true, unique: true },
+    /** The synced field values as last applied. */
+    { name: 'base', type: 'json' },
+    { name: 'syncState', type: 'select', options: ['linked', 'remote-missing', 'error'], defaultValue: 'linked', required: true },
+    { name: 'linkedAt', type: 'text' },
+    { name: 'lastSyncedAt', type: 'text' },
+    { name: 'lastError', type: 'text' },
+  ],
+}
+
+/** The part of Payload's not-yet-built tables that holds the foreign keys. */
+type RawTables = Record<string, { columns: Record<string, { name: string; reference?: { table: string; onDelete: string } }> }>
+
+/**
+ * The foreign keys that cascade: [table, column, the table it points to]. They only ever remove
+ * connection, mirror and link rows.
+ */
+export const TASK_SYNC_CASCADES = [
+  ['task_connections', 'project_id', 'projects'],
+  ['remote_items', 'connection_id', 'task_connections'],
+  ['task_links', 'task_id', 'tasks'],
+  ['task_links', 'connection_id', 'task_connections'],
+  ['task_links', 'remote_item_id', 'remote_items'],
+] as const
+
+/**
+ * Payload makes every relationship "set null", which these NOT NULL columns cannot take. This says
+ * "cascade" in the schema itself, so that it, the migration and the drizzle snapshot agree: the next
+ * generated migration is the difference between the snapshot and this schema, and would otherwise
+ * put "set null" back. Registered as a beforeSchemaInit hook in payload.config.ts. A key it cannot
+ * find stops start-up: after a rename it must not quietly do nothing.
+ */
+export const taskSyncCascades: SQLiteSchemaHook = (args) => {
+  // Payload passes the adapter to every schema hook, but its public type leaves it out.
+  const { adapter, schema } = args as typeof args & { adapter?: { rawTables?: RawTables } }
+  for (const [table, column, target] of TASK_SYNC_CASCADES) {
+    const reference = Object.values(adapter?.rawTables?.[table]?.columns ?? {}).find((c) => c.name === column)?.reference
+    if (reference?.table !== target) throw new Error(`taskSyncCascades: no foreign key ${table}.${column} -> ${target}`)
+    reference.onDelete = 'cascade'
+  }
+  return schema
+}
+
+export const taskSyncCollections: CollectionConfig[] = [TaskConnections, RemoteItems, TaskLinks]

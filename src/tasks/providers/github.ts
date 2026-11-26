@@ -1,0 +1,217 @@
+/**
+ * The GitHub provider, read mode (docs/contracts/tasks-t2.md §3), over the main-process broker: the
+ * server never sees a token. Every response is checked with zod; anything unexpected is a
+ * ProviderError('corrupt'), never a crash. Nothing here logs remote text.
+ */
+import { z } from 'zod'
+
+import { REPO_PART, isRepoName } from '../refs'
+import { capUtf8, cleanOneLine } from '../remoteText'
+import { ProviderError } from './types'
+import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider } from './types'
+
+const API = 'https://api.github.com'
+export const MAX_PAGES_PER_PASS = 10
+export const BODY_MAX = 64 * 1024
+export const TITLE_MAX = 256
+
+const issueSchema = z.object({
+  node_id: z.string().min(1).max(200),
+  number: z.number().int().positive(),
+  title: z.string(),
+  body: z.string().nullable().optional(),
+  state: z.enum(['open', 'closed']),
+  state_reason: z.string().nullable().optional(),
+  labels: z.array(z.union([z.string(), z.object({ name: z.string().nullable().optional() })])).optional(),
+  assignees: z.array(z.object({ login: z.string() })).nullable().optional(),
+  milestone: z.object({ title: z.string() }).nullable().optional(),
+  html_url: z.string(),
+  // A bad date is a corrupt response (never a RangeError later on).
+  updated_at: z.string().refine((v) => Number.isFinite(Date.parse(v)), 'not a date'),
+  pull_request: z.unknown().optional(),
+})
+const reposSchema = z.object({ repositories: z.array(z.object({ id: z.number().int(), full_name: z.string() })) })
+const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number().int() })) })
+const repoSchema = z.object({ id: z.number().int(), full_name: z.string() })
+
+/** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
+function repoOfUrl(url: string): string | null {
+  const m = new RegExp(`^https://github\\.com/(${REPO_PART})/(?:issues|pull)/\\d+$`).exec(url)
+  return m ? m[1] : null
+}
+
+function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData {
+  const labels = (raw.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean)
+  return {
+    remoteId: raw.node_id,
+    repo: repoOfUrl(raw.html_url) ?? repo,
+    number: raw.number,
+    kind: raw.pull_request !== undefined && raw.pull_request !== null ? 'pull' : 'issue',
+    state: raw.state,
+    stateReason: raw.state_reason ?? null,
+    // One-line remote text is cleaned on the way into the mirror (contract §6): no control or bidi
+    // characters, capped without splitting a character. The body is capped at 64 KB of UTF-8.
+    title: cleanOneLine(raw.title, TITLE_MAX),
+    bodyMarkdown: capUtf8(raw.body ?? '', BODY_MAX),
+    labels: labels.slice(0, 100).map((l) => cleanOneLine(l, 50)).filter(Boolean),
+    assignees: (raw.assignees ?? []).slice(0, 50).map((a) => cleanOneLine(a.login, 39)).filter(Boolean),
+    milestone: raw.milestone?.title ? cleanOneLine(raw.milestone.title, 120) || null : null,
+    // Only github.com issue and PR URLs are kept; anything else becomes the canonical form.
+    url: repoOfUrl(raw.html_url) ? raw.html_url : `https://github.com/${repo}/issues/${raw.number}`,
+    remoteUpdatedAt: new Date(raw.updated_at).toISOString(),
+  }
+}
+
+/** The next page as an API path, when the Link header has one on the API host. */
+export function nextPath(res: BrokerResponse): string | null {
+  const m = /<([^>]+)>;\s*rel="next"/.exec(res.headers.link ?? '')
+  if (!m || !m[1].startsWith(`${API}/`)) return null
+  return m[1].slice(API.length)
+}
+
+/** Maps a status the broker returned (it throws for its own error kinds) to a ProviderError. */
+function failFor(res: BrokerResponse, now: Date): ProviderError {
+  if (res.status === 403 || res.status === 429) {
+    const after = Number(res.headers['retry-after'])
+    const reset = Number(res.headers['x-ratelimit-reset'])
+    if (Number.isFinite(after) && after >= 0) return new ProviderError('rate_limited', new Date(now.getTime() + after * 1000))
+    if (res.headers['x-ratelimit-remaining'] === '0' && Number.isFinite(reset)) return new ProviderError('rate_limited', new Date(reset * 1000))
+    if (res.limited === 'secondary') return new ProviderError('rate_limited', new Date(now.getTime() + 60_000))
+    if (res.limited === 'primary' || res.status === 429) return new ProviderError('rate_limited', new Date(now.getTime() + 60_000))
+    return new ProviderError('forbidden')
+  }
+  if (res.status === 404) return new ProviderError('not_found')
+  if (res.status === 401) return new ProviderError('unauthorized')
+  if (res.status === 410) return new ProviderError('not_found')
+  return new ProviderError(res.status >= 500 ? 'network' : 'corrupt')
+}
+
+/** The parts of the shared budget (Connections' src/github/budget.ts, getGithubBudget()) the provider uses. */
+export interface ProviderBudget {
+  observe(headers: Record<string, string>, now?: Date): void
+  noteLimited(kind: 'primary' | 'secondary', retryAfterSec?: number, now?: Date): void
+  waitMs(now?: Date): number
+}
+
+export interface GithubProviderDeps {
+  broker: GithubBrokerLike
+  now?: () => Date
+  /** Checked before EVERY request (each page too) and fed every response (contract §4.3). */
+  budget?: ProviderBudget
+}
+
+export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
+  const now = deps.now ?? (() => new Date())
+
+  async function get(accountId: string, path: string, etag?: string): Promise<BrokerResponse> {
+    const wait = deps.budget?.waitMs(now()) ?? 0
+    if (wait > 0) throw new ProviderError('rate_limited', new Date(now().getTime() + wait))
+    try {
+      const res = await deps.broker.request({ accountId, method: 'GET', path, ...(etag ? { etag } : {}) })
+      deps.budget?.observe(res.headers, now())
+      if (res.limited) {
+        const after = Number(res.headers['retry-after'])
+        deps.budget?.noteLimited(res.limited, Number.isFinite(after) ? after : undefined, now())
+      }
+      return res
+    } catch (e) {
+      if (e instanceof ProviderError) throw e
+      const kind = (e as { kind?: string })?.kind
+      if (kind && ['unauthorized', 'not_configured', 'network', 'corrupt', 'refused', 'too_large', 'store_unavailable'].includes(kind)) throw new ProviderError(kind as never)
+      throw new ProviderError('network')
+    }
+  }
+
+  const parse = <T>(schema: z.ZodType<T>, json: unknown): T => {
+    const p = schema.safeParse(json)
+    if (!p.success) throw new ProviderError('corrupt')
+    return p.data
+  }
+
+  const checkRepo = (repo: string) => {
+    if (!isRepoName(repo)) throw new ProviderError('not_found')
+  }
+
+  return {
+    id: 'github',
+
+    async changes(accountId, repo, cursor: RepoCursor): Promise<RepoPage> {
+      checkRepo(repo)
+      const q = new URLSearchParams({ state: 'all', sort: 'updated', direction: 'asc', per_page: '100' })
+      if (cursor.since) q.set('since', cursor.since)
+      let path: string | null = `/repos/${repo}/issues?${q.toString()}`
+      const items: RemoteItemData[] = []
+      let etag: string | undefined
+      for (let page = 1; path; page++) {
+        const res = await get(accountId, path, page === 1 ? cursor.etag : undefined)
+        if (page === 1 && res.status === 304) return { notModified: true, items: [], cursor, more: false }
+        // A 3xx on the feed means the repo moved: the engine asks resolveRepo where to (contract §2).
+        if (res.status === 301 || res.status === 302 || res.status === 307) throw new ProviderError('not_found')
+        if (res.status !== 200) throw failFor(res, now())
+        if (page === 1) etag = res.headers.etag
+        for (const raw of parse(z.array(issueSchema), res.json)) items.push(toItem(raw, repo))
+        path = nextPath(res)
+        if (path && page >= MAX_PAGES_PER_PASS) {
+          // Carry on next pass from the newest item seen (since is inclusive: re-reading it is harmless).
+          const last = items[items.length - 1]
+          return { notModified: false, items, cursor: { since: last?.remoteUpdatedAt ?? cursor.since }, more: true }
+        }
+      }
+      const newest = items.reduce<string | undefined>((m, i) => (!m || i.remoteUpdatedAt > m ? i.remoteUpdatedAt : m), cursor.since)
+      // The ETag belongs to the URL with the old `since`; once `since` moves it no longer applies.
+      const nextCursor: RepoCursor = newest && newest !== cursor.since ? { since: newest } : { since: cursor.since, etag }
+      return { notModified: false, items, cursor: nextCursor, more: false }
+    },
+
+    async get(accountId, repo, number): Promise<GetResult> {
+      checkRepo(repo)
+      if (!Number.isInteger(number) || number < 1) return { missing: true, reason: 'not_found' }
+      const res = await get(accountId, `/repos/${repo}/issues/${number}`)
+      if (res.status === 200) return { item: toItem(parse(issueSchema, res.json), repo) }
+      // A moved or transferred issue counts as missing (lead decision, contract §2).
+      if (res.status === 301 || res.status === 302 || res.status === 307) return { missing: true, reason: 'moved' }
+      if (res.status === 404) return { missing: true, reason: 'not_found' }
+      if (res.status === 410) return { missing: true, reason: 'gone' }
+      throw failFor(res, now())
+    },
+
+    async listRepos(accountId): Promise<RemoteRepo[]> {
+      const out: RemoteRepo[] = []
+      let path: string | null = '/user/installations?per_page=100'
+      const ids: number[] = []
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path)
+        if (res.status !== 200) throw failFor(res, now())
+        ids.push(...parse(installationsSchema, res.json).installations.map((i) => i.id))
+        path = nextPath(res)
+      }
+      for (const id of ids) {
+        let rp: string | null = `/user/installations/${id}/repositories?per_page=100`
+        for (let page = 1; rp && page <= MAX_PAGES_PER_PASS; page++) {
+          const res = await get(accountId, rp)
+          if (res.status !== 200) throw failFor(res, now())
+          for (const r of parse(reposSchema, res.json).repositories) if (isRepoName(r.full_name)) out.push({ fullName: r.full_name, repoId: r.id })
+          rp = nextPath(res)
+        }
+      }
+      const seen = new Set<number>()
+      return out.filter((r) => (seen.has(r.repoId) ? false : (seen.add(r.repoId), true))).sort((a, b) => a.fullName.localeCompare(b.fullName))
+    },
+
+    async resolveRepo(accountId, fullName): Promise<RepoResolution> {
+      checkRepo(fullName)
+      const res = await get(accountId, `/repos/${fullName}`)
+      if (res.status === 200) {
+        const r = parse(repoSchema, res.json)
+        return { repo: { fullName: r.full_name, repoId: r.id } }
+      }
+      if ((res.status === 301 || res.status === 307 || res.status === 302) && res.movedTo) {
+        // GitHub points a renamed repo at /repositories/{id}: the id, not the new name (review 3).
+        const byId = /^\/repositories\/(\d{1,15})(?:[/?].*)?$/.exec(res.movedTo)
+        return byId ? { movedToId: Number(byId[1]) } : { movedTo: res.movedTo }
+      }
+      if (res.status === 404 || res.status === 410) return { missing: true }
+      throw failFor(res, now())
+    },
+  }
+}
