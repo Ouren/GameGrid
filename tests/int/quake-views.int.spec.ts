@@ -10,7 +10,7 @@ import { createCameraHooks } from '@/components/preview/quake/cameraHooks'
 import { applyCeiling, applyLook, applyView, buildLevel, HIGHLIGHT_COLOUR } from '@/components/preview/quake/level'
 import { FACTS, levelFacts } from '@/components/preview/quake/levelFacts'
 import type { DecodedImage } from '@/components/preview/quake/loadTextures'
-import { arrowPlace, createOverviewCache, defaultFloorStep, FLOOR_STEPS, floorCut, overviewKey, runOverview } from '@/components/preview/quake/overviewModel'
+import { arrowPlace, createOverviewCache, defaultFloorStep, FLOOR_STEPS, floorCut, overviewKey, overviewStatus, runOverview } from '@/components/preview/quake/overviewModel'
 import { filterSheet, fitInside, highlightNote, SHEET_PAGE, sheetPage, sheetTextures } from '@/components/preview/quake/textureSheet'
 import { createOverviewDrawing, overviewFrame } from '@/engine/quake/overview'
 import { pickFilter } from '@/engine/quake/pick'
@@ -374,3 +374,29 @@ describe('the overview in the page', () => {
   })
 })
 
+
+describe('the overview\'s first floor on a very tall level', () => {
+  // A start whose floor is a little above a step of the slider: rounding down would cut below it.
+  it.each([
+    [8192, 1030],
+    [6144, 200],
+    [40_000, 1900],
+  ])('keeps the floor of the player start in view (level %d, floor %d)', (top, floor) => {
+    const slab = (z: number) => boxBrush({ min: [0, 0, z - 16], max: [256, 256, z], texture: 'wall' })
+    const scene = buildViewerScene(utf8(mapText([worldspawn([slab(16), slab(floor), slab(top)]), entity([['classname', 'info_player_start'], ['origin', `128 128 ${floor + 24}`]])])), [])
+    const cut = floorCut(scene, defaultFloorStep(scene))!
+    expect(cut * VIEWER_UNIT + scene.origin[2]).toBeCloseTo(floor + 24 + 48, 0)
+  })
+})
+
+describe('what the overview\'s status says', () => {
+  it.each<[Parameters<typeof overviewStatus>, string]>([
+    [[true, undefined, 'Pointer at X 1, Y 2.'], 'Drawing the overview…'],
+    [[false, 'drawn', 'Pointer at X 1, Y 2.'], 'Pointer at X 1, Y 2.'],
+    [[false, 'partial', 'Pointer at X 1, Y 2.'], 'This level is too large to draw whole: parts of the overview are missing. Pointer at X 1, Y 2.'],
+    [[false, 'empty', 'Pointer at X 1, Y 2.'], 'Nothing is at or below this height. Pointer at X 1, Y 2.'],
+    [[false, 'empty', ''], 'Nothing is at or below this height.'],
+  ])('%j', (args, text) => {
+    expect(overviewStatus(...args)).toBe(text)
+  })
+})

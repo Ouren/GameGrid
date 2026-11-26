@@ -75,6 +75,8 @@ export interface FuncGodotMapsOptions {
 const NO_MAP_NODE: FuncGodotMaps = { kind: 'no-map-node' }
 const SCENE_EXT = 'tscn'
 const IMPORT_SUFFIX = '.map.import'
+/** What an import file adds to the path of its map. */
+const IMPORT_END = '.import'
 
 const record = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const resKey = (path: string): string => resSegments(path).join('/').normalize('NFC')
@@ -107,12 +109,13 @@ function named(list: unknown[]): { uids: Set<string>; paths: Set<string>; untrus
   return { uids, paths, untrusted, nodes }
 }
 
-/** The records of a source with one extension, in pages by id, up to `limit`. */
+/** The records of a source that `keep` accepts, read in pages by id, up to `limit` of those. */
 async function recordsOf(
   deps: FuncGodotDeps,
   where: Where[],
   { pageSize, limit }: { pageSize: number; limit: number },
   pause: () => Promise<void>,
+  keep: (doc: FileDoc) => boolean,
 ): Promise<{ docs: FileDoc[]; cut: boolean }> {
   const docs: FileDoc[] = []
   let after: string | number | undefined
@@ -127,7 +130,11 @@ async function recordsOf(
     })
     const page = found.docs as FileDoc[]
     after = page.at(-1)?.id ?? after
-    docs.push(...page.slice(0, limit - docs.length))
+    const kept = page.filter(keep)
+    const room = limit - docs.length
+    docs.push(...kept.slice(0, room))
+    // Also when the limit falls inside the last page.
+    if (kept.length > room) return { docs, cut: true }
     if (page.length < pageSize) return { docs, cut: false }
     if (docs.length >= limit) return { docs, cut: found.hasNextPage }
   }
@@ -213,27 +220,54 @@ export async function findFuncGodotMaps(deps: FuncGodotDeps, sceneFileRecordId: 
   /** Import records that can be read, by their path as indexed. */
   const exact = new Map<string, string | number>()
   if (refs.uids.size > 0 || refs.paths.size > 0) {
-    const paging = { pageSize, limit: mapLimit }
-    const maps = await recordsOf(
-      deps,
-      [{ sourceId: { equals: scene.sourceId } }, { ext: { equals: 'map' } }, { status: { in: ['present', 'error', 'offline'] } }, { kind: { equals: 'file' } }, { class: { not_equals: 'code' } }],
-      paging,
-      pause,
-    )
-    const imports = await recordsOf(deps, importsOf(scene.sourceId), paging, pause)
-    listCut = maps.cut || imports.cut
-    const imported = new Set(imports.docs.map((d) => folded(d.relPath)))
-    for (const d of imports.docs) if (d.status === 'present' && d.kind === 'file') exact.set(d.relPath.normalize('NFC'), d.id)
     const nested = markers.open.filter(below)
-    for (const doc of maps.docs) {
-      if (!doc.relPath.startsWith(prefix) || boundaries.some((folder) => doc.relPath.startsWith(folder))) continue
-      // Its nearest project.godot must be the scene's, as far up as the climb goes.
+    /** A map of the scene's project: its nearest project.godot is the scene's. */
+    const possible = (doc: FileDoc): boolean => {
+      if (!doc.relPath.startsWith(prefix) || boundaries.some((folder) => doc.relPath.startsWith(folder))) return false
       const folder = folderOf(doc)
-      if (nested.some((other) => folder.startsWith(other)) || folder.split('/').length - prefix.split('/').length > MAX_PROJECT_CLIMB) continue
+      if (nested.some((other) => folder.startsWith(other)) || folder.split('/').length - prefix.split('/').length > MAX_PROJECT_CLIMB) return false
       // The source map of a code file: nothing about it is looked at.
-      if (isCodeFile(doc.name.replace(/\.map$/i, ''))) continue
+      return !isCodeFile(doc.name.replace(/\.map$/i, ''))
+    }
+    const mapWhere: Where[] = [
+      { sourceId: { equals: scene.sourceId } },
+      { ext: { equals: 'map' } },
+      { status: { in: ['present', 'error', 'offline'] } },
+      { kind: { equals: 'file' } },
+      { class: { not_equals: 'code' } },
+    ]
+    const maps = new Map<string | number, FileDoc>()
+    const imports = new Map<string | number, FileDoc>()
+    // A map named by its path is asked for by that path, so that no number of other files hides it.
+    // Both Unicode forms: paths are compared normalised, and the index keeps them as on disk.
+    const asked = [...refs.paths].flatMap((key) => [...new Set([key.normalize('NFC'), key.normalize('NFD')])].map((form) => prefix + form))
+    if (asked.length) {
+      await pause()
+      const byName = await payload.find({ collection: 'files', where: { and: [...mapWhere, { relPath: { in: asked } }] }, pagination: false, depth: 0 })
+      for (const doc of byName.docs as FileDoc[]) if (possible(doc)) maps.set(doc.id, doc)
+      await pause()
+      const theirs = await payload.find({ collection: 'files', where: { and: [...importsOf(scene.sourceId), { relPath: { in: asked.map((p) => `${p}.import`) } }] }, pagination: false, depth: 0 })
+      for (const doc of theirs.docs as FileDoc[]) imports.set(doc.id, doc)
+    }
+    // By uid, any map of the project may be the one.
+    let importsCut = false
+    if (refs.uids.size > 0) {
+      const paging = { pageSize, limit: mapLimit }
+      const allMaps = await recordsOf(deps, mapWhere, paging, pause, possible)
+      // Only the import of a map that could be the one counts, as for the maps themselves.
+      const allImports = await recordsOf(deps, importsOf(scene.sourceId), paging, pause, (doc) => possible({ ...doc, relPath: doc.relPath.slice(0, -IMPORT_END.length), name: doc.name.slice(0, -IMPORT_END.length) }))
+      for (const doc of allMaps.docs) maps.set(doc.id, doc)
+      for (const doc of allImports.docs) imports.set(doc.id, doc)
+      importsCut = allImports.cut
+      listCut = allMaps.cut || allImports.cut
+    }
+    const imported = new Set([...imports.values()].map((d) => folded(d.relPath)))
+    for (const d of imports.values()) if (d.status === 'present' && d.kind === 'file') exact.set(d.relPath.normalize('NFC'), d.id)
+    for (const doc of maps.values()) {
       const key = resKey(`res://${doc.relPath.slice(prefix.length)}`)
-      candidates.push({ doc, key, state: imported.has(folded(`${doc.relPath}.import`)) || imports.cut ? 'unread' : 'not-func-godot' })
+      // A map named by path had its import asked for by name, so a cut list says nothing about it.
+      const maybe = imported.has(folded(`${doc.relPath}.import`)) || (importsCut && !refs.paths.has(key))
+      candidates.push({ doc, key, state: maybe ? 'unread' : 'not-func-godot' })
     }
   }
 
@@ -293,10 +327,10 @@ export async function findFuncGodotMaps(deps: FuncGodotDeps, sceneFileRecordId: 
     if (linkedKeys.has(path)) continue
     const at = candidates.filter((c) => c.key === path)
     if (at.some((c) => c.state === 'unreadable')) leave('unreadable')
-    else if (at.some((c) => c.state === 'unread') || (at.length === 0 && listCut)) leave('not-checked')
+    else if (at.some((c) => c.state === 'unread')) leave('not-checked')
     else if (at.length === 0) leave('not-found')
     else leave('not-func-godot')
-    if (at.some((c) => c.state === 'unreadable' || c.state === 'unread') || (at.length === 0 && listCut)) incomplete = true
+    if (at.some((c) => c.state === 'unreadable' || c.state === 'unread')) incomplete = true
   }
   const withoutUid = wanted.some((c) => c.state === 'func-godot' && c.hasUid === false)
   for (const uid of refs.uids) {

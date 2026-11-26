@@ -87,6 +87,7 @@ interface Props {
 }
 
 function Sheet({ scene, images, selected, onSelect, showTools, showSky }: Props) {
+  const filterBoxRef = useRef<HTMLInputElement>(null)
   const [filter, setFilter] = useState('')
   const [wanted, setWanted] = useState(0)
   const filterId = useId()
@@ -109,7 +110,8 @@ function Sheet({ scene, images, selected, onSelect, showTools, showSky }: Props)
       <input
         id={filterId}
         type="search"
-        data-testid="quake-texture-filter"
+        ref={filterBoxRef}
+          data-testid="quake-texture-filter"
         maxLength={200}
         value={filter}
         onChange={(e) => {
@@ -123,7 +125,11 @@ function Sheet({ scene, images, selected, onSelect, showTools, showSky }: Props)
       {chosen && (
         <p data-testid="quake-texture-chosen" style={{ margin: '4px 0', overflowWrap: 'anywhere' }}>
           Chosen: {chosen.name || '(no name)'}. {note ?? 'Its faces are shown in one bright colour in the 3D view; faces in switched-off layers stay hidden.'}{' '}
-          <button type="button" data-testid="quake-texture-clear" onClick={() => onSelect(null)}>
+          <button type="button" data-testid="quake-texture-clear" onClick={() => {
+            // The button goes away with the highlight: the focus must not go with it.
+            filterBoxRef.current?.focus()
+            onSelect(null)
+          }}>
             Stop highlighting
           </button>
         </p>

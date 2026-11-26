@@ -7,14 +7,14 @@
 import fs from 'fs'
 import path from 'path'
 import type { Payload } from 'payload'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { analyzePending, defaultAnalyzers } from '@/analysis'
 import { findFuncGodotScenes } from '@/analysis/quakeFuncGodot'
 import { findFuncGodotMaps, REVERSE_LIMITS, type FuncGodotMaps } from '@/analysis/quakeFuncGodotReverse'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model'
-import { getFilePageQuakeLinks, mapLinksView, QUAKE_LINKS, quakeLinks, sceneLinksView, type QuakeLinksView } from '@/preview/quakeLinks'
+import { getFilePageQuakeLinks, mapLinksView, previewThenLinks, QUAKE_LINKS, quakeLinks, sceneLinksView, type QuakeLinksView } from '@/preview/quakeLinks'
 import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
 import type { FileAccess } from '@/storage/fileAccess'
 
@@ -342,6 +342,26 @@ describe('from a scene to its maps', () => {
     expect(cut).toMatchObject({ incomplete: true })
   })
 
+  it('finds a map named by its path however many other maps the folder holds', async () => {
+    // With room for one record only, a scan would stop before it reached the named map.
+    const r = await mapsOf('game/scenes/by-path.tscn', { mapLimit: 1, pageSize: 1 })
+    expect(names(r)).toEqual([MAP])
+    expect(r).toMatchObject({ incomplete: false })
+  })
+
+  it('does not call a search complete when the limit falls inside a page', async () => {
+    const r = await mapsOf('game/scenes/unknown-uid.tscn', { mapLimit: 2 })
+    expect(r).toMatchObject({ incomplete: true })
+    expect(reasons(r)).toEqual(['not-checked'])
+  })
+
+  it('counts only maps that could be the one toward its limit', async () => {
+    // Every map of the project, and not one more: web source maps and other projects do not count.
+    expect(asScene(await mapsOf('game/scenes/unknown-uid.tscn')).incomplete).toBe(false)
+    const mapsOfProject = Object.keys(FILES).filter((rel) => rel.startsWith('game/maps/') && rel.endsWith('.map')).length
+    expect(await mapsOf('game/scenes/unknown-uid.tscn', { mapLimit: mapsOfProject })).toMatchObject({ incomplete: false })
+  })
+
   it('stops at its checkpoint and when cancelled', async () => {
     await expect(mapsOf('game/scenes/by-uid.tscn', { signal: AbortSignal.abort() })).rejects.toThrow()
     let calls = 0
@@ -478,6 +498,36 @@ describe('what the pages say', () => {
     expect(words(view)).toContain('took too long')
   })
 
+  it('answers the page even while a folder never finishes opening', async () => {
+    const mount = vi.spyOn(localAdapter, 'mount').mockImplementation(() => new Promise<never>(() => {}))
+    try {
+      const file = (await fileDoc('game/scenes/by-uid.tscn')) as never
+      const started = Date.now()
+      const view = await getFilePageQuakeLinks(payload, file)
+      expect(Date.now() - started).toBeLessThan(QUAKE_LINKS.totalMs + 2000)
+      expect(words(view)).toContain('took too long')
+    } finally {
+      mount.mockRestore()
+    }
+  }, 12_000)
+
+  it('starts only once the preview has its answer, so that they do not halve each other\'s time', async () => {
+    const order: string[] = []
+    let finish = () => {}
+    const preview = new Promise<void>((resolve) => (finish = resolve)).then(() => void order.push('preview'))
+    const after = previewThenLinks(preview, async () => {
+      order.push('links')
+      return null
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(order).toEqual([])
+    finish()
+    await after
+    expect(order).toEqual(['preview', 'links'])
+    // A preview that fails does not take the links with it.
+    await expect(previewThenLinks(Promise.reject(new Error('x')), async () => null)).resolves.toBeNull()
+  })
+
   it('a failure never breaks the page, and its words hold no path', async () => {
     const broken = new Proxy(access, {
       get: (target, name) =>
@@ -517,7 +567,7 @@ describe('what the pages say', () => {
 
   it('is what the file page shows', () => {
     const source = fs.readFileSync(path.resolve('src/app/(frontend)/files/[id]/page.tsx'), 'utf8')
-    expect(source).toContain('getFilePageQuakeLinks(payload, file)')
+    expect(source).toContain('previewThenLinks(preview, () => getFilePageQuakeLinks(payload, file))')
     expect(source).toContain('<QuakeLinks view={links} />')
     expect(source).not.toContain('sharedFileAccess')
   })

@@ -14,7 +14,7 @@ import type { PickFilter } from '@/engine/quake/pick'
 import { VIEWER_UNIT, type ViewerScene } from '@/engine/quake/viewerScene'
 
 import { toQuake } from './flyController'
-import { arrowPlace, createOverviewCache, defaultFloorStep, FLOOR_STEPS, floorCut, overviewKey, runOverview } from './overviewModel'
+import { arrowPlace, createOverviewCache, defaultFloorStep, FLOOR_STEPS, floorCut, overviewKey, overviewStatus, runOverview } from './overviewModel'
 import type { Fly } from './useFly'
 
 /** Pixels the keyboard pointer moves by, without and with Shift. */
@@ -153,7 +153,10 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
         aria-describedby={helpId}
         onClick={onClick}
         onKeyDown={onKeyDown}
-        onBlur={() => setPointer(null)}
+        onBlur={() => {
+          setPointer(null)
+          setSaid('')
+        }}
         style={{ position: 'relative', width: '100%', aspectRatio: '1', cursor: 'crosshair', overflow: 'hidden' }}
       >
         <canvas ref={canvasRef} width={OVERVIEW.size} height={OVERVIEW.size} aria-hidden="true" style={{ display: 'block', width: '100%', height: '100%' }} />
@@ -178,16 +181,19 @@ function Overview({ scene, filter, fly, frame }: Props & { frame: OverviewFrame 
         min={0}
         max={FLOOR_STEPS}
         step={1}
-        value={step}
+        value={Math.floor(step)}
         aria-valuetext={floorWords}
         style={{ width: '100%' }}
-        onChange={(e) => setStep(Number(e.target.value))}
+        onChange={(e) => {
+          setStep(Number(e.target.value))
+          setSaid('')
+        }}
       />
       <p id={helpId} style={{ margin: '4px 0', fontSize: '0.85rem' }}>
         North is up. Click a place to fly there. By keyboard: focus the plan, move the pointer with the arrow keys (Shift for larger steps) and press Enter. Sky is not drawn here, and switched-off layers and hidden tool brushes are left out. White lines are where the cut goes through walls.
       </p>
       <p role="status" data-testid="quake-overview-status" style={{ margin: '4px 0', fontSize: '0.85rem' }}>
-        {busy ? 'Drawing the overview…' : drawn.status === 'partial' ? 'This level is too large to draw whole: parts of the overview are missing.' : drawn.status === 'empty' ? 'Nothing is at or below this height.' : said}
+        {overviewStatus(busy, drawn?.status, said)}
       </p>
     </div>
   )

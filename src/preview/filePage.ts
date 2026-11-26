@@ -19,6 +19,7 @@ export async function getFilePagePreview(payload: Payload, fileRecordId: string 
   try {
     return await getPreviewSource(payload, fileRecordId, { access })
   } finally {
-    await access.close().catch(() => undefined)
+    // Not awaited: closing waits for every folder still being opened, and one on a dead share never is.
+    void access.close().catch(() => undefined)
   }
 }

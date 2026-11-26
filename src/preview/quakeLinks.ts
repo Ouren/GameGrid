@@ -160,12 +160,23 @@ export async function quakeLinks(payload: Payload, file: LinkedFile, access: Fil
   }
 }
 
+/**
+ * Runs the links lookup once the preview has its answer. Both search the Godot project on one thread
+ * with one database, each against its own clock: side by side, each had about half the time, and a
+ * map could open without the textures of its configured folder.
+ */
+export function previewThenLinks<T>(preview: Promise<unknown>, links: () => Promise<T>): Promise<T> {
+  // A preview that fails fails the page by its own promise, not through this one.
+  return preview.then(links, links)
+}
+
 /** For the file page: file access of its own for this one request (see src/preview/filePage.ts). */
 export async function getFilePageQuakeLinks(payload: Payload, file: LinkedFile): Promise<QuakeLinksView | null> {
   const access = createFileAccess({ payload, adapter: localAdapter })
   try {
     return await quakeLinks(payload, file, access)
   } finally {
-    await access.close().catch(() => undefined)
+    // Not awaited: closing waits for every folder still being opened, and one on a dead share never is.
+    void access.close().catch(() => undefined)
   }
 }

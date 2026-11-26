@@ -30,8 +30,15 @@ export function defaultFloorStep(scene: FloorScene): number {
   const { low, high } = heights(scene)
   if (!scene.spawn || !(high > low)) return Math.round(FLOOR_STEPS * WITHOUT_SPAWN)
   const wanted = scene.spawn.position[1] + ABOVE_SPAWN_UNITS / VIEWER_UNIT
-  // Rounded down: a step above could be in the ceiling.
-  return Math.min(Math.max(Math.floor(((wanted - low) / (high - low)) * FLOOR_STEPS), 0), FLOOR_STEPS)
+  // Between two steps: rounding to a step of a tall level could cut below the start's own floor.
+  return Math.min(Math.max(((wanted - low) / (high - low)) * FLOOR_STEPS, 0), FLOOR_STEPS)
+}
+
+/** The overview's status line. Where the keyboard pointer is comes after anything else to say. */
+export function overviewStatus(busy: boolean, status: OverviewPicture['status'] | undefined, said: string): string {
+  if (busy) return 'Drawing the overview…'
+  const about = status === 'partial' ? 'This level is too large to draw whole: parts of the overview are missing.' : status === 'empty' ? 'Nothing is at or below this height.' : ''
+  return [about, said].filter(Boolean).join(' ')
 }
 
 /** Equal for two views whose overviews look the same: markers and the sky are never on it. */
