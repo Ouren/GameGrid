@@ -46,6 +46,10 @@ Analyzer metadata: `kind` ('scene' | 'resource'), `format`, `uid`, `resourceType
 
 Tags: `godot`; `godot-scene` or `godot-resource`; `has-mesh` (a `MeshInstance3D` node, or an ext resource of type `PackedScene`/`Mesh` whose path ends in `.glb`/`.gltf`/`.mesh`/`.res`); `has-sprite` (`Sprite2D`, `Sprite3D`, `AnimatedSprite2D`, `AnimatedSprite3D` nodes, or resource type `SpriteFrames`); `animated` (`AnimationPlayer`/`AnimatedSprite*` node, or resource type `Animation`/`SpriteFrames`); `material` (resource type ending in `Material`).
 
+FuncGodot data (godot analyzer version 2). The parser additionally keeps: gd_resource `script_class` (identifier only); in node sections only, the values of `local_map_file`, `global_map_file` (strings) and `map_settings` (ExtResource only); in [resource] of a resource with script_class FuncGodotMapSettings only, `base_texture_dir` and `base_material_dir` (strings). Strings are length-checked before decoding; no other value is built; code sections are never read. Metadata adds, all optional: `scriptClass`, `mapNodes` [{ name, localMapFile?, globalMapFile?, globalOverride?, settingsPath?, settingsFileRecordId?, settingsUnresolved?, unusable? }] (max 100), `funcGodot` { baseTextureDir?, baseMaterialDir? }. Only well-formed uid:// and res:// values are stored; other values are dropped, never cut short, with `truncated` and a flag. A non-empty global_map_file overrides local_map_file even when rejected. Stored uid:// values are still not resolved by the analyzer.
+
+check:no-code-parsing still passes: GDScript files and embedded code sections are never read.
+
 ## 3. GameMaker (Engine), analyzer id `gamemaker`, accepts ext `yy`, `yyp`
 
 `parseYy(text): unknown`: tolerant JSON (trailing commas in arrays/objects allowed; no comments, no NaN, no single quotes), with depth and size limits. Then Zod-validate the parts we use, for both the older (`"resourceType": "GMSprite"`, `"name"`) and newer (`"$GMSprite": ""`, `"%Name"`) key styles.

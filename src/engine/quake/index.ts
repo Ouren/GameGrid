@@ -15,6 +15,8 @@ export { analyzeQuakeMap, QUAKE_STORE_LIMITS, QuakeTimeLimitError } from './anal
 export type { DroppedReason, QuakeAnalyzeOptions, QuakeMapAnalysis, QuakeMapMetadata, QuakeVariant } from './analyze'
 export { describeQuakeWad } from './analyzeWad'
 export type { QuakeWadAnalysis, QuakeWadMetadata, WadUnsupportedReason } from './analyzeWad'
+export { MAP_IMPORT_MAX_BYTES, matchSceneRow, parseMapImport } from './funcgodot'
+export type { FuncGodotMapIdentity, FuncGodotMatchedNode, FuncGodotSceneMatch, FuncGodotSceneRow, MapImport } from './funcgodot'
 export * from './geometryTypes'
 export * from './types'
 export * from './limits'

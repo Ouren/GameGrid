@@ -438,7 +438,7 @@ Tile size comes from the image (64×64 in the test project). Whether FuncGodot s
 
 **Map to generated scene.** The `.map.import` file holds the map's `uid://`. The generated scene does not list the map as an external resource: its FuncGodot node has a `local_map_file` property holding that uid (a `global_map_file` or `res://` form may also occur [UNVERIFIED]), and names the settings resource in `map_settings`. So:
 - read the uid from the `.map.import` sibling;
-- the Godot analyzer must record `local_map_file`, `global_map_file` and `map_settings` for such nodes. **[repo]** Its parser does not extract these today and leaves `uid://` unresolved;
+- the Godot analyzer records `local_map_file`, `global_map_file` and `map_settings` for such nodes (version 2, see "As built" below). It still does not resolve `uid://`;
 - show "Built into scene …" on the map page and "Built from map …" on the scene page;
 - generated nodes are named `entity_<n>_<classname>`, numbered **after** TrenchBroom group and layer entities are removed (51 numbers for 67 map entities minus 16 `func_group`). Don't assume `n` is the map's entity index;
 - the scene is a build product that can be stale. A mismatch between its entity count and the map's is only a hint ("scene may be out of date").
@@ -446,6 +446,19 @@ Tile size comes from the image (64×64 in the test project). Whether FuncGodot s
 The `.map` is the source to preview. The generated scene embeds its meshes and may also contain hand-added nodes (this one has lights that the map doesn't), and full Godot scene composition stays out of scope.
 
 The plugin ships a 768-byte `palette.lmp` for WAD import. Its origin was not checked: GameGrid must not copy it or pick it up automatically (the palette search never looks in `addons/`).
+
+**As built (phase 1, step 5): the map to scene links. Nothing shows them in the UI yet, and no textures are looked up.**
+- **Stored by the `godot` analyzer (version 2),** as in `docs/contracts/step-6-engine.md` §2: `scriptClass`, `mapNodes` and `funcGodot`. Any node with these properties counts, whatever its type or script. A node is listed only if it has a kept map path, `globalOverride` or `unusable`; the list is filtered first, then cut to 100 (`truncated`). Version-1 rows are analysed again; user tag overrides stay. There are no new tags. The `quake-map` analyzer is unchanged (version 2).
+- **One validator** (`src/engine/quake/funcgodot.ts`) decides what may be stored. `uid://` is 1 to 32 letters and digits. `res://` has no control character, backslash or further `:`, does not start with `/` after the prefix and has no `..` segment; `%` is allowed; the bare `res://` is allowed for folders only. A value over 1,024 characters as written is never decoded. Anything else is dropped whole, so no absolute path (which would hold a user name) is stored.
+- **`unusable` is not "unset".** It marks a node with a dropped value, a dropped settings path included. An empty string is unset. A non-empty `global_map_file` that is dropped also sets `globalOverride`. `null` is a value of the wrong type.
+- **Settings** are looked up from any `ext_resource` of the file, by literal name (`%`, `?` and `#` included), at most 100 paths. A `map_settings` that is not an `ExtResource`, or names an unknown or twice-used id, sets `settingsUnresolved`. So does a dropped path. A well-formed path with no file record keeps `settingsPath` without an id.
+- **`.map.import`** (`parseMapImport`): read live, at most 64 KiB; only `importer` and `uid` of the first `[remap]` section count, the last of each. No such file, a longer one or another importer: not a FuncGodot map.
+- **The join** (`findFuncGodotScenes` in `src/analysis/quakeFuncGodot.ts`) returns every `.tscn` that builds the map, among those of the same folder source whose nearest `project.godot` is the map's. A kept `globalMapFile` alone counts; else, with `globalOverride` or `unusable`, nothing of the node is trusted; else `localMapFile`. Both the map's uid and its `res://` path match; paths are compared as written (never percent-decoded; Unicode-normalised, empty and `.` segments ignored, case exact). Node names never count. Scenes are read from the index 50 at a time.
+- **`incomplete`** means there may be more links: a scene of the project has no current, error-free version-2 row (counted in `unknownScenes`), has an untrusted node, or has a full `mapNodes` list in a truncated row.
+- **Settings ids are snapshots.** The join checks each again (record exists, present, same source); otherwise the node's settings are `unresolved`. A node that names no settings is `not-named`.
+- **Left for the preview step:** the choice of settings when a scene gives none (the only project-owned `FuncGodotMapSettings`, `project.godot`'s `default_map_settings`), default folders, and texture lookup.
+- **Not covered:** binary `.scn` scenes are not read, and `incomplete` does not count them. The `addons/func_godot/` folder is not required.
+- **Real projects:** `tests/int/real-quake-funcgodot.int.spec.ts` (set `GG_REAL_QUAKE`; read-only, prints counts only).
 
 ### 2.10 Thumbnails
 
