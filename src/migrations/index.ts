@@ -17,6 +17,8 @@ import * as migration_20261125_061441_tasks_t1 from './20261125_061441_tasks_t1'
 import * as migration_20261125_062447_task_ref from './20261125_062447_task_ref';
 import * as migration_20261125_070000_task_assignees_from_owner from './20261125_070000_task_assignees_from_owner';
 import * as migration_20261125_080000_task_search from './20261125_080000_task_search';
+import * as migration_20261126_012229_tasks_t2 from './20261126_012229_tasks_t2';
+import * as migration_20261126_012300_commit_refs_ggt from './20261126_012300_commit_refs_ggt';
 
 export const migrations = [
   {
@@ -113,5 +115,15 @@ export const migrations = [
     up: migration_20261125_080000_task_search.up,
     down: migration_20261125_080000_task_search.down,
     name: '20261125_080000_task_search',
+  },
+  {
+    up: migration_20261126_012229_tasks_t2.up,
+    down: migration_20261126_012229_tasks_t2.down,
+    name: '20261126_012229_tasks_t2'
+  },
+  {
+    up: migration_20261126_012300_commit_refs_ggt.up,
+    down: migration_20261126_012300_commit_refs_ggt.down,
+    name: '20261126_012300_commit_refs_ggt',
   },
 ];

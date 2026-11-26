@@ -83,6 +83,9 @@ export interface Config {
     milestones: Milestone;
     'task-labels': TaskLabel;
     'task-events': TaskEvent;
+    'task-connections': TaskConnection;
+    'remote-items': RemoteItem;
+    'task-links': TaskLink;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -115,6 +118,9 @@ export interface Config {
     milestones: MilestonesSelect<false> | MilestonesSelect<true>;
     'task-labels': TaskLabelsSelect<false> | TaskLabelsSelect<true>;
     'task-events': TaskEventsSelect<false> | TaskEventsSelect<true>;
+    'task-connections': TaskConnectionsSelect<false> | TaskConnectionsSelect<true>;
+    'remote-items': RemoteItemsSelect<false> | RemoteItemsSelect<true>;
+    'task-links': TaskLinksSelect<false> | TaskLinksSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -641,18 +647,21 @@ export interface TaskEvent {
     | number
     | boolean
     | null;
+  source?: ('local' | 'github') | null;
   updatedAt: string;
   createdAt: string;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "folder-sources".
+ * via the `definition` "task-connections".
  */
-export interface FolderSource {
+export interface TaskConnection {
   id: number;
-  project?: (number | null) | Project;
-  name: string;
-  mappings:
+  project: number | Project;
+  provider: 'github';
+  accountId: string;
+  accountUserId?: number | null;
+  repos?:
     | {
         [k: string]: unknown;
       }
@@ -661,8 +670,9 @@ export interface FolderSource {
     | number
     | boolean
     | null;
-  caseSensitive: 'auto' | 'true' | 'false';
-  ignore?:
+  mode: 'read';
+  pollSec: number;
+  loginMap?:
     | {
         [k: string]: unknown;
       }
@@ -671,7 +681,84 @@ export interface FolderSource {
     | number
     | boolean
     | null;
-  gitignore?: boolean | null;
+  cursor?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  state: 'idle' | 'polling' | 'paused' | 'needs-signin' | 'error';
+  lastPolledAt?: string | null;
+  lastError?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "remote-items".
+ */
+export interface RemoteItem {
+  id: number;
+  connection: number | TaskConnection;
+  remoteId: string;
+  repo: string;
+  number: number;
+  kind?: ('issue' | 'pull') | null;
+  state?: ('open' | 'closed') | null;
+  stateReason?: string | null;
+  title?: string | null;
+  bodyMarkdown?: string | null;
+  labels?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  assignees?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  milestone?: string | null;
+  url?: string | null;
+  remoteUpdatedAt?: string | null;
+  missing?: boolean | null;
+  lastSeenAt?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-links".
+ */
+export interface TaskLink {
+  id: number;
+  task: number | Task;
+  connection: number | TaskConnection;
+  remoteItem: number | RemoteItem;
+  base?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  syncState: 'linked' | 'remote-missing' | 'error';
+  linkedAt?: string | null;
+  lastSyncedAt?: string | null;
+  lastError?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -713,6 +800,37 @@ export interface Task {
     | number
     | boolean
     | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "folder-sources".
+ */
+export interface FolderSource {
+  id: number;
+  project?: (number | null) | Project;
+  name: string;
+  mappings:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  caseSensitive: 'auto' | 'true' | 'false';
+  ignore?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  gitignore?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -926,6 +1044,18 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'task-events';
         value: number | TaskEvent;
+      } | null)
+    | ({
+        relationTo: 'task-connections';
+        value: number | TaskConnection;
+      } | null)
+    | ({
+        relationTo: 'remote-items';
+        value: number | RemoteItem;
+      } | null)
+    | ({
+        relationTo: 'task-links';
+        value: number | TaskLink;
       } | null)
     | ({
         relationTo: 'folder-sources';
@@ -1266,6 +1396,67 @@ export interface TaskEventsSelect<T extends boolean = true> {
   field?: T;
   from?: T;
   to?: T;
+  source?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-connections_select".
+ */
+export interface TaskConnectionsSelect<T extends boolean = true> {
+  project?: T;
+  provider?: T;
+  accountId?: T;
+  accountUserId?: T;
+  repos?: T;
+  mode?: T;
+  pollSec?: T;
+  loginMap?: T;
+  cursor?: T;
+  state?: T;
+  lastPolledAt?: T;
+  lastError?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "remote-items_select".
+ */
+export interface RemoteItemsSelect<T extends boolean = true> {
+  connection?: T;
+  remoteId?: T;
+  repo?: T;
+  number?: T;
+  kind?: T;
+  state?: T;
+  stateReason?: T;
+  title?: T;
+  bodyMarkdown?: T;
+  labels?: T;
+  assignees?: T;
+  milestone?: T;
+  url?: T;
+  remoteUpdatedAt?: T;
+  missing?: T;
+  lastSeenAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-links_select".
+ */
+export interface TaskLinksSelect<T extends boolean = true> {
+  task?: T;
+  connection?: T;
+  remoteItem?: T;
+  base?: T;
+  syncState?: T;
+  linkedAt?: T;
+  lastSyncedAt?: T;
+  lastError?: T;
   updatedAt?: T;
   createdAt?: T;
 }

@@ -1,0 +1,209 @@
+/**
+ * The T2 migrations with data in place (docs/contracts/tasks-t2.md §1): the new tables and their
+ * indexes, a rollback that loses nothing older, and the recompute of the commits' refs.
+ */
+import { sql } from '@payloadcms/db-sqlite'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Payload } from 'payload'
+
+import { down, up } from '@/migrations/20261126_012229_tasks_t2'
+import { down as refsDown, up as refsUp } from '@/migrations/20261126_012300_commit_refs_ggt'
+
+import { boot, tempDb } from '../helpers/reviewFixtures'
+
+tempDb('gg-tasks-t2-migration-')
+let payload: Payload
+beforeAll(async () => {
+  payload = await boot()
+})
+afterAll(async () => {
+  await payload?.destroy?.()
+})
+
+type Db = { run(q: unknown): Promise<unknown>; all<T = Record<string, unknown>>(q: unknown): Promise<T[]> }
+const db = () => (payload.db as unknown as { drizzle: Db }).drizzle
+/** The way Payload runs a migration: inside one transaction. */
+const migrate = async (step: (args: never) => Promise<void>) => {
+  const txId = (await payload.db.beginTransaction())!
+  const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
+  await step({ db: session.db, payload, req: {} } as never)
+  await payload.db.commitTransaction(txId)
+}
+type Doc = { id: number } & Record<string, unknown>
+const create = async (collection: string, data: Record<string, unknown>) => (await payload.create({ collection, data, depth: 0 } as never)) as unknown as Doc
+const tables = async () => (await db().all<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'table'`)).map((t) => t.name)
+const columns = async (table: string) => (await db().all<{ name: string }>(sql`SELECT name FROM pragma_table_info(${table})`)).map((c) => c.name)
+
+/** One project with a connection, a mirrored issue and a task linked to it. */
+async function linked(name: string) {
+  const project = (await create('projects', { name })).id
+  const connection = await create('task-connections', { project, provider: 'github', accountId: 'acct-1' })
+  const item = await create('remote-items', { connection: connection.id, remoteId: 'I_1', repo: 'owner/name', number: 1, kind: 'issue', state: 'open' })
+  const task = await create('tasks', { project, title: `task of ${name}` })
+  const link = await create('task-links', { task: task.id, connection: connection.id, remoteItem: item.id })
+  return { project, connection, item, task, link }
+}
+
+describe('the tasks_t2 migration', () => {
+  it('has the indexes the contract asks for, and the defaults', async () => {
+    const of = async (index: string) => (await db().all<{ name: string }>(sql`SELECT name FROM pragma_index_info(${index}) ORDER BY seqno`)).map((c) => c.name)
+    expect(await of('project_provider_idx')).toEqual(['project_id', 'provider'])
+    expect(await of('connection_repo_number_idx')).toEqual(['connection_id', 'repo', 'number'])
+    expect(await of('connection_remoteId_idx')).toEqual(['connection_id', 'remote_id'])
+    expect(await of('connection_remoteUpdatedAt_idx')).toEqual(['connection_id', 'remote_updated_at'])
+    expect(await of('task_links_task_idx')).toEqual(['task_id'])
+    expect(await of('task_links_connection_idx')).toEqual(['connection_id'])
+
+    const { project, connection, item, task, link } = await linked('defaults')
+    expect(connection).toMatchObject({ mode: 'read', pollSec: 300, state: 'idle', repos: [], loginMap: [], cursor: {} })
+    expect(item.missing).toBe(false)
+    expect(link.syncState).toBe('linked')
+    await expect(create('task-connections', { project, provider: 'github', accountId: 'acct-2' })).rejects.toThrow()
+    await expect(create('task-connections', { project: (await create('projects', { name: 'poll' })).id, provider: 'github', accountId: 'a', pollSec: 59 })).rejects.toThrow()
+    await expect(create('remote-items', { connection: connection.id, remoteId: 'I_2', repo: 'owner/name', number: 1 })).rejects.toThrow()
+    await expect(create('remote-items', { connection: connection.id, remoteId: 'I_1', repo: 'owner/name', number: 2 })).rejects.toThrow()
+    await expect(create('task-links', { task: task.id, connection: connection.id, remoteItem: item.id })).rejects.toThrow()
+    const event = await create('task-events', { task: 1, at: '2026-01-02T03:04:05.000Z', field: 'title' })
+    expect(event.source).toBe('local')
+  }, 60_000)
+
+  it('is read-only over REST', async () => {
+    for (const slug of ['task-connections', 'remote-items', 'task-links'] as const) {
+      const { access } = payload.collections[slug as keyof typeof payload.collections].config
+      for (const op of ['create', 'update', 'delete'] as const) expect(await access[op]({} as never), `${slug} ${op}`).toBe(false)
+    }
+  })
+
+  it('cascades only into the connection, mirror and link tables', async () => {
+    const mine = ['task_connections', 'remote_items', 'task_links']
+    const keys = await db().all<{ child: string; parent: string; col: string; onDelete: string }>(
+      sql`SELECT m.name AS child, f."table" AS parent, f."from" AS col, f.on_delete AS onDelete FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table'`,
+    )
+    // Every foreign key into or out of the new tables, apart from Payload's own lock bookkeeping.
+    const touching = keys.filter((k) => (mine.includes(k.child) || mine.includes(k.parent)) && k.child !== 'payload_locked_documents_rels')
+    expect(touching.map((k) => `${k.parent} -> ${k.child}.${k.col} ${k.onDelete}`).sort()).toEqual([
+      'projects -> task_connections.project_id CASCADE',
+      'remote_items -> task_links.remote_item_id CASCADE',
+      'task_connections -> remote_items.connection_id CASCADE',
+      'task_connections -> task_links.connection_id CASCADE',
+      'tasks -> task_links.task_id CASCADE',
+    ])
+    expect(keys.filter((k) => k.child === 'payload_locked_documents_rels' && mine.includes(k.parent)).map((k) => k.onDelete)).not.toContain('CASCADE')
+  })
+
+  it('never deletes a task by cascade, whichever parent goes', async () => {
+    const rows = async (table: string, id: number) => (await db().all(sql`SELECT id FROM ${sql.identifier(table)} WHERE id = ${id}`)).length
+    const left = async (x: Awaited<ReturnType<typeof linked>>) => ({
+      task: await rows('tasks', x.task.id),
+      connection: await rows('task_connections', x.connection.id),
+      item: await rows('remote_items', x.item.id),
+      link: await rows('task_links', x.link.id),
+    })
+    const cases: [string, (x: Awaited<ReturnType<typeof linked>>) => unknown, Record<string, number>][] = [
+      ['the link', (x) => sql`DELETE FROM task_links WHERE id = ${x.link.id}`, { task: 1, connection: 1, item: 1, link: 0 }],
+      ['the mirrored item', (x) => sql`DELETE FROM remote_items WHERE id = ${x.item.id}`, { task: 1, connection: 1, item: 0, link: 0 }],
+      ['the connection', (x) => sql`DELETE FROM task_connections WHERE id = ${x.connection.id}`, { task: 1, connection: 0, item: 0, link: 0 }],
+      ['the task', (x) => sql`DELETE FROM tasks WHERE id = ${x.task.id}`, { task: 0, connection: 1, item: 1, link: 0 }],
+    ]
+    for (const [what, statement, expected] of cases) {
+      const x = await linked(`cascade ${what}`)
+      await db().run(statement(x))
+      expect(await left(x), `deleting ${what}`).toEqual(expected)
+    }
+
+    // A project that still has tasks cannot be deleted from under them: nothing goes.
+    const held = await linked('cascade project with tasks')
+    await expect(db().run(sql`DELETE FROM projects WHERE id = ${held.project}`)).rejects.toThrow()
+    expect(await left(held)).toEqual({ task: 1, connection: 1, item: 1, link: 1 })
+
+    // A project with no tasks takes its connection and mirror; a link left over from a task elsewhere goes, not the task.
+    const gone = await linked('cascade empty project')
+    const elsewhere = (await create('projects', { name: 'cascade elsewhere' })).id
+    await db().run(sql`UPDATE tasks SET project_id = ${elsewhere} WHERE id = ${gone.task.id}`)
+    await db().run(sql`DELETE FROM projects WHERE id = ${gone.project}`)
+    expect(await left(gone)).toEqual({ task: 1, connection: 0, item: 0, link: 0 })
+    expect(await db().all(sql`PRAGMA foreign_key_check`)).toEqual([])
+  }, 60_000)
+
+  it('goes up, down and up again on a database that already holds T1 tasks', async () => {
+    const project = (await create('projects', { name: 'round trip' })).id
+    const who = (await create('profiles', { name: 'Round Tripper' })).id
+    const body = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a zeppelin sighting' }] }] }
+    const task = await create('tasks', { project, title: 'held since T1', description: body, assignees: [who], status: 'blocked', dueDate: '2026-03-01' })
+    await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
+    await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
+    // Back to a T1 database: the same rows, without anything T2 added.
+    await migrate(down)
+
+    const snapshot = async () => ({
+      tasks: await db().all(sql`SELECT * FROM tasks ORDER BY id`),
+      assigned: await db().all(sql`SELECT * FROM tasks_rels ORDER BY id`),
+      notes: await db().all(sql`SELECT * FROM notes ORDER BY id`),
+      targets: await db().all(sql`SELECT * FROM notes_rels ORDER BY id`),
+      events: await db().all(sql`SELECT id, task, task_title, at, profile_id, field, "from", "to" FROM task_events ORDER BY id`),
+      triggers: await db().all(sql`SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`),
+      counter: await db().all(sql`SELECT * FROM counters ORDER BY name`),
+      found: await db().all(sql`SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH 'zeppelin'`),
+    })
+    const atT1 = async () => {
+      for (const absent of ['task_connections', 'remote_items', 'task_links']) expect(await tables()).not.toContain(absent)
+      expect(await columns('task_events')).not.toContain('source')
+      expect(await columns('payload_locked_documents_rels')).not.toContain('task_links_id')
+      expect(await db().all(sql`PRAGMA foreign_key_check`)).toEqual([])
+    }
+    const atT2 = async () => {
+      for (const present of ['task_connections', 'remote_items', 'task_links']) expect(await tables()).toContain(present)
+      expect(await db().all(sql`SELECT DISTINCT source FROM task_events`)).toEqual([{ source: 'local' }])
+      expect(await db().all(sql`PRAGMA foreign_key_check`)).toEqual([])
+    }
+    const before = await snapshot()
+    expect(before.events.length).toBeGreaterThanOrEqual(2)
+    expect(before.assigned.length).toBeGreaterThanOrEqual(1)
+    expect(before.triggers.length).toBeGreaterThanOrEqual(3)
+    expect(before.found).toEqual([{ rowid: task.id }])
+    await atT1()
+
+    for (const [step, check] of [[up, atT2], [down, atT1], [up, atT2]] as const) {
+      await migrate(step)
+      expect(await snapshot()).toEqual(before)
+      await check()
+    }
+    await linked('after the round trip')
+  }, 60_000)
+})
+
+describe('recomputing the commit refs', () => {
+  it('adds GGT- refs from the messages, can run again, and down() keeps only GG-', async () => {
+    const repo = (await create('git-repos', { sourceId: '1', rootRelPath: '' })).id
+    /** [message, refs as stored before T2, refs after] */
+    const cases: [string | null, string[] | null, string[]][] = [
+      ['Fix GGT-4, see GG-012 and GG-12 and GGT-4', ['GG-12'], ['GGT-4', 'GG-12']],
+      ['only GGT-7', [], ['GGT-7']],
+      ['GG-1 then GGT-1', ['GG-1'], ['GG-1', 'GGT-1']],
+      ['XGG-2 ggt-3 GGTT-4 GG-1234567890', [], []],
+      ['nothing here', [], []],
+      [null, [], []],
+    ]
+    const ids: number[] = []
+    for (const [i, [message, explicitRefs]] of cases.entries()) ids.push((await create('git-commits', { repo, oid: `oid-${i}`, message, explicitRefs })).id)
+    // More than one page, so the walk by id is exercised.
+    for (let i = 0; i < 1005; i++) await db().run(sql`INSERT INTO git_commits (repo_id, oid, message, explicit_refs, source) VALUES (${repo}, ${`bulk-${i}`}, ${`GGT-${i}`}, '[]', 'local')`)
+    const refs = async () => {
+      const out: unknown[] = []
+      for (const id of ids) out.push(((await payload.findByID({ collection: 'git-commits', id, depth: 0 })) as unknown as Doc).explicitRefs)
+      return out
+    }
+    const bulk = async () => db().all(sql`SELECT count(*) AS n FROM git_commits WHERE oid LIKE 'bulk-%' AND explicit_refs = '["' || message || '"]'`)
+
+    for (let run = 0; run < 2; run++) {
+      await migrate(refsUp)
+      expect(await refs(), `run ${run + 1}`).toEqual(cases.map((c) => c[2]))
+      expect(await bulk()).toEqual([{ n: 1005 }])
+    }
+    await migrate(refsDown)
+    expect(await refs()).toEqual(cases.map((c) => c[2].filter((r) => r.startsWith('GG-'))))
+    expect(await db().all(sql`SELECT count(*) AS n FROM git_commits WHERE explicit_refs LIKE '%GGT-%'`)).toEqual([{ n: 0 }])
+    await migrate(refsUp)
+    expect(await refs()).toEqual(cases.map((c) => c[2]))
+  }, 90_000)
+})
