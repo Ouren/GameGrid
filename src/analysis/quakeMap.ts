@@ -2,19 +2,35 @@
  * Quake-family `.map` analyzer (docs/engines/quake.md §1.0, §5). The extension is shared with source
  * maps and linker maps, so a file is first judged by its name and a bounded head; anything else is
  * "not applicable" and leaves no row, tag or error. Only the map itself is ever opened: no WAD,
- * shader script or texture it names. Parsing and geometry run through offloadQuakeMap. No thumbnail.
+ * shader script or texture it names. Parsing, geometry and the thumbnail's pixels run through
+ * offloadQuakeMap; the pixels are encoded here (§2.10).
  */
 import { EngineParseError } from '@/engine/errors'
 import { QUAKE_LIMITS, sniffMap } from '@/engine/quake'
-import { offloadQuakeMap, QuakeMemoryError, type QuakeOffloadOptions } from '@/jobs/offload'
+import { offloadQuakeMap, QuakeMemoryError, type QuakeMapOutcome, type QuakeOffloadOptions } from '@/jobs/offload'
 import { WorkerTimeoutError } from '@/jobs/workerPool'
 import { isCodeFile } from '@/lib/codeFiles'
 
 import { extOf, notApplicable, readHeadToJudge, withoutPaths } from './quakeRead'
+import { encodeQuakeThumbnail } from './quakeThumbnail'
 import type { AnalysisResult, Analyzer } from './types'
 
 const SUFFIX = '.map'
-const VERSION = 1
+/** 2: the thumbnail. */
+const VERSION = 2
+
+/** The stored result, with the encoded picture. A picture that cannot be encoded only costs itself. */
+async function withThumbnail({ tags, metadata, image }: QuakeMapOutcome): Promise<AnalysisResult> {
+  const stored: Record<string, unknown> = { ...metadata }
+  const failed = (): AnalysisResult => ({ tags, metadata: { ...stored, thumbnail: 'error' }, thumbnailFailed: true })
+  if (stored.thumbnail === 'error') return failed()
+  if (stored.thumbnail !== 'drawn') return { tags, metadata: stored }
+  try {
+    return { tags, metadata: stored, thumbnail: await encodeQuakeThumbnail(image) }
+  } catch {
+    return failed()
+  }
+}
 
 /** `options` are the worker limits; only tests change them. */
 export const createQuakeMapAnalyzer = (options: QuakeOffloadOptions = {}): Analyzer => ({
@@ -44,9 +60,11 @@ export const createQuakeMapAnalyzer = (options: QuakeOffloadOptions = {}): Analy
     const notes = { time: note('was stopped at its time limit'), memory: note('ran out of memory') }
     const stoppedBefore = (['time', 'memory'] as const).find((kind) => previousError === notes[kind])
     try {
-      const { tags, metadata } = await offloadQuakeMap(bytes, signal, { ...options, stoppedBefore })
+      const outcome = await offloadQuakeMap(bytes, signal, { ...options, stoppedBefore })
       signal?.throwIfAborted()
-      return { tags, metadata: { ...metadata } }
+      const result = await withThumbnail(outcome)
+      signal?.throwIfAborted()
+      return result
     } catch (e) {
       // Stored on the row as the error: if a later run is stopped the same way, it is tooComplex.
       if (e instanceof WorkerTimeoutError) throw new Error(notes.time)

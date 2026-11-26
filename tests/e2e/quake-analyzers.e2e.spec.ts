@@ -1,7 +1,8 @@
 /**
  * Quake analyzers in the PACKAGED app (docs/engines/quake.md §5): a folder of files we write is added
  * through the /sources form. The map must have been read by the bundled worker thread
- * (ranIn 'worker'), the WAD gets its row, and web source maps get neither a row nor an error.
+ * (ranIn 'worker') and have a thumbnail, the WAD gets its row, and web source maps get neither a row
+ * nor an error.
  * Every wait is a wait-for-condition.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -88,6 +89,21 @@ test('a map is read in the worker thread and stored with its counts and bounds',
     bounds: { min: [0, 0, 0], max: [116, 64, 96] },
     boundsPartial: false,
   })
+})
+
+test('the map has a WebP thumbnail on the thumbnail route', async () => {
+  await expect.poll(async () => (await rowsOf('maps/level.map')).length, { timeout: 120_000, message: 'the quake-map row' }).toBe(1)
+  const [row] = await rowsOf('maps/level.map')
+  // Drawn in the bundled worker, encoded by the packaged server.
+  expect(row!.data).toMatchObject({ ranIn: 'worker', thumbnail: 'drawn' })
+  const file = await fileByPath(page, base, 'maps/level.map')
+  const res = await page.request.get(`${base}/files/${file.id}/thumbnail`)
+  expect(res.status()).toBe(200)
+  expect(res.headers()['content-type']).toBe('image/webp')
+  const body = await res.body()
+  expect(body.subarray(8, 12).toString('latin1')).toBe('WEBP')
+  // A blank 256 px WebP is only some tens of bytes.
+  expect(body.length).toBeGreaterThan(500)
 })
 
 test('a WAD gets its row', async () => {
