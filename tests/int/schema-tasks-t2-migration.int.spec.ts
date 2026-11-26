@@ -11,6 +11,7 @@ import type { Payload } from 'payload'
 import { TASK_SYNC_CASCADES, taskSyncCascades } from '@/collections/TaskSync'
 import { down, up } from '@/migrations/20261126_012229_tasks_t2'
 import { down as refsDown, up as refsUp } from '@/migrations/20261126_012300_commit_refs_ggt'
+import { down as uniqueDown, up as uniqueUp } from '@/migrations/20261126_025651_task_links_item_unique'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -189,7 +190,8 @@ describe('the tasks_t2 migration', () => {
     const task = await create('tasks', { project, title: 'held since T1', description: body, assignees: [who], status: 'blocked', dueDate: '2026-03-01' })
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
-    // Back to a T1 database: the same rows, without anything T2 added.
+    // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(uniqueDown)
     await migrate(down)
 
     const snapshot = async () => ({
@@ -220,12 +222,50 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    for (const [step, check] of [[up, atT2], [down, atT1], [up, atT2]] as const) {
-      await migrate(step)
+    for (const [steps, check] of [[[up, uniqueUp], atT2], [[uniqueDown, down], atT1], [[up, uniqueUp], atT2]] as const) {
+      for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)
       await check()
     }
     await linked('after the round trip')
+  }, 60_000)
+})
+
+describe('one task per remote item', () => {
+  const index = async () => db().all<{ unique: number }>(sql`SELECT "unique" FROM pragma_index_list('task_links') WHERE name = 'task_links_remote_item_idx'`)
+  const links = async () => db().all(sql`SELECT * FROM task_links ORDER BY id`)
+
+  it('refuses a second link to the same item', async () => {
+    expect(await index()).toEqual([{ unique: 1 }])
+    const a = await linked('unique item')
+    const other = (await create('tasks', { project: a.project, title: 'second' })).id
+    await expect(create('task-links', { task: other, connection: a.connection.id, remoteItem: a.item.id })).rejects.toThrow()
+  }, 60_000)
+
+  it('stops loudly on rows that break it, changing nothing, and goes up once they are gone; down() restores the plain index', async () => {
+    const a = await linked('duplicate item')
+    const other = (await create('tasks', { project: a.project, title: 'second' })).id
+    await migrate(uniqueDown)
+    expect(await index()).toEqual([{ unique: 0 }])
+    const second = await create('task-links', { task: other, connection: a.connection.id, remoteItem: a.item.id })
+    const before = await links()
+
+    const txId = (await payload.db.beginTransaction())!
+    const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
+    await expect(uniqueUp({ db: session.db, payload, req: {} } as never)).rejects.toThrow(
+      `1 remote item(s) have more than one task link, and nothing was changed (remote item ${a.item.id}: links ${a.link.id},${second.id})`,
+    )
+    await payload.db.rollbackTransaction(txId)
+    expect(await links()).toEqual(before)
+    expect(await index()).toEqual([{ unique: 0 }])
+
+    await db().run(sql`DELETE FROM task_links WHERE id = ${second.id}`)
+    const kept = await links()
+    for (const [step, unique] of [[uniqueUp, 1], [uniqueDown, 0], [uniqueUp, 1]] as const) {
+      await migrate(step)
+      expect(await index()).toEqual([{ unique }])
+      expect(await links()).toEqual(kept)
+    }
   }, 60_000)
 })
 

@@ -72,10 +72,10 @@ export const TaskLinks: CollectionConfig = {
   admin: { defaultColumns: ['task', 'remoteItem', 'syncState'] },
   access: readOnly,
   fields: [
-    /** At most one link per task. */
+    /** At most one link per task, and one task per remote item. */
     { name: 'task', type: 'relationship', relationTo: 'tasks', required: true, unique: true },
     { name: 'connection', type: 'relationship', relationTo: 'task-connections', required: true, index: true },
-    { name: 'remoteItem', type: 'relationship', relationTo: 'remote-items', required: true },
+    { name: 'remoteItem', type: 'relationship', relationTo: 'remote-items', required: true, unique: true },
     /** The synced field values as last applied. */
     { name: 'base', type: 'json' },
     { name: 'syncState', type: 'select', options: ['linked', 'remote-missing', 'error'], defaultValue: 'linked', required: true },
