@@ -22,7 +22,7 @@
     { "paths": ["src/payload-types.ts"], "package": true, "why": "part of the Next build; no spec asserts types" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/api/graphql*/**", "src/app/(payload)/custom.scss"], "package": true, "why": "part of the Next build; no spec visits the admin or GraphQL pages" },
     { "paths": ["assets/brand/**"], "package": true, "why": "the app icon ships in the package; no spec asserts it" },
-    { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
+    { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/installer.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
     { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
