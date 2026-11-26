@@ -137,6 +137,9 @@ test('a Quake map: idle after loading, and again after a toggle, an orbit and th
   await open(ROOM_MAP)
   expect((await counts()).draws, 'it was drawn at all').toBeGreaterThan(0)
   await expectIdle('map loaded')
+  // It opens flying at its player start; this test is about the orbit view.
+  await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
+  await expectRedrawThenIdle('framed', () => page.getByTestId('quake-reset-view').click())
   await page.getByTestId('quake-display').locator('summary').click()
   await expectIdle('map settings open')
   await expectRedrawThenIdle('highlight brush entities', () => page.getByTestId('quake-highlight').check())
@@ -149,6 +152,27 @@ test('a Quake map: idle after loading, and again after a toggle, an orbit and th
   })
   await expectRedrawThenIdle('ceiling off', () => page.getByTestId('quake-ceiling-on').uncheck())
   await expectRedrawThenIdle('reset view', () => page.getByTestId('quake-reset-view').click())
+})
+
+test('a Quake map in fly mode: idle while paused and still, drawing only while a key is held', async () => {
+  await open(ROOM_MAP)
+  await expect(page.getByTestId('quake-viewer')).toHaveAttribute('data-camera-mode', 'fly-paused')
+  await expectIdle('paused fly')
+  const viewport = page.getByRole('group', { name: /3D view of the map/ })
+  await viewport.focus()
+  await expectIdle('focused, nothing held')
+  for (const key of ['KeyW', 'ArrowLeft']) {
+    await page.keyboard.down(key)
+    await expectDrawing(`${key} held`)
+    await page.keyboard.up(key)
+    await expectIdle(`${key} released`)
+  }
+  await expectRedrawThenIdle('back to spawn', () => page.keyboard.press('KeyR'))
+  await page.keyboard.down('KeyW')
+  await expectDrawing('held again')
+  await page.getByTestId('file-tab-history').click()
+  await expectIdle('History tab, with the key still down')
+  await page.keyboard.up('KeyW')
 })
 
 test('a playing clip keeps drawing; paused or offscreen it does not', async () => {

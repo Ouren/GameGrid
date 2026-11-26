@@ -24,6 +24,20 @@ const EXTRA: Record<string, RegExp> = {
     /^(src\/tasks\/(markdown|markdownParse|markdownGuard|remoteText|constants)\.ts|src\/model\/noteBody\.ts|node_modules\/(zod|micromark|micromark-[^/]+|mdast-util-[^/]+|unist-util-[^/]+|character-entities|decode-named-character-reference|ccount|devlop|markdown-table|zwitch|longest-streak)\/)/,
 }
 
+/**
+ * The built-in modules each worker may import, written with the node: prefix. Everything else is
+ * refused, so that child_process, net, http, fs and the like cannot arrive with a new import or a new
+ * dependency. A new worker starts with nothing here, and fails until its needs are named.
+ */
+const BUILTINS: Record<string, readonly string[]> = {
+  'fbxScan.worker.ts': ['node:worker_threads', 'node:zlib'],
+  'markdown.worker.ts': ['node:worker_threads'],
+  'quakeMap.worker.ts': ['node:worker_threads'],
+}
+
+/** The imports left in a worker's bundle that it may not have. */
+const strayExternals = (name: string, external: string[]): string[] => [...new Set(external.filter((p) => !(BUILTINS[name] ?? []).includes(p)))]
+
 async function bundle(entryPoint: string) {
   return build({
     absWorkingDir: ROOT,
@@ -44,6 +58,20 @@ describe('worker bundles', () => {
     expect(entries).toEqual(expect.arrayContaining(['fbxScan.worker.ts', 'quakeMap.worker.ts']))
   })
 
+  // A probe, bundled the same way: the rule must catch what a worker has no business importing.
+  it.each(['node:child_process', 'child_process', 'node:net', 'node:http', 'node:fs/promises', 'node:vm', 'node:zlib'])('a worker that is not allowed %s is refused for importing it', async (module) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-worker-probe-'))
+    try {
+      const entry = path.join(dir, 'probe.worker.ts')
+      fs.writeFileSync(entry, `import * as m from '${module}'\nimport { parentPort } from 'node:worker_threads'\nparentPort?.postMessage(Object.keys(m).length)\n`)
+      const result = await bundle(entry)
+      const external = Object.values(result.metafile.outputs).flatMap((o) => o.imports.map((i) => i.path))
+      expect(strayExternals('quakeMap.worker.ts', external)).toEqual([module])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('the Markdown worker carries the parser and the allowlist, and never payload or storage', async () => {
     const result = await bundle(path.join(FOLDER, 'markdown.worker.ts'))
     const inputs = Object.keys(result.metafile.inputs)
@@ -62,15 +90,15 @@ describe('worker bundles', () => {
     expect(result.outputFiles[0]!.text).not.toMatch(/sharp|@img\//)
   })
 
-  it.each(entries)('%s takes only engine and worker sources, and imports only Node built-ins', async (name) => {
+  it.each(entries)('%s takes only the sources and the Node built-ins it is allowed', async (name) => {
     const result = await bundle(path.join(FOLDER, name))
     expect(result.warnings).toEqual([])
     const inputs = Object.keys(result.metafile.inputs)
     expect(inputs).toContain(`src/jobs/workers/${name}`)
     expect(inputs.filter((f) => !ALLOWED.test(f) && !EXTRA[name]?.test(f))).toEqual([])
     const external = Object.values(result.metafile.outputs).flatMap((o) => o.imports.map((i) => i.path))
-    expect(external.filter((p) => !p.startsWith('node:'))).toEqual([])
+    expect(strayExternals(name, external)).toEqual([])
     const code = result.outputFiles[0]!.text
-    for (const forbidden of [/require\(["']sharp/, /require\(["']payload/, /@\/storage/, /require\(["'](node:)?fs/]) expect(code).not.toMatch(forbidden)
+    for (const forbidden of [/require\(["']sharp/, /require\(["']payload/, /@\/storage/, /require\(["'](node:)?fs/, /getBuiltinModule/, /process\.binding/]) expect(code).not.toMatch(forbidden)
   })
 })

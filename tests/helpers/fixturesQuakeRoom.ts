@@ -1,7 +1,8 @@
 /**
  * The viewer fixture for the packaged-app specs, all written by us: a closed room with a floor
  * picture of four differently coloured quarters under textures/, a pillar in a second layer, a light,
- * a player start and one texture that does not exist. No game files.
+ * a player start and one texture that does not exist. And a second map with no player start. No game
+ * files.
  */
 import fs from 'fs'
 import path from 'path'
@@ -27,6 +28,10 @@ export const PILLAR_COLOUR: Rgb = [0, 220, 220]
 
 export const ROOM_MAP = 'maps/room.map'
 export const BROKEN_MAP = 'maps/broken.map'
+/** No player start: the preview opens it in orbit. */
+export const OPEN_MAP = 'maps/open.map'
+/** The room map's player start, with the eye 22 units up, in map units. It looks north (+Y). */
+export const ROOM_EYE: Vec3 = [192, 128, 62]
 export const PILLAR_LAYER = 'Pillar layer'
 
 /** An axis-aligned box whose top face has its own texture and alignment: one picture over 256 units. */
@@ -60,6 +65,14 @@ export function roomMap(): string {
   ])
 }
 
+/** A floor, one wall and a light, and nowhere to start. */
+export function openMap(): string {
+  return mapText([
+    worldspawn([floorBrush([0, 0, 0], [256, 256, 16]), boxBrush({ min: [-16, 0, 0], max: [0, 256, 96], texture: '__TB_empty' })]),
+    entity([['classname', 'light'], ['origin', '64 128 56']]),
+  ])
+}
+
 /** Reads as a map at first, then breaks: the analyzer stores an error for it. */
 export const BROKEN_TEXT = '{\n"classname" "worldspawn"\n{\n( 0 0 0 ) ( 0 1 0 ) ( 1 0 0 ) wall 0 0 0 1 1\n( broken\n'
 
@@ -81,6 +94,7 @@ export async function writeQuakeRoom(root: string): Promise<void> {
     fs.writeFileSync(abs, data)
   }
   write(ROOM_MAP, roomMap())
+  write(OPEN_MAP, openMap())
   write('textures/floor.png', await floorPng())
   const [r, g, b] = PILLAR_COLOUR
   write('textures/pillar.png', await sharp({ create: { width: 64, height: 64, channels: 3, background: { r, g, b } } }).png().toBuffer())

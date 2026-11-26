@@ -4,7 +4,10 @@
  * worker really loads and is gone afterwards, the loose textures show the right way up and round,
  * the ceiling cut and the layer toggle change the picture, a broken map shows its message, and
  * Compare says maps are not there yet. Pixel checks use sharp with tolerances, never baselines.
- * Every wait is a wait-for-condition.
+ * The fly camera (§4): where the preview opens, keys only with the viewport focused, Esc to orbit, the
+ * History tab. No test takes a real pointer lock on purpose, and none stands for a real keyboard's
+ * Esc: those are checked by hand (docs/engines/quake.md §4).
+ * Every wait is a wait-for-condition; a fixed pause only comes before checking that nothing happened.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
@@ -14,7 +17,7 @@ import sharp from 'sharp'
 
 import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
-import { BROKEN_MAP, FLOOR_COLOURS, PILLAR_COLOUR, PILLAR_LAYER, ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
+import { BROKEN_MAP, FLOOR_COLOURS, OPEN_MAP, PILLAR_COLOUR, PILLAR_LAYER, ROOM_EYE, ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
 import { HIDE_VIEWPORT_OVERLAYS } from '../helpers/viewportOverlays'
 
@@ -60,10 +63,39 @@ async function seen(colour: Rgb): Promise<Seen> {
 const countOf = async (colour: Rgb) => (await seen(colour)).count
 const poll = (read: () => Promise<number>, message: string) => expect.poll(read, { timeout: 20_000 * TIMEOUT_SCALE, message })
 
-async function openRoom(): Promise<void> {
-  await page.goto(`${base}/files/${(await fileByPath(page, base, ROOM_MAP)).id}`)
+async function openMap(rel: string): Promise<void> {
+  await page.goto(`${base}/files/${(await fileByPath(page, base, rel)).id}`)
   await expect(preview()).toHaveAttribute('data-kind', 'quake-map')
   await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 * TIMEOUT_SCALE })
+}
+
+/** The room has a player start, so it opens in fly mode there. */
+const openRoom = () => openMap(ROOM_MAP)
+
+const viewer = () => page.getByTestId('quake-viewer')
+const viewport = () => page.getByRole('group', { name: /3D view of the map/ })
+const hook = async (name: 'position' | 'yaw') => (await viewer().getAttribute(`data-camera-${name}`)) ?? ''
+const at = async () => (await hook('position')).split(',').map(Number) as [number, number, number]
+const spawnText = ROOM_EYE.map((n) => n.toFixed(2)).join(',')
+const frames = async () => Number((await canvas().getAttribute('data-frames')) ?? 0)
+const mode = (value: string | RegExp) => expect(viewer()).toHaveAttribute('data-camera-mode', value)
+
+/** For a check that nothing happens: there is no condition to wait for. */
+const pause = () => page.waitForTimeout(500)
+
+async function expectAtSpawn(): Promise<void> {
+  await expect(viewer()).toHaveAttribute('data-camera-position', spawnText)
+  await expect(viewer()).toHaveAttribute('data-camera-yaw', '90.00')
+}
+
+/** The room in orbit mode with the whole level framed, as the pictures below need it. */
+async function openOrbitRoom(): Promise<void> {
+  await openRoom()
+  await page.getByTestId('quake-orbit').click()
+  await mode('orbit')
+  const resumed = await canvas().getAttribute('data-camera')
+  await page.getByTestId('quake-reset-view').click()
+  await expect.poll(() => canvas().getAttribute('data-camera'), { message: 'the level is framed' }).not.toBe(resumed)
 }
 
 test.beforeAll(async () => {
@@ -95,7 +127,7 @@ test.afterAll(async () => {
 
 test('the map is drawn: the bundled worker loads, and the loose textures show', async () => {
   const before = workers.length
-  await openRoom()
+  await openOrbitRoom()
   // A script of the app's own bundle, or a blob the bundle made from one.
   expect(workers.slice(before).map((w) => w.url).join('\n'), 'the map worker was started from the app bundle').toMatch(/\/_next\/|^blob:http:\/\/127\.0\.0\.1/m)
   await poll(() => countOf(FLOOR_COLOURS.topLeft), 'the floor picture').toBeGreaterThan(500)
@@ -107,7 +139,7 @@ test('the map is drawn: the bundled worker loads, and the loose textures show', 
 })
 
 test('nothing is mirrored and no texture is upside down', async () => {
-  await openRoom()
+  await openOrbitRoom()
   await page.getByTestId('quake-display').locator('summary').click()
   await page.getByTestId('quake-show-markers').uncheck()
   await poll(() => countOf(FLOOR_COLOURS.bottomRight), 'the floor picture').toBeGreaterThan(200)
@@ -123,7 +155,7 @@ test('nothing is mirrored and no texture is upside down', async () => {
 })
 
 test('the ceiling cut and its slider change what is seen', async () => {
-  await openRoom()
+  await openOrbitRoom()
   await poll(() => countOf(FLOOR_COLOURS.topLeft), 'cut open at first').toBeGreaterThan(500)
   const open = await countOf(FLOOR_COLOURS.topLeft)
   await expect(page.getByTestId('quake-ceiling-on')).toBeChecked()
@@ -140,7 +172,7 @@ test('the ceiling cut and its slider change what is seen', async () => {
 })
 
 test('switching a layer off removes its brushes', async () => {
-  await openRoom()
+  await openOrbitRoom()
   const layer = page.getByTestId('quake-layers').getByLabel(`Layer: ${PILLAR_LAYER}`)
   await expect(layer).toBeChecked()
   await poll(() => countOf(PILLAR_COLOUR), 'the pillar').toBeGreaterThan(200)
@@ -151,7 +183,7 @@ test('switching a layer off removes its brushes', async () => {
 })
 
 test('the view turns by keyboard, and Reset view brings it back', async () => {
-  await openRoom()
+  await openOrbitRoom()
   const camera = () => canvas().getAttribute('data-camera')
   const first = await camera()
   await page.getByRole('group', { name: /3D view of the map/ }).focus()
@@ -159,6 +191,141 @@ test('the view turns by keyboard, and Reset view brings it back', async () => {
   await expect.poll(camera).not.toBe(first)
   await page.getByTestId('quake-reset-view').click()
   await expect.poll(camera).toBe(first)
+})
+
+test('a map with a player start opens in paused fly at the spawn, without taking focus or the pointer', async () => {
+  await openRoom()
+  await mode('fly-paused')
+  await expectAtSpawn()
+  await expect(viewport()).not.toBeFocused()
+  expect(await page.evaluate(() => document.pointerLockElement === null)).toBe(true)
+  await expect(page.getByTestId('quake-fly-overlay')).toHaveText('Click or press Enter to look around')
+  // Looking north from the spawn: the floor's north-east quarter is straight ahead.
+  await poll(() => countOf(FLOOR_COLOURS.topRight), 'the floor ahead').toBeGreaterThan(500)
+  // The controls are there to read, and describe the viewport.
+  const list = page.getByTestId('quake-controls')
+  await expect(list).toBeVisible()
+  await expect(list).toContainText(/Move: (WASD positions|\S{4})/)
+  await expect(viewport()).toHaveAttribute('aria-describedby', (await list.getAttribute('id'))!)
+  await expect(page.getByTestId('quake-ceiling-on'), 'the cut belongs to orbit').toHaveCount(0)
+})
+
+test('keys move the camera only while the viewport has focus, and the hooks say where it is', async () => {
+  await openRoom()
+  await expectAtSpawn()
+  await page.keyboard.down('KeyW')
+  await pause()
+  await page.keyboard.up('KeyW')
+  await expectAtSpawn()
+
+  await viewport().focus()
+  await pause()
+  await expectAtSpawn()
+  await page.keyboard.down('KeyW')
+  await expect.poll(async () => (await at())[1], { message: 'W flies north' }).toBeGreaterThan(ROOM_EYE[1] + 40)
+  await page.keyboard.up('KeyW')
+  await pause()
+  const rest = await hook('position')
+  await pause()
+  expect(await hook('position'), 'released: it stays').toBe(rest)
+  const [x, , z] = await at()
+  expect([x, z]).toEqual([ROOM_EYE[0], ROOM_EYE[2]])
+  expect(await hook('yaw')).toBe('90.00')
+
+  await page.keyboard.down('ArrowLeft')
+  await expect.poll(async () => Number(await hook('yaw')), { message: 'the left arrow turns left' }).toBeGreaterThan(100)
+  await page.keyboard.up('ArrowLeft')
+  await page.keyboard.press('KeyR')
+  await expectAtSpawn()
+
+  await page.keyboard.press('Tab')
+  await expect(viewport(), 'Tab leaves the viewport').not.toBeFocused()
+  await page.keyboard.down('KeyW')
+  await pause()
+  await page.keyboard.up('KeyW')
+  await expectAtSpawn()
+})
+
+test('Esc goes to orbit without moving the view, and the ceiling setting comes back with it', async () => {
+  await openRoom()
+  await viewport().focus()
+  await page.keyboard.press('Escape')
+  await mode('orbit')
+  await expect(page.getByTestId('quake-camera-status')).toHaveText('Orbit view.')
+  await pause()
+  await expectAtSpawn()
+  const cut = page.getByTestId('quake-ceiling-on')
+  await expect(cut).toBeChecked()
+  await cut.uncheck()
+  await page.getByTestId('quake-reset-spawn').click()
+  await mode('fly-paused')
+  await expectAtSpawn()
+  await expect(cut).toHaveCount(0)
+  await viewport().focus()
+  await page.keyboard.press('Escape')
+  await mode('orbit')
+  await expect(cut).not.toBeChecked()
+})
+
+test('switching to the History tab lets go of the keys and draws nothing', async () => {
+  await openRoom()
+  await viewport().focus()
+  const before = await frames()
+  await page.keyboard.down('KeyW')
+  await expect.poll(frames, { message: 'a held key keeps drawing' }).toBeGreaterThan(before + 10)
+  // By script, so that no pointer or focus moves first: the preview just becomes hidden.
+  await page.getByTestId('file-tab-history').evaluate((el) => (el as HTMLElement).click())
+  await expect(viewport()).toBeHidden()
+  await pause()
+  const hidden = { frames: await frames(), position: await hook('position') }
+  await pause()
+  expect({ frames: await frames(), position: await hook('position') }, 'nothing while hidden, with the key still down').toEqual(hidden)
+  await page.getByTestId('file-tab-preview').click()
+  await expect(viewport()).toBeVisible()
+  await viewport().focus()
+  await pause()
+  expect(await hook('position'), 'the key was let go').toBe(hidden.position)
+  await page.keyboard.up('KeyW')
+})
+
+test('the fly settings are saved when they are committed', async () => {
+  await openRoom()
+  const saved = () => page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && r.ok())
+  const fov = page.getByTestId('quake-fly-fov')
+  const speed = page.getByTestId('quake-fly-speed')
+  await expect(fov).toHaveValue('70')
+  const first = saved()
+  await fov.fill('90')
+  await first
+  // A speed changed by a key is saved once it has rested.
+  const second = saved()
+  await viewport().focus()
+  await page.keyboard.press('Equal')
+  await expect(speed).toHaveValue('1.4')
+  await second
+  await openRoom()
+  await expect(fov).toHaveValue('90')
+  await expect(speed).toHaveValue('1.4')
+  for (const [slider, value] of [
+    [fov, '70'],
+    [speed, '1'],
+  ] as const) {
+    const back = saved()
+    await slider.fill(value)
+    await back
+  }
+})
+
+test('a map without a player start opens in orbit with the ceiling cut, and Fly starts in the middle', async () => {
+  await openMap(OPEN_MAP)
+  await mode('orbit')
+  await expect(page.getByTestId('quake-ceiling-on')).toBeChecked()
+  await poll(() => countOf(FLOOR_COLOURS.topRight), 'the floor').toBeGreaterThan(200)
+  // Last: this click may really take the pointer, and the next page load gives it back.
+  await page.getByTestId('quake-fly').click()
+  await mode(/^fly-(paused|locked)$/)
+  await expect(viewer()).toHaveAttribute('data-camera-position', '120.00,128.00,48.00')
+  await expect(viewer()).toHaveAttribute('data-camera-yaw', '90.00')
 })
 
 test('the worker is ended once it has answered, while the map page stays open', async () => {

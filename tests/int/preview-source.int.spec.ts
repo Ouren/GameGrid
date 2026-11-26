@@ -258,6 +258,17 @@ describe('viewport preferences', () => {
     expect(p.background).toEqual({ mode: 'solid', color: '#112233', color2: '#14161a' })
     expect(p.lighting).toMatchObject({ preset: 'rim', shadows: 'soft', rotationDeg: 90, ground: true })
   })
+  it('the fly camera: its own defaults, ranges and per-field fallback', () => {
+    expect(defaultViewport().fly).toEqual({ speed: 1, sensitivity: 1, invertY: false, fov: 70 })
+    // The model viewer's field of view is its own.
+    expect(parseViewport({ fov: 30, fly: { fov: 90 } })).toMatchObject({ fov: 30, fly: { fov: 90 } })
+    expect(parseViewport({ fly: { speed: 4, sensitivity: 'x', invertY: true, fov: 49 } }).fly).toEqual({ speed: 4, sensitivity: 1, invertY: true, fov: 70 })
+    expect(parseViewport({ fly: { speed: 0.2, sensitivity: 6, invertY: 1, fov: 101 } }).fly).toEqual(defaultViewport().fly)
+    for (const bad of [undefined, null, 5, [], 'fly']) expect(parseViewport({ fly: bad }).fly).toEqual(defaultViewport().fly)
+    // A document stored before there was a fly camera keeps everything else.
+    const { fly: _fly, ...before } = defaultViewport()
+    expect(parseViewport({ ...before, orbitSpeed: 3 })).toEqual({ ...defaultViewport(), orbitSpeed: 3 })
+  })
   it('the schema accepts every default and every preset', () => {
     expect(viewportSchema.safeParse(defaultViewport()).success).toBe(true)
     for (const id of LIGHTING_PRESETS) {
