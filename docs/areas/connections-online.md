@@ -117,7 +117,7 @@ No Shotgun Toolkit code is copied. Confirm every license above with the step-1 l
 **GitHub sign-in and tokens**
 - Use the GitHub App's OAuth **device flow**. A desktop app can't keep a client secret safe, and the device flow doesn't need one. The loopback-redirect web flow is the alternative, but its token exchange needs the secret (verify for GitHub Apps).
 - Ask for the least access: read-only Contents and Metadata, on the repos the user installs the app on. No write permissions in v1.
-- GitHub App user tokens expire (8 hours, with a refresh token, when expiry is on). Built in v1: no refresh, because GitHub's refresh call needs the app's client secret, which a desktop app can't keep. An expired or rejected token drops the stored token and the poller shows "needs sign-in". Ask the owner to turn token expiry off on the GitHub App, or accept sign-in about every 8 hours (open question 10).
+- GitHub App user tokens expire after 8 hours and refresh tokens after 6 months, when expiry is on. Refreshing needs no client secret for tokens obtained through the device flow ([GitHub docs](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens), checked 2026-11-25; an earlier version of this note said otherwise). A refresh returns a new pair and the old pair stops working, so refreshes must not run in parallel and the new pair must be saved. The step-8 code did not refresh; renewal in the Electron main process is part of the follow-on GitHub sign-in work. If a refresh fails, show "needs sign-in".
 - Tokens (access and refresh) go only through `SecretStore`. Never in SQLite, Payload config, logs, crash reports or the app window. Only the main process reads them; the window only sees "connected as <login>".
 - On disconnect, revoke the grant through the API, then delete the stored tokens.
 - The desktop app never needs the GitHub App's private key (that's for server-to-server calls). It must never be in the repo or the installer.
@@ -173,5 +173,5 @@ Everything runs offline: no real tokens, no calls to github.com, no network in C
 7. Confirm smart commits and check runs both stay out of v1.
 8. The future webhook relay: self-hosted by the user, or a hosted GameGrid service? This shapes `RelayClient` but doesn't block v1.
 9. Can step 1's gate take the loopback-binding checks in §7?
-10. GitHub App token expiry: turn it off (no re-sign-in, but long-lived tokens) or keep it on (re-sign-in every 8 hours, since v1 holds no client secret to refresh)?
+10. GitHub App token expiry: resolved. The follow-on sign-in design keeps expiry on and renews tokens; device-flow refresh needs no client secret.
 11. Where does the owner enter the GitHub client id? v1 reads `GG_GITHUB_CLIENT_ID` (set by Electron from its settings) until a settings screen exists.
