@@ -58,15 +58,6 @@ function githubBroker(): MainGithubBroker {
   }))
 }
 
-/** True for a page of our own server: the exact origin, not a prefix. */
-function isAppUrl(url: string | undefined): boolean {
-  try {
-    return Boolean(serverBase && new URL(url ?? '').origin === new URL(serverBase).origin)
-  } catch {
-    return false
-  }
-}
-
 function serverDir(): string {
   // Packaged: resources/server (extraResources). Unpackaged dev run: .next/standalone.
   return app.isPackaged
@@ -394,7 +385,7 @@ if (!app.requestSingleInstanceLock()) {
   // shows the id and the user decides, in a dialog the page can't reach.
   ipcMain.handle('gamegrid:github-set-client-id', async (event, id: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || event.senderFrame !== event.sender.mainFrame || !isAppUrl(event.senderFrame?.url)) {
+    if (!win || event.senderFrame !== event.sender.mainFrame || !isAppOrigin(event.senderFrame?.url ?? '', serverBase)) {
       return { ok: false, reason: 'not-allowed' }
     }
     try {
