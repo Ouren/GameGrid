@@ -4,7 +4,8 @@ import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-sqlite'
  * Tasks T2 (docs/contracts/tasks-t2.md §1). Generated, then changed by hand:
  *  - the new tables' foreign keys cascade. As generated they were "set null" on NOT NULL columns,
  *    so deleting a parent that still had rows failed. src/tasks deletes the rows itself; this is
- *    only the backstop. A later generated rebuild of these tables must keep it.
+ *    only the backstop. The snapshot beside this file says the same, and so does the schema
+ *    (taskSyncCascades in src/collections/TaskSync.ts), so later generated migrations keep it.
  *  - down() drops only what up() added. The generated one rebuilt payload_locked_documents_rels,
  *    after which tasks_t1's down() could no longer drop its columns.
  */

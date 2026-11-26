@@ -19,6 +19,7 @@ import { singleWriter } from './lib/singleWriter'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { auditCollections } from './audits/collections'
 import { taskCollections } from './collections/TaskCollections'
+import { taskSyncCascades } from './collections/TaskSync'
 import { migrations } from './migrations'
 import { Users } from './collections/Users'
 
@@ -63,6 +64,8 @@ export default buildConfig({
     // same committed migrations. (Push is skipped in production, which left a fresh packaged
     // DB with no tables.) After changing collections run: npm run payload -- migrate:create <name>
     push: false,
+    // Cascading foreign keys that Payload's relationship fields cannot express.
+    beforeSchemaInit: [taskSyncCascades],
   }),
   onInit: async (payload) => {
     const client = (payload.db as unknown as { client: Parameters<typeof keepBusyTimeout>[0] & Parameters<typeof singleWriter>[0] }).client

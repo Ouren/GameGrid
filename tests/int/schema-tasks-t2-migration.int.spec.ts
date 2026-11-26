@@ -2,10 +2,13 @@
  * The T2 migrations with data in place (docs/contracts/tasks-t2.md §1): the new tables and their
  * indexes, a rollback that loses nothing older, and the recompute of the commits' refs.
  */
+import fs from 'fs'
+import path from 'path'
 import { sql } from '@payloadcms/db-sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Payload } from 'payload'
 
+import { TASK_SYNC_CASCADES, taskSyncCascades } from '@/collections/TaskSync'
 import { down, up } from '@/migrations/20261126_012229_tasks_t2'
 import { down as refsDown, up as refsUp } from '@/migrations/20261126_012300_commit_refs_ggt'
 
@@ -72,6 +75,60 @@ describe('the tasks_t2 migration', () => {
       const { access } = payload.collections[slug as keyof typeof payload.collections].config
       for (const op of ['create', 'update', 'delete'] as const) expect(await access[op]({} as never), `${slug} ${op}`).toBe(false)
     }
+  })
+
+  it('says the same about every foreign key in the newest snapshot, the schema and the database', async () => {
+    const mine = ['task_connections', 'remote_items', 'task_links', 'task_events', 'tasks', 'notes']
+    type Snapshot = { tables: Record<string, { foreignKeys: Record<string, { columnsFrom: string[]; tableTo: string; onDelete?: string }> }> }
+    const line = (table: string, column: string, target: string, onDelete = 'no action') => `${table}.${column} -> ${target} ${onDelete.toLowerCase()}`
+    const ofSnapshot = (s: Snapshot) => mine.flatMap((t) => Object.values(s.tables[t]!.foreignKeys).map((k) => line(t, k.columnsFrom.join(), k.tableTo, k.onDelete))).sort()
+
+    // The newest snapshot is what the next generated migration starts from, whichever it is by then.
+    const dir = path.resolve(__dirname, '../../src/migrations')
+    const newest = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort().at(-1)!
+    const snapshot = JSON.parse(fs.readFileSync(path.join(dir, newest), 'utf8')) as Snapshot
+    type Kit = { generateDrizzleJson: (schema: unknown) => Promise<Snapshot>; generateMigration: (a: Snapshot, b: Snapshot) => Promise<string[]> }
+    const adapter = payload.db as unknown as { requireDrizzleKit: () => Kit; schema: unknown }
+    const kit = adapter.requireDrizzleKit()
+    const live = await kit.generateDrizzleJson(adapter.schema)
+
+    const real: string[] = []
+    for (const table of mine) {
+      for (const k of await db().all<{ col: string; target: string; onDelete: string }>(sql`SELECT "from" AS col, "table" AS target, on_delete AS onDelete FROM pragma_foreign_key_list(${table})`)) real.push(line(table, k.col, k.target, k.onDelete))
+    }
+    real.sort()
+
+    // One difference older than T2: the notes_author migration added notes.profile_id without its
+    // "on delete set null". It is listed exactly, so any other difference (or its repair) shows here.
+    const declared = real.map((k) => (k === 'notes.profile_id -> profiles no action' ? 'notes.profile_id -> profiles set null' : k)).sort()
+    expect(real).toContain('notes.profile_id -> profiles no action')
+    expect(ofSnapshot(snapshot)).toEqual(declared)
+    expect(ofSnapshot(live)).toEqual(declared)
+    expect(real.filter((k) => k.endsWith(' cascade') && /^(task_connections|remote_items|task_links)\./.test(k)).map((k) => k.split(' ')[0]).sort()).toEqual(
+      TASK_SYNC_CASCADES.map(([table, column]) => `${table}.${column}`).sort(),
+    )
+    expect(real.filter((k) => /^(tasks|notes|task_events)\./.test(k) && k.endsWith(' cascade'))).toEqual([])
+    // And what `migrate:create` would write now touches none of these tables.
+    const next = await kit.generateMigration(snapshot, live)
+    expect(next.filter((statement) => /task_connections|remote_items|task_links|task_events/.test(statement))).toEqual([])
+  }, 60_000)
+
+  it('stops start-up when a key it should make cascade is not there', () => {
+    const tables = () =>
+      Object.fromEntries(
+        TASK_SYNC_CASCADES.map(([table]) => [table, { columns: Object.fromEntries(TASK_SYNC_CASCADES.filter(([t]) => t === table).map(([, column, target]) => [column, { name: column, reference: { table: target, onDelete: 'set null' } }])) }]),
+      )
+    const run = (rawTables: unknown) => taskSyncCascades({ adapter: { rawTables }, schema: {} } as never)
+    const whole = tables()
+    run(whole)
+    expect(Object.values(whole).flatMap((t) => Object.values(t.columns).map((c) => c.reference.onDelete))).toEqual(TASK_SYNC_CASCADES.map(() => 'cascade'))
+    for (const [table, column] of TASK_SYNC_CASCADES) {
+      const renamed = tables()
+      ;(renamed[table]!.columns[column] as { name: string }).name = `${column}_renamed`
+      expect(() => run(renamed), `${table}.${column}`).toThrow(`${table}.${column}`)
+    }
+    expect(() => run({})).toThrow('taskSyncCascades')
+    expect(() => taskSyncCascades({ schema: {} } as never)).toThrow('taskSyncCascades')
   })
 
   it('cascades only into the connection, mirror and link tables', async () => {
