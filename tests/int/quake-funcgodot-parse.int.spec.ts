@@ -251,12 +251,25 @@ describe('godot analyzer: FuncGodot metadata', () => {
     ['a folder of the wrong type', `["res://${MARKER}"]`],
     ['a uid folder', '"uid://abc"'],
     ['a folder that climbs out', '"res://../x"'],
-  ])('drops %s, whole, and says so', async (_label, value) => {
+  ])('drops %s, whole, says so, and names the folder it dropped', async (_label, value) => {
     const { meta, result } = await analyze(`[gd_resource type="Resource" script_class="FuncGodotMapSettings" format=3]\n[resource]\nbase_texture_dir = ${value}\nbase_material_dir = "res://m"\n`)
-    expect(meta.funcGodot).toEqual({ baseMaterialDir: 'res://m' })
+    // A dropped folder is not an unset one: whoever applies defaults later must be able to tell.
+    expect(meta.funcGodot).toEqual({ baseMaterialDir: 'res://m', rejected: ['baseTextureDir'] })
     expect(meta.truncated).toBe(true)
     expect(JSON.stringify(result)).not.toContain(MARKER)
     expect(JSON.stringify(result)).not.toContain('aaaaaaaa')
+  })
+
+  it('keeps the dropped folders even when neither could be kept', async () => {
+    const { meta } = await analyze('[gd_resource type="Resource" script_class="FuncGodotMapSettings" format=3]\n[resource]\nbase_texture_dir = 5\nbase_material_dir = "/etc/x"\n')
+    expect(meta.funcGodot).toEqual({ rejected: ['baseTextureDir', 'baseMaterialDir'] })
+    expect(meta.truncated).toBe(true)
+  })
+
+  it('says a settings id too long to keep was cut, without distrusting the map path', async () => {
+    const { mapNodes, meta } = await analyze(HEAD + SETTINGS_EXT + node('Map', ['local_map_file = "uid://abc"', `map_settings = ExtResource("${'x'.repeat(2000)}")`]))
+    expect(mapNodes).toEqual([{ name: 'Map', localMapFile: 'uid://abc', settingsUnresolved: true }])
+    expect(meta.truncated).toBe(true)
   })
 
   it.each([
@@ -454,7 +467,9 @@ describe('fuzz: FuncGodot-shaped scene text', () => {
           for (const ref of [m.localMapFile, m.globalMapFile]) if (ref !== undefined) expect(isMapFileRef(ref)).toBe(true)
           if (m.settingsPath !== undefined) expect(isResPath(m.settingsPath)).toBe(true)
         }
-        for (const dir of Object.values((meta.funcGodot ?? {}) as Record<string, string>)) expect(isResPath(dir, { directory: true })).toBe(true)
+        const { rejected = [], ...folders } = (meta.funcGodot ?? {}) as { rejected?: string[]; baseTextureDir?: string; baseMaterialDir?: string }
+        for (const dir of Object.values(folders)) expect(isResPath(dir, { directory: true })).toBe(true)
+        for (const key of rejected) expect(['baseTextureDir', 'baseMaterialDir']).toContain(key)
         expect(JSON.stringify([mapNodes ?? [], meta.funcGodot ?? {}])).not.toContain(MARKER)
       } catch (e) {
         expect(e).toBeInstanceOf(EngineParseError)

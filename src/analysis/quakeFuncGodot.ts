@@ -40,6 +40,8 @@ export interface FuncGodotScene {
 
 export type FuncGodotJoin =
   | { kind: 'not-func-godot' }
+  /** There is a `.map.import`, but the last scan could not read it: whether this is one is unknown. */
+  | { kind: 'import-unreadable' }
   | {
       kind: 'func-godot'
       uid: string | null
@@ -67,8 +69,11 @@ export interface FuncGodotOptions {
 
 const NOT_FUNC_GODOT: FuncGodotJoin = { kind: 'not-func-godot' }
 
-/** The map's import file as it is on disk now, or null when there is none to use. */
-async function readImport(access: FileAccess, map: FileDoc): Promise<string | null> {
+/** Records a scan could not read: FileAccess does not hand them out, so the index is asked. */
+const UNREADABLE = ['error', 'offline']
+
+/** The map's import file as it is on disk now, null when there is none to use. */
+async function readImport({ payload, access }: FuncGodotDeps, map: FileDoc): Promise<string | null | { unreadable: true }> {
   let sibling: FileDoc | null
   try {
     sibling = await access.resolveSibling(map.id, literalRef(`${map.name}.import`))
@@ -76,7 +81,15 @@ async function readImport(access: FileAccess, map: FileDoc): Promise<string | nu
     if (e instanceof OffLimitsRefError || e instanceof CodeFileExcludedError) return null
     throw e
   }
-  if (!sibling) return null
+  if (!sibling) {
+    const hidden = await payload.find({
+      collection: 'files',
+      where: { and: [{ sourceId: { equals: map.sourceId } }, { relPath: { equals: `${map.relPath}.import` } }, { status: { in: UNREADABLE } }] },
+      limit: 1,
+      depth: 0,
+    })
+    return hidden.docs.length ? { unreadable: true } : null
+  }
   const id = sibling.id
   const bytes = await withoutPaths(async () => {
     try {
@@ -144,15 +157,26 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
   // The source map of a code file: nothing about it is looked at, as in the map analyzer.
   const stem = map.name.toLowerCase().endsWith(MAP_SUFFIX) ? map.name.slice(0, -MAP_SUFFIX.length) : map.name
   if (isCodeFile(stem)) return NOT_FUNC_GODOT
-  const text = await readImport(access, map)
+  const text = await readImport({ payload, access }, map)
   if (text === null) return NOT_FUNC_GODOT
+  if (typeof text !== 'string') return { kind: 'import-unreadable' }
   const imported = parseMapImport(text)
   if (imported.kind !== 'func-godot') return NOT_FUNC_GODOT
 
   signal?.throwIfAborted()
   const project = await projectOf(access, map)
   const empty = { kind: 'func-godot' as const, uid: imported.uid, scenes: [] as FuncGodotScene[], unknownScenes: 0 }
-  if (!project) return { ...empty, inProject: false, resPath: null, incomplete: false }
+  // A project.godot that could not be read still marks a project: what lies below it is not ours to
+  // link, and cannot be asked about through FileAccess.
+  const closed = await payload.find({
+    collection: 'files',
+    where: { and: [{ sourceId: { equals: map.sourceId } }, { name: { equals: 'project.godot' } }, { status: { in: UNREADABLE } }] },
+    pagination: false,
+    depth: 0,
+  })
+  const closedFolders = (closed.docs as FileDoc[]).map((d) => d.relPath.slice(0, d.relPath.lastIndexOf('/') + 1))
+  // With no readable project above the map, an unreadable one there means the answer is unknown.
+  if (!project) return { ...empty, inProject: false, resPath: null, incomplete: closedFolders.some((folder) => map.relPath.startsWith(folder)) }
 
   // res:// is relative to the project folder: only scenes whose nearest project.godot is this one.
   const parts = map.relPath.split('/')
@@ -161,15 +185,7 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
   const resPath = `res://${parts.slice(rootLength).join('/')}`
   const identity = { uid: imported.uid, resPath }
 
-  // A project.godot that could not be read still marks a project: what lies below it is not ours to
-  // link, and cannot be asked about through FileAccess.
-  const closed = await payload.find({
-    collection: 'files',
-    where: { and: [{ sourceId: { equals: map.sourceId } }, { name: { equals: 'project.godot' } }, { status: { in: ['error', 'offline'] } }] },
-    pagination: false,
-    depth: 0,
-  })
-  const boundaries = (closed.docs as FileDoc[]).map((d) => d.relPath.slice(0, d.relPath.lastIndexOf('/') + 1)).filter((folder) => folder.length > prefix.length && folder.startsWith(prefix))
+  const boundaries = closedFolders.filter((folder) => folder.length > prefix.length && folder.startsWith(prefix))
   if (boundaries.some((folder) => map.relPath.startsWith(folder))) return { ...empty, inProject: false, resPath: null, incomplete: true }
 
   // Scenes whose record is not present are counted as unknown, never left out in silence.

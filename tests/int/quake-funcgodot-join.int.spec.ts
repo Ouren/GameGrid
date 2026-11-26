@@ -118,6 +118,15 @@ describe('matchSceneRow', () => {
     expect(matchSceneRow({ uid: 'uid://lvl', resPath: null }, row([{ name: 'a', localMapFile: MAP.resPath }]))).toMatchObject({ nodes: [] })
   })
 
+  it('says incomplete when a node refers by uid and the map has no uid to compare it with', () => {
+    const noUid = { uid: null, resPath: MAP.resPath }
+    expect(matchSceneRow(noUid, row([{ name: 'a', localMapFile: 'uid://lvl' }]))).toEqual({ state: 'known', nodes: [], incomplete: true })
+    expect(matchSceneRow(noUid, row([{ name: 'a', localMapFile: 'res://maps/other.map', globalMapFile: 'uid://x' }]))).toMatchObject({ incomplete: true })
+    // A path can still be compared, and a map with a uid has answered for any other uid.
+    expect(matchSceneRow(noUid, row([{ name: 'a', localMapFile: 'res://maps/other.map' }]))).toMatchObject({ incomplete: false })
+    expect(matchSceneRow(MAP, row([{ name: 'a', localMapFile: 'uid://other' }]))).toMatchObject({ incomplete: false })
+  })
+
   it('carries what the node says about its settings', () => {
     const [a, b, c] = linked([
       { name: 'a', localMapFile: 'uid://lvl', settingsPath: 'res://s.tres', settingsFileRecordId: 7 },
@@ -491,6 +500,35 @@ describe('findFuncGodotScenes', () => {
       for (const name of before) if (name !== String(dropped!.relPath)) expect(names).toContain(name)
     } finally {
       if (dropped) await L.update({ collection: 'files', id: dropped.id, data: { status: 'present' }, depth: 0 })
+    }
+  })
+
+  it.each(['error', 'offline'])('a map whose own project.godot is %s, with no project above it, is not called unlinked', async (status) => {
+    await whileStatus('game/project.godot', status, async () => {
+      expect(await join()).toMatchObject({ kind: 'func-godot', inProject: false, scenes: [], incomplete: true })
+    })
+    // A map that has no project at all is a different thing: that answer is complete.
+    expect(await join('loose/loose.map')).toMatchObject({ inProject: false, incomplete: false })
+  })
+
+  it.each(['error', 'offline'])('an import file whose record is %s is unknown, not "not a FuncGodot map"', async (status) => {
+    await whileStatus(`${MAP_REL}.import`, status, async () => {
+      expect(await join()).toEqual({ kind: 'import-unreadable' })
+    })
+    expect(await join('game/maps/plain.map')).toEqual({ kind: 'not-func-godot' })
+  })
+
+  it('without a usable uid for the map, a scene that refers by uid leaves the answer incomplete', async () => {
+    const file = path.join(env.root, ...`${MAP_REL}.import`.split('/'))
+    const original = fs.readFileSync(file)
+    fs.writeFileSync(file, '[remap]\n\nimporter="func_godot.map"\n')
+    try {
+      const r = funcGodot(await join())
+      expect(r.uid).toBeNull()
+      expect(await sceneNames(r)).not.toContain('game/scenes/by-uid.tscn')
+      expect(r.incomplete).toBe(true)
+    } finally {
+      fs.writeFileSync(file, original)
     }
   })
 })

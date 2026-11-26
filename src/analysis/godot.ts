@@ -100,7 +100,9 @@ function mapNode(node: GodotNode, byId: () => Map<string, GodotExtResource | nul
   }
   if (dropped) entry.unusable = true
   if (entry.localMapFile === undefined && entry.globalMapFile === undefined && !entry.globalOverride && !entry.unusable) return null
-  return { entry, cut: dropped || node.name.length > LIMITS.storedString }
+  // A settings id too long to keep was cut too, but the map path beside it stays good.
+  const longSettings = settings !== undefined && 'rejected' in settings && settings.rejected === 'long'
+  return { entry, cut: dropped || longSettings || node.name.length > LIMITS.storedString }
 }
 
 /** The nodes to store: filtered first, then capped. */
@@ -119,13 +121,18 @@ function mapNodesOf(doc: GodotDoc): { nodes: MapNode[]; cut: boolean } {
   return { nodes, cut }
 }
 
+type FolderKey = 'baseTextureDir' | 'baseMaterialDir'
+/** `rejected` names the folders that were set and not kept: they are not the same as unset. */
+type FuncGodotFolders = Partial<Record<FolderKey, string>> & { rejected?: FolderKey[] }
+
 /** The two folders of a FuncGodotMapSettings resource. No defaults: unset stays unset. */
-function funcGodotDirs(doc: GodotDoc): { dirs: { baseTextureDir?: string; baseMaterialDir?: string }; cut: boolean } {
-  const dirs: { baseTextureDir?: string; baseMaterialDir?: string } = {}
+function funcGodotDirs(doc: GodotDoc): { dirs: FuncGodotFolders; cut: boolean } {
+  const dirs: FuncGodotFolders = {}
   let cut = false
   for (const key of ['baseTextureDir', 'baseMaterialDir'] as const) {
     const { value, dropped } = wellFormed(doc.funcGodot?.[key], (v) => isResPath(v, { directory: true }))
     if (value !== undefined) dirs[key] = value
+    if (dropped) (dirs.rejected ??= []).push(key)
     cut ||= dropped
   }
   return { dirs, cut }

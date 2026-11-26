@@ -138,13 +138,17 @@ export function matchSceneRow(map: FuncGodotMapIdentity, row: FuncGodotSceneRow)
   // A full list in a cut row: there may have been more map nodes.
   let incomplete = data.truncated === true && list.length >= MAX_MAP_NODES
   const nodes: FuncGodotMatchedNode[] = []
+  // Without the map's uid, a reference by uid can be neither this map nor another.
+  const uncomparable = (ref: unknown): boolean => map.uid === null && typeof ref === 'string' && ref.startsWith('uid://')
   for (const item of list.slice(0, MAX_MAP_NODES)) {
     const node = record(item)
     if (!node) continue
     if (typeof node.globalMapFile === 'string') {
       if (names(map, node.globalMapFile)) nodes.push(matched(node, 'global_map_file'))
+      else incomplete ||= uncomparable(node.globalMapFile)
     } else if (node.globalOverride === true || node.unusable === true) incomplete = true
     else if (names(map, node.localMapFile)) nodes.push(matched(node, 'local_map_file'))
+    else incomplete ||= uncomparable(node.localMapFile)
   }
   return { state: 'known', nodes, incomplete }
 }
