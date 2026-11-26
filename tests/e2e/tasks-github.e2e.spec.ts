@@ -2,17 +2,19 @@
  * GitHub issues on tasks (T2 S3) in the PACKAGED app, against a mock GitHub on loopback: the real
  * main-process broker, the real provider, scheduler and routes, and the screens. Connect a project
  * through the repo picker, sync, match a GitHub user, link a task with its replace preview, the
- * locks and "Edit on GitHub", the old description in the change log, a remote close, import, and
- * unlink. Every request the app makes goes to the mock, and every one past sign-in is a GET.
+ * locks and "Edit on GitHub", a local commit naming the task's GGT- ref listed on it (S4), the old
+ * description in the change log, a remote close, import, and unlink. Every request the app makes
+ * goes to the mock, and every one past sign-in is a GET.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
 import http from 'http'
+import git from 'isomorphic-git'
 import os from 'os'
 import path from 'path'
 
 import { decideMockBase } from '../../src/desktop/githubMockBase'
-import { launchApp } from '../helpers/e2eApp'
+import { addFolder, launchApp, waitSettled } from '../helpers/e2eApp'
 import { postJson } from '../helpers/reviewApi'
 
 test.describe.configure({ mode: 'serial' })
@@ -58,6 +60,8 @@ let server: http.Server
 let mockBase: string
 const seen: { method: string; path: string }[] = []
 let userData: string
+let gitDir: string
+let taskRefToken: string
 let app: ElectronApplication
 let page: Page
 let base: string
@@ -111,12 +115,29 @@ test.beforeAll(async () => {
   const description = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'My own notes about the walk.' }] }] }
   const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Local walk cycle', description })
   taskId = Number((made.body.doc as { id: number }).id)
+  taskRefToken = `GGT-${(made.body.doc as { ref: number }).ref}`
+
+  // A local repository with one commit that names the task's ref (contract §5): no remote, no network.
+  gitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-tasks-github-git-'))
+  const repoDir = path.join(gitDir, 'game')
+  fs.mkdirSync(repoDir)
+  await git.init({ fs, dir: repoDir, defaultBranch: 'main' })
+  fs.writeFileSync(path.join(repoDir, 'notes.md'), 'walk cycle\n')
+  await git.add({ fs, dir: repoDir, filepath: 'notes.md' })
+  const who = { name: 'E2E Dev', email: 'dev@example.test', timestamp: 1795000000, timezoneOffset: 0 }
+  await git.commit({ fs, dir: repoDir, message: `Smooth the left foot (${taskRefToken})`, author: who, committer: who })
+  await addFolder(page, base, 'tasks-git', gitDir)
+  await waitSettled(page, base)
+  await expect
+    .poll(async () => ((await getJson('/api/git-repos?limit=0&depth=0')) as { docs: unknown[] }).docs.length, { timeout: 120_000, message: 'the git scan to store the repository' })
+    .toBe(1)
 })
 
 test.afterAll(async () => {
   await app?.close().catch(() => undefined)
   server?.close()
   fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  if (gitDir) fs.rmSync(gitDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
 test('connects the project through the repo picker, syncs, and matches a GitHub user', async () => {
@@ -143,6 +164,7 @@ test('connects the project through the repo picker, syncs, and matches a GitHub 
   await expect(repo).toBeChecked()
   await section.getByTestId('tgh-repos-save').click()
   await expect(section.getByTestId('tgh-connected-repo')).toHaveText(REPO)
+  await expect(section.getByTestId('tgh-heading')).toBeFocused() // the Connect button is gone
   await page.unroute('**/runtime/task-connections')
 
   await section.getByTestId('tgh-sync-now').click()
@@ -185,6 +207,11 @@ test('links a task after a preview of what it replaces, then locks the GitHub fi
   await expect(panel.getByTestId('tgh-issue-label')).toHaveText('anim')
   await expect(panel.getByTestId('tgh-pulls')).toContainText(`${REPO}#4`)
   await expect(panel.getByTestId('tgh-pulls')).toContainText('will close it')
+  // The local commit that names the task's ref is listed with the issue's pull requests.
+  await expect.poll(async () => ((await getJson(`/runtime/tasks/${taskId}/github`)) as { commits: unknown[] }).commits.length, { timeout: 60_000 }).toBe(1)
+  await page.reload()
+  await expect(panel.getByTestId('tgh-commits')).toContainText(`Smooth the left foot (${taskRefToken})`)
+  await expect(panel.getByTestId('tgh-commits')).toContainText('E2E Dev')
 
   // The remote text, as formatted text and never HTML; the fields that come from GitHub are locked.
   await expect(page.getByTestId('task-description').locator('strong')).toHaveText('left foot')
@@ -247,6 +274,18 @@ test('unlinks: the task stays as it is, as a local task again', async () => {
   await expect(page.getByTestId('task-heading')).toHaveText('Walk cycle stutters')
   await expect(page.getByTestId('task-title')).not.toHaveAttribute('readonly', '')
   await expect(page.getByTestId('task-description-edit')).toBeVisible()
+})
+
+test('disconnects: every task stays, and the focus goes to the section heading', async () => {
+  await page.goto(`${base}/settings`)
+  const section = page.getByTestId('tgh-settings')
+  await section.scrollIntoViewIfNeeded()
+  await section.getByTestId('tgh-disconnect').click()
+  await section.getByTestId('tgh-disconnect-confirm').click()
+  await expect(section.getByTestId('tgh-connect')).toBeVisible()
+  await expect(section.getByTestId('tgh-heading')).toBeFocused() // the Disconnect button is gone
+  const tasks = (await getJson(`/api/tasks?where[project][equals]=${projectId}&limit=50&depth=0`)) as { docs: unknown[] }
+  expect(tasks.docs.length).toBeGreaterThanOrEqual(3) // the local task and the two imported ones
 })
 
 test('every request went to the mock, and every one past sign-in was a read', async () => {

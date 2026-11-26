@@ -231,7 +231,8 @@ New dependencies (MIT, checked 2026-11-26): `mdast-util-from-markdown` 2.1, `mda
 1. Cut the input at 64 KB (on a whole character).
 2. **Pre-check** (`markdownGuard.ts`, linear). The parser is synchronous and grows much faster than linearly on some shapes, so text past any of these limits skips it and gets the plain-paragraph fallback straight away: 20 KB or 1,500 lines (lines end at 
 , 
- or a lone , as the parser's do; text that looks fenced counts at a quarter, never not at all); 6 containers opened on one line, or a marker indented more than 24 columns; 600 container lines, or 120 opening two or more; 500 emphasis delimiters (`* _ ~`) in a paragraph or 2,500 in all; 250 brackets (`[ ]`) in a paragraph or 1,200 in all; 1,500 `<` or backticks; 2,400 `|`. The check is a fast path, not the bound: see the time limit below.
+ or a lone 
+, as the parser's do; text that looks fenced counts at a quarter, never not at all); 6 containers opened on one line, or a marker indented more than 24 columns; 600 container lines, or 120 opening two or more; 500 emphasis delimiters (`* _ ~`) in a paragraph or 2,500 in all; 250 brackets (`[ ]`) in a paragraph or 1,200 in all; 1,500 `<` or backticks; 2,400 `|`. The check is a fast path, not the bound: see the time limit below.
 3. Parse with HTML **off**. Raw HTML becomes literal text.
 4. Map the result onto the **note allowlist** (`src/model/noteBody.ts`): paragraphs, headings 1–3, lists, quotes, code, bold, italic, strike, inline code and links.
 5. Validate with `validateNoteBody`. If the document exceeds a limit, fall back to plain paragraphs. Any failure in the parse or the mapping (a stack overflow included) also falls back. The output is never refused, never raw, and the function never throws. The mapping itself is depth-limited and never recursive without a bound.
@@ -311,5 +312,6 @@ Errors are `{ error }`, with status:
   - unlink makes the task editable;
   - a `GGT-` commit shows on the task;
   - a deleted remote issue shows "missing on GitHub".
+  - *As built (S4):* every item above runs in the packaged app, against the loopback mock (tests/e2e/tasks-github.e2e.spec.ts), except the last. A deletion is found only by the daily reconcile of links not seen for 7 days (§4.3), so an e2e run cannot reach it without moving the clock. That path is covered by the int reconcile tests, and its words by `syncStateText`.
 - **Performance (Optimizer):** a 20k-item `remote-items` search and a 500-item import, against the T1 bars: a first page in 300 ms or less, and no blocking call over 250 ms.
 - **The full gate:** `npm run ci:local`.
