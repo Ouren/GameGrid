@@ -260,8 +260,11 @@ function startPosterLoop(base: string): void {
         settled = true
         clearTimeout(timer)
         // Remove both listeners every time, so the long-lived poster window never accumulates them.
-        w.webContents.removeListener('page-title-updated', onTitle)
-        w.webContents.removeListener('render-process-gone', onGone)
+        // Quitting may have destroyed the window already.
+        if (!w.isDestroyed()) {
+          w.webContents.removeListener('page-title-updated', onTitle)
+          w.webContents.removeListener('render-process-gone', onGone)
+        }
         resolve(result)
       }
       const onTitle = (_e: unknown, title: string) => {
@@ -282,10 +285,12 @@ function startPosterLoop(base: string): void {
       if (res.ok) {
         const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean }
         if (body.paused) wait = BUSY_MS * 5
-        else if (body.items && body.items.length > 0) {
+        // A quit can start while the answer is on its way: no new render then.
+        else if (!stopped && body.items && body.items.length > 0) {
           const id = body.items[0].fileRecordId
           const outcome = await renderOne(id)
-          if (outcome.startsWith('poster:failed')) {
+          // A render cut short by quitting says nothing about the file.
+          if (!stopped && outcome.startsWith('poster:failed')) {
             // Tell the server, so a file that cannot be rendered is not offered again forever.
             // The route is same-origin only; this process sets the server's own origin explicitly.
             await fetch(`${base}/runtime/posters/failed`, {
