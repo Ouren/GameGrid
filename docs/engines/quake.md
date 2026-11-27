@@ -88,7 +88,7 @@ Valve 220: ( x y z ) ( x y z ) ( x y z ) TEX [ ux uy uz uoff ] [ vx vy vz voff ]
 - Valve 220 maps carry worldspawn `"mapversion" "220"`. **Detect per face** (is the token after the name `[`?); do not rely on the key or header [design].
 - The three points define a plane. They need not lie on the visible face. With points p1, p2, p3 in file order, the **outward** normal is `normalize((p3 − p1) × (p2 − p1))`, and the brush is the intersection of `n·x ≤ n·p1` over its faces [doc; checked [calc] on all six faces of the published box example]. Points run clockwise seen from outside. One doc (QuArK) gives the opposite cross product; it fails that box. Do not use it.
 - Collinear points make an invalid face. A closed brush needs at least 4 planes.
-- Numbers may be floats and `-0`. **Exponent notation must be accepted:** it occurs on 521 lines of the owner's test map (§11), where points are often not integers either.
+- Numbers may be floats and `-0`. **Exponent notation must be accepted:** it occurs in the owner's test map (§11), where points are often not integers either.
 - Texture names are unquoted tokens and may contain `{ * + - ! # /`. After the third point, take the next whitespace-delimited token as the name [design]. Whether TrenchBroom ever quotes a name containing spaces is [UNVERIFIED]; accept a quoted name too.
 - **Escaping of `"` and `\` inside values is [UNVERIFIED].** [design] Parse by tokens, not lines. A quote preceded by an odd number of backslashes does not end a string; keep the characters raw; values may span lines (another importer allows both). A value ending in a lone backslash, such as a Windows path, would run past its quote, so cap value length and, if that rule fails, retry treating the quote at end of line as closing. `//` inside a quoted string is not a comment. Include quotes and backslashes in the black-box save test.
 
@@ -301,7 +301,7 @@ For each brush:
 1. For each face, compute unit `n` and `d = n·p1` in float64 (§1.1). Test collinearity relative to edge length, `|u × v| ≤ 1e-9·|u|·|v|` (also reject zero-length edges). A collinear, non-finite or over-cap plane **drops the whole brush** and counts it as invalid: dropping one face can leave a closed but wrong shape.
 2. Drop duplicate planes (same `n` and `d` within tolerance), keeping the first.
 3. For each remaining face, build a large square on its plane: take the world axis `h` least aligned with `n`; `a = normalize(h × n)`; `b = n × a`; centre `c = n·d`; corners `c + R(−a−b)`, `c + R(a−b)`, `c + R(a+b)`, `c + R(−a+b)`. Since `a × b = n` [calc], this winds counterclockwise seen from outside. `R` = 2 × the coordinate cap.
-4. Clip that polygon against **every other** plane of the brush (Sutherland–Hodgman), with `s = n'·x − d'` and a **three-way** test (ε = 0.01): `s < −ε` inside, `s > ε` outside, otherwise on the plane. Keep inside and on-plane vertices; interpolate, at `t = sa/(sa − sb)`, only on edges whose ends are strictly inside and strictly outside, so `t` is always in [0, 1] and new vertices lie on the true plane. (Interpolating at the ε threshold instead moves geometry outward: on the owner's test map it grew the bounds by 0.01 units, §11.) Add a near-coplanar fixture.
+4. Clip that polygon against **every other** plane of the brush (Sutherland–Hodgman), with `s = n'·x − d'` and a **three-way** test (ε = 0.01): `s < −ε` inside, `s > ε` outside, otherwise on the plane. Keep inside and on-plane vertices; interpolate, at `t = sa/(sa − sb)`, only on edges whose ends are strictly inside and strictly outside, so `t` is always in [0, 1] and new vertices lie on the true plane. (Interpolating at the ε threshold instead moves geometry outward: on the owner's test map it grew the bounds by about the tolerance, §11.) Add a near-coplanar fixture.
 5. Merge vertices closer than 0.01; drop polygons with fewer than 3 vertices or near-zero area.
 6. If any vertex exceeds the coordinate cap, the brush is open: drop the whole brush. If fewer than 4 faces survive, drop it.
 7. Fan-triangulate each polygon.
@@ -545,7 +545,7 @@ FuncGodot is a Godot plugin that builds Godot scenes from TrenchBroom maps. The 
 
 **Recognise one:** a `project.godot` above the map, an `addons/func_godot/` folder, and a `<map>.map.import` file naming the `func_godot.map` importer.
 
-**Map to textures.** A resource saved with `script_class="FuncGodotMapSettings"` holds `base_texture_dir` and `base_material_dir` as `res://` folders. In the test project, a face's texture name matched `<base_texture_dir>/<name>.png` with exact case (3 of 4 names; the fourth is `__TB_empty`). 2 of the 4 names also have a same-named material `.tres` in the material folder. There is no WAD (`wad` is empty) and no palette is needed.
+**Map to textures.** A resource saved with `script_class="FuncGodotMapSettings"` holds `base_texture_dir` and `base_material_dir` as `res://` folders. In the test project, a face's texture name matched `<base_texture_dir>/<name>.png` with exact case (every name but `__TB_empty`). Some names also have a same-named material `.tres` in the material folder. There is no WAD (`wad` is empty) and no palette is needed.
 
 **How FuncGodot itself looks textures up** (from the study of its current code and docs, §7.2): a prebuilt material first, then a loose image (`png`, `jpg`, `jpeg`, `bmp`, `tga`, `webp`, `wal`), then WADs listed **in the Godot settings**, then a default texture. In the code read, the map's `wad` key was not used. Our order below differs on purpose: we show the image and interpret as little of a material as possible. Released versions may lag the current code.
 
@@ -554,7 +554,7 @@ Resolution order [design]:
 2. `<base_texture_dir>/<name>.{png,jpg,...}`, resolving `res://` against the `project.godot` folder, as the Godot analyzer does. If a same-named material exists, it may point to a different image: follow its albedo texture when it is a standard material. **Shader materials are never interpreted, and shader files are never read.**
 3. Zero-configuration fallback: `textures/<name>` in a parent folder. With `maps/` and `textures/` as siblings, this alone finds every real texture in the test project.
 
-Tile size comes from the image (64×64 in the test project). Whether FuncGodot sizes UVs from a material's texture, and its default folders when a setting is absent, are **still [UNVERIFIED]**; WAD textures named only in Godot settings would also need that list read. The plugin's default scale is 32 map units per metre, the same as §4.4.
+Tile size comes from the image. Whether FuncGodot sizes UVs from a material's texture, and its default folders when a setting is absent, are **still [UNVERIFIED]**; WAD textures named only in Godot settings would also need that list read. The plugin's default scale is 32 map units per metre, the same as §4.4.
 
 **Map to generated scene.** The `.map.import` file holds the map's `uid://`. The generated scene does not list the map as an external resource: its FuncGodot node has a `local_map_file` property holding that uid (a `global_map_file` or `res://` form may also occur [UNVERIFIED]), and names the settings resource in `map_settings`. So:
 - read the uid from the `.map.import` sibling;
@@ -593,13 +593,13 @@ The plugin ships a 768-byte `palette.lmp` for WAD import. Its origin was not che
 
 **No textures in the thumbnail, on purpose.** Textures are other files, and **[repo]** analysis is keyed on the map's own checksum, so a textured thumbnail would go stale when a texture changed (§5). This one depends only on the map.
 
-**Tried on the owner's test map** (throwaway script, 863 faces drawn after hiding tool faces): the angled view showed the rooms, arches and walkways clearly. A top-down view read well as a floor plan, so it is the base for the overview map (§2.7). A view of only the lowest floors lost too much. The trial coloured by height as above and ran at 384 px per view; its Python timing says nothing about the TypeScript cost.
+**Tried on the owner's test map** (throwaway script, tool faces hidden): the angled view showed the rooms, arches and walkways clearly. A top-down view read well as a floor plan, so it is the base for the overview map (§2.7). A view of only the lowest floors lost too much. The trial coloured by height as above and ran at 384 px per view; its Python timing says nothing about the TypeScript cost.
 
 **Drawing details [design].** The colour runs from blue (lowest) through grey-green to sand (highest) over the framed height, per pixel. Each facing direction has a fixed brightness (top brightest, then west, then south); a slanted face blends them. A depth buffer decides what is in front. The framing box comes **only from the brushes that are drawn** (per axis, 2nd percentile of their minimums to 98th of their maximums), projected onto the screen with its aspect kept and a 4 % margin, so hidden, tool, trigger and sky brushes cannot shrink the level. On a small level those percentiles are the extremes, so from 8 drawn brushes on, an extreme whose gap to the next brush is wider than all the others are across is left out too. Two or more strays together can still shrink a small level. Two triangles that share an edge compute it from the same end, so rounding leaves no crack between them.
 
 **Known weakness:** the angled view works on this map because most unseen surfaces carry a tool texture, so hiding those opens the level up. **A sealed map textured on the outside would look like a box.** Proposed fallback, **untested and not built**: if the drawing is nearly one solid silhouette, redraw with everything above a cut height removed. This needs a sealed example map to tune.
 
-**Limits:** the rasterizer's cost is triangles × covered pixels, so a hostile map of thousands of screen-filling faces is bounded by a budget of **50 million pixel tests** (`QUAKE_THUMBNAIL.pixelTests`; tests may lower it, nothing raises it; checked on real maps on 2026-11-26, from a test script, not the app: the owner's test map used 1.3 million, five community maps at most 2.8 million and nine private reference maps at most 7.1 million, all drawn, the slowest in 85 ms). Each triangle's pixel box is cut to the picture and paid for before it is filled; when the next one does not fit there is no thumbnail at all, not a half-drawn one. Triangle setup is constant per triangle and each index is read once, so off-screen and zero-area triangles cost linear time, within the geometry's vertex cap. The rasterizer reads no clock, so whether a map has a thumbnail depends on the file alone (the analysis clock of §6 can still discard a whole slow run, which is tried again). No drawable face, a spent budget, or a drawing or encoding error means **no thumbnail**, never a failed analysis. After a drawing or encoding error the row keeps the thumbnail it already had. Thumbnails live in the app's cache, never in a user folder. An analyzer version bump redraws them.
+**Limits:** the rasterizer's cost is triangles × covered pixels, so a hostile map of thousands of screen-filling faces is bounded by a budget of **50 million pixel tests** (`QUAKE_THUMBNAIL.pixelTests`; tests may lower it, nothing raises it; checked on real maps on 2026-11-26, from a test script, not the app: the owner's test map stayed far below it, five community maps at most 2.8 million and nine private reference maps at most 7.1 million, all drawn, the slowest in 85 ms). Each triangle's pixel box is cut to the picture and paid for before it is filled; when the next one does not fit there is no thumbnail at all, not a half-drawn one. Triangle setup is constant per triangle and each index is read once, so off-screen and zero-area triangles cost linear time, within the geometry's vertex cap. The rasterizer reads no clock, so whether a map has a thumbnail depends on the file alone (the analysis clock of §6 can still discard a whole slow run, which is tried again). No drawable face, a spent budget, or a drawing or encoding error means **no thumbnail**, never a failed analysis. After a drawing or encoding error the row keeps the thumbnail it already had. Thumbnails live in the app's cache, never in a user folder. An analyzer version bump redraws them.
 
 **Cache clean-up [repo].** A cache key comes from the file checksum, so byte-identical files share it. The runner (for every analyzer) deletes a cached thumbnail only when that analyzer's row for that file held the key, the newly stored result has no thumbnail (or the row was removed as not applicable), and no other `file-metadata` row refers to the key. Never after an error, a cancel or a run cut by the clock. A failed lookup or delete leaves the file in place and does not fail the analysis. Storing and releasing take turns per key. Not covered: when a changed file gets a thumbnail under a new key, the old file stays in the cache. The 3D poster upload writes the same kind of key without a metadata row; a map and a posterable model would need identical bytes to share one.
 
@@ -1047,26 +1047,27 @@ Also needed: updates to the step-5, step-6 and step-7 contracts (`EngineFormat`,
 
 ## 11. Grounding: the owner's test project (measured 2026-11-24)
 
-The owner cleared one Godot + FuncGodot project for testing. It was **read only**, with no git commands; nothing from it is copied here, only counts and structure. The method was a throwaway script outside the repo that reads the map and runs §2.2. It is not GameGrid code, and timings are Python on one machine. **Tests written later must use `tests/helpers/readOnlyGuard.ts`** and must not commit the project's files.
+The owner cleared one Godot + FuncGodot project for testing. It was **read only**, with no git commands; nothing from it is copied here. **It is an active project, updated from its development branch, so its counts change: none is recorded here, and no test may depend on one.** A check against it asserts structure: its maps parse, nothing in the folder changes, no code file is read, and the links between maps and scenes agree both ways. The first look was a throwaway script outside the repo that reads the map and runs §2.2; it is not GameGrid code. **Tests written later must use `tests/helpers/readOnlyGuard.ts`** and must not commit the project's files.
 
-| Fact | Value |
+What it showed about how such a project is built (as first measured; any of it may change):
+
+| Subject | What was seen |
 |---|---|
-| Map files | 1 (`.map`); 286 KB, 3,200 lines, LF, ASCII, no BOM |
-| Header and format | `// Game:` (a custom game config name), `// Format: Valve`; `mapversion` 220; **all 1,880 faces Valve 220**; 3 numbers after the axes |
-| Entities | 67: worldspawn 1 (**0 brushes**), brush entities with other classes 50 (3 classes), `func_group` 16 |
-| Point entities | **0**; no `info_player_*`; no `origin` keys |
-| TrenchBroom structure | 15 groups and 1 layer (the layer is hidden, with 1 brush); group depth 2; 15 linked-group entries sharing 6 ids; no dangling parents |
+| Map file | LF, ASCII, no BOM |
+| Header and format | `// Game:` (a custom game config name), `// Format: Valve`; `mapversion` 220; every face in the Valve 220 form, with 3 numbers after the axes |
+| Entities | worldspawn holds **no brushes**; the level is made of brush entities of a few classes and `func_group` |
+| Point entities | none; no `info_player_*`; no `origin` keys |
+| TrenchBroom structure | nested groups, and a hidden layer; several linked-group entries can share an id; no dangling parents |
 | `_tb_` keys seen | `_tb_type` (`_tb_group`, `_tb_layer`), `_tb_id`, `_tb_name`, `_tb_group`, `_tb_layer_hidden`, `_tb_layer_sort_index`, `_tb_linked_group_id`, `_tb_transformation`. A `_tb_layer` **member** reference did not occur. Also `_phong` |
-| Brushes | 313: 307 with 6 faces, 4 with 7, 2 with 5 |
-| Numbers | 828 non-integer point coordinates; exponent notation on 521 lines; largest coordinate 2,176; 362 faces with nonzero rotation, 116 with scale ≠ 1, none negative |
+| Brushes | mostly six faces, a few with more or fewer |
+| Numbers | non-integer point coordinates and exponent notation are common; some faces have a rotation or a scale other than 1, none negative |
 | Strings | `wad` present but empty; no quotes or backslashes inside values |
-| Textures | 4 names, no folders: 3 resolve to 64×64 PNGs (exact case), 1 is `__TB_empty` (6 faces). One tool texture covers **1,017 of 1,880 faces** and has a PNG of its own |
-| Geometry (§2.2 as written before this revision) | **313 of 313 brushes valid**, 1,880 polygons from 1,880 faces, 7,524 vertices, 3,764 triangles, 37,656 clip vertex visits, about 0.1 s |
-| Bounds | about 3,648 × 3,520 × 880 units |
-| FuncGodot | settings resource with texture and material folders; `.map.import` with the map's uid; generated scene of 312 KB and 171 nodes |
+| Textures | a few names, no folders; each resolves to a PNG with the exact case, but for `__TB_empty`; a tool texture with a PNG of its own covers a large share of the faces |
+| Geometry (§2.2) | every brush valid and every face a polygon |
+| FuncGodot | settings resource with texture and material folders; `.map.import` with the map's uid; a generated scene |
 | Other files | the `autosave/` folder held no backups; the plugin's 768-byte palette; a JavaScript source map elsewhere in the repo, which the name rule in §1.0 skips |
 
-**What it changes:** brush-entity tinting (§2.7), what counts as a point entity (§1.1), hidden layers, `__TB_empty`, exponent numbers, loose PNG textures as the first texture path, the clipping tolerance (§2.2), and the first slice (§8). **Re-run with the three-way clipping now in §2.2:** the same 313 valid brushes, polygon, vertex, triangle and work counts, and bounds that come out exact (the earlier 0.01 growth is gone). The work budget in §6 is about a thousand times what this map needs, so it says nothing about large maps. With no player start, this map would open in orbit with the ceiling cut.
+**What it changes:** brush-entity tinting (§2.7), what counts as a point entity (§1.1), hidden layers, `__TB_empty`, exponent numbers, loose PNG textures as the first texture path, the clipping tolerance (§2.2), and the first slice (§8). **Re-run with the three-way clipping now in §2.2:** the same brushes were valid, with the same geometry counts, and the bounds came out exact (the earlier growth by the tolerance was gone). The work budget in §6 is far more than this map needs, so it says nothing about large maps. With no player start, the map would open in orbit with the ceiling cut.
 
 **What it can't tell us:** Standard alignment, WAD or palette behaviour, escaping, patches, point-entity markers, or large-map performance.
 
