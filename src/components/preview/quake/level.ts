@@ -6,9 +6,12 @@
 import * as THREE from 'three'
 
 import { SURFACE, type GeometryBatch } from '@/engine/quake/geometryTypes'
+import { PICK_MARKER_RADIUS } from '@/engine/quake/pick'
 import { MARKER_FAMILY, paintColors, writeVisibleIndices, writeVisibleMarkers, type Box3, type ViewerScene, type ViewerView } from '@/engine/quake/viewerScene'
 
+import { normalizeDegrees, type Pose } from './flyController'
 import type { DecodedImage } from './loadTextures'
+import { isPixelImage } from './wadImages'
 
 export const MARKER_COLOURS: { family: keyof typeof MARKER_FAMILY; colour: string; label: string }[] = [
   { family: 'light', colour: '#ffd43b', label: 'Light' },
@@ -31,7 +34,27 @@ export interface LevelView extends ViewerView {
   ceiling?: number | null
 }
 
+export type RenderMode = 'textured' | 'flat' | 'wireframe'
+export const HIGHLIGHT_COLOUR = '#ff3df2'
+
+export interface Look {
+  mode: RenderMode
+  /** The texture (an index of `ViewerScene.textures`) whose faces are painted in one bright colour. */
+  highlight: number | null
+}
+
+/** What the view modes tell apart. */
+type Style = 'solid' | 'tool' | 'sky' | 'liquid'
+
+/** The materials of the other view modes: made once with the level, shared by its batches. */
+interface LookMaterials {
+  flat: Record<Style, THREE.MeshBasicMaterial>
+  wireframe: Record<Style, THREE.MeshBasicMaterial>
+  highlight: THREE.MeshBasicMaterial
+}
+
 export interface Level {
+  looks: LookMaterials
   geometry: THREE.BufferGeometry
   index: THREE.BufferAttribute
   color: THREE.BufferAttribute
@@ -89,6 +112,49 @@ function materialOf(batch: GeometryBatch, picture: () => THREE.Texture, planes: 
   }
 }
 
+function lookMaterials(planes: THREE.Plane[]): LookMaterials {
+  const make = (more: THREE.MeshBasicMaterialParameters) => new THREE.MeshBasicMaterial({ clippingPlanes: planes, ...more })
+  const see = { transparent: true, depthWrite: false }
+  const lines = { wireframe: true }
+  const solidLines = make({ ...lines, color: '#dcdcdc', vertexColors: true })
+  return {
+    flat: {
+      solid: make({ color: '#b4b4b4', vertexColors: true }),
+      tool: make({ ...see, color: TOOL_COLOUR, opacity: 0.35 }),
+      sky: make({ color: SKY_COLOUR }),
+      liquid: make({ ...see, color: '#4f8fb0', vertexColors: true, opacity: 0.65 }),
+    },
+    wireframe: { solid: solidLines, tool: make({ ...lines, color: TOOL_COLOUR }), sky: make({ ...lines, color: SKY_COLOUR }), liquid: solidLines },
+    highlight: make({ color: HIGHLIGHT_COLOUR, vertexColors: true }),
+  }
+}
+
+function styleOf(batch: GeometryBatch): Style {
+  if (batch.surface === SURFACE.tool || batch.surface === SURFACE.trigger) return 'tool'
+  if (batch.surface === SURFACE.sky) return 'sky'
+  return batch.surface === SURFACE.liquid ? 'liquid' : 'solid'
+}
+
+/**
+ * The view mode and the highlighted texture: only which material each batch is drawn with changes.
+ * Nothing is made, changed or rewritten, so every mode comes back exactly as it was. (For wireframe
+ * three.js itself makes one line index buffer for the geometry, keeps it and frees it with it.)
+ * True when some batch is now drawn otherwise.
+ */
+export function applyLook(level: Level, scene: ViewerScene, look: Look): boolean {
+  if (!level.mesh) return false
+  const shown = level.mesh.material as THREE.Material[]
+  let changed = false
+  scene.batches.forEach((batch, i) => {
+    const lit = look.highlight !== null && look.highlight >= 0 && batch.texture === look.highlight
+    const wanted = lit ? level.looks.highlight : look.mode === 'textured' ? level.materials[i]! : level.looks[look.mode][styleOf(batch)]
+    if (shown[i] === wanted) return
+    shown[i] = wanted
+    changed = true
+  })
+  return changed
+}
+
 function instanced(geometry: THREE.BufferGeometry, capacity: number, planes: THREE.Plane[]): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial({ clippingPlanes: planes }), capacity)
   // The colour buffer is made once, here.
@@ -99,24 +165,36 @@ function instanced(geometry: THREE.BufferGeometry, capacity: number, planes: THR
   return mesh
 }
 
+/**
+ * A loose image is a bitmap; a WAD texture is its own pixels, uploaded as they are (straight alpha,
+ * not premultiplied), so the colour put under its see-through texels reaches the mip levels.
+ */
+function textureOf(image: DecodedImage): THREE.Texture {
+  if (!isPixelImage(image)) return new THREE.Texture(image as unknown as HTMLImageElement)
+  return new THREE.DataTexture(new Uint8Array(image.pixels.buffer, image.pixels.byteOffset, image.pixels.byteLength), image.width, image.height)
+}
+
 /** `images` are the loaded textures by source name. The caller keeps them and closes them. */
 export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, DecodedImage>): Level {
   const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), NO_CUT)
   const planes = [plane]
 
-  const textures = new Map<string | null, THREE.Texture>()
+  // By picture, not by name: every spelling that shows one picture shares one texture. Each texture is
+  // an upload of its own, and the decoded budget counted the picture once.
+  const textures = new Map<DecodedImage | null, THREE.Texture>()
   const pictureFor = (batch: GeometryBatch): THREE.Texture => {
     const source = scene.textures[batch.texture]?.source ?? null
     const image = source === null ? undefined : images.get(source)
-    const key = image ? source : null
+    const key = image ?? null
     let texture = textures.get(key)
     if (!texture) {
-      texture = settle(image ? new THREE.Texture(image as unknown as HTMLImageElement) : checkerTexture())
+      texture = settle(image ? textureOf(image) : checkerTexture())
       textures.set(key, texture)
     }
     return texture
   }
   const materials = scene.batches.map((batch) => materialOf(batch, () => pictureFor(batch), planes))
+  const looks = lookMaterials(planes)
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(scene.positions, 3))
@@ -125,7 +203,8 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
   geometry.setAttribute('color', color)
   const index = new THREE.BufferAttribute(new Uint32Array(scene.indices.length), 1).setUsage(THREE.DynamicDrawUsage)
   geometry.setIndex(index)
-  const mesh = scene.indices.length ? new THREE.Mesh(geometry, materials) : null
+  // A list of its own: a view mode swaps what is in it.
+  const mesh = scene.indices.length ? new THREE.Mesh(geometry, [...materials]) : null
   if (mesh) {
     geometry.computeBoundingSphere()
     mesh.frustumCulled = false
@@ -134,7 +213,7 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
   const count = scene.markers.entity.length
   let starts = 0
   for (const yaw of scene.markers.yaw) if (!Number.isNaN(yaw)) starts++
-  const markers = count ? instanced(new THREE.OctahedronGeometry(0.3), count, planes) : null
+  const markers = count ? instanced(new THREE.OctahedronGeometry(PICK_MARKER_RADIUS), count, planes) : null
   // A cone that points along +x (east, yaw 0), starting just outside its marker.
   const arrows = starts ? instanced(new THREE.ConeGeometry(0.22, 0.7, 10).rotateZ(-Math.PI / 2).translate(0.7, 0, 0), starts, planes) : null
 
@@ -146,6 +225,7 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
     index,
     color,
     materials,
+    looks,
     mesh,
     markers,
     arrows,
@@ -154,6 +234,7 @@ export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, Decod
     dispose() {
       geometry.dispose()
       for (const material of materials) material.dispose()
+      for (const material of new Set([...Object.values(looks.flat), ...Object.values(looks.wireframe), looks.highlight])) material.dispose()
       for (const texture of textures.values()) texture.dispose()
       for (const each of [markers, arrows]) {
         if (!each) continue
@@ -250,6 +331,17 @@ export function framing(box: Box3, all: Box3 | null, fovDeg: number, aspect: num
   const reach = all ? Math.max(...[0, 1, 2].map((a) => Math.max(Math.abs(all.min[a]! - target[a]!), Math.abs(all.max[a]! - target[a]!)))) * 2 : 0
   const far = Math.min(Math.max(distance + radius * 20, distance + reach), near * 100_000)
   return { position: position.toArray(), target, near, far: Math.max(far, distance + radius * 2) }
+}
+
+/** Puts the camera at a fly pose: yaw and pitch only. A camera looks along -z, which is north, the map's yaw 90. */
+export function applyPose(camera: THREE.Camera, pose: Pose): void {
+  camera.position.fromArray(pose.position)
+  camera.rotation.set(THREE.MathUtils.degToRad(pose.pitch), THREE.MathUtils.degToRad(pose.yaw - 90), 0, 'YXZ')
+}
+
+/** The map yaw (degrees from east toward north) of a viewer-space direction. */
+export function yawOfDirection(direction: { x: number; z: number }): number {
+  return normalizeDegrees(THREE.MathUtils.radToDeg(Math.atan2(0 - direction.z, direction.x)))
 }
 
 const KEY_TURN = Math.PI / 24

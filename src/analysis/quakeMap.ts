@@ -16,8 +16,8 @@ import { encodeQuakeThumbnail } from './quakeThumbnail'
 import type { AnalysisResult, Analyzer } from './types'
 
 const SUFFIX = '.map'
-/** 2: the thumbnail. */
-const VERSION = 2
+/** 2: the thumbnail. 3: a path behind an unseen character is hidden too. */
+const VERSION = 3
 
 /** The stored result, with the encoded picture. A picture that cannot be encoded only costs itself. */
 async function withThumbnail({ tags, metadata, image }: QuakeMapOutcome): Promise<AnalysisResult> {

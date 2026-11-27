@@ -2,7 +2,11 @@
  * Render on demand, in the PACKAGED app: a 3D preview draws a frame only when something changes.
  * Idle means NO frames (the canvas's data-frames counter) and NO WebGL draw calls over two seconds,
  * counted on the context itself so that any other render loop would show too. Input, a resize and a
- * setting change draw again; a playing clip keeps drawing, but not while paused or offscreen.
+ * setting change draw again; a playing clip keeps drawing, but not while paused or offscreen. In a
+ * Quake map, the crosshair readout, the entity list, the overview, the texture sheet and the
+ * brightness draw nothing: only a change of the view does.
+ * That no readout TIMER runs while the view is still cannot be told apart here from the page's other
+ * timers: tests/int/quake-entities.int.spec.ts checks that.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
@@ -12,7 +16,7 @@ import path from 'path'
 import { addFolder, ensureProfile, launchApp, setWindowWidth, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
 import { animatedCubeGlb, REL, writePreviewProject } from '../helpers/fixturesPreview'
-import { ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
+import { GALLERY_MAP, ROOM_MAP, WAD_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
 
 test.describe.configure({ mode: 'serial' })
@@ -51,6 +55,15 @@ async function drawnDuring(ms: number): Promise<Counts> {
 async function expectIdle(label: string): Promise<void> {
   await expect.poll(async () => (await drawnDuring(500)).draws, { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` }).toBe(0)
   expect(await drawnDuring(IDLE_MS), `${label}: nothing drawn while idle`).toEqual({ frames: 0, draws: 0 })
+}
+
+/** The action must draw nothing at all, then or in the two seconds after it. */
+async function expectNothingDrawn(label: string, action: () => Promise<unknown>): Promise<void> {
+  await expectIdle(`before ${label}`)
+  const before = await counts()
+  await action()
+  await page.waitForTimeout(IDLE_MS)
+  expect(await counts(), `${label}: draws nothing`).toEqual(before)
 }
 
 /** The action must draw at least one frame, and drawing must stop again. */
@@ -137,9 +150,16 @@ test('a Quake map: idle after loading, and again after a toggle, an orbit and th
   await open(ROOM_MAP)
   expect((await counts()).draws, 'it was drawn at all').toBeGreaterThan(0)
   await expectIdle('map loaded')
+  // It opens flying at its player start; this test is about the orbit view.
+  await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
+  await expectRedrawThenIdle('framed', () => page.getByTestId('quake-reset-view').click())
   await page.getByTestId('quake-display').locator('summary').click()
   await expectIdle('map settings open')
   await expectRedrawThenIdle('highlight brush entities', () => page.getByTestId('quake-highlight').check())
+  // Closed before the drag: on a narrow picture (an earlier test narrows the window) the open panel
+  // covers the middle of it, and the drag would be the panel's.
+  await page.getByTestId('quake-display').locator('summary').click()
+  await expectIdle('map settings closed')
   await expectRedrawThenIdle('orbit', async () => {
     const box = (await canvas().boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -149,6 +169,132 @@ test('a Quake map: idle after loading, and again after a toggle, an orbit and th
   })
   await expectRedrawThenIdle('ceiling off', () => page.getByTestId('quake-ceiling-on').uncheck())
   await expectRedrawThenIdle('reset view', () => page.getByTestId('quake-reset-view').click())
+})
+
+test('a Quake map in fly mode: idle while paused and still, drawing only while a key is held', async () => {
+  await open(ROOM_MAP)
+  await expect(page.getByTestId('quake-viewer')).toHaveAttribute('data-camera-mode', 'fly-paused')
+  await expectIdle('paused fly')
+  const viewport = page.getByRole('group', { name: /3D view of the map/ })
+  await viewport.focus()
+  await expectIdle('focused, nothing held')
+  for (const key of ['KeyW', 'ArrowLeft']) {
+    await page.keyboard.down(key)
+    await expectDrawing(`${key} held`)
+    await page.keyboard.up(key)
+    await expectIdle(`${key} released`)
+  }
+  await expectRedrawThenIdle('back to spawn', () => page.keyboard.press('KeyR'))
+  await page.keyboard.down('KeyW')
+  await expectDrawing('held again')
+  await page.getByTestId('file-tab-history').click()
+  await expectIdle('History tab, with the key still down')
+  await page.keyboard.up('KeyW')
+})
+
+test('a Quake map: the readout and the entity list draw only when the view changes', async () => {
+  await open(GALLERY_MAP)
+  const name = page.getByTestId('quake-readout-name')
+  const status = page.getByTestId('quake-camera-status')
+  await expect(name).toHaveText('monster_probe')
+  const viewport = page.getByRole('group', { name: /3D view of the map/ })
+  await viewport.focus()
+  await expectIdle('at the player start')
+  // The readout, as the page changes it while nothing moves.
+  const readout = page.getByTestId('quake-readout')
+  await readout.evaluate((el) => {
+    el.setAttribute('data-changes', '0')
+    new MutationObserver((changes) => {
+      const inside = changes.filter((change) => !(change.target === el && change.type === 'attributes')).length
+      if (inside) el.setAttribute('data-changes', String(Number(el.getAttribute('data-changes')) + inside))
+    }).observe(el, { subtree: true, childList: true, characterData: true, attributes: true })
+  })
+  await page.waitForTimeout(IDLE_MS)
+  await expect(readout, 'a still view does not touch the readout').toHaveAttribute('data-changes', '0')
+  // Asking picks at once and says what is there: the page changes, the picture does not.
+  await expectNothingDrawn('asking what is under the crosshair', async () => {
+    await page.keyboard.press('KeyI')
+    await expect(status).toContainText('Under the crosshair: monster_probe.')
+  })
+  await page.keyboard.down('ArrowRight')
+  await expect(name).toHaveText('func_door', { timeout: 15_000 * TIMEOUT_SCALE })
+  await page.keyboard.up('ArrowRight')
+  await expectIdle('turned to the door')
+
+  const filter = page.getByTestId('quake-entity-filter')
+  // Moving to the list takes the focus from the viewport, which draws nothing either.
+  await expectNothingDrawn('filtering the list', async () => {
+    await filter.fill('func')
+    await expect(page.getByTestId('quake-entity')).toHaveCount(1)
+  })
+  await expectNothingDrawn('showing an entity', async () => {
+    await page.getByTestId('quake-entity-select').click()
+    await expect(page.getByTestId('quake-entities').getByTestId('quake-entity-keys')).toBeVisible()
+  })
+  await filter.fill('monster')
+  await expectRedrawThenIdle('Go to', () => page.getByTestId('quake-entity-goto').click())
+  await expect(name).toHaveText('monster_probe')
+  await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
+  await expectNothingDrawn('filtering in orbit', () => filter.fill(''))
+})
+
+test('a Quake map with the overview, the facts and the texture sheet open: only a change of the view draws', async () => {
+  await open(ROOM_MAP)
+  await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
+  await expectRedrawThenIdle('framed', () => page.getByTestId('quake-reset-view').click())
+  for (const panel of ['quake-overview-panel', 'quake-level-facts', 'quake-textures', 'quake-display']) {
+    await page.getByTestId(panel).locator('summary').first().click()
+  }
+  const overview = page.getByTestId('quake-overview')
+  await expect(overview).toHaveAttribute('data-state', 'drawn', { timeout: 20_000 * TIMEOUT_SCALE })
+  await expect(page.getByTestId('quake-texture').first()).toBeVisible()
+  await expectIdle('every panel open')
+
+  // None of this changes the picture of the level.
+  await expectNothingDrawn('another floor of the overview', async () => {
+    await page.getByTestId('quake-overview-floor').focus()
+    await page.keyboard.press('End')
+    await expect(overview).toHaveAttribute('data-state', 'drawn')
+  })
+  await expectNothingDrawn('moving the pointer on the overview', async () => {
+    await page.getByTestId('quake-overview-map').focus()
+    await page.keyboard.press('ArrowLeft')
+    await expect(page.getByTestId('quake-overview-status')).toContainText('Pointer at')
+  })
+  await expectNothingDrawn('filtering the textures', async () => {
+    await page.getByTestId('quake-texture-filter').fill('pil')
+    await expect(page.getByTestId('quake-texture')).toHaveCount(1)
+  })
+  // The brightness is the canvas element's own filter: the level is not drawn again.
+  await expectNothingDrawn('the brightness', () => page.getByTestId('quake-brightness').fill('1.5'))
+
+  const tile = page.getByTestId('quake-texture')
+  await expectRedrawThenIdle('a texture chosen', () => tile.click())
+  await expectRedrawThenIdle('and no longer', () => tile.click())
+  await expectRedrawThenIdle('flat shaded', () => page.getByTestId('quake-mode-flat').check())
+  await expectRedrawThenIdle('wireframe', () => page.getByTestId('quake-mode-wireframe').check())
+  await expectRedrawThenIdle('textured', () => page.getByTestId('quake-mode-textured').check())
+  // From the overview into paused fly: the camera moves, and then it is still.
+  await expectRedrawThenIdle('a click on the overview', () => page.getByTestId('quake-overview-map').click())
+  await expect(page.getByTestId('quake-viewer')).toHaveAttribute('data-camera-mode', 'fly-paused')
+})
+
+test('a Quake map with WAD textures: idle after loading, and its texture sheet draws nothing', async () => {
+  await open(WAD_MAP)
+  expect((await counts()).draws, 'it was drawn at all').toBeGreaterThan(0)
+  await expectIdle('WAD map loaded')
+  await expectNothingDrawn('opening the textures', async () => {
+    await page.getByTestId('quake-textures').locator('summary').first().click()
+    await expect(page.getByTestId('quake-texture-picture').first()).toBeVisible()
+  })
+  // The pictures really are the WADs' own: with a checker in their place this would prove nothing.
+  await expect(page.getByTestId('quake-texture-from').first()).toHaveText(/^From .+\.wad$/)
+  // Idle again after the view has moved with those textures on it.
+  // This map has no player start, so it is in orbit already: a key turns the view.
+  await expect(page.getByTestId('quake-viewer')).toHaveAttribute('data-camera-mode', 'orbit')
+  const viewport = page.getByRole('group', { name: /3D view of the map/ })
+  await viewport.focus()
+  await expectRedrawThenIdle('WAD map turned', () => page.keyboard.press('ArrowLeft'))
 })
 
 test('a playing clip keeps drawing; paused or offscreen it does not', async () => {
