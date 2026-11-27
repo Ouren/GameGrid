@@ -367,8 +367,10 @@ test.describe('B1 preferences', () => {
     await setWindowWidth(app, page, 1600)
     await page.goto(`${base}/settings`)
     const handle = page.getByTestId('resize-sidebar')
-    await expect(handle).toBeVisible()
-    const before = Number(await handle.getAttribute('aria-valuenow'))
+    // The handle has a value only once the page is live; a key pressed earlier would do nothing.
+    const width = async () => Number(await page.getByTestId('resize-sidebar').getAttribute('aria-valuenow'))
+    await expect.poll(width, { timeout: 30_000, message: 'the resize handle to be ready' }).toBeGreaterThan(0)
+    const before = await width()
     // The panel saves 400 ms after a resize. That timer never fires here, so only the flush on close
     // can save the new size: without it this test fails however slow or fast the machine is.
     await page.evaluate(() => {
@@ -377,8 +379,8 @@ test.describe('B1 preferences', () => {
     })
     await handle.focus()
     await page.keyboard.press('End')
-    await expect.poll(async () => Number(await handle.getAttribute('aria-valuenow')), { timeout: 15_000 }).toBeGreaterThan(before + 1)
-    const resized = Number(await handle.getAttribute('aria-valuenow'))
+    await expect.poll(width, { timeout: 15_000 }).toBeGreaterThan(before + 1)
+    const resized = await width()
     expect((await storedSidebarSize()) ?? 0, 'nothing has saved the new width yet').toBeLessThan(resized - 1)
 
     // The window's own close, as its X does, not an app quit.
@@ -391,6 +393,7 @@ test.describe('B1 preferences', () => {
     await expect.poll(storedSidebarSize, { timeout: 15_000, message: 'the new width to have been saved before the app quit' }).toBeGreaterThan(resized - 1)
 
     // The tests after this one expect the default layout.
+    await expect.poll(width, { timeout: 30_000, message: 'the restarted page to show the saved width' }).toBeGreaterThan(resized - 1)
     await page.getByTestId('resize-sidebar').focus()
     await page.keyboard.press('Enter')
     await expect.poll(storedSidebarSize, { timeout: 15_000, message: 'the default width to be stored again' }).toBeLessThan(resized - 1)
