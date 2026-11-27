@@ -56,6 +56,23 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite.
 - **macOS and Linux:** tabled by the owner on 2026-11-25. They run only in a manual run with `other_os` turned on.
 
+## Releases
+
+A pushed `vN.0.0` tag makes a **draft** GitHub Release with the Windows installer. Nothing publishes it: the owner
+reads the draft and publishes it by hand.
+
+Before pushing the tag:
+
+1. Set the version in `package.json` (and the lock file) to the tag's version.
+2. Add a `## N.0.0` section to `CHANGELOG.md`. It becomes the release notes.
+
+The run checks both within minutes (`node scripts/release-notes.mjs vN.0.0` does the same locally). After every job
+has passed, including the full e2e, `windows installer (release)` builds the installer with a read-only token and
+downloads the source of its copyleft libraries ([third-party-notices.md](third-party-notices.md)), and
+`draft GitHub release` attaches both. Only that last job has `contents: write`; it checks out nothing and runs only
+`gh` with the run's `GITHUB_TOKEN`. The notes end with a warning that the installer is unsigned
+([installer.md](installer.md)). If the tag already has a release, the job fails; delete the old draft first.
+
 ## The "local gate (windows)" status
 
 `npm run ci:local:report` runs the changed-only gate (add `-- --full` for everything) and, if it passes, adds a green

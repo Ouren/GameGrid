@@ -120,19 +120,32 @@ test.describe('B2 profiles', () => {
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
   })
 
+  /**
+   * The "ask at launch" switch once React has taken the page over. The server cannot see the saved choice
+   * and always sends it checked, so before that a check() does nothing and the switch then turns itself off.
+   */
+  async function askSwitch() {
+    await page.goto(`${base}/settings`)
+    const ask = page.getByTestId('pref-ask-profile')
+    await expect(ask).toBeVisible()
+    await expect
+      .poll(() => ask.evaluate((el) => Object.keys(el).some((k) => k.startsWith('__reactProps'))), { timeout: 60_000, message: 'the settings page to be hydrated' })
+      .toBe(true)
+    return ask
+  }
+
   test('the setting under Profiles turns the prompt back on, and off again', async () => {
     test.setTimeout(300_000)
-    await page.goto(`${base}/settings`)
-    const ask = page.getByRole('switch', { name: /ask/i }).first()
-    await expect(ask).toBeVisible()
+    const ask = await askSwitch()
+    await expect(ask, 'the saved choice: do not ask').not.toBeChecked()
     await ask.check()
     await expect(ask).toBeChecked()
     await relaunch()
     await expect(gate(), 'asking is back on').toBeVisible({ timeout: 60_000 })
     await choice('Default').click()
     await expect(gate()).toBeHidden({ timeout: 30_000 })
-    await page.goto(`${base}/settings`)
-    const askAgain = page.getByRole('switch', { name: /ask/i }).first()
+    const askAgain = await askSwitch()
+    await expect(askAgain, 'the saved choice: ask').toBeChecked()
     await askAgain.uncheck()
     await expect(askAgain).not.toBeChecked()
     await relaunch()

@@ -11,13 +11,15 @@ import { describe, expect, it } from 'vitest'
 
 import { EngineParseError } from '@/engine/errors'
 import { LIMITS } from '@/engine/limits'
-import { analyzeQuakeMap, describeQuakeWad, parseMiptexHeader, parseWadDirectory, parseWadHeader, QUAKE_STORE_LIMITS } from '@/engine/quake'
+import { analyzeQuakeMap, describeQuakeWad, drawThumbnail, parseMiptexHeader, parseWadDirectory, parseWadHeader, QUAKE_STORE_LIMITS, QUAKE_THUMBNAIL, SURFACE } from '@/engine/quake'
+import type { QuakeGeometry, ThumbnailResult } from '@/engine/quake'
 
 import { boxBrush, concatBytes, entity, manyFaceBrush, mapText, prismPoints, brushOf, sampleWad, simpleMap, trenchBroomMap, utf8, worldspawn } from '../helpers/fixturesQuake'
 
 const BASE_SEED = Number(process.env.FUZZ_SEED ?? 20261126)
 const CASES = 240
 const TIME_LIMIT_MS = 2000
+const PICTURE_BYTES = QUAKE_THUMBNAIL.size * QUAKE_THUMBNAIL.size * 4
 const MARKER = 'ZZSECRETZZ'
 /** The most a stored map result may be: both lists full of capped names. */
 const RESULT_CHARS = (QUAKE_STORE_LIMITS.textures + LIMITS.storedKeys) * (LIMITS.storedString + 40) + 100_000
@@ -91,7 +93,9 @@ function mutate(r: Rng): Uint8Array {
 }
 
 function check(bytes: Uint8Array, workBudget: number | undefined): string | null {
-  const { metadata, tags } = analyzeQuakeMap(bytes, { workBudget })
+  const { metadata, tags, image } = analyzeQuakeMap(bytes, { workBudget })
+  if (metadata.thumbnail === 'error') return 'the thumbnail failed to draw'
+  if (metadata.thumbnail === 'drawn' ? image?.length !== PICTURE_BYTES : image !== null) return 'the picture and its status disagree'
   const json = JSON.stringify(metadata)
   if (json.length > RESULT_CHARS) return 'the stored result is too large'
   if (metadata.classnames.length > LIMITS.storedKeys || metadata.textures.length > QUAKE_STORE_LIMITS.textures) return 'a list is over its cap'
@@ -147,6 +151,108 @@ describe(`fuzz: the quake-map analyzer path, ${CASES} cases`, () => {
     const before = used()
     for (let i = 0; i < 40; i++) analyzeQuakeMap(bytes)
     expect(used() - before).toBeLessThan(40 * 1024 * 1024)
+  }, 120_000)
+})
+
+describe('fuzz: hostile geometry through the thumbnail rasterizer', () => {
+  /** A geometry of one drawable batch, made by hand so that no map limits shape it. */
+  function rawGeometry(positions: Float32Array, indices: Uint32Array, frame: number): QuakeGeometry {
+    const normals = new Float32Array(positions.length)
+    for (let i = 2; i < normals.length; i += 3) normals[i] = 1
+    return {
+      positions,
+      normals,
+      uvs: new Float32Array(0),
+      indices,
+      batches: [{ texture: 0, surface: SURFACE.normal, indexStart: 0, indexCount: indices.length }],
+      ranges: Uint32Array.of(0, indices.length, 0, 0),
+      // The one brush: what the picture is framed on.
+      brushBounds: Float32Array.of(-frame, -frame, -frame, frame, frame, frame),
+      brushBuilt: Uint8Array.of(1),
+      origin: [0, 0, 0],
+      bounds: null,
+      framingBounds: { min: [-frame, -frame, -frame], max: [frame, frame, frame] },
+      polygons: indices.length / 3,
+      droppedBrushes: { 'non-finite': 0, collinear: 0, 'out-of-bounds': 0, open: 0, 'too-few-faces': 0 },
+      badTexturingFaces: 0,
+      approximateUvFaces: 0,
+      workUsed: 0,
+      partial: null,
+    }
+  }
+
+  const timed = (draw: () => ThumbnailResult, limitMs: number): ThumbnailResult => {
+    const started = performance.now()
+    const result = draw()
+    expect(performance.now() - started).toBeLessThan(limitMs)
+    expect(result.status).not.toBe('error')
+    expect(result.pixelTests).toBeLessThanOrEqual(QUAKE_THUMBNAIL.pixelTests)
+    expect(result.pixels?.length ?? PICTURE_BYTES).toBe(PICTURE_BYTES)
+    return result
+  }
+
+  it('240 random geometries: any numbers, and indices past the end', () => {
+    const values = [0, -0, 1, -1, 0.001, 64, 1048576, -1048576, 3e38, -3e38, Infinity, -Infinity, Number.NaN, 1e-45]
+    for (let i = 0; i < 240; i++) {
+      const r = mulberry32(BASE_SEED + 20_000 + i)
+      const vertices = 3 + int(r, 300)
+      const number = () => (r() < 0.5 ? pick(r, values) : (r() - 0.5) * pick(r, [1, 1000, 1e7]))
+      const positions = new Float32Array(vertices * 3).map(number)
+      const indices = new Uint32Array(3 * (1 + int(r, 200))).map(() => int(r, vertices + (r() < 0.1 ? 50 : 0)))
+      const geometry = rawGeometry(positions, indices, pick(r, [1e-9, 1, 4096, 1048576, 3e38, Number.NaN]))
+      geometry.normals.set(geometry.normals.map(() => (r() < 0.3 ? number() : r() * 2 - 1)))
+      timed(() => drawThumbnail(geometry), TIME_LIMIT_MS)
+    }
+  }, 240_000)
+
+  it.each<[string, number[]]>([
+    ['zero-area', [0, 0, 0, 10, 0, 0, 20, 0, 0]],
+    ['off-screen', [90_000, 90_000, 0, 90_100, 90_000, 0, 90_100, 90_100, 0]],
+    ['smaller than a pixel', [0, 0, 0, 1e-4, 0, 0, 1e-4, 1e-4, 0]],
+  ])('two million %s triangles cost setup only, in linear time', (_what, triangle) => {
+    const indices = new Uint32Array(6_000_000).map((_, i) => i % 3)
+    const result = timed(() => drawThumbnail(rawGeometry(Float32Array.from(triangle), indices, 100)), 5000)
+    expect(result).toMatchObject({ status: 'nothing-to-draw', pixelTests: 0 })
+  }, 30_000)
+
+  it('two million screen-filling triangles stop at the pixel budget', () => {
+    const indices = new Uint32Array(6_000_000).map((_, i) => i % 3)
+    const huge = Float32Array.of(-1e6, -1e6, 0, 1e6, -1e6, 0, 0, 1e6, 0)
+    expect(timed(() => drawThumbnail(rawGeometry(huge, indices, 100)), 10_000)).toMatchObject({ status: 'budget', pixels: null })
+  }, 30_000)
+
+  const analyzed = (brushes: string[]) => analyzeQuakeMap(utf8(mapText([worldspawn(brushes)])))
+  const cube = (x: number, y: number, z: number, side: number) => boxBrush({ min: [x, y, z], max: [x + side, y + side, z + side] })
+
+  it.each<[string, string[], string]>([
+    ['thousands of screen-filling faces', Array.from({ length: 4000 }, (_, i) => cube(i % 3, 0, 0, 512)), 'budget'],
+    ['one brush as large as the coordinate cap allows', [boxBrush({ min: [-1048576, -1048576, -1048576], max: [1048576, 1048576, 1048576] })], 'drawn'],
+    ['a level of tiny brushes', Array.from({ length: 300 }, (_, i) => cube(i * 0.1, 0, 0, 0.05)), 'drawn'],
+    ['stray brushes at the ends of the world', [...Array.from({ length: 200 }, (_, i) => cube(i * 80, 0, 0, 64)), cube(1_000_000, 1_000_000, 1_000_000, 64), cube(-1_000_000, -1_000_000, -1_000_000, 64)], 'drawn'],
+    // The frame closes in on the cluster, so each of its 200 brushes fills the picture.
+    ['a tiny cluster and a huge brush far away', [...Array.from({ length: 200 }, () => cube(0, 0, 0, 0.05)), cube(-1_000_000, -1_000_000, -1_000_000, 500_000)], 'budget'],
+  ])('a map with %s ends in time', (_what, brushes, status) => {
+    const started = performance.now()
+    const { metadata } = analyzed(brushes)
+    expect(performance.now() - started).toBeLessThan(10_000)
+    expect(metadata.thumbnail).toBe(status)
+  }, 30_000)
+
+  it('repeated drawing does not keep memory', () => {
+    v8.setFlagsFromString('--expose-gc')
+    const gc = vm.runInNewContext('gc') as () => void
+    const indices = new Uint32Array(3000).map((_, i) => i % 3)
+    const geometry = rawGeometry(Float32Array.of(-50, -50, 0, 50, -50, 0, 0, 50, 0), indices, 100)
+    const used = () => {
+      gc()
+      gc()
+      const m = process.memoryUsage()
+      return m.heapUsed + m.arrayBuffers
+    }
+    for (let i = 0; i < 5; i++) drawThumbnail(geometry)
+    const before = used()
+    for (let i = 0; i < 100; i++) drawThumbnail(geometry)
+    expect(used() - before).toBeLessThan(20 * 1024 * 1024)
   }, 120_000)
 })
 

@@ -8,7 +8,9 @@ import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { NamingSettings } from './NamingSettings'
+import { QuakePaletteSettings } from './QuakePaletteSettings'
 import { TaskSettings } from './TaskSettings'
+import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { usePrefs } from '@/prefs/PrefsProvider'
@@ -68,6 +70,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
               ['h-viewport', '3D viewport'],
               ['h-tasks', 'Tasks'],
               ['h-naming', 'Naming'],
+              ['h-quake-palette', 'Quake palette'],
               ['h-cf', 'Custom fields'],
               ['h-hl', 'Highlights'],
               ['h-gh', 'GitHub'],
@@ -237,6 +240,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
 
+      {project ? <QuakePaletteSettings project={project} /> : null}
+
       <FieldDefinitionsSettings />
 
       <HighlightsSettings />
@@ -275,6 +280,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           </a>
           .
         </Text>
+        <ThirdPartyNotices />
       </section>
 
       <section aria-labelledby="h-io">

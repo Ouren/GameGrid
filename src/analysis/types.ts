@@ -11,6 +11,8 @@ export interface AnalysisResult {
   metadata: Record<string, unknown>
   /** WebP bytes, fit inside 256x256. */
   thumbnail?: Uint8Array
+  /** Making the thumbnail failed: that is an error, so the row keeps the thumbnail it had. */
+  thumbnailFailed?: boolean
   /**
    * The extension matched but the file is something else. Nothing is stored: any earlier row of this
    * analyzer and its derived tags for the file are removed, and the run is reported as skipped. The

@@ -1,11 +1,12 @@
 /**
- * `.map` bytes to the stored `quake-map` result (docs/engines/quake.md §5). Pure: the worker thread
- * and the in-thread run call this one function, so both give the same result. The caller has already
- * sniffed the file. Bad input throws only `EngineParseError`.
+ * `.map` bytes to the stored `quake-map` result and the thumbnail's raw pixels (docs/engines/quake.md
+ * §2.10, §5). Pure: the worker thread and the in-thread run call this one function, so both give the
+ * same result. The caller has already sniffed the file. Bad input throws only `EngineParseError`.
  *
  * Limits: the geometry work budget is deterministic and gives a flagged partial result. The optional
  * clock only stops a run that is far slower than the budget allows; such a result is thrown away
- * (QuakeTimeLimitError), because another run may well finish it.
+ * (QuakeTimeLimitError), because another run may well finish it. The thumbnail has its own pixel
+ * budget and never looks at the clock.
  */
 import { LIMITS } from '../limits'
 import { buildGeometry } from './geometry'
@@ -15,6 +16,7 @@ import { parseMap } from './map'
 import { keptName, storedFreeText } from './storedText'
 import { mapStructure } from './structure'
 import { displayText, wadList } from './text'
+import { drawThumbnail, thumbnailHidden, type ThumbnailResult, type ThumbnailStatus } from './thumbnail'
 import type { MapDialect, MapStructure, QuakeEntity, QuakeMap, WarningKind } from './types'
 
 export const QUAKE_STORE_LIMITS = {
@@ -68,6 +70,8 @@ export interface QuakeMapMetadata {
   warnings: { kind: WarningKind | 'brush-primitives-skipped' | 'bad-texturing-faces'; count: number; lines: number[] }[]
   /** True when a stored list or string was cut. */
   truncated: boolean
+  /** Whether there is a thumbnail, and if not, why (§2.10). The caller sets 'error' if encoding fails. */
+  thumbnail: ThumbnailStatus
   /** Added by the caller, not by analyzeQuakeMap: where the run happened. */
   ranIn?: 'worker' | 'inline'
 }
@@ -75,11 +79,15 @@ export interface QuakeMapMetadata {
 export interface QuakeMapAnalysis {
   tags: string[]
   metadata: QuakeMapMetadata
+  /** The thumbnail's raw RGBA (QUAKE_THUMBNAIL.size square), when metadata.thumbnail is 'drawn'. */
+  image: Uint8Array | null
 }
 
 export interface QuakeAnalyzeOptions {
   /** Never above GEOMETRY_LIMITS.workBudget. */
   workBudget?: number
+  /** Never above QUAKE_THUMBNAIL.pixelTests. */
+  pixelBudget?: number
   /** A cooperative time limit, counted from the start of the call. */
   deadline?: { now: () => number; limitMs: number }
 }
@@ -92,7 +100,7 @@ export class QuakeTimeLimitError extends Error {
   }
 }
 
-const SPAWN_CLASSES = ['info_player_start', 'info_player_coop', 'info_player_deathmatch']
+export const SPAWN_CLASSES = ['info_player_start', 'info_player_coop', 'info_player_deathmatch']
 const VARIANTS = ['quake2', 'quake3', 'hexen2'] as const
 
 const byCountThenName = <T extends { name: string }>(count: (item: T) => number) => {
@@ -112,7 +120,7 @@ function variantOf(map: QuakeMap): QuakeVariant {
 }
 
 /** `count` finite numbers within the coordinate cap, or null. */
-function numbers(value: string, count: number): number[] | null {
+export function numbers(value: string, count: number): number[] | null {
   if (value.length > 256) return null
   const words = value.trim().split(/\s+/)
   if (words.length !== count) return null
@@ -121,13 +129,13 @@ function numbers(value: string, count: number): number[] | null {
 }
 
 /** `angle`, else the yaw of `angles`. -1 and -2 (up and down) face yaw 0. */
-function yawOf(entity: QuakeEntity): number {
+export function yawOf(entity: QuakeEntity): number {
   const angle = entity.properties.get('angle')
   const yaw = angle !== undefined ? numbers(angle, 1)?.[0] : numbers(entity.properties.get('angles') ?? '', 3)?.[1]
   return yaw === undefined || yaw === -1 || yaw === -2 ? 0 : yaw
 }
 
-function spawnOf(starts: QuakeEntity[]): QuakeMapMetadata['spawn'] {
+export function spawnOf(starts: QuakeEntity[]): QuakeMapMetadata['spawn'] {
   for (const classname of SPAWN_CLASSES) {
     for (const entity of starts) {
       if (entity.properties.get('classname') !== classname) continue
@@ -192,6 +200,15 @@ function tagsOf(map: QuakeMap, structure: MapStructure, m: QuakeMapMetadata, use
   if (usesWad) tags.push('uses-wad')
   // No missing-textures tag: it would go stale when a WAD is added later (§5).
   return tags
+}
+
+/** The thumbnail of a built map. Any error, here too, only costs the picture. */
+function thumbnailOf(map: QuakeMap, structure: MapStructure, geometry: QuakeGeometry, pixelBudget: number | undefined): ThumbnailResult {
+  try {
+    return drawThumbnail(geometry, { hiddenEntities: thumbnailHidden(map, structure), pixelBudget })
+  } catch {
+    return { status: 'error', pixels: null, pixelTests: 0 }
+  }
 }
 
 export function analyzeQuakeMap(bytes: Uint8Array, options: QuakeAnalyzeOptions = {}): QuakeMapAnalysis {
@@ -263,8 +280,12 @@ export function analyzeQuakeMap(bytes: Uint8Array, options: QuakeAnalyzeOptions 
     approximateUvFaces: geometry.approximateUvFaces,
     warnings,
     truncated: false,
+    thumbnail: 'nothing-to-draw',
   }
   metadata.truncated = wads.cut || cut || classnames.cut || textures.cut || classnames.truncated || texturesTruncated
 
-  return { tags: tagsOf(map, structure, metadata, (wad ?? '').trim() !== ''), metadata }
+  const thumbnail = thumbnailOf(map, structure, geometry, options.pixelBudget)
+  metadata.thumbnail = thumbnail.status
+
+  return { tags: tagsOf(map, structure, metadata, (wad ?? '').trim() !== ''), metadata, image: thumbnail.pixels }
 }

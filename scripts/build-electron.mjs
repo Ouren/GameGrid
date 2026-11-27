@@ -1,7 +1,12 @@
 // Bundles electron/main.ts into dist-electron/main.cjs. Electron itself stays external.
 import { build } from 'esbuild'
+import fs from 'node:fs'
+import path from 'node:path'
 
-await build({
+import { bundlesDir } from './third-party-notices.mjs'
+
+const { metafile } = await build({
+  metafile: true,
   entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts' },
   outdir: 'dist-electron',
   outExtension: { '.js': '.cjs' },
@@ -13,3 +18,6 @@ await build({
   sourcemap: true,
   logLevel: 'info',
 })
+// Which packages went in, for the third-party notices.
+fs.mkdirSync(bundlesDir(process.cwd()), { recursive: true })
+fs.writeFileSync(path.join(bundlesDir(process.cwd()), 'electron.json'), JSON.stringify(metafile))

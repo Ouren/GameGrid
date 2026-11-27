@@ -38,6 +38,17 @@ const lightingSchema = z.object({
   showEnvironment: z.boolean(),
 })
 
+/** The fly camera of the .map preview (docs/engines/quake.md §4.4), apart from the model viewer's own camera. */
+const flySchema = z.object({
+  /** Times the base speed of 320 map units a second. */
+  speed: z.number().min(0.25).max(4),
+  /** Mouse look. */
+  sensitivity: z.number().min(0.1).max(5),
+  invertY: z.boolean(),
+  /** Vertical, degrees. */
+  fov: z.number().min(50).max(100),
+})
+
 export const viewportSchema = z.object({
   orbitSpeed: speed,
   panSpeed: speed,
@@ -53,6 +64,7 @@ export const viewportSchema = z.object({
   toneMapping: z.enum(TONE_MAPPINGS),
   exposure: z.number().min(0.1).max(4),
   lighting: lightingSchema,
+  fly: flySchema,
 })
 
 export type ViewportPrefs = z.infer<typeof viewportSchema>
@@ -73,6 +85,7 @@ export function defaultViewport(): ViewportPrefs {
     toneMapping: 'neutral',
     exposure: 1,
     lighting: { preset: 'neutral', rotationDeg: 0, shadows: 'contact', ground: true, showEnvironment: false },
+    fly: { speed: 1, sensitivity: 1, invertY: false, fov: 70 },
   }
 }
 
@@ -90,6 +103,7 @@ export function parseViewport(raw: unknown): ViewportPrefs {
   const r = asObj(raw)
   const bg = asObj(r.background)
   const li = asObj(r.lighting)
+  const fl = asObj(r.fly)
   return {
     orbitSpeed: field(speed, r.orbitSpeed, d.orbitSpeed),
     panSpeed: field(speed, r.panSpeed, d.panSpeed),
@@ -114,6 +128,12 @@ export function parseViewport(raw: unknown): ViewportPrefs {
       shadows: field(lightingSchema.shape.shadows, li.shadows, d.lighting.shadows),
       ground: field(z.boolean(), li.ground, d.lighting.ground),
       showEnvironment: field(z.boolean(), li.showEnvironment, d.lighting.showEnvironment),
+    },
+    fly: {
+      speed: field(flySchema.shape.speed, fl.speed, d.fly.speed),
+      sensitivity: field(flySchema.shape.sensitivity, fl.sensitivity, d.fly.sensitivity),
+      invertY: field(z.boolean(), fl.invertY, d.fly.invertY),
+      fov: field(flySchema.shape.fov, fl.fov, d.fly.fov),
     },
   }
 }

@@ -8,6 +8,7 @@ import type { Payload } from 'payload'
 import { pagedRows, pause } from '../lib/pagedRows'
 import { assertSameOrigin } from '../runtime/http'
 import { json, queryError, readBody } from '../runtime/jsonRoute'
+import { updateProjectSetting } from '../storage'
 import { findProject, getActiveSchema, projectSources } from './active'
 import { checkName, passes, prepareRule, type NamingProblem } from './evaluate'
 import { requestNamingPass, schemaHash } from './pass'
@@ -43,8 +44,7 @@ export function handlePutSchema(payload: Payload, req: Request): Promise<Respons
     const parsed = parseNamingSchema(await readBody(req))
     if (!parsed.ok) return json({ error: 'the schema is not valid', issues: parsed.issues }, 400)
     const project = await findProject(payload, id)
-    const settings = { ...((project.settings as Record<string, unknown> | null) ?? {}), naming: parsed.schema }
-    await payload.update({ collection: 'projects', id: project.id, data: { settings }, depth: 0 })
+    await updateProjectSetting(payload, project.id, 'naming', parsed.schema)
     const next = await getActiveSchema(payload, id)
     // Every file is checked again, in the background.
     if (schemaHash(next.active) !== schemaHash(current.active)) await requestNamingPass(payload, id)

@@ -100,6 +100,12 @@ describe('browser bundle of the Quake readers and workerScope', () => {
     expect(Object.values(result.metafile!.outputs).flatMap((o) => o.imports)).toEqual([])
   })
 
+  it('includes the pixel and palette readers, through the index', () => {
+    const inputs = Object.keys(result.metafile!.inputs)
+    expect(inputs).toContain('src/engine/quake/pixels.ts')
+    expect(inputs).toContain('src/engine/quake/palette.ts')
+  })
+
   it('has no window guard, Buffer, process or __dirname in the output', () => {
     expect(scan(outputText(result))).toEqual([])
   })
@@ -113,6 +119,28 @@ describe('browser bundle of the Quake readers and workerScope', () => {
 
   it('leaves no run-time require or dynamic import', () => {
     expect(outputText(result)).not.toMatch(/\brequire\(|\bimport\(/)
+  })
+})
+
+describe('browser bundle of the map viewer worker', () => {
+  const WORKER = 'src/components/preview/quake/quakeViewer.worker.ts'
+  let result: Awaited<ReturnType<typeof bundle>>
+  beforeAll(async () => {
+    result = await bundle([WORKER])
+  })
+
+  it('takes nothing but the worker file itself and src/engine/, and leaves nothing external', () => {
+    const inputs = Object.entries(result.metafile!.inputs)
+    expect(result.warnings).toEqual([])
+    expect(inputs.map(([file]) => file).filter((file) => !file.startsWith('src/engine/'))).toEqual([WORKER])
+    expect(inputs.map(([file]) => file)).toContain('src/engine/quake/viewerScene.ts')
+    expect(inputs.flatMap(([, input]) => input.imports.filter((i) => i.external).map((i) => i.path))).toEqual([])
+  })
+
+  it('has no window guard, Node global, require or dynamic import, and uses no DOM or Node name of its own', () => {
+    expect(scan(outputText(result))).toEqual([])
+    expect(outputText(result)).not.toMatch(/require\(|import\(/)
+    expect(scanSource(fs.readFileSync(path.join(ROOT, WORKER), 'utf8'), WORKER)).toEqual([])
   })
 })
 

@@ -11,7 +11,9 @@ import type { Payload, PayloadRequest } from 'payload'
 import { chunked, inTransaction } from '../../model/tx'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
-import { bodyToDoc, taskTitleFromRemote } from '../remoteText'
+import type { NoteDoc } from '../../model/noteBody'
+import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBody'
+import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { ProviderError } from '../providers/types'
 import type { BrokerAccount, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
@@ -123,7 +125,7 @@ export function targetFields(item: Record<string, unknown>, task: Record<string,
   const assignees = [...new Set([...keep, ...remote])].slice(0, 20)
   return {
     title: taskTitleFromRemote(String(item.title ?? ''), Number(item.number)),
-    description: bodyToDoc(String(item.bodyMarkdown ?? '')),
+    description: mirrorBodyDoc(item),
     status,
     assignees,
   }
@@ -162,17 +164,47 @@ export function errorText(e: unknown): string {
 
 // ---- the mirror ------------------------------------------------------------------------------------------
 
+/** A remote item, with its body already made into a note document when it changed. */
+export type PreparedItem = RemoteItemData & { bodyDoc?: NoteDoc | null }
+
+/**
+ * Makes the bodies that changed into note documents (contract §6), BEFORE any transaction: the parse
+ * runs in a worker with a time limit (markdownBody.ts), and no transaction waits on it. A body the
+ * mirror already holds unchanged is not parsed again.
+ */
+export async function prepareBodies(payload: Payload, connectionId: number, items: RemoteItemData[], priority: ParsePriority = 'background'): Promise<PreparedItem[]> {
+  if (!items.length) return items
+  const out: PreparedItem[] = []
+  for (const part of chunked(items, 100)) {
+    const existing = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { remoteId: { in: part.map((i) => i.remoteId) } }] })
+    const byRemote = new Map(existing.map((d) => [String(d.remoteId), d]))
+    for (const item of part) {
+      const doc = byRemote.get(item.remoteId)
+      const same = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
+      out.push(same ? item : { ...item, bodyDoc: await bodyToDocSafe(String(item.bodyMarkdown ?? ''), { priority }) })
+      // A body the pre-check refuses is made into plain text right here, on this thread: let other
+      // requests run between items, so a page of long bodies never holds them all back (lead round 2, F1).
+      await new Promise((r) => setImmediate(r))
+    }
+  }
+  return out
+}
+
 /** Writes items into the mirror (insert or update by remoteId, then by repo and number). Returns their docs. */
-export async function upsertItems(payload: Payload, req: PayloadRequest, connectionId: number, items: RemoteItemData[], at: string): Promise<Doc[]> {
+export async function upsertItems(payload: Payload, req: PayloadRequest, connectionId: number, items: PreparedItem[], at: string): Promise<Doc[]> {
   const out: Doc[] = []
   for (const part of chunked(items, 100)) {
     const ids = part.map((i) => i.remoteId)
     const existing = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { remoteId: { in: ids } }] }, req)
     const byRemote = new Map(existing.map((d) => [String(d.remoteId), d]))
     for (const item of part) {
-      const data = { connection: connectionId, ...item, missing: false, lastSeenAt: at }
       let doc = byRemote.get(item.remoteId)
       if (!doc) doc = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { repo: { equals: item.repo } }, { number: { equals: item.number } }] }, req)
+      // Nothing is parsed here, inside the transaction: prepareBodies made the changed bodies first. A
+      // changed body that was not prepared is stored without a document (shown as plain text) and
+      // made on the next sync.
+      const sameBody = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
+      const data = { connection: connectionId, ...item, ...(sameBody || item.bodyDoc !== undefined ? {} : { bodyDoc: null }), missing: false, lastSeenAt: at }
       const saved = doc
         ? await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: data as never, req, depth: 0 })
         : await payload.create({ collection: COLLECTIONS.items as never, data: data as never, req, depth: 0 })
@@ -211,14 +243,28 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
         if (changes.length) {
           await withContext(req, remoteCtx(), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
         }
-        await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { base: target, syncState: 'linked', lastSyncedAt: at, lastError: null } as never, req, depth: 0 })
+        await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { base: target, syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
         return changes.length > 0
       })
       if (did) changed++
     } catch (e) {
-      await payload
-        .update({ collection: COLLECTIONS.links as never, where: { id: { equals: link.id } } as never, data: { syncState: 'error', lastError: errorText(e) } as never, depth: 0 })
-        .catch(() => undefined)
+      // An apply error: retried from the mirror with a back-off (retryErroredLinks). If even this mark
+      // fails, the error goes up: the repo turns 'internal' and its cursor is not saved, so the
+      // update is fetched again rather than lost (lead S2 item A). Written BY ID: Payload's update by
+      // `where` records a failed document in result.errors and resolves, which would hide it (review
+      // finding 5). A link deleted meanwhile (unlinked) answers 404: then there is nothing to mark.
+      const again = link.syncState === 'error' && link.errorKind === 'apply'
+      try {
+        await payload.update({
+          collection: COLLECTIONS.links as never,
+          id: link.id,
+          data: { syncState: 'error', errorKind: 'apply', lastError: errorText(e), lastErrorAt: at, errorCount: again ? (Number(link.errorCount) || 0) + 1 : 1 } as never,
+          depth: 0,
+        })
+      } catch (markError) {
+        if ((markError as { status?: number }).status === 404 && !(await one(payload, COLLECTIONS.links, { id: { equals: link.id } }))) continue
+        throw markError
+      }
     }
   }
   return changed
@@ -309,13 +355,14 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
         continue
       }
       const at = now().toISOString()
+      const prepared = await prepareBodies(payload, conn.id, page.items)
       // The page's mirror rows commit on their own. Then each linked task in its own transaction.
       // The cursor moves LAST, so a crash or failure in between only re-reads the page next pass.
       const status = await inTransaction(payload, async (req) => {
         const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
         if (!current) return { state: 'gone' as const }
         if (!reposOf(current).some((r) => r.fullName === repo.fullName)) return { state: 'removed' as const }
-        return { state: 'ok' as const, current, docs: await upsertItems(payload, req, conn.id, page.items, at) }
+        return { state: 'ok' as const, current, docs: await upsertItems(payload, req, conn.id, prepared, at) }
       })
       if (status.state === 'gone') return { ...result, state: 'gone' }
       if (status.state === 'ok') {
@@ -354,13 +401,47 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
   return { ...result, state, ...(failed ? { repoErrors, error: lastError ?? undefined } : {}) }
 }
 
-export const RETRY_ERRORED_MAX = 50
+/**
+ * How labels compare, in import (here) and in search (httpSync, in SQL): A-Z fold to a-z and nothing
+ * else, as SQLite's lower() does, so the two always agree (review nit). A label with other capital
+ * letters matches when typed as it is.
+ */
+export const foldLabel = (s: string) => s.replace(/[A-Z]+/g, (m) => m.toLowerCase())
 
-/** Re-applies the mirror to links in syncState 'error' (at most 50 a pass). Missing items are left alone. */
+export const RETRY_ERRORED_MAX = 50
+/** A link's error fields once it applies cleanly again. */
+const CLEAR_ERROR = { lastError: null, errorKind: null, lastErrorAt: null, errorCount: 0 } as const
+/** First retry delay after an apply error; it doubles with each failure in a row, up to RETRY_BACKOFF_MAX_MS. */
+export const RETRY_BACKOFF_MS = 5 * 60_000
+export const RETRY_BACKOFF_MAX_MS = 6 * 3_600_000
+
+/** When a link that failed to apply `count` times in a row may be tried again. */
+export function retryDueAt(lastErrorAt: string, count: number): number {
+  const wait = Math.min(RETRY_BACKOFF_MS * 2 ** Math.max(0, Math.min(count, 20) - 1), RETRY_BACKOFF_MAX_MS)
+  return new Date(lastErrorAt).getTime() + wait
+}
+
+/**
+ * Re-applies the mirror to links whose last APPLY failed (never fetch errors: those wait for fresh
+ * data). Oldest failure first, so no link is starved behind 50 others, and only once its back-off
+ * has passed (lead S2 items B and C). At most 50 a pass. Missing items are left alone.
+ */
 async function retryErroredLinks(payload: Payload, connectionId: number, at: string): Promise<number> {
   const current = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!current) return 0
-  const errored = (await find(payload, COLLECTIONS.links, { and: [{ connection: { equals: connectionId } }, { syncState: { equals: 'error' } }] })).slice(0, RETRY_ERRORED_MAX)
+  const nowMs = new Date(at).getTime()
+  const errored = (
+    await payload.find({
+      collection: COLLECTIONS.links as never,
+      where: { and: [{ connection: { equals: connectionId } }, { syncState: { equals: 'error' } }, { errorKind: { equals: 'apply' } }] } as never,
+      sort: 'lastErrorAt',
+      pagination: false,
+      depth: 0,
+    })
+  ).docs
+    .map((d) => d as unknown as Doc)
+    .filter((l) => !l.lastErrorAt || retryDueAt(String(l.lastErrorAt), Number(l.errorCount) || 1) <= nowMs)
+    .slice(0, RETRY_ERRORED_MAX)
   if (!errored.length) return 0
   const connected = new Set(reposOf(current).map((r) => r.fullName))
   const items = (await find(payload, COLLECTIONS.items, { id: { in: errored.map((l) => idOf(l.remoteItem)) } })).filter((i) => !i.missing && connected.has(String(i.repo)))
@@ -446,11 +527,11 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   if ('error' in ref) throw new SyncError(ref.error)
 
   const stored = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: ref.repo } }, { number: { equals: ref.number } }] })
-  let fetched: RemoteItemData | undefined
+  let fetched: PreparedItem | undefined
   if (!stored || stored.missing) {
     const got = await provider.get(String(conn.accountId), ref.repo, ref.number)
     if ('missing' in got) throw new SyncError(`No issue #${ref.number} in ${ref.repo}.`, 404)
-    fetched = got.item
+    fetched = (await prepareBodies(payload, conn.id, [got.item], 'user'))[0] // someone is waiting: ahead of the sync
   }
   // Any mirror row for this issue, missing or not, may already be linked to another task (review 11).
   if (stored && (await one(payload, COLLECTIONS.links, { remoteItem: { equals: stored.id } }))) throw new SyncError('That issue is already linked to another task.', 409)
@@ -516,8 +597,8 @@ async function importCandidates(payload: Payload, conn: Doc, filter: ImportFilte
   if (filter.state && filter.state !== 'all') and.push({ state: { equals: filter.state } })
   if (filter.milestone) and.push({ milestone: { equals: filter.milestone } })
   const all = (await payload.find({ collection: COLLECTIONS.items as never, where: { and } as never, sort: 'number', limit: 0, pagination: false, depth: 0 })).docs as unknown as Doc[]
-  const wanted = (filter.labels ?? []).map((l) => l.toLowerCase())
-  const matching = wanted.length ? all.filter((i) => wanted.every((w) => (Array.isArray(i.labels) ? (i.labels as string[]) : []).some((l) => l.toLowerCase() === w))) : all
+  const wanted = (filter.labels ?? []).map(foldLabel)
+  const matching = wanted.length ? all.filter((i) => wanted.every((w) => (Array.isArray(i.labels) ? (i.labels as string[]) : []).some((l) => foldLabel(l) === w))) : all
   const linked = new Set<number>()
   for (const part of chunked(matching.map((i) => i.id), 400)) {
     for (const l of await find(payload, COLLECTIONS.links, { remoteItem: { in: part } })) linked.add(idOf(l.remoteItem) as number)
@@ -622,10 +703,12 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
 }
 
 /**
- * The daily reconcile (§4.3): linked items not seen for 7 days get one GET each. A 404, 410 or a
- * move marks the item missing and its link `remote-missing`: the task is kept (§4.4).
+ * The reconcile (§4.3): linked items get one GET each, at most `max`, the longest unseen first. The
+ * daily one takes only items not seen for 7 days; the one after "Sync now" (`all`) takes every linked
+ * item, so a deletion shows at once. A 404, 410 or a move marks the item missing and its link
+ * `remote-missing`: the task is kept (§4.4).
  */
-export async function reconcile(deps: EngineDeps, connectionId: number, max = RECONCILE_MAX_PER_PASS): Promise<{ checked: number; missing: number; failed: number }> {
+export async function reconcile(deps: EngineDeps, connectionId: number, max = RECONCILE_MAX_PER_PASS, opts: { all?: boolean } = {}): Promise<{ checked: number; missing: number; failed: number }> {
   const { payload, provider } = deps
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
@@ -633,36 +716,45 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
   const connected = new Set(reposOf(conn).map((r) => r.fullName))
   const stale = new Date(now().getTime() - RECONCILE_STALE_DAYS * 86_400_000).toISOString()
   const links = await find(payload, COLLECTIONS.links, { connection: { equals: conn.id } })
-  const items = links.length ? await find(payload, COLLECTIONS.items, { and: [{ id: { in: links.map((l) => idOf(l.remoteItem)) } }, { lastSeenAt: { less_than: stale } }] }) : []
+  const linked = { id: { in: links.map((l) => idOf(l.remoteItem)) } }
+  const items = links.length ? await find(payload, COLLECTIONS.items, opts.all ? linked : { and: [linked, { lastSeenAt: { less_than: stale } }] }) : []
+  const seen = (i: Doc) => String(i.lastSeenAt ?? '')
   let missing = 0
   let checked = 0
   let failed = 0
-  for (const item of items.filter((i) => connected.has(String(i.repo))).slice(0, max)) {
+  for (const item of items.filter((i) => connected.has(String(i.repo))).sort((a, b) => seen(a).localeCompare(seen(b))).slice(0, max)) {
     checked++
     const at = now().toISOString()
+    let fresh: { current: Doc; docs: Doc[] } | null = null
     try {
       const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
+      const ready = 'item' in got ? (await prepareBodies(payload, conn.id, [got.item]))[0] : null
       const docs = await inTransaction(payload, async (req) => {
         // The same re-read as a sync page: never bring back a removed repo's or a gone connection's rows.
         const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
         if (!current || !reposOf(current).some((r) => r.fullName === String(item.repo))) return null
-        if ('item' in got) return upsertItems(payload, req, conn.id, [got.item], at)
+        if ('item' in got) return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
         {
           missing++
           await payload.update({ collection: COLLECTIONS.items as never, id: item.id, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
-          await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'remote-missing', lastError: got.reason } as never, req, depth: 0 })
+          await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'remote-missing', ...CLEAR_ERROR, lastError: got.reason } as never, req, depth: 0 })
         }
         return null
       })
-      if (docs) await applyToLinked(payload, conn, docs, at)
+      // Applied with the connection as just re-read (its logins and repos), never the stale one
+      // from the start (lead S2 item E). Outside the try: applyToLinked records its own task
+      // errors, and anything it throws is a database fault that ends the reconcile.
+      fresh = docs
     } catch (e) {
       // The account or a rate limit ends the reconcile; anything else is that item's problem only (review 13).
       if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) throw e
       failed++
+      // A fetch error: not retried from the (old) mirror; the next reconcile or sync reads it again.
       await payload
-        .update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'error', lastError: errorText(e) } as never, depth: 0 })
+        .update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'error', errorKind: 'fetch', lastError: errorText(e), lastErrorAt: at, errorCount: 0 } as never, depth: 0 })
         .catch(() => undefined)
     }
+    if (fresh) await applyToLinked(payload, fresh.current, fresh.docs, at)
   }
   return { checked, missing, failed }
 }

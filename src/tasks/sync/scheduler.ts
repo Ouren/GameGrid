@@ -1,7 +1,8 @@
 /**
  * The task sync scheduler (docs/contracts/tasks-t2.md §4.3), on the pattern of src/github/poller.ts:
  * one pass at a time, each connection on its own `pollSec`, a per-connection wait after errors with
- * exponential back-off, a pause after 3 failures, a daily reconcile, and the shared GitHub budget.
+ * exponential back-off, a pause after 3 failures, a daily reconcile, a reconcile of every linked
+ * item after "Sync now" (at most once per 10 minutes per connection), and the shared GitHub budget.
  * Runs only while the app is open; nothing starts by itself (step S4 wires it to the real broker).
  *
  *  - Every pass, timer or "Sync now", runs through ONE queue, so a connection is never synced twice
@@ -17,6 +18,8 @@ import { COLLECTIONS, reconcile, syncConnection, type EngineDeps, type SyncResul
 export const TICK_MS = 30_000
 export const MAX_FAILURES = 3
 export const RECONCILE_EVERY_MS = 24 * 3600_000
+/** "Sync now" also reconciles every linked item, so a deleted issue shows at once: at most this often per connection. */
+export const SYNC_NOW_RECONCILE_MS = 10 * 60_000
 /** The least a rate limit waits, whatever GitHub's headers say. */
 export const MIN_RATE_WAIT_MS = 60_000
 
@@ -41,6 +44,8 @@ export interface ConnectionStatus {
   waitingUntil?: string
   failures: number
   lastReconcileAt?: string
+  /** The last reconcile that "Sync now" ran. */
+  lastSyncNowReconcileAt?: string
   lastReconcileError?: string
   last?: SyncResult
 }
@@ -107,12 +112,14 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
       r = await syncConnection(deps, conn.id)
     } catch (e) {
       // The pass threw after marking the connection 'polling': clear that, or every later tick would
-      // skip it as busy (lead S1 verification). 'error' is retried and counts toward the pause.
-      await setState(conn.id, 'error')
+      // skip it as busy (lead S1 verification). A rate limit is a wait, never a failure: the state
+      // goes back to idle (lead S2 item D). Anything else is 'error', retried, and counts toward the pause.
       if (e instanceof ProviderError && e.kind === 'rate_limited') {
+        await setState(conn.id, 'idle')
         waitFor(s, e.retryAt, t)
         return
       }
+      await setState(conn.id, 'error')
       await failed(conn.id, s, t)
       return
     }
@@ -128,11 +135,16 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     if (r.state !== 'idle') return // needs-signin, paused, gone: nothing more to do
     s.failures = 0
     delete s.waitingUntil
-    if (!s.lastReconcileAt || t.getTime() - new Date(s.lastReconcileAt).getTime() >= RECONCILE_EVERY_MS) {
+    // "Sync now": every linked item, at most once per 10 minutes, and only while the budget is free.
+    const byHand = force && (!s.lastSyncNowReconcileAt || t.getTime() - new Date(s.lastSyncNowReconcileAt).getTime() >= SYNC_NOW_RECONCILE_MS) && budget.waitMs(t) === 0
+    if (byHand || !s.lastReconcileAt || t.getTime() - new Date(s.lastReconcileAt).getTime() >= RECONCILE_EVERY_MS) {
       // Reconcile on its own: its errors never count as sync failures, and it is not retried every pass.
-      s.lastReconcileAt = t.toISOString()
+      if (byHand) s.lastSyncNowReconcileAt = t.toISOString()
+      else s.lastReconcileAt = t.toISOString()
       try {
-        await reconcile(deps, conn.id)
+        const done = await reconcile(deps, conn.id, undefined, { all: byHand })
+        // One that asked GitHub nothing (no linked items yet) cost nothing: the 10 minutes start with the first real one.
+        if (byHand && !done.checked) delete s.lastSyncNowReconcileAt
         delete s.lastReconcileError
       } catch (e) {
         s.lastReconcileError = e instanceof ProviderError ? e.kind : 'internal'
@@ -164,7 +176,8 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
   /** "Sync now": resumes a paused or failing connection and polls it, through the same queue. */
   async function syncNow(connectionId: number): Promise<SyncResult | undefined> {
     return serial(async () => {
-      status.set(connectionId, { failures: 0, lastReconcileAt: status.get(connectionId)?.lastReconcileAt })
+      const was = status.get(connectionId)
+      status.set(connectionId, { failures: 0, lastReconcileAt: was?.lastReconcileAt, lastSyncNowReconcileAt: was?.lastSyncNowReconcileAt })
       await deps.payload.update({ collection: COLLECTIONS.connections as never, id: connectionId, data: { state: 'idle' } as never, depth: 0 })
       const conn = (await deps.payload.findByID({ collection: COLLECTIONS.connections as never, id: connectionId, depth: 0 })) as unknown as Conn
       await runOne(conn, true)

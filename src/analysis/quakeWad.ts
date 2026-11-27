@@ -16,7 +16,8 @@ const MIPTEX_HEADER_BYTES = 40
 
 export const quakeWadAnalyzer: Analyzer = {
   id: 'quake-wad',
-  version: 1,
+  // 2: a path behind an unseen character is cut to its last part too.
+  version: 2,
   accepts: (file) => extOf(file) === 'wad',
 
   async analyze({ file, access, signal }): Promise<AnalysisResult> {

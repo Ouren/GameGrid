@@ -91,8 +91,9 @@ describe('blocker: a task failing INSIDE the Payload operation loses nothing els
     expect(items.map((i) => i.title).sort()).toEqual(['Brand new', 'Issue 1 v2', 'Issue 2 v2', 'Issue 3 v2'])
     expect((await all('task-links', { task: { equals: tasks[1].id } }))[0]).toMatchObject({ syncState: 'error' })
     expect(((await get('task-connections', conn.id)).cursor as Record<string, { since?: string }>)[repos[0].fullName].since).toBe(new Date(later(30)).toISOString())
-    // Next pass, the hook no longer refuses and nothing changed remotely: the failed update lands anyway.
-    await E.syncConnection(deps, conn.id)
+    // A later pass (past the 5-minute retry back-off), the hook no longer refuses and nothing changed
+    // remotely: the failed update lands anyway.
+    await E.syncConnection({ ...deps, now: () => new Date(Date.now() + 10 * 60_000) }, conn.id)
     expect((await get('tasks', tasks[1].id)).title).toBe('Issue 2 v2')
     expect((await all('task-links', { task: { equals: tasks[1].id } }))[0]).toMatchObject({ syncState: 'linked' })
   })

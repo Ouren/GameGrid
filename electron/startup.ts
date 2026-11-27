@@ -3,6 +3,8 @@
  * can be tested.
  */
 
+import { WriterModeError } from '../src/lib/writerMode'
+
 export class ServerStoppedError extends Error {
   constructor(code: number) {
     super(`the server stopped while starting (exit code ${code})`)
@@ -25,6 +27,10 @@ export function healthOrExit<T>(health: Promise<T>, exited: Promise<number>): Pr
 
 /** The error box. It names the log, and never quotes it: it can hold paths. */
 export function startupFailure(error: unknown, logFile: string): { title: string; message: string } {
+  // Refused before the server was started: there may be no log yet, and nothing in it to add.
+  if (error instanceof WriterModeError) return { title: 'GameGrid could not start', message: `GameGrid could not start.
+
+${error.message}` }
   const what =
     error instanceof ServerStoppedError
       ? 'GameGrid could not start: its server stopped while starting up.\n\nIf this happened while your database was being upgraded, the upgrade step that failed was undone, and GameGrid will not run on a half-upgraded database. A full disk is one possible cause.'

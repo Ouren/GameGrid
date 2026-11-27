@@ -106,8 +106,8 @@ describe('quake analyzers: what they accept', () => {
   const doc = (ext: string) => ({ ext, name: `a.${ext}` }) as unknown as FileDoc
 
   it('by extension, in any case', () => {
-    expect(quakeMapAnalyzer).toMatchObject({ id: 'quake-map', version: 1 })
-    expect(quakeWadAnalyzer).toMatchObject({ id: 'quake-wad', version: 1 })
+    expect(quakeMapAnalyzer).toMatchObject({ id: 'quake-map', version: 3 })
+    expect(quakeWadAnalyzer).toMatchObject({ id: 'quake-wad', version: 2 })
     expect(quakeMapAnalyzer.accepts(doc('map'))).toBe(true)
     expect(quakeMapAnalyzer.accepts(doc('.MAP'))).toBe(true)
     expect(quakeWadAnalyzer.accepts(doc('WAD'))).toBe(true)
@@ -129,7 +129,8 @@ describe('quake-map analyzer', () => {
     expect(world.wholeReads).toEqual([{ id: 7, max: QUAKE_LIMITS.mapBytes }])
     expect(result.metadata).toMatchObject({ kind: 'quake-map', format: 'valve220', brushes: 2, ranIn: 'inline' })
     expect(result.tags).toContain('valve220')
-    expect(result.thumbnail).toBeUndefined()
+    expect(result.metadata.thumbnail).toBe('drawn')
+    expect(result.thumbnail!.byteLength).toBeGreaterThan(0)
     expect(result.notApplicable).toBeUndefined()
   })
 

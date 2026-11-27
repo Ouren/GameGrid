@@ -8,7 +8,7 @@ import path from 'node:path'
 import { expect } from 'vitest'
 
 import { EngineParseError } from '@/engine/errors'
-import { buildGeometry, mapStructure, parseMap, sniffMap } from '@/engine/quake'
+import { buildGeometry, drawThumbnail, mapStructure, parseMap, sniffMap, thumbnailHidden, type ThumbnailStatus } from '@/engine/quake'
 import type { BrushDropReason, QuakeGeometry } from '@/engine/quake/geometryTypes'
 import { QUAKE_LIMITS } from '@/engine/quake/limits'
 import { isCodeFile } from '@/lib/codeFiles'
@@ -100,10 +100,16 @@ function addGeometry(totals: ReturnType<typeof geometryTotals>, g: QuakeGeometry
   totals.badTexturingFaces += g.badTexturingFaces
 }
 
+/** The thumbnail of every built map: fixed keys and numbers only. */
+function thumbnailTotals() {
+  return { statuses: { drawn: 0, 'nothing-to-draw': 0, budget: 0, error: 0 } satisfies Record<ThumbnailStatus, number>, maxPixelTests: 0, maxDrawMs: 0 }
+}
+
 /** Counts only. `readers` is replaced by the harness tests. */
 export function scanMaps(root: string, readers: { sniffMap: typeof sniffMap; parseMap: typeof parseMap; buildGeometry?: typeof buildGeometry } = { sniffMap, parseMap }) {
   const build = readers.buildGeometry ?? buildGeometry
   const geometry = geometryTotals()
+  const thumbnails = thumbnailTotals()
   const sniffed = new Map<string, number>()
   const dialects = new Map<string, number>()
   const warnings = new Map<string, number>()
@@ -145,6 +151,11 @@ export function scanMaps(root: string, readers: { sniffMap: typeof sniffMap; par
         const started = performance.now()
         const built = build(map, structure)
         addGeometry(geometry, built, performance.now() - started)
+        const drawStarted = performance.now()
+        const picture = drawThumbnail(built, { hiddenEntities: thumbnailHidden(map, structure) })
+        thumbnails.maxDrawMs = Math.max(thumbnails.maxDrawMs, Math.round(performance.now() - drawStarted))
+        thumbnails.statuses[picture.status]++
+        thumbnails.maxPixelTests = Math.max(thumbnails.maxPixelTests, picture.pixelTests)
       } catch {
         // The builder must never throw. Its message is not kept.
         bump(failures, 'geometry builder threw')
@@ -167,6 +178,7 @@ export function scanMaps(root: string, readers: { sniffMap: typeof sniffMap; par
     warnings: table(warnings),
     parseFailures: table(failures),
     geometry: { ...geometry, buildMs: Math.round(geometry.buildMs) },
+    thumbnails,
   }
 }
 

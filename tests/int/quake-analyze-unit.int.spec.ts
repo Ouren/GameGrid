@@ -69,6 +69,7 @@ describe('analyzeQuakeMap: the stored contract', () => {
       approximateUvFaces: 0,
       warnings: [],
       truncated: false,
+      thumbnail: 'drawn',
     })
   })
 

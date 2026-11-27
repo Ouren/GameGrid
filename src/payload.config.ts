@@ -12,12 +12,14 @@ import { GitCommits, GitRepos } from './collections/Git'
 import { modelCollections } from './collections/Model'
 import { createIpcBroker, hasDesktopParent } from './desktop/ipcBroker'
 import { startGithubPolling } from './github'
+import { startTaskSync } from './tasks/sync/start'
 import { folderSourceHooks, startRuntime } from './runtime'
 import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
 import { recoverFailedStatements } from './lib/recoveringClient'
 import { reportFailedCommits, singleWriter, writerReady } from './lib/singleWriter'
+import { singleWriterEnabled } from './lib/writerMode'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { auditCollections } from './audits/collections'
 import { taskCollections } from './collections/TaskCollections'
@@ -50,6 +52,9 @@ export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
+    // Payload's GET /api/og draws with next/og, whose generator (MPL) the build deletes. 'off' makes that
+    // route answer 400 before it gets there, and admin pages stop linking to it. The build checks this line.
+    meta: { defaultOGImageType: 'off' },
   },
   collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...reviewCollections, ...auditCollections, ...taskCollections, ...modelCollections.map(withRuntimeHooks)],
   editor: lexicalEditor(),
@@ -78,7 +83,7 @@ export default buildConfig({
     keepBusyTimeout(client, SQLITE_BUSY_TIMEOUT_MS)
     // All write transactions on one reused connection: the client opens a new native connection per
     // transaction and the native module leaks ~160 KB each, which crashed big indexes (0xC0000005).
-    if (process.env.GG_SINGLE_WRITER !== 'off') singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
+    if (singleWriterEnabled(process.env)) singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
     // A writer that cannot start must stop start-up here: a launch with nothing to migrate writes nothing.
     await writerReady(client)
     // Before any transaction, migrations included: Payload otherwise reports a failed COMMIT as success.
@@ -89,7 +94,11 @@ export default buildConfig({
     if (process.env.GG_AUTOSTART === '1') {
       await startRuntime(payload)
       // GitHub polling (step 8): the Electron main process holds the tokens and makes the calls.
-      if (hasDesktopParent()) startGithubPolling(payload, { broker: createIpcBroker() })
+      if (hasDesktopParent()) {
+        startGithubPolling(payload, { broker: createIpcBroker() })
+        // Issue sync (T2) reads through the same broker and shares its rate budget.
+        startTaskSync(payload)
+      }
     }
   },
 })

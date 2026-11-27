@@ -5,6 +5,8 @@
 import type { Payload, PayloadRequest } from 'payload'
 import { ValidationError } from 'payload'
 
+import { updateProjectSetting } from '@/storage'
+
 import { TASK_LIMITS, isTaskPriority, isTaskStatus } from './constants'
 import { docFromPlainText, idOf, idsOf } from './validate'
 
@@ -25,12 +27,12 @@ export function taskSettings(project: { settings?: unknown } | null | undefined)
   return { reviewToTask: tasks.reviewToTask !== false }
 }
 
-/** Saves the review-to-task default. Reads, merges and writes, so naming and audits settings are kept. */
+/** Saves the review-to-task default; naming and audits settings are kept. */
 export async function setTaskSettings(payload: Payload, projectId: number, patch: Partial<TaskSettings>): Promise<TaskSettings> {
-  const project = await payload.findByID({ collection: 'projects', id: projectId, depth: 0 })
-  const settings = plainObject(project.settings)
-  const tasks = { ...plainObject(settings.tasks), ...(typeof patch.reviewToTask === 'boolean' ? { reviewToTask: patch.reviewToTask } : {}) }
-  await payload.update({ collection: 'projects', id: projectId, data: { settings: { ...settings, tasks } }, depth: 0 })
+  const tasks = await updateProjectSetting(payload, projectId, 'tasks', (current: unknown) => ({
+    ...plainObject(current),
+    ...(typeof patch.reviewToTask === 'boolean' ? { reviewToTask: patch.reviewToTask } : {}),
+  }))
   return taskSettings({ settings: { tasks } })
 }
 

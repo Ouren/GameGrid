@@ -5,7 +5,7 @@
  * Smoke mode (GG_SMOKE_OUT=<file>): no window; does a Payload write/read round trip over HTTP,
  * writes the result as JSON to that file, and quits. Used by scripts/smoke-packaged.mjs.
  */
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -16,9 +16,11 @@ import { createGithubBroker, type MainGithubBroker } from '../src/desktop/github
 import { createClientIdSetting } from '../src/desktop/githubClientId'
 import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
+import { singleWriterEnabled } from '../src/lib/writerMode'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
 import { healthOrExit, startupFailure } from './startup'
+import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
 const HOST = '127.0.0.1'
 const smokeOut = process.env.GG_SMOKE_OUT
@@ -106,6 +108,10 @@ async function waitForHealth(base: string, timeoutMs = 90_000): Promise<Record<s
 }
 
 async function startServer(): Promise<string> {
+  // The server inherits this process's environment. A switch it must refuse is refused here, where
+  // the user can be told: the server would only fail every request until the health wait ran out.
+  singleWriterEnabled({ NODE_ENV: 'production', GG_SINGLE_WRITER: process.env.GG_SINGLE_WRITER })
+
   const userData = app.getPath('userData')
   const logDir = path.join(userData, 'logs')
   fs.mkdirSync(logDir, { recursive: true })
@@ -154,8 +160,33 @@ async function startServer(): Promise<string> {
   return serverBase
 }
 
+/**
+ * The packaged Markdown worker (src/jobs/workers/markdown.worker.ts) loads from the folder the
+ * server is given as GG_WORKER_DIR, and formats: issue bodies are only ever parsed there.
+ */
+async function checkMarkdownWorker(): Promise<{ ok: boolean; error?: string }> {
+  const { Worker } = await import('node:worker_threads')
+  const script = path.join(serverDir(), 'workers', 'markdown.worker.cjs')
+  if (!fs.existsSync(script)) return { ok: false, error: 'markdown.worker.cjs is missing' }
+  const worker = new Worker(script)
+  try {
+    return await new Promise((resolve) => {
+      const t = setTimeout(() => resolve({ ok: false, error: 'no answer in 20 s' }), 20_000)
+      worker.on('error', (e) => (clearTimeout(t), resolve({ ok: false, error: String(e) })))
+      worker.on('message', (m: { ready?: boolean; id?: number; ok?: boolean; result?: unknown }) => {
+        if (m.ready) return worker.postMessage({ id: 1, payload: { markdown: 'Some **bold** text' } })
+        clearTimeout(t)
+        resolve(m.ok && JSON.stringify(m.result).includes('"bold"') ? { ok: true } : { ok: false, error: JSON.stringify(m).slice(0, 300) })
+      })
+    })
+  } finally {
+    await worker.terminate()
+  }
+}
+
 async function smoke(base: string): Promise<void> {
   const health = await healthOrExit(waitForHealth(base), serverExited)
+  const markdownWorker = await checkMarkdownWorker()
   const name = `smoke-${Date.now()}`
   const created = await fetch(`${base}/api/projects`, {
     method: 'POST',
@@ -180,6 +211,7 @@ async function smoke(base: string): Promise<void> {
     writer,
     roundTrip: { wrote: name, read: read.name ?? null },
     homePageServed: homeServed,
+    markdownWorker,
     homeStatus,
     homeHead: page.slice(0, 300),
     boundTo: base,
@@ -212,7 +244,7 @@ function startPosterLoop(base: string): void {
       show: false,
       width: 512,
       height: 512,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, devTools: !app.isPackaged },
     })
     win.webContents.on('will-navigate', (e, url) => {
       if (!isAppOrigin(url, base)) e.preventDefault()
@@ -294,6 +326,29 @@ function testDisplayArea(): Rectangle | null {
 // The brand icon (not MIT, see assets/brand/LICENSE). dist-electron/ sits beside assets/, packaged or not.
 const APP_ICON = path.join(__dirname, '..', 'assets', 'brand', 'icon.ico')
 
+/** The zoom and full screen keys the default menu used to provide (see windowKeys.ts). */
+function addWindowKeys(win: BrowserWindow): void {
+  win.webContents.on('before-input-event', (event, input) => {
+    const action = windowKeyAction(input)
+    if (!action) return
+    event.preventDefault()
+    if (action === 'full-screen') win.setFullScreen(!win.isFullScreen())
+    else {
+      const level = action === 'zoom-reset' ? 0 : win.webContents.getZoomLevel() + (action === 'zoom-in' ? ZOOM_STEP : -ZOOM_STEP)
+      win.webContents.setZoomLevel(level)
+    }
+  })
+}
+
+/**
+ * Packaged builds have no menu, so no Ctrl+W, reload or DevTools shortcut; dev builds keep Electron's
+ * default one. macOS needs a menu for Quit and the editing keys, so it gets those two only.
+ */
+function setPackagedMenu(): void {
+  if (!app.isPackaged) return
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null)
+}
+
 function createWindow(base: string): void {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
@@ -308,8 +363,12 @@ function createWindow(base: string): void {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, 'preload.cjs'),
+      devTools: !app.isPackaged,
     },
   })
+  if (app.isPackaged) addWindowKeys(win)
+  // Closing this window quits. "window-all-closed" alone never fires while the hidden poster window is open.
+  win.on('closed', () => app.quit())
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
     if (!isAppOrigin(url, base)) {
@@ -432,6 +491,9 @@ if (!app.requestSingleInstanceLock()) {
     server?.kill()
   })
 
+  // Before "ready": Electron then never builds its default menu.
+  setPackagedMenu()
+
   void app.whenReady().then(async () => {
     try {
       const base = await startServer()
@@ -444,13 +506,12 @@ if (!app.requestSingleInstanceLock()) {
       createWindow(base)
       startPosterLoop(base)
     } catch (err) {
-      if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err) }, null, 2))
+      const box = startupFailure(err, serverLogFile())
+      // Smoke mode has no one to click a box away, so it records what the box would say.
+      if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err), startupBox: box }, null, 2))
       console.error(err)
-      // Without this the app would just vanish. Not in smoke mode, which has no one to click it away.
-      if (!smokeOut) {
-        const { title, message } = startupFailure(err, serverLogFile())
-        dialog.showErrorBox(title, message)
-      }
+      // Without this the app would just vanish.
+      if (!smokeOut) dialog.showErrorBox(box.title, box.message)
       app.exit(1)
     }
   })

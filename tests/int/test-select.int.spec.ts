@@ -36,7 +36,7 @@ describe('the e2e area map', () => {
   it('treats brackets and parentheses in paths literally', () => {
     expect(globToRegExp('src/app/(frontend)/files/*/raw/**').test('src/app/(frontend)/files/[id]/raw/route.ts')).toBe(true)
     expect(run('src/app/(frontend)/files/[id]/page.tsx').mode).toBe('changed-only')
-    expect(run('src/app/(frontend)/tasks/[id]/page.tsx').e2e.specs).toEqual(['tasks-t1'])
+    expect(run('src/app/(frontend)/tasks/[id]/page.tsx').e2e.specs).toEqual(['tasks-github', 'tasks-t1'])
   })
 })
 
@@ -49,7 +49,7 @@ describe('choosing what to run', () => {
   it('runs the task areas for a change under src/tasks', () => {
     const s = run('src/tasks/actions.ts')
     expect(s.mode).toBe('changed-only')
-    expect(s.e2e.specs).toEqual(['review', 'tasks-t1', 'v1-complete'])
+    expect(s.e2e.specs).toEqual(['review', 'tasks-github', 'tasks-t1', 'v1-complete'])
     expect(s.unit.files).toEqual(['src/tasks/actions.ts'])
     expect(s.package).toBe(true)
   })

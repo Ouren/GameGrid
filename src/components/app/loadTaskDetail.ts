@@ -61,7 +61,7 @@ export async function loadTaskDetail(payload: Payload, id: number): Promise<{ ta
     options,
     defs,
     logTotal: events.totalDocs,
-    log: events.docs.map((e) => ({ id: Number(e.id), at: String(e.at), who: names.get(idOf(e.profile) ?? -1) ?? null, field: String(e.field), from: e.from ?? null, to: e.to ?? null })),
+    log: events.docs.map((e) => ({ id: Number(e.id), at: String(e.at), who: names.get(idOf(e.profile) ?? -1) ?? null, field: String(e.field), from: e.from ?? null, to: e.to ?? null, source: (e as { source?: unknown }).source === 'github' ? 'github' : 'local' })),
     task: {
       id,
       ref,
