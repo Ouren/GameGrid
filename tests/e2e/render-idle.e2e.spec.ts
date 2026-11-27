@@ -287,6 +287,11 @@ test('a Quake map with WAD textures: idle after loading, and its texture sheet d
     await page.getByTestId('quake-textures').locator('summary').first().click()
     await expect(page.getByTestId('quake-texture-picture').first()).toBeVisible()
   })
+  // The pictures really are the WADs' own: with a checker in their place this would prove nothing.
+  await expect(page.getByTestId('quake-texture-from').first()).toHaveText(/^From .+\.wad$/)
+  // Idle again after the view has moved with those textures on it.
+  await expectRedrawThenIdle('WAD map to orbit', () => page.getByTestId('quake-orbit').click())
+  await expectRedrawThenIdle('WAD map framed', () => page.getByTestId('quake-reset-view').click())
 })
 
 test('a playing clip keeps drawing; paused or offscreen it does not', async () => {
