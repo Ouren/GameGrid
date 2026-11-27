@@ -39,7 +39,7 @@ Ground rules carried into every phase:
 - The owner changes the App's permissions to Issues: read and write (T3) and organisation Projects: read and write (T4), and each installation owner approves the change.
 - D2's "both personal and org boards" needs either moving boards into an organisation or T4b.
 - Writes add a publishing risk, which is limited by consent and scope in main, not by argument checks.
-- About 7–9 weeks of work in five steps (design §9).
+- About 8–10 weeks of work in five steps (design §9, revision 2: main approves each write itself).
 - **Recommendation:** 1.0 ships read-only, and writes come in 1.1.
 
 Open owner decisions are in §8, each listed against the gate that needs it.

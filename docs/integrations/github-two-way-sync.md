@@ -1,21 +1,21 @@
 # GitHub two-way sync: design (T3 issue writes, T4 Projects)
 
-> **Status: DESIGN, for the lead's review.** Nothing here writes to GitHub yet. No code that makes a GitHub write call starts until the lead approves this design. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
+> **Status: DESIGN, revision 2, for the lead's re-review.** Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits. This revision answers every one. Appendix A maps each finding to the section that answers it. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
 >
 > The owner's ask (verbatim, through the lead): "the github integrations should be able to work with GitHub Issues and "Github Projects" to allow users to interact with eachother via GameGrid and Github tickts/issues to talk about, manage and assign other GitHub users to various tickets, etc. Full intergration with GameGrid's offline tasking when the user sets up syncing."
 
-Related:
-- What exists today (read and link, T2): `docs/contracts/tasks-t2.md`, `docs/integrations/github-app-setup.md`.
-- The area plan, its decisions D1–D6 and this design's ADR (**D8**): `.claude/plans/task-tracking-plan.md`. For anything outbound, this doc replaces that plan's §3.3, §4 and §5.1–§5.2. (D7, the owner's App answer for T2, is in the T2 contract.)
-- **Screens:** UX/UI's `ux-github-two-way-screens.md`, draft 2 (shared notes), cited as **UX §n**. The screens are part of this design; where they ask the engine for something ("Needs from the design doc"), this doc answers as **UX need n**.
-- **Broker and main:** the Czar's `github-writes-broker-view.md` (shared notes), cited as **Czar**. Its rules on grants, audit and retries are adopted in §7.
-- **GitHub's documented permissions and limits:** §6, from primary docs only, with every source listed.
+**Related.**
+- What exists today (read and link, T2): `docs/contracts/tasks-t2.md` and `docs/integrations/github-app-setup.md`.
+- The area plan, its decisions D1–D6, and this design's ADR (**D8**): `.claude/plans/task-tracking-plan.md`. For anything outbound, this doc replaces that plan's §3.3, §4 and §5.1–§5.2. D7, the owner's App answer for T2, is in the T2 contract.
+- **Screens:** UX/UI's `ux-github-two-way-screens.md` (shared notes), cited as **UX §n**. Where it asks the engine for something, this doc answers as **UX need n**.
+- **Broker and main:** the Czar's `github-writes-broker-view.md` (shared notes), cited as **Czar**.
+- **GitHub's documented behaviour:** §6, from primary docs only.
 
-**Lead's decisions already taken (2026-11-27):**
-- Plan §4.2 stands: a conflict is never resolved automatically.
-- A conflict is narrowly the same field changed on both sides since the last successful sync. Everything else merges by itself, field by field.
-- A real conflict waits on the task with an "Ask me" prompt showing both values and who changed each.
-- There are no "GitHub wins" or "GameGrid wins" settings.
+**Decided by the lead (2026-11-27).**
+- A conflict is narrowly the same field changed on both sides since the last successful sync. It is never resolved automatically, and never overwritten on either side. It waits with an "Ask me" prompt.
+- There are no "wins" settings. Everything else merges field by field.
+- All eight recommendations of revision 1 §10 are accepted, now in §10.
+- Native confirmation is accepted on UX/UI's terms, as main's own window showing the full text. It comes **in addition to** main's own approval check (§7.2), not instead of it.
 
 ---
 
@@ -24,38 +24,54 @@ Related:
 ### 1.1 What two-way sync is
 
 One GameGrid project, connected to GitHub repos as in T2, can be switched from **read** to **two-way** on a chosen set of those repos. Then:
-- Synced fields of a linked task that the person changes and approves in GameGrid are sent to its issue (§2).
-- Comments on a linked task can be sent to the issue. The issue's comments show on the task with their author (§2.5).
+- Changes the person makes and approves to synced fields of a linked task are sent to its issue (§2).
+- Comments on a linked task can be sent to the issue, and the issue's comments show on the task with their author (§2.5).
 - Assignees can be any GitHub user who can be assigned in the repo, matched to GameGrid profiles where possible (§4).
-- A GitHub Project (v2) can be chosen. Its Status (and optionally a priority single-select and a date) maps to the task, and tasks can be added to it (§3).
-- Everything works offline. Approved changes wait in an **outbox** that survives restarts and is sent when GitHub can be reached (§5).
+- An organisation-owned GitHub Project (v2) can be chosen. Its Status, one priority single-select and one date map to the task, and tasks can be added to it (§3).
+- Everything works offline. Approved changes wait in an **outbox** that survives restarts, and are sent when GitHub can be reached (§5).
 
 ### 1.2 Off by default, and an explicit owner step
 
-- A connection's `mode` stays `read` (today's behaviour, unchanged) until the person runs **Set up two-way sync** (UX §5). No setting, import or link turns it on as a side effect.
-- Setup writes nothing to GitHub. Its steps (UX §5):
-  1. What it can change, and a permission check (§6.10).
-  2. Repos, each marked public or private.
+- **Off by default.** A connection's `mode` stays `read` (today's behaviour, unchanged) until the person runs **Set up two-way sync** (UX §5). No setting, import or link turns it on as a side effect.
+- **Setup writes nothing to GitHub.** Its steps (UX §5):
+  1. What it can change, plus a permission check (§6.10).
+  2. Repos, each marked Public, Internal or Private, as main reads it itself (§7.3).
   3. An optional Project.
   4. Field matches.
   5. What differs today.
   6. Review.
-- **Main holds the write grant, not the database** (§7.2). Setup ends in a **native dialog shown by Electron main**. It names the account and each repo, and says plainly when a repo is **public**. Only a click there creates main's grant. The server's `mode` is the display state only. A write for a repo without a grant is refused in main, whatever the database says.
-- Turning it **on** sends nothing. Differences that exist already are listed by field (UX §5 step 5). A value on only one side is a proposed fill. Values that differ on both sides wait as "Needs your choice"; nothing is overwritten.
-- Turning it **off** stops all sending at once and revokes main's grants. Waiting changes are kept, not sent, unless the person discards them.
+- **Main holds the write grant, not the database** (§7.3). Setup ends in **main's own grant window**. It names:
+  - the account;
+  - each repo, from main's own lookup by numeric id, with the owner type and the visibility;
+  - the Project and its mapped fields, if any.
+
+  Only a click there creates the grant. The server's `mode` is display state only.
+- **Turning it on sends nothing.** Existing differences are listed by field (UX §5 step 5).
+  - A value on only one side is a proposed fill.
+  - Values that differ on both sides wait as "Needs your choice".
+- **Turning it off** stops all sending at once and revokes main's grants. Waiting changes are kept, not sent, unless the person discards them.
 
 ### 1.3 What never happens
 
-- GameGrid never deletes, archives, transfers or locks an issue. It never edits or deletes comments on GitHub, and never creates labels, milestones or Projects. Main has **no operation for any of these** (Czar), so a bug can't do them either.
-- Removing an item from a Project is left out of T3 and T4 for the same reason (see §3.4).
-- Nothing GameGrid adds by itself goes into a title, body or comment: no file paths, machine names, profile names or hidden markers. The person's own text is sent as written and approved. The review warns when it looks like it holds a local path (UX §1b).
-- Local data stays local: asset, version and file links; custom fields; GameGrid-only labels and milestones; comments kept "GameGrid only".
+- **No destructive operations.** GameGrid never:
+  - deletes, archives, transfers or locks an issue;
+  - edits or deletes comments on GitHub;
+  - creates labels, milestones or Projects;
+  - removes Project items.
+
+  Main has **no operation for any of these** (§7.1), so a bug can't do them either.
+- **Nothing added by GameGrid itself.** No file paths, machine names, profile names, hidden markers, images or HTML go into a title, body or comment.
+  - The person's own text is sent as written and approved.
+  - **Main scans every outgoing text** (§7.2) and refuses what GameGrid would never produce: HTML, HTML comments, images, file URLs, and bidi or invisible format characters.
+  - It warns about local paths and links to hosts other than GitHub, in every repo, private ones included.
+- **Local data stays local:** asset, version and file links; custom fields; GameGrid-only labels and milestones; comments kept "GameGrid only".
 
 ### 1.4 Out of scope
 
-- Webhooks, and any GameGrid server or relay.
+- Webhooks, or any GameGrid server or relay.
 - Editing or deleting comments already on GitHub (UX Q4).
 - Pull request writes and reviews.
+- User-owned Projects (§6.4).
 - More than one GitHub account at a time. An account change holds the outbox (UX §6).
 
 ---
@@ -67,350 +83,434 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 | Task field | Issue field | Two-way | How it's sent |
 |---|---|---|---|
 | title | title | yes | `issue.editText` |
-| description | body (Markdown) | yes, when it round-trips (§2.4) | `issue.editText` |
+| description | body (Markdown) | yes, only when the body is complete and round-trips (§2.4) | `issue.editText` |
 | status | state + `state_reason` | yes, through the status match | `issue.setState` |
-| labels | labels | yes, repo labels only | `issue.labels.add` / `issue.labels.remove` |
-| milestone | milestone | yes, repo milestones only | `issue.setMilestone` |
-| assignees | assignees | yes, via the people map (§4) | `issue.assignees.add` / `issue.assignees.remove` |
-| comments | issue comments | add both ways | `issue.comment.create` (§2.5) |
+| labels | labels | yes: repo labels only, and only with push access (§2.6) | `issue.labels.add` / `.remove` |
+| milestone | milestone | yes: repo milestones only, and only with push access (§2.6) | `issue.setMilestone` |
+| assignees | assignees | yes: via the people map (§4), and only with push access (§2.6) | `issue.assignees.add` / `.remove` |
+| comments | issue comments | added both ways | `issue.comment.create` (§2.5) |
 | priority, due date | Project fields only | if matched (§3) | `project.item.setField` |
 | asset/version/file links, custom fields, GameGrid-only labels and milestones | — | never | |
 
-- **Sets go as adds and removes, never as a replacement list** (UX need 3, Czar). A whole-list replace would undo another person's change made between our read and our write.
-- **GameGrid-only labels and milestones, and assignees with no login,** get their own home in the model (UX need 3): a `localOnly` part of the task's labels and assignees. They're never sent and never removed by sync.
+- **Sets go as adds and removes,** never as a replacement list (UX need 3, Czar). A whole-list replace would undo another person's change.
+- **GameGrid-only labels and milestones, and assignees with no login,** have their own `localOnly` place in the model (UX need 3). They are never sent and never removed by sync.
 
 ### 2.2 Create an issue from a task
 
-- **Create an issue from this task** (UX §1b): pick a two-way repo; check the prefilled title, body (raw Markdown), labels, milestone and assignees; Preview; then **Create issue on GitHub**. One `issue.create` is queued.
-- When it's sent, the task is linked to the new issue (a `task-links` row as in T2). Its base is what GitHub returned, not what was sent.
-- If what is sent differs from the task (edited in the form), the preview asks: update the task to match, or keep them different. A kept difference stays unsynced for that field until the person chooses (UX §1b).
-- Comments written before the issue exists stay "GameGrid only" unless the person sends them. A comment queued for an issue not yet created waits for it.
+- **Create an issue from this task** (UX §1b): pick a two-way repo, then check the prefilled title, body (raw Markdown), labels, milestone and assignees.
+- **Continue to confirm…** opens main's confirmation window (§7.2). The window shows everything to be sent, in full; GameGrid sends exactly that.
+- **When it's sent,** the task is linked to the new issue. Its base is what GitHub **returned**, not what was sent (§2.6 explains why).
+- **If what was sent differs from the task** (edited in the form), the person chooses: update the task to match, or keep them different. A kept difference stays unsynced for that field until the person chooses (UX §1b).
+- **Comments written before the issue exists** stay "GameGrid only" unless the person sends them.
+  - A comment queued for a not-yet-created issue waits for it (`dependsOn`).
+  - If the create fails or stops being tracked, dependants are Held with "The issue wasn't created". They offer to link (if "Look for it" found the issue) or to keep the comment in GameGrid only (§5.3).
 
 ### 2.3 Edits from GameGrid: approved, bound, and checked against what you saw
 
-- **One editor:** synced fields are edited in the task's own form (UX §1c). Saving writes the task locally first, always.
+- **One editor.** Synced fields are edited in the task's own form (UX §1c). Saving always writes the task locally first.
 - **Edit-began values (UX need 1).** When editing begins, the form records each synced field's value. The save sends those values with the change, and the server checks them in the same write against the stored task.
-  - If a field changed underneath (a GitHub change brought by a sync while the person was typing), that field isn't saved or sent. The form shows "GitHub changed this while you were editing", with Keep my text and Use GitHub's.
-  - This replaces today's `rebase()` in `TaskDetail.tsx`, which keeps any touched field over a newer server value. The description editor's whole-document PATCH gets the same check.
-- **What gets queued:** the engine compares the saved values with the link's base and queues one outbox row per operation (§7.1), carrying only the fields that changed.
-- **The send review (UX §1c):**
-  - Always required for descriptions, closing or reopening, comments and new issues.
-  - Required for the other kinds unless the person ticked "Don't ask again for this kind of change" on this connection. That tick is off by default and can be reset in Settings.
-  - It lists every change exactly as sent: old → new, and sets as adds and removes.
+  - If a field changed underneath it (for example, a sync brought a GitHub change while the person was typing), that field isn't saved or sent. The form shows "GitHub changed this while you were editing", with **Keep my text** and **Use GitHub's**.
+  - This replaces today's `rebase()` in `TaskDetail.tsx`, which keeps any field the person touched over a newer server value. The description editor's whole-document PATCH gets the same check.
+- **What counts as a local change** (this matters for §5.1): a local change to a field is a **change-log entry** for that field, from a person, written after the field's base was set. Change-log entries are written in the same transaction as the task.
+  - A difference between the task and the base, with no such entry, is **never** treated as a local change and never sent. It's repaired by taking the stored mirror value (§5.1).
+- **What gets queued.** The engine queues outbox rows (§5.2) per operation, carrying only the changed fields. Sets carry their net adds and removes.
+- **The send review (UX §1c; decided).**
+  - **Always**, in main's confirmation window (§7.2): descriptions, closing or reopening, comments, new issues, and any write to a Public or Internal repo.
+  - **Other kinds** (title, labels, milestone, assignees, Project fields in a private repo): reviewed in the page, unless the person ticked "Don't ask again for this kind of change" on this connection. That tick is off by default.
+    - Ticking it opens main's window once, to create a **standing approval** for that kind (§7.2).
+    - Main caps how many writes a standing approval covers (§7.2), so even a hijacked page can't write in bulk through it.
   - **Save here only** keeps the change local, Held.
-- **Approvals are bound (UX need 5).** Each approved row records:
-  - a hash of its exact payload;
-  - the repo id and the issue number;
-  - the repo's visibility as GitHub last reported it;
-  - the account's numeric user id.
+- **Every route to a write goes the same way (UX need 7).** That covers board drags, quick status changes, bulk edits, deleting a linked task (§2.7), moving a task to another project, unlinking and disconnecting. Any change touching several linked tasks always asks.
+- **Bulk hold.** More than 10 rows ready at once (after being offline or paused) wait for one review that lists them all (UX §6), and that review is main's window. There is no blind "Send all".
 
-  If any of these changes before sending, the row is **Held** ("Changed since you approved it. Review again."). A queued row is never retargeted to another issue or repo.
-- **Every route to a write goes the same way (UX need 7):** board drags, quick status changes, bulk edits, deleting a linked task (Delete here only, or Also close on GitHub with a review), moving a task to another project, unlink and disconnect. Any change touching several linked tasks always asks.
-- **Bulk hold:** more than 10 rows ready at once (after offline or a pause) wait for one review that lists them all (UX §6). There is no blind "Send all".
+### 2.4 Descriptions: send only a complete body that round-trips (UX need 2)
 
-### 2.4 Descriptions: send only what round-trips (UX need 2)
+- **The base is the full raw body.** The safe document GameGrid shows for an issue body is lossy (images, tables, task lists, HTML, long bodies and plain fallbacks don't survive). So the base for the body is the **raw GitHub Markdown, stored complete, with its length and sha-256**.
+- **Complete means complete.**
+  - The mirror's `bodyMarkdown` cap is raised to GitHub's own limit, 65,536 characters (§6.1). Characters, not bytes: T2's 64 KB cap cut long multi-byte bodies.
+  - The mirror row gets `bodyTruncated: boolean`.
+  - A body that was ever cut, or that is longer than the cap, makes the description **read-only** in GameGrid: "This description is too long to edit here. Edit it on GitHub." So a sent edit can never cut off an issue.
+- **Round-trip check.** A description can be edited and sent only if Markdown → document → Markdown gives back the same text **after normalisation**:
+  - line endings become `\n`;
+  - trailing spaces are removed from blank lines;
+  - nothing else changes, and two-space hard line breaks are kept.
 
-- The safe document GameGrid shows for an issue body is lossy. Images, tables, task lists, HTML, very long and plain-fallback bodies don't survive. So the base for the body is the **raw GitHub Markdown, stored in full with its hash** (the mirror's `bodyMarkdown` already holds up to 64 KB; the base keeps a copy and a sha-256).
-- A description can be edited and sent from GameGrid **only if the body round-trips**: Markdown → document → Markdown gives back the same text. Otherwise the description is read-only in GameGrid, with "This description has formatting GameGrid would lose. Edit it on GitHub." The check runs in the Markdown worker, with its time limit; on a timeout, the body counts as not round-tripping.
-- Outbound Markdown comes from a serializer over the note allowlist, so nothing GameGrid sends carries HTML. The review shows that exact Markdown, and compares it with the raw base.
+  Otherwise the description is read-only ("This description has formatting GameGrid would lose. Edit it on GitHub."). The check runs in the Markdown worker, with its time limit; a timeout counts as not round-tripping.
+- **Outbound.** The text comes from the serializer over the note allowlist, so it carries no HTML, no images and no hidden content.
+  - It is written back with the **original body's line endings** (CRLF if the base used CRLF), so an unchanged line is byte-for-byte unchanged.
+  - The review compares normalised texts, so only the person's real edits show as changed.
 
 ### 2.5 Comments: who said what
 
-- **Inbound:** comments come from the repo-wide comments feed (one call per repo, `since`, ETag). Each is a mirror row with:
+- **Inbound.** Comments come from the repo-wide comments feed (one call per repo, with `since` and an ETag; the cursor rules are in §5.1). Each comment is a mirror row holding:
   - the comment id and the issue;
   - the author's login, and whether the author is a user or a bot;
-  - created and updated times;
-  - the raw Markdown and its safe document, made in the Markdown worker.
+  - the created and updated times;
+  - the raw Markdown, and its safe document made in the Markdown worker.
 
   They show in the task's one comment list (UX §1d), tagged **On GitHub**, with "@login (Profile)" when the login is matched.
-- **Outbound:** the composer's primary button is **Keep in GameGrid only**; **Send to owner/repo…** opens the send review.
-  - A sent comment is posted **as the signed-in GitHub user**: the user access token acts on their behalf, and GitHub shows it as theirs, made through the App (§6.2).
-  - The review says "Sends as @login" and whether the repo is public. It also says GameGrid can't edit or delete the comment afterwards.
-- A comment deleted on GitHub stays, marked "Deleted on GitHub". One edited on GitHub shows its new text, marked "edited on GitHub".
-- Comments can't conflict: GameGrid only ever adds them.
+- **Outbound.** The composer's primary button is **Keep in GameGrid only**. **Send to owner/repo…** leads to main's window.
+  - A sent comment is posted **as the signed-in GitHub user**, through the App (§6.2).
+  - The window says "Sends as @login" and the repo's visibility, and that GameGrid can't edit or delete the comment afterwards.
+- **Deleted on GitHub.** The repo-wide feed doesn't report deletions (a deleted comment just stops appearing). So deletions are found by re-listing one issue's comments (`GET …/issues/{n}/comments`, paged by 100, ETag):
+  - when the person opens the task, at most once every 5 minutes per task;
+  - in the daily reconcile, for up to 50 linked issues whose comments changed in the last 30 days.
+
+  A mirror comment missing from a complete re-list is marked **Deleted on GitHub** and kept.
+  - **Cost:** one request per 100 comments per issue, mostly 304s.
+  - Between re-lists, a deleted comment can still show for a while. The screens say "as of {time}".
+- **Edited on GitHub** shows the new text, marked "edited on GitHub".
+- **No conflicts.** Comments can't conflict: GameGrid only ever adds them.
+
+### 2.6 What GitHub actually applied
+
+- **Silent drops.** Without push access, GitHub **silently drops** labels, milestone and assignees on create and update, and answers success (§6.1).
+- **Main reports what was applied.** Main returns the values GitHub applied (from the response, or from a read just after the write). For each field it sent, the engine compares them with what was sent.
+  - **Applied:** the row is `sent`, and the base moves to the applied value.
+  - **Not applied:** the row is `not-applied`, and the base moves to GitHub's value. The field shows "GitHub didn't apply this. You may not have push access to this repo." with **Keep it in GameGrid only** and **Discard**.
+  - A `not-applied` row is never resent by itself. And because the base equals GitHub's value and no new local change-log entry exists, the merge sees nothing to send. So it can't loop, and it never shows Synced falsely.
+- **Setup checks push access first.** It reads `permissions.push` for the signed-in user on each repo (from `GET /repos/{o}/{r}`, §6.1). Without push access, labels, milestone and assignees are read-only on that repo, with that reason, before anything is sent.
+
+### 2.7 Deleting, moving or unlinking a linked task
+
+- **The confirm comes first.** It lists the task's unsent rows ("3 changes will not be sent") and says that the GitHub issue stays as it is. Cancel is the default.
+- **Delete here only:**
+  - the task's non-terminal rows are `discarded`;
+  - the link is removed, so no inbound edit, recovery row or outbox row is ever written for the task again;
+  - the issue's mirror row stays.
+
+  A later **Import** (always a person's previewed action) may offer that issue again as a new task. Nothing brings it back by itself.
+- **Also close on GitHub…** queues `issue.setState` through main's window, then deletes as above once it's sent.
+- **Unlink and disconnect** follow the same rules. They're unavailable while a row is `sending`. An unresolved "Check on GitHub" row must be resolved, or explicitly stopped being tracked, first.
+
+### 2.8 Issues that move away
+
+- **Transferred to another repo.** Reads of the issue get a redirect to the new location (§6.9), or GitHub's issue lookup by node id names a different repository.
+  - The link becomes **Moved to owner/repo#n**: its rows are Held, the task is kept, and the person can **Relink**. Relinking to a repo with no grant needs main's grant window.
+  - This is an issue-level state, separate from the repo-rename flow (§6.9).
+- **Converted to a discussion.** The issue answers 404 or 410, while the repo is still readable. The link becomes **Moved to Discussions or deleted**: rows are Held, the task is kept, and **Unlink** keeps the person's values.
+- **Locked conversation.** A comment to a locked issue is refused with that reason (§6.10), not as a permission problem.
 
 ---
 
-## 3. Projects (v2)
+## 3. Projects (v2, organisation-owned)
 
 ### 3.1 Choosing a Project
 
-- Setup step 3 lists the organisation-owned Projects the account can reach. The GitHub App can't reach user-owned Projects (§6.4), so setup says so and points to the options. The person picks one, or "No project".
-- GameGrid reads the Project's fields with a constant query: id, name and type for each field; option ids and names for single-selects; iterations for iteration fields. Each pass first asks for the Project's `updatedAt` and pages only when it changed.
-- If the fields change on GitHub (an option renamed or removed), Project writes for that connection are **Held**, with a banner to check the matches. Issue sync goes on.
+- **Setup step 3** lists the organisation-owned Projects the account can reach. User-owned Projects can't be reached with the GitHub App (§6.4). Setup says: "Projects owned by a personal account can't be connected. To use one here, move it to an organisation." The person picks one, or "No project".
+- **Reading the Project.** GameGrid reads its fields with a constant query: id, name and type; option ids and names for single-selects; iterations for iteration fields.
+- **The `updatedAt` gate (unverified).**
+  - Each pass first asks for the Project's `updatedAt`, and pages items only when it changed.
+  - Whether `updatedAt` moves when only an item's field value changes isn't documented (§6.5), so the T4 spike checks it.
+  - Until it's shown to be reliable, the gate is backed by a full item read **every hour** whatever `updatedAt` says.
+- **If the Project's fields change** on GitHub (an option renamed or removed), Project writes for the connection are **Held**, with a banner to check the matches. Issue sync goes on.
 
-### 3.2 What maps to what (UX Q6)
+### 3.2 What maps to what (decided, UX Q6)
 
 | Project field | GameGrid field | Direction |
 |---|---|---|
-| Status (single-select) | status | two-way: option → status (several may map to one), and status → the one option to send (or "Send nothing") |
-| one other single-select | priority | two-way if matched |
-| one date field | due date | two-way if matched |
-| iteration | shown as text on the task | read only |
+| Status (single-select) | status | two-way. Inbound: option → status, several options may map to one. Outbound: status → the one option to send, or "Send nothing". |
+| one other single-select | priority | two-way, if matched |
+| one date field | due date | two-way, if matched |
+| iteration | shown on the task as text | read only |
 | others | — | ignored (custom fields stay local) |
 
-An option with no match leaves the task's status as it is, and shows "GitHub: {option}".
+- **The mapping is part of main's grant** (§7.3). Main refuses a Project write to any field that isn't mapped, or with a value of another type: no text or number writes, ever. Values must be the mapped field's own option ids, or a date.
+- An option with no match leaves the task's status as it is, and shows "GitHub: {option}".
 
 ### 3.3 Status: the issue's state and the Project's Status together
 
-- The status match also says which GameGrid statuses close the issue (by default `done` closes it as completed, with "Won't do" as the other close reason) and which reopen it.
-- Setting such a status queues `issue.setState` and, if mapped, `project.item.setField` for Status, in that order, under one send review.
-- Inbound, a closed issue shows as a closing status. The Project's Status decides between the open statuses.
-- T2's rule that a task can't become done while its issue is open goes away in two-way mode.
+- **Which statuses close the issue.** The status match also says which GameGrid statuses close the issue (by default `done` closes it as completed, and "Won't do" is the other reason) and which reopen it.
+- **Setting such a status** queues `issue.setState` and, if mapped, `project.item.setField` for Status, in that order, under one review.
+- **Inbound:** a closed issue shows as a closing status; the Project's Status chooses between the open statuses.
+- **T2's rule goes away** in two-way mode: a task can now become done while its issue is open.
 
 ### 3.4 Items and order
 
-- **Add to Project** (`project.item.add`) for a linked task's issue, with a review.
-- **Removing an item** is not offered (no delete operations in main, §1.3). It's done on GitHub, and the next pass shows the task as off the Project.
-- **Board order:** read from the Project with its constant query (§6.5). GameGrid's board can use "the Project's columns and order" for that connection.
-- **Moving a card** within a column in GameGrid queues `project.item.move` only if "Send board order" is on for the connection. It's off by default, because order changes are noisy for the rest of the team.
-- Draft items on the board show read-only.
+- **Add to Project.** `project.item.add` adds a linked task's issue, after a review. Adding an issue that's already on the Project returns the existing item (§6.5). So an add whose outcome is unknown is **retried by itself, once**, after the next read.
+- **Removing items** is not offered (§1.3). It's done on GitHub, and the next pass shows the task as off the Project.
+- **Board order** is read with a constant query (§6.5). GameGrid's board can use "the Project's columns and order" for that connection.
+- **Moving a card** within a column queues `project.item.move` only if "Send board order" is on for the connection (decided: off by default). Main checks that `afterId` is an item of the same Project.
+- **Draft items** show read-only.
 
 ---
 
 ## 4. People
 
-- **The people map** exists since T2 (`loginMap`: GitHub login → GameGrid profile). Two-way mode uses it both ways.
-- **Assignable users:** `GET /repos/{o}/{r}/assignees`, paged, with ETag, cached per repo, refreshed daily or with "Refresh list" (§6.3). The picker (UX §2) shows matched profiles first, then other people who can be assigned. Offline, it shows the cached list and its time.
-- **Assigning** sends adds and removes (§2.1). Unmatched GitHub assignees show as @login and are kept unless removed explicitly. Profiles with no login stay as GameGrid-only assignees.
-- **GitHub may silently skip an assignee** (§6.3). Main reports what GitHub actually applied (Czar). The engine compares that with what was sent and marks any skipped login on the field, with Retry and Remove.
-- Logins only: GameGrid never fetches or stores emails.
+- **The people map** exists since T2 (`loginMap`, GitHub login → GameGrid profile). Two-way mode uses it in both directions.
+- **Assignable users** come from `GET /repos/{o}/{r}/assignees`, paged, with an ETag, cached per repo, and refreshed daily or with "Refresh list" (§6.3).
+  - The picker (UX §2) shows matched profiles first, then the other people who can be assigned.
+  - Offline, it shows the cached list with the time it was fetched.
+- **Assigning** sends adds and removes (§2.1).
+  - Unmatched GitHub assignees show as @login, and are kept unless the person removes them.
+  - Profiles with no login stay as GameGrid-only assignees.
+- **GitHub may skip an assignee.** That is the not-applied case of §2.6, shown on the field with Retry and Remove.
+- **Logins only:** GameGrid never fetches or stores email addresses.
 
 ---
 
 ## 5. Offline, the outbox and conflicts
 
-### 5.1 The outbox
+### 5.1 One transaction per change, and the order things commit
 
-A new collection `task-outbox`. It's REST read-only and written only by `src/tasks`; File IO owns the migration.
+These rules hold for every pass and every send. They are what makes a crash safe.
+
+**A pass, per issue,** commits in **one transaction**:
+- the mirror row (and comment rows);
+- every task field taken from GitHub;
+- the base of those fields;
+- the recovery copies of the values replaced (§5.5);
+- any outbox row that settles (§5.3).
+
+**A field's base is only ever written in the same transaction as the task value and the mirror value it agrees with.** The base, the task and the mirror never get out of step with each other.
+
+**Cursors commit with their data.** A page's `since` cursor, its ETag, a Project's last `updatedAt`, and each comment re-list's ETag commit in the **same transaction as the data they cover**, never before it. If the app stops in between, the next pass reads the same page again.
+- `since` values come from GitHub's own data: the largest `updated_at` seen, minus a 2-minute margin, with rows de-duplicated by id. They never come from the local clock (§5.6).
+
+**A send** commits twice:
+1. `sending`, plus main's intent line, before the request.
+2. After the answer, one transaction: the outbox row's state, the applied values, the base, the mirror row, and the recovery copy of GitHub's previous value (§5.5).
+
+**Repair on start.** The rule of §2.3 decides: a field whose task value differs from its base, with no local change-log entry after the base, is set back to the mirror's value and logged. It is never sent. A crash can therefore never push an old value to GitHub.
+
+### 5.2 The outbox
+
+A new collection, `task-outbox`. It's REST read-only and written only by `src/tasks`; File IO owns the migration.
 
 | Field | Meaning |
 |---|---|
-| `connection`, `task`, `link` | what it belongs to (`link` empty for a create until it's sent) |
+| `connection`, `task`, `link` | what the row belongs to. `link` is empty for a create until it's sent. |
 | `op` | one named operation (§7.1) |
-| `args` | its arguments, validated with the same schema main uses |
-| `approval` | the binding of §2.3: payload hash, repo id, issue number, visibility, account user id, approved at, approved by (profile) |
-| `base` | for each field the row changes, the value it was computed from |
-| `key` | a random id made with the row: the audit log's link between intent and result |
-| `state` | `waiting`, `held`, `sending`, `sent`, `failed`, `unknown`, `discarded`, `untracked` |
-| `holdReason` | not-approved, changed-since-approval, paused, account-changed, missing, project-fields-changed, bulk-review, waits-for-issue, needs-confirmation, confirmation-cancelled (§7.2) |
-| `attempts`, `nextAttemptAt` | back-off for failures known not to have reached GitHub: 30 s doubling to 1 h |
-| `error` | a fixed kind (no-permission, gone, rejected, rate-limited, network, moved), never GitHub's text |
+| `target` | the ordering key: `field` for single-value fields (title, body, state, milestone, a Project field), or `field + element` for sets (one label, one login). Empty for creates and comments. |
+| `args` | the arguments, validated with the same schema main uses |
+| `approval` | main's approval id for this row (§7.2), plus the binding: payload hash, repo id, issue number, visibility as main read it, account user id |
+| `base` | the base value it was computed from |
+| `key` | a random id made with the row. Main refuses a key it has seen before (§7.2). |
+| `state` | `waiting`, `held`, `sending`, `sent`, `not-applied`, `failed`, `unknown`, `superseded`, `discarded`, `untracked` |
+| `holdReason` | not-approved, changed-since-approval, needs-confirmation, confirmation-cancelled, paused, account-changed, signed-out, missing, moved, project-fields-changed, label-gone, bulk-review, waits-for-issue, issue-not-created |
+| `attempts`, `nextAttemptAt` | back-off, only for failures known not to have reached GitHub: 30 s doubling to 1 h |
+| `error` | a fixed kind: no-permission, not-approved-yet, locked, gone, rejected, rate-limited, network, moved, signed-out. Never GitHub's text. |
 | `createdAt`, `sentAt` | for the screens |
-| `result` | what GitHub applied: the issue number, comment id, item id, labels and assignees actually set |
-| `dependsOn` | another row (a comment waiting for its new issue) |
+| `result` | what GitHub applied: the issue number, comment id, item id, and the labels, milestone and assignees actually set |
+| `dependsOn` | another row, such as a comment waiting for its new issue |
 
-Rules:
-- It's in SQLite, so it survives restarts. Rows are never deleted: `sent`, `discarded` and `untracked` stay for the activity view, pruned after 90 days.
-- **One sender**, oldest first, **one write at a time**, in the same queue as sync passes. A pass and a write never overlap on one connection.
-- **Coalescing:** a later change to the same field of the same task, while the first is still `waiting`, replaces it. Its approval must then be given again: the payload changed. A row that is `sending` or later is never changed.
-- **Sync on reconnect:** the sender runs after each successful pass, so it resumes on the first pass that reaches GitHub (by the timer or Sync now). While GitHub can't be reached, rows stay `waiting` and the screens say "Working offline".
+**Rules.**
+- **Stored and kept.** The outbox lives in SQLite and survives restarts. Rows are never deleted. `sent`, `not-applied`, `superseded`, `discarded` and `untracked` rows stay for the activity view, pruned after 90 days.
+- **Strict order per target.**
+  - At most **one non-terminal row per target**. Non-terminal means `waiting`, `held`, `failed` (backing off) or `unknown`.
+  - A new change to a target with an older `waiting`, `held` or `failed` row **supersedes** it. The old row becomes `superseded`, and the new row keeps the old row's `base`.
+  - Behind a `sending` or `unknown` row, the new row waits. It isn't sent until the older row settles (§5.3).
+  - So a backed-off older row can never be sent after a newer one.
+- **Sets coalesce to net intent.** The target is the element, so "add bug" then "add art" are two rows that both go. "Add bug" then "remove bug", with "bug" not in the base, cancels: both rows become `superseded`, and nothing is sent.
+- **New rows need new approvals.** A superseding row's payload changed, so it needs its own approval (§7.2). A row that is `sending` or later is never changed.
+- **One sender.** Rows go oldest first, **one write at a time**, in the same queue as sync passes. A pass and a write never overlap on one connection.
+- **Sync on reconnect.** The sender runs after every successful pass, so it resumes on the first pass that reaches GitHub (the timer or Sync now). While GitHub can't be reached, rows stay `waiting` and the screens say "Working offline".
 
-### 5.2 In flight, and never sending twice (UX need 4, Czar)
+### 5.3 In flight, and never sending twice (UX need 4, Czar)
 
-- **Before every request** the row is set to `sending` in its own committed write, and main writes an intent line to the audit log (§7.3).
-- **After it:**
-  - **Sent:** GitHub answered with success. The result is stored, and the link's base moves to what GitHub returned.
-  - **Failed, nothing reached GitHub:** the connection was refused or DNS failed before sending, or GitHub answered a 4xx such as 403, 404 or 422. The row becomes `failed` with its kind. Only failures that may pass (network before sending) retry by themselves, with back-off.
-  - **Unknown:** a timeout, reset, dropped connection or 5xx after the request left, or the app stopped while the row was `sending`. The row becomes `unknown` ("Check on GitHub"). **It is never sent again by itself**: not on reconnect, not by Retry all, not after a restart.
-- **401:** main has already refreshed the token and retried once, as the read path does. A 401 means GitHub didn't carry out the request. This is the only automatic retry (Czar).
-- **Resolving unknown updates:** the next pass reads the issue. If every field the row carries already has its sent value, the row becomes `sent`. Otherwise it stays `unknown` for the person.
-- **Resolving unknown creates and comments** (UX §1b, §1d):
-  - **Look for it on GitHub** lists likely matches: the signed-in user as author, the same title and body, since the send time. The person confirms one, and the task is linked to it. "Finding none doesn't prove it wasn't created."
-  - **Send again** warns that it can make a duplicate.
-  - **Stop tracking** sets the row to `untracked`.
-- **No invisible marker** goes into sent bodies to make matching exact (§1.3). GitHub has no idempotency key for these calls (§6.8).
+- **Before every request** the row is set to `sending` in its own committed write, and main writes an intent line (§7.4).
+- **After it, one of four outcomes:**
+  - **Sent:** GitHub answered with success. For GraphQL, success means `data.<mutation>` is not null **and** there's no `errors` array (§6.5). The applied values are compared (§2.6).
+  - **Failed, nothing reached GitHub:** connection refused or DNS failure before sending; any 4xx (403, 404, 410, 422); or a GraphQL `errors` answer. The kind is classified as in §6.10. Only network failures before sending retry by themselves, with back-off.
+  - **Signed out:** a 401 whose refresh failed, or an App authorisation revoked on github.com. Nothing was sent. The rows go back to Held (`signed-out`) and main revokes its grants. After the next sign-in, main must see the **same numeric user id** before the rows can be reviewed again. Another account means the account-change hold (UX §6).
+  - **Unknown:** a timeout, reset or 5xx after the request left, or the app stopped while the row was `sending`. The row becomes `unknown` ("Check on GitHub"). **It is never sent again by itself**: not on reconnect, not by Retry all, not after a restart. The one exception is `project.item.add`, which GitHub de-duplicates (§3.4).
+- **A 401 that refreshes is retried once.** Main refreshes and retries once, as reads do; a 401 means GitHub didn't carry the request out. It is the only other automatic retry (Czar).
+- **Settling unknown updates.** The next pass reads the issue.
+  - If it shows the row's sent values, the row is `sent`.
+  - If it shows any other value, or a newer row for the same target was sent since, the row is `superseded`. Its outcome no longer matters, and the field is merged normally from the current base (§5.4). That may ask the person, and that is safe.
+  - An unknown row never stays stuck behind newer changes.
+- **Settling unknown creates and comments: automatic matching first** (UX §1b, §1d). Every pass compares each unknown create or comment with the inbound mirror rows. A candidate must have:
+  - the signed-in account as author;
+  - the same normalised text (§2.4);
+  - a GitHub `created_at` no earlier than the send time **taken from GitHub's `Date` header**, minus 5 minutes (§5.6).
 
-### 5.3 Rate limits and back-off
-
-- Writes go one at a time per account, at least 1 s apart, under caps of 30 a minute and 300 an hour. That is well under GitHub's content-creation limits of 80 and 500 (§6.6). The counters survive a restart.
-- Reads and writes share the budget signal (`src/github/budget.ts`).
-- A 403 or 429 that GitHub marks as a rate limit stops sending for that account until `retry-after` or `x-ratelimit-reset`, and at least 60 s. The rows stay `waiting`, with "GitHub asked GameGrid to wait until {time}".
+  Then:
+  - Exactly **one** match settles the row as `sent` and links it. The local copy and the GitHub comment become one entry, so the person never sees the same comment twice.
+  - **Several** matches ask the person to choose one.
+  - **None:** **Look for it on GitHub**, **Send again** and **Stop tracking** are offered only after a full pass has run since the unknown outcome and found nothing. **Send again** warns that it can make a duplicate.
+- **Dependants of a create** that ends `failed` or `untracked` are Held, with "The issue wasn't created" (§2.2).
+- **No marker.** No invisible marker is added to sent text to make matching exact (§1.3; decided). GitHub has no idempotency key (§6.8).
 
 ### 5.4 Merging and conflicts (lead's decision)
 
-- Each link keeps a **base**: the values both sides last agreed on, set by the last successful sync of each field. Text fields are stored in full, and the body as its raw Markdown (§2.4).
-- On every pass, and again right before sending, each synced field is compared three ways (base, GameGrid, GitHub):
+- **The base.** Each link keeps, per field, the value both sides last agreed on, set by the last successful sync of that field (§5.1). Text is stored in full, the body as its complete raw Markdown (§2.4).
+- **When it runs:** on every pass, and again right before sending. Each synced field is compared three ways (base, GameGrid, GitHub):
 
-| GameGrid changed | GitHub changed | Result |
+| GameGrid changed (a local change-log entry after the base, §2.3) | GitHub changed | Result |
 |---|---|---|
 | no | no | nothing |
-| no | yes | GitHub's value is taken on the task (logged as from GitHub, with the full replaced value, §5.5) |
+| no | yes | GitHub's value is taken on the task, in one transaction with the base, mirror and recovery copy (§5.1, §5.5) |
 | yes | no | the approved row is sent |
-| yes, same value | yes | nothing to do; the base moves |
+| yes, to the same value | yes | nothing to send; the base moves |
 | yes | yes, differently | **conflict**: neither side is touched |
 
-- **Sets** (labels, assignees) are compared per element. An element added or removed on one side only merges by itself. Only the same element changed both ways (added on one side, removed on the other) is a conflict for that element.
-- **A conflict is never resolved automatically and never overwritten on either side.** It waits on the task with the "Ask me" prompt (UX §4). The prompt shows before, yours and GitHub's, with who changed each and when. The choices are **Keep mine** (goes through the send review), **Take GitHub's** and **Decide later**.
-  - If GitHub changes the field again before a "Keep mine" is sent, the person is asked again.
-  - A pending row for a field in conflict is Held.
-- **The window GitHub leaves open:** GitHub has no conditional write for issues or Project items (§6.7). GameGrid reads just before sending, so the screens say "GameGrid checks GitHub just before sending", never "can't overwrite". A change on GitHub in the moment between that read and the write can be replaced. The base is kept, so the next pass shows what happened.
+- **Sets never conflict.** Labels and assignees are compared per element against one base, so the same element can't be added on one side and removed on the other: an element in the base can only be kept or removed on each side; one outside it can only be kept or added. Each side's adds and removes merge by themselves. A removal on either side removes the element; an addition on either side adds it. The doc and the tests say so, and e2e step 4 tests this (§8.4).
+- **A conflict is never resolved automatically, and never overwritten on either side.** It waits with the "Ask me" prompt (UX §4): before, yours and GitHub's. The choices are:
+  - **Keep mine**, which goes through the send review;
+  - **Take GitHub's**;
+  - **Decide later**.
 
-### 5.5 Restore: a recovery store (UX need 6)
+  If GitHub changes the field again before a "Keep mine" is sent, the person is asked again. A pending row for a field in conflict is Held.
+- **Who changed GitHub's side, and when.** The issue itself gives only its overall `updated_at`. So the prompt reads them with named read operations (§7.1):
+  - **Title:** the issue's events (`GET …/issues/{n}/events`), whose `renamed` event has the actor and the time.
+  - **Body:** GraphQL `userContentEdits` on the issue (editor and `editedAt`).
+  - **State, labels, milestone, assignees:** their events.
 
-- Whenever a value on the task is replaced by GitHub's (an automatic merge, or Take GitHub's), the **full replaced value** is written in the same transaction. That's the full document for a description, the whole list for labels and assignees, the plain value otherwise.
-- **GitHub's side is kept too (UX).** When GameGrid **sends** (Keep mine, or any approved edit), GitHub's previous value is overwritten and the base moves. So the sender stores, in the same recovery store, what its read just before sending saw:
-  - the raw Markdown body;
-  - the whole label and assignee lists;
-  - the plain value of any other field.
+  If none is found, the prompt says "Changed on GitHub (who and when unknown)" rather than guessing. GameGrid's side shows the profile and time from its change log.
+- **The window GitHub leaves open.** GitHub has no conditional write (§6.7). The screens say "GameGrid checks GitHub just before sending", never "can't overwrite". A change in the moment between that read and the write can be replaced. Its value is kept in the recovery store (§5.5), so it can be found again.
 
-  It's written in the same transaction that records the send, before the base moves. Then either side's replaced value can be found again, and copied back to GitHub through a normal reviewed change.
-- It goes to the task's change log, which already keeps full old values (T2 keeps the replaced description). The log rows gain `source: 'github'` or `source: 'sent'`, and `restorable: true`.
-- **Restore my value** puts it back on the task as a normal local change, so it's reviewed and sent like any other. Where no full copy exists, the screen offers no Restore.
-- Main's audit log (§7.3) keeps **no body text**. The lead's pick between plan §4.6 (first 200 characters) and the Czar's lean (none): this design takes none, because the full values the person needs live in the task's change log, on their own machine.
+### 5.5 Restore: a recovery store for both sides (UX need 6)
 
-### 5.6 Sync state on screen
+- **GameGrid's side.** When GitHub's value replaces one on the task (an automatic merge, or Take GitHub's), the **full replaced value** is written in the same transaction. That is the full document for a description, the whole list for labels and assignees, and the plain value otherwise.
+- **GitHub's side.** When GameGrid **sends**, GitHub's previous value, as read just before sending, is written in the same transaction that records the send, before the base moves (§5.1). That is the complete raw body, the whole lists, or the plain value.
+- **Where it lives.** Both go to the task's change log, which already keeps full old values. Its rows gain `source: 'github' | 'sent'` and `restorable: true`.
+- **Restore.** **Restore my value** puts a value back as a normal local change, which is reviewed and sent like any other. A replaced GitHub value can be copied back the same way. Where no full copy exists, the screen offers no Restore.
+- **No body text in main's log.** Main's audit log keeps no body text (decided); the full values the person needs live in the change log, on their own machine.
 
-- **Per field:** from the outbox rows for that field and the link's conflicts: Synced, Waiting to send, Sending, Not sent (reason), Check on GitHub, Needs your choice, Held (reason), Missing on GitHub (UX §3).
-- **Per task:** the worst of its fields, in UX §1c's order. It shows on the task (with a "GitHub: 2 fields need your choice" line under the heading), on list rows and board cards, and as a task filter.
-- **Per connection:** connection-wide problems show once as a banner with the fix: signed out, access removed, the App can't write, sending paused, a grant missing.
-- **Retry** on a failed row. **Retry all not-sent** never includes Check on GitHub rows.
+### 5.6 Clocks
+
+The local clock is never used against GitHub's.
+- **`since` cursors** are GitHub's own timestamps, minus a margin (§5.1).
+- **Send times**, for matching, are taken from the `Date` header of the response to the request just before the send, or of the send itself when it answered.
+- **Rate-limit resets** (`x-ratelimit-reset`, an epoch on GitHub's clock) are converted with the offset between GitHub's `Date` header and the local clock, measured on every response.
+
+### 5.7 Rate limits and back-off
+
+- **Main's own pacing.** Writes go one at a time per account, at least 1 s apart, under caps of 30 a minute and 300 an hour. That is well under GitHub's content-creation limits of 80 and 500 (§6.6). Main keeps the counters, and they survive a restart.
+- **The shared budget.** Reads and writes share the budget signal (`src/github/budget.ts`).
+- **Rate-limit answers.** A 403 or 429 that GitHub marks as a rate limit stops sending for that account until `retry-after` or the converted `x-ratelimit-reset`, and for at least 60 s. The rows stay `waiting`, with "GitHub asked GameGrid to wait until {time}".
+
+### 5.8 Sync state on screen
+
+- **Per field,** from the outbox rows for that field and the link's conflicts: Synced, Waiting to send, Sending, Not sent (with the reason), Not applied by GitHub, Check on GitHub, Needs your choice, Held (with the reason), Moved, Missing on GitHub (UX §3).
+- **Per task:** the worst state of its fields, in UX §1c's order. It's shown on the task (with a line under the heading), on list rows and board cards, and as a task filter.
+- **Per connection:** connection-wide problems show once, as a banner with the fix:
+  - signed out;
+  - access removed;
+  - the App not yet approved to write;
+  - sending paused;
+  - a grant missing.
+- **Retry** is on failed rows. **Retry all not-sent** never includes Check on GitHub.
 
 ---
 
-## 6. GitHub App permissions and limits (from GitHub's documentation)
+## 6. What GitHub's documentation says
 
-Every claim here comes from docs.github.com, read on 2026-11-27. The full notes, with the permission box of each endpoint, are `t3-github-permissions-research.md` in the shared notes. "Inference" marks what the docs don't say outright.
+Every claim here comes from docs.github.com, read on 2026-11-27, and was checked again in the lead's review. The full notes are `t3-github-permissions-research.md` in the shared notes. "Inference" marks what the docs don't say outright.
 
-**The baseline.** A GitHub App user access token "only has permissions that both the user and the app have", and it reaches only what both can reach ([user access tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)). So every write needs the App's permission **and** the signed-in person's own role in the repo.
+**The baseline.** A GitHub App user access token "only has permissions that both the user and the app have", and reaches only what both can reach ([user access tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app)). So every write needs the App's permission **and** the signed-in person's own role in the repo.
 
 ### 6.1 Issues
 
 - **Repository permission "Issues": Read and write** covers:
   - creating an issue;
-  - editing its title and body;
-  - closing and reopening it with `state_reason`;
+  - editing title and body;
+  - closing and reopening with `state_reason`;
   - setting a milestone;
   - adding and removing labels and assignees.
-
-  Each endpoint's permission box lists Issues (write), or Pull requests (write) as an alternative ([issues](https://docs.github.com/en/rest/issues/issues), [labels](https://docs.github.com/en/rest/issues/labels), [milestones](https://docs.github.com/en/rest/issues/milestones), [assignees](https://docs.github.com/en/rest/issues/assignees), [App permissions reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)).
-- **Labels and milestones need no separate permission.**
-  - The same permission would also let a user token **create** labels and milestones. GameGrid has no operation for that (§7.1), so main refuses any label that isn't in the repo's last-read list.
-  - The labels page doesn't say whether adding an unknown label to an issue creates it. Main's refusal makes that moot.
-- **The person's role matters, and GitHub drops changes silently.**
-  - "Only users with push access can set labels for new issues". Without push access, labels, milestone and assignees are "silently dropped", on create and on update, with no error.
+- **Which endpoints accept Pull requests (write) instead.** "Create an issue" needs Issues (write) only. Update, labels, assignees, milestones and comments also accept Pull requests (write) ([issues](https://docs.github.com/en/rest/issues/issues), [labels](https://docs.github.com/en/rest/issues/labels), [milestones](https://docs.github.com/en/rest/issues/milestones), [assignees](https://docs.github.com/en/rest/issues/assignees), [App permissions reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)).
+- **Labels and milestones need no separate permission.** The same permission lets a user token **create** labels and milestones too. GameGrid has no operation for that (§7.1), so main refuses any label it hasn't just read from the repo itself (§7.2).
+- **The person's role matters, and GitHub drops silently.**
+  - "Only users with push access can set labels for new issues". Without push access, labels, milestone and assignees are "silently dropped", on create and on update.
   - Editing needs the issue's author, push access or the Triage role ([issues](https://docs.github.com/en/rest/issues/issues)).
-  - So main returns what GitHub actually applied, and the engine compares it with what was sent (§4).
-- **`state_reason`** takes `completed`, `not_planned`, `duplicate`, `reopened` or null, and is "Ignored unless state is changed" (same page). GameGrid uses only `completed` and `not_planned`.
-- **Length caps in main (§7.1):** 256 characters for a title and 65,536 for a body or comment. These are GitHub's long-standing limits, but the pages above don't restate them. **To be confirmed in the real-GitHub smoke run (§8.5).**
+  - Hence §2.6. Main reads the person's `permissions.push` from `GET /repos/{o}/{r}`, which returns the authenticated user's permissions on the repo. *Inference: this field is present for user tokens.* T3a checks it against the mock and in the smoke run.
+- **`state_reason`** takes `completed`, `not_planned`, `duplicate`, `reopened` or null, and is "Ignored unless state is changed". GameGrid uses `completed` and `not_planned`.
+- **Length caps in main:** 256 characters for a title, 65,536 for a body or comment. These are GitHub's long-standing limits, but the pages above don't restate them. **To confirm in the smoke run (§8.5).**
 
 ### 6.2 Comments
 
-- Listing comments needs Issues: read, which is granted today. Creating them needs **Issues: read and write** ([comments](https://docs.github.com/en/rest/issues/comments)).
-- A comment made with a user token is made **as that user**, through the App.
-- Editing or deleting someone else's comment depends on the person's repo role: "moderate" access to edit, write access to delete ([managing disruptive comments](https://docs.github.com/en/communities/moderating-comments-and-conversations/managing-disruptive-comments)). GameGrid offers neither, so this doesn't arise.
+- **Permissions.** Listing needs Issues: read, which is granted today. Creating needs **Issues: read and write** ([comments](https://docs.github.com/en/rest/issues/comments)).
+- **Authorship.** A comment made with a user token is made **as that user**, through the App.
+- **Other people's comments.** Editing or deleting someone else's comment depends on the person's repo role ([managing disruptive comments](https://docs.github.com/en/communities/moderating-comments-and-conversations/managing-disruptive-comments)). GameGrid offers neither.
+- **Deletions.** The repo-wide comments feed lists only existing comments, filtered by `since`. It has no record of deletions, hence the per-issue re-list in §2.5.
 
 ### 6.3 Assignees and people
 
-- `GET /repos/{o}/{r}/assignees`, and the one-user check `…/assignees/{login}` (204 if the user can be assigned, 404 if not), need only **Issues: read** ([assignees](https://docs.github.com/en/rest/issues/assignees)).
-- **No organisation "Members" permission is needed.** The reference lists these endpoints under Issues and Pull requests only ([App permissions reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)).
-- **Who can be assigned** ([assigning issues](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/assigning-issues-and-pull-requests-to-other-github-users)), at most 10 per issue:
-  - yourself;
-  - "anyone who has commented on the issue";
-  - anyone with write permission to the repo;
-  - organisation members with read permission.
-
-  GameGrid uses the `/assignees` list and check rather than rebuilding those rules.
-- Without push access, assignee changes are "silently ignored" ([assignees](https://docs.github.com/en/rest/issues/assignees)). This is the skipped-assignee report of §4.
+- **Permissions.** `GET /repos/{o}/{r}/assignees`, and the one-user check (204 if assignable, 404 if not), need only **Issues: read** ([assignees](https://docs.github.com/en/rest/issues/assignees)). No organisation "Members" permission is needed: the reference lists these endpoints under Issues and Pull requests only.
+- **Who can be assigned:** yourself, "anyone who has commented on the issue", anyone with write permission, and organisation members with read permission. At most 10 per issue ([assigning issues](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/assigning-issues-and-pull-requests-to-other-github-users)).
+- **Skipped assignees.** Without push access, assignee changes are "silently ignored" (§2.6).
 
 ### 6.4 Projects v2: organisation-owned versus user-owned
 
-- **Organisation-owned Projects: yes.**
-  - There's an **organisation permission "Projects"**, with read, write and admin levels. Read covers listing projects, fields, items and views. Write covers adding items, setting fields and moving items.
-  - The organisation project endpoints accept GitHub App user tokens with it ([App permissions reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), [projects](https://docs.github.com/en/rest/projects/projects), [items](https://docs.github.com/en/rest/projects/items), [fields](https://docs.github.com/en/rest/projects/fields)).
-  - The Actions guide adds that repository project permission "will not be sufficient" ([automating projects](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/automating-projects-using-actions)).
-- **User-owned Projects: no. A GitHub App user token can't reach a Project owned by a user account.**
-  - The App permissions reference has no user or account permission for Projects. Its user permissions cover things like email addresses, gists, profile and starring ([App permissions reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)).
-  - Every REST endpoint for user-owned projects says it "does not work with GitHub App user access tokens". Installation tokens and fine-grained personal access tokens don't work either ([projects](https://docs.github.com/en/rest/projects/projects), [items](https://docs.github.com/en/rest/projects/items), [fields](https://docs.github.com/en/rest/projects/fields)).
-  - Fine-grained personal access tokens list access to "Projects owned by a user account" as a known gap ([personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)).
-  - *Inference:* the GraphQL reference doesn't list token types, so the same limit is expected there. The T4 spike confirms it with one live query.
-- **This is a gap against decision D2** ("Some are on personal, some are on org. We need to support both."). The closest options, and what each costs:
-  1. **Move the Project into an organisation** (it can be the owner's own free organisation). **Recommended:** the lowest risk, and nothing new to build. The App token keeps working: it expires and refreshes, and is scoped to the repos and organisation that installed the App.
-  2. **A second sign-in through an OAuth App with only the `project` scope** (the area plan's D2 path, §5.4). `project` "Grants read/write access to user and organization projects" ([OAuth scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)). It uses the device flow, so no secret is pasted. Size: about **M** on top of T4. The costs:
-     - the owner registers a second app;
-     - the scope covers **all** of the person's projects, not just one;
-     - an item's issue in a **private** repo may need the much broader `repo` scope to be readable, which the area plan says to refuse (its Q8). Items the token can't see come back `REDACTED` ([using the API](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects)).
-  3. **A classic personal access token with `project`,** pasted in by the person. **Not recommended.** The docs call classic tokens "less secure". It's long-lived, and with `repo` added it reaches every repository the person can see ([personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)).
-  4. **A fine-grained personal access token: not possible** for user-owned Projects (above).
-- **Recommendation:**
-  - T4 supports organisation-owned Projects.
-  - In setup, user-owned Projects are shown as "Projects owned by a personal account can't be connected. To use one here, move it to an organisation." (UX's wording: T4b isn't built, so the line offers nothing that doesn't exist.)
-  - Option 2 becomes its own step (**T4b**) only if the owner wants it after that.
+- **Organisation-owned: yes.**
+  - There's an **organisation permission "Projects"**, with read, write and admin levels. The org project endpoints accept GitHub App user tokens with it ([App permissions reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), [projects](https://docs.github.com/en/rest/projects/projects), [items](https://docs.github.com/en/rest/projects/items), [fields](https://docs.github.com/en/rest/projects/fields)).
+  - Repository project permission "will not be sufficient" ([automating projects](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/automating-projects-using-actions)).
+- **User-owned: no.**
+  - There's no user or account permission for Projects.
+  - Every REST endpoint for user-owned projects says it "does not work with GitHub App user access tokens" (same pages).
+  - Fine-grained tokens list "Projects owned by a user account" as a known gap ([personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)).
+  - *Inference for GraphQL:* the same limit applies. The T4 spike confirms it with one query.
+- **This is a gap against D2.** The options and their costs:
+  1. **Move the Project into an organisation** (recommended). The App token keeps working.
+  2. **A second sign-in, through an OAuth App with only the `project` scope** ([OAuth scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)). This is **T4b**, about M, built only if the owner asks. It covers all of the person's projects, and private-repo items may need `repo`, which the plan refuses.
+  3. **A classic personal access token.** Not recommended: the docs call these "less secure", and the token is long-lived.
+  4. **A fine-grained token:** not possible.
 
 ### 6.5 Projects v2 operations, order and limits
 
 - **Mutations** ([GraphQL projects reference](https://docs.github.com/en/graphql/reference/projects)):
-  - `addProjectV2ItemById` adds an existing issue.
-  - `updateProjectV2ItemFieldValue` sets a text, number, date, single-select or iteration value. "Only 1 value can be updated at a time".
+  - `addProjectV2ItemById` adds an item.
+  - `updateProjectV2ItemFieldValue` sets one value at a time ("Only 1 value can be updated at a time").
   - `updateProjectV2ItemPosition` moves an item after `afterId`, or to the top when that is null.
-  - `deleteProjectV2Item`, `archiveProjectV2Item` and `clearProjectV2ItemFieldValue` also exist; GameGrid has no operation for them.
-- **What the mutations can't do** ([using the API](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects)): they can't set assignees, labels or milestone, and "You cannot add and update an item in the same call". So adding an item and setting its fields are two queued rows.
-- **Reads** (same guide):
-  - the project's id, by `organization(login) { projectV2(number) }`;
-  - fields and options, through `node(id)`;
-  - items, with their field values and content.
-- **Order:** `items(orderBy:)` defaults to `{field: POSITION, direction: ASC}`, and `POSITION` is the only order field ([GraphQL projects reference](https://docs.github.com/en/graphql/reference/projects)). That's the board order GameGrid reads.
-- **Limits:**
-  - at most 50,000 items per project ([adding items](https://docs.github.com/en/issues/planning-and-tracking-with-projects/managing-items-in-your-project/adding-items-to-your-project)) and 50 fields ([about projects](https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects));
-  - `first` and `last` must be 1–100, and a call times out after 10 seconds ([GraphQL limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api));
-  - there's no project change feed, so each pass checks the project's `updatedAt` first and pages through items only when it changed.
-- **Not documented:** whether `addProjectV2ItemById` on an issue already in the project returns the existing item. The T4 spike checks it. Until then, an add with an unknown outcome is treated like any unknown create (§5.2).
+  - `deleteProjectV2Item`, `archiveProjectV2Item` and `clearProjectV2ItemFieldValue` exist too; GameGrid has no operation for them.
+- **Adding an item twice is safe.** "If you try to add an item that already exists, the existing item ID is returned instead" ([using the API](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects)). So a timed-out add can be retried (§3.4).
+- **What the mutations can't do.** They can't set assignees, labels or milestone, and "You cannot add and update an item in the same call" (same page). So an add and its field settings are separate rows.
+- **Errors.** Like any GraphQL call, a failed mutation can come back as HTTP 200 with an `errors` array and null `data` ([GraphQL limits and errors](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)). So outcomes are classified on `data` and `errors`, never on the status alone (§5.3).
+- **Order.** `items(orderBy:)` defaults to `{field: POSITION, direction: ASC}`, and `POSITION` is the only order field. That is the board order GameGrid reads.
+- **Limits.**
+  - A project holds at most 50,000 items ([adding items](https://docs.github.com/en/issues/planning-and-tracking-with-projects/managing-items-in-your-project/adding-items-to-your-project)) and 50 fields ([about projects](https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects)).
+  - `first`/`last` must be 1–100, and a call times out after 10 seconds.
+- **No change feed.** Projects have none. Whether the Project's `updatedAt` moves on an item's field change isn't documented; the spike checks it, and an hourly full read backs it (§3.1).
 
 ### 6.6 Rate limits for writes
 
 Sources: [REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), [best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api), [GraphQL limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api).
 
-- **Primary limits:** a user token has the person's own limit, **5,000 requests an hour**, shared with their other tokens and apps. It's 15,000 if the App belongs to an Enterprise Cloud organisation. GraphQL has 5,000 points an hour, or 10,000 for Enterprise Cloud.
+- **Primary limits.** A user token has the person's limit, **5,000 requests an hour**, shared with their other tokens and apps. It's 15,000 if the App belongs to an Enterprise Cloud organisation. GraphQL has 5,000 points an hour, or 10,000.
 - **Secondary limits:**
-  - 100 concurrent requests, REST and GraphQL together;
-  - 900 points a minute per REST endpoint, and 2,000 for GraphQL. A write costs 5 points.
-  - **content creation: at most 80 requests a minute and 500 an hour,** across the web, REST and GraphQL.
+  - 100 concurrent requests;
+  - 900 points a minute **across all REST endpoints together**, and 2,000 for GraphQL. A write costs 5 points.
+  - **content creation: at most 80 requests a minute and 500 an hour**, counting web, REST and GraphQL together.
 
-  These limits are "subject to change without notice", and there's no way to read their status.
-- **GitHub's guidance:**
-  - "make requests serially instead of concurrently", and "wait at least one second between each request" when sending many writes;
-  - on a 403 or 429: wait `retry-after` seconds if it's present; if `x-ratelimit-remaining` is 0, wait until `x-ratelimit-reset`; otherwise wait at least a minute and back off exponentially;
-  - ignoring the limits "may result in the banning of your integration".
-- **So main's caps are 1 write a second, 30 a minute and 300 an hour** (the Czar's numbers). That's well under GitHub's 80 and 500, which also count the person's own activity on github.com.
+  These are "subject to change without notice".
+- **Guidance:**
+  - Make requests serially, and "wait at least one second" between writes.
+  - On a 403 or 429, wait `retry-after`, or until `x-ratelimit-reset`, or at least a minute, then back off exponentially.
+- **So main's caps are 1 write a second, 30 a minute and 300 an hour.**
 
 ### 6.7 Conflict detection
 
-- **REST has no conditional writes:** "Conditional requests for unsafe methods, such as POST, PUT, PATCH, and DELETE are not supported unless otherwise noted". The issue and comment pages note no exception ([best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)). ETags work for GET only.
-- **GraphQL project mutations have no version argument either.** Their inputs are ids, the value and `clientMutationId` ([GraphQL projects reference](https://docs.github.com/en/graphql/reference/projects)).
-- **What can be compared** (same pages):
-  - an issue's `updated_at`, and a conditional GET with the stored ETag. A 304 is cheap and doesn't count against the limit.
-  - for projects, `updatedAt` on the project, on each item and on each field value.
-
-  This is the read-just-before-sending of §5.4. The window between that read and the write stays open, and the design says so.
+- **No conditional writes.** REST: "Conditional requests for unsafe methods, such as POST, PUT, PATCH, and DELETE are not supported unless otherwise noted" ([best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)). GraphQL project mutations have no version argument either.
+- **What can be compared:**
+  - an issue's `updated_at`;
+  - a conditional GET with the stored ETag (a 304 doesn't count against the limit);
+  - the Project's and item's `updatedAt`.
 
 ### 6.8 Idempotency
 
-- **No idempotency keys are documented** for creating issues or comments ([issues](https://docs.github.com/en/rest/issues/issues), [comments](https://docs.github.com/en/rest/issues/comments)).
-- GraphQL's `clientMutationId` is described only as "A unique identifier for the client performing the mutation", not as de-duplicating ([GraphQL projects reference](https://docs.github.com/en/graphql/reference/projects)).
-- The docs offer nothing in their place. Hence §5.2: an unknown create is never resent by itself, and "Look for it" reads GitHub to find out.
+- **No idempotency keys** are documented for creating issues or comments. `clientMutationId` isn't described as de-duplicating. The one documented exception is `addProjectV2ItemById` (§6.5).
 
 ### 6.9 Redirects
 
-- **What the docs say:**
-  - "assume that any request may result in a redirection". Repeat a 301 at `location` and update stored URLs; repeat a 302 or 307 without updating ([best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)).
-  - Renamed and transferred repos redirect until a new repo takes the old name ([renaming](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository), [transferring](https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository)).
-  - No page says which status a write to a renamed repo gets.
-- **GameGrid deliberately doesn't follow redirects on writes** (Czar; the read path already doesn't). A redirect means the repo is no longer what the person granted. What happens instead:
-  1. Main returns `moved`.
-  2. The read path looks the repo up by its pinned numeric id (`/repositories/{id}`, already allowed).
-  3. The person confirms the new name, which grants it again.
-  4. The write then goes to the confirmed name, never to a `location` header.
+- **What the docs say.** "Assume that any request may result in a redirection" ([best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)). Renamed and transferred repos redirect until a new repo takes the old name ([renaming](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository), [transferring](https://docs.github.com/en/repositories/creating-and-managing-repositories/transferring-a-repository)).
+- **GameGrid never follows a redirect on a write** (Czar). Main returns `moved`.
+  - **Repo renamed:** the read path looks the repo up by its pinned numeric id (`/repositories/{id}`). If it's the same repo under a new name, the person confirms the new name in main's grant window, which re-grants it.
+  - **Issue transferred or converted:** the repo is unchanged, so that's the issue-level flow of §2.8. The repo-rename flow is never used for it.
 
-### 6.10 Changing the App's permissions, and the setup check
+### 6.10 Changing the App's permissions, and telling failures apart
 
-- **Approval:** adding a repository or organisation permission needs each installation's owner to approve it. Until then, "the GitHub App will still retain its current permissions". Removals take effect at once ([modifying an App](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration), [approving updated permissions](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app)).
-- **Existing tokens:** the docs don't say whether a user token picks up new permissions right after approval. *Inference:* the next refreshed token does.
-- **The setup check** (UX §5 step 1) reads the installation's permissions from `GET /user/installations`, which is already allowed, and proceeds if they show write. **To verify in T3a:** whether that list includes a `permissions` object for user tokens.
-- **Either way,** a 403 or 404 on the first write of a kind shows once as "Your GitHub App can't write yet: the organisation owner may still need to approve the new permissions". It is never shown as a failure on each row.
+- **Approval.** New repository or organisation permissions need each installation's owner to approve them. Until then, "the GitHub App will still retain its current permissions" ([modifying an App](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration), [approving updated permissions](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app)).
+- **The setup check** reads the installation's permissions from `GET /user/installations`. *Inference:* the list includes each installation's `permissions` object; T3a verifies it.
+- **A refused write is classified by reading, never assumed to be an approval problem.** On a 403, 404 or 410, or a GraphQL `FORBIDDEN` or `NOT_FOUND`, main reads before naming a cause:
+  1. **The installation lacks the permission** (installations list) → **not-approved-yet**: one banner, "The organisation owner may still need to approve the new permissions".
+  2. **The repo is no longer readable** → **no-permission** ("You no longer have access to this repo").
+  3. **The issue is `locked` and the person lacks push** → **locked** ("The conversation on this issue is locked").
+  4. **The issue answers 404 or 410** while the repo reads fine → **gone or moved** (§2.8).
+  5. **Otherwise** → **no-permission**, with the row's own failure shown on that row.
 
 ### 6.11 What the owner must change
 
-On the GitHub App's settings page (an organisation admin does this), then approved for each installation:
+On the GitHub App's settings page (organisation admin), then approved for each installation:
 
 | Permission | Today | For T3 | For T4 |
 |---|---|---|---|
@@ -419,33 +519,41 @@ On the GitHub App's settings page (an organisation admin does this), then approv
 | Repository → Issues | Read | **Read and write** | Read and write |
 | Repository → Pull requests | Read | Read (no change) | Read |
 | Organisation → Projects | none | none | **Read and write** |
-| Organisation → Members | none | **not needed** (§6.3) | not needed |
+| Organisation → Members | none | not needed (§6.3) | not needed |
 
-- Then each person signs out of GameGrid and in again (or waits for the next token refresh), and runs setup.
-- User-owned Projects need one of the §6.4 options. Nothing on this App can grant access to them.
-- `docs/integrations/github-app-setup.md` gets these rows when T3a ships. Today it rightly says the App only reads.
+- **Then each person** signs out of GameGrid and in again, and runs setup.
+- **User-owned Projects** need one of the options in §6.4.
+- **The setup guide** (`docs/integrations/github-app-setup.md`) gets these rows when T3a ships.
 
 ---
 
 ## 7. Security
 
-With the GitHub Czar, who owns the broker and Electron main (Czar note, adopted).
+With the GitHub Czar, who owns the broker and Electron main.
 
-### 7.0 What the boundary does and doesn't do
+### 7.0 What the boundary does, and what it doesn't
 
-- The split between main and the server stops bugs, injected requests and a hijacked page from reaching tokens or choosing arbitrary GitHub calls.
-- It does **not** stop code execution in the server: the server is a Node process running as the same OS user.
-  - Such code can read and write files in userData.
-  - It can't call `safeStorage`, which is main only. So it can't read tokens or forge an encrypted grant.
-  - It could edit plain files such as `github-config.json`, or replay an old copy of the grant file (hence the revocation counter, §7.2).
+- **What the split stops.** The split between main and the server stops three things from reaching tokens or choosing their own GitHub calls:
+  - bugs;
+  - injected requests;
+  - a hijacked page.
 
-  This design claims no more than that.
-- **The new risk is publishing, not only vandalism.** Reads can't carry local data out through the broker; a write can. A faulty or hijacked server could put file paths or content into an issue or comment, perhaps in a public repo. Argument checks can't detect that. Consent and scope in main are what limit it (§7.2).
+  With this revision, a hijacked page or a server bug also **can't write without the person's clicks in main's own window**, and can't write in bulk through a standing approval (§7.2).
+- **What it doesn't stop: code running as the same OS user.** The server is a Node process running as that user, and no design here protects against such code.
+  - It can read and write userData.
+  - On **Windows**, `safeStorage` encrypts with DPAPI, scoped to the user, so any process running as that user can decrypt tokens and grants, or encrypt new ones.
+  - On **Linux** without a keyring, `safeStorage` falls back to a fixed key.
+  - Only macOS's Keychain limits access per app.
+
+  So on Windows and Linux, tokens, grants, main's sent-keys record and its counters resist other users and copied files, **not other code running as the person**. The revocation counter lives in the same folder, so such code could roll it back together with the grants. This design claims nothing more.
+- **The new risk is publishing.** Reads can't carry local data out; a write can, even to a **private** repo. An image or link in an issue makes GitHub's image proxy, or the reader's browser, fetch an outside URL. So main checks content itself (§7.2), and each person's consent in main limits what goes out.
 
 ### 7.1 Writes stay in main, as narrow named operations
 
-- **A new module in main, owned by the Czar:** `src/desktop/githubWrites.ts`, with its own `GitHubWriter` interface and IPC ops `github.write.<name>`. It shares one internal authorised exchange with the read broker (tokens, refresh, timeouts, size cap). `request()` and its route list **don't change**: it stays GET only.
-- The server can call only these operations. Each one has a constant method and route template, or a constant GraphQL document with variables only (never string building):
+- **A new module in main, owned by the Czar:** `src/desktop/githubWrites.ts`, with its own `GitHubWriter` interface and IPC ops `github.write.<name>`.
+  - It shares one authorised exchange with the read broker (tokens, refresh, timeouts, size cap).
+  - `request()` and its route list **don't change**: they stay GET only.
+- **The operations.** The server can call only these. Each has a constant method and route template, or a constant GraphQL document with variables only:
 
 | Operation | GitHub call |
 |---|---|
@@ -457,57 +565,109 @@ With the GitHub Czar, who owns the broker and Electron main (Czar note, adopted)
 | `issue.assignees.add` / `.remove` | `POST /repos/{o}/{r}/issues/{n}/assignees`, `DELETE …/assignees` |
 | `issue.comment.create` | `POST /repos/{o}/{r}/issues/{n}/comments` |
 | `project.item.add` | GraphQL `addProjectV2ItemById` |
-| `project.item.setField` | GraphQL `updateProjectV2ItemFieldValue` |
+| `project.item.setField` | GraphQL `updateProjectV2ItemFieldValue` (mapped fields and types only, §3.2) |
 | `project.item.move` | GraphQL `updateProjectV2ItemPosition` |
 
-  Project reads (fields, items, order, `updatedAt`) are named read operations with constant documents. There's no free-form REST path or GraphQL from the server.
-- There is **no** operation to delete, archive, transfer or lock anything, to edit or delete comments, or to create labels or milestones (§1.3). `DELETE …/labels/{name}` removes a label from one issue only, and so does `DELETE …/assignees`. Whether adding an unknown label creates it in the repo is checked in §6.1. If it does, main refuses any label not in the repo's last-read list.
+- **New named read operations** (all GET, or constant GraphQL queries):
+  - the Project reads (fields, items, order, `updatedAt`);
+  - `issue.events` (who changed the title, state, labels and milestone, §5.4);
+  - `issue.contentEdits` (GraphQL `userContentEdits`, who edited the body);
+  - `issue.comments.list` (the per-issue re-list, §2.5);
+  - `repo.byId` (visibility, `permissions.push`, the current name).
+
+  There's no free-form REST path or GraphQL from the server.
+- **No operations for removal.** There's no operation to delete, archive, transfer or lock anything, to edit or delete comments, or to create labels or milestones (§1.3). The two `DELETE` calls only take a label or an assignee off one issue.
 - **Checks main does itself, never trusting the server (Czar):**
-  - **Repos are pinned by numeric id.** Before a write, main confirms that owner/name still resolves to the granted id, which catches a rename, a transfer or a reused name.
-  - **GraphQL ids are opaque,** so main verifies with its own constant query that the item belongs to the granted Project, that the field and option belong to that Project, and that the content is an issue in a granted repo.
-  - **Unknown argument keys are refused.** So are control characters. Every string and array is capped: title 256; body and comment 65,536 (§6.1); labels 50 characters and 100 per issue; assignees 10.
-- **Pacing:** serial, at least 1 s apart, with per-minute and per-hour caps whose counters survive a restart (§5.3).
-- **Retries:** none after a timeout, reset or 5xx. Main returns `unknown_outcome`, and sync settles it by reading (§5.2). Only a 401 may refresh and retry once.
-- **No redirects.** Writes use manual redirects. A 301 or 307 is a `moved` error, never followed (§6.9).
-- **Error bodies stay in main.** A 422 maps to a closed set of codes. No GitHub text reaches the server, and tokens (including `temp_clone_token`) are stripped from replies.
-- **Sign-out during a write:** a write that was sent has happened. It's logged and reported as sent. Main checks the account generation and the grant again right before sending.
-- **Mock base fails closed:** with `GG_E2E=1`, if the mock isn't accepted, every write is refused (reads fall back as today). Grants are still required under the mock; e2e answers the dialog.
-- **The client-id rules stay as they are,** and a client-id change also revokes every grant.
-- **IPC:** the closed op table stays. The renderer gets no write or grant IPC, except one request that opens the grant dialog, behind the exact-origin and main-frame checks.
+  - **Repos are pinned by numeric id.** Before a write, main checks with its own read that owner/name still resolves to the granted id.
+  - **GraphQL ids are opaque,** so main checks them with its own constant query. The item must be in the granted Project, and the field must be a mapped field of that Project. The option must belong to that field, and `afterId` must be an item of the same Project. The content must be an issue in a granted repo.
+  - **Visibility** (public, internal or private) is read by main itself, by repo id, before the grant window and before each write. A cheap ETag GET, it's never taken from the caller (§7.3).
+  - **Labels:** main reads the repo's label list itself, just before sending a label add. A label that's no longer in the repo (renamed or deleted while offline) is refused, and the row is Held with "Label no longer exists on GitHub". So no add can ever create a label.
+  - **Unknown argument keys** are refused. Every string and array is capped: title 256; body and comment 65,536; label 50 characters and 100 per issue; assignees 10.
+- **Pacing:** serial, 1 s apart, 30 a minute and 300 an hour (§5.7).
+- **Retries:** none after a timeout, reset or 5xx. Main returns `unknown_outcome`, except for `project.item.add` (§3.4). A 401 refreshes and retries once. A failed refresh returns `signed_out` (§5.3).
+- **Redirects** are never followed: `moved` (§6.9).
+- **Error bodies stay in main.** Main returns a closed set of codes, classified as in §6.10. For GraphQL, `data` and `errors` decide, not the status (§6.5). Tokens, including `temp_clone_token`, are stripped from replies.
+- **Sign-out during a write.** A write that was sent has happened: it's logged and reported as sent. Main checks the account generation and the grant again right before sending.
+- **Mock base, and e2e:**
+  - With `GG_E2E=1`, if the mock isn't accepted, every write is refused.
+  - Each grant records the API base it was made against, and main refuses a grant whose base isn't the current one. So a mock grant can never act against api.github.com.
+  - The e2e hook that answers main's windows is **compiled out of user builds** (a build flag the packaging step sets). It's never switched on by an environment variable.
+- **Client id.** The client-id rules stay as they are, and a client-id change also revokes every grant.
+- **IPC.** The closed op table stays. The renderer gets no write or grant IPC, except requests that **open** main's windows. Those have exact-origin and main-frame checks, and are opened only as §7.3 allows.
 
-### 7.2 Write grants in main (Czar)
+### 7.2 Approvals in main: every write is approved where the server can't fake it
 
-- A grant is `{ accountUserId, repoId, fullName, public, projectId?, grantedAt, generation }`. It's stored by main in userData, encrypted with `safeStorage`, so a plain file write can't forge one. A revocation counter (`generation`) stops an old copy of the file from being replayed.
-- **None exist by default.** One is created **only** through a native dialog in main, like the client-id dialog. The dialog shows owner/name, the account, and a clear warning when the repo is **public**. The server can ask for a grant or revoke one; it can never create one.
-- **Revoked** on sign-out, a client-id change, a different GitHub user id, a repo id that no longer matches, turning two-way off, or **Stop all writing** in Settings → GitHub. A repo that turns public after its grant holds all writes until it's granted again.
-- **Native confirmation in main as well, for the lead to decide** (Czar). An in-page review isn't enforcement. Recommended: main also confirms natively for:
-  - the **first write of each kind per repo**;
-  - any **burst of more than 10 writes within a minute**;
-  - **every** write to a **public** repo, which is the publishing risk of §7.0.
+The lead's must-fix: main itself refuses any write that lacks an approval bound to that exact payload, repo, account and visibility.
 
-  The cost is more clicks; the screens keep their in-page review either way.
+- **Main's confirmation window.** It's a small window owned by main, not the page.
+  - It shows the account, the repo, the visibility read by main (**PUBLIC** or **INTERNAL** clearly marked), and each change by field.
+  - Full text shows in a scrolling, read-only view. Long text is never cut, and line counts and lengths are shown.
+  - The buttons are **Send** and **Cancel**, and Cancel is the default.
+  - Main **sends exactly the bytes it displayed.** It holds the payload from the moment the window opens. Nothing is read again from the server after the click.
 - **When it opens (UX):**
-  - Only straight after something the person just did. It never opens from the background sender, a reconnect or a timer, so no dialog appears unprompted when GitHub comes back.
-  - A row that needs it at sending time is **Held**, with "Needs your confirmation" (`holdReason: needs-confirmation`). The confirmation opens when the person presses **Review and send**.
-  - Cancelling the dialog holds the row with `holdReason: confirmation-cancelled`.
-  - One dialog per action or batch. Cancel is the default button. The in-page button that leads to it reads "Continue to confirm…".
-- **What it shows:** the account, the repo, a **PUBLIC** warning when it applies, and each change by field. Text fields show their first lines and their full length. The full text is in the in-page review, which the person has just read.
-  - A native message box can't show a 65,536-character body usably, so the dialog doesn't claim to.
-  - If the lead wants the full text in main as well, main owns a small scrolling confirmation window instead of a message box. That's about **S** more for the Czar.
+  - Only directly after something the person did in the window. Main checks that real input (a key or a click) reached the window within the last 2 seconds. *To verify in T3a:* Electron's input events on `webContents` give main this signal.
+  - It never opens from the background sender, a reconnect or a timer.
+  - A row that needs it at sending time is **Held**, with "Needs your confirmation" (`needs-confirmation`). It opens when the person presses **Review and send**.
+  - Cancelling holds the row as `confirmation-cancelled`.
+  - There's one window per action or batch. The in-page button that leads to it reads "Continue to confirm…".
+- **What an approval is.** Clicking Send creates one **single-use approval** per row. Main holds it in memory and records it in its own encrypted store. It's bound to:
+  - the payload's sha-256;
+  - the repo id;
+  - the issue number, or the item id;
+  - the visibility main read;
+  - the account's numeric user id;
+  - the outbox key.
 
-### 7.3 The audit log (Czar)
+  If any of these differs when the row is sent, main refuses it, and the row is Held, `changed-since-approval`.
+- **Standing approvals** let the person skip the in-page review for one kind, after ticking "Don't ask again".
+  - They're created only through main's window ("Send title, label, milestone and assignee changes to owner/repo without asking each time?").
+  - They never cover descriptions, closing or reopening, comments, new issues, or any write to a public or internal repo.
+  - **Main caps them: at most 10 writes a minute and 60 an hour per account.** Past the cap, the remaining rows are Held, `needs-confirmation`, until the person confirms them in one batch window. So a hijacked page or a server bug can't write in bulk.
+  - They're revoked with the grant, and from Settings.
+- **Repeated keys.** Main records every outbox key it has sent an intent for, and refuses any key it has seen. A row copied, reset or replayed by the server is refused, whatever its state in SQLite says.
+- **Content checks** run in main, on the exact text to be sent, in every repo, private ones too:
+  - **Refused**, because GameGrid's serializer never produces them, so their presence means something else wrote the text:
+    - raw HTML and HTML comments (`<…>`, `<!--`);
+    - image syntax (`![`);
+    - link reference definitions;
+    - `file:` and other non-http(s) URLs;
+    - bidi controls (U+202A–U+202E, U+2066–U+2069);
+    - zero-width and other invisible format characters (Unicode category Cf).
+  - **Warned about in the window,** each listed and highlighted, with Send still allowed:
+    - text that looks like a local path (a drive letter and backslash, `\\host\`, `/Users/`, `/home/`, `~/`, or the person's own user folder);
+    - links to any host other than github.com.
+  - **Bodies brought from GitHub.** A body that round-trips (§2.4) can't contain the refused forms. If a GitHub body does, it isn't editable here, so the refusal can only fire on text GameGrid didn't produce.
 
-- JSON lines in main's userData, written only by main, capped in size and rotated.
-- An `intent` line before sending and a `result` line after, so a crash leaves evidence. Each line holds the ISO time, the op, the repo id or Project id, the issue number, the account user id, the args hash, the outbox key, the status and the outcome.
-- No tokens and **no body text** (§5.5).
-- "Append-only" is a convention: code running as the same user can rewrite the file. A hash chain shows only casual tampering.
-- The activity view reads the log through one read-only IPC op.
+### 7.3 Write grants in main (Czar)
 
-### 7.4 Tokens and untrusted text
+- **What a grant is.** `{ apiBase, accountUserId, repoId, fullName, ownerType, visibility, projectId?, projectTitle?, mappedFields?, grantedAt, generation }`, stored by main in userData, encrypted with `safeStorage`. A revocation counter (`generation`) stops an old copy of the file from being replayed. What that does and doesn't protect against is in §7.0.
+- **None by default.** A grant is created only through main's grant window.
+  - The window names, **from main's own reads by numeric id:** the account; each repo's full name, owner type and visibility; and the Project's title, owner, visibility and mapped fields.
+  - It opens only from a setup that main itself started on a person's action (§7.2's input rule). There's at most one grant window per setup, and at most one a minute.
+  - It lists all of a setup's repos in one window, so a later look-alike name can't ride on a habit click.
+  - The server can ask for a grant or revoke one, but never create one.
+- **Revocation.** Grants are revoked on:
+  - sign-out, or a failed refresh (§5.3);
+  - a client-id change, or a different GitHub user id;
+  - a repo id that no longer matches;
+  - turning two-way off;
+  - **Stop all writing** in Settings → GitHub.
 
-- Tokens never leave main, as since T2.
-- Text from GitHub stays untrusted. Bodies and comments are parsed only in the Markdown worker with its time limit (T2 §6). Titles, labels and logins are plain text.
-- Outbound Markdown comes from the allowlist serializer (§2.4).
+  A repo whose visibility main reads as changed since its grant holds all writes until it's granted again.
+
+### 7.4 The audit log (Czar)
+
+- **Where:** JSON lines in main's userData, written only by main, capped in size and rotated.
+- **What:** an `intent` line before sending and a `result` line after. Each holds the ISO time, the op, the repo id or Project id, the issue number, the account user id, the args hash, the approval id, the outbox key, the status and the outcome.
+- **What never goes in:** tokens, and body text (decided).
+- **Append-only is a convention** (§7.0). A hash chain shows only casual tampering.
+- **Reading it.** The activity view reads it through one read-only IPC op.
+
+### 7.5 Tokens and untrusted text
+
+- **Tokens** never leave main (since T2), with the honest limits of §7.0.
+- **Text from GitHub stays untrusted.** It's parsed only in the Markdown worker, under its time limit. Titles, labels and logins are plain text.
+- **Outbound Markdown** comes from the allowlist serializer (§2.4), and main checks it again (§7.2).
 
 ---
 
@@ -516,131 +676,204 @@ With the GitHub Czar, who owns the broker and Electron main (Czar note, adopted)
 ### 8.1 The mock GitHub, extended
 
 The e2e loopback mock and the int `FakeGithubBroker` both gain:
-- **REST writes** for each operation in §7.1, plus `GET …/assignees` and `GET …/issues/comments?since=`. Switches for:
-  - 403 no permission;
-  - 422 rejected value;
-  - secondary rate limit with `retry-after`;
-  - **received but no answer** (a timeout after the request arrived);
+- **REST writes** for each operation in §7.1, and the new reads: assignees, the repo-wide comments feed, the per-issue comments re-list, issue events, and repo by id with `visibility` and `permissions.push`.
+- **Switches** for:
+  - 403 not approved, 403 locked, and 403 no access;
+  - 404 and 410;
+  - 422;
+  - a secondary rate limit with `retry-after`;
+  - **received but no answer**;
   - 5xx;
-  - 301 moved;
-  - a silently skipped assignee;
-  - a label that doesn't exist.
-- **GraphQL** on `POST /graphql`: it answers **only** the constant documents main holds, and 400 for anything else, so a free-form query fails the test. It holds an in-memory Project with fields, options, iterations, items with positions, and `updatedAt`.
+  - 301 moved (repo) and a transferred issue;
+  - a silently dropped label, milestone or assignee;
+  - a label renamed while offline;
+  - a skewed `Date` header.
+- **GraphQL** on `POST /graphql`:
+  - It answers only the constant documents main holds, and answers 400 to anything else.
+  - It holds an in-memory Project: fields, options, iterations, items with positions, `updatedAt`, and `userContentEdits`.
+  - It returns an existing item for a repeated add.
+  - It returns **HTTP 200 with `errors`** for forbidden and not-found ids.
 - **A request log,** so tests assert which writes were made, in which order, and that **no create or comment arrived twice**.
-- No network, no tokens, no real names, as before.
+- **No network, no tokens, no real names.**
 
 ### 8.2 Int tests (`src/tasks`, against the fake broker)
 
-- The merge as a table: every synced field × {neither, GitHub only, GameGrid only, both same, both different}, plus sets per element. Both-different never writes either side.
-- Edit-began values: a field changed underneath is neither saved nor queued (the `rebase()` fix).
-- Body round-trip: bodies that don't round-trip are read-only; a worker timeout counts as not round-tripping.
-- Outbox:
-  - coalescing re-asks for approval;
-  - a binding change holds the row;
-  - dependencies;
-  - `sending` at a restart becomes `unknown`;
-  - an unknown row is never resent by itself, including by Retry all;
-  - an unknown update settles to `sent` when GitHub shows its values;
-  - back-off only for failures that never reached GitHub;
-  - rate-limit waits;
-  - the account-change hold and the bulk hold;
-  - discard choices.
-- Recovery: every replacement writes the full old value in the same transaction; Restore makes a normal reviewed change.
-- People: the assignable cache; skipped assignees are reported from what main says GitHub applied.
-- Projects: the status match both ways; writes held on field changes; order read.
+- **The merge as a table:** every synced field × {neither, GitHub only, GameGrid only, both same, both different}. When both changed differently, neither side is written. **Sets never conflict**: adds and removes from both sides merge, per element.
+- **What counts as a local change:** a task-versus-base difference with no change-log entry is repaired from the mirror, never sent (§2.3, §5.1).
+- **Atomicity:** a crash injected between each pair of writes in a pass, and in a send, never leads to a sent old value or a lost page. Cursors and ETags never get ahead of their data.
+- **Edit-began values:** a field changed underneath is neither saved nor queued.
+- **Bodies:**
+  - a truncated or over-cap body is read-only;
+  - CRLF and trailing blank-line spaces round-trip;
+  - unchanged lines keep their bytes;
+  - a worker timeout makes the body read-only.
+- **Outbox:**
+  - Order per target: a backed-off row is superseded by a newer one and never sent after it.
+  - Sets coalesce by element: add then add sends both; add then remove of the same new element cancels.
+  - Supersession re-asks for approval.
+  - Unknown updates settle, or are superseded, once newer values appear.
+  - Unknown creates and comments are matched automatically against inbound rows, with a skewed clock; Send again is offered only after a pass finds nothing.
+  - A restart while `sending` → `unknown`, and nothing is resent by itself, including by Retry all.
+  - A timed-out Project add is retried once.
+  - Dependants of a failed create are Held.
+  - The delete, move and unlink rules hold.
+  - Signed-out rows are held and revoked.
+- **Not applied:** dropped labels, milestone and assignees become `not-applied`, never loop, and never show Synced. Without push access, those fields are read-only.
+- **Recovery:** both sides' replaced values are written in the same transaction; Restore makes a normal reviewed change.
+- **Failure classes:** not-approved-yet, locked, gone, moved and no-permission are each told apart by reading.
+- **Clocks:** the `since` margin and de-duplication, and a converted rate-limit reset.
+- **Projects:**
+  - the status match both ways;
+  - writes held when fields change;
+  - unmapped fields refused;
+  - the hourly full read catches a Status change with `updatedAt` unchanged;
+  - GraphQL 200-with-errors is a failure, not sent.
 
 ### 8.3 Main (the Czar's module)
 
-- Grants: none by default; only the dialog creates one; a replayed old grant file is refused; revocation on each trigger.
-- Binding checks: a renamed repo, a reused name, a foreign item, field or option id are each refused.
-- Unknown keys and control characters are refused, and caps hold.
-- A timeout gives `unknown_outcome` with no retry; a 401 retries once.
-- Redirects are never followed.
-- The audit log has an intent and a result line, and no body text.
-- With the mock refused under `GG_E2E=1`, writes are refused.
+- **Approvals:**
+  - a write without a matching single-use approval or standing approval is refused;
+  - a payload changed after approval is refused;
+  - the standing-approval cap holds rows past 10 a minute;
+  - a repeated outbox key is refused;
+  - main sends exactly the bytes it showed.
+- **The confirmation window** opens only within 2 s of real input. It never opens from a timer or the sender.
+- **Content:** each refused form is refused (HTML, comments, images, reference definitions, file URLs, bidi and Cf characters); paths and outside links are flagged.
+- **Grants:**
+  - none by default, and only the window creates one;
+  - names, visibility and mapped fields come from main's own reads;
+  - at most one window per setup, and one a minute;
+  - a replayed old grant file is refused;
+  - each revocation trigger revokes;
+  - a mock grant is refused against another API base.
+- **Binding checks:** a renamed repo, a reused name, a foreign item, field, option or `afterId`, an unmapped field, a text value, and a label that has disappeared are each refused.
+- **Outcomes:**
+  - a timeout gives `unknown_outcome` with no retry, except a Project add;
+  - a 401 retries once; a failed refresh gives `signed_out`;
+  - redirects are never followed.
+- **The audit log** has intent and result lines, and no body text.
+- **The e2e hook** isn't present in a user build: the packaging test checks it. With the mock refused under `GG_E2E=1`, writes are refused.
 
-### 8.4 E2E (the packaged app, mock GitHub)
+### 8.4 E2E (the packaged test build, mock GitHub)
 
-1. **Setup:**
-   - The permission check fails on a read-only App, then passes after the mock's permissions change.
-   - Main's grant dialog (answered by the e2e hook) names a public repo.
-   - Nothing is written during setup.
-2. **Create an issue from a task** with its preview: exactly one create arrives, and the task is linked.
-3. **Offline queue → reconnect → synced:**
-   - The mock goes down, and three approved changes wait ("Working offline").
-   - A fourth change to the same field coalesces and asks again.
-   - The mock comes back, and Sync now sends each once, in order. The task shows Synced.
-4. **Conflict:**
-   - The title is changed on both sides: the prompt shows both values, and nothing is written on either side.
-   - Keep mine → send review → sent.
-   - A label added on GitHub and another removed here merge by themselves. The same label added here and removed there asks, for that label only.
+1. **Setup.** The permission check fails on a read-only App, then passes. Main's grant window (answered by the test build's hook) names a public repo from main's own read. Nothing is written during setup.
+2. **Create an issue from a task** through main's window: exactly one create arrives, and the task is linked.
+3. **Offline queue → reconnect → synced.** The mock goes down and three approved changes wait. A fourth change to the same title supersedes the third and asks again. The mock comes back, Sync now sends each once, in order, and the task shows Synced.
+4. **Conflict and merge.**
+   - The title changed on both sides: the prompt shows both values, with GitHub's editor and time from the events. Nothing is written on either side. Keep mine → main's window → sent.
+   - A label added on GitHub and another added here both end up on the issue. A label removed here and kept there is removed. **No set conflict appears.**
    - Take GitHub's on the description, then Restore my value.
-5. **Changed while editing:** a sync brings a new GitHub title while the form is open; save sends nothing for the title and asks.
-6. **Assignment:** the picker lists the mock's assignable users; one matched and one unmatched login are assigned; the mock skips one, and the field says so, with Retry.
-7. **Comments both ways:** a GitHub comment shows with its author; one sent from GameGrid arrives once.
-8. **Unknown outcome:** the mock receives a create and doesn't answer → Check on GitHub → Retry all doesn't touch it → Look for it finds it → link. The mock's log shows one create.
-9. **Project:** add to the Project; a status change sets the mapped option; renaming an option on the mock holds Project writes, with the banner.
-10. **Every request past sign-in** is a GET, a constant GraphQL read or one of the named writes, and none went anywhere but the mock.
+5. **Changed while editing.** A sync brings a new GitHub title while the form is open. Save sends nothing for the title, and asks.
+6. **Assignment and permissions.** The picker lists the mock's assignable users. One matched and one unmatched login are assigned. The mock silently skips one → "GitHub didn't apply this", with Retry. On a repo where the mock reports no push access, labels, milestone and assignees are read-only from the start.
+7. **Comments both ways.** A GitHub comment shows with its author. One sent from GameGrid arrives once. A comment deleted on the mock shows "Deleted on GitHub" after the task is reopened.
+8. **Unknown outcome.** The mock receives a comment and doesn't answer. The next pass brings it back in the feed, and it's matched automatically: one entry, no Send again offered. The mock's log shows one comment.
+9. **Project.** Add to the Project (and a timed-out add, retried once, still gives one item). A status change sets the mapped option. Renaming an option on the mock holds Project writes, with the banner.
+10. **Failure classes.** A comment to a locked issue says "locked". A transferred issue shows "Moved", with Relink. The not-approved App shows one banner, not a failure on each row.
+11. **Every request past sign-in** is a GET, a constant GraphQL read, or one of the named writes, and none went anywhere but the mock.
 
 ### 8.5 Real GitHub smoke checklist (the owner, once, with their App)
 
 On a throwaway **private** repo and an organisation Project made for the test:
-1. Change the App's permissions as in §6.11. Approve the change for the installation. Sign out of GameGrid and in again.
-2. Set up two-way sync on the test repo, and check that main's dialog says "private" and names the account.
+1. Change the App's permissions (§6.11), approve the change for the installation, then sign out of GameGrid and back in.
+2. Set up two-way sync on the test repo. Check that main's window says "private" and names the account.
 3. Create an issue from a task. Edit its title, body, labels, milestone and assignees. Close it as done, then reopen it.
 4. Post a comment from GameGrid, and one on github.com. Check both show on both sides with the right author.
-5. Assign a collaborator, and check the picker lists only people who can be assigned.
-6. Disconnect the network, make three changes, reconnect and press Sync now. Check each arrives once.
+5. Assign a collaborator. Check the picker lists only people who can be assigned.
+6. Disconnect the network, make three changes, reconnect and press Sync now. Check each change arrives once.
 7. Change the title on github.com and in GameGrid before syncing. Check the prompt shows both, and that neither was overwritten.
-8. Add the issue to the test Project. Change its Status in GameGrid and on github.com, and check it both ways.
-9. Turn two-way off. Check nothing more is sent, and that the audit log lists every write.
-10. Delete the test repo and the Project yourself; GameGrid can't.
+8. Add the issue to the test Project. Change its Status in GameGrid and on github.com, and check both directions.
+9. Try a body with a local path and an outside link. Check that main's window warns about both.
+10. Turn two-way off. Check that nothing more is sent, and that the audit log lists every write.
+11. Delete the test repo and the Project yourself; GameGrid can't.
 
 ---
 
 ## 9. Steps, sizes and what can land in 1.0
 
-Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5 days, L ≈ 1–2 weeks of session work, each followed by the lead's review and the gate. For calibration, T2 was planned as L and took about that, with three review rounds and two attack rounds. Writes deserve at least as much review.
+Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of session work, each followed by the lead's review and the gate. T2 was planned as L and took about that, with three review rounds and two attack rounds. Writes deserve at least as much review. This revision adds main's approvals and content checks, which make T3a larger.
 
 | Step | What | Size | Depends on |
 |---|---|---|---|
-| **T3a** Issue writes | Main's `githubWrites.ts`: ops, grants, binding checks, pacing, audit (Czar, **M–L** of its own). The outbox, sender, in-flight rules and merge. The edit-began check (the `rebase()` fix). Body round-trip. The recovery store. Setup with the permission check and grant dialog. Create, edit text, state, milestone, labels add and remove. Per-field state and the outbox view. The mock's writes. | **L+** (about 2–3 weeks, the Czar's part in parallel) | this design approved; the owner changes the App's permissions (§6.11) |
-| **T3b** Comments | The comments feed, mirror rows and worker documents; one list; Send to GitHub with its review; deleted and edited marks | **M** | T3a |
-| **T3c** People | The assignable cache, the picker, add and remove, the skipped-assignee report | **S–M** | T3a |
-| **T4** Projects (organisation-owned) | A spike first: GraphQL with the App token on a user-owned Project, and whether adding an item twice returns the same item (§6.4, §6.5). Then the constant GraphQL reads and main's id checks, the field matches, Status both ways, add and move, held writes on field changes, and the board in the Project's order | **L**, plus an **S** spike | T3a; the spike; the owner adds Projects write (§6.11) |
-| **T4b** User-owned Projects (only if the owner wants them, §6.4 option 2) | A second sign-in through an OAuth App with `project` only, its own account kind in main, and "no access" items | **M** | T4; the owner registers the OAuth App |
-| **T5** Offline polish | The bulk hold, the account-change hold, Look for it, Retry all, pruning, the activity view with filters | **M** | T3a–T3c |
+| **T3a** Issue writes | **Main (Czar), about L on its own:**<ul><li>`githubWrites.ts` and its ops</li><li>the confirmation and grant windows</li><li>single-use and standing approvals with the cap</li><li>content checks</li><li>sent-key record</li><li>binding checks, pacing and audit</li></ul>**The rest:**<ul><li>the outbox with strict order, supersession and coalescing</li><li>the transaction rules and start-up repair</li><li>the edit-began check (the `rebase()` fix)</li><li>body completeness and round-trip</li><li>the recovery store, both sides</li><li>not-applied and the push-access check</li><li>failure classes</li><li>clock handling</li><li>setup</li><li>create, edit text, state, milestone, labels and assignees</li><li>per-field state and the outbox view</li><li>delete, move and unlink rules</li><li>the mock's writes</li></ul> | **L+**, about 3 weeks, with the Czar's part in parallel | this design approved; the owner changes the App's permissions |
+| **T3b** Comments | the feed, mirror rows and worker documents, one list, sending through main's window, automatic matching, the deletion re-list, edited marks | **M** | T3a |
+| **T3c** People | the assignable cache, the picker, adds and removes, the not-applied report | **S** | T3a |
+| **T4** Projects (organisation-owned) | A spike first: a GraphQL call with the App token on a user-owned Project, and whether `updatedAt` moves on a field change. Then: the constant reads and main's id and mapping checks, the field matches, Status both ways, add and move, held writes on field changes, the hourly full read, and the board in the Project's order. | **L**, plus an **S** spike | T3a; the owner adds Projects write |
+| **T4b** User-owned Projects (only if the owner asks) | a second sign-in through an OAuth App with `project` only | **M** | T4 |
+| **T5** Offline polish | the bulk hold, the account-change hold, Look for it, Retry all, pruning, the activity view with filters | **M** | T3a–T3c |
 
-Altogether about **7 to 9 weeks** of work, with reviews.
+**Altogether, about 8 to 10 weeks of work, with reviews** (up from 7–9 in revision 1, for main's approvals and content checks).
 
-**1.0 versus 1.x (the owner decides; honest estimate).**
-- **Recommended:** ship 1.0 with today's read-only GitHub (T2), which is complete and gated. Then T3a + T3c as **1.1** (about 3–4 weeks), T3b with 1.1 or as 1.2, and T4 as **1.2**, with T5 alongside.
-- If 1.0 must include writes, T3a alone is the smallest safe slice: about 3 weeks, plus the owner's App change and the real-GitHub smoke run. Comments, people and Projects would follow.
-- **What can start now, with no GitHub write call** (the lead's rule), on `v1/github-two-way` from main 0c66999:
-  - the `task-outbox` collection and its migration;
-  - the merge engine and the edit-began check against the fake broker;
-  - the body round-trip check;
-  - the recovery fields on the change log;
-  - the mock server's write and GraphQL support.
+**1.0 versus 1.x (the owner decides; an honest estimate).**
+- **Recommended:** ship 1.0 with today's read-only GitHub (T2), which is complete and gated. Then T3a + T3c as **1.1** (about 4 weeks), T3b with 1.1 or as 1.2, and T4 as **1.2**, with T5 alongside.
+- **If 1.0 must include writes:** T3a alone is the smallest safe slice. That's about 3 weeks, plus the owner's App change and the smoke run.
+- **Started now, with no GitHub write call** (allowed by the lead), on `v1/github-two-way`:
+  - the `task-outbox` collection with its order and supersession rules;
+  - the merge engine, with the local-change rule and the edit-began check;
+  - the body completeness and round-trip check;
+  - the recovery fields;
+  - the mock server's writes and GraphQL.
 
 ---
 
 ## 10. Decisions
 
-**Taken (lead, 2026-11-27):**
-- Conflicts are narrow and never resolved automatically, with no "wins" rules.
+**Decided (lead, 2026-11-27):**
+1. Conflicts are narrow and never resolved automatically. There are no "wins" rules.
+2. Native confirmation, on UX/UI's terms: only on the person's action, Cancel as the default, and main's scrolling window with the full text (§7.2). It comes in addition to main's own approval check.
+3. No body text in main's audit log. Full replaced values are kept in the task's change log (§5.5).
+4. The send review: always for descriptions, close or reopen, comments, new issues and writes to public or internal repos. Other kinds can be skipped through a standing approval that main caps (§2.3, §7.2).
+5. No label, milestone or Project creation, no comment edits or deletes, and no removal of Project items.
+6. No bulk conflict choices beyond setup's starting choice.
+7. Project fields: Status, priority and due date two-way; iteration read only; everything else ignored.
+8. No hidden marker in sent text. Unknown creates and comments are matched automatically, and "Look for it" comes after (§5.3).
+9. "Send board order" is off by default.
 
-**For the lead:**
-1. Native confirmation in main on top of the in-page review: for the first write of each kind per repo, bursts over 10 a minute, and every write to a public repo (§7.2). Recommended: yes.
-2. No body text in main's audit log; full replaced values live in the task's change log (§5.5). Recommended: yes.
-3. The send review: always for descriptions, close or reopen, comments and new issues; other kinds skippable per connection by an opt-in tick that's off by default (UX Q2). Recommended: yes.
-4. No label, milestone or Project creation, no comment edits or deletes, and no removal of Project items in T3 and T4 (UX Q3, Q4). Recommended: yes.
-5. No bulk conflict choices beyond setup's starting choice (UX Q5). Recommended: yes.
-6. Project fields: Status, priority and due date two-way; iteration read only; others ignored (UX Q6). Recommended: yes.
-7. No hidden marker in sent text; "Look for it" matches by author, time and text (§5.2). Recommended: yes.
-8. "Send board order" off by default (§3.4).
+**New in revision 2, for the lead to confirm:**
+- **The standing-approval cap:** 10 writes a minute and 60 an hour per account (§7.2).
+- **The confirmation window opens only within 2 s of real input** (§7.2). It depends on an Electron API check in T3a.
+- **The comment-deletion re-list cadence and cost** (§2.5).
+- **The hourly full Project read** until the spike settles `updatedAt` (§3.1).
 
 **For the owner:**
 - The App permission change (§6.11).
-- User-owned Projects: move them into an organisation (recommended), or ask for T4b's separate sign-in (§6.4).
+- User-owned Projects: move them into an organisation (recommended), or ask for T4b (§6.4).
 - Whether 1.0 waits for T3a (§9).
+
+---
+
+## Appendix A. The lead's review of revision 1: where each finding is answered
+
+| Finding | Severity | Answered in |
+|---|---|---|
+| Per-write approval only in the server and renderer; main must refuse unapproved or bulk writes | must-fix | §7.2 (single-use and capped standing approvals in main), §2.3, §7.0 |
+| Data can leak out through a private repo in Markdown; main must scan outgoing text | must-fix | §1.3, §7.2 (content checks), §7.0 |
+| Coalescing by field drops set adds and removes | must-fix | §5.2 (target per element, net intent) |
+| A backed-off older row can overwrite a newer one | must-fix | §5.2 (one non-terminal row per target, supersession) |
+| A truncated body can pass the round-trip check | must-fix | §2.4 (cap of 65,536 characters, `bodyTruncated`, read-only) |
+| The atomicity of task value, base and mirror is unspecified, and cursor commit order too | must-fix | §5.1, §2.3 (the local-change rule, start-up repair) |
+| safeStorage is usable by same-user code on Windows and Linux | should-fix | §7.0 |
+| Main must refuse a repeated outbox key | should-fix | §7.2 |
+| Visibility and labels must come from main's own reads | should-fix | §7.1, §7.3 |
+| Main must send exactly what it showed; bidi and zero-width text | should-fix | §7.2 |
+| The grant window must only follow a person's action | should-fix | §7.2, §7.3 |
+| Project writes limited to mapped fields and types; the Project in the grant | should-fix | §3.2, §7.1, §7.3 |
+| Unknown updates that get overtaken must settle | should-fix | §5.3 |
+| An unknown comment that did post shows twice; Send again duplicates it | should-fix | §5.3 (automatic matching) |
+| The comments feed can't detect deletions | should-fix | §2.5, §6.2 |
+| Clock skew in `since` filters, Look for it and rate-limit resets | should-fix | §5.6, §5.1 |
+| A local delete is undefined | should-fix | §2.7 |
+| Issue transfer and conversion to a discussion | should-fix | §2.8, §6.9 |
+| 403 and 404 misread as App approval | should-fix | §6.10 |
+| A stale label list could recreate labels | should-fix | §7.1 |
+| The set conflict case can't happen | should-fix | §5.4, §8.4 step 4 |
+| No editor or time for title and body on GitHub's side | should-fix | §5.4, §7.1 (events, `userContentEdits`) |
+| CRLF and whitespace in the round-trip | should-fix | §2.4 |
+| An unchanged `updatedAt` can skip Project reads | should-fix | §3.1, §6.5, §9 spike |
+| `addProjectV2ItemById` returns the existing item (documented) | should-fix | §6.5, §3.4, §5.3 |
+| Labels and milestone dropped without push access; check `permissions.push` | should-fix | §2.6, §6.1 |
+| GraphQL errors come back as HTTP 200 | should-fix | §5.3, §6.5, §7.1 |
+| 401, refresh failure and revoked authorisation | nit | §5.3, §7.3 |
+| The e2e auto-answer must not ship; mock grants against real GitHub | nit | §7.1 |
+| "Create an issue" doesn't accept Pull requests write | nit | §6.1 |
+| 900 points a minute is an aggregate, not per endpoint | nit | §6.6 |
+| Dependants of a create that never resolves (not in the lead's list, fixed anyway) | nit | §2.2, §5.3 |
