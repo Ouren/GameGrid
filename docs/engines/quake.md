@@ -669,7 +669,7 @@ Moving focus does not release pointer lock by itself. On viewport focus out, win
 | Release pointer | Esc |
 | Back to orbit | Esc again while paused, or the Orbit button |
 
-- **Ctrl is not bound.** Ctrl+W (Cmd+W) is decided: another team is removing the app's default menu in packaged builds, so it does nothing there. That change is not part of the viewer, and manual check 5 below confirms it.
+- **Ctrl is not bound.** [repo] The packaged app has no application menu (`electron/main.ts`), so Ctrl+W does not close it. Dev builds keep Electron's default menu, where it does. Manual check 5 below confirms it with a real keyboard.
 - On AZERTY these are ZQSD positions. Build on-screen labels from the layout map where available, otherwise say "WASD positions".
 - Keys act **only while the viewport has focus** (WCAG 2.1.4; pointer lock alone is not focus, so focus the viewport when locking). The app's global `[` `]` shortcuts don't clash [repo]. When the viewport itself is the event target, call `preventDefault()` on handled keys (movement, Space, arrows, `-`, `=`), never on Tab, so the page does not scroll and overlay buttons keep Space. Ignore keydown when Ctrl, Meta or Alt is held or `defaultPrevented` is set.
 - The **wheel** changes speed only while locked, or in fly mode with viewport focus; otherwise the page scrolls. Use a native `passive: false` listener and ignore Ctrl+wheel.
