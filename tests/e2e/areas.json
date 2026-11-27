@@ -2,17 +2,30 @@
   "about": [
     "Which tests a change needs. Read by scripts/test-select.mjs; see docs/ci.md.",
     "runAll forces everything. Shared code under src/ with no narrower area runs every e2e spec, and unit tests by import graph. Any other unknown path runs everything.",
+    "ciRunAll runs everything on GitHub only. A helper under tests/helpers/ runs the tests that use it. The map at the baseline applies too.",
+    "unitAlways names unit tests that read files without importing them: 'vitest related' cannot find those.",
     "List a path under areas only when you know which e2e specs can notice a change to it. Every spec must appear.",
     "Built 2026-11-25 from the import graph and a reading of each spec (Optimizer), not from coverage data."
   ],
   "runAll": [
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
-    "vitest.setup.ts", "electron/**", "src/payload.config.ts", "src/migrations/**", "src/storage/**", "src/proxy.ts",
-    "tests/helpers/**", "tests/e2e/areas.json", ".github/**"
+    "vitest.setup.ts", "src/payload.config.ts", "src/migrations/**", "src/proxy.ts"
   ],
+  "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
   "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
+    { "when": [".github/**"], "tests": ["tests/int/release.int.spec.ts", "tests/int/test-select.int.spec.ts", "tests/int/third-party-notices.int.spec.ts"] },
+    { "when": ["tests/e2e/areas.json"], "tests": ["tests/int/test-select.int.spec.ts"] },
+    { "when": ["src/**", "electron/**"], "tests": ["tests/int/third-party-notices.int.spec.ts"] },
+    { "when": ["electron/main.ts"], "tests": ["tests/int/brand-icon.int.spec.ts"] },
+    { "when": ["src/model/**"], "tests": ["tests/int/highlights.int.spec.ts"] },
+    { "when": ["src/app/(frontend)/files/*/page.tsx"], "tests": ["tests/int/quake-links.int.spec.ts", "tests/int/quake-preview-source.int.spec.ts"] },
+    { "when": ["src/app/(frontend)/files/*/quake-links/route.ts"], "tests": ["tests/int/quake-links.int.spec.ts"] },
+    { "when": ["src/app/(frontend)/quake/palette/route.ts"], "tests": ["tests/int/quake-palette-choice.int.spec.ts"] },
+    { "when": ["src/components/app/SettingsForm.tsx"], "tests": ["tests/int/quake-palette-settings.int.spec.ts"] },
+    { "when": ["src/preview/filePage.ts"], "tests": ["tests/int/quake-preview-source.int.spec.ts"] },
+    { "when": ["src/components/preview/quake/QuakeMapViewer.tsx"], "tests": ["tests/int/quake-ui.int.spec.ts"] },
     { "when": ["src/app/**"], "tests": ["tests/int/server-page-file-access.int.spec.ts"] },
     { "when": ["src/jobs/workers/**"], "tests": ["tests/int/analysis-fbx-unit.int.spec.ts", "tests/int/quake-worker-bundle.int.spec.ts", "tests/int/quake-worker.int.spec.ts"] },
     { "when": ["src/engine/quake/**", "src/engine/errors.ts", "src/engine/workerScope.ts", "src/components/preview/quake/**"], "tests": ["tests/int/quake-browser-safety.int.spec.ts"] },
@@ -20,6 +33,8 @@
   ],
   "fallback": { "paths": ["src/**", "vendor/**"], "why": "shared code that no narrower area names" },
   "noE2e": [
+    { "paths": [".github/workflows/**", ".github/actions/**"], "why": "CI only; unit tests check the workflows" },
+    { "paths": ["tests/e2e/areas.json"], "why": "the map: its unit tests check it, and the earlier map still applies" },
     { "paths": ["src/payload-types.ts"], "package": true, "why": "part of the Next build; no spec asserts types" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/api/graphql*/**", "src/app/(payload)/custom.scss"], "package": true, "why": "part of the Next build; no spec visits the admin or GraphQL pages" },
     { "paths": ["assets/brand/**"], "package": true, "why": "the app icon ships in the package; no spec asserts it" },
@@ -27,8 +42,17 @@
     { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
-    { "paths": ["scripts/third-party-notices.mjs", "scripts/lgpl-sources.mjs", "scripts/license-texts/**", "src/runtime/notices.ts", "src/app/(frontend)/runtime/third-party-notices/**"], "specs": ["third-party-notices"], "why": "the notices the packaged app ships and serves" },
-    { "paths": ["electron/windowKeys.ts"], "specs": ["shell-keys"], "why": "the packaged window's keys; electron/ also runs everything" },
+    { "paths": ["scripts/third-party-notices.mjs", "scripts/lgpl-sources.mjs", ".github/lgpl-sources.json", "scripts/license-texts/**", "src/runtime/notices.ts", "src/app/(frontend)/runtime/third-party-notices/**"], "specs": ["third-party-notices"], "why": "the notices the packaged app ships and serves" },
+    { "paths": ["electron/windowKeys.ts"], "specs": ["shell-keys"], "why": "the packaged window's keys" },
+    { "paths": ["electron/main.ts"], "specs": ["shell-keys", "ux", "layout", "browse-extras", "github-signin", "tasks-github", "top5", "v1-complete", "preview", "samples", "quake-analyzers"], "why": "startup, relaunch, keys and quit, window size, open and reveal, the log folder, the GitHub broker, external links, and the worker folder the server gets; the packaged smoke covers startup too" },
+    { "paths": ["electron/startup.ts"], "specs": ["shell-keys", "ux"], "why": "starting and restarting; its logic has unit tests" },
+    { "paths": ["electron/shutdown.ts", "src/desktop/lifecycle.ts", "src/desktop/shutdown.ts"], "specs": ["shell-keys", "ux"], "why": "quitting lets the server finish its writes: ux quits just after a change and expects it saved, shell-keys closes the window; the packaged smoke quits with writes waiting" },
+    { "paths": ["electron/preload.ts"],"specs": ["browse-extras", "github-signin", "tasks-github", "top5", "v1-complete"], "why": "what pages may ask the main process for" },
+    { "paths": ["electron/openable.ts"], "specs": ["browse-extras"], "why": "which files may be opened" },
+    { "paths": ["electron/origin.ts"], "specs": ["browse-extras", "github-signin", "tasks-github", "top5", "v1-complete"], "why": "which pages the main process trusts, and navigation" },
+    { "paths": ["src/storage/appLog.ts"], "specs": ["top5"], "why": "the log view" },
+    { "paths": ["src/storage/appNotices.ts"], "specs": ["third-party-notices"], "why": "reads the notices file" },
+    { "paths": ["src/storage/gitFs.ts"], "specs": ["git", "git-root"],"why": "how git repositories are read" },
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
     { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git", "git-root"], "why": "repositories, commits, suggestions" },
     { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/Github*", "src/components/app/github*", "src/components/app/useGithubStatus*"], "specs": ["github-signin", "tasks-github"], "why": "sign-in, the main-process broker and its status routes; issue sync reads through the same broker" },
