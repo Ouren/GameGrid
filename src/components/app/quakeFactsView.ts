@@ -71,6 +71,16 @@ const reasons = (v: unknown, known: Map<string, string>) =>
     })
     .join(', ')
 
+/**
+ * Counted and worded as the viewer's "About this level" counts them, so that one page never shows two
+ * totals. A result without those two numbers can only say how many entities the file holds.
+ */
+function entityRow(all: number, point: number | null, brush: number | null): QuakeFacts['rows'][number] {
+  if (point === null || brush === null) return { label: 'Entities in the file', value: num(all) }
+  const shown = point + brush
+  return { label: 'Entities', value: `${num(shown)} ${shown === 1 ? 'entity' : 'entities'}, not counting the world, layers and groups` }
+}
+
 function mapFacts(d: Raw): QuakeFacts | null {
   const title = 'Quake map'
   const only = (note: string): QuakeFacts => ({ title, rows: [], warnings: [], notes: [note] })
@@ -88,7 +98,7 @@ function mapFacts(d: Raw): QuakeFacts | null {
   const patches = count(d.patches) ?? 0
   const rows = [
     { label: 'Format', value: variant ? `${format}, ${variant} variant` : format },
-    { label: 'Entities', value: num(entities) },
+    entityRow(entities, count(d.pointEntities), count(d.brushEntities)),
     { label: 'Brushes', value: num(brushes) },
     { label: 'Faces', value: num(faces) },
     ...(patches ? [{ label: 'Patches', value: num(patches) }] : []),

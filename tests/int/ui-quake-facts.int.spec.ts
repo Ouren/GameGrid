@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { quakeFacts } from '@/components/app/quakeFactsView'
+import { levelFacts } from '@/components/preview/quake/levelFacts'
 import { analyzeQuakeMap } from '@/engine/quake/analyze'
+import { buildViewerScene } from '@/engine/quake/viewerScene'
+
+import { galleryMap } from '../helpers/fixturesQuakeRoom'
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 const value = (facts: ReturnType<typeof quakeFacts>, label: string) => facts?.rows.find((r) => r.label === label)?.value
@@ -22,12 +26,29 @@ describe('Quake facts card', () => {
     const facts = quakeFacts('quake-map', analyzeQuakeMap(bytes(CUBE)).metadata)
     expect(facts?.title).toBe('Quake map')
     expect(value(facts, 'Format')).toBe('Standard')
-    expect(value(facts, 'Entities')).toBe('1')
+    // The map holds its world only, which "About this level" does not count.
+    expect(value(facts, 'Entities')).toBe('0 entities, not counting the world, layers and groups')
     expect(value(facts, 'Brushes')).toBe('1')
     expect(value(facts, 'Faces')).toBe('6')
     expect(value(facts, 'Dropped brushes')).toBe('1: 1 with no faces')
     expect(facts?.notes.join(' ')).toContain('approximate on faces that use the Standard format: 6 here')
     expect(facts?.warnings.join(' ')).toMatch(/Empty brushes, left out: 1 \(line \d+\)/)
+  })
+
+  it('counts entities as the viewer’s "About this level" does, layers and the world left out', () => {
+    const { metadata } = analyzeQuakeMap(bytes(galleryMap()))
+    const scene = buildViewerScene(bytes(galleryMap()), [])
+    const panel = levelFacts(scene, 'gallery.map').entities
+    // The file holds more than the panel counts: the world and a layer.
+    expect((metadata as { entities: number }).entities).toBeGreaterThan(panel)
+    expect(value(quakeFacts('quake-map', metadata), 'Entities')).toBe(`${panel} entities, not counting the world, layers and groups`)
+  })
+
+  it('says it counts the whole file when a stored result has only that number', () => {
+    const { metadata } = analyzeQuakeMap(bytes(CUBE))
+    const facts = quakeFacts('quake-map', { ...metadata, pointEntities: undefined, brushEntities: undefined })
+    expect(value(facts, 'Entities in the file')).toBe('1')
+    expect(value(facts, 'Entities')).toBeUndefined()
   })
 
   it('explains the two rows that hold nothing else', () => {
