@@ -6,6 +6,7 @@
  * The bytes are read by src/storage/appLog.ts (check:fs-boundary), which takes a fixed name, never a path.
  */
 import os from 'node:os'
+import { stripVTControlCharacters } from 'node:util'
 
 import { APP_LOG_MAX_BYTES, readAppLogTail, type AppLogTail } from '@/storage/appLog'
 
@@ -67,7 +68,8 @@ function homePattern(ctx: RedactContext): RegExp | null {
 }
 
 export function redactLine(line: string, ctx: RedactContext = redactContext()): string {
-  let out = line
+  // Colour codes first (older versions wrote them): one inside a token or a path would hide it from what follows.
+  let out = stripVTControlCharacters(line)
   for (const s of ctx.secrets) out = out.split(s).join(REDACTED)
   out = out
     .replace(/\bBearer(\s+|%20)[A-Za-z0-9._~+/=-]+/gi, (_m, gap: string) => `Bearer${gap}${REDACTED}`)

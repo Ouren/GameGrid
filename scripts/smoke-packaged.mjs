@@ -57,6 +57,8 @@ child.on('exit', () => {
   }
   const r = JSON.parse(fs.readFileSync(out, 'utf8'))
   console.log(JSON.stringify(r, null, 2))
+  // The log a person reads in Settings > Diagnostics. This run ran every migration and rendered a page.
+  const serverLog = fs.readFileSync(path.join(tmp, 'userData', 'logs', 'server.log'), 'utf8')
   const checks = {
     'round trip': r.ok === true,
     'WAL on': String(r.health?.journalMode).toLowerCase() === 'wal',
@@ -68,6 +70,10 @@ child.on('exit', () => {
     packaged: r.packaged === true,
     // Remote Markdown is only ever parsed in this worker (src/tasks/markdownBody.ts).
     'Markdown worker loads and formats': r.markdownWorker?.ok === true,
+    'server log: written, with the migrations in it': serverLog.includes('Migrated:'),
+    'server log: no terminal colour codes': !serverLog.includes('\u001b'),
+    // A library that cannot load a module it asks for at run time says only this (the bundler broke its require).
+    'server log: no "Couldn\'t load" line': !serverLog.includes("Couldn't load"),
   }
   let failed = !report(checks)
   void refusesWriterOff().then(async (off) => {

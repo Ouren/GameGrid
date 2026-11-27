@@ -44,11 +44,13 @@
     { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
+    { "paths": ["src/app/(frontend)/page.tsx", "src/components/app/OverviewRefresh*", "src/components/app/overviewSignature*"], "specs": ["overview-counts", "layout", "ux"], "why": "the open Overview follows the index" },
     { "paths": ["scripts/third-party-notices.mjs", "scripts/lgpl-sources.mjs", ".github/lgpl-sources.json", "scripts/license-texts/**", "src/runtime/notices.ts", "src/app/(frontend)/runtime/third-party-notices/**"], "specs": ["third-party-notices"], "why": "the notices the packaged app ships and serves" },
     { "paths": ["electron/windowKeys.ts"], "specs": ["shell-keys"], "why": "the packaged window's keys" },
     { "paths": ["electron/main.ts"], "specs": ["shell-keys", "ux", "layout", "browse-extras", "github-signin", "tasks-github", "top5", "v1-complete", "preview", "samples", "quake-analyzers"], "why": "startup, relaunch, keys and quit, window size, open and reveal, the log folder, the GitHub broker, external links, and the worker folder the server gets; the packaged smoke covers startup too" },
     { "paths": ["electron/startup.ts"], "specs": ["shell-keys", "ux"], "why": "starting and restarting; its logic has unit tests" },
     { "paths": ["electron/shutdown.ts", "src/desktop/lifecycle.ts", "src/desktop/shutdown.ts"], "specs": ["shell-keys", "ux"], "why": "quitting lets the server finish its writes: ux quits just after a change and expects it saved, shell-keys closes the window; the packaged smoke quits with writes waiting" },
+    { "paths": ["electron/plainLog.ts"], "specs": ["top5"], "why": "how server.log is written; top5 reads the log view, and the packaged smoke checks the file" },
     { "paths": ["electron/preload.ts"],"specs": ["browse-extras", "github-signin", "tasks-github", "top5", "v1-complete"], "why": "what pages may ask the main process for" },
     { "paths": ["electron/openable.ts"], "specs": ["browse-extras"], "why": "which files may be opened" },
     { "paths": ["electron/origin.ts"], "specs": ["browse-extras", "github-signin", "tasks-github", "top5", "v1-complete"], "why": "which pages the main process trusts, and navigation" },
