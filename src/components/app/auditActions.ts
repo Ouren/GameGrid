@@ -5,6 +5,9 @@ import { getPayload } from 'payload'
 import { SIZE_KINDS, sizeLimitsSchema } from '@/audits/largeFiles'
 import { findAudit } from '@/audits/registry'
 import config from '@/payload.config'
+import { updateProjectSetting } from '@/storage'
+
+const objectOf = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 
 /** The project's "run after each scan" switch (`projects.settings.audits.afterScan`). Cheap audits only. */
 export async function setAfterScan(projectId: number, auditId: string, on: boolean): Promise<{ ok: boolean; error?: string }> {
@@ -12,12 +15,11 @@ export async function setAfterScan(projectId: number, auditId: string, on: boole
   if (!Number.isInteger(projectId) || projectId < 1 || !audit?.cheap) return { ok: false, error: 'That audit cannot run after a scan.' }
   try {
     const payload = await getPayload({ config: await config })
-    const project = await payload.findByID({ collection: 'projects', id: projectId, depth: 0 })
-    const settings = (project.settings && typeof project.settings === 'object' && !Array.isArray(project.settings) ? project.settings : {}) as Record<string, unknown>
-    const audits = (settings.audits && typeof settings.audits === 'object' ? settings.audits : {}) as Record<string, unknown>
-    const before = Array.isArray(audits.afterScan) ? audits.afterScan.filter((x): x is string => typeof x === 'string') : []
-    const afterScan = on ? [...new Set([...before, audit.id])] : before.filter((x) => x !== audit.id)
-    await payload.update({ collection: 'projects', id: projectId, data: { settings: { ...settings, audits: { ...audits, afterScan } } }, depth: 0 })
+    await updateProjectSetting(payload, projectId, 'audits', (current: unknown) => {
+      const audits = objectOf(current)
+      const before = Array.isArray(audits.afterScan) ? audits.afterScan.filter((x): x is string => typeof x === 'string') : []
+      return { ...audits, afterScan: on ? [...new Set([...before, audit.id])] : before.filter((x) => x !== audit.id) }
+    })
     return { ok: true }
   } catch {
     return { ok: false, error: 'Could not save the setting.' }
@@ -31,10 +33,7 @@ export async function setLargeFileLimits(projectId: number, limits: Record<strin
   const clean = Object.fromEntries(SIZE_KINDS.flatMap((k) => (parsed.data[k] === undefined ? [] : [[k, parsed.data[k]]])))
   try {
     const payload = await getPayload({ config: await config })
-    const project = await payload.findByID({ collection: 'projects', id: projectId, depth: 0 })
-    const settings = (project.settings && typeof project.settings === 'object' && !Array.isArray(project.settings) ? project.settings : {}) as Record<string, unknown>
-    const audits = (settings.audits && typeof settings.audits === 'object' ? settings.audits : {}) as Record<string, unknown>
-    await payload.update({ collection: 'projects', id: projectId, data: { settings: { ...settings, audits: { ...audits, largeFiles: clean } } }, depth: 0 })
+    await updateProjectSetting(payload, projectId, 'audits', (current: unknown) => ({ ...objectOf(current), largeFiles: clean }))
     return { ok: true }
   } catch {
     return { ok: false, error: 'Could not save the limits.' }
