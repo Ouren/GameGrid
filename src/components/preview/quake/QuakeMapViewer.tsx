@@ -26,21 +26,21 @@ import { aheadOf, flyLens, toQuake, type FlyMode, type Pose } from './flyControl
 import { ControlsList, FlyOverlay, FlySettingsPanel, ModeButtons } from './FlyUi'
 import { applyCeiling, applyLook, applyPose, applyView, buildLevel, framing, keyedPosition, MARKER_COLOURS, startsCut, yawOfDirection, type LevelView, type Look, type RenderMode } from './level'
 import { LevelFactsPanel } from './LevelFactsPanel'
-import { closeAll, loadTextures, type DecodedImage } from './loadTextures'
+import { loadMapScene, type LoadedScene } from './loadMapScene'
+import { closeAll, type DecodedImage } from './loadTextures'
 import { OverviewPanel } from './OverviewPanel'
 import { Crosshair, ReadoutPanel } from './ReadoutUi'
-import { QUAKE_WORKER_DEADLINE_MS, runQuakeWorker } from './runQuakeWorker'
 import { TextureSheetPanel } from './TextureSheetPanel'
 import { useFly, type Fly } from './useFly'
 import { brightnessFilter, ViewModeControls } from './ViewModeControls'
+import { PaletteBanner } from './WadNoteList'
+import { mapWadNotes, paletteBanner, type WadNote } from './wadNotes'
 
 type MapSource = Extract<PreviewSource, { kind: 'quake-map' }>
 
-interface Preview {
+interface Preview extends LoadedScene {
   /** Which source this came from. */
   key: string
-  scene: ViewerScene
-  images: Map<string, DecodedImage>
 }
 
 /** Where the ceiling cut starts: this far up the framed level, below the roof of a closed room. */
@@ -49,16 +49,7 @@ const SLIDER_STEPS = 200
 
 async function loadPreview(source: MapSource, key: string, signal: AbortSignal): Promise<Preview> {
   const bytes = await fetchCapped(source.url, QUAKE_LIMITS.mapBytes, signal)
-  // Textures first: the worker divides the texture coordinates by their sizes.
-  const images = await loadTextures(source.textures, { signal })
-  try {
-    const textureSizes = [...images].map(([name, image]) => ({ name, width: image.width, height: image.height }))
-    const scene = await runQuakeWorker({ bytes, textureSizes, deadlineMs: QUAKE_WORKER_DEADLINE_MS }, { signal })
-    return { key, scene, images }
-  } catch (e) {
-    closeAll(images)
-    throw e
-  }
+  return { key, ...(await loadMapScene(source, bytes, { signal, baseUrl: window.location.href })) }
 }
 
 interface Orbit {
@@ -313,7 +304,7 @@ function Layers({ scene, hidden, onToggle }: { scene: ViewerScene; hidden: Uint8
   )
 }
 
-function Notes({ source, scene }: { source: MapSource; scene: ViewerScene }) {
+function Notes({ source, scene, wadNotes }: { source: MapSource; scene: ViewerScene; wadNotes: readonly WadNote[] }) {
   const { counts, markers } = scene
   return (
     <div data-testid="quake-notices">
@@ -326,11 +317,11 @@ function Notes({ source, scene }: { source: MapSource; scene: ViewerScene }) {
             {NOTICES[notice.kind](notice.count)}
           </li>
         ))}
-        {source.wads.length > 0 && (
-          <li data-notice="wads" style={{ overflowWrap: 'anywhere' }}>
-            This map lists WAD files ({source.wads.join(', ')}). Textures inside WAD files are not shown yet.
+        {wadNotes.map((note, i) => (
+          <li key={i} data-notice={note.key} style={{ overflowWrap: 'anywhere' }}>
+            {note.text}
           </li>
-        )}
+        ))}
         {source.texturesIncomplete && <li data-notice="textures-incomplete">The search for textures stopped early, so some may be missing.</li>}
       </ul>
       {scene.missingTotal > 0 && (
@@ -382,6 +373,8 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const { controller, mode } = fly
   const spawns = scene.spawns.length
 
+  const wadNotes = useMemo(() => mapWadNotes(source, preview.wad), [source, preview])
+  const banner = preview.wad ? paletteBanner(preview.wad.palette, source.paletteUnsearched === true, 'map', preview.wad.textures.some((t) => t.colours === 'placeholder')) : null
   const view = useMemo<LevelView>(() => ({ hidden, highlight, showTools, showSky, showMarkers }), [hidden, highlight, showTools, showSky, showMarkers])
   // The cut is the orbit view's: flying, it would take the roof off the room you are in. The setting is kept.
   const ceiling = cut && mode === 'orbit' ? height : null
@@ -408,6 +401,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
 
   return (
     <div data-testid="quake-viewer" ref={rootRef}>
+      <PaletteBanner text={banner} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
         <div
           ref={viewportRef}
@@ -532,10 +526,10 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
         ))}
       </ul>
       <LevelFactsPanel scene={scene} images={preview.images} fileName={source.name} />
-      <TextureSheetPanel scene={scene} images={preview.images} selected={highlightTexture} onSelect={setHighlightTexture} showTools={showTools} showSky={showSky} hasWads={source.wads.length > 0} />
+      <TextureSheetPanel scene={scene} images={preview.images} selected={highlightTexture} onSelect={setHighlightTexture} showTools={showTools} showSky={showSky} origins={preview.origins} wadNotes={wadNotes} />
       <Layers scene={scene} hidden={hidden} onToggle={toggle} />
       <EntityPanel table={scene.entities} notShown={(row) => notShown(scene, row, filter)} onGoTo={fly.goTo} />
-      <Notes source={source} scene={scene} />
+      <Notes source={source} scene={scene} wadNotes={wadNotes} />
     </div>
   )
 }
@@ -563,7 +557,7 @@ export function QuakeMapViewer({ source, onRendered, onEmpty, viewport }: { sour
         console.warn('[preview] the map could not be previewed:', e instanceof Error ? `${e.name}: ${e.message}` : 'unknown')
         setFailedKey(key)
       })
-    // The worker, the fetches and the decoded pictures all end here.
+    // The worker (with its fetches of WADs), the other fetches and the decoded pictures all end here.
     return () => {
       abort.abort()
       if (images) closeAll(images)
@@ -582,7 +576,7 @@ export function QuakeMapViewer({ source, onRendered, onEmpty, viewport }: { sour
     return (
       <div data-testid="quake-viewer">
         <p role="status">This map has no brushes or point entities to preview.</p>
-        <Notes source={source} scene={preview.scene} />
+        <Notes source={source} scene={preview.scene} wadNotes={mapWadNotes(source, preview.wad)} />
       </div>
     )
   }

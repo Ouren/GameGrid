@@ -4,14 +4,14 @@
  * here. The WAD names come from the stored `quake-map` row, which holds file names only; they are
  * untrusted and reach the disk only as references, encoded to be taken literally.
  *
- * Meant to run inside a page request, so the work is bounded in references and in time, and no
- * failure is thrown: what could not be looked for is reported as unsearched. Nothing calls this yet.
+ * Runs inside a page request, so the work is bounded in references and in time, and no failure is
+ * thrown: what could not be looked for is reported as unsearched.
  */
 import { literalRef } from '@/engine/quake/funcgodot'
 import { PALETTE_LMP_BYTES } from '@/engine/quake/palette'
 import type { FileAccess, FileDoc } from '@/storage/fileAccess'
 
-import { deadline, within } from './quake'
+import { deadline, within } from './quakeDeadline'
 
 export const QUAKE_WAD_LOOKUP = {
   /** Entries of the stored `wad` list that are read. */
@@ -205,4 +205,9 @@ export async function findQuakeTextureFiles(access: FileAccess, map: { id: Id; r
     else out.missing.push(name)
   }
   return out
+}
+
+/** The palette file for a `.wad`: from its own folder, with the same names and parents. Never rejects. */
+export function findQuakePalette(access: FileAccess, file: { id: Id; relPath: string }, limits: QuakeWadLookupLimits = {}): Promise<QuakePaletteFile> {
+  return findPalette(searchOf(access, file.id, limits), file.relPath)
 }

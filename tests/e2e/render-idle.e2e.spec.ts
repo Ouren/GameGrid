@@ -16,7 +16,7 @@ import path from 'path'
 import { addFolder, ensureProfile, launchApp, setWindowWidth, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
 import { animatedCubeGlb, REL, writePreviewProject } from '../helpers/fixturesPreview'
-import { GALLERY_MAP, ROOM_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
+import { GALLERY_MAP, ROOM_MAP, WAD_MAP, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
 
 test.describe.configure({ mode: 'serial' })
@@ -277,6 +277,16 @@ test('a Quake map with the overview, the facts and the texture sheet open: only 
   // From the overview into paused fly: the camera moves, and then it is still.
   await expectRedrawThenIdle('a click on the overview', () => page.getByTestId('quake-overview-map').click())
   await expect(page.getByTestId('quake-viewer')).toHaveAttribute('data-camera-mode', 'fly-paused')
+})
+
+test('a Quake map with WAD textures: idle after loading, and its texture sheet draws nothing', async () => {
+  await open(WAD_MAP)
+  expect((await counts()).draws, 'it was drawn at all').toBeGreaterThan(0)
+  await expectIdle('WAD map loaded')
+  await expectNothingDrawn('opening the textures', async () => {
+    await page.getByTestId('quake-textures').locator('summary').first().click()
+    await expect(page.getByTestId('quake-texture-picture').first()).toBeVisible()
+  })
 })
 
 test('a playing clip keeps drawing; paused or offscreen it does not', async () => {

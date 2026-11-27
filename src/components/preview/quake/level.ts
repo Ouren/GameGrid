@@ -11,6 +11,7 @@ import { MARKER_FAMILY, paintColors, writeVisibleIndices, writeVisibleMarkers, t
 
 import { normalizeDegrees, type Pose } from './flyController'
 import type { DecodedImage } from './loadTextures'
+import { isPixelImage } from './wadImages'
 
 export const MARKER_COLOURS: { family: keyof typeof MARKER_FAMILY; colour: string; label: string }[] = [
   { family: 'light', colour: '#ffd43b', label: 'Light' },
@@ -164,19 +165,30 @@ function instanced(geometry: THREE.BufferGeometry, capacity: number, planes: THR
   return mesh
 }
 
+/**
+ * A loose image is a bitmap; a WAD texture is its own pixels, uploaded as they are (straight alpha,
+ * not premultiplied), so the colour put under its see-through texels reaches the mip levels.
+ */
+function textureOf(image: DecodedImage): THREE.Texture {
+  if (!isPixelImage(image)) return new THREE.Texture(image as unknown as HTMLImageElement)
+  return new THREE.DataTexture(new Uint8Array(image.pixels.buffer, image.pixels.byteOffset, image.pixels.byteLength), image.width, image.height)
+}
+
 /** `images` are the loaded textures by source name. The caller keeps them and closes them. */
 export function buildLevel(scene: ViewerScene, images: ReadonlyMap<string, DecodedImage>): Level {
   const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), NO_CUT)
   const planes = [plane]
 
-  const textures = new Map<string | null, THREE.Texture>()
+  // By picture, not by name: every spelling that shows one picture shares one texture. Each texture is
+  // an upload of its own, and the decoded budget counted the picture once.
+  const textures = new Map<DecodedImage | null, THREE.Texture>()
   const pictureFor = (batch: GeometryBatch): THREE.Texture => {
     const source = scene.textures[batch.texture]?.source ?? null
     const image = source === null ? undefined : images.get(source)
-    const key = image ? source : null
+    const key = image ?? null
     let texture = textures.get(key)
     if (!texture) {
-      texture = settle(image ? new THREE.Texture(image as unknown as HTMLImageElement) : checkerTexture())
+      texture = settle(image ? textureOf(image) : checkerTexture())
       textures.set(key, texture)
     }
     return texture

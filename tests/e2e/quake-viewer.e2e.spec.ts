@@ -11,6 +11,9 @@
  * do not build levels (§2.7): a click and the keyboard on the overview, a texture of the contact sheet,
  * the view modes and brightness, the level facts, and the links between a FuncGodot map and its scene
  * on both file pages (the expected places are worked out in quake-views-fixture.int.spec.ts).
+ * WAD textures (1b-3): the colours of a WAD2 drawn through a made-up palette file and of a WAD3
+ * through its own, the banner and the other colours without a palette, and a .wad's texture sheet
+ * (the same files are run through without a browser in quake-preview-source.int.spec.ts).
  * No test takes a real pointer lock on purpose, and none stands for a real keyboard's
  * Esc: those are checked by hand (docs/engines/quake.md §4).
  * Every wait is a wait-for-condition; a fixed pause only comes before checking that nothing happened.
@@ -21,9 +24,12 @@ import os from 'os'
 import path from 'path'
 import sharp from 'sharp'
 
+import { placeholderPalette } from '../../src/engine/quake/palette'
 import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
 import { TIMEOUT_SCALE } from '../helpers/e2eCi'
 import {
+  BARE_WAD2_FILE,
+  BARE_WAD_MAP,
   BROKEN_MAP,
   FLOOR_COLOURS,
   GALLERY_GO_TO,
@@ -39,6 +45,11 @@ import {
   PILLAR_LAYER,
   ROOM_EYE,
   ROOM_MAP,
+  WAD2_FILE,
+  WAD_FLOOR_COLOUR,
+  WAD_FLOOR_INDEX,
+  WAD_MAP,
+  WAD_PILLAR_COLOUR,
   writeQuakeRoom,
 } from '../helpers/fixturesQuakeRoom'
 import { fileByPath } from '../helpers/reviewApi'
@@ -544,6 +555,70 @@ test('Compare says maps are not available there yet', async () => {
 
 /** Opens one of the panels that start closed. */
 const openPanel = (testId: string) => page.getByTestId(testId).locator('summary').first().click()
+
+/** The placeholder colour of the WAD2 floor: what it is drawn in without a palette. */
+const PLACEHOLDER_FLOOR = [...placeholderPalette('wadfloor').rgb.subarray(WAD_FLOOR_INDEX * 3, WAD_FLOOR_INDEX * 3 + 3)] as Rgb
+
+test('WAD textures show in the 3D view: a WAD2 through the palette file, a WAD3 through its own palette', async () => {
+  const before = workers.length
+  await openMap(WAD_MAP)
+  await mode('orbit')
+  await poll(() => countOf(WAD_FLOOR_COLOUR), 'the floor from the WAD2, in the palette file’s colour').toBeGreaterThan(500)
+  await poll(() => countOf(WAD_PILLAR_COLOUR), 'the pillar from the WAD3').toBeGreaterThan(100)
+  expect(await countOf(PLACEHOLDER_FLOOR), 'no placeholder colour').toBeLessThan(50)
+  await expect(page.getByTestId('quake-palette-banner')).toHaveCount(0)
+  await expect(page.getByTestId('quake-notices').locator('[data-notice="wads-missing"]')).toContainText('absent.wad')
+  await expect(page.getByTestId('quake-notices')).not.toContainText('not shown yet')
+  await expect(page.getByTestId('quake-missing')).toHaveCount(0)
+  await openPanel('quake-textures')
+  await expect(page.getByTestId('quake-texture').filter({ hasText: 'wadfloor' }).getByTestId('quake-texture-from')).toHaveText('From floors.wad')
+  await expect(page.getByTestId('quake-texture').filter({ hasText: 'WadPillar' }).getByTestId('quake-texture-from')).toHaveText('From pillars.wad')
+  await expect(page.getByTestId('quake-texture-picture')).toHaveCount(2)
+  // The worker that read the WADs is ended, while the page stays open.
+  await expect.poll(() => workers.slice(before).filter((w) => !w.closed).length, { timeout: 15_000 * TIMEOUT_SCALE, message: 'the worker was terminated' }).toBe(0)
+})
+
+test('without a palette file the banner says so, and the colours are placeholders', async () => {
+  await openMap(BARE_WAD_MAP)
+  await mode('orbit')
+  await expect(page.getByTestId('quake-palette-banner')).toBeVisible()
+  await expect(page.getByTestId('quake-palette-banner')).toContainText('No palette found, so some colours are placeholders.')
+  await expect(page.getByTestId('quake-palette-banner')).toContainText('or a gfx folder in it')
+  await poll(() => countOf(PLACEHOLDER_FLOOR), 'the floor in its placeholder colour').toBeGreaterThan(500)
+  expect(await countOf(WAD_FLOOR_COLOUR), 'not the palette’s colour').toBeLessThan(50)
+  await poll(() => countOf(WAD_PILLAR_COLOUR), 'a WAD3 keeps its own colours').toBeGreaterThan(100)
+})
+
+test('a .wad file has a texture sheet of its own, drawn without WebGL', async () => {
+  await page.goto(`${base}/files/${(await fileByPath(page, base, WAD2_FILE)).id}`)
+  await expect(preview()).toHaveAttribute('data-kind', 'quake-wad')
+  await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 * TIMEOUT_SCALE })
+  const tiles = page.getByTestId('quake-texture')
+  await expect(tiles).toHaveCount(2)
+  await expect(tiles.filter({ hasText: 'wadfloor' })).toContainText('64 × 64 px')
+  await expect(page.getByTestId('quake-texture-picture')).toHaveCount(2)
+  await expect(page.getByTestId('quake-palette-banner')).toHaveCount(0)
+  await expect(preview().locator('canvas[data-frames]')).toHaveCount(0)
+  // The tile's own pixels: the palette file's colour, exactly.
+  const pixel = () =>
+    tiles
+      .filter({ hasText: 'wadfloor' })
+      .locator('canvas')
+      .evaluate((el) => [...(el as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1, 1).data])
+  await expect.poll(pixel).toEqual([...WAD_FLOOR_COLOUR, 255])
+
+  await page.goto(`${base}/files/${(await fileByPath(page, base, BARE_WAD2_FILE)).id}`)
+  await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 * TIMEOUT_SCALE })
+  await expect(page.getByTestId('quake-palette-banner')).toContainText('No palette found, so colours are placeholders.')
+  await expect.poll(pixel).toEqual([...PLACEHOLDER_FLOOR, 255])
+})
+
+test('Compare says a .wad is not available there yet', async () => {
+  const a = (await fileByPath(page, base, WAD2_FILE)).id
+  const b = (await fileByPath(page, base, BARE_WAD2_FILE)).id
+  await page.goto(`${base}/compare?a=${a}&b=${b}`)
+  await expect(page.getByTestId('compare-pane').getByRole('status')).toHaveText(['No preview: WAD texture sheets are not available in Compare yet', 'No preview: WAD texture sheets are not available in Compare yet'])
+})
 
 const overview = () => page.getByTestId('quake-overview')
 const overviewMap = () => page.getByTestId('quake-overview-map')

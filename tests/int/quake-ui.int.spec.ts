@@ -18,6 +18,9 @@ import { QuakeLinksLoader } from '@/components/preview/quake/QuakeLinksLoader'
 import { TextureSheetPanel } from '@/components/preview/quake/TextureSheetPanel'
 import type { Fly } from '@/components/preview/quake/useFly'
 import { ViewModeControls } from '@/components/preview/quake/ViewModeControls'
+import { QuakeWadViewer } from '@/components/preview/quake/QuakeWadViewer'
+import type { QuakeWorkerMessage, QuakeWorkerReply, WorkerLike } from '@/components/preview/quake/runQuakeWorker'
+import type { WadSheet, WadSheetEntry } from '@/engine/quake/wadTextures'
 import { pickFilter } from '@/engine/quake/pick'
 import { buildViewerScene, defaultView, type ViewerScene } from '@/engine/quake/viewerScene'
 
@@ -300,9 +303,11 @@ describe('the texture sheet', () => {
   const picture = { width: 64, height: 64, close() {} }
   const images = new Map([['wall', picture]]) as never
 
+  const WAD_NOTES = [{ key: 'wads-missing', text: 'WAD files not found: <img src=x onerror=1>.wad.' }]
   function Harness({ scene, wads }: { scene: ViewerScene; wads?: boolean }) {
     const [selected, onSelect] = useState<number | null>(null)
-    return createElement(TextureSheetPanel, { scene, images, selected, onSelect, showTools: false, showSky: true, hasWads: wads === true })
+    const more = wads ? { wadNotes: WAD_NOTES, origins: new Map([['wall', '<b>one</b>.wad']]) } : {}
+    return createElement(TextureSheetPanel, { scene, images, selected, onSelect, showTools: false, showSky: true, ...more })
   }
   async function openSheet(scene: ViewerScene = two, wads = false) {
     await render(createElement(Harness, { scene, wads }))
@@ -343,16 +348,21 @@ describe('the texture sheet', () => {
     expect(one('quake-texture-count').textContent).toBe('1 texture shown.')
   })
 
-  it('speaks of WAD files only for a map that lists some, outside the live count', async () => {
+  it('says what it has to say of WAD files, and from which a picture came, as text and outside the live count', async () => {
     await openSheet()
     expect(document.body.textContent).not.toContain('WAD')
+    expect(all('quake-texture-from')).toHaveLength(0)
     await unmount()
     document.body.innerHTML = '<div></div>'
     root = createRoot(document.body.firstElementChild!)
     mounted = true
     await openSheet(two, true)
     expect(one('quake-texture-count').textContent).toBe('Textures 1 to 2 of 2.')
-    expect(document.body.textContent).toContain('Textures inside WAD files are not shown yet.')
+    expect(document.body.textContent).not.toContain('not shown yet')
+    expect(one('quake-wad-notes').textContent).toBe(WAD_NOTES[0]!.text)
+    expect(all('quake-texture-from').map((e) => e.textContent)).toEqual(['From <b>one</b>.wad'])
+    expect(tile('wall').textContent).toContain('From ')
+    expect(document.body.querySelector('img, b'), 'names are text, never markup').toBeNull()
     expect(liveRegions().map((r) => r.textContent).join('|')).not.toContain('WAD')
   })
 
@@ -375,6 +385,148 @@ describe('the texture sheet', () => {
   })
 })
 
+// ------------------------------------------------------------------ a .wad's own sheet
+
+describe('the texture sheet of a .wad page', () => {
+  class FakeWorker implements WorkerLike {
+    onmessage: WorkerLike['onmessage'] = null
+    onerror: WorkerLike['onerror'] = null
+    onmessageerror: WorkerLike['onmessageerror'] = null
+    terminated = 0
+    sent: QuakeWorkerMessage[] = []
+    postMessage(message: QuakeWorkerMessage) {
+      this.sent.push(message)
+    }
+    terminate() {
+      this.terminated++
+    }
+  }
+  const entry = (name: string, more: Partial<WadSheetEntry> = {}): WadSheetEntry => ({
+    name,
+    width: 8,
+    height: 8,
+    duplicate: false,
+    pixels: { width: 8, height: 8, rgba: new Uint8ClampedArray(256), cutout: false, colours: 'palette' },
+    problem: null,
+    ...more,
+  })
+  const sheet = (more: Partial<WadSheet> = {}): WadSheet => ({ flavour: 'WAD2', state: 'read', entries: [entry('wall'), entry('<img src=x>', { pixels: null, problem: 'bad' })], omitted: 0, otherLumps: 0, palette: 'used', decodedBytes: 256, ...more })
+  const source = { kind: 'quake-wad', name: 'a.wad', url: '/files/5/raw', fileRecordId: 5, paletteUrl: '/files/6/raw' } as const
+
+  function harness() {
+    const workers: FakeWorker[] = []
+    const events: string[] = []
+    const show = (more: Record<string, unknown> = {}) =>
+      render(
+        createElement(QuakeWadViewer, {
+          source: { ...source, ...more },
+          createWorker,
+          onRendered,
+          onEmpty,
+        }),
+      )
+    const createWorker = () => {
+      const worker = new FakeWorker()
+      workers.push(worker)
+      return worker
+    }
+    const onRendered = () => void events.push('rendered')
+    const onEmpty = () => void events.push('empty')
+    const answer = async (data: QuakeWorkerReply, from = workers.at(-1)!) => {
+      await act(async () => void from.onmessage?.({ data } as MessageEvent<QuakeWorkerReply>))
+      await tick()
+    }
+    return { workers, events, show, answer }
+  }
+
+  it('asks the worker for the WAD and the palette by absolute app routes, then shows the tiles', async () => {
+    const t = harness()
+    await t.show()
+    expect(one('quake-loading').getAttribute('role')).toBe('status')
+    expect(t.workers[0]!.sent).toEqual([{ kind: 'sheet', wad: { name: 'a.wad', url: `${location.origin}/files/5/raw` }, paletteUrl: `${location.origin}/files/6/raw` }])
+    await t.answer({ ok: true, sheet: sheet() })
+    expect(t.workers[0]!.terminated).toBe(1)
+    expect(all('quake-texture')).toHaveLength(2)
+    expect(all('quake-texture-picture')).toHaveLength(1)
+    // No 3D view here: nothing to choose, no face counts.
+    expect(one('quake-wad-viewer').querySelector('[data-testid="quake-texture"] button, button[data-testid="quake-texture"]')).toBeNull()
+    expect(one('quake-wad-viewer').textContent).not.toContain('faces')
+    expect(one('quake-wad-viewer').textContent).toContain('WAD2')
+    expect(one('quake-wad-viewer').textContent).toContain('<img src=x>')
+    expect(document.body.querySelector('img')).toBeNull()
+    expect(all('quake-palette-banner')).toHaveLength(0)
+    expect(t.events).toEqual(['rendered'])
+  })
+
+  it('shows the banner for placeholder colours', async () => {
+    const t = harness()
+    await t.show({ paletteUrl: undefined })
+    expect(t.workers[0]!.sent[0]).not.toHaveProperty('paletteUrl', expect.any(String))
+    const placeholders = entry('wall', { pixels: { width: 8, height: 8, rgba: new Uint8ClampedArray(256), cutout: false, colours: 'placeholder' } })
+    await t.answer({ ok: true, sheet: sheet({ palette: 'none', entries: [placeholders] }) })
+    expect(one('quake-palette-banner').textContent).toContain('No palette found, so colours are placeholders.')
+    expect(one('quake-palette-banner').textContent).toContain('WAD’s folder')
+  })
+
+  it('says why a WAD could not be read, and does not count that as rendered', async () => {
+    const t = harness()
+    await t.show()
+    await t.answer({ ok: true, sheet: sheet({ state: 'changed', entries: [], flavour: null }) })
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('changed while it was read')
+    expect(t.events).toEqual([])
+  })
+
+  it('says that a WAD has no textures, as empty', async () => {
+    const t = harness()
+    await t.show()
+    await t.answer({ ok: true, sheet: sheet({ entries: [], otherLumps: 2 }) })
+    expect(one('quake-texture-count').textContent).toBe('This WAD has no textures that can be shown.')
+    expect(one('quake-wad-notes').textContent).toContain('2 other lumps')
+    expect(t.events).toEqual(['empty'])
+  })
+
+  it('says so when the worker fails', async () => {
+    const t = harness()
+    await t.show()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await act(async () => void t.workers[0]!.onerror?.({} as ErrorEvent))
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe('Could not preview this file. Reload the page to try again.')
+    expect(all('quake-loading')).toHaveLength(0)
+  })
+
+  it('keeps one live region from "Reading the WAD" to the result, so that the result is announced', async () => {
+    const t = harness()
+    await t.show()
+    const region = one('quake-loading')
+    expect(region.textContent).toBe('Reading the WAD…')
+    await t.answer({ ok: true, sheet: sheet() })
+    expect(region.isConnected, 'the same node').toBe(true)
+    expect(region.getAttribute('role')).toBe('status')
+    expect(region.textContent).toBe('WAD2 texture archive: 2 textures listed.')
+    expect(all('quake-loading')).toHaveLength(0)
+  })
+
+  it('names the scrolling list of tiles, and puts a checker behind the pictures', async () => {
+    const t = harness()
+    await t.show()
+    await t.answer({ ok: true, sheet: sheet() })
+    expect(one('quake-texture').closest('ul')!.getAttribute('aria-label')).toBe('Textures')
+    expect(one('quake-texture-picture').getAttribute('style')).toContain('gradient')
+  })
+
+  it('ends the worker on another source and on unmount, and forgets the old sheet at once', async () => {
+    const t = harness()
+    await t.show()
+    await t.answer({ ok: true, sheet: sheet() })
+    await t.show({ url: '/files/8/raw', fileRecordId: 8 })
+    expect(all('quake-texture')).toHaveLength(0)
+    expect(t.workers).toHaveLength(2)
+    expect(t.workers[1]!.terminated).toBe(0)
+    await unmount()
+    expect(t.workers[1]!.terminated).toBe(1)
+  })
+})
+
 // ------------------------------------------------------------------ what is where
 
 describe('the column beside the picture', () => {
@@ -385,6 +537,7 @@ describe('the column beside the picture', () => {
     const readout = source.indexOf('<ReadoutPanel')
     expect(overview).toBeGreaterThan(0)
     expect(readout).toBeGreaterThan(overview)
-    expect(source).toContain('hasWads={source.wads.length > 0}')
+    expect(source).toContain('wadNotes={wadNotes}')
+    expect(source).not.toContain('not shown yet')
   })
 })

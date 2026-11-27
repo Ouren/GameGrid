@@ -3,13 +3,15 @@
  * picture of four differently coloured quarters under textures/, a pillar in a second layer, a light,
  * a player start and one texture that does not exist. A second map with no player start, and a
  * gallery with one thing to look at on each side of its player start. And a tiny Godot project with a
- * FuncGodot map and its scene. No game files.
+ * FuncGodot map and its scene. And two folders of maps whose textures are in WAD files of our own,
+ * one with a made-up palette file and one without. No game files.
  */
 import fs from 'fs'
 import path from 'path'
 import sharp from 'sharp'
 
 import { boxPoints, entity, faceLine, mapText, point, tbLayer, worldspawn, boxBrush, type Vec3 } from './fixturesQuake'
+import { madeUpPaletteLmp, madeUpRgb, textureWad, wad3Tail } from './fixturesWad'
 
 type Rgb = [number, number, number]
 
@@ -44,10 +46,10 @@ export const ROOM_EYE: Vec3 = [192, 128, 62]
 export const PILLAR_LAYER = 'Pillar layer'
 
 /** An axis-aligned box whose top face has its own texture and alignment: one picture over 256 units. */
-function floorBrush(min: Vec3, max: Vec3): string {
+function floorBrush(min: Vec3, max: Vec3, texture = 'floor'): string {
   const lines = boxPoints(min, max).map((points, face) =>
     // Face 4 is the top (+z). U runs east and V south, so row 0 of the picture is the north edge.
-    face === 4 ? `${points.map(point).join(' ')} floor [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 4 4` : faceLine(points, '__TB_empty'),
+    face === 4 ? `${points.map(point).join(' ')} ${texture} [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 4 4` : faceLine(points, '__TB_empty'),
   )
   return `{\n${lines.join('\n')}\n}`
 }
@@ -135,6 +137,38 @@ const GODOT_FILES: Record<string, string> = {
 /** Reads as a map at first, then breaks: the analyzer stores an error for it. */
 export const BROKEN_TEXT = '{\n"classname" "worldspawn"\n{\n( 0 0 0 ) ( 0 1 0 ) ( 1 0 0 ) wall 0 0 0 1 1\n( broken\n'
 
+/**
+ * A floor textured from a WAD2 and a pillar from a WAD3, with no player start. `wads/palette/` has
+ * the WAD2's palette file (made up: computed from the index); `wads/bare/` has none in or above it.
+ */
+export const WAD_MAP = 'wads/palette/maps/wads.map'
+export const BARE_WAD_MAP = 'wads/bare/maps/wads.map'
+export const WAD2_FILE = 'wads/palette/wads/floors.wad'
+export const BARE_WAD2_FILE = 'wads/bare/wads/floors.wad'
+/** The palette index of every pixel of the WAD2 floor. */
+export const WAD_FLOOR_INDEX = 200
+export const WAD_FLOOR_COLOUR: Rgb = madeUpRgb(WAD_FLOOR_INDEX)
+/** The one colour of the WAD3 pillar, from the WAD's own made-up palette. */
+export const WAD_PILLAR_COLOUR: Rgb = [255, 140, 0]
+
+export function wadMap(): string {
+  return mapText([
+    worldspawn(
+      [floorBrush([0, 0, 0], [256, 256, 16], 'wadfloor'), boxBrush({ min: [-16, 0, 0], max: [0, 256, 96], texture: '__TB_empty' }), boxBrush({ min: [104, 104, 16], max: [152, 152, 48], texture: 'WadPillar' })],
+      [['wad', 'C:/games/floors.wad;pillars.wad;absent.wad']],
+    ),
+  ])
+}
+
+export const wadFiles = (): { floors: Uint8Array; pillars: Uint8Array } => ({
+  floors: textureWad('WAD2', [
+    { name: 'wadfloor', width: 64, height: 64, index: WAD_FLOOR_INDEX },
+    { name: '{wadbars', width: 32, height: 32, index: (x) => (x % 8 < 4 ? 90 : 255) },
+  ]),
+  // The map says WadPillar: names are matched without case.
+  pillars: textureWad('WAD3', [{ name: 'wadpillar', width: 32, height: 32, index: 7, tail: wad3Tail({ 7: WAD_PILLAR_COLOUR }) }]),
+})
+
 async function floorPng(): Promise<Buffer> {
   const pixels = Buffer.alloc(64 * 64 * 3)
   for (let y = 0; y < 64; y++) {
@@ -147,7 +181,7 @@ async function floorPng(): Promise<Buffer> {
 }
 
 export async function writeQuakeRoom(root: string): Promise<void> {
-  const write = (rel: string, data: string | Buffer) => {
+  const write = (rel: string, data: string | Uint8Array) => {
     const abs = path.join(root, ...rel.split('/'))
     fs.mkdirSync(path.dirname(abs), { recursive: true })
     fs.writeFileSync(abs, data)
@@ -161,4 +195,11 @@ export async function writeQuakeRoom(root: string): Promise<void> {
   write(BROKEN_MAP, BROKEN_TEXT)
   for (const [rel, text] of Object.entries(GODOT_FILES)) write(rel, text)
   write(GODOT_MAP, openMap())
+  const { floors, pillars } = wadFiles()
+  for (const folder of ['wads/palette', 'wads/bare']) {
+    write(`${folder}/maps/wads.map`, wadMap())
+    write(`${folder}/wads/floors.wad`, floors)
+    write(`${folder}/wads/pillars.wad`, pillars)
+  }
+  write('wads/palette/gfx/palette.lmp', madeUpPaletteLmp())
 }
