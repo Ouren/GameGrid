@@ -269,7 +269,8 @@ function startPosterLoop(base: string): void {
   let stopped = false
   app.on('before-quit', () => {
     stopped = true
-    win?.destroy()
+    // This runs twice when the main window holds a quit to save: the second time the window is gone.
+    if (win && !win.isDestroyed()) win.destroy()
   })
 
   const ensureWindow = () => {
@@ -296,8 +297,11 @@ function startPosterLoop(base: string): void {
         settled = true
         clearTimeout(timer)
         // Remove both listeners every time, so the long-lived poster window never accumulates them.
-        w.webContents.removeListener('page-title-updated', onTitle)
-        w.webContents.removeListener('render-process-gone', onGone)
+        // Quitting may have destroyed the window already.
+        if (!w.isDestroyed()) {
+          w.webContents.removeListener('page-title-updated', onTitle)
+          w.webContents.removeListener('render-process-gone', onGone)
+        }
         resolve(result)
       }
       const onTitle = (_e: unknown, title: string) => {
@@ -318,10 +322,12 @@ function startPosterLoop(base: string): void {
       if (res.ok) {
         const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean }
         if (body.paused) wait = BUSY_MS * 5
-        else if (body.items && body.items.length > 0) {
+        // A quit can start while the answer is on its way: no new render then.
+        else if (!stopped && body.items && body.items.length > 0) {
           const id = body.items[0].fileRecordId
           const outcome = await renderOne(id)
-          if (outcome.startsWith('poster:failed')) {
+          // A render cut short by quitting says nothing about the file.
+          if (!stopped && outcome.startsWith('poster:failed')) {
             // Tell the server, so a file that cannot be rendered is not offered again forever.
             // The route is same-origin only; this process sets the server's own origin explicitly.
             await fetch(`${base}/runtime/posters/failed`, {
@@ -383,6 +389,32 @@ function setPackagedMenu(): void {
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null)
 }
 
+/** The longest the window waits for the page to finish saving preferences before it closes anyway. */
+const SAVE_ON_CLOSE_MS = 5000
+
+/**
+ * Holds the window open until the page has saved what is still waiting (window.ggFlushPrefs, PrefsProvider).
+ * Preferences are sent one at a time, so a change made just before quitting could still be queued.
+ * Holding a window also holds a quit. Once it has closed, createWindow's "closed" handler quits.
+ */
+function saveBeforeClose(win: BrowserWindow, base: string): void {
+  let saving = false
+  let saved = false
+  win.on('close', (e) => {
+    if (saved || !isAppOrigin(win.webContents.getURL(), base)) return
+    e.preventDefault()
+    if (saving) return
+    saving = true
+    const timeout = new Promise((resolve) => setTimeout(resolve, SAVE_ON_CLOSE_MS))
+    void Promise.race([win.webContents.executeJavaScript('window.ggFlushPrefs?.()'), timeout])
+      .catch(() => undefined)
+      .finally(() => {
+        saved = true
+        if (!win.isDestroyed()) win.close()
+      })
+  })
+}
+
 function createWindow(base: string): void {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
@@ -414,6 +446,7 @@ function createWindow(base: string): void {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  saveBeforeClose(win, base)
   if (testArea) win.showInactive()
   void win.loadURL(base)
 }
