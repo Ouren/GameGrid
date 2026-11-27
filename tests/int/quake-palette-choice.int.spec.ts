@@ -18,7 +18,7 @@ import { quakeMapSource, quakeWadSource } from '@/preview/quake'
 import { parseStoredPalette, writeQuakePalette } from '@/preview/quakePaletteChoice'
 import { handleGetPalette, handlePutPalette, PALETTE_CANDIDATES } from '@/preview/quakePaletteHttp'
 import type { PreviewSource } from '@/preview/types'
-import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
+import { createCacheStore, createFileAccess, localAdapter, updateProjectSetting } from '@/storage'
 import type { FileAccess } from '@/storage/fileAccess'
 
 import { boxBrush, mapText, worldspawn } from '../helpers/fixturesQuake'
@@ -223,6 +223,43 @@ describe('the stored value', () => {
     expect(await settingsOf(projects.a)).toEqual({ naming: { schema: 1, rules: [] }, other: [1, 2], quakePalette: good })
     await writeQuakePalette(payload, projects.a, null)
     expect(await settingsOf(projects.a)).toEqual({ naming: { schema: 1, rules: [] }, other: [1, 2] })
+  })
+
+  it('takes the key out of the settings when the choice is cleared, and does not leave it empty', async () => {
+    await setSettings(projects.a, { keep: 1 })
+    await writeQuakePalette(payload, projects.a, good)
+    await writeQuakePalette(payload, projects.a, null)
+    const after = (await settingsOf(projects.a)) as Record<string, unknown>
+    expect(Object.keys(after)).toEqual(['keep'])
+    expect(after).not.toHaveProperty('quakePalette')
+    // Clearing what was never there leaves it that way too.
+    await writeQuakePalette(payload, projects.a, null)
+    expect(Object.keys((await settingsOf(projects.a)) as object)).toEqual(['keep'])
+  })
+
+  // Without the single writer, transactions that overlap are refused as busy instead of queued.
+  describe.skipIf(process.env.GG_SINGLE_WRITER === 'off')('saved while another key is being saved', () => {
+    const others = () => [updateProjectSetting(payload, projects.a, 'tasks', { reviewToTask: false }), updateProjectSetting(payload, projects.a, 'audits', () => ({ afterScan: ['naming'] }))]
+    const kept = { keep: 1, tasks: { reviewToTask: false }, audits: { afterScan: ['naming'] } }
+
+    it.each(['first', 'last'] as const)('loses nothing when the palette save starts %s', async (order) => {
+      await setSettings(projects.a, { keep: 1 })
+      const mine = () => writeQuakePalette(payload, projects.a, good)
+      await Promise.all(order === 'first' ? [mine(), ...others()] : [...others(), mine()])
+      expect(await settingsOf(projects.a)).toEqual({ ...kept, quakePalette: good })
+    }, 60_000)
+
+    it('loses nothing when the choice is being cleared', async () => {
+      await setSettings(projects.a, { keep: 1, quakePalette: good })
+      await Promise.all([writeQuakePalette(payload, projects.a, null), ...others()])
+      const after = (await settingsOf(projects.a)) as Record<string, unknown>
+      expect(after).toEqual(kept)
+      expect(after).not.toHaveProperty('quakePalette')
+    }, 60_000)
+  })
+
+  it('throws ProjectNotFoundError for a project that is not there', async () => {
+    await expect(writeQuakePalette(payload, 999_999, good)).rejects.toMatchObject({ name: 'ProjectNotFoundError' })
   })
 
   it('re-reads the project just before it writes', async () => {
