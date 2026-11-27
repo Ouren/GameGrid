@@ -14,13 +14,11 @@
  */
 import { createClient } from '@libsql/client'
 
-type Method = (...args: unknown[]) => Promise<unknown>
+import { mayPoison } from './mayPoison.mjs'
 
-/** A constraint violation ends its own statement; any other failure may not. */
-export const mayPoison = (error: unknown): boolean => {
-  const code = (error as { code?: unknown } | null)?.code
-  return !(typeof code === 'string' && (code.startsWith('SQLITE_CONSTRAINT') || code === 'CLIENT_CLOSED'))
-}
+export { mayPoison }
+
+type Method = (...args: unknown[]) => Promise<unknown>
 
 type Recoverable = {
   execute: Method

@@ -17,20 +17,33 @@
  * A transaction that waits more than `waitMs` for its turn fails with DatabaseBusyError instead of
  * hanging; the usual cause is a second transaction started inside a first without sharing it.
  *
+ * The writer connection lives in its own thread (writerBackend.ts, writerWorker.mjs), so that a slow
+ * COMMIT or INSERT does not freeze the server. Other JavaScript therefore runs while a transaction
+ * holds SQLite's write lock, and a write on the main client would then wait for that lock ON THE
+ * SERVER THREAD (busy_timeout is synchronous): it stalls everything and fails. So every statement on
+ * the main client that is not plainly a read takes the same queue (the gate, at the end of
+ * singleWriter). GG_WRITER_THREAD=off keeps the writer on the server thread, with the same gate and
+ * the plain waiting limit.
+ *
+ * A connection that a failed statement may have poisoned is replaced (recoveringClient.ts; the
+ * writer thread follows the same rule, mayPoison.mjs), and its transaction is lost.
+ *
  * A second fix lives here too: reportFailedCommits, so that a COMMIT that fails is not reported as
  * a success.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import { createClient, type Client as LibsqlClient, type InArgs, type InStatement, type ResultSet } from '@libsql/client'
+import type { InArgs, InStatement, ResultSet } from '@libsql/client'
 
-import { mayPoison, recoverFailedStatements } from './recoveringClient'
+import { localBackend, threadBackend, type WriterBackend } from './writerBackend'
 
 type MainClient = {
   transaction: (...args: unknown[]) => Promise<unknown>
   close: () => void
   __ggSingleWriter?: SingleWriterStats
   __ggWritesSettled?: () => Promise<void>
+  __ggWriterBackend?: WriterBackend
+  __ggWriterClosed?: Promise<void>
 }
 
 // On globalThis: the Next.js server can load more than one copy of this module.
@@ -52,9 +65,22 @@ export const withTransactionSignal = <T>(signal: AbortSignal | undefined, fn: ()
 export const writesSettled = (client: unknown): Promise<void> =>
   (client as MainClient | undefined)?.__ggWritesSettled?.() ?? Promise.resolve()
 
+/** Resolves when the writer can be used. Await it at start-up: a normal launch may write nothing. */
+export const writerReady = (client: unknown): Promise<void> =>
+  (client as MainClient | undefined)?.__ggWriterBackend?.ready ?? Promise.resolve()
+
+/** Resolves when a closed writer has let go of the database file. */
+export const writerClosed = (client: unknown): Promise<void> =>
+  (client as MainClient | undefined)?.__ggWriterClosed ?? Promise.resolve()
+
 export class DatabaseBusyError extends Error {
-  constructor(waitMs: number) {
-    super(`The database is busy: another write has been open for more than ${Math.round(waitMs / 1000)} seconds.`)
+  constructor(waitMs: number, stalled = false) {
+    const seconds = Math.round(waitMs / 1000)
+    super(
+      stalled
+        ? `The database isn't responding: this write waited ${seconds} seconds for its turn. Nothing of it ran.`
+        : `The database is busy: another write has been open for more than ${seconds} seconds.`,
+    )
     this.name = 'DatabaseBusyError'
   }
 }
@@ -185,7 +211,12 @@ export interface SingleWriterStats {
   waited: number
   /** Most transactions waiting at once. */
   maxQueue: number
+  /** The writer connection runs in its own thread. */
+  thread: boolean
 }
+
+/** The writer's figures, for the health check; undefined when there is no single writer. */
+export const writerStats = (client: unknown): SingleWriterStats | undefined => (client as MainClient | undefined)?.__ggSingleWriter
 
 const BEGIN: Record<string, string> = { write: 'BEGIN IMMEDIATE', read: 'BEGIN DEFERRED', deferred: 'BEGIN DEFERRED' }
 
@@ -198,23 +229,43 @@ export function mayWrite(statement: unknown): boolean {
   return true
 }
 
-export function singleWriter(client: MainClient, opts: { url: string; busyTimeoutMs: number; waitMs?: number }): SingleWriterStats {
-  if (client.__ggSingleWriter) return client.__ggSingleWriter
-  const stats: SingleWriterStats = { transactions: 0, waited: 0, maxQueue: 0 }
-  client.__ggSingleWriter = stats
-  const waitMs = opts.waitMs ?? 30_000
+/** One holder of the writer lock. */
+interface Turn {
+  since: number
+  /** Its COMMIT or ROLLBACK has been sent. */
+  finishing: boolean
+  release: () => void
+}
 
-  const writer: LibsqlClient = createClient({ url: opts.url })
-  const pragma = `PRAGMA busy_timeout = ${Math.floor(opts.busyTimeoutMs)}`
-  // A BEGIN refused as busy, like any failed statement, would otherwise poison it (recoveringClient).
-  const recovery = recoverFailedStatements(writer, { url: opts.url, pragmas: [pragma] })
-  const ready = writer.execute(pragma).then(() => undefined)
-  ready.catch(() => undefined) // reported by the first transaction that awaits it
+export interface SingleWriterOptions {
+  url: string
+  busyTimeoutMs: number
+  /** How long one holder may keep the others waiting. */
+  waitMs?: number
+  /** With the writer thread: the most any write waits in all, however many are ahead of it. */
+  maxWaitMs?: number
+  /** Overrides GG_WRITER_THREAD. */
+  thread?: boolean
+}
+
+export function singleWriter(client: MainClient, opts: SingleWriterOptions): SingleWriterStats {
+  if (client.__ggSingleWriter) return client.__ggSingleWriter
+  const waitMs = opts.waitMs ?? 30_000
+  const maxWaitMs = opts.maxWaitMs ?? 5 * 60_000
+  // A database in memory belongs to one connection's thread.
+  const thread = (opts.thread ?? process.env.GG_WRITER_THREAD !== 'off') && !opts.url.includes(':memory:')
+  const stats: SingleWriterStats = { transactions: 0, waited: 0, maxQueue: 0, thread }
+
+  const writer = thread ? threadBackend(opts.url, opts.busyTimeoutMs) : localBackend(opts.url, opts.busyTimeoutMs)
+  writer.ready.catch(() => undefined) // reported by start-up, or by the first transaction that awaits it
+  client.__ggSingleWriter = stats
+  client.__ggWriterBackend = writer
 
   let tail: Promise<void> = Promise.resolve()
   let queued = 0
+  let holder: Turn | undefined
   client.__ggWritesSettled = () => tail
-  const acquire = (signal?: AbortSignal): Promise<() => void> =>
+  const acquire = (signal?: AbortSignal): Promise<Turn> =>
     new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason)
       const previous = tail
@@ -224,100 +275,121 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
       if (queued > 1) stats.waited++
       stats.maxQueue = Math.max(stats.maxQueue, queued)
       let gaveUp = false
+      const timers: { holder?: NodeJS.Timeout; total?: NodeJS.Timeout } = {}
+      const stopTimers = () => {
+        clearTimeout(timers.holder)
+        clearTimeout(timers.total)
+      }
       const giveUp = (reason: unknown) => {
         gaveUp = true
         queued--
-        clearTimeout(timer)
+        stopTimers()
         signal?.removeEventListener('abort', onAbort)
         reject(reason)
       }
       const onAbort = () => giveUp(signal!.reason)
-      const timer = setTimeout(() => giveUp(new DatabaseBusyError(waitMs)), waitMs)
-      timer.unref?.()
+      if (!thread) {
+        timers.holder = setTimeout(() => giveUp(new DatabaseBusyError(waitMs)), waitMs)
+        timers.holder.unref?.()
+      } else {
+        // Timers now fire while a COMMIT runs, and one on a busy disk can take half a minute. So the
+        // limit is on how long ONE holder keeps the lock without finishing (a transaction opened
+        // inside another is caught by that), and never runs out during a COMMIT or ROLLBACK.
+        const watch = (ms: number) => {
+          timers.holder = setTimeout(() => {
+            const held = holder && !holder.finishing ? performance.now() - holder.since : 0
+            if (held >= waitMs) giveUp(new DatabaseBusyError(waitMs))
+            else watch(waitMs - held)
+          }, ms)
+          timers.holder.unref?.()
+        }
+        watch(waitMs)
+        timers.total = setTimeout(() => {
+          console.error('[db] a write gave up waiting: the database is not responding')
+          giveUp(new DatabaseBusyError(maxWaitMs, true))
+        }, maxWaitMs)
+        timers.total.unref?.()
+      }
       signal?.addEventListener('abort', onAbort, { once: true })
       void previous.then(() => {
-        clearTimeout(timer)
+        stopTimers()
         signal?.removeEventListener('abort', onAbort)
-        if (gaveUp) release() // our turn came after we gave up: pass it on at once
-        else resolve(() => void (queued--, release()))
+        if (gaveUp) return release() // our turn came after we gave up: pass it on at once
+        const turn: Turn = {
+          since: performance.now(),
+          finishing: false,
+          release: () => {
+            if (holder === turn) holder = undefined
+            queued--
+            release()
+          },
+        }
+        holder = turn
+        resolve(turn)
       })
     })
 
   client.transaction = async (mode: unknown = 'write') => {
     const begin = BEGIN[String(mode)] ?? BEGIN.write
-    const release = await acquire(txSignal.getStore())
+    const turn = await acquire(txSignal.getStore())
     try {
-      await ready
-      await writer.execute(begin)
+      await writer.ready
+      await writer.begin(begin)
     } catch (e) {
-      release()
+      turn.release()
       throw e
     }
     stats.transactions++
-    let open = true
-    const connection = recovery.replaced
-    // Set when a failure takes the connection, and the transaction with it.
-    let lost: { error: unknown } | undefined
-    const gone = () => lost !== undefined || recovery.replaced !== connection
-    const lostError = () =>
-      Object.assign(new Error('An earlier statement of this transaction failed and ended it; nothing of it was saved', { cause: lost?.error }), {
-        code: 'TRANSACTION_LOST',
-      })
-    // Never run what is left of a lost transaction as separate writes that commit by themselves.
-    const stillInside = () => {
-      if (gone()) throw lostError()
-    }
-    const run = async <T>(method: 'execute' | 'executeMultiple', arg: unknown): Promise<T> => {
-      try {
-        return await recovery.guarded<T>(stillInside, method, arg)
-      } catch (e) {
-        if (mayPoison(e)) lost ??= { error: e }
-        throw e
-      }
-    }
-    const finish = async (sql: 'COMMIT' | 'ROLLBACK') => {
-      if (!open) return
-      try {
-        if (gone()) {
-          if (sql === 'COMMIT') throw lostError()
-          return // rolled back with its connection: nothing is left to do
+
+    // open -> finishing -> closed. It leaves "open" in the same step that sends COMMIT or ROLLBACK,
+    // so nothing can be sent behind them, and the lock is let go once, when they have settled.
+    let ending: { how: 'commit' | 'rollback'; done: Promise<void> } | undefined
+    const end = (how: 'commit' | 'rollback') => {
+      turn.finishing = true
+      const done = (async () => {
+        try {
+          await writer[how]() // sent before the first await
+        } finally {
+          turn.release()
         }
-        // COMMIT goes through exec (executeMultiple), never a prepared statement: libsql 0.4.7
-        // leaves a prepared COMMIT that failed un-reset, ROLLBACK or not. This one connection then
-        // keeps its old snapshot, and as soon as anyone else writes, every later BEGIN fails with
-        // SQLITE_BUSY_SNAPSHOT and its reads are stale, until a restart.
-        // A COMMIT that fails leaves SQLite inside the transaction; replacing the connection ends it.
-        await run(sql === 'COMMIT' ? 'executeMultiple' : 'execute', sql)
-      } finally {
-        open = false
-        release()
-      }
+      })()
+      ending = { how, done }
+      return done
     }
+    const closedError = (message: string) => Object.assign(new Error(message), { code: 'TRANSACTION_CLOSED' })
     const check = () => {
-      if (!open) throw Object.assign(new Error('The transaction is closed'), { code: 'TRANSACTION_CLOSED' })
+      if (ending) throw closedError('The transaction is closed')
     }
+    // Quiet when the transaction is already ending: drizzle rolls back after a failed COMMIT, and
+    // that must not hide why it failed.
+    const rollback = (): Promise<void> => (ending ? ending.done.catch(() => undefined) : end('rollback'))
     return {
       execute: async (stmt: InStatement | string, args?: InArgs): Promise<ResultSet> => {
         check()
-        return run<ResultSet>('execute', typeof stmt === 'string' ? { sql: stmt, args: args ?? [] } : stmt)
+        return writer.execute(typeof stmt === 'string' ? { sql: stmt, args: args ?? [] } : stmt)
       },
       batch: async (stmts: (InStatement | string)[]): Promise<ResultSet[]> => {
         const out: ResultSet[] = []
         for (const s of stmts) {
           check()
-          out.push(await run<ResultSet>('execute', s))
+          out.push(await writer.execute(s as InStatement))
         }
         return out
       },
-      executeMultiple: async (sql: string) => {
-        check()
-        return run<void>('executeMultiple', sql)
+      // The client's own executeMultiple rolls an open transaction back when it is done.
+      executeMultiple: async (): Promise<never> => {
+        throw new Error('executeMultiple is not available inside a transaction')
       },
-      commit: () => finish('COMMIT'),
-      rollback: () => finish('ROLLBACK'),
-      close: () => void finish('ROLLBACK').catch(() => undefined),
+      /** Resolves only if THIS transaction committed. */
+      commit: (): Promise<void> => {
+        if (!ending) return end('commit')
+        if (ending.how === 'commit') return ending.done
+        return Promise.reject(closedError('The transaction was rolled back: nothing was committed'))
+      },
+      rollback,
+      close: () => void rollback().catch(() => undefined),
       get closed() {
-        return !open
+        return !!ending
       },
     }
   }
@@ -331,11 +403,17 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
     if (!direct) continue
     gated[name] = async (...args) => {
       if (name === 'execute' && !mayWrite(args[0])) return direct(...args)
-      const release = await acquire(txSignal.getStore())
+      const turn = await acquire(txSignal.getStore())
       try {
+        if (thread) {
+          await writer.ready
+          // A stopped writer may still hold SQLite's lock: fail at once instead of waiting for it.
+          const dead = writer.dead()
+          if (dead) throw dead
+        }
         return await direct(...args)
       } finally {
-        release()
+        turn.release()
       }
     }
   }
@@ -343,7 +421,7 @@ export function singleWriter(client: MainClient, opts: { url: string; busyTimeou
   const close = client.close.bind(client)
   client.close = () => {
     try {
-      writer.close()
+      client.__ggWriterClosed = writer.close().catch(() => undefined)
     } finally {
       close()
     }
