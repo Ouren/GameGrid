@@ -3,6 +3,7 @@
 import { MantineProvider } from '@mantine/core'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
+import { createSaveQueue, type SaveQueue } from './saveQueue'
 import { parsePrefs, resetSection, setPref } from './schema'
 import type { Prefs, PrefsSection } from './schema'
 import { savePrefs } from './storage'
@@ -36,34 +37,31 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
   const [prefs, setPrefs] = useState<Prefs>(() => parsePrefs(initialPrefs))
   const [saveError, setSaveError] = useState(false)
   const latest = useRef(prefs)
-  const inflight = useRef(false)
-  const dirty = useRef(false)
-
-  // Saves go out at once, one at a time; changes made meanwhile are sent right after (latest wins).
-  const flush = useCallback(async () => {
-    if (inflight.current) {
-      dirty.current = true
-      return
+  // One save queue per profile, made on first use.
+  const queueRef = useRef<{ profileId: string; queue: SaveQueue } | null>(null)
+  const saveQueue = useCallback((): SaveQueue => {
+    if (queueRef.current?.profileId !== profileId) {
+      queueRef.current = { profileId, queue: createSaveQueue(() => savePrefs(profileId, latest.current), (ok) => setSaveError(!ok)) }
     }
-    inflight.current = true
-    try {
-      do {
-        dirty.current = false
-        const ok = await savePrefs(profileId, latest.current)
-        setSaveError(!ok)
-      } while (dirty.current)
-    } finally {
-      inflight.current = false
-    }
+    return queueRef.current.queue
   }, [profileId])
+
+  // The desktop app calls this before it closes the window, so a change made just before quitting is saved.
+  useEffect(() => {
+    const w = window as Window & { ggFlushPrefs?: () => Promise<void> }
+    w.ggFlushPrefs = () => saveQueue().drain()
+    return () => {
+      delete w.ggFlushPrefs
+    }
+  }, [saveQueue])
 
   const commit = useCallback(
     (next: Prefs) => {
       latest.current = next
       setPrefs(next)
-      void flush()
+      saveQueue().push()
     },
-    [flush],
+    [saveQueue],
   )
 
   useEffect(() => {

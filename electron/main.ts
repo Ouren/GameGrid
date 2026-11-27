@@ -317,6 +317,32 @@ function testDisplayArea(): Rectangle | null {
 // The brand icon (not MIT, see assets/brand/LICENSE). dist-electron/ sits beside assets/, packaged or not.
 const APP_ICON = path.join(__dirname, '..', 'assets', 'brand', 'icon.ico')
 
+/** The longest the window waits for the page to finish saving preferences before it closes anyway. */
+const SAVE_ON_CLOSE_MS = 5000
+
+/**
+ * Holds the window open until the page has saved what is still waiting (window.ggFlushPrefs, PrefsProvider).
+ * Preferences are sent one at a time, so a change made just before quitting could still be queued.
+ * Holding a window also holds a quit; closing it afterwards quits through window-all-closed.
+ */
+function saveBeforeClose(win: BrowserWindow, base: string): void {
+  let saving = false
+  let saved = false
+  win.on('close', (e) => {
+    if (saved || !isAppOrigin(win.webContents.getURL(), base)) return
+    e.preventDefault()
+    if (saving) return
+    saving = true
+    const timeout = new Promise((resolve) => setTimeout(resolve, SAVE_ON_CLOSE_MS))
+    void Promise.race([win.webContents.executeJavaScript('window.ggFlushPrefs?.()'), timeout])
+      .catch(() => undefined)
+      .finally(() => {
+        saved = true
+        if (!win.isDestroyed()) win.close()
+      })
+  })
+}
+
 function createWindow(base: string): void {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
@@ -344,6 +370,7 @@ function createWindow(base: string): void {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  saveBeforeClose(win, base)
   if (testArea) win.showInactive()
   void win.loadURL(base)
 }
@@ -452,8 +479,9 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.on('before-quit', () => {
     void github?.flush() // a token write that failed earlier
-    server?.kill()
   })
+  // Not before-quit: that fires before the windows close, and the page still has to save to the server then.
+  app.on('will-quit', () => server?.kill())
 
   void app.whenReady().then(async () => {
     try {
