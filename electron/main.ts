@@ -16,9 +16,11 @@ import { createGithubBroker, type MainGithubBroker } from '../src/desktop/github
 import { createClientIdSetting } from '../src/desktop/githubClientId'
 import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
+import { SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
+import { stopServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
@@ -31,6 +33,15 @@ let server: UtilityProcess | null = null
 /** Resolves with the exit code when the current server process ends. */
 let serverExited: Promise<number> = new Promise(() => undefined)
 const serverLogFile = () => path.join(app.getPath('userData'), 'logs', 'server.log')
+/** Written at once: used while quitting, when a stream would not be flushed in time. */
+function noteInServerLog(line: string): void {
+  try {
+    fs.appendFileSync(serverLogFile(), `${line}
+`)
+  } catch {
+    // The log is for diagnosis only: quitting goes on.
+  }
+}
 let serverBase = ''
 
 /** Per-launch secret: only this process can ask the server for a file's OS path (/files/:id/os-path). */
@@ -218,7 +229,30 @@ async function smoke(base: string): Promise<void> {
     versions: { electron: process.versions.electron, node: process.versions.node },
     packaged: app.isPackaged,
   }
-  fs.writeFileSync(smokeOut!, JSON.stringify(result, null, 2))
+  const quitWrites = await writeAndLeave(base, Number(process.env.GG_SMOKE_QUIT_WRITES ?? 0))
+  fs.writeFileSync(smokeOut!, JSON.stringify({ ...result, quitWrites }, null, 2))
+}
+
+/**
+ * Smoke only: sends many writes at once and returns at the first answer, so that the app then quits
+ * with most of them waiting for the writer. Says how many had been answered by then.
+ */
+async function writeAndLeave(base: string, count: number): Promise<{ sent: number; answeredAtQuit: number } | undefined> {
+  if (!count) return undefined
+  let answered = 0
+  const sends = Array.from({ length: count }, (_, i) =>
+    fetch(`${base}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', origin: base },
+      // Large enough that the writes cannot all be done at once.
+      body: JSON.stringify({ name: `quit-write-${i}`, description: 'x'.repeat(200_000) }),
+    }).then(
+      (r) => void (r.ok && answered++),
+      () => undefined,
+    ),
+  )
+  await Promise.race(sends)
+  return { sent: count, answeredAtQuit: answered }
 }
 
 /**
@@ -486,9 +520,24 @@ if (!app.requestSingleInstanceLock()) {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Add a folder to GameGrid' })
     return r.canceled || r.filePaths.length === 0 ? null : { path: r.filePaths[0] }
   })
-  app.on('before-quit', () => {
-    void github?.flush() // a token write that failed earlier
-    server?.kill()
+  // will-quit, not before-quit: by now the windows are closed, so the page has sent what it had to.
+  // The quit is held while the server finishes its writes and a GitHub token write is retried.
+  let readyToQuit = false
+  let quitting = false
+  app.on('will-quit', (event) => {
+    if (readyToQuit) return
+    event.preventDefault()
+    if (quitting) return
+    quitting = true
+    const running = server
+    const stopped = running
+      ? stopServer(running, serverExited).then((r) => noteInServerLog(`[main] quit: server ${r.how === 'killed' ? 'killed after the time limit' : `exited with code ${r.code}`}`))
+      : Promise.resolve()
+    const flushed = Promise.race([Promise.resolve(github?.flush()), new Promise((r) => setTimeout(r, SERVER_STOP_MS))])
+    void Promise.allSettled([stopped, flushed]).then(() => {
+      readyToQuit = true
+      app.exit(0)
+    })
   })
 
   // Before "ready": Electron then never builds its default menu.
