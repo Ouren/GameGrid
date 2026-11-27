@@ -20,6 +20,60 @@ export interface GithubStatus {
   pendingSignIn?: Pending
 }
 
+/** What POST /git/github/refresh found. */
+export interface CheckReport {
+  at: string
+  linked: number
+  checked: number
+  newCommits: number
+  waiting: number
+  failed: { repo: string; kind: string }[]
+  stopped?: 'needs-signin' | 'not-configured' | 'paused'
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const MAX_NAMED_FAILURES = 3
+
+function failureReason(kind: string): string {
+  switch (kind) {
+    case 'not_found':
+      return 'GitHub can’t find it, or your GitHub App isn’t installed on it'
+    case 'moved':
+      return 'it was renamed or moved. Unlink it on the Sources page, then link its new name'
+    case 'forbidden':
+      return 'GitHub refused access. Check that your GitHub App can read the repository’s contents'
+    case 'network':
+      return 'GitHub couldn’t be reached'
+    case 'corrupt':
+    case 'too_large':
+      return 'GitHub sent an answer GameGrid couldn’t read'
+    default:
+      return 'something went wrong'
+  }
+}
+
+/** The finished result of "Check now", in plain words. */
+export function checkMessage(check: CheckReport | undefined, time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString()): string {
+  if (!check) return 'The check didn’t finish. Try again.'
+  if (check.stopped === 'not-configured') return 'GitHub sign-in isn’t configured.'
+  const lead = `Checked at ${time(check.at)}:`
+  if (check.stopped === 'needs-signin') return `${lead} GitHub wants you to sign in again.`
+  if (check.linked === 0) return `${lead} no folders are linked to a GitHub repository yet. Link one on the Sources page.`
+  const parts: string[] = []
+  if (check.checked > 0) {
+    const commits = check.newCommits === 0 ? 'no new commits' : count(check.newCommits, 'new commit')
+    parts.push(`${count(check.checked, 'repository', 'repositories')}, ${commits}.`)
+  }
+  for (const f of check.failed.slice(0, MAX_NAMED_FAILURES)) parts.push(`Couldn’t check ${f.repo}: ${failureReason(f.kind)}.`)
+  const more = check.failed.length - MAX_NAMED_FAILURES
+  if (more > 0) parts.push(`${count(more, 'more repository', 'more repositories')} couldn’t be checked.`)
+  if (check.waiting > 0) {
+    parts.push(`${count(check.waiting, 'repository is', 'repositories are')} waiting for GitHub’s usage limit and will be checked later.`)
+  }
+  if (check.stopped === 'paused') parts.push('Automatic checking is paused after repeated failures. Check now tries again.')
+  return `${lead} ${parts.join(' ')}`
+}
+
 export type ConnectState = 'desktop-only' | 'not-configured' | 'store-problem' | 'signed-in' | 'needs-signin' | 'signed-out'
 
 export function connectState(s: GithubStatus): ConnectState {

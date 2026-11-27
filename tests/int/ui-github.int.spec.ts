@@ -1,7 +1,7 @@
 /** What the GitHub sign-in screens show for each state (the Settings section and the Sources line). */
 import { describe, expect, it } from 'vitest'
 
-import { clientIdMessage, connectState, pollStep, signInError, sourcesLine, type GithubStatus } from '@/components/app/githubView'
+import { checkMessage, clientIdMessage, connectState, pollStep, signInError, sourcesLine, type CheckReport, type GithubStatus } from '@/components/app/githubView'
 
 const status = (over: Partial<GithubStatus> = {}): GithubStatus => ({ available: true, configured: true, signedIn: false, poller: 'idle', ...over })
 
@@ -33,6 +33,49 @@ describe('the line on Sources', () => {
     expect(sourcesLine(status({ configured: false })).text).toBe('GitHub sign-in isn’t configured.')
     expect(sourcesLine(status()).action).toBe('Sign in to GitHub')
     expect(sourcesLine(status({ available: false, configured: false }))).toMatchObject({ action: null })
+  })
+})
+
+describe('the result of Check now', () => {
+  const report = (over: Partial<CheckReport> = {}): CheckReport => ({ at: '2026-11-27T12:22:43.000Z', linked: 3, checked: 3, newCommits: 0, waiting: 0, failed: [], ...over })
+  const say = (c: CheckReport | undefined) => checkMessage(c, () => '12:22:43')
+
+  it('says there is nothing to check when no folder is linked', () => {
+    expect(say(report({ linked: 0, checked: 0 }))).toBe('Checked at 12:22:43: no folders are linked to a GitHub repository yet. Link one on the Sources page.')
+  })
+
+  it('counts repositories and new commits, in singular and plural', () => {
+    expect(say(report({ newCommits: 2 }))).toBe('Checked at 12:22:43: 3 repositories, 2 new commits.')
+    expect(say(report({ linked: 1, checked: 1, newCommits: 1 }))).toBe('Checked at 12:22:43: 1 repository, 1 new commit.')
+    expect(say(report())).toBe('Checked at 12:22:43: 3 repositories, no new commits.')
+  })
+
+  it('puts a failure in plain words, next to what did work', () => {
+    const text = say(report({ checked: 2, newCommits: 1, failed: [{ repo: 'owner/gone', kind: 'not_found' }] }))
+    expect(text).toContain('2 repositories, 1 new commit.')
+    expect(text).toContain('Couldn’t check owner/gone: GitHub can’t find it, or your GitHub App isn’t installed on it.')
+    expect(text).not.toContain('not_found')
+  })
+
+  it('does not claim a count when nothing could be checked', () => {
+    const text = say(report({ linked: 1, checked: 0, failed: [{ repo: 'owner/a', kind: 'network' }] }))
+    expect(text).toBe('Checked at 12:22:43: Couldn’t check owner/a: GitHub couldn’t be reached.')
+  })
+
+  it('names three failures at most', () => {
+    const failed = ['a', 'b', 'c', 'd', 'e'].map((n) => ({ repo: `owner/${n}`, kind: 'forbidden' as const }))
+    const text = say(report({ linked: 5, checked: 0, failed }))
+    expect(text).toContain('owner/c')
+    expect(text).not.toContain('owner/d')
+    expect(text).toContain('2 more repositories couldn’t be checked.')
+  })
+
+  it('explains waiting, pausing, a needed sign-in and a check that did not run', () => {
+    expect(say(report({ checked: 2, waiting: 1 }))).toContain('1 repository is waiting for GitHub’s usage limit and will be checked later.')
+    expect(say(report({ checked: 0, failed: [{ repo: 'o/a', kind: 'network' }], stopped: 'paused' }))).toContain('Automatic checking is paused')
+    expect(say(report({ stopped: 'needs-signin' }))).toBe('Checked at 12:22:43: GitHub wants you to sign in again.')
+    expect(say(report({ stopped: 'not-configured' }))).toContain('isn’t configured')
+    expect(say(undefined)).toBe('The check didn’t finish. Try again.')
   })
 })
 

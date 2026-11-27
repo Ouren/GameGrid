@@ -11,7 +11,7 @@ import { storeCommitsForRepo } from '../git/sync'
 import { createGithubBudget } from './budget'
 import type { GithubBudget } from './budget'
 import { GitHubError } from './types'
-import type { GitHostAdapter } from './types'
+import type { GitHostAdapter, GitHubErrorKind } from './types'
 
 export const DEFAULT_POLL_MS = 5 * 60 * 1000
 const MAX_FAILURES = 3
@@ -20,7 +20,22 @@ const MAX_LIMIT_WAIT_MS = 60 * 60 * 1000
 
 export type PollerState = 'idle' | 'polling' | 'needs-signin' | 'not-configured' | 'paused'
 
+/** What one finished pass over the linked repositories found. */
+export interface CheckResult {
+  /** Repositories linked to GitHub. */
+  linked: number
+  checked: number
+  newCommits: number
+  /** Left for later because of a rate limit or a back-off. */
+  waiting: number
+  failed: { repo: string; kind: GitHubErrorKind }[]
+  /** Why the pass ended early, if it did. */
+  stopped?: 'needs-signin' | 'not-configured' | 'paused'
+}
+
 export interface PollerStatus {
+  /** The last pass that finished; unset while one runs, and after one that broke off. */
+  lastCheck?: CheckResult
   state: PollerState
   lastRunAt?: string
   /** Per repo id: when polling may resume after a rate limit or error. */
@@ -93,13 +108,15 @@ export function createGithubPoller(deps: PollerDeps) {
   }
   const after = (ms: number): string => new Date(now().getTime() + ms).toISOString()
 
-  async function pollRepo(r: RepoRow): Promise<void> {
+  /** Returns how many commits were new to GameGrid. */
+  async function pollRepo(r: RepoRow): Promise<number> {
+    let added = 0
     const page = await deps.adapter.listCommits(r.githubRepo, { etag: r.etag, untilOid: r.lastSha })
     const stamp = now().toISOString()
     if (page.notModified) {
       await db.update({ collection: 'git-repos', id: r.id, data: { githubLastPollAt: stamp } })
     } else {
-      await storeCommitsForRepo(
+      added = await storeCommitsForRepo(
         deps.payload,
         r.id,
         r.sourceId,
@@ -126,6 +143,7 @@ export function createGithubPoller(deps: PollerDeps) {
     delete status.waitingUntil[r.id]
     // Remaining 0 on a good response: wait for the reset before the next call.
     if (page.rateRemaining === 0 && page.rateResetAt) status.waitingUntil[r.id] = after(limitWait(page.rateResetAt))
+    return added
   }
 
   /** One pass over every linked repo. Safe to call by hand ("refresh now"). */
@@ -138,33 +156,50 @@ export function createGithubPoller(deps: PollerDeps) {
     const run = (async () => {
       status.state = 'polling'
       status.lastRunAt = now().toISOString()
+      status.lastCheck = undefined
+      const result: CheckResult = { linked: 0, checked: 0, newCommits: 0, waiting: 0, failed: [] }
+      const stop = (why: NonNullable<CheckResult['stopped']>) => {
+        status.state = why
+        status.lastCheck = { ...result, stopped: why }
+      }
       try {
         if (!(await deps.adapter.isConfigured())) {
-          status.state = 'not-configured'
+          stop('not-configured')
           return
         }
-        for (const r of await linkedRepos()) {
+        const repos = await linkedRepos()
+        result.linked = repos.length
+        for (const [i, r] of repos.entries()) {
           const wait = status.waitingUntil[r.id]
-          if (wait && new Date(wait) > now()) continue
-          if (budget.waitMs(now()) > 0) break // shared with issue sync: nobody calls until it frees
+          if (wait && new Date(wait) > now()) {
+            result.waiting++
+            continue
+          }
+          if (budget.waitMs(now()) > 0) {
+            result.waiting += repos.length - i
+            break // shared with issue sync: nobody calls until it frees
+          }
           try {
-            await pollRepo(r)
+            result.newCommits += await pollRepo(r)
+            result.checked++
           } catch (e) {
             const kind = e instanceof GitHubError ? e.kind : 'network'
             if (kind === 'unauthorized') {
-              status.state = 'needs-signin'
+              stop('needs-signin')
               return
             }
             if (kind === 'not_configured') {
-              status.state = 'not-configured'
+              stop('not-configured')
               return
             }
             if (e instanceof GitHubError && kind === 'rate_limited' && e.retryAt) {
               const ms = limitWait(e.retryAt)
               status.waitingUntil[r.id] = after(ms) // waiting is not a failure
               budget.noteLimited('primary', ms / 1000, now())
+              result.waiting++
               continue
             }
+            result.failed.push({ repo: r.githubRepo, kind })
             // A repo that moved or is gone is that repo's own problem: it backs off alone, up to a limit.
             const own = kind === 'moved' || kind === 'not_found'
             const count = own ? gone : status.failures
@@ -173,12 +208,13 @@ export function createGithubPoller(deps: PollerDeps) {
             // Back off 1, 2, 4 ... intervals for this repo.
             status.waitingUntil[r.id] = new Date(now().getTime() + intervalMs * 2 ** Math.min(n - 1, own ? 4 : 30)).toISOString()
             if (!own && n >= MAX_FAILURES) {
-              status.state = 'paused'
+              stop('paused')
               return
             }
           }
         }
         status.state = 'idle'
+        status.lastCheck = result
       } finally {
         if (status.state === 'polling') status.state = 'idle'
       }
