@@ -11,7 +11,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { addFolder, colorScheme, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
+import { addFolder, colorScheme, ensureProfile, launchApp, setWindowWidth, waitSettled } from '../helpers/e2eApp'
 import { REL, writePreviewProject } from '../helpers/fixturesPreview'
 
 test.describe.configure({ mode: 'serial' })
@@ -32,6 +32,13 @@ async function storedTheme(): Promise<unknown> {
   const res = await page.request.get(`${base}/api/profiles?where[name][equals]=Default&depth=0`)
   if (!res.ok()) return res.status()
   return ((await res.json()) as { docs: { preferences?: { appearance?: { theme?: unknown } } }[] }).docs[0]?.preferences?.appearance?.theme
+}
+
+/** The sidebar width the server has stored on the Default profile, if any. */
+async function storedSidebarSize(): Promise<number | undefined> {
+  const res = await page.request.get(`${base}/api/profiles?where[name][equals]=Default&depth=0`)
+  if (!res.ok()) return undefined
+  return ((await res.json()) as { docs: { preferences?: { layout?: { sidebar?: { size?: number } } } }[] }).docs[0]?.preferences?.layout?.sidebar?.size
 }
 
 async function openFiles() {
@@ -352,6 +359,41 @@ test.describe('B1 preferences', () => {
     // The tests after this one expect dark.
     await setSegment('pref-theme', /^dark$/i)
     await expect.poll(storedTheme, { timeout: 15_000, message: 'dark to be stored again' }).toBe('dark')
+  })
+
+  test('a panel resized just before the window is closed keeps its size, though its save was still waiting', async () => {
+    test.setTimeout(300_000)
+    // Wide enough that the side panels are panels, not drawers.
+    await setWindowWidth(app, page, 1600)
+    await page.goto(`${base}/settings`)
+    const handle = page.getByTestId('resize-sidebar')
+    await expect(handle).toBeVisible()
+    const before = Number(await handle.getAttribute('aria-valuenow'))
+    // The panel saves 400 ms after a resize. That timer never fires here, so only the flush on close
+    // can save the new size: without it this test fails however slow or fast the machine is.
+    await page.evaluate(() => {
+      const real = window.setTimeout.bind(window)
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) => (ms === 400 ? 0 : real(fn, ms, ...rest))) as typeof window.setTimeout
+    })
+    await handle.focus()
+    await page.keyboard.press('End')
+    await expect.poll(async () => Number(await handle.getAttribute('aria-valuenow')), { timeout: 15_000 }).toBeGreaterThan(before + 1)
+    const resized = Number(await handle.getAttribute('aria-valuenow'))
+    expect((await storedSidebarSize()) ?? 0, 'nothing has saved the new width yet').toBeLessThan(resized - 1)
+
+    // The window's own close, as its X does, not an app quit.
+    const exited = app.waitForEvent('close', { timeout: 30_000 })
+    await page.evaluate(() => void window.requestAnimationFrame(() => window.close()))
+    await exited
+    ;({ app, page, base } = await launchApp(userData))
+    await setWindowWidth(app, page, 1600)
+    await page.goto(`${base}/settings`)
+    await expect.poll(storedSidebarSize, { timeout: 15_000, message: 'the new width to have been saved before the app quit' }).toBeGreaterThan(resized - 1)
+
+    // The tests after this one expect the default layout.
+    await page.getByTestId('resize-sidebar').focus()
+    await page.keyboard.press('Enter')
+    await expect.poll(storedSidebarSize, { timeout: 15_000, message: 'the default width to be stored again' }).toBeLessThan(resized - 1)
   })
 
   test('density and motion controls exist and a density change applies without a reload', async () => {

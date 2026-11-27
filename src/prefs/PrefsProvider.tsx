@@ -3,6 +3,7 @@
 import { MantineProvider } from '@mantine/core'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
+import { runFlushHooks } from './flushRegistry'
 import { createSaveQueue, type SaveQueue } from './saveQueue'
 import { parsePrefs, resetSection, setPref } from './schema'
 import type { Prefs, PrefsSection } from './schema'
@@ -49,7 +50,11 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
   // The desktop app calls this before it closes the window, so a change made just before quitting is saved.
   useEffect(() => {
     const w = window as Window & { ggFlushPrefs?: () => Promise<void> }
-    w.ggFlushPrefs = () => saveQueue().drain()
+    w.ggFlushPrefs = () => {
+      // First what is still waiting on a timer, so that it is in the queue that is drained.
+      runFlushHooks()
+      return saveQueue().drain()
+    }
     return () => {
       delete w.ggFlushPrefs
     }
