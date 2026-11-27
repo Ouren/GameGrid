@@ -449,7 +449,7 @@ The map preview draws textures from WAD2 and WAD3 files, and a `.wad` file's pag
 
 A palette chosen for a project: the stored choice, two routes, what the previews do with it, and the picker in Settings. The preview fields and the routes are in docs/contracts/step-7-preview.md (Amendment, Quake 1b-4).
 
-**Stored** (no migration): `projects.settings.quakePalette = { fileRecordId, sourceId, checksum }`: no path and no copy of the file. Payload's REST can write any JSON there, so it is parsed strictly at every use; anything else is "unusable" and never breaks a preview. One function writes it (`writeQuakePalette`, `src/preview/quakePaletteChoice.ts`): it reads the project again right before the write, treats settings that are not an object as empty, and keeps every other key.
+**Stored** (no migration): `projects.settings.quakePalette = { fileRecordId, sourceId, checksum }`: no path and no copy of the file. Payload's REST can write any JSON there, so it is parsed strictly at every use; anything else is "unusable" and never breaks a preview. One function writes it (`writeQuakePalette`, `src/preview/quakePaletteChoice.ts`), through `updateProjectSetting` (`src/storage`): the settings are read and written in one transaction, settings that are not an object count as empty, every other key is kept, and clearing removes the key.
 
 **One predicate** for the routes and the previews: the record exists, its folder source belongs to the project, it is a present file, not code, extension `lmp`, exactly 768 bytes by its record. A stored choice must also match `sourceId` and `checksum`, so changed bytes, a reused folder-source id or a reused record id cannot swap palettes unnoticed. The PUT also reads the bytes through `FileAccess` (at most 768; exactly 768 required) and takes `sourceId` and `checksum` from the record, never from the request.
 
@@ -464,7 +464,7 @@ A palette chosen for a project: the stored choice, two routes, what the previews
 **Limits:**
 - The raw route takes the size from the index. A chosen or found palette that **grew** on disk before a rescan is served as its first 768 bytes, and the browser's check of 768 bytes cannot see it. One that shrank fails to load. The checksum check sees a change only once the index has it.
 - A file **moved to another folder source** loses the choice.
-- Writers of a project's settings are not serialised: two that write at the same time can still drop a key, until the shared locked merge helper is in.
+- A save at the same time as another key's keeps both only through that helper (with the single database writer on, as in the app). A write through Payload's REST or admin replaces the whole of the settings and can still drop the choice.
 - A folder shared by two projects has to be added once for each, and each project has its own choice.
 - The `quake-map` page looks at the choice only for a map that lists a WAD.
 - The picker's arrival waits for a still page, not for the sections above to say they have loaded: one that loads after the scroll can push the heading down again. Dragging the page's scroll bar may not count as scrolling.

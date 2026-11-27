@@ -9,6 +9,7 @@ import type { Payload } from 'payload'
 
 import { PALETTE_LMP_BYTES } from '@/engine/quake/palette'
 import { findProject } from '@/naming/active'
+import { updateProjectSetting } from '@/storage'
 
 import { deadline, within } from './quakeDeadline'
 import type { QuakePaletteFields, QuakePaletteProblem } from './types'
@@ -103,16 +104,14 @@ export async function checkPaletteRecord(payload: Payload, projectId: number, fi
 }
 
 /**
- * The only writer of `settings.quakePalette`, so that it can be put behind a locked merge of the
- * settings in one place. The project is read again right before the write, and every other key is
- * kept. null removes the choice. Throws ProjectNotFoundError.
+ * The only writer of `settings.quakePalette`. It saves through updateProjectSetting, which reads and
+ * writes the settings in one transaction, so a save of another key at the same time keeps both. null
+ * removes the choice. Throws ProjectNotFoundError. Not to be called from inside a transaction.
  */
 export async function writeQuakePalette(payload: Payload, projectId: string | number, value: StoredQuakePalette | null): Promise<void> {
   const project = await findProject(payload, projectId)
-  const settings: Record<string, unknown> = { ...(plainObject(project.settings) ?? {}) }
-  if (value) settings.quakePalette = { fileRecordId: value.fileRecordId, sourceId: value.sourceId, checksum: value.checksum }
-  else delete settings.quakePalette
-  await payload.update({ collection: 'projects', id: project.id, data: { settings }, depth: 0 })
+  // undefined takes the key out: the settings are stored as JSON.
+  await updateProjectSetting(payload, project.id, 'quakePalette', value ? { fileRecordId: value.fileRecordId, sourceId: value.sourceId, checksum: value.checksum } : undefined)
 }
 
 interface ProjectRow {
