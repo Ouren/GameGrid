@@ -39,18 +39,21 @@
     "package": "next/dist/compiled/@edge-runtime/(cookies|ponyfill|primitives)",
     "license": "MIT",
     "reason": "A copy Next carries, without a license file. Its package.json in vercel/edge-runtime declares MIT (raw.githubusercontent.com, 2026-11-27; the repository's license file was not read). The notices carry the standard MIT text.",
+    "source": "vercel/edge-runtime on GitHub, branch main: package.json of packages/cookies, packages/ponyfill and packages/primitives",
     "decision": "verified-upstream"
   },
   {
     "package": "next/dist/compiled/string-hash",
     "license": "CC0-1.0",
     "reason": "A copy Next carries, without a license file. The package.json in darkskyapp/string-hash declares CC0-1.0 (raw.githubusercontent.com, 2026-11-27). The notices carry the CC0 text.",
+    "source": "darkskyapp/string-hash on GitHub, branch master: package.json",
     "decision": "verified-upstream"
   },
   {
     "package": "next/dist/compiled/busboy",
     "license": null,
     "reason": "A copy Next carries. Its package.json declares no license; the license file beside the installed copy has the MIT terms, and the notices carry that file.",
+    "source": "node_modules/next/dist/compiled/busboy/LICENSE, installed with next@16.4.6",
     "decision": "verified-upstream"
   }
 ]

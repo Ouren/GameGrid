@@ -10,7 +10,7 @@ import { handleThirdPartyNotices } from '../../src/runtime/notices'
 import afterPack from '../../scripts/after-pack.mjs'
 import { checkedSources, downloadSources } from '../../scripts/lgpl-sources.mjs'
 import {
-  bundlesDir, collect, entrySection, generate, lgplComponents, noticeProblems, noticesPath, packageDirOf, shippedPackages,
+  bundlesDir, collect, entrySection, generate, lgplComponents, nextOgImports, noticeProblems, noticesPath, packageDirOf, shippedPackages,
 } from '../../scripts/third-party-notices.mjs'
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person.'
@@ -211,6 +211,20 @@ describe('the gate on the notices', () => {
     expect(checkLicenses().stderr).toContain('client-lib@2.0.0: declares MIT but ships no LICENSE/COPYING file')
   })
 
+  it.each(["import { ImageResponse } from 'next/og'", "const og = await import('next/og')", "require('@vercel/og')"])(
+    'fails when a source imports next/og: %s',
+    (line) => {
+      generate(root)
+      write('src/app/icon.tsx', `${line}\n`)
+      expect(noticeProblems(root)).toEqual(['src/app/icon.tsx imports next/og, which the build removes (docs/third-party-notices.md)'])
+      expect(checkLicenses().status).toBe(1)
+    },
+  )
+
+  it('has no next/og import in the app', () => {
+    expect(nextOgImports(process.cwd())).toEqual([])
+  })
+
   it('counts traced and bundled packages as shipped', () => {
     expect([...shippedPackages(root).keys()]).toEqual(['traced@1.0.0', 'bundled@3.0.0'])
   })
@@ -260,7 +274,16 @@ describe('the LGPL sources of the release', () => {
   const bytes = Buffer.from('source')
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const get = async () => new Response(bytes)
-  const list = (sum: string) => ({ components: [{ file: 'lib.tar.xz', url: 'https://example.invalid/lib.tar.xz', sha256: sum }], recipes: [{ file: 'recipe.tar.gz', url: 'https://example.invalid/r' }] })
+  const list = (sum: string, recipe = sha256) => ({
+    components: [{ file: 'lib.tar.xz', url: 'https://example.invalid/lib.tar.xz', sha256: sum }],
+    recipes: [{ file: 'recipe.tar.gz', url: 'https://example.invalid/r', sha256: recipe }],
+  })
+
+  it('pins every recipe to a commit, never a branch', () => {
+    const { recipes } = readJson('.github/lgpl-sources.json')
+    expect(recipes.length).toBeGreaterThan(0)
+    for (const r of recipes) expect(r.url).toMatch(/\/archive\/[0-9a-f]{40}\.tar\.gz$/)
+  })
 
   it('writes the archives and their checksums', async () => {
     const out = path.join(root, 'sources')
@@ -269,12 +292,33 @@ describe('the LGPL sources of the release', () => {
     expect(fs.readFileSync(path.join(out, 'SHA256SUMS.txt'), 'utf8')).toBe(`${sha256}  lib.tar.xz\n${sha256}  recipe.tar.gz\n`)
   })
 
-  it('stops on a wrong or missing checksum without writing that archive, and on a failed download', async () => {
+  it('fails on a wrong checksum without writing that archive, on a missing one, and on a failed download', async () => {
     const out = path.join(root, 'sources')
     await expect(downloadSources(list('0'.repeat(64)), out, get)).rejects.toThrow('lib.tar.xz: checksum')
-    expect(fs.readdirSync(out)).toEqual([])
-    await expect(downloadSources(list(''), out, get)).rejects.toThrow('has no checksum')
+    expect(fs.readdirSync(out)).toEqual(['recipe.tar.gz'])
+    await expect(downloadSources(list(sha256, '0'.repeat(64)), out, get)).rejects.toThrow('recipe.tar.gz: checksum')
+    // A release needs every checksum, the recipes' included.
+    await expect(downloadSources(list(sha256, ''), out, get)).rejects.toThrow('recipe.tar.gz: the source list has no checksum')
+    await expect(downloadSources(list(''), out, get, { record: true })).rejects.toThrow('lib.tar.xz: the source list has no checksum')
+    await expect(downloadSources(list(sha256, '0'.repeat(64)), out, get, { record: true })).rejects.toThrow('recipe.tar.gz: checksum')
     await expect(downloadSources(list(sha256), out, async () => new Response('', { status: 404 }))).rejects.toThrow('404')
+  })
+
+  it('reports the checksum of an unrecorded recipe when verifying', async () => {
+    const { unrecorded } = await downloadSources(list(sha256, ''), path.join(root, 'sources'), get, { record: true })
+    expect(unrecorded).toEqual([`${sha256}  recipe.tar.gz`])
+  })
+
+  it('has a manual workflow that only downloads and checks: no build, no release, no write access', () => {
+    const read = (file: string) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
+    const workflow = read('.github/workflows/verify-lgpl-sources.yml')
+    expect(workflow).toMatch(/\non:\n {2}workflow_dispatch:\n\n/)
+    expect(workflow).toContain('node scripts/lgpl-sources.mjs --out release/lgpl-sources --record')
+    expect(workflow).not.toMatch(/: write\b|secrets\.|gh release|npm run (build|package)|upload-artifact/)
+    const used = [...workflow.matchAll(/uses: (\S+)/g)].map((m) => m[1]!).filter((u) => !u.startsWith('./'))
+    expect(used.filter((u) => !/@[0-9a-f]{40}$/.test(u))).toEqual([])
+    // The release itself never accepts an unrecorded checksum.
+    expect(read('.github/workflows/build.yml')).not.toContain('--record')
   })
 
   it('downloads nothing outside GitHub Actions', () => {

@@ -342,12 +342,34 @@ export function entrySection(text, id) {
   return text.slice(start + 1, end < 0 ? undefined : end)
 }
 
+const NEXT_OG = /(\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](next\/og|next\/dist\/compiled\/@vercel\/og|@vercel\/og)\b/
+
+/**
+ * Our own files that import next/og. The build deletes its MPL image generator (prepare-standalone.mjs), so
+ * such an import would break in the app, and putting the generator back needs a license decision.
+ */
+export function nextOgImports(root) {
+  const found = []
+  const walk = (dir) => {
+    if (!fs.existsSync(dir)) return
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) walk(p)
+      else if (/\.(m?[jt]sx?|cjs)$/.test(e.name) && NEXT_OG.test(fs.readFileSync(p, 'utf8'))) {
+        found.push(path.relative(root, p).split(path.sep).join('/'))
+      }
+    }
+  }
+  for (const name of ['src', 'electron']) walk(path.join(root, name))
+  return found
+}
+
 /** Why the notices file of this build cannot be shipped. An empty list means it can. */
 export function noticeProblems(root) {
   const file = noticesPath(root)
   if (!fs.existsSync(file)) return [`${NOTICES_NAME} is missing: run "npm run build"`]
   const have = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-  const problems = []
+  const problems = nextOgImports(root).map((f) => `${f} imports next/og, which the build removes (docs/third-party-notices.md)`)
   for (const id of shippedPackages(root).keys()) {
     if (!entrySection(have, id)) problems.push(`${NOTICES_NAME} has no entry for the shipped package ${id}`)
   }
