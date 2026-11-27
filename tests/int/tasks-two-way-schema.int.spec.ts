@@ -146,6 +146,32 @@ describe("File IO's review: ids never reused, disconnect refused mid-send, the o
     const next = await outboxRow(conn.id, 'waiting', `k-prune-f-${n}`)
     expect(next.id).toBeGreaterThan(maxBefore)
   })
+  it("pruning keeps an old finished row an unfinished row depends on, so the dependant's dependsOn never turns null (File IO's review)", async () => {
+    const { conn } = await linkedTask()
+    const deps: Record<string, Doc> = {}
+    const dependants: Record<string, Doc> = {}
+    for (const state of ['waiting', 'held', 'sending', 'unknown', 'failed']) {
+      deps[state] = await outboxRow(conn.id, 'discarded', `k-dep-${state}-${n}`)
+      dependants[state] = await create('task-outbox', { connection: conn.id, target: null, op: 'issue.comment.create', args: {}, key: `k-dependant-${state}-${n}`, state, dependsOn: deps[state].id })
+    }
+    const freeDep = await outboxRow(conn.id, 'discarded', `k-dep-free-${n}`)
+    const finishedDependant = await create('task-outbox', { connection: conn.id, target: null, op: 'issue.comment.create', args: {}, key: `k-dependant-done-${n}`, state: 'sent', dependsOn: freeDep.id })
+    await outboxRow(conn.id, 'waiting', `k-dep-newest-${n}`)
+    await db().run(sql`UPDATE task_outbox SET updated_at = '2026-01-01T00:00:00.000Z'`)
+    const before = (await db().all<{ c: number }>(sql`SELECT count(*) AS c FROM task_outbox`))[0].c
+    const pruned = await O.pruneOutbox(payload, new Date('2026-11-27T00:00:00Z'))
+    const after = (await db().all<{ c: number }>(sql`SELECT count(*) AS c FROM task_outbox`))[0].c
+    expect(pruned).toBe(before - after) // what was really deleted
+    const left = new Set((await db().all<{ id: number }>(sql`SELECT id FROM task_outbox`)).map((r) => r.id))
+    for (const state of Object.keys(deps)) {
+      expect(left.has(deps[state].id)).toBe(true)
+      const [row] = await db().all<{ depends_on_id: number | null }>(sql`SELECT depends_on_id FROM task_outbox WHERE id = ${dependants[state].id}`)
+      expect(row.depends_on_id).toBe(deps[state].id)
+    }
+    // A finished dependant doesn't hold its dependency back: both go.
+    expect(left.has(freeDep.id)).toBe(false)
+    expect(left.has(finishedDependant.id)).toBe(false)
+  })
   it('a disconnect is refused while a row is sending or unknown, and allowed once rows are finished', async () => {
     for (const state of ['sending', 'unknown']) {
       const { conn } = await linkedTask()

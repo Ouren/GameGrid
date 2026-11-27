@@ -7,24 +7,46 @@
  * dependsOn can then rely on an id never coming round again.
  */
 import type { Payload } from 'payload'
+import { chunked, inTransaction } from '../../model/tx'
 
 /** Finished rows older than this are pruned. */
 export const OUTBOX_KEEP_DAYS = 90
 
 /** States that are finished: nothing more happens to the row by itself. */
 const FINISHED = ['sent', 'not-applied', 'superseded', 'discarded', 'untracked']
+/** States not yet finished: a row in one of them may still be sent, so the row it depends on stays. */
+const UNFINISHED = ['waiting', 'held', 'sending', 'unknown', 'failed']
+
+type Row = { id: number; dependsOn?: number | { id: number } | null }
 
 /**
- * Deletes finished rows last changed more than OUTBOX_KEEP_DAYS ago, always keeping the row with
- * the highest id. Returns how many were deleted.
+ * Deletes finished rows last changed more than OUTBOX_KEEP_DAYS ago, in one transaction. It always
+ * keeps the row with the highest id, and every row an unfinished row depends on: dependsOn is "set
+ * null", so pruning it would make the dependant look like a row with no dependency, and a comment
+ * waiting on a create that never happened would then go (File IO's review). Returns how many rows
+ * were really deleted: Payload's bulk delete reports a row it couldn't delete in its result's
+ * errors instead of throwing.
  */
 export async function pruneOutbox(payload: Payload, now: Date = new Date()): Promise<number> {
-  const newest = (await payload.find({ collection: 'task-outbox' as never, sort: '-id', limit: 1, depth: 0, pagination: false } as never)).docs[0] as { id: number } | undefined
-  if (!newest) return 0
-  const cutoff = new Date(now.getTime() - OUTBOX_KEEP_DAYS * 86_400_000).toISOString()
-  const where = { and: [{ state: { in: FINISHED } }, { updatedAt: { less_than: cutoff } }, { id: { less_than: newest.id } }] }
-  const doomed = await payload.find({ collection: 'task-outbox' as never, where: where as never, limit: 0, depth: 0, pagination: false } as never)
-  if (!doomed.docs.length) return 0
-  await payload.delete({ collection: 'task-outbox' as never, where: where as never, overrideAccess: true } as never)
-  return doomed.docs.length
+  return inTransaction(payload, async (req) => {
+    const find = async (where: Record<string, unknown>, limit = 0, sort?: string) =>
+      (await payload.find({ collection: 'task-outbox' as never, where: where as never, sort, limit, depth: 0, pagination: false, req, overrideAccess: true } as never)).docs as unknown as Row[]
+    const [newest] = await find({}, 1, '-id')
+    if (!newest) return 0
+    const cutoff = new Date(now.getTime() - OUTBOX_KEEP_DAYS * 86_400_000).toISOString()
+    const needed = new Set(
+      (await find({ and: [{ state: { in: UNFINISHED } }, { dependsOn: { exists: true } }] }))
+        .map((r) => (typeof r.dependsOn === 'object' && r.dependsOn ? r.dependsOn.id : r.dependsOn))
+        .filter((id): id is number => typeof id === 'number'),
+    )
+    const doomed = (await find({ and: [{ state: { in: FINISHED } }, { updatedAt: { less_than: cutoff } }, { id: { less_than: newest.id } }] }))
+      .map((r) => r.id)
+      .filter((id) => !needed.has(id))
+    let deleted = 0
+    for (const ids of chunked(doomed)) {
+      const res = (await payload.delete({ collection: 'task-outbox' as never, where: { id: { in: ids } } as never, req, depth: 0, overrideAccess: true } as never)) as unknown as { docs: unknown[] }
+      deleted += res.docs.length
+    }
+    return deleted
+  })
 }
