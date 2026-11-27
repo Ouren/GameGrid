@@ -11,6 +11,7 @@ import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { detectRepos, gitHandle, readRepo, syncSource } from '@/git'
+import { createTreeMemo, TREE_MEMO_ENTRIES } from '@/git/scan'
 import { currentOs } from '@/storage'
 
 import { bootPayload } from '../helpers/indexMatchesDisk'
@@ -99,5 +100,43 @@ describe('a source whose root is a git repo', () => {
     expect(done.lastScanAt).toBeTruthy()
     expect((await syncSource(payload, handle, '77'))[0]).toMatchObject({ scanned: false })
     expect(await rows()).toHaveLength(1)
+  })
+})
+
+describe('the tree memo is bounded by entries', () => {
+  const FILES = 400
+  const COMMITS = 25
+  const flat = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-flatrepo-'))
+  afterAll(() => fs.rmSync(flat, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
+
+  it('stays under its cap when a big flat folder changes in every commit, with the same paths', async () => {
+    await git.init({ fs, dir: flat, defaultBranch: 'main' })
+    fs.mkdirSync(path.join(flat, 'Content'))
+    const cache = {}
+    for (let i = 0; i < FILES; i++) fs.writeFileSync(path.join(flat, 'Content', `a${i}.uasset`), `0 ${i}`)
+    for (let n = 0; n < COMMITS; n++) {
+      const changed = n === 0 ? Array.from({ length: FILES }, (_, i) => i) : [n]
+      if (n > 0) fs.writeFileSync(path.join(flat, 'Content', `a${n}.uasset`), `changed ${n}`)
+      for (const i of changed) await git.add({ fs, dir: flat, filepath: `Content/a${i}.uasset`, cache })
+      await git.commit({ fs, dir: flat, message: `c${n}`, author: { ...author, timestamp: 1_700_000_000 + n, timezoneOffset: 0 }, cache })
+    }
+    const h = gitHandle({ id: '78', name: 'flat-repo', mappings: { [currentOs()]: flat }, caseSensitive: 'auto' })
+    const [loc] = await detectRepos(h)
+    const cap = 3 * FILES // room for three versions of the folder, of the 25 in history
+    const memo = createTreeMemo(cap)
+    const snap = await readRepo(h, loc, { treeMemo: memo })
+    expect(snap.commits).toHaveLength(COMMITS)
+    for (const c of snap.commits.filter((x) => x.message.trim() !== 'c0')) expect(c.changedPaths).toEqual([`Content/a${c.message.trim().slice(1)}.uasset`])
+    const stats = memo.stats()
+    expect(stats.peak).toBeLessThanOrEqual(cap)
+    expect(stats.peak).toBeGreaterThan(FILES) // the cap was actually exercised
+    expect(stats.hits).toBeGreaterThanOrEqual(COMMITS - 2) // a parent read for one commit is reused for the next
+  }, 60000)
+
+  it('does not keep a tree bigger than the cap, and defaults to 200k entries', () => {
+    const memo = createTreeMemo(2)
+    memo.set('big', new Map([['a', {} as never], ['b', {} as never], ['c', {} as never]]))
+    expect(memo.stats()).toMatchObject({ held: 0, trees: 0 })
+    expect(TREE_MEMO_ENTRIES).toBe(200_000)
   })
 })
