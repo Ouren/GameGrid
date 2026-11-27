@@ -8,7 +8,7 @@ import {
 } from '../../scripts/gate.mjs'
 import { packageDir } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
-import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, loadMap, pickBaseline, refPlan, runsPath, select } from '../../scripts/test-select.mjs'
+import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, targetBranch, targetMapAt, loadMap, pickBaseline, refPlan, runsPath, select } from '../../scripts/test-select.mjs'
 
 const map = loadMap()
 const run = (...files: string[]) => select({ changes: files.map((file) => ({ status: 'M', file })), map })
@@ -178,6 +178,10 @@ describe('narrowed rules', () => {
     expect(unitFiles('.github/lgpl-sources.json')).toContain('tests/int/third-party-notices.int.spec.ts')
   })
 
+  it.each(['electron/shutdown.ts', 'src/desktop/lifecycle.ts', 'src/desktop/shutdown.ts'])('runs the quit and reopen specs for %s', (file) => {
+    expect(run(file).e2e.specs).toEqual(expect.arrayContaining(['shell-keys', 'ux', 'layout', 'review', 'top5', 'viewport', 'github-signin']))
+  })
+
   it('runs the shell specs, not the rendering ones, for electron/main.ts', () => {
     const s = run('electron/main.ts')
     expect(s).toMatchObject({ mode: 'changed-only', package: true })
@@ -250,6 +254,47 @@ describe('narrowed rules', () => {
       expect(select({ changes, map: pr, oldMap: map, ci: true }).mode).toBe('full')
     },
   )
+
+  it.each(['electron/main.ts', 'src/storage/local.ts', 'tests/helpers/perfBudget.ts', '.github/workflows/build.yml'])(
+    'keeps the full run on GitHub for a change of only %s when just the earlier map lists it',
+    (file) => {
+      const pr = { ...map, ciRunAll: [] as string[] }
+      const changes = [{ status: 'M', file }]
+      expect(select({ changes, map: pr, oldMap: map, ci: true }).mode).toBe('full')
+      // Without the earlier map nothing would hold it.
+      expect(select({ changes, map: pr, oldMap: pr, ci: true }).mode).toBe('changed-only')
+    },
+  )
+
+  it('holds over two pushes: the first takes a path off the list, the second changes it', () => {
+    // Push A took electron/** off ciRunAll (its own run was full and passed), so A is push B's baseline.
+    const afterA = { ...map, ciRunAll: map.ciRunAll.filter((g: string) => g !== 'electron/**') }
+    const pushB = { changes: [{ status: 'M', file: 'electron/main.ts' }], map: afterA, oldMap: afterA, ci: true }
+    expect(select(pushB).mode).toBe('changed-only')
+    expect(select({ ...pushB, targetMap: map }).mode).toBe('full')
+    // A target whose map had the path on its run-everything list counts the same.
+    const older = { ...map, ciRunAll: [] as string[], runAll: [...map.runAll, 'electron/**'] }
+    expect(select({ ...pushB, targetMap: older }).mode).toBe('full')
+    // Locally the target's lists are not asked.
+    expect(select({ ...pushB, targetMap: map, ci: false }).mode).toBe('changed-only')
+  })
+
+  it('asks the target branch for a pull request and for a push to another branch, not on main or a tag', () => {
+    expect(targetBranch({ GITHUB_BASE_REF: 'main', GITHUB_HEAD_REF: 'main', GITHUB_REF_NAME: '7/merge' })).toBe('main')
+    expect(targetBranch({ GITHUB_BASE_REF: 'release', GITHUB_HEAD_REF: 'feature' })).toBe('release')
+    expect(targetBranch({ GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'feature' })).toBe('main')
+    expect(targetBranch({ GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main' })).toBeNull()
+    expect(targetBranch({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v1.0.0' })).toBeNull()
+  })
+
+  it("reads the target's map where the branch left it, and says why when it cannot", () => {
+    const asked: string[][] = []
+    const found = targetMapAt('main', (args: string[]) => (asked.push(args), 'abc\n'), (sha: string) => (sha === 'abc' ? map : null))
+    expect(asked).toEqual([['merge-base', 'origin/main', 'HEAD']])
+    expect(found).toEqual({ map })
+    expect(targetMapAt('main', () => null, () => map).why).toMatch(/cannot be read/)
+    expect(targetMapAt('main', () => 'abc', () => null).why).toMatch(/cannot be read/)
+  })
 
   it('runs everything for a path the earlier map did not know, whatever the new map says', () => {
     const pr = { ...map, areas: [...map.areas, { paths: ['brand-new-root-file.toml'], specs: ['git'] }] }
@@ -403,6 +448,71 @@ describe('sharing a pass between worktrees', () => {
     } finally {
       for (const d of [dir, assets]) fs.rmSync(d, { recursive: true, force: true })
     }
+  })
+
+  const withDirs = (body: (dir: string, assets: string) => void) => {
+    const dir = folder()
+    const assets = folder()
+    try {
+      write(dir, 'node_modules/.package-lock.json', '{}')
+      body(dir, assets)
+    } finally {
+      for (const d of [dir, assets]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  }
+
+  it('covers the folders that .env names, not only those set outside', () => {
+    withDirs((dir, assets) => {
+      write(dir, '.env', `# real assets\nGG_REAL_GODOT="${assets.split(path.sep).join('/')}"\n`)
+      const before = environmentHash(dir, {})
+      write(assets, 'a.tscn', 'x')
+      expect(environmentHash(dir, {})).not.toBe(before)
+    })
+  })
+
+  it('follows a linked folder or junction, and ends on a link back to its parent', () => {
+    withDirs((dir, assets) => {
+      const outside = folder()
+      const links = ['linked', 'loop'].map((name) => path.join(assets, name))
+      try {
+        // A junction needs no special rights on Windows; elsewhere this makes a folder link.
+        fs.symlinkSync(outside, links[0]!, 'junction')
+        fs.symlinkSync(assets, links[1]!, 'junction')
+        const env = { GG_SAMPLES_DIR: assets }
+        const before = environmentHash(dir, env)
+        expect(before).not.toBeNull()
+        write(outside, 'model.obj', 'v 0 0 0')
+        expect(environmentHash(dir, env)).not.toBe(before)
+        // A link to nowhere cannot be read.
+        fs.rmSync(outside, { recursive: true, force: true })
+        expect(environmentHash(dir, env)).toBeNull()
+      } finally {
+        // The links go first, so that no removal walks through one.
+        for (const link of links) if (fs.lstatSync(link, { throwIfNoEntry: false })) fs.unlinkSync(link)
+        fs.rmSync(outside, { recursive: true, force: true })
+      }
+    })
+  })
+
+  it.each(['EPERM', 'ENOENT', 'EACCES', 'EBUSY'])('shares nothing, and does not throw, when the walk hits %s', (code) => {
+    withDirs((dir, assets) => {
+      write(assets, 'sub/a.obj', 'x')
+      const failing = {
+        ...fs,
+        readdirSync: (p: string, o: { withFileTypes: true }) => {
+          if (p.endsWith('sub')) throw Object.assign(new Error(code), { code })
+          return fs.readdirSync(p, o)
+        },
+      }
+      expect(environmentHash(dir, { GG_SAMPLES_DIR: assets }, failing as never)).toBeNull()
+    })
+  })
+
+  it('takes a variable that names no folder as just its value', () => {
+    withDirs((dir, assets) => {
+      expect(environmentHash(dir, { GG_SAMPLES_DIR: path.join(assets, 'not-there') })).not.toBeNull()
+      expect(environmentHash(dir, { GG_REAL_CONCURRENCY: '2' })).not.toBe(environmentHash(dir, { GG_REAL_CONCURRENCY: '3' }))
+    })
   })
 
   it('accepts only passes recorded with the same packages and inputs', () => {

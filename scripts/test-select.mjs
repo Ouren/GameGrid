@@ -108,10 +108,12 @@ function classify(file, map) {
  * @param oldMap the map as it was at the baseline. Both versions apply, and what either selects runs, so a change
  *   cannot drop a test of its own files by editing the map.
  * @param ci GitHub also runs everything for the paths under "ciRunAll".
+ * @param targetMap on GitHub, the target branch's map where this branch left it: its run-everything lists count too,
+ *   so that no series of pushes to a branch can take a path off them.
  * @param usersOf the e2e specs that use a test helper (helperUsers).
  * @returns what to run, with a reason for every file.
  */
-export function select({ changes, map, oldMap = null, full = false, ci = false, usersOf = helperUsers, noBaselineReason = 'there is no known passing baseline' }) {
+export function select({ changes, map, oldMap = null, targetMap = null, full = false, ci = false, usersOf = helperUsers, noBaselineReason = 'there is no known passing baseline' }) {
   const everything = (why, files = []) => ({
     mode: 'full',
     why,
@@ -148,7 +150,8 @@ export function select({ changes, map, oldMap = null, full = false, ci = false, 
       everythingFor(`${file} is on the run-everything list`)
       continue
     }
-    if (ci && maps.some((m) => matches(file, m.ciRunAll ?? []))) {
+    const targetLists = targetMap ? [...targetMap.runAll, ...(targetMap.ciRunAll ?? [])] : []
+    if (ci && (maps.some((m) => matches(file, m.ciRunAll ?? [])) || matches(file, targetLists))) {
       everythingFor(`${file} runs everything on GitHub`)
       continue
     }
@@ -313,6 +316,24 @@ export function describe(sel, base, allSpecs) {
 export const runsPath = (branch) =>
   `actions/workflows/build.yml/runs?branch=${encodeURIComponent(branch)}&event=push&status=success&per_page=100`
 
+/**
+ * The branch this run's work will land on, whose map must also be asked: a pull request's base, or main for a push
+ * to another branch. Null on main itself, and for a tag (which runs everything anyway).
+ * @param {Record<string, string | undefined>} env the GitHub Actions variables
+ */
+export function targetBranch(env) {
+  if (env.GITHUB_BASE_REF) return env.GITHUB_BASE_REF
+  const { branch } = refPlan(env)
+  return branch && branch !== 'main' ? 'main' : null
+}
+
+/** The target's map where this branch left it, or why it cannot be had. */
+export function targetMapAt(target, gitRun = git, read = mapAt) {
+  const base = gitRun(['merge-base', `origin/${target}`, 'HEAD'])?.trim()
+  const map = base ? read(base) : null
+  return map ? { map } : { why: `the area map of ${target} where this branch left it cannot be read` }
+}
+
 /** A release tag: vN.0.0. Stricter than the workflow's tag pattern. */
 export const isMajorTag = (name) => /^v[1-9]\d*\.0\.0$/.test(name)
 
@@ -385,7 +406,12 @@ async function ciMain() {
   const specs = listSpecs()
   const problems = checkMap(map, specs)
   if (problems.length) throw new Error(problems.join('\n'))
-  const sel = select({ changes: full ? [] : changesSince(picked.base), map, oldMap: mapAt(picked.base), full, ci: true, noBaselineReason: picked.why })
+  const target = full ? null : targetBranch(env)
+  const against = target ? targetMapAt(target) : { map: null }
+  // Without the target's map, a path taken off the run-everything lists earlier on this branch could not be seen.
+  const sel = against.why
+    ? select({ changes: null, map, noBaselineReason: against.why })
+    : select({ changes: full ? [] : changesSince(picked.base), map, oldMap: mapAt(picked.base), targetMap: against.map, full, ci: true, noBaselineReason: picked.why })
 
   const e2eNote = release
     ? 'A major version tag: the whole e2e suite runs here, and it blocks.'

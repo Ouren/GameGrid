@@ -10,6 +10,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { parse as parseEnv } from 'dotenv'
+
 import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
 import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, select, specPath } from './test-select.mjs'
 
@@ -201,34 +203,56 @@ function commitsSince(sha) {
 /** The opt-in variables that point tests at folders git does not hold (the real-asset tests). */
 const INPUT_VARS = /^GG_(SAMPLES_DIR|REAL_)/
 
-/** Each file under a folder with its size and time; nothing for a value that is not a folder. */
-function listing(target) {
-  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) return []
-  return fs
-    .readdirSync(target, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile())
-    .map((e) => {
-      const file = path.join(e.parentPath, e.name)
-      const st = fs.statSync(file)
-      return `${path.relative(target, file)}|${st.size}|${Math.round(st.mtimeMs)}`
-    })
-    .sort()
+/**
+ * Each file under a folder with its size and time, links and junctions followed and noted; nothing for a value
+ * that is not a folder. Throws if anything in it cannot be read (a locked or vanishing file, a broken link).
+ */
+function listing(target, fsys) {
+  try {
+    if (!fsys.statSync(target).isDirectory()) return []
+  } catch (e) {
+    if (e.code === 'ENOENT') return []
+    throw e
+  }
+  const out = []
+  const walk = (dir, rel, above) => {
+    // A link back to a folder we are inside would never end.
+    const real = fsys.realpathSync(dir)
+    if (above.has(real)) return
+    const inside = new Set(above).add(real)
+    for (const e of fsys.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name)
+      const name = rel ? `${rel}/${e.name}` : e.name
+      if (e.isSymbolicLink()) out.push(`${name}|link|${fsys.realpathSync(p)}`)
+      const st = fsys.statSync(p)
+      if (st.isDirectory()) walk(p, name, inside)
+      else out.push(`${name}|${st.size}|${Math.round(st.mtimeMs)}`)
+    }
+  }
+  walk(target, '', new Set())
+  return out.sort()
 }
 
 /**
  * A hash of what a test run depends on besides the commit: the installed packages, the Node version, .env (the
- * test setup loads it), and the variables that point tests at real assets, with what those folders hold. Null
- * when the installed packages cannot be read, which shares nothing.
+ * test setup loads it), and the variables that point tests at real assets, set outside or in .env, with what those
+ * folders hold. Null when any of it cannot be read, which shares nothing and counts as changed.
  */
-export function environmentHash(root = '.', env = process.env) {
-  const read = (name) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8') : null)
-  const installed = read('node_modules/.package-lock.json')
-  if (installed === null) return null
-  const picked = Object.keys(env)
-    .filter((name) => INPUT_VARS.test(name) && env[name])
-    .sort()
-    .map((name) => [name, env[name], listing(env[name])])
-  return createHash('sha256').update(JSON.stringify([installed, process.version, read('.env'), picked])).digest('hex')
+export function environmentHash(root = '.', env = process.env, fsys = fs) {
+  try {
+    const read = (name) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8') : null)
+    const installed = read('node_modules/.package-lock.json')
+    if (installed === null) return null
+    const dotenv = read('.env')
+    const picked = [...Object.entries(env), ...Object.entries(parseEnv(dotenv ?? ''))]
+      .filter(([name, value]) => INPUT_VARS.test(name) && value)
+      .sort((a, b) => (`${a[0]}=${a[1]}` < `${b[0]}=${b[1]}` ? -1 : 1))
+      .map(([name, value]) => [name, value, listing(path.resolve(root, value), fsys)])
+    return createHash('sha256').update(JSON.stringify([installed, process.version, dotenv, picked])).digest('hex')
+  } catch (e) {
+    console.warn(`gate: could not read the test environment (${e.code ?? e.name}); no pass is shared`)
+    return null
+  }
 }
 
 /** Shared passes are lines of "commit environment". Only those of this environment count. */

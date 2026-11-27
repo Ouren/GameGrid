@@ -30,6 +30,10 @@ under `electron/` or `.github/` included), a missing baseline, and a full run.
   `electron/`, `src/storage/`, the test helpers and the map, and either version of the map is enough for that. Apart
   from those, GitHub now also applies the map at its baseline, runs everything for a path either version does not know,
   and runs the added `unitAlways` tests.
+- For a pull request, or a push to a branch other than `main`, GitHub also reads the target branch's map where this
+  branch left it, and runs everything for whatever that map ran everything for. So no series of pushes to a branch can
+  take a path off those lists. If that map cannot be read, everything runs. Pushes to `main` itself have no such second
+  map. A release tag runs the full suite in any case.
 
 Shared code under `src/` that no narrower area names selects **every e2e spec**; unit tests still follow imports.
 
@@ -49,7 +53,9 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
   clean (no uncommitted or untracked files; the message names what blocked it) at the start and at the end, and HEAD
   did not move. A gate compares with the pass in its history that has the fewest commits since: this checkout's own,
   or another worktree's if it ran with the same installed packages, Node version, `.env` and real-asset variables
-  (with what those folders hold). With none, everything runs.
+  (with what those folders hold). With none, everything runs. Those variables count whether set outside or in `.env`.
+  Links and junctions are followed. A folder is compared by each file's path, size and modification time, not its
+  content, so a change that keeps all three is not seen. If any of it cannot be read, no pass is shared.
 - **The package is reused** in a changed-only run only if the gate built it: everything that goes into it hashes the
   same, it is that very build (by its build id), and `.next` still is too. `npm run package:dir` forgets the gate's
   note, so a package built by hand is never reused. The license check and the packaged smoke test run either way. A
