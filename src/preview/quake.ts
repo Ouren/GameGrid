@@ -20,7 +20,8 @@ import { isCodeFile } from '@/lib/codeFiles'
 import type { FileAccess, FileDoc } from '@/storage/fileAccess'
 
 import { deadline, within, YIELD_MS } from './quakeDeadline'
-import { findQuakePalette, findQuakeTextureFiles, QUAKE_WAD_LOOKUP, type QuakeTextureFiles } from './quakeWads'
+import { chosenPalette, QUAKE_PALETTE_CHOICE_MS, type ChosenPalette } from './quakePaletteChoice'
+import { findQuakePalette, findQuakeTextureFiles, QUAKE_WAD_LOOKUP, type QuakePaletteFile, type QuakeTextureFiles } from './quakeWads'
 import type { PreviewSource } from './types'
 
 export { deadline, within } from './quakeDeadline'
@@ -279,17 +280,27 @@ async function textures(payload: Payload, access: FileAccess, map: MapFile, name
 const rawUrl = (id: Id) => `/files/${id}/raw`
 
 type MapSource = Extract<PreviewSource, { kind: 'quake-map' }>
-type WadFields = Pick<MapSource, 'wads' | 'paletteUrl' | 'paletteUnsearched' | 'missingWads' | 'unsearchedWads' | 'wadSearchStopped'>
+type PaletteFields = Pick<MapSource, 'paletteUrl' | 'paletteUnsearched' | 'paletteWrongSize' | 'paletteProject' | 'paletteChoice'>
+type WadFields = Pick<MapSource, 'wads' | 'missingWads' | 'unsearchedWads' | 'wadSearchStopped'> & PaletteFields
+
+/** What the source says of the palette: the project's chosen one, or else what the search found. */
+function paletteFields(chosen: ChosenPalette, found: QuakePaletteFile): PaletteFields {
+  const out: PaletteFields = { ...chosen.fields }
+  if (chosen.fileRecordId !== undefined) return { ...out, paletteUrl: rawUrl(chosen.fileRecordId) }
+  if (found.state === 'found') return { ...out, paletteUrl: rawUrl(found.fileRecordId) }
+  if (found.state === 'unsearched') out.paletteUnsearched = true
+  if (found.wrongSize) out.paletteWrongSize = found.wrongSize
+  return out
+}
 
 const NO_WADS: QuakeTextureFiles = { wads: [], missing: [], unsearched: [], refused: [], stoppedEarly: false, palette: { state: 'none' } }
 
 /** What the browser needs to read the map's WADs: app routes and file names, nothing else. */
-async function wadFields(access: FileAccess, map: MapFile, data: Record<string, unknown>, totalMs: number, leftMs: number): Promise<WadFields> {
-  // A map that lists no WAD has no use for a palette either, so nothing is looked for.
-  const listed: unknown[] = Array.isArray(data.wads) ? data.wads : []
+async function wadFields(access: FileAccess, map: MapFile, data: Record<string, unknown>, chosen: ChosenPalette | null, totalMs: number, leftMs: number): Promise<WadFields> {
+  const listed = listedWads(data)
   // At most half of the request's time, so that loose images always have theirs, and never more than
   // is left of it: the search has a clock of its own, which must not outlast the request's.
-  const found = listed.length === 0 ? NO_WADS : await findQuakeTextureFiles(access, map, data, { totalMs: Math.min(QUAKE_WAD_LOOKUP.totalMs, totalMs / 2, leftMs) })
+  const found = listed.length === 0 ? NO_WADS : await findQuakeTextureFiles(access, map, data, { totalMs: Math.min(QUAKE_WAD_LOOKUP.totalMs, totalMs / 2, leftMs) }, { skipPalette: chosen?.fileRecordId !== undefined })
   // A name that is not a .wad file name is never looked for, so it was not searched either.
   const notSearched = new Set([...found.unsearched, ...found.refused])
   // The first place in the list where a WAD may be that nobody looked at.
@@ -300,10 +311,11 @@ async function wadFields(access: FileAccess, map: MapFile, data: Record<string, 
     unsearchedWads: listed.filter((name): name is string => typeof name === 'string' && notSearched.delete(name)),
   }
   if (found.stoppedEarly) out.wadSearchStopped = true
-  if (found.palette.state === 'found') out.paletteUrl = rawUrl(found.palette.fileRecordId)
-  else if (found.palette.state === 'unsearched') out.paletteUnsearched = true
-  return out
+  return chosen ? { ...out, ...paletteFields(chosen, found.palette) } : out
 }
+
+/** A map that lists no WAD has no use for a palette either, so nothing about one is looked at. */
+const listedWads = (data: Record<string, unknown>): unknown[] => (Array.isArray(data.wads) ? data.wads : [])
 
 // ------------------------------------------------------------------ the sources
 
@@ -335,8 +347,11 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
     if (!total.aborted) return none('preview unavailable')
   }
 
+  // A small part of the request's time: the searches after it keep theirs.
+  const chosen = listedWads(data).length === 0 ? null : await chosenPalette(payload, file.sourceId, Math.min(QUAKE_PALETTE_CHOICE_MS, totalMs / 4), total)
+
   // First: WAD textures come before loose images, and this search is small.
-  const wads = await wadFields(access, file, data, totalMs, total.aborted ? 0 : Math.max(0, totalMs - (performance.now() - started)))
+  const wads = await wadFields(access, file, data, chosen, totalMs, total.aborted ? 0 : Math.max(0, totalMs - (performance.now() - started)))
 
   const listed = Array.isArray(data.textures) ? data.textures.slice(0, QUAKE_TEXTURE_LOOKUP.names) : []
   const names = [...new Set(listed.flatMap((t) => textureRefName(record(t)?.name) ?? []))]
@@ -362,7 +377,8 @@ export async function quakeMapSource(payload: Payload, file: MapFile, deps: Quak
 /**
  * The texture sheet of a `.wad` (a present, non-code record with the extension `wad`). The browser
  * reads the WAD by ranges, so its size needs no cap of its own: what is asked for and what is
- * decoded are capped there. The palette is looked for from the WAD's own folder.
+ * decoded are capped there. The palette is the one chosen for the project that owns the WAD's folder;
+ * without a usable one it is looked for from that folder.
  */
 export async function quakeWadSource(payload: Payload, file: MapFile, deps: QuakePreviewDeps = {}): Promise<PreviewSource> {
   if (deps.inCompare) return none('WAD texture sheets are not available in Compare yet')
@@ -375,9 +391,7 @@ export async function quakeWadSource(payload: Payload, file: MapFile, deps: Quak
 
   const { access } = deps
   if (!access) return none('preview unavailable')
-  const palette = await findQuakePalette(access, file)
-  const out: Extract<PreviewSource, { kind: 'quake-wad' }> = { kind: 'quake-wad', name: file.name, url: rawUrl(file.id), fileRecordId: file.id }
-  if (palette.state === 'found') out.paletteUrl = rawUrl(palette.fileRecordId)
-  else if (palette.state === 'unsearched') out.paletteUnsearched = true
-  return out
+  const chosen = await chosenPalette(payload, file.sourceId, QUAKE_PALETTE_CHOICE_MS)
+  const searched: QuakePaletteFile = chosen.fileRecordId === undefined ? await findQuakePalette(access, file) : { state: 'none' }
+  return { kind: 'quake-wad', name: file.name, url: rawUrl(file.id), fileRecordId: file.id, ...paletteFields(chosen, searched) }
 }

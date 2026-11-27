@@ -13,7 +13,7 @@ import * as THREE from 'three'
 
 import { QUAKE_LIMITS } from '@/engine/quake/limits'
 import { pickFilter, type PickFilter } from '@/engine/quake/pick'
-import { defaultView, type ViewerItem, type ViewerNoticeKind, type ViewerScene } from '@/engine/quake/viewerScene'
+import { defaultView, type ViewerItem, type ViewerScene } from '@/engine/quake/viewerScene'
 import type { PreviewSource } from '@/preview/types'
 import { defaultViewport, type ViewportPrefs } from '@/preview/viewport'
 
@@ -34,6 +34,7 @@ import { TextureSheetPanel } from './TextureSheetPanel'
 import { useFly, type Fly } from './useFly'
 import { brightnessFilter, ViewModeControls } from './ViewModeControls'
 import { PaletteBanner } from './WadNoteList'
+import { VIEWER_NOTICES } from './viewerNotices'
 import { mapWadNotes, paletteBanner, type WadNote } from './wadNotes'
 
 type MapSource = Extract<PreviewSource, { kind: 'quake-map' }>
@@ -247,18 +248,6 @@ const backgroundCss = (b: ViewportPrefs['background']) => (b.mode === 'solid' ? 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-const NOTICES: Record<ViewerNoticeKind, (n: number) => string> = {
-  'approximate-uv': (n) => `Texture alignment is approximate on ${plural(n, 'face')} in the Standard format.`,
-  patches: (n) => `${plural(n, 'patch', 'patches')} not drawn.`,
-  'brush-primitives': (n) => `${plural(n, 'brush primitive')} not drawn.`,
-  'invalid-brushes': (n) => `${plural(n, 'invalid brush', 'invalid brushes')} not drawn.`,
-  'partial-time': (n) => `Partial preview: reading the map took too long, so ${plural(n, 'brush', 'brushes')} are not drawn.`,
-  'partial-work': (n) => `Partial preview: the map is too complex, so ${plural(n, 'brush', 'brushes')} are not drawn.`,
-  'partial-vertices': (n) => `Partial preview: the map is too large, so ${plural(n, 'brush', 'brushes')} are not drawn.`,
-  outliers: (n) => `${plural(n, 'brush lies', 'brushes lie')} far from the rest of the level, and may be outside the view.`,
-  'markers-truncated': (n) => `Too many point entities: ${n} have no marker.`,
-}
-
 /** How many layers and groups hold this one, as far as it matters for indenting. */
 function depthOf(item: ViewerItem, byEntity: ReadonlyMap<number, ViewerItem>): number {
   let depth = 0
@@ -314,7 +303,7 @@ function Notes({ source, scene, wadNotes }: { source: MapSource; scene: ViewerSc
       <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
         {scene.notices.map((notice) => (
           <li key={notice.kind} data-notice={notice.kind}>
-            {NOTICES[notice.kind](notice.count)}
+            {VIEWER_NOTICES[notice.kind](notice.count)}
           </li>
         ))}
         {wadNotes.map((note, i) => (
@@ -374,7 +363,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const spawns = scene.spawns.length
 
   const wadNotes = useMemo(() => mapWadNotes(source, preview.wad), [source, preview])
-  const banner = preview.wad ? paletteBanner(preview.wad.palette, source.paletteUnsearched === true, 'map', preview.wad.textures.some((t) => t.colours === 'placeholder')) : null
+  const banner = preview.wad ? paletteBanner(preview.wad.palette, source.paletteUnsearched === true, 'map', preview.wad.textures.some((t) => t.colours === 'placeholder'), source) : null
   const view = useMemo<LevelView>(() => ({ hidden, highlight, showTools, showSky, showMarkers }), [hidden, highlight, showTools, showSky, showMarkers])
   // The cut is the orbit view's: flying, it would take the roof off the room you are in. The setting is kept.
   const ceiling = cut && mode === 'orbit' ? height : null
@@ -401,7 +390,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
 
   return (
     <div data-testid="quake-viewer" ref={rootRef}>
-      <PaletteBanner text={banner} />
+      <PaletteBanner message={banner} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
         <div
           ref={viewportRef}

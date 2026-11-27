@@ -8,6 +8,7 @@ import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { NamingSettings } from './NamingSettings'
+import { QuakePaletteSettings } from './QuakePaletteSettings'
 import { TaskSettings } from './TaskSettings'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
@@ -68,6 +69,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
               ['h-viewport', '3D viewport'],
               ['h-tasks', 'Tasks'],
               ['h-naming', 'Naming'],
+              ['h-quake-palette', 'Quake palette'],
               ['h-cf', 'Custom fields'],
               ['h-hl', 'Highlights'],
               ['h-gh', 'GitHub'],
@@ -236,6 +238,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
+
+      {project ? <QuakePaletteSettings project={project} /> : null}
 
       <FieldDefinitionsSettings />
 

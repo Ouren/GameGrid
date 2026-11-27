@@ -9,7 +9,7 @@ import type { Payload } from 'payload'
 import { quakeMapSource, quakeWadSource, type QuakePreviewDeps } from './quake'
 import type { PreviewSource } from './types'
 
-export type { PreviewSource } from './types'
+export type { PreviewSource, QuakePaletteFields, QuakePaletteProblem } from './types'
 export type { QuakePreviewDeps as PreviewDeps } from './quake'
 export { mapGltfUri } from './uri'
 
