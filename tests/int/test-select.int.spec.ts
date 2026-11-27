@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import {
   describesPackage, dirtyReason, environmentHash, inputsHash, mayRecord, nearestPass, passesFor, reuseVerdict, SOURCES, timingReport, withPass,
 } from '../../scripts/gate.mjs'
-import { packageDir } from '../../scripts/package-dir.mjs'
+import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
 import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, targetBranch, targetMapAt, loadMap, pickBaseline, refPlan, runsPath, select } from '../../scripts/test-select.mjs'
 
@@ -427,8 +427,37 @@ describe('what a reused package must match', () => {
     }
   })
 
-  it('never lets npx download a builder', () => {
-    expect(fs.readFileSync('scripts/package-dir.mjs', 'utf8')).toContain("spawnSync(bin, ['--no', 'electron-builder'")
+  const OUT = path.join('release', '20260101000000')
+  const cli = path.resolve('node_modules', 'electron-builder', 'cli.js')
+
+  it('hands node the installed electron-builder with exactly these arguments, through no shell and no npx', () => {
+    const calls: unknown[][] = []
+    const status = runBuilder(OUT, ((...call: unknown[]) => (calls.push(call), { status: 3 })) as never)
+    expect(status).toBe(3)
+    expect(calls).toEqual([
+      [process.execPath, [expect.any(String), '--dir', '--publish', 'never', `-c.directories.output=${OUT}`], { stdio: 'inherit' }],
+    ])
+    expect(fs.realpathSync(builderCommand(OUT).args[0]!)).toBe(fs.realpathSync(cli))
+  })
+
+  it("passes electron-builder's own strict parser, with publish and the output folder as meant", async () => {
+    // The parser and options its command line uses (out/cli/cli.js), without building anything.
+    const { createYargs, configureBuildCommand } = await import('electron-builder/out/builder')
+    const parse = (args: string[]) =>
+      createYargs()
+        .command(['build', '*'], 'Build', configureBuildCommand)
+        .strict()
+        .exitProcess(false)
+        .fail((message: string, error: Error) => {
+          throw error ?? new Error(message)
+        })
+        .parse(args) as unknown as Record<string, unknown>
+    const parsed = parse(builderCommand(OUT).args.slice(1))
+    expect(parsed.publish).toBe('never')
+    expect(parsed.dir).toBe(true)
+    expect(JSON.stringify([parsed.c, parsed.config])).toContain(JSON.stringify({ directories: { output: OUT } }))
+    // The failure this replaces: "--publish" lost on the way, leaving a stray "never".
+    expect(() => parse(['--dir', 'never'])).toThrow(/never/)
   })
 })
 

@@ -5,6 +5,7 @@
 // 300 MB each) and slow down every later build. Removal failures (a locked file) are skipped.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -34,14 +35,19 @@ function prune(release) {
   }
 }
 
-// "--no": only the installed electron-builder. Without it, npx downloads one when none is installed.
-function runBuilder(out) {
-  const bin = process.platform === 'win32' ? 'npx.cmd' : 'npx'
-  const r = spawnSync(bin, ['--no', 'electron-builder', '--dir', '--publish', 'never', `-c.directories.output=${out}`], {
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-  })
-  return r.status ?? 1
+/**
+ * The command that packages into `out`: node running the installed electron-builder. No npx and no shell, so
+ * every argument arrives as written (through "npx --no" on Windows, "--publish" was lost), and a missing builder
+ * is an error, never a download.
+ */
+export function builderCommand(out) {
+  const cli = path.join(path.dirname(createRequire(import.meta.url).resolve('electron-builder/package.json')), 'cli.js')
+  return { file: process.execPath, args: [cli, '--dir', '--publish', 'never', `-c.directories.output=${out}`] }
+}
+
+export function runBuilder(out, spawn = spawnSync) {
+  const { file, args } = builderCommand(out)
+  return spawn(file, args, { stdio: 'inherit' }).status ?? 1
 }
 
 /** Packages into root/release and returns the exit status. `run` builds into the folder it is given. */
