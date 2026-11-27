@@ -6,6 +6,7 @@ import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { handlePutSchema } from '@/naming/http'
+import { updateProjectSetting } from '@/storage'
 import { setTaskSettings } from '@/tasks/actions'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
@@ -58,4 +59,13 @@ describe.skipIf(process.env.GG_SINGLE_WRITER === 'off')('saving project settings
     await Promise.all([ok(setAfterScan(id, 'naming', true)), ok(setAfterScan(id, 'large-files', true))])
     expect(((await settingsOf(id)).audits as { afterScan: string[] }).afterScan.sort()).toEqual(['large-files', 'naming'])
   }, 60_000)
+})
+
+describe('removing a setting', () => {
+  it.each(['a value', 'an updater'])('undefined, given as %s, removes the key and keeps the others', async (how) => {
+    const id = await newProject({ other: 1, quakePalette: { fileRecordId: 5 } })
+    await updateProjectSetting(payload, id, 'quakePalette', how === 'a value' ? undefined : () => undefined)
+    // Exactly: no key left behind, not even one holding null.
+    expect(await settingsOf(id)).toStrictEqual({ other: 1 })
+  })
 })

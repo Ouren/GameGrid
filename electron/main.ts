@@ -16,6 +16,7 @@ import { createGithubBroker, type MainGithubBroker } from '../src/desktop/github
 import { createClientIdSetting } from '../src/desktop/githubClientId'
 import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
+import { singleWriterEnabled } from '../src/lib/writerMode'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
 import { healthOrExit, startupFailure } from './startup'
@@ -107,6 +108,10 @@ async function waitForHealth(base: string, timeoutMs = 90_000): Promise<Record<s
 }
 
 async function startServer(): Promise<string> {
+  // The server inherits this process's environment. A switch it must refuse is refused here, where
+  // the user can be told: the server would only fail every request until the health wait ran out.
+  singleWriterEnabled({ NODE_ENV: 'production', GG_SINGLE_WRITER: process.env.GG_SINGLE_WRITER })
+
   const userData = app.getPath('userData')
   const logDir = path.join(userData, 'logs')
   fs.mkdirSync(logDir, { recursive: true })
@@ -498,13 +503,12 @@ if (!app.requestSingleInstanceLock()) {
       createWindow(base)
       startPosterLoop(base)
     } catch (err) {
-      if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err) }, null, 2))
+      const box = startupFailure(err, serverLogFile())
+      // Smoke mode has no one to click a box away, so it records what the box would say.
+      if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err), startupBox: box }, null, 2))
       console.error(err)
-      // Without this the app would just vanish. Not in smoke mode, which has no one to click it away.
-      if (!smokeOut) {
-        const { title, message } = startupFailure(err, serverLogFile())
-        dialog.showErrorBox(title, message)
-      }
+      // Without this the app would just vanish.
+      if (!smokeOut) dialog.showErrorBox(box.title, box.message)
       app.exit(1)
     }
   })

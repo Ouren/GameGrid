@@ -1,6 +1,7 @@
 // Launches the packaged (unpacked --dir) app in smoke mode with a throwaway userData folder,
 // then checks that it served Next, did a Payload write/read round trip, and runs with WAL
-// and busy_timeout. Exit code 0 means the step-1 packaging gate passed.
+// and busy_timeout. Then launches it with GG_SINGLE_WRITER=off, which must refuse to start and say
+// why. Exit code 0 means the step-1 packaging gate passed.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -60,10 +61,43 @@ child.on('exit', () => {
     // Remote Markdown is only ever parsed in this worker (src/tasks/markdownBody.ts).
     'Markdown worker loads and formats': r.markdownWorker?.ok === true,
   }
-  let failed = false
-  for (const [k, v] of Object.entries(checks)) {
-    console.log(`${v ? 'PASS' : 'FAIL'}  ${k}`)
-    if (!v) failed = true
-  }
-  process.exit(failed ? 1 : 0)
+  let failed = !report(checks)
+  void refusesWriterOff().then((passed) => process.exit(failed || !passed ? 1 : 0))
 })
+
+function report(checks) {
+  for (const [k, v] of Object.entries(checks)) console.log(`${v ? 'PASS' : 'FAIL'}  ${k}`)
+  return Object.values(checks).every(Boolean)
+}
+
+/** With the single writer switched off the app must stop at once and tell the user what to remove. */
+function refusesWriterOff() {
+  const userData = path.join(tmp, 'userData-writer-off')
+  const result = path.join(tmp, 'result-writer-off.json')
+  const refused = spawn(exe, [], {
+    env: { ...process.env, GG_SINGLE_WRITER: 'off', GG_SMOKE_OUT: result, GG_USER_DATA: userData },
+    stdio: 'inherit',
+  })
+  // Well under the app's 90 s health wait: a refusal must not look like a hang.
+  let hung = false
+  const limit = setTimeout(() => {
+    hung = true
+    refused.kill()
+  }, 30_000)
+  return new Promise((resolve) => {
+    refused.on('exit', (code) => {
+      clearTimeout(limit)
+      const r = fs.existsSync(result) ? JSON.parse(fs.readFileSync(result, 'utf8')) : {}
+      console.log(JSON.stringify(r, null, 2))
+      resolve(
+        report({
+          'writer off: stops within 30 s': !hung,
+          'writer off: exits with a failure': code !== 0,
+          'writer off: the startup box names GG_SINGLE_WRITER and says to remove it':
+            r.startupBox?.title === 'GameGrid could not start' && /GG_SINGLE_WRITER=off[\s\S]*Remove it/.test(r.startupBox.message),
+          'writer off: no database was created': !fs.existsSync(path.join(userData, 'gamegrid.db')),
+        }),
+      )
+    })
+  })
+}
