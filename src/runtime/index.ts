@@ -188,6 +188,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
         lastScanAt: new Date().toISOString(),
         ...(results.some((r) => r.error) ? { error: 'a repository could not be read' } : {}),
       }
+      if (!stopped) publishStatus() // the repository list on /sources reloads
     })
     outstanding.add(handle)
     handle.promise.then(

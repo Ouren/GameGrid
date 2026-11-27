@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 import type { PickFilter } from '@/engine/quake/pick'
 import { VIEWER_UNIT, type ViewerScene } from '@/engine/quake/viewerScene'
+import { registerFlush } from '@/prefs/flushRegistry'
 import type { ViewportPrefs } from '@/preview/viewport'
 
 import { useViewportPrefs } from '../useViewportPrefs'
@@ -111,6 +112,8 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
     hooksRef.current = written
     const saver = createDeferredSave<FlySettings>((fly) => targetRef.current.save?.({ ...targetRef.current.base, fly }), FLY.saveDelayMs)
     saverRef.current = saver
+    // Quitting runs no cleanup: the desktop app asks for a waiting speed through the registry.
+    const unregisterFlush = registerFlush(saver.flush)
     const unbind = bindFly(controller, browserFlyDom(viewport), (event) => {
       if (event.type === 'draw') {
         // Never while the preview is hidden. No React state here: a mouse sends many of these.
@@ -135,6 +138,7 @@ export function useFly(scene: ViewerScene, prefs: ViewportPrefs, rootRef: RefObj
       unbind()
       written.dispose()
       // A speed still waiting is saved when the viewer goes.
+      unregisterFlush()
       saver.flush()
       hooksRef.current = null
       saverRef.current = null

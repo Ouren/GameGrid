@@ -54,12 +54,15 @@ describe('Payload on SQLite', () => {
       ],
       { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] },
     )
+    // Listened for from the start: the writer thread leaves this thread free while create() waits, so
+    // the locker can exit before create() resolves.
+    const exited = new Promise((r) => locker.on('exit', r))
     await new Promise<void>((resolve, reject) => {
       locker.stdout!.on('data', (d) => String(d).includes('locked') && resolve())
       locker.on('exit', (code) => reject(new Error(`locker exited early: ${code}`)))
     })
     const doc = await payload.create({ collection: 'projects', data: { name: 'while locked' } })
     expect(doc.name).toBe('while locked')
-    await new Promise((r) => locker.on('exit', r))
+    await exited
   })
 })

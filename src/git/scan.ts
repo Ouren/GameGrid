@@ -25,42 +25,88 @@ export function explicitRefs(message: string): string[] {
   return [...new Set([...message.matchAll(EXPLICIT)].map((m) => `${m[1]}-${Number(m[2])}`))]
 }
 
-type Ctx = { fs: PromiseFsClient; dir: string; gitdir: string }
-const ctxOf = (h: GitFsHandle, loc: RepoLocation): Ctx => ({ fs: h.fs as PromiseFsClient, dir: loc.workDir, gitdir: loc.commondir })
+/** `cache` is shared by every call of one read: without it isomorphic-git parses the pack index again each time. */
+type Ctx = { fs: PromiseFsClient; dir: string; gitdir: string; cache: object }
+const ctxOf = (h: GitFsHandle, loc: RepoLocation): Ctx => ({ fs: h.fs as PromiseFsClient, dir: loc.workDir, gitdir: loc.commondir, cache: {} })
 
-async function changedPaths(c: Ctx, oid: string, parent: string | null, cap: number): Promise<{ paths: string[]; truncated: boolean }> {
+type TreeEntry = Awaited<ReturnType<typeof git.readTree>>['tree'][number]
+type Tree = Map<string, TreeEntry>
+
+/**
+ * Bounded by the total number of entries held, not the number of trees: in a game repo one flat
+ * asset folder can have tens of thousands of entries and a new version in most commits.
+ */
+export const TREE_MEMO_ENTRIES = 200_000
+
+/**
+ * Trees already read: a commit's tree is read again as its child's parent. The least recently
+ * used go first; a tree bigger than the whole cap is not kept.
+ */
+export function createTreeMemo(maxEntries: number = TREE_MEMO_ENTRIES) {
+  const trees = new Map<string, Tree>()
+  let held = 0
+  let peak = 0
+  let hits = 0
+  return {
+    get(oid: string): Tree | undefined {
+      const tree = trees.get(oid)
+      if (tree) {
+        hits++
+        trees.delete(oid)
+        trees.set(oid, tree) // now the newest
+      }
+      return tree
+    },
+    set(oid: string, tree: Tree): void {
+      if (trees.has(oid) || tree.size > maxEntries) return
+      for (const [old, dropped] of trees) {
+        if (held + tree.size <= maxEntries) break
+        trees.delete(old)
+        held -= dropped.size
+      }
+      trees.set(oid, tree)
+      held += tree.size
+      peak = Math.max(peak, held)
+    },
+    /** Entries held now, the most ever held, and reads saved. */
+    stats: () => ({ held, peak, hits, trees: trees.size }),
+  }
+}
+export type TreeMemo = ReturnType<typeof createTreeMemo>
+
+/**
+ * Files that differ between two trees (a null side is an empty tree). A subtree is read only when
+ * its id differs. git.walk isn't used here: it reads every child tree before the caller can skip it,
+ * which in a project with many folders costs hundreds of reads for each commit.
+ */
+async function changedPaths(c: Ctx, memo: TreeMemo, tree: string, parentTree: string | null, cap: number): Promise<{ paths: string[]; truncated: boolean }> {
   const paths: string[] = []
   let truncated = false
-  const add = (p: string) => {
-    if (paths.length >= cap) truncated = true
-    else paths.push(p)
+  const entries = async (oid: string | null): Promise<Tree> => {
+    if (oid === null) return new Map()
+    let found = memo.get(oid)
+    if (!found) {
+      found = new Map((await git.readTree({ ...c, oid })).tree.map((e) => [e.path, e]))
+      memo.set(oid, found)
+    }
+    return found
   }
-  if (parent === null) {
-    await git.walk({
-      ...c,
-      trees: [git.TREE({ ref: oid })],
-      map: async (p, [b]) => {
-        if (truncated) return null
-        if (p === '.') return undefined
-        if ((await b?.type()) === 'blob') add(p)
-        return undefined
-      },
-    })
-  } else {
-    await git.walk({
-      ...c,
-      trees: [git.TREE({ ref: parent }), git.TREE({ ref: oid })],
-      map: async (p, [a, b]) => {
-        if (truncated) return null
-        if (p === '.') return undefined
-        const [ao, bo] = [await a?.oid(), await b?.oid()]
-        if (ao === bo) return null // same subtree or same file: nothing below changed
-        const [at, bt] = [await a?.type(), await b?.type()]
-        if (at === 'blob' || bt === 'blob') add(p) // added, removed, changed, or type swapped
-        return undefined
-      },
-    })
+  const visit = async (before: string | null, after: string | null, prefix: string): Promise<void> => {
+    const [a, b] = [await entries(before), await entries(after)]
+    for (const name of [...new Set([...a.keys(), ...b.keys()])].sort()) {
+      if (truncated) return
+      const [x, y] = [a.get(name), b.get(name)]
+      if (x && y && x.oid === y.oid && x.type === y.type) continue // nothing below changed
+      const path = prefix + name
+      if (x?.type === 'blob' || y?.type === 'blob') {
+        if (paths.length >= cap) truncated = true // added, removed, changed, or type swapped
+        else paths.push(path)
+      }
+      const [from, to] = [x?.type === 'tree' ? x.oid : null, y?.type === 'tree' ? y.oid : null]
+      if (from !== null || to !== null) await visit(from, to, path + '/')
+    }
   }
+  await visit(parentTree, tree, '')
   return { paths, truncated }
 }
 
@@ -126,7 +172,7 @@ export async function readRefs(h: GitFsHandle, loc: RepoLocation): Promise<RepoR
 export async function readRepo(
   h: GitFsHandle,
   loc: RepoLocation,
-  opts: { known?: ReadonlySet<string>; limits?: Partial<GitLimits> } = {},
+  opts: { known?: ReadonlySet<string>; limits?: Partial<GitLimits>; treeMemo?: TreeMemo } = {},
 ): Promise<RepoSnapshot> {
   const lim: GitLimits = { ...DEFAULT_GIT_LIMITS, ...opts.limits }
   const known = opts.known ?? new Set<string>()
@@ -134,6 +180,8 @@ export async function readRepo(
   const refs = await readRefs(h, loc)
   try {
     const seen = new Set<string>()
+    const memo = opts.treeMemo ?? createTreeMemo()
+    const trees = new Map<string, string>() // commit id -> its tree, so a parent already listed is not read again
     const commits: ScannedCommit[] = []
     let truncated = false
     const starts = refs.branches.map((b) => b.oid)
@@ -144,6 +192,7 @@ export async function readRepo(
         truncated = true
         log.length = lim.maxCommitsPerBranch
       }
+      for (const entry of log) trees.set(entry.oid, entry.commit.tree)
       for (const entry of log) {
         if (seen.has(entry.oid)) continue
         seen.add(entry.oid)
@@ -151,7 +200,8 @@ export async function readRepo(
         const parents = entry.commit.parent
         let diff = { paths: [] as string[], truncated: false }
         try {
-          diff = await changedPaths(c, entry.oid, parents[0] ?? null, lim.maxPathsPerCommit)
+          const parentTree = parents[0] ? (trees.get(parents[0]) ?? (await git.readCommit({ ...c, oid: parents[0] })).commit.tree) : null
+          diff = await changedPaths(c, memo, entry.commit.tree, parentTree, lim.maxPathsPerCommit)
         } catch {
           truncated = true // an unreadable commit is still listed, without paths
         }

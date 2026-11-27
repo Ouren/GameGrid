@@ -126,29 +126,35 @@ export async function syncRepo(
   if (existing && !opts.force && existing.refsHash === refs.refsHash) {
     return { ...base, repoId: String(existing.id), scanned: false, newCommits: 0, truncated: Boolean(existing.truncated) }
   }
+  // The repo is stored as soon as its refs are read, so it is listed while its history, which can
+  // take minutes in a big project, is still being read. refsHash and lastScanAt are written only
+  // after the commits are stored: a scan cut short is done again, never mistaken for a finished one.
+  const shown = {
+    sourceId,
+    rootRelPath: loc.rootRelPath,
+    defaultBranch: refs.defaultBranch,
+    headOid: refs.headOid,
+    branches: refs.branches,
+    tags: refs.tags,
+    originSuggestion: refs.originUrl ? parseGithubRemote(refs.originUrl) : null,
+  }
+  const doc = existing
+    ? await loose(payload).update({ collection: 'git-repos', id: existing.id, data: shown })
+    : await loose(payload).create({ collection: 'git-repos', data: shown })
+  const repoId = String(doc.id)
   let snap
   try {
     snap = await readRepo(h, loc, { known: existing ? await knownOids(payload, String(existing.id)) : new Set(), limits: opts.limits })
   } catch {
-    return { ...base, repoId: existing ? String(existing.id) : '', scanned: false, newCommits: 0, truncated: false, error: 'corrupt' }
+    return { ...base, repoId, scanned: false, newCommits: 0, truncated: false, error: 'corrupt' }
   }
-  const data = {
-    sourceId,
-    rootRelPath: loc.rootRelPath,
-    defaultBranch: snap.defaultBranch,
-    headOid: snap.headOid,
-    refsHash: snap.refsHash,
-    branches: snap.branches,
-    tags: snap.tags,
-    truncated: snap.truncated,
-    lastScanAt: now(),
-    originSuggestion: snap.originUrl ? parseGithubRemote(snap.originUrl) : null,
-  }
-  const doc = existing
-    ? await loose(payload).update({ collection: 'git-repos', id: existing.id, data })
-    : await loose(payload).create({ collection: 'git-repos', data })
-  const repoId = String(doc.id)
   const newCommits = await storeCommits(payload, repoId, sourceId, loc.rootRelPath, snap.commits, 'local')
+  await loose(payload).update({
+    collection: 'git-repos',
+    id: doc.id,
+    // What the history was read from: if refs moved meanwhile, the next check sees a difference.
+    data: { headOid: snap.headOid, branches: snap.branches, tags: snap.tags, refsHash: snap.refsHash, truncated: snap.truncated, lastScanAt: now() },
+  })
   return { ...base, repoId, scanned: true, newCommits, truncated: snap.truncated }
 }
 

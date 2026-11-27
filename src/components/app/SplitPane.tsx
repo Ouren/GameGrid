@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { createPortal } from 'react-dom'
 import { Group as PanelGroup, Panel, Separator, useGroupRef, usePanelRef } from 'react-resizable-panels'
 
+import { registerFlush } from '@/prefs/flushRegistry'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { LAYOUT_BOUNDS } from '@/prefs/schema'
 import type { LayoutRegion } from '@/prefs/schema'
@@ -156,14 +157,27 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
 
   // Save after the drag (or a collapse) ends, once, not on every frame.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current)
-    },
-    [],
-  )
-  const onLayoutChanged = (layout: Record<string, number>) => {
+  /** The save that is waiting for its timer. */
+  const pending = useRef<(() => void) | null>(null)
+  const dropPending = useCallback(() => {
     if (timer.current) clearTimeout(timer.current)
+    pending.current = null
+  }, [])
+  const runPending = useCallback(() => {
+    const due = pending.current
+    dropPending()
+    due?.()
+  }, [dropPending])
+  useEffect(() => {
+    // Quitting runs no cleanup: the desktop app asks for what is waiting through the registry.
+    const unregister = registerFlush(runPending)
+    return () => {
+      unregister()
+      dropPending()
+    }
+  }, [runPending, dropPending])
+  const onLayoutChanged = (layout: Record<string, number>) => {
+    dropPending()
     // A narrow window has nothing to remember. The window is asked directly too: on the first render the
     // media query hook still says "wide", and that mount layout must not overwrite a saved collapsed panel.
     if (narrow || window.matchMedia(NARROW_QUERY).matches || layout[sideId] === undefined) return
@@ -171,11 +185,12 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
     setCollapsed(isCollapsed)
     const size = Math.round(layout[sideId] * 10) / 10
     if (!isCollapsed) openSize.current = Math.min(b.max, Math.max(b.min, size))
-    timer.current = setTimeout(() => {
+    pending.current = () => {
       const cur = savedRef.current
       const next = isCollapsed ? { size: cur.size, collapsed: true } : { size: Math.min(b.max, Math.max(b.min, size)), collapsed: false }
       if (next.collapsed !== cur.collapsed || Math.abs(next.size - cur.size) > 0.2) set('layout', { [region]: next } as never)
-    }, 400)
+    }
+    timer.current = setTimeout(runPending, 400)
   }
 
   // Follow the saved layout when it changes from outside (Reset layout, a profile switch) and when the side
@@ -183,7 +198,7 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   useEffect(() => {
     if (narrow) {
       // A save still waiting from the wide layout is dropped with it.
-      if (timer.current) clearTimeout(timer.current)
+      dropPending()
       return
     }
     const t = setTimeout(() => {
@@ -206,7 +221,7 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
       }
     }, 0)
     return () => clearTimeout(t)
-  }, [saved.size, saved.collapsed, narrow, panel, group, sideId, layoutFor])
+  }, [saved.size, saved.collapsed, narrow, panel, group, sideId, layoutFor, dropPending])
 
   const reset = () => {
     const p = panel.current

@@ -9,6 +9,7 @@ import { LibsqlError } from '@libsql/client'
 import type { Payload } from 'payload'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import type { ThreadBackend, WriterBackend } from '@/lib/writerBackend'
 import { inTransaction } from '@/model/tx'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
@@ -72,6 +73,20 @@ function failNextCommit(code: string) {
   type Method = (...a: unknown[]) => Promise<unknown>
   const prototype = Object.getPrototypeOf((payload.db as unknown as { client: object }).client) as { execute: Method; executeMultiple: Method }
   const seen = { injected: 0 }
+  // A spy here cannot reach the writer thread: the thread takes the fault itself and leaves the
+  // transaction open in SQLite, as above. The message is posted before any statement that follows.
+  const backend = (payload.db as unknown as { client: { __ggWriterBackend?: Partial<ThreadBackend> & WriterBackend } }).client.__ggWriterBackend
+  if (backend?.injectFault) {
+    void backend.injectFault('commit', code)
+    const commit = backend.commit.bind(backend)
+    vi.spyOn(backend, 'commit').mockImplementation(() =>
+      commit().catch((e: Error) => {
+        if (e.message.includes(`injected ${code}`)) seen.injected++
+        throw e
+      }),
+    )
+    return seen
+  }
   // Both ways of sending it, so that the test does not depend on which the writer uses.
   for (const method of ['execute', 'executeMultiple'] as const) {
     const original = prototype[method]

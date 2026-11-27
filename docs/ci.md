@@ -14,8 +14,26 @@ then can affect. `scripts/test-select.mjs` decides, using the path rules in `tes
 | e2e | the specs of the changed areas, and edited specs |
 
 **Everything runs** for: the paths under `runAll` in the map (package files, TypeScript, Next, Playwright and Vitest
-config, `electron/`, the Payload config, migrations, storage, the proxy, test helpers, `.github/` and the map itself), a path
-outside `src/` that nothing in the map knows, a missing baseline, and a full run.
+config, the Payload config, migrations and the proxy), a path outside `src/` that nothing in the map knows (a new file
+under `electron/` or `.github/` included), a missing baseline, and a full run.
+
+**Narrower rules for some paths:**
+
+- Workflows and actions: only the unit tests that read them. The LGPL source list: the notices tests and their spec.
+- Each file under `electron/` has its own specs; `electron/main.ts` does not run the 3D rendering specs.
+- A helper under `tests/helpers/`: the unit tests and e2e specs that use it. One that a runner config uses, or that
+  nothing names, runs everything.
+- The map itself: its unit tests. **The map at the baseline applies too**, and what either version selects runs, so a
+  change cannot drop a test of its own files by editing the map.
+- Unit tests that read files without importing them are listed under `unitAlways`; a test fails if one is missing.
+- **GitHub's selection changes too**, because it uses the same rules. `ciRunAll` keeps its full run for `.github/`,
+  `electron/`, `src/storage/`, the test helpers and the map, and either version of the map is enough for that. Apart
+  from those, GitHub now also applies the map at its baseline, runs everything for a path either version does not know,
+  and runs the added `unitAlways` tests.
+- For a pull request, or a push to a branch other than `main`, GitHub also reads the target branch's map where this
+  branch left it, and runs everything for whatever that map ran everything for. So no series of pushes to a branch can
+  take a path off those lists. If that map cannot be read, everything runs. Pushes to `main` itself have no such second
+  map. A release tag runs the full suite in any case.
 
 Shared code under `src/` that no narrower area names selects **every e2e spec**; unit tests still follow imports.
 
@@ -30,10 +48,20 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - `npm run ci:local`: changed-only. It prints what it skips and why. Add `-- --dry-run` to only list the selection, and
   `--since=<commit>` to preview from another starting point (dry run only).
 - `npm run ci:local:full`: everything.
-- **One gate at a time per machine:** a run (not a dry run) first takes the lock, then chooses its tests. It holds `gg-gate.lock` in the temp folder, and others wait for it. A lock whose process is gone is taken over. `-- --no-lock` skips it; CI ignores it. Run any other heavy job (a packaging run, one Playwright spec) as `node scripts/gate-lock.mjs run -- <command>`.
-- The baseline is kept in the git folder (never committed). It is written only after a pass where the tree was clean (no
-  uncommitted or untracked files) at the start and at the end, and HEAD did not move.
-  Each worktree has its own. With none recorded, everything runs.
+- **One gate at a time per machine:** a run (not a dry run) first takes the lock, then chooses its tests. It holds `gg-gate.lock` in the temp folder, and others wait for it. A lock whose process is gone is taken over. `-- --no-lock` skips it; CI ignores it. Run any other heavy job (a packaging run, one Playwright spec) as `node scripts/gate-lock.mjs run -- <command>`. The command runs in the system shell, **cmd on Windows**, so a `bash -c ...` command fails there: give a program and its arguments (`node`, `npm`, `npx`), or one line in cmd's syntax.
+- **Untracked files** count as changes, so one the map does not know runs everything. Files git ignores do not count; crash dumps (`*.stackdump`) and `graphify-out/` are ignored.
+- **The baseline** is kept in the git folder (never committed). It is written only after a pass where the tree was
+  clean (no uncommitted or untracked files; the message names what blocked it) at the start and at the end, and HEAD
+  did not move. A gate compares with the pass in its history that has the fewest commits since: this checkout's own,
+  or another worktree's if it ran with the same installed packages, Node version, `.env` and real-asset variables
+  (with what those folders hold). With none, everything runs. Those variables count whether set outside or in `.env`.
+  Links and junctions are followed. A folder is compared by each file's path, size and modification time, not its
+  content, so a change that keeps all three is not seen. If any of it cannot be read, no pass is shared.
+- **The package is reused** in a changed-only run only if the gate built it: everything that goes into it hashes the
+  same, it is that very build (by its build id), and `.next` still is too. `npm run package:dir` forgets the gate's
+  note, so a package built by hand is never reused. The license check and the packaged smoke test run either way. A
+  full run always builds.
+- Each run ends with the **time per step**.
 
 ## On GitHub
 
@@ -53,6 +81,8 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - **Between releases, GitHub checks only the smoke set.** A passing run, and the baseline it sets, say nothing about
   the other e2e specs.
 - **Locally,** all selected e2e tests block `npm run ci:local`.
+- **Two at a time:** the local gate runs the specs under `twoWorkers` in the map with two Playwright workers, then the
+  others one at a time. A new spec runs alone until it is listed. `GG_E2E_WORKERS=1` runs everything one at a time.
 - **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite.
 - **macOS and Linux:** tabled by the owner on 2026-11-25. They run only in a manual run with `other_os` turned on.
 

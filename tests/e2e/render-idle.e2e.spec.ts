@@ -51,10 +51,16 @@ async function drawnDuring(ms: number): Promise<Counts> {
   return { frames: b.frames - a.frames, draws: b.draws - a.draws }
 }
 
+/** For a failure message: input, size and scroll events, and the camera and canvas size at each frame, in the last seconds. */
+const trace = (): Promise<string> => page.evaluate(() => (window as unknown as { ggTrace?: () => string }).ggTrace?.() ?? 'no trace')
+
 /** Waits for drawing to stop (half a second without a frame), then requires two seconds with none at all. */
 async function expectIdle(label: string): Promise<void> {
   await expect.poll(async () => (await drawnDuring(500)).draws, { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` }).toBe(0)
-  expect(await drawnDuring(IDLE_MS), `${label}: nothing drawn while idle`).toEqual({ frames: 0, draws: 0 })
+  const drawn = await drawnDuring(IDLE_MS)
+  const why = drawn.frames || drawn.draws ? `
+${await trace()}` : ''
+  expect(drawn, `${label}: nothing drawn while idle${why}`).toEqual({ frames: 0, draws: 0 })
 }
 
 /** The action must draw nothing at all, then or in the two seconds after it. */
@@ -98,8 +104,28 @@ test.beforeAll(async () => {
   await addFolder(page, base, 'idle-fixture', root)
   await waitSettled(page, base)
   await page.addInitScript(() => {
-    const w = window as unknown as { ggDraws: number }
+    const w = window as unknown as { ggDraws: number; ggTrace: () => string }
     w.ggDraws = 0
+    // Diagnostics only: nothing here changes what the page draws or what the tests require.
+    const log: [number, string][] = []
+    const note = (what: string) => {
+      log.push([Math.round(performance.now()), what])
+      if (log.length > 600) log.shift()
+    }
+    for (const type of ['wheel', 'pointerdown', 'pointerup', 'pointermove', 'resize', 'scroll', 'visibilitychange', 'focus', 'blur'])
+      window.addEventListener(type, (e) => note(`${type}${e.isTrusted ? '' : ' (untrusted)'} window=${innerWidth}x${innerHeight} scrollY=${Math.round(scrollY)}`), { capture: true, passive: true })
+    new MutationObserver((records) => {
+      for (const r of records) {
+        const c = r.target as HTMLCanvasElement
+        if (!c.matches?.('[data-testid="preview"] canvas')) continue
+        const box = c.getBoundingClientRect()
+        note(`${r.attributeName} frames=${c.dataset.frames} camera=${c.dataset.camera} canvas=${c.width}x${c.height} at ${box.x.toFixed(1)},${box.y.toFixed(1)}`)
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-frames', 'data-applied', 'width', 'height', 'style'] })
+    w.ggTrace = () => {
+      const from = performance.now() - 6000
+      return log.filter(([t]) => t >= from).slice(-120).map(([t, what]) => `${t} ${what}`).join(String.fromCharCode(10))
+    }
     const proto = WebGL2RenderingContext.prototype as unknown as Record<string, (...a: unknown[]) => void>
     for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
       const real = proto[name]!

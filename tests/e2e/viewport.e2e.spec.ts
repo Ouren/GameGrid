@@ -492,14 +492,15 @@ test('every preset also renders correctly when loaded fresh (saved, then the pag
 const KEY_ONLY_F: Record<string, number> = { neutral: 0.23, studio: 0.21, 'studio-softbox': 0.21, outdoor: 0.48, 'dark-turntable': 0.39 }
 const keyOnlyViolations: string[] = []
 
-test('diagnostics: the key light alone and the environment alone, per preset (?lightdebug=key | env)', async () => {
+test('diagnostics: the key light alone, per preset (?lightdebug=key; with GG_VIEWPORT_DIAG, the environment alone too)', async () => {
   test.setTimeout(300_000)
   const saved = async () => JSON.stringify(((await (await page.request.get(`${base}/profiles/current`)).json()) as { profile: { preferences: unknown } }).profile.preferences)
   await openModel()
   for (const preset of PRESETS) {
     await setPreset(preset)
     await expect.poll(saved, { timeout: 30_000, message: `${preset} to be saved` }).toContain(preset)
-    for (const mode of ['key', 'env'] as const) {
+    // The environment-only render asserts no lighting value: it is a picture for calibrating, made when asked for.
+    for (const mode of process.env.GG_VIEWPORT_DIAG ? (['key', 'env'] as const) : (['key'] as const)) {
       await openModel(`?lightdebug=${mode}`)
       await expect(page.locator('[data-viewport-preset]').first()).toHaveAttribute('data-viewport-preset', preset)
       await drawnAndStill(0)

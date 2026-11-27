@@ -225,3 +225,10 @@ Considered and not chosen:
 10. Where does the user-data folder live for the portable build versus the installed build? This decides where `settings.json` sits.
 11. Telemetry and crash reporting: none in v1, so no setting is provided. Confirm.
 12. Should "Reset all" also clear the thumbnail cache? Proposed: no, it stays a separate action.
+
+## 13. Known issues in the app
+
+Unlike the design above, these describe the app as built.
+
+- **Switching or creating a profile can drop a change made a moment before.** A panel's size is saved 400 ms after a resize, and the fly camera's speed 1 s after it is changed with the keys or the mouse wheel. Both profile actions reload the page (`ProfileGate.tsx`), which runs no cleanup, so a change still waiting then is lost. Closing the window or quitting does save it. A possible fix: wait for `window.ggFlushPrefs()` before the switch and the reload.
+- **Signing out of Windows or shutting down can lose a preference changed just before.** Electron gives the app no chance to wait for the save then.

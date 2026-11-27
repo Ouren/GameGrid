@@ -5,7 +5,7 @@
 import { sql } from '@payloadcms/db-sqlite'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Payload } from 'payload'
 
 import { duplicatesAudit } from '@/audits/duplicates'
@@ -390,6 +390,34 @@ describe('audit runs', () => {
       data: { auditId: 'duplicates', project: String(f.projectId), startedAt: new Date().toISOString(), status: 'done', counts: { error: 0, warning: 0, info: 1 }, findings: [finding], fixed: [], keys: ['k'] },
     })
     expect((await runPage(payload, doc.id, {})).findings).toEqual([finding])
+  }, 60_000)
+
+  // With the writer in its own thread, the row can be read before create() resolves.
+  it('does not call a run stopped while it is still being started', async () => {
+    const f = await project('starting', { 'a.txt': 'a' })
+    const create = payload.create.bind(payload)
+    let committed!: () => void
+    let resume!: () => void
+    const isCommitted = new Promise<void>((r) => (committed = r))
+    const held = new Promise<void>((r) => (resume = r))
+    const spy = vi.spyOn(payload, 'create').mockImplementation((async (args: Parameters<typeof create>[0]) => {
+      const doc = await create(args)
+      if (args.collection === 'audit-runs') {
+        committed()
+        await held
+      }
+      return doc
+    }) as never)
+    const pending = startAudit(payload, 'portability', f.projectId)
+    try {
+      await isCommitted
+      const seen = (await listAudits(payload, f.projectId)).find((a) => a.id === 'portability')!.lastRun
+      expect(seen).toMatchObject({ status: 'queued', error: null })
+    } finally {
+      resume()
+      spy.mockRestore()
+    }
+    await (await pending).done
   }, 60_000)
 
   it('keeps at most the newest runs', async () => {

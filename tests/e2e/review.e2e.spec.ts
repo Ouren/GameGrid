@@ -528,6 +528,10 @@ test.describe('6. creating assets and versions from the file browser', () => {
     const select = page.getByTestId('project-select')
     await expect(select).toBeVisible()
     await select.selectOption({ label: 'review-project' })
+    // The switch refreshes the list in place once it is saved. Wait for that before loading the page
+    // again: the save runs beside other requests, so a load sent during it may still show the old project.
+    await expect(page.getByTestId('version-row').filter({ hasText: 'review-asset' })).toHaveCount(1, { timeout: 30_000 })
+    await expect(page.getByTestId('version-row')).toHaveCount(1)
     await page.goto(`${base}/versions`)
     await expect(page.getByTestId('version-row')).toHaveCount(1, { timeout: 30_000 })
     await expect(page.getByTestId('version-row').filter({ hasText: 'review-asset' })).toHaveCount(1)

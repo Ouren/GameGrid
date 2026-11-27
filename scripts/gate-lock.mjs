@@ -1,6 +1,8 @@
 // One gate at a time on this machine: several running together slow each other until timing tests fail.
 // The lock is one file in the temp folder that names its holder. Used by scripts/gate.mjs, and for any other
 // heavy job:   node scripts/gate-lock.mjs run [--no-lock] -- <command> [args]
+// The command runs in the system shell, which on Windows is cmd, not bash: a "bash -c ..." command fails there.
+// Give a program and its arguments (node ..., npm ..., npx ...), or one command line in cmd's syntax.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
