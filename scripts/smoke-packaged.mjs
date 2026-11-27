@@ -63,9 +63,9 @@ child.on('exit', () => {
     // Remote Markdown is only ever parsed in this worker (src/tasks/markdownBody.ts).
     'Markdown worker loads and formats': r.markdownWorker?.ok === true,
     'server log: written, with the migrations in it': serverLog.includes('Migrated:'),
-    'server log: no terminal colour codes': !serverLog.includes(''),
+    'server log: no terminal colour codes': !serverLog.includes('\u001b'),
     // A library that cannot load a module it asks for at run time says only this (the bundler broke its require).
-    'server log: no "Couldn't load" line': !serverLog.includes("Couldn't load"),
+    'server log: no "Couldn\'t load" line': !serverLog.includes("Couldn't load"),
   }
   let failed = !report(checks)
   void refusesWriterOff().then((passed) => process.exit(failed || !passed ? 1 : 0))

@@ -19,6 +19,7 @@ import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
+import { plainText } from './plainLog'
 import { healthOrExit, startupFailure } from './startup'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
@@ -144,8 +145,10 @@ async function startServer(): Promise<string> {
       NEXT_TELEMETRY_DISABLED: '1',
     },
   })
-  server.stdout?.pipe(log)
-  server.stderr?.pipe(log)
+  // end: false, because both feed one file: the first to finish must not close it under the other's last lines (or
+  // under the exit line written below).
+  server.stdout?.pipe(plainText()).pipe(log, { end: false })
+  server.stderr?.pipe(plainText()).pipe(log, { end: false })
   server.on('message', (msg: unknown) => {
     if (!isBrokerMessage(msg)) return
     void handleBrokerMessage(githubBroker(), msg).then((reply) => server?.postMessage(reply))

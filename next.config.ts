@@ -10,7 +10,9 @@ const nextConfig: NextConfig = {
   // Payload needs a real Node server; Electron runs the standalone server.js in a utilityProcess.
   output: 'standalone',
   outputFileTracingRoot: path.resolve(dirname),
-  serverExternalPackages: ['@libsql/client', 'libsql'],
+  // exifr asks for fs and zlib with require(name). Bundled, that always fails, and it printed "Couldn't load fs" and
+  // "Couldn't load zlib" into the app log; loaded from node_modules it gets both.
+  serverExternalPackages: ['@libsql/client', 'libsql', 'exifr'],
   // Packages' own test files must not ship. pino's thread-stream publishes tests that require
   // why-is-node-running -> stackback (a dev-only tool with no license file), which the tracer follows.
   // The tracer keeps sharp's .node file but drops the libvips DLL/dylib/so next to it, so

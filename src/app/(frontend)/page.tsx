@@ -6,11 +6,14 @@ import React from 'react'
 import { listAudits } from '@/audits/run'
 import { HealthSummary } from '@/components/app/HealthSummary'
 import { MyTasksCard } from '@/components/app/MyTasks'
+import { OverviewRefresh } from '@/components/app/OverviewRefresh'
+import { auditSignature, auditsMayChange, scanSignature } from '@/components/app/overviewSignature'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { localDay } from '@/components/app/tasksView'
 import { currentProfileId, currentProject, projectHasFolders } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
+import { getRuntimeStatus } from '@/runtime/state'
 import { myTasks } from '@/tasks/query'
 
 export const dynamic = 'force-dynamic'
@@ -31,6 +34,8 @@ const CLASS_TITLE: Record<(typeof CLASSES)[number]['value'], string> = {
 
 export default async function OverviewPage() {
   const payload = await getPayload({ config: await config })
+  // Taken before the counting: a scan that finishes while it runs then makes the page count again.
+  const seen = scanSignature(getRuntimeStatus().sources)
   const sources = await payload.find({ collection: 'folder-sources', limit: 0, pagination: false, depth: 0 })
   const rows = await Promise.all(
     sources.docs.map(async (s) => {
@@ -56,6 +61,7 @@ export default async function OverviewPage() {
 
   return (
     <>
+      <OverviewRefresh seen={seen} audits={auditsMayChange(audits) ? { projectId: Number(project.id), seen: auditSignature(audits) } : undefined} />
       <PageHeader icon="home" title="Overview" hint="Your folders at a glance, with your tasks and the project's latest health checks." />
       {rows.length === 0 ? (
         <Hint>
