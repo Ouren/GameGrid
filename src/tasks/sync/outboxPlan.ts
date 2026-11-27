@@ -126,23 +126,27 @@ export function nextToSend(rows: readonly PlanRow[], now: string): PlanRow | nul
  * if a newer row for its target exists, it is `superseded` (finished, never retried), so back-off
  * or Retry can never send an older value over a newer one. Otherwise it keeps the outcome it got.
  */
-export function afterUnapplied(row: PlanRow, rows: readonly PlanRow[], outcome: 'failed' | 'unknown'): 'failed' | 'unknown' | 'superseded' {
+export function afterUnapplied<O extends 'failed' | 'unknown' | 'held'>(row: PlanRow, rows: readonly PlanRow[], outcome: O): O | 'superseded' {
+  // 'held' covers signed-out and moved outcomes (fourth review): an older row Held next to a newer one would leave two rows waiting.
   if (row.target === null) return outcome
   const newer = rows.some((o) => o.id !== row.id && o.target === row.target && o.createdAt > row.createdAt && !TERMINAL.has(o.state))
   return newer ? 'superseded' : outcome
 }
 
-export type UnknownSettlement = 'sent' | 'superseded' | 'unknown'
+export type UnknownSettlement = 'sent' | 'superseded' | 'review' | 'unknown'
 
 /**
- * An update whose outcome wasn't known, after the next read of the issue (§5.3):
- *  - GitHub shows the value it carried: it landed.
- *  - GitHub shows another value, or a newer row for the same target was sent since: it no longer
- *    matters, and the field is merged normally from its base.
- *  - Otherwise (nothing read yet): still unknown.
+ * An update whose outcome wasn't known, after the next read of the issue (§5.3, T10–T12):
+ *  - GitHub shows the value it carried: it landed (`sent`).
+ *  - It didn't land, and a newer row for the target exists: the newer row carries the edit on
+ *    (`superseded`).
+ *  - It didn't land, and no newer row exists: Held, "Not sent: review to send again" (`review`).
+ *    Never superseded, because then the edit would be silently dropped and the field shown as
+ *    Synced (lead's third review).
+ *  - Nothing read yet: still `unknown`.
  */
-export function settleUnknownUpdate(opts: { remoteKnown: boolean; remoteEqualsSent: boolean; newerSent: boolean }): UnknownSettlement {
-  if (opts.newerSent) return 'superseded'
-  if (!opts.remoteKnown) return 'unknown'
-  return opts.remoteEqualsSent ? 'sent' : 'superseded'
+export function settleUnknownUpdate(opts: { remoteKnown: boolean; remoteEqualsSent: boolean; newerRow: boolean }): UnknownSettlement {
+  if (!opts.remoteKnown) return opts.newerRow ? 'superseded' : 'unknown'
+  if (opts.remoteEqualsSent) return 'sent'
+  return opts.newerRow ? 'superseded' : 'review'
 }
