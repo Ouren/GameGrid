@@ -13,7 +13,7 @@ import * as THREE from 'three'
 
 import { QUAKE_LIMITS } from '@/engine/quake/limits'
 import { pickFilter, type PickFilter } from '@/engine/quake/pick'
-import { defaultView, type ViewerItem, type ViewerNoticeKind, type ViewerScene } from '@/engine/quake/viewerScene'
+import { defaultView, type ViewerItem, type ViewerScene } from '@/engine/quake/viewerScene'
 import type { PreviewSource } from '@/preview/types'
 import { defaultViewport, type ViewportPrefs } from '@/preview/viewport'
 
