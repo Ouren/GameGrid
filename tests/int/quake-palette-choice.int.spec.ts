@@ -127,7 +127,7 @@ function noPaths(text: string): void {
 
 interface Reply {
   status: number
-  body: { error?: string; project?: { id: number; name: string }; choice?: Record<string, unknown> | null; candidates?: Record<string, unknown>[]; more?: boolean }
+  body: { error?: string; project?: { id: number; name: string }; choice?: Record<string, unknown> | null; candidates?: Record<string, unknown>[]; more?: boolean; hasFolders?: boolean; unchecked?: Record<string, unknown>[] }
 }
 async function replyOf(res: Response): Promise<Reply> {
   const text = await res.text()
@@ -135,7 +135,7 @@ async function replyOf(res: Response): Promise<Reply> {
   expect(res.headers.get('cache-control')).toBe('no-store')
   return { status: res.status, body: JSON.parse(text) as Reply['body'] }
 }
-const get = async (project: unknown) => replyOf(await handleGetPalette(payload, new Request(urlFor(project))))
+const get = async (project: unknown, deps?: Parameters<typeof handleGetPalette>[2]) => replyOf(await handleGetPalette(payload, new Request(urlFor(project)), deps))
 const put = async (project: unknown, body: unknown, deps?: Parameters<typeof handlePutPalette>[2]) => replyOf(await handlePutPalette(payload, putRequest(project, body), deps))
 
 type Quake = Extract<PreviewSource, { kind: 'quake-map' | 'quake-wad' }>
@@ -287,24 +287,88 @@ describe('GET /quake/palette', () => {
     const db = (payload.db as unknown as { drizzle: { all(q: unknown): Promise<unknown[]> } }).drizzle
     const spy = vi.spyOn(db, 'all')
     try {
-      expect((await get(projects.empty)).body).toEqual({ project: { id: projects.empty, name: 'Project empty' }, choice: null, candidates: [], more: false })
+      expect((await get(projects.empty)).body).toEqual({ project: { id: projects.empty, name: 'Project empty' }, choice: null, candidates: [], more: false, hasFolders: false, unchecked: [] })
       expect(spy).not.toHaveBeenCalled()
     } finally {
       spy.mockRestore()
     }
   })
 
-  it('caps the list, says there is more, and reports a choice from outside it', async () => {
+  it('caps the list, says there is more, and still lists the saved choice from past the cap', async () => {
     const chosen = await stored('many', 'p/204.lmp')
     await setSettings(projects.many, { quakePalette: chosen })
     const got = await get(projects.many)
     expect(PALETTE_CANDIDATES).toBe(200)
-    expect(got.body.candidates).toHaveLength(200)
+    expect(got.body.candidates).toHaveLength(201)
     expect(got.body.more).toBe(true)
     expect(got.body.candidates![0]).toMatchObject({ relPath: 'zz/palette.lmp', selectable: true })
     expect(got.body.candidates!.every((c) => c.selectable)).toBe(true)
-    expect(got.body.candidates!.map((c) => c.fileRecordId)).not.toContain(chosen.fileRecordId)
+    expect(got.body.candidates!.at(-1)).toEqual({ fileRecordId: chosen.fileRecordId, sourceName: 'Folder many', relPath: 'p/204.lmp', size: 768, selectable: true })
     expect(got.body.choice).toEqual({ state: 'ok', fileRecordId: chosen.fileRecordId, sourceName: 'Folder many', relPath: 'p/204.lmp' })
+  })
+
+  it('lists a changed file from past the cap, so that it can be chosen again', async () => {
+    const chosen = await stored('many', 'p/204.lmp')
+    for (const value of [{ ...chosen, checksum: 'sha256:00' }, { ...chosen, sourceId: sources.a2 }]) {
+      await setSettings(projects.many, { quakePalette: value })
+      const got = await get(projects.many)
+      expect(got.body.choice).toMatchObject({ state: 'unusable', reason: 'changed' })
+      expect(got.body.candidates!.map((c) => c.fileRecordId)).toContain(chosen.fileRecordId)
+    }
+  })
+
+  it('adds no saved choice that the predicate refuses, and none twice', async () => {
+    const past = await stored('many', 'p/204.lmp')
+    for (const data of [{ status: 'missing' }, { class: 'code' }, { size: 10 }]) {
+      await setSettings(projects.many, { quakePalette: past })
+      await withRecord(past.fileRecordId, data, async () => {
+        expect((await get(projects.many)).body.candidates!.map((c) => c.fileRecordId), JSON.stringify(data)).not.toContain(past.fileRecordId)
+      })
+    }
+    // Another project's file is never listed, whatever is stored.
+    const theirs = await stored('b', 'art/theirs.lmp')
+    await setSettings(projects.many, { quakePalette: theirs })
+    expect((await get(projects.many)).body.candidates!.map((c) => c.fileRecordId)).not.toContain(theirs.fileRecordId)
+    await setSettings(projects.many, { quakePalette: await stored('many', 'zz/palette.lmp') })
+    expect((await get(projects.many)).body.candidates).toHaveLength(200)
+  })
+
+  it('gives the size of a chosen file that now has another one', async () => {
+    await setSettings(projects.a, { quakePalette: await stored('a', 'art/other.lmp') })
+    expect((await get(projects.a)).body.choice).toEqual({ state: 'unusable', reason: 'wrong-size', sourceName: 'Folder a', relPath: 'art/other.lmp', size: 10 })
+  })
+
+  /** A runtime's word on the folder sources: only the id, the state and the phase are looked at. */
+  const runtime = (...rows: [SourceKey, string, string][]) => ({
+    runtimeStatus: () => ({ sources: rows.map(([key, state, phase]) => ({ id: sources[key], state, phase }) as never) }),
+  })
+
+  it.each([
+    ['offline', 'idle', 'offline'],
+    ['offline', 'scanning', 'offline'],
+    ['error', 'idle', 'error'],
+    ['starting', 'idle', 'scanning'],
+    ['starting', 'scanning', 'scanning'],
+    ['watching', 'scanning', 'scanning'],
+    ['watching', 'idle', null],
+    ['watching', 'analyzing', null],
+  ])('says whether a folder that is %s and %s could be checked', async (state, phase, why) => {
+    const got = await get(projects.a, runtime(['a2', state, phase]))
+    expect(got.body.hasFolders).toBe(true)
+    expect(got.body.unchecked).toEqual(why ? [{ name: 'Folder a2', why }] : [])
+  })
+
+  it('names only this project’s unchecked folders, and says nothing of one the runtime does not know', async () => {
+    const got = await get(projects.a, runtime(['a', 'offline', 'idle'], ['b', 'error', 'idle'], ['free', 'starting', 'idle']))
+    expect(got.body.unchecked).toEqual([{ name: 'Folder a', why: 'offline' }])
+    expect((await get(projects.a, runtime())).body.unchecked).toEqual([])
+    // No runtime in this process: the real one says nothing.
+    expect((await get(projects.a)).body.unchecked).toEqual([])
+  })
+
+  it('says the same in the answer to a PUT', async () => {
+    const got = await put(projects.a, { fileRecordId: null }, runtime(['a2', 'offline', 'idle']))
+    expect(got.body).toMatchObject({ hasFolders: true, unchecked: [{ name: 'Folder a2', why: 'offline' }] })
   })
 
   it('reports a chosen palette under addons as one', async () => {
@@ -373,7 +437,8 @@ describe('a stored choice that cannot be used', () => {
       await setSettings(projects.a, { quakePalette: value })
       const choice = (await get(projects.a)).body.choice!
       expect(choice).toMatchObject({ state: 'unusable', reason })
-      expect(Object.keys(choice).sort()).toEqual(named ? ['reason', 'relPath', 'sourceName', 'state'] : ['reason', 'state'])
+      const keys = named ? ['reason', 'relPath', ...(reason === 'wrong-size' ? ['size'] : []), 'sourceName', 'state'] : ['reason', 'state']
+      expect(Object.keys(choice).sort()).toEqual(keys)
       for (const got of await both('a')) {
         expect(got.paletteChoice, got.kind).toEqual({ state: 'unusable', reason })
         expect(got.paletteUrl, got.kind).toBe(await urlOf('a', 'gfx/palette.lmp'))
@@ -485,9 +550,9 @@ describe('PUT /quake/palette', () => {
       await refused(id, 409, /768 bytes/)
       write('a', 'art/mine.lmp', new Uint8Array(5000))
       await refused(id, 409, /768 bytes/)
+      // Gone, with the index not yet knowing it.
       fs.rmSync(path.join(rootOf('a'), 'art', 'mine.lmp'))
-      const gone = await put(projects.a, { fileRecordId: id })
-      expect([404, 503]).toContain(gone.status)
+      await refused(id, 404, /^that file is no longer there; rescan its folder$/)
     } finally {
       write('a', 'art/mine.lmp', otherPalette)
     }
@@ -524,6 +589,15 @@ describe('PUT /quake/palette', () => {
       throw Object.assign(new Error('C:/SECRET-PATH/art/mine.lmp'), { name })
     }, closed)
     await refused(await mine(), status, /./, deps)
+    expect(closed).toEqual(['closed'])
+  })
+
+  it.each(['ENOENT', 'ENOTDIR'])('answers 404 to a plain error with the code %s, and never shows its message', async (code) => {
+    const closed: string[] = []
+    const deps = failing(async () => {
+      throw Object.assign(new Error(`${code}: no such file or directory, lstat 'C:/SECRET-PATH/art/mine.lmp'`), { code })
+    }, closed)
+    await refused(await mine(), 404, /^that file is no longer there; rescan its folder$/, deps)
     expect(closed).toEqual(['closed'])
   })
 
@@ -577,7 +651,8 @@ describe('the previews', () => {
     try {
       for (const got of await both('a')) {
         expect(got.paletteUrl).toBe(await urlOf('a', 'art/mine.lmp'))
-        expect(got.paletteChoice).toEqual({ state: 'used' })
+        // Display text only: the path inside its folder source, and that source's name.
+        expect(got.paletteChoice).toEqual({ state: 'used', relPath: 'art/mine.lmp', sourceName: 'Folder a' })
         expect(got).not.toHaveProperty('paletteUnsearched')
         expect(got).not.toHaveProperty('paletteWrongSize')
       }
@@ -593,7 +668,8 @@ describe('the previews', () => {
   it('may use a palette of another folder source of the project, also on the file page', async () => {
     await setSettings(projects.a, { quakePalette: await stored('a2', 'second/theirs-too.lmp') })
     const got = await getFilePagePreview(payload, await idOf('a', 'wads/floors.wad'))
-    expect(got).toMatchObject({ paletteUrl: await urlOf('a2', 'second/theirs-too.lmp'), paletteChoice: { state: 'used' } })
+    expect(got).toMatchObject({ paletteUrl: await urlOf('a2', 'second/theirs-too.lmp'), paletteChoice: { state: 'used', relPath: 'second/theirs-too.lmp', sourceName: 'Folder a2' } })
+    noPaths(JSON.stringify(got))
   })
 
   it('take the project of the file’s own folder, not another project’s choice', async () => {
@@ -682,7 +758,7 @@ describe('the previews', () => {
     for (const got of await both('wrong')) expect(got).toMatchObject({ paletteChoice: { state: 'unusable', reason: 'changed' }, paletteWrongSize: { relPath: 'palette.lmp', size: 10 } })
     await setSettings(projects.wrong, { quakePalette: value })
     for (const got of await both('wrong')) {
-      expect(got.paletteChoice).toEqual({ state: 'used' })
+      expect(got.paletteChoice).toEqual({ state: 'used', relPath: 'good/mine.lmp', sourceName: 'Folder wrong' })
       expect(got).not.toHaveProperty('paletteWrongSize')
     }
   })

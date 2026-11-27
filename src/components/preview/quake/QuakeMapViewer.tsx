@@ -401,7 +401,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
 
   return (
     <div data-testid="quake-viewer" ref={rootRef}>
-      <PaletteBanner text={banner} />
+      <PaletteBanner message={banner} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
         <div
           ref={viewportRef}

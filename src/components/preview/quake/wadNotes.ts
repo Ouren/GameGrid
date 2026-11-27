@@ -4,10 +4,10 @@
  */
 import { displayText } from '@/engine/quake/text'
 import type { MapWadTextures, PaletteUse, WadSheet, WadState } from '@/engine/quake/wadTextures'
-import type { PreviewSource, QuakePaletteFields, QuakePaletteProblem } from '@/preview/types'
+import type { PreviewSource, QuakePaletteFields } from '@/preview/types'
 
 type MapSource = Extract<PreviewSource, { kind: 'quake-map' }>
-type PaletteSaid = Pick<QuakePaletteFields, 'paletteChoice' | 'paletteWrongSize'>
+type PaletteSaid = Pick<QuakePaletteFields, 'paletteChoice' | 'paletteWrongSize' | 'paletteProject'>
 
 export interface WadNote {
   /** For tests and styling. */
@@ -34,24 +34,8 @@ const NEVER_OPENED: Record<Exclude<WadState, 'read' | 'not-needed'>, string> = {
   time: 'Reading this WAD took too long, so none of its textures is shown. Reload the page to try again.',
 }
 
-const WHY: Record<QuakePaletteProblem, string> = {
-  invalid: 'the saved choice is not valid',
-  missing: 'the file is no longer there',
-  offline: 'its folder is offline',
-  changed: 'the file has changed since it was chosen',
-  'wrong-size': 'the file is not exactly 768 bytes',
-  'not-in-project': 'the file is not in one of this project’s folders',
-  unknown: 'it could not be checked',
-}
-
-/** A note, not the banner: it is said also when another palette was found and nothing is a placeholder. */
-const choiceNote = ({ paletteChoice }: PaletteSaid): WadNote[] =>
-  paletteChoice?.state === 'unusable'
-    ? [{ key: 'palette-choice', text: `The palette chosen for this project can’t be used: ${WHY[paletteChoice.reason]}. GameGrid searched for another instead.` }]
-    : []
-
 export function mapWadNotes(source: MapSource, report: MapWadTextures | null): WadNote[] {
-  const notes: WadNote[] = choiceNote(source)
+  const notes: WadNote[] = []
   const say = (key: string, text: string) => notes.push({ key, text })
   if (source.missingWads.length > 0) {
     say('wads-missing', `WAD files not found: ${names(source.missingWads)}. They are looked for in the map’s folder, wads/ and textures/, there and in up to 4 folders above, in the same folder source.`)
@@ -86,30 +70,90 @@ export function mapWadNotes(source: MapSource, report: MapWadTextures | null): W
   return notes
 }
 
-/**
- * The banner over pictures drawn in placeholder colours, or null. `placeholders` says whether any
- * picture is drawn in them; `source` is the preview source's word on the palette.
- */
-export function paletteBanner(use: PaletteUse, searchStopped: boolean, where: 'map' | 'WAD', placeholders: boolean, source: PaletteSaid = {}): string | null {
-  if (!placeholders || (use !== 'none' && use !== 'unusable')) return null
-  // A map can mix WADs, and a WAD3 has its own colours; a .wad sheet in placeholders is all of one kind.
-  const so = `so ${where === 'map' ? 'some ' : ''}colours are placeholders.`
-  // The chosen palette stands alone: adding another file would change nothing.
-  if (use === 'unusable' && source.paletteChoice?.state === 'used') {
-    return `The palette chosen for this project could not be read, ${so} No other palette was tried. Rescan the folder that holds it, then reload this page.`
-  }
-  const wrong = use === 'none' ? source.paletteWrongSize : undefined
-  const why = wrong
-    ? `A palette.lmp was found at ${displayText(wrong.relPath)}, but it is ${plural(wrong.size, 'byte')} and a palette is exactly 768`
-    : use === 'unusable'
-      ? 'The palette file could not be used'
-      : 'No palette found'
-  const stopped = use === 'none' && searchStopped ? ' The search for a palette stopped early, so reloading may find one.' : ''
-  return `${why}, ${so}${stopped} For the real colours, add your game’s palette.lmp (768 bytes) to the ${where}’s folder or a gfx folder in it, or up to 4 folders above in the same folder source. Then rescan the folder and reload this page. The automatic search ignores palettes under a folder named addons.`
+// ------------------------------------------------------------------ the palette (UX design, section 4)
+
+/** A piece of what is said of the palette: text, or a plain link to a page of the app. */
+export type PaletteTextPart = string | { text: string; href: string }
+
+/** 'box': the banner over the pictures. 'line': a quiet line in its place, when all is as chosen. */
+export interface PaletteMessage {
+  kind: 'box' | 'line'
+  parts: PaletteTextPart[]
 }
 
-export function wadSheetNotes(sheet: WadSheet, source: PaletteSaid = {}): WadNote[] {
-  const notes: WadNote[] = choiceNote(source)
+export const messageText = (message: PaletteMessage): string => message.parts.map((part) => (typeof part === 'string' ? part : part.text)).join('')
+
+/** Only digits go into an address: the id comes from the server, but nothing else may be built in. */
+const PROJECT_ID = /^\d{1,15}$/
+
+/** The project that applies, as it is said: its name, and the address of its palette setting. */
+function ownerOf({ paletteProject }: PaletteSaid): { name: string; href: string | null } | null {
+  if (!paletteProject) return null
+  const id = String(paletteProject.id)
+  return { name: displayText(paletteProject.name), href: PROJECT_ID.test(id) ? `/settings?palette=${id}#h-quake-palette` : null }
+}
+
+const PAK = 'The game’s palette.lmp is usually packed inside id1/pak0.pak.'
+const theFile = (where: 'map' | 'WAD') =>
+  `the file in the ${where}’s folder or a gfx folder in it, or up to 4 folders above in the same folder source, and reload this page once GameGrid has indexed it (if it does not appear, use Rescan on the Sources page). Palettes under a folder named addons are not found automatically.`
+const RESCAN = ' Rescan its folder, then reload this page.'
+
+const box = (...parts: PaletteTextPart[]): PaletteMessage => ({ kind: 'box', parts: parts.filter((part) => part !== '') })
+
+/**
+ * What is said of the palette above the pictures, or null. It speaks only when an outside palette was
+ * needed (`use`: a WAD2 texture was read). `placeholders` says whether any picture is drawn in
+ * placeholder colours: nothing that says so is shown without one. `source` is the preview source's
+ * word on the palette; without `paletteProject` nothing is said of a project.
+ */
+export function paletteBanner(use: PaletteUse, searchStopped: boolean, where: 'map' | 'WAD', placeholders: boolean, source: PaletteSaid = {}): PaletteMessage | null {
+  if (use === 'not-needed') return null
+  const choice = source.paletteChoice
+  const owner = ownerOf(source)
+  const link = (words: string): PaletteTextPart | null => (owner?.href ? { text: words, href: owner.href } : null)
+  const chosen = `The palette chosen for ${owner?.name ?? 'this project'}`
+  // A check that did not finish does not say that the palette is no good.
+  const refused = choice?.state === 'unusable' ? `${chosen} ${choice.reason === 'unknown' ? 'could not be checked' : 'cannot be used'}` : ''
+  const again = link(`Choose ${owner?.name}’s palette again`)
+
+  if (use === 'used') {
+    if (choice?.state === 'used') {
+      const change = link(`Change ${owner?.name}’s palette`)
+      return { kind: 'line', parts: [`Colours for Quake (WAD2) textures use the palette chosen for ${owner?.name ?? 'this project'}: ${displayText(choice.relPath)} (${displayText(choice.sourceName)}).${change ? ' ' : ''}`, ...(change ? [change] : [])] }
+    }
+    if (!refused) return null
+    const said = `${refused}, so the one found automatically is used.`
+    return again ? box(`${said} `, again) : box(said)
+  }
+
+  if (!placeholders) return null
+  // A map can mix WADs, and a WAD3 has its own colours; a .wad sheet in placeholders is all of one kind.
+  const so = `so ${where === 'map' ? 'some ' : ''}colours are placeholders.`
+  const stopped = use === 'none' && searchStopped ? ' The search for a palette stopped early, so reloading may find one.' : ''
+
+  // The chosen palette stands alone: adding another file would change nothing.
+  if (use === 'unusable' && choice?.state === 'used') {
+    const said = `${chosen} could not be read, ${so} No other palette was tried. Reload this page. If it still fails, rescan the palette’s folder`
+    const another = link(`choose another palette for ${owner?.name}`)
+    return another ? box(`${said} or `, another, '.') : box(`${said}.`)
+  }
+  if (refused && use === 'none') {
+    const said = `${refused} and no other was found, ${so}${stopped}`
+    return again ? box(`${said} `, again) : box(said)
+  }
+
+  const wrong = use === 'none' && !refused && source.paletteWrongSize ? ' A palette.lmp was found, but it is not 768 bytes.' : ''
+  const first = use === 'none' ? `No palette found, ${so}${wrong}${stopped}` : `${refused ? `${refused}. ` : ''}The palette file found automatically could not be used, ${so}`
+  if (source.paletteProject === null) {
+    return box(`${first} ${PAK} Put ${theFile(where)} This folder belongs to no project, so no chosen palette applies. `, { text: 'Set its project on the Sources page', href: '/sources' })
+  }
+  const choose = link(`Choose a palette for ${owner?.name}`)
+  if (use === 'unusable') return choose ? box(`${first}${RESCAN} `, choose) : box(`${first}${RESCAN}`)
+  return choose ? box(`${first} ${PAK} `, choose, ` (that page explains how to get one), or put ${theFile(where)}`) : box(`${first} ${PAK} Put ${theFile(where)}`)
+}
+
+export function wadSheetNotes(sheet: WadSheet): WadNote[] {
+  const notes: WadNote[] = []
   const say = (key: string, text: string) => notes.push({ key, text })
   if (sheet.state !== 'read') say(`wad-${sheet.state}`, sheet.flavour === null ? NEVER_OPENED[sheet.state] : `This WAD ${STATE[sheet.state]}`)
   if (sheet.omitted > 0) say('wad-omitted', `${plural(sheet.omitted, 'more texture is', 'more textures are')} not listed: too many in one WAD.`)

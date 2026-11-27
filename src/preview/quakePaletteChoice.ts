@@ -63,8 +63,8 @@ export interface PaletteRecord {
 
 export type PaletteCheck =
   | { ok: true; doc: PaletteRecord; sourceName: string; relPath: string }
-  /** `sourceName` and `relPath` only once the record is known to be in the project. */
-  | { ok: false; reason: QuakePaletteProblem; sourceName?: string; relPath?: string }
+  /** `sourceName` and `relPath` only once the record is known to be in the project; `size` for 'wrong-size'. */
+  | { ok: false; reason: QuakePaletteProblem; sourceName?: string; relPath?: string; size?: number }
 
 async function findOne<T>(payload: Payload, collection: 'files' | 'folder-sources', id: number): Promise<T | null> {
   const res = await payload.find({ collection, where: { id: { equals: id } }, depth: 0, limit: 1, pagination: false, overrideAccess: true })
@@ -97,7 +97,7 @@ export async function checkPaletteRecord(payload: Payload, projectId: number, fi
   if (stored && doc.sourceId !== stored.sourceId) return no('changed')
   if (doc.kind !== 'file' || doc.class === 'code' || doc.ext !== 'lmp') return no('invalid')
   if (doc.status !== 'present') return no(doc.status === 'missing' || doc.status === 'offline' ? doc.status : 'unknown')
-  if (doc.size !== PALETTE_LMP_BYTES) return no('wrong-size')
+  if (doc.size !== PALETTE_LMP_BYTES) return { ok: false, reason: 'wrong-size', ...named, size: doc.size }
   if (stored && doc.checksum !== stored.checksum) return no('changed')
   return { ok: true, doc, ...named }
 }
@@ -161,7 +161,7 @@ export async function chosenPalette(payload: Payload, sourceId: string, limitMs:
     await check()
     const found = await within(checkPaletteRecord(payload, project.id, parsed.value.fileRecordId, parsed.value), signal)
     if (!found.ok) return { fields: { ...fields, paletteChoice: { state: 'unusable', reason: found.reason } } }
-    return { fields: { ...fields, paletteChoice: { state: 'used' } }, fileRecordId: found.doc.id }
+    return { fields: { ...fields, paletteChoice: { state: 'used', relPath: found.relPath, sourceName: found.sourceName } }, fileRecordId: found.doc.id }
   } catch (e) {
     // Only the name is logged: messages can hold paths.
     console.warn('[preview] the chosen palette could not be checked:', e instanceof Error ? e.name : 'unknown')

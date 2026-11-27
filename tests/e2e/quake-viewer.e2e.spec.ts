@@ -584,6 +584,7 @@ test('without a palette file the banner says so, and the colours are placeholder
   await expect(page.getByTestId('quake-palette-banner')).toBeVisible()
   await expect(page.getByTestId('quake-palette-banner')).toContainText('No palette found, so some colours are placeholders.')
   await expect(page.getByTestId('quake-palette-banner')).toContainText('or a gfx folder in it')
+  await expect(page.getByTestId('quake-palette-banner')).toContainText('usually packed inside id1/pak0.pak')
   await poll(() => countOf(PLACEHOLDER_FLOOR), 'the floor in its placeholder colour').toBeGreaterThan(500)
   expect(await countOf(WAD_FLOOR_COLOUR), 'not the palette’s colour').toBeLessThan(50)
   await poll(() => countOf(WAD_PILLAR_COLOUR), 'a WAD3 keeps its own colours').toBeGreaterThan(100)

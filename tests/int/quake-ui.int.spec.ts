@@ -458,30 +458,57 @@ describe('the texture sheet of a .wad page', () => {
     expect(t.events).toEqual(['rendered'])
   })
 
-  it('notes on the sheet that the chosen palette cannot be used, also when another was found and used', async () => {
+  const placeholderEntry = () => entry('wall', { pixels: { width: 8, height: 8, rgba: new Uint8ClampedArray(256), cutout: false, colours: 'placeholder' } })
+  const project = { id: 4, name: 'Dungeon <b>' }
+  const links = (el: Element) => [...el.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])
+
+  it('says over the sheet that the chosen palette cannot be used, also when another was found and used', async () => {
     const t = harness()
-    await t.show({ paletteChoice: { state: 'unusable', reason: 'offline' } })
+    await t.show({ paletteProject: project, paletteChoice: { state: 'unusable', reason: 'offline' } })
     await t.answer({ ok: true, sheet: sheet() })
-    expect(all('quake-palette-banner')).toHaveLength(0)
-    expect(one('quake-wad-viewer').textContent).toContain('The palette chosen for this project can’t be used: its folder is offline.')
+    const banner = one('quake-palette-banner')
+    expect(banner.getAttribute('role')).toBe('note')
+    expect(banner.textContent).toBe('The palette chosen for Dungeon <b> cannot be used, so the one found automatically is used. Choose Dungeon <b>’s palette again')
+    expect(links(banner)).toEqual([['Choose Dungeon <b>’s palette again', '/settings?palette=4#h-quake-palette']])
+    expect(banner.querySelector('b')).toBeNull()
   })
 
   it('says in the banner that the chosen palette could not be read', async () => {
     const t = harness()
-    await t.show({ paletteChoice: { state: 'used' } })
-    const placeholders = entry('wall', { pixels: { width: 8, height: 8, rgba: new Uint8ClampedArray(256), cutout: false, colours: 'placeholder' } })
-    await t.answer({ ok: true, sheet: sheet({ palette: 'unusable', entries: [placeholders] }) })
+    await t.show({ paletteProject: project, paletteChoice: { state: 'used', relPath: 'art/mine.lmp', sourceName: 'Art' } })
+    await t.answer({ ok: true, sheet: sheet({ palette: 'unusable', entries: [placeholderEntry()] }) })
     expect(one('quake-palette-banner').textContent).toContain('No other palette was tried.')
+    expect(all('quake-palette-line')).toHaveLength(0)
+  })
+
+  it('names a working chosen palette in a quiet line above the tiles, with no banner', async () => {
+    const t = harness()
+    await t.show({ paletteProject: project, paletteChoice: { state: 'used', relPath: 'art/mine.lmp', sourceName: 'Art' } })
+    await t.answer({ ok: true, sheet: sheet() })
+    const line = one('quake-palette-line')
+    expect(line.textContent).toBe('Colours for Quake (WAD2) textures use the palette chosen for Dungeon <b>: art/mine.lmp (Art). Change Dungeon <b>’s palette')
+    expect(line.getAttribute('role')).toBeNull()
+    expect(links(line)).toEqual([['Change Dungeon <b>’s palette', '/settings?palette=4#h-quake-palette']])
+    expect(line.compareDocumentPosition(all('quake-texture')[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(all('quake-palette-banner')).toHaveLength(0)
+  })
+
+  it('says nothing of a palette over a WAD3, which has its own colours', async () => {
+    const t = harness()
+    await t.show({ paletteProject: project, paletteChoice: { state: 'unusable', reason: 'offline' } })
+    await t.answer({ ok: true, sheet: sheet({ flavour: 'WAD3', palette: 'not-needed' }) })
+    expect(all('quake-palette-banner')).toHaveLength(0)
+    expect(all('quake-palette-line')).toHaveLength(0)
   })
 
   it('shows the banner for placeholder colours', async () => {
     const t = harness()
-    await t.show({ paletteUrl: undefined })
+    await t.show({ paletteUrl: undefined, paletteProject: project })
     expect(t.workers[0]!.sent[0]).not.toHaveProperty('paletteUrl', expect.any(String))
-    const placeholders = entry('wall', { pixels: { width: 8, height: 8, rgba: new Uint8ClampedArray(256), cutout: false, colours: 'placeholder' } })
-    await t.answer({ ok: true, sheet: sheet({ palette: 'none', entries: [placeholders] }) })
+    await t.answer({ ok: true, sheet: sheet({ palette: 'none', entries: [placeholderEntry()] }) })
     expect(one('quake-palette-banner').textContent).toContain('No palette found, so colours are placeholders.')
-    expect(one('quake-palette-banner').textContent).toContain('WAD’s folder')
+    expect(one('quake-palette-banner').textContent).toContain('WAD’s folder or a gfx folder in it')
+    expect(links(one('quake-palette-banner'))).toEqual([['Choose a palette for Dungeon <b>', '/settings?palette=4#h-quake-palette']])
   })
 
   it('says why a WAD could not be read, and does not count that as rendered', async () => {

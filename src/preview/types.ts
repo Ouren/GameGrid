@@ -1,3 +1,6 @@
+/** Most files the palette list holds (GET /quake/palette), beside a saved choice from past it. */
+export const QUAKE_PALETTE_CANDIDATES = 200
+
 /** Why the palette chosen for a project cannot be used. */
 export type QuakePaletteProblem = 'invalid' | 'missing' | 'offline' | 'changed' | 'wrong-size' | 'not-in-project' | 'unknown'
 
@@ -5,8 +8,12 @@ export type QuakePaletteProblem = 'invalid' | 'missing' | 'offline' | 'changed' 
 export interface QuakePaletteFields {
   /** The project that owns the previewed file's folder; null: it belongs to no project. Absent: not known. */
   paletteProject?: { id: string | number; name: string } | null
-  /** Absent: the project has no chosen palette, or that could not be told. 'used': `paletteUrl` is it. */
-  paletteChoice?: { state: 'used' } | { state: 'unusable'; reason: QuakePaletteProblem }
+  /**
+   * Absent: the project has no chosen palette, or that could not be told. 'used': `paletteUrl` is it,
+   * and `relPath` (inside its folder source) and `sourceName` are for display: never a folder of
+   * this machine.
+   */
+  paletteChoice?: { state: 'used'; relPath: string; sourceName: string } | { state: 'unusable'; reason: QuakePaletteProblem }
   /** The automatic search met a palette.lmp it would otherwise take, of another size, and found no good one. */
   paletteWrongSize?: { relPath: string; size: number }
 }

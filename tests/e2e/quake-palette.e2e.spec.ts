@@ -1,9 +1,11 @@
 /**
  * The palette chosen for a project, in the PACKAGED app (docs/engines/quake.md "As built (1b-4)"), on
- * files we write. There is no picker yet, so the choice is made through the route, from inside the
- * app's own page. Checked: another project's file is refused, the project's own file is stored and
- * listed, and a .wad page that had placeholder colours then draws in the chosen palette's colours
- * with no banner. The rules are covered one by one in tests/int/quake-palette-choice.int.spec.ts.
+ * files we write. First through the route, from inside the app's own page: another project's file is
+ * refused, the project's own file is stored and listed, and a .wad page that had placeholder colours
+ * then draws in the chosen palette's colours with a quiet line in the banner's place. Then through the
+ * picker: from the banner's link to Settings, the radio and the Save button, back to the sheet, and
+ * browser Back to the sheet as it was first opened, which must not show the old colours. The rules are
+ * covered one by one in tests/int/quake-palette-choice.int.spec.ts and quake-palette-settings.int.spec.ts.
  * Every palette here is made up: computed from the index.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -26,6 +28,8 @@ const WAD = 'wads/floors.wad'
 /** Not a name or a place that the automatic search looks at. */
 const OWN_PALETTE = 'art/mine.lmp'
 const THEIR_PALETTE = 'art/theirs.lmp'
+const OURS = 'e2e-palette-ours'
+const CHOSEN_LINE = `Colours for Quake (WAD2) textures use the palette chosen for ${OURS}: ${OWN_PALETTE} (${OURS}-folder).`
 
 let tmp: string
 let app: ElectronApplication
@@ -91,7 +95,7 @@ test.beforeAll(async () => {
   write(`theirs/${THEIR_PALETTE}`, madeUpPaletteLmp())
   ;({ app, page, base } = await launchApp(path.join(tmp, 'userData')))
   await ensureProfile(page, base, 'Tester')
-  ours = await addProject('e2e-palette-ours', path.join(tmp, 'ours'))
+  ours = await addProject(OURS, path.join(tmp, 'ours'))
   theirs = await addProject('e2e-palette-theirs', path.join(tmp, 'theirs'))
   await waitSettled(page, base)
   page.on('pageerror', (e) => errors.push(String(e)))
@@ -127,16 +131,78 @@ test('the project’s own file is chosen and listed, with no folder of this mach
   expect(got.candidates).toEqual([expect.objectContaining({ fileRecordId: id, relPath: OWN_PALETTE, selectable: true })])
 })
 
-test('the .wad sheet then draws in the chosen colours, with no placeholder banner', async () => {
+test('the .wad sheet then draws in the chosen colours, with a quiet line and no placeholder banner', async () => {
   await openSheet()
   await expect.poll(pixel, { timeout: 20_000 * TIMEOUT_SCALE }).toEqual([...OWN_COLOUR, 255])
   await expect(page.getByTestId('quake-palette-banner')).toHaveCount(0)
-  await expect(page.getByTestId('quake-wad-viewer')).not.toContainText('can’t be used')
+  await expect(page.getByTestId('quake-palette-line')).toContainText(CHOSEN_LINE)
 })
 
 test('clearing the choice brings the placeholders back, with no page error on the way', async () => {
   expect((await putPalette(ours, null)).status).toBe(200)
   await openSheet()
   await expect.poll(pixel).toEqual([...PLACEHOLDER, 255])
+  expect(errors).toEqual([])
+})
+
+test('the banner’s link leads to the picker, where the choice is saved with its button', async () => {
+  await openSheet()
+  await page.getByTestId('quake-palette-banner').getByRole('link', { name: `Choose a palette for ${OURS}` }).click()
+  await expect(page).toHaveURL(`${base}/settings?palette=${ours}#h-quake-palette`)
+  const section = page.getByTestId('settings-quake-palette')
+  // Focused once the sections above have loaded. Nothing is clicked or typed before: that would stop it.
+  await expect(section.getByRole('heading', { name: 'Quake palette' })).toBeFocused({ timeout: 60_000 * TIMEOUT_SCALE })
+  await expect(section.getByRole('heading', { name: 'Quake palette' })).toBeInViewport()
+  await expect(section).toContainText(`For the project ${OURS}.`)
+  await expect(section.getByRole('status')).toHaveText('1 palette file can be used.')
+  await expect(section.getByRole('radio', { name: 'Automatic' })).toBeChecked()
+
+  await section.getByRole('radio', { name: OWN_PALETTE }).check()
+  expect((await getPalette(ours)).choice, 'nothing is saved by the radio').toBeNull()
+  await section.getByRole('button', { name: 'Save palette choice' }).click()
+  await expect(section.getByRole('status')).toHaveText(`Saved. ${OWN_PALETTE} is now used for ${OURS}. Open or reload a preview to see it.`)
+  expect((await getPalette(ours)).choice).toMatchObject({ state: 'ok', relPath: OWN_PALETTE })
+
+  await openSheet()
+  await expect.poll(pixel, { timeout: 20_000 * TIMEOUT_SCALE }).toEqual([...OWN_COLOUR, 255])
+  await expect(page.getByTestId('quake-palette-line')).toContainText(CHOSEN_LINE)
+  await expect(page.getByTestId('quake-palette-banner')).toHaveCount(0)
+})
+
+test('browser Back to a sheet that was seen before the choice does not show the old colours', async () => {
+  // Back to Settings, then back to the sheet as it was first opened, in placeholder colours.
+  await page.goBack()
+  await expect(page.getByTestId('settings-quake-palette')).toBeVisible({ timeout: 60_000 * TIMEOUT_SCALE })
+  await page.goBack()
+  await expect(page).toHaveURL(`${base}/files/${await fileId(WAD)}`)
+  await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 * TIMEOUT_SCALE })
+  await expect.poll(pixel, { timeout: 20_000 * TIMEOUT_SCALE }).toEqual([...OWN_COLOUR, 255])
+  await expect(page.getByTestId('quake-palette-line')).toContainText(CHOSEN_LINE)
+  await expect(page.getByTestId('quake-palette-banner')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('after a save reached by the sidebar, Back to the sheet does not show the old colours either', async () => {
+  // The sidebar's project is chosen first: choosing it reloads what Next keeps, which would hide the fault.
+  await page.goto(`${base}/`)
+  await expect(page.getByTestId('project-selector')).toBeVisible({ timeout: 60_000 * TIMEOUT_SCALE })
+  await page.getByTestId('project-select').selectOption(String(ours))
+  await expect.poll(async () => (await (await page.request.get(`${base}/api/profiles?limit=10`)).text()).includes(`"currentProject":${ours}`), { timeout: 30_000 * TIMEOUT_SCALE }).toBe(true)
+  await openSheet()
+  await expect.poll(pixel, { timeout: 20_000 * TIMEOUT_SCALE }).toEqual([...OWN_COLOUR, 255])
+
+  // Next's own links from here on: no page is loaded anew until Back.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  const section = page.getByTestId('settings-quake-palette')
+  await expect(section).toContainText(`For the project ${OURS}.`, { timeout: 60_000 * TIMEOUT_SCALE })
+  await section.getByRole('radio', { name: 'Automatic' }).check()
+  await section.getByRole('button', { name: 'Save palette choice' }).click()
+  await expect(section.getByRole('status')).toHaveText(`Saved. ${OURS} now uses the automatic search.`)
+
+  await page.goBack()
+  await expect(page).toHaveURL(`${base}/files/${await fileId(WAD)}`)
+  await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 * TIMEOUT_SCALE })
+  await expect.poll(pixel, { timeout: 20_000 * TIMEOUT_SCALE }).toEqual([...PLACEHOLDER, 255])
+  await expect(page.getByTestId('quake-palette-line')).toHaveCount(0)
   expect(errors).toEqual([])
 })

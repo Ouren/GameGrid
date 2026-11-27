@@ -13,7 +13,7 @@ import { createWorkerSession } from '@/components/preview/quake/quakeViewer.work
 import { QUAKE_WORKER_WATCHDOG_MS, runQuakeWorker, runWadSheetWorker, type QuakeWorkerMessage, type QuakeWorkerReply, type WorkerLike } from '@/components/preview/quake/runQuakeWorker'
 import { sheetTextures, wadSheetTextures } from '@/components/preview/quake/textureSheet'
 import { isPixelImage, PixelImage, shrinkRgba } from '@/components/preview/quake/wadImages'
-import { mapWadNotes, paletteBanner, wadSheetNotes } from '@/components/preview/quake/wadNotes'
+import { mapWadNotes, messageText, paletteBanner, wadSheetNotes } from '@/components/preview/quake/wadNotes'
 import { QUAKE_LIMITS } from '@/engine/quake/limits'
 import { WAD_READ_LIMITS } from '@/engine/quake/wadFetch'
 import type { MapWadTextures, WadOutcome, WadSheet } from '@/engine/quake/wadTextures'
@@ -507,75 +507,133 @@ describe('what is said about the WADs', () => {
     expect(said).toContain('2 WAD textures did not fit the memory limit')
   })
 
-  it('shows the palette banner only for placeholder colours, and says how to add a palette', () => {
-    expect(paletteBanner('used', false, 'map', false)).toBeNull()
-    expect(paletteBanner('not-needed', false, 'map', false)).toBeNull()
-    expect(paletteBanner('none', false, 'map', false), 'nothing was drawn in placeholder colours').toBeNull()
-    const how = (folder: string) =>
-      'For the real colours, add your game’s palette.lmp (768 bytes) to the ' + folder + ' folder or a gfx folder in it, or up to 4 folders above in the same folder source. Then rescan the folder and reload this page. The automatic search ignores palettes under a folder named addons.'
-    // On a map some pictures may still be right (a WAD3 has its own colours); a WAD2 sheet has none.
-    expect(paletteBanner('none', false, 'map', true)).toBe('No palette found, so some colours are placeholders. ' + how('map’s'))
-    expect(paletteBanner('none', false, 'WAD', true)).toBe('No palette found, so colours are placeholders. ' + how('WAD’s'))
-    expect(paletteBanner('none', true, 'map', true)).toBe('No palette found, so some colours are placeholders. The search for a palette stopped early, so reloading may find one. ' + how('map’s'))
-    expect(paletteBanner('unusable', false, 'map', true)).toBe('The palette file could not be used, so some colours are placeholders. ' + how('map’s'))
-    expect(paletteBanner('unusable', false, 'WAD', true)).toBe('The palette file could not be used, so colours are placeholders. ' + how('WAD’s'))
+  // ------------------------------------------------ the palette's own states (UX design, section 4)
+
+  type Said = NonNullable<Parameters<typeof paletteBanner>[4]>
+  const project = { id: 12, name: 'Dun\u0007geon' }
+  const P = 'Dun geon'
+  const CHOOSE = '/settings?palette=12#h-quake-palette'
+  const choose = (words: string) => ({ text: words, href: CHOOSE })
+  const SOURCES = { text: 'Set its project on the Sources page', href: '/sources' }
+  const PAK = 'The game’s palette.lmp is usually packed inside id1/pak0.pak.'
+  const place = (folder: string) =>
+    `the file in the ${folder} folder or a gfx folder in it, or up to 4 folders above in the same folder source, and reload this page once GameGrid has indexed it (if it does not appear, use Rescan on the Sources page). Palettes under a folder named addons are not found automatically.`
+  const NONE_SOME = 'No palette found, so some colours are placeholders.'
+  const NONE_ALL = 'No palette found, so colours are placeholders.'
+  const AUTO_BAD = 'The palette file found automatically could not be used, so colours are placeholders.'
+  const STOPPED = ' The search for a palette stopped early, so reloading may find one.'
+  const WRONG = ' A palette.lmp was found, but it is not 768 bytes.'
+  const NOBODY = ' This folder belongs to no project, so no chosen palette applies. '
+  const unusable = (reason: 'changed' | 'unknown' = 'changed') => ({ paletteChoice: { state: 'unusable', reason } as const })
+  const used = { paletteChoice: { state: 'used', relPath: 'art/mi\u0007ne.lmp', sourceName: 'Pa\u0007ints' } as const }
+  const said = (use: Parameters<typeof paletteBanner>[0], where: 'map' | 'WAD', placeholders: boolean, from: Said, stopped = false) => paletteBanner(use, stopped, where, placeholders, from)
+
+  it('shows no palette state when no outside palette is needed, and none that would be false without placeholders', () => {
+    for (const from of [{ paletteProject: project }, { paletteProject: project, ...used }, { paletteProject: project, ...unusable() }, {}]) {
+      expect(said('not-needed', 'map', false, from)).toBeNull()
+      // A WAD3 lump can be a placeholder never; whatever is, it is not for want of a palette.
+      expect(said('not-needed', 'map', true, from)).toBeNull()
+      expect(said('none', 'map', false, from), 'nothing was drawn in placeholder colours').toBeNull()
+      expect(said('unusable', 'WAD', false, from)).toBeNull()
+    }
+    expect(said('used', 'WAD', false, { paletteProject: project }), 'found automatically: nothing to say').toBeNull()
   })
 
-  const sheetOf = (more: Partial<WadSheet> = {}): WadSheet => ({ flavour: 'WAD2', state: 'read', entries: [], omitted: 0, otherLumps: 0, palette: 'used', decodedBytes: 0, ...more })
-
-  it.each([
-    ['invalid', 'the saved choice is not valid'],
-    ['missing', 'the file is no longer there'],
-    ['offline', 'its folder is offline'],
-    ['changed', 'the file has changed since it was chosen'],
-    ['wrong-size', 'the file is not exactly 768 bytes'],
-    ['not-in-project', 'the file is not in one of this project’s folders'],
-    ['unknown', 'it could not be checked'],
-  ] as const)('notes a chosen palette that cannot be used (%s), also when nothing is a placeholder', (reason, why) => {
-    const choice = { state: 'unusable', reason } as const
-    const want = { key: 'palette-choice', text: 'The palette chosen for this project can’t be used: ' + why + '. GameGrid searched for another instead.' }
-    // With the automatic palette found and used, and before any WAD is read.
-    expect(mapWadNotes(source({ paletteChoice: choice }), report([outcome('one.wad', 'read')], [0]))).toContainEqual(want)
-    expect(mapWadNotes(source({ paletteChoice: choice }), null)).toContainEqual(want)
-    expect(wadSheetNotes(sheetOf(), { paletteChoice: choice })).toContainEqual(want)
-    expect(wadSheetNotes(sheetOf({ flavour: null, state: 'failed' }), { paletteChoice: choice })).toContainEqual(want)
+  it('a: none chosen and none found: how to get one, with a link that names the project', () => {
+    for (const [where, folder, lead] of [['map', 'map’s', NONE_SOME], ['WAD', 'WAD’s', NONE_ALL]] as const) {
+      expect(said('none', where, true, { paletteProject: project })).toEqual({
+        kind: 'box',
+        parts: [`${lead} ${PAK} `, choose(`Choose a palette for ${P}`), ` (that page explains how to get one), or put ${place(folder)}`],
+      })
+    }
+    expect(messageText(said('none', 'WAD', true, { paletteProject: project }, true)!)).toContain(NONE_ALL + STOPPED + ' ' + PAK)
   })
 
-  it('says nothing about a choice that was used, or when there is none', () => {
-    for (const paletteChoice of [undefined, { state: 'used' } as const]) {
-      expect(mapWadNotes(source({ paletteChoice }), null).map((n) => n.key)).not.toContain('palette-choice')
-      expect(wadSheetNotes(sheetOf(), { paletteChoice }).map((n) => n.key)).not.toContain('palette-choice')
+  it('a and a2 where the project could not be told: nothing about a project, and no choose link', () => {
+    expect(said('none', 'map', true, {}, true)).toEqual({ kind: 'box', parts: [`${NONE_SOME}${STOPPED} ${PAK} Put ${place('map’s')}`] })
+    expect(said('unusable', 'WAD', true, {})).toEqual({ kind: 'box', parts: [`${AUTO_BAD} Rescan its folder, then reload this page.`] })
+  })
+
+  it('a2: the one found automatically could not be used', () => {
+    expect(said('unusable', 'WAD', true, { paletteProject: project }, true)).toEqual({
+      kind: 'box',
+      parts: [`${AUTO_BAD} Rescan its folder, then reload this page. `, choose(`Choose a palette for ${P}`)],
+    })
+  })
+
+  it('b: a palette.lmp of another size is added after the first sentence of a, with no path', () => {
+    const from = { paletteProject: project, paletteWrongSize: { relPath: 'q/gfx/palette.lmp', size: 1024 } }
+    const text = messageText(said('none', 'map', true, from, true)!)
+    expect(text.startsWith(NONE_SOME + WRONG + STOPPED + ' ' + PAK)).toBe(true)
+    expect(text).not.toContain('q/gfx')
+    expect(messageText(said('unusable', 'map', true, from)!)).not.toContain('not 768 bytes')
+  })
+
+  it('c: a folder of no project gets no choose link, only the way to give it one', () => {
+    expect(said('none', 'map', true, { paletteProject: null }, true)).toEqual({ kind: 'box', parts: [`${NONE_SOME}${STOPPED} ${PAK} Put ${place('map’s')}${NOBODY}`, SOURCES] })
+    expect(said('unusable', 'WAD', true, { paletteProject: null })).toEqual({ kind: 'box', parts: [`${AUTO_BAD} ${PAK} Put ${place('WAD’s')}${NOBODY}`, SOURCES] })
+  })
+
+  it('d: an unusable choice with the automatic palette in use, said although nothing is a placeholder', () => {
+    expect(said('used', 'map', false, { paletteProject: project, ...unusable() })).toEqual({
+      kind: 'box',
+      parts: [`The palette chosen for ${P} cannot be used, so the one found automatically is used. `, choose(`Choose ${P}’s palette again`)],
+    })
+    // A check that did not finish does not say that the palette cannot be used.
+    expect(messageText(said('used', 'map', false, { paletteProject: project, ...unusable('unknown') })!)).toBe(
+      `The palette chosen for ${P} could not be checked, so the one found automatically is used. Choose ${P}’s palette again`,
+    )
+  })
+
+  it('e: an unusable choice and nothing automatic, with the search-stopped sentence', () => {
+    expect(said('none', 'map', true, { paletteProject: project, ...unusable() }, true)).toEqual({
+      kind: 'box',
+      parts: [`The palette chosen for ${P} cannot be used and no other was found, so some colours are placeholders.${STOPPED} `, choose(`Choose ${P}’s palette again`)],
+    })
+    expect(messageText(said('none', 'WAD', true, { paletteProject: project, ...unusable('unknown') })!)).toBe(
+      `The palette chosen for ${P} could not be checked and no other was found, so colours are placeholders. Choose ${P}’s palette again`,
+    )
+    expect(said('unusable', 'WAD', true, { paletteProject: project, ...unusable() })).toEqual({
+      kind: 'box',
+      parts: [`The palette chosen for ${P} cannot be used. ${AUTO_BAD} Rescan its folder, then reload this page. `, choose(`Choose a palette for ${P}`)],
+    })
+  })
+
+  it('f: the chosen palette could not be read in the browser, and no other was tried', () => {
+    expect(said('unusable', 'map', true, { paletteProject: project, ...used })).toEqual({
+      kind: 'box',
+      parts: [
+        `The palette chosen for ${P} could not be read, so some colours are placeholders. No other palette was tried. Reload this page. If it still fails, rescan the palette’s folder or `,
+        choose(`choose another palette for ${P}`),
+        '.',
+      ],
+    })
+  })
+
+  it('h: a chosen palette that works is a quiet line that names it, relative to its folder source', () => {
+    for (const placeholders of [false, true]) {
+      expect(said('used', 'map', placeholders, { paletteProject: project, ...used })).toEqual({
+        kind: 'line',
+        parts: [`Colours for Quake (WAD2) textures use the palette chosen for ${P}: art/mi ne.lmp (Pa ints). `, choose(`Change ${P}’s palette`)],
+      })
     }
   })
 
-  it('says that a chosen palette could not be read, and that no other was tried', () => {
-    const used = { paletteChoice: { state: 'used' } as const }
-    expect(paletteBanner('unusable', false, 'map', true, used)).toBe('The palette chosen for this project could not be read, so some colours are placeholders. No other palette was tried. Rescan the folder that holds it, then reload this page.')
-    expect(paletteBanner('unusable', false, 'WAD', true, used)).toBe('The palette chosen for this project could not be read, so colours are placeholders. No other palette was tried. Rescan the folder that holds it, then reload this page.')
-    expect(paletteBanner('used', false, 'WAD', false, used)).toBeNull()
-    // An automatic palette that fails is said as before, also when the choice was unusable.
-    expect(paletteBanner('unusable', false, 'WAD', true, { paletteChoice: { state: 'unusable', reason: 'changed' } })).toContain('The palette file could not be used, so colours are placeholders.')
+  it('puts only digits into the settings address', () => {
+    for (const id of ['12&x=1', '../sources', 'javascript:alert(1)', '', -1, 1.5, '1'.repeat(40)]) {
+      for (const [use, from] of [['none', {}], ['unusable', {}], ['used', used], ['unusable', used], ['none', unusable()], ['used', unusable()]] as const) {
+        const message = said(use, 'map', true, { paletteProject: { id, name: 'x' }, ...from })!
+        expect(message.parts.filter((part) => typeof part !== 'string'), `${String(id)} ${use}`).toEqual([])
+        expect(messageText(message)).not.toContain('that page')
+        expect(messageText(message)).not.toMatch(/ or \.$/)
+      }
+    }
+    expect(said('none', 'map', true, { paletteProject: { id: '7', name: 'x' } })!.parts[1]).toMatchObject({ href: '/settings?palette=7#h-quake-palette' })
   })
 
-  it('says that a palette.lmp of another size was found, in place of "No palette found"', () => {
-    const wrong = { paletteWrongSize: { relPath: 'q/gfx/pal\u0007ette.lmp', size: 1024 } }
-    const said = paletteBanner('none', false, 'map', true, wrong)!
-    expect(said.startsWith('A palette.lmp was found at q/gfx/pal ette.lmp, but it is 1,024 bytes and a palette is exactly 768, so some colours are placeholders. For the real colours,')).toBe(true)
-    expect(said).not.toContain('No palette found')
-    expect(said).toContain('The automatic search ignores palettes under a folder named addons.')
-    expect(paletteBanner('none', true, 'WAD', true, { paletteWrongSize: { relPath: 'palette.lmp', size: 1 } })).toContain(
-      'A palette.lmp was found at palette.lmp, but it is 1 byte and a palette is exactly 768, so colours are placeholders. The search for a palette stopped early,',
-    )
-    expect(paletteBanner('none', false, 'map', false, wrong)).toBeNull()
-  })
-
-  it('mentions no settings page and no picker', () => {
-    const all = [
-      paletteBanner('unusable', false, 'map', true, { paletteChoice: { state: 'used' } }),
-      paletteBanner('none', true, 'map', true, { paletteWrongSize: { relPath: 'a', size: 2 } }),
-      ...mapWadNotes(source({ paletteChoice: { state: 'unusable', reason: 'missing' } }), null).map((n) => n.text),
-    ].join(' ')
-    expect(all).not.toMatch(/settings|picker|choose a/i)
+  it('keeps no note of its own about the chosen palette: the banner says it', () => {
+    const from = source({ paletteProject: { id: 1, name: 'p' }, paletteChoice: { state: 'unusable', reason: 'missing' } })
+    expect(mapWadNotes(from, report([outcome('one.wad', 'read')], [0]))).toEqual([])
   })
 
   it('says what a WAD sheet leaves out', () => {
