@@ -3,6 +3,7 @@
     "Which tests a change needs. Read by scripts/test-select.mjs; see docs/ci.md.",
     "runAll forces everything. Shared code under src/ with no narrower area runs every e2e spec, and unit tests by import graph. Any other unknown path runs everything.",
     "ciRunAll runs everything on GitHub only. A helper under tests/helpers/ runs the tests that use it. The map at the baseline applies too.",
+    "twoWorkers lists the specs the local gate may run two at a time. Not one that depends on window focus or size, held keys, the mouse lock, the real clipboard or drawing times. A spec not listed runs alone.",
     "unitAlways names unit tests that read files without importing them: 'vitest related' cannot find those.",
     "List a path under areas only when you know which e2e specs can notice a change to it. Every spec must appear.",
     "Built 2026-11-25 from the import graph and a reading of each spec (Optimizer), not from coverage data."
@@ -11,6 +12,7 @@
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
     "vitest.setup.ts", "src/payload.config.ts", "src/migrations/**", "src/proxy.ts"
   ],
+  "twoWorkers": ["browse-extras", "git", "git-root", "github-signin", "naming-audits", "quake-analyzers", "quake-palette", "review", "tasks-github", "tasks-t1", "third-party-notices", "top5", "v1-complete"],
   "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
   "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],

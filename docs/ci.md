@@ -81,6 +81,8 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - **Between releases, GitHub checks only the smoke set.** A passing run, and the baseline it sets, say nothing about
   the other e2e specs.
 - **Locally,** all selected e2e tests block `npm run ci:local`.
+- **Two at a time:** the local gate runs the specs under `twoWorkers` in the map with two Playwright workers, then the
+  others one at a time. A new spec runs alone until it is listed. `GG_E2E_WORKERS=1` runs everything one at a time.
 - **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite.
 - **macOS and Linux:** tabled by the owner on 2026-11-25. They run only in a manual run with `other_os` turned on.
 

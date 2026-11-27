@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url'
 import { parse as parseEnv } from 'dotenv'
 
 import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
-import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, select, specPath } from './test-select.mjs'
+import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, select, specName, specPath } from './test-select.mjs'
 
 // What goes into the packaged app. A change here after the build means that build is stale.
 export const SOURCES = ['src', 'electron', 'vendor', 'assets', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json', '.github/lgpl-sources.json', 'LICENSE']
@@ -137,14 +137,35 @@ export async function unitStep({ mode, files }) {
   ])
 }
 
-export async function e2eStep({ mode, specs }) {
+/**
+ * The selected specs as the runs the gate makes: those the map allows two at a time (when there are at least two),
+ * then all the others one at a time. Every selected spec is in exactly one run.
+ */
+export function e2eRuns(selected, twoWorkers, workers = 2) {
+  const safe = selected.filter((s) => twoWorkers.includes(s))
+  if (workers < 2 || safe.length < 2) return [{ workers: 1, specs: selected }]
+  const alone = selected.filter((s) => !safe.includes(s))
+  return [{ workers: 2, specs: safe }, ...(alone.length ? [{ workers: 1, specs: alone }] : [])]
+}
+
+export async function e2eStep({ mode, specs }, { twoWorkers = loadMap().twoWorkers ?? [], workers = Number(process.env.GG_E2E_WORKERS ?? 2) } = {}) {
   if (mode === 'none') return console.log('\ne2e: skipped (no mapped app path or spec changed)')
-  const filters = mode === 'all' ? [] : specs.map(specPath)
+  const selected = mode === 'all' ? listSpecs().map(specName).sort() : specs
   // An empty list must never turn into "every spec" or pass without testing.
-  if (mode !== 'all' && !filters.length) throw new StepFailed('e2e was selected, but no spec was named')
-  await tool(`e2e ${mode === 'all' ? 'all specs' : specs.join(', ')}`, '@playwright/test/cli.js', [
-    'test', '--config=playwright.config.ts', ...filters,
-  ])
+  if (!selected.length) throw new StepFailed('e2e was selected, but no spec was named')
+  const failed = []
+  for (const run of e2eRuns(selected, twoWorkers, workers)) {
+    try {
+      await tool(`e2e, ${run.workers} at a time: ${run.specs.join(', ')}`, '@playwright/test/cli.js', [
+        'test', '--config=playwright.config.ts', `--workers=${run.workers}`, ...run.specs.map(specPath),
+      ])
+    } catch (e) {
+      // The other run still happens, so one gate names every failure.
+      if (!(e instanceof StepFailed) || wasInterrupted()) throw e
+      failed.push(e.message)
+    }
+  }
+  if (failed.length) throw new StepFailed(failed.join('; '))
 }
 
 /** CI: run one step with the selection the plan job made. */
