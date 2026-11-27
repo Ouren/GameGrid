@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -178,8 +179,13 @@ describe('narrowed rules', () => {
     expect(unitFiles('.github/lgpl-sources.json')).toContain('tests/int/third-party-notices.int.spec.ts')
   })
 
-  it.each(['electron/shutdown.ts', 'src/desktop/lifecycle.ts', 'src/desktop/shutdown.ts'])('runs the quit and reopen specs for %s', (file) => {
-    expect(run(file).e2e.specs).toEqual(expect.arrayContaining(['shell-keys', 'ux', 'layout', 'review', 'top5', 'viewport', 'github-signin']))
+  it.each(['electron/shutdown.ts', 'src/desktop/lifecycle.ts', 'src/desktop/shutdown.ts'])('runs the quit tests and packages, for the packaged quit smoke, for %s', (file) => {
+    expect(run(file)).toMatchObject({ mode: 'changed-only', package: true, appChanged: true })
+    expect(run(file).e2e.specs).toEqual(expect.arrayContaining(['shell-keys', 'ux']))
+  })
+
+  it('runs only the quit tests for electron/shutdown.ts', () => {
+    expect(run('electron/shutdown.ts').e2e.specs).toEqual(['shell-keys', 'ux'])
   })
 
   it('runs the shell specs, not the rendering ones, for electron/main.ts', () => {
@@ -327,7 +333,8 @@ describe('narrowed rules', () => {
       const text = fs.readFileSync(`tests/int/${test}`, 'utf8')
       for (const m of text.matchAll(/readFile(?:Sync)?\(\s*(?:path\.resolve\(\s*)?['"]((?:src|electron|\.github)\/[^'"$]+\.[a-z]+)['"]/g)) {
         const picked = run(m[1]!)
-        if (picked.unit.mode !== 'all' && !picked.unit.files.includes(`tests/int/${test}`)) missing.push(`${test} reads ${m[1]}`)
+        const files: string[] = picked.unit.files
+        if (picked.unit.mode !== 'all' && !files.includes(`tests/int/${test}`)) missing.push(`${test} reads ${m[1]}`)
       }
     }
     expect(missing).toEqual([])
@@ -346,8 +353,12 @@ describe('the shared baseline', () => {
     expect(nearestPass([], () => 0)).toBeNull()
   })
 
-  it('ignores crash dumps, and names the untracked files that block a recording', () => {
-    expect(fs.readFileSync('.gitignore', 'utf8')).toContain('*.stackdump')
+  it("ignores crash dumps and graphify's cache, and names the untracked files that block a recording", () => {
+    // git's own answer. The selector and the clean-tree check list untracked files with --exclude-standard.
+    const ignored = (file: string) => spawnSync('git', ['check-ignore', '--no-index', '-q', file]).status
+    for (const file of ['bash.exe.stackdump', 'graphify-out/cache/graph.json']) expect(ignored(file), file).toBe(0)
+    expect(ignored('notes.txt')).toBe(1)
+    expect(fs.readFileSync('scripts/test-select.mjs', 'utf8')).toContain("['ls-files', '--others', '--exclude-standard', '-z']")
     expect(dirtyReason((args: string[]) => (args[0] === 'status' ? '' : 'notes.txt\n'))).toContain('(notes.txt)')
   })
 })

@@ -46,7 +46,7 @@
     { "paths": ["electron/windowKeys.ts"], "specs": ["shell-keys"], "why": "the packaged window's keys" },
     { "paths": ["electron/main.ts"], "specs": ["shell-keys", "ux", "layout", "browse-extras", "github-signin", "tasks-github", "top5", "v1-complete", "preview", "samples", "quake-analyzers"], "why": "startup, relaunch, keys and quit, window size, open and reveal, the log folder, the GitHub broker, external links, and the worker folder the server gets; the packaged smoke covers startup too" },
     { "paths": ["electron/startup.ts"], "specs": ["shell-keys", "ux"], "why": "starting and restarting; its logic has unit tests" },
-    { "paths": ["electron/shutdown.ts", "src/desktop/lifecycle.ts", "src/desktop/shutdown.ts"], "specs": ["shell-keys", "ux", "layout", "review", "top5", "viewport", "github-signin"], "why": "quitting lets the server finish its writes: shell-keys quits the app, the others reopen it and expect what was saved" },
+    { "paths": ["electron/shutdown.ts", "src/desktop/lifecycle.ts", "src/desktop/shutdown.ts"], "specs": ["shell-keys", "ux"], "why": "quitting lets the server finish its writes: ux quits just after a change and expects it saved, shell-keys closes the window; the packaged smoke quits with writes waiting" },
     { "paths": ["electron/preload.ts"],"specs": ["browse-extras", "github-signin", "tasks-github", "top5", "v1-complete"], "why": "what pages may ask the main process for" },
     { "paths": ["electron/openable.ts"], "specs": ["browse-extras"], "why": "which files may be opened" },
     { "paths": ["electron/origin.ts"], "specs": ["browse-extras", "github-signin", "tasks-github", "top5", "v1-complete"], "why": "which pages the main process trusts, and navigation" },

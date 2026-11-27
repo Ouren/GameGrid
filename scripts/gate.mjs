@@ -237,6 +237,9 @@ function listing(target, fsys) {
  * A hash of what a test run depends on besides the commit: the installed packages, the Node version, .env (the
  * test setup loads it), and the variables that point tests at real assets, set outside or in .env, with what those
  * folders hold. Null when any of it cannot be read, which shares nothing and counts as changed.
+ * @param {string} [root]
+ * @param {Record<string, string | undefined>} [env]
+ * @param {typeof fs} [fsys]
  */
 export function environmentHash(root = '.', env = process.env, fsys = fs) {
   try {

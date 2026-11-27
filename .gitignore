@@ -13,6 +13,8 @@ tests/fixtures/engine-real/
 release/
 # Crash dumps Git Bash leaves behind: untracked, they stopped the gate from recording a pass.
 *.stackdump
+# The graphify tool's cache.
+graphify-out/
 dist-electron/
 next-env.d.ts
 *.tsbuildinfo
