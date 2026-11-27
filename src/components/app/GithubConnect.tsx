@@ -1,10 +1,10 @@
 'use client'
 
 import { Alert, Badge, Button, Code, Group, Stack, Text } from '@mantine/core'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { GithubClientId } from './GithubClientId'
-import { connectState, pollStep, signInError, STORE_PROBLEM, type ConnectState, type GithubStatus, type Pending } from './githubView'
+import { checkMessage, connectState, pollStep, signInError, STORE_PROBLEM, type CheckReport, type ConnectState, type GithubStatus, type Pending } from './githubView'
 import { Tip } from './Tip'
 import { useGithubStatus } from './useGithubStatus'
 
@@ -38,6 +38,9 @@ export function GithubConnect() {
   const [otherApp, setOtherApp] = useState(false)
 
   const [starting, setStarting] = useState(false)
+  const [checking, setChecking] = useState(false)
+  /** Bumped by anything newer than a running check, so its late result can't replace what came after. */
+  const latest = useRef(0)
 
   // A page opened while a code is waiting shows it again. Only a status just read counts: an older
   // one may still name a code that has since been replaced.
@@ -83,6 +86,7 @@ export function GithubConnect() {
   }, [code, first, reload])
 
   const signIn = useCallback(async () => {
+    latest.current++
     setMessage(null)
     setStarting(true)
     try {
@@ -100,6 +104,7 @@ export function GithubConnect() {
   }, [])
 
   async function act(path: string, done: string) {
+    latest.current++
     setMessage(null)
     try {
       const res = await fetch(path, { method: 'POST', cache: 'no-store' })
@@ -111,6 +116,25 @@ export function GithubConnect() {
     if ((await reload())?.storeProblem) setMessage(null)
   }
 
+  /** Waits for the whole check, then says what it found. */
+  async function checkNow() {
+    const mine = ++latest.current
+    const say = (text: string) => {
+      if (latest.current === mine) setMessage(text)
+    }
+    setChecking(true)
+    setMessage('Checking GitHub\u2026')
+    try {
+      const res = await fetch('/git/github/refresh', { method: 'POST', cache: 'no-store' })
+      if (!res.ok) throw new Error('refresh')
+      say(checkMessage(((await res.json()) as { check?: CheckReport }).check))
+    } catch {
+      say(checkMessage(undefined))
+    }
+    await reload()
+    setChecking(false)
+  }
+
   /** Ends the waiting sign-in in the main process too, so the code can't finish it later. */
   async function cancel() {
     setPending(null)
@@ -120,6 +144,7 @@ export function GithubConnect() {
   /** Only a saved change ends a waiting sign-in: its code belongs to the old App. */
   const appChanged = async (saved: boolean) => {
     if (saved) {
+      latest.current++
       setPending(null)
       setMessage(null)
       await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
@@ -219,7 +244,7 @@ export function GithubConnect() {
           </Button>
         ) : null}
         {state === 'signed-in' ? (
-          <Button variant="default" onClick={() => void act('/git/github/refresh', 'Checking GitHub now.')} data-testid="github-refresh">
+          <Button variant="default" onClick={() => void checkNow()} loading={checking} data-testid="github-refresh">
             Check now
           </Button>
         ) : null}
@@ -229,11 +254,10 @@ export function GithubConnect() {
           </Button>
         ) : null}
       </Group>
-      {message ? (
-        <Text size="sm" role="status" data-testid="github-message">
-          {message}
-        </Text>
-      ) : null}
+      {/* Always here, so screen readers hear each new result (a polite live region). */}
+      <Text size="sm" role="status" aria-live="polite" maw={560} data-testid="github-message">
+        {message}
+      </Text>
       {otherApp ? (
         <GithubClientId onChanged={(saved) => void appChanged(saved)} />
       ) : (

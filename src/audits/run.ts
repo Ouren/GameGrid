@@ -42,8 +42,10 @@ const zero = (): Counts => ({ error: 0, warning: 0, info: 0 })
 const SEVERITY_ORDER = { error: 0, warning: 1, info: 2 } as const
 
 /** Runs this process is working on. A run marked unfinished that is not here died with an earlier one. */
-const G = globalThis as unknown as { __ggAuditRuns?: Map<number, Promise<void>> }
+const G = globalThis as unknown as { __ggAuditRuns?: Map<number, Promise<void>>; __ggAuditStarting?: Map<string, number> }
 const live = () => (G.__ggAuditRuns ??= new Map())
+/** How many runs of each audit are being created right now. */
+const starting = () => (G.__ggAuditStarting ??= new Map())
 
 export async function sourcesFor(payload: Payload, projectId: number): Promise<AuditSource[]> {
   return (await projectSources(payload, projectId)).map((s) => {
@@ -188,11 +190,25 @@ export async function startAudit(payload: Payload, auditId: string, projectId: s
     return { runId: Number(same.id), done: live().get(Number(same.id))! }
   }
 
-  const doc = await payload.create({
-    collection: 'audit-runs',
-    data: { auditId, project: String(id), params: parsed.data as Record<string, unknown>, startedAt: new Date().toISOString(), status: 'queued', counts: zero() },
-    depth: 0,
-  })
+  // The new row can be read as soon as it is committed, which may be before create() resolves and
+  // the run is in live(). Until then, say that a run of this audit is being started.
+  const pending = starting()
+  pending.set(auditId, (pending.get(auditId) ?? 0) + 1)
+  const started = () => {
+    const left = pending.get(auditId)! - 1
+    if (left) pending.set(auditId, left)
+    else pending.delete(auditId)
+  }
+  const doc = await payload
+    .create({
+      collection: 'audit-runs',
+      data: { auditId, project: String(id), params: parsed.data as Record<string, unknown>, startedAt: new Date().toISOString(), status: 'queued', counts: zero() },
+      depth: 0,
+    })
+    .catch((e: unknown) => {
+      started()
+      throw e
+    })
   const runId = Number(doc.id)
   const handle = getJobQueue().enqueue('audit', { key: `run:${runId}`, priority: 2 }, ({ signal }) => execute(payload, runId, auditId, id, parsed.data, signal))
   const done = handle.promise
@@ -209,6 +225,7 @@ export async function startAudit(payload: Payload, auditId: string, projectId: s
     .catch(() => undefined) // shutting down: nothing left to write to
     .then(() => void live().delete(runId))
   live().set(runId, done)
+  started()
   return { runId, done }
 }
 
@@ -238,7 +255,7 @@ function summarize(doc: RunDoc, findings: Stored[], waivers: Map<string, string>
     }
   }
   const unfinished = doc.status === 'queued' || doc.status === 'running'
-  const orphaned = unfinished && !live().has(Number(doc.id))
+  const orphaned = unfinished && !live().has(Number(doc.id)) && !starting().has(doc.auditId)
   const run: RunSummary = {
     id: Number(doc.id),
     auditId: doc.auditId,

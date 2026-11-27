@@ -44,6 +44,12 @@ copy(path.join(root, 'public'), path.join(standalone, 'public'))
   console.log(`prepare-standalone: bundled ${entries.length} worker(s)`)
 }
 
+// The database writer thread is plain JavaScript that runs as it is; it uses the server's own packages.
+fs.mkdirSync(path.join(standalone, 'workers'), { recursive: true })
+for (const file of ['writerWorker.mjs', 'mayPoison.mjs']) {
+  fs.copyFileSync(path.join(root, 'src', 'lib', file), path.join(standalone, 'workers', file))
+}
+
 // Next's image generator for next/og, which GameGrid does not use. It is under the MPL, and Next's
 // tracer copies it into every server. check:licenses fails if a copy ships anywhere else.
 fs.rmSync(path.join(standalone, 'node_modules', 'next', 'dist', 'compiled', '@vercel', 'og'), { recursive: true, force: true })

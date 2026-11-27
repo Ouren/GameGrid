@@ -1,11 +1,16 @@
 // Launches the packaged (unpacked --dir) app in smoke mode with a throwaway userData folder,
-// then checks that it served Next, did a Payload write/read round trip, and runs with WAL
-// and busy_timeout. Then launches it with GG_SINGLE_WRITER=off, which must refuse to start and say
-// why. Exit code 0 means the step-1 packaging gate passed.
+// then checks that it served Next, did a Payload write/read round trip through the expected
+// writer (src/lib/singleWriter.ts), and runs with WAL and busy_timeout. Then launches it with
+// GG_SINGLE_WRITER=off, which must refuse to start and say why, and once with a writer made to
+// fail, which must stop at once with the writer named. Last, it quits in the middle of many writes:
+// the server must close by itself. Exit code 0 means the step-1 packaging gate passed.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { createClient } from '@libsql/client'
 
 const latest = path.resolve('release', 'latest.txt')
 const release = fs.existsSync(latest) ? fs.readFileSync(latest, 'utf8').trim() : path.resolve('release')
@@ -58,6 +63,9 @@ child.on('exit', () => {
     'round trip': r.ok === true,
     'WAL on': String(r.health?.journalMode).toLowerCase() === 'wal',
     'busy_timeout > 0': Number(r.health?.busyTimeout) > 0,
+    // GG_WRITER_THREAD reaches the app's server process through its environment.
+    [`saved by the writer ${process.env.GG_WRITER_THREAD === 'off' ? 'on the server thread' : 'thread'}`]:
+      r.writer?.thread === (process.env.GG_WRITER_THREAD !== 'off') && r.writer?.transactions > 0,
     'bound to 127.0.0.1': String(r.boundTo).startsWith('http://127.0.0.1:'),
     packaged: r.packaged === true,
     // Remote Markdown is only ever parsed in this worker (src/tasks/markdownBody.ts).
@@ -68,7 +76,11 @@ child.on('exit', () => {
     'server log: no "Couldn\'t load" line': !serverLog.includes("Couldn't load"),
   }
   let failed = !report(checks)
-  void refusesWriterOff().then((passed) => process.exit(failed || !passed ? 1 : 0))
+  void refusesWriterOff().then(async (off) => {
+    const broken = await failsWithBrokenWriter()
+    const quit = await keepsWritesOnQuit()
+    process.exit(failed || !off || !broken || !quit ? 1 : 0)
+  })
 })
 
 function report(checks) {
@@ -102,6 +114,84 @@ function refusesWriterOff() {
           'writer off: the startup box names GG_SINGLE_WRITER and says to remove it':
             r.startupBox?.title === 'GameGrid could not start' && /GG_SINGLE_WRITER=off[\s\S]*Remove it/.test(r.startupBox.message),
           'writer off: no database was created': !fs.existsSync(path.join(userData, 'gamegrid.db')),
+        }),
+      )
+    })
+  })
+}
+
+/** A writer thread that cannot be used must end start-up at once, and the user must be told it was the writer. */
+function failsWithBrokenWriter() {
+  const userData = path.join(tmp, 'userData-broken-writer')
+  const result = path.join(tmp, 'result-broken-writer.json')
+  const broken = spawn(exe, [], {
+    // The failure hook works only in smoke mode (src/lib/writerBackend.ts), and only for the writer thread.
+    env: { ...process.env, GG_WRITER_THREAD: 'on', GG_TEST_WRITER_FAILURE: '1', GG_SMOKE_OUT: result, GG_USER_DATA: userData },
+    stdio: 'inherit',
+  })
+  // Well under the app's 90 s health wait.
+  let hung = false
+  const limit = setTimeout(() => {
+    hung = true
+    broken.kill()
+  }, 60_000)
+  return new Promise((resolve) => {
+    broken.on('exit', (code) => {
+      clearTimeout(limit)
+      const r = fs.existsSync(result) ? JSON.parse(fs.readFileSync(result, 'utf8')) : {}
+      console.log(JSON.stringify(r, null, 2))
+      const log = path.join(userData, 'logs', 'server.log')
+      resolve(
+        report({
+          'broken writer: stops within 60 s': !hung,
+          'broken writer: exits with a failure': code !== 0,
+          'broken writer: the startup box says the saving part could not start':
+            r.startupBox?.title === 'GameGrid could not start' && /saves to your database could not start/.test(r.startupBox.message),
+          'broken writer: server.log gives the reason':
+            fs.existsSync(log) && /database writer could not start[\s\S]*unsafe database settings/.test(fs.readFileSync(log, 'utf8')),
+        }),
+      )
+    })
+  })
+}
+
+/** Quitting with writes still waiting: the server must save them and close, not be killed. */
+function keepsWritesOnQuit() {
+  const userData = path.join(tmp, 'userData-quit')
+  const result = path.join(tmp, 'result-quit.json')
+  const app = spawn(exe, [], {
+    env: { ...process.env, GG_SMOKE_OUT: result, GG_USER_DATA: userData, GG_SMOKE_QUIT_WRITES: '40' },
+    stdio: 'inherit',
+  })
+  let hung = false
+  const limit = setTimeout(() => {
+    hung = true
+    app.kill()
+  }, 120_000)
+  return new Promise((resolve) => {
+    app.on('exit', async () => {
+      clearTimeout(limit)
+      const r = fs.existsSync(result) ? JSON.parse(fs.readFileSync(result, 'utf8')) : {}
+      const logFile = path.join(userData, 'logs', 'server.log')
+      const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : ''
+      let stored = -1
+      let sound = false
+      try {
+        // A new connection, after the app has gone: what a restart would see.
+        const db = createClient({ url: pathToFileURL(path.join(userData, 'gamegrid.db')).href })
+        stored = Number((await db.execute("SELECT count(*) AS n FROM projects WHERE name LIKE 'quit-write-%'")).rows[0].n)
+        sound = (await db.execute('PRAGMA integrity_check')).rows[0].integrity_check === 'ok'
+        db.close()
+      } catch (e) {
+        console.error(`smoke: could not read the database after quitting: ${e.message}`)
+      }
+      // How many writes were still waiting depends on the machine: shown, never judged.
+      console.log(JSON.stringify({ quitWrites: r.quitWrites, storedAfterQuit: stored }))
+      resolve(
+        report({
+          'quit: the app stops by itself': !hung,
+          'quit: the server exited by itself with code 0': log.includes('[main] quit: server exited with code 0'),
+          'quit: the database is sound': sound,
         }),
       )
     })

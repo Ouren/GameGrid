@@ -10,7 +10,8 @@ import { FileMetadata } from './collections/FileMetadata'
 import { Files } from './collections/Files'
 import { GitCommits, GitRepos } from './collections/Git'
 import { modelCollections } from './collections/Model'
-import { createIpcBroker, hasDesktopParent } from './desktop/ipcBroker'
+import { createIpcBroker, hasDesktopParent, parentPort } from './desktop/ipcBroker'
+import { listenForShutdown } from './desktop/shutdown'
 import { startGithubPolling } from './github'
 import { startTaskSync } from './tasks/sync/start'
 import { folderSourceHooks, startRuntime } from './runtime'
@@ -18,8 +19,8 @@ import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
 import { recoverFailedStatements } from './lib/recoveringClient'
-import { reportFailedCommits, singleWriter } from './lib/singleWriter'
-import { singleWriterEnabled } from './lib/writerMode'
+import { reportFailedCommits, singleWriter, writerReady } from './lib/singleWriter'
+import { singleWriterEnabled, startWriter } from './lib/writerMode'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { auditCollections } from './audits/collections'
 import { taskCollections } from './collections/TaskCollections'
@@ -83,9 +84,16 @@ export default buildConfig({
     keepBusyTimeout(client, SQLITE_BUSY_TIMEOUT_MS)
     // All write transactions on one reused connection: the client opens a new native connection per
     // transaction and the native module leaks ~160 KB each, which crashed big indexes (0xC0000005).
-    if (singleWriterEnabled(process.env)) singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
+    const single = singleWriterEnabled(process.env) // outside startWriter: a refused switch is not a broken writer
+    // A writer that cannot start must stop start-up here: a launch with nothing to migrate writes nothing.
+    await startWriter(async () => {
+      if (single) singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
+      await writerReady(client)
+    })
     // Before any transaction, migrations included: Payload otherwise reports a failed COMMIT as success.
     reportFailedCommits(payload.db)
+    // From here, so that a quit during a migration lets the step being committed finish.
+    if (hasDesktopParent()) listenForShutdown(parentPort()!, client)
     // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
     await payload.db.migrate({ migrations: migrations as unknown as Migration[] })
     // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.

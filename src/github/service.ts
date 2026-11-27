@@ -7,7 +7,7 @@ import { DEFAULT_ACCOUNT_ID } from './broker'
 import type { SignInPoll as BrokerPoll } from './broker'
 import { getGithub } from './runtime'
 import { GitHubError } from './types'
-import type { PollerStatus } from './poller'
+import type { CheckResult, PollerStatus } from './poller'
 
 export interface GithubStatus {
   /** startGithubPolling was called (desktop app running). */
@@ -113,12 +113,17 @@ export async function githubSignOut(): Promise<void> {
   await g.broker.signOut(DEFAULT_ACCOUNT_ID)
 }
 
-/** "Refresh now". Returns the status after one poll pass. */
-export async function githubRefreshNow(): Promise<GithubStatus> {
+/** "Check now": one pass, then the status with what that pass found. No `check` if it broke off. */
+export async function githubRefreshNow(): Promise<GithubStatus & { check?: CheckResult & { at: string } }> {
   const g = getGithub()
+  let check: (CheckResult & { at: string }) | undefined
   if (g) {
-    g.poller.resume()
-    await g.poller.tick().catch(() => undefined)
+    try {
+      const lastCheck = await g.poller.checkNow()
+      check = lastCheck && { ...lastCheck, at: new Date().toISOString() }
+    } catch {
+      check = undefined
+    }
   }
-  return githubStatus()
+  return { ...(await githubStatus()), check }
 }

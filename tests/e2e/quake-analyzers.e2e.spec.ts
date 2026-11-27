@@ -127,4 +127,5 @@ test('the map file page shows the stored analysis', async () => {
   const file = await fileByPath(page, base, 'maps/level.map')
   await page.goto(`${base}/files/${file.id}`)
   await expect(page.getByTestId('metadata-block').filter({ hasText: 'quake-map' })).toContainText('"ranIn": "worker"')
+  await expect(page.getByRole('table', { name: 'Quake map facts' })).toContainText('Brushes')
 })
