@@ -9,6 +9,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { noticeProblems, NOTICES_NAME } from './third-party-notices.mjs'
+
 function copyResolved(from, to) {
   const st = fs.lstatSync(from)
   if (st.isSymbolicLink()) {
@@ -33,6 +35,9 @@ function findLinks(dir, out = []) {
 }
 
 export default async function afterPack(context) {
+  // No package and no installer leaves here without a current, complete notices file.
+  const problems = noticeProblems(context.packager.projectDir)
+  if (problems.length) throw new Error(`after-pack: ${problems.slice(0, 10).join('; ')}`)
   const src = path.join(context.packager.projectDir, '.next', 'standalone')
   const resources =
     context.electronPlatformName === 'darwin'
@@ -45,6 +50,7 @@ export default async function afterPack(context) {
   if (!fs.existsSync(path.join(dest, 'node_modules', 'next'))) {
     throw new Error('after-pack: server/node_modules/next missing after copy')
   }
+  if (!fs.existsSync(path.join(dest, NOTICES_NAME))) throw new Error(`after-pack: server/${NOTICES_NAME} missing after copy`)
   const links = findLinks(dest)
   if (links.length) {
     throw new Error(`after-pack: ${links.length} link(s) left in the packaged server, e.g. ${links[0]}`)

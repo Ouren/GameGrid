@@ -52,6 +52,9 @@ export default buildConfig({
   admin: {
     user: Users.slug,
     importMap: { baseDir: path.resolve(dirname) },
+    // Payload's GET /api/og draws with next/og, whose generator (MPL) the build deletes. 'off' makes that
+    // route answer 400 before it gets there, and admin pages stop linking to it. The build checks this line.
+    meta: { defaultOGImageType: 'off' },
   },
   collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...reviewCollections, ...auditCollections, ...taskCollections, ...modelCollections.map(withRuntimeHooks)],
   editor: lexicalEditor(),
