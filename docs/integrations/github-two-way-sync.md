@@ -193,7 +193,7 @@ A new collection `task-outbox`. It's REST read-only and written only by `src/tas
 | `base` | for each field the row changes, the value it was computed from |
 | `key` | a random id made with the row: the audit log's link between intent and result |
 | `state` | `waiting`, `held`, `sending`, `sent`, `failed`, `unknown`, `discarded`, `untracked` |
-| `holdReason` | not-approved, changed-since-approval, paused, account-changed, missing, project-fields-changed, bulk-review, waits-for-issue |
+| `holdReason` | not-approved, changed-since-approval, paused, account-changed, missing, project-fields-changed, bulk-review, waits-for-issue, needs-confirmation, confirmation-cancelled (§7.2) |
 | `attempts`, `nextAttemptAt` | back-off for failures known not to have reached GitHub: 30 s doubling to 1 h |
 | `error` | a fixed kind (no-permission, gone, rejected, rate-limited, network, moved), never GitHub's text |
 | `createdAt`, `sentAt` | for the screens |
@@ -249,7 +249,13 @@ Rules:
 ### 5.5 Restore: a recovery store (UX need 6)
 
 - Whenever a value on the task is replaced by GitHub's (an automatic merge, or Take GitHub's), the **full replaced value** is written in the same transaction. That's the full document for a description, the whole list for labels and assignees, the plain value otherwise.
-- It goes to the task's change log, which already keeps full old values (T2 keeps the replaced description). The log rows gain `source: 'github'` and `restorable: true`.
+- **GitHub's side is kept too (UX).** When GameGrid **sends** (Keep mine, or any approved edit), GitHub's previous value is overwritten and the base moves. So the sender stores, in the same recovery store, what its read just before sending saw:
+  - the raw Markdown body;
+  - the whole label and assignee lists;
+  - the plain value of any other field.
+
+  It's written in the same transaction that records the send, before the base moves. Then either side's replaced value can be found again, and copied back to GitHub through a normal reviewed change.
+- It goes to the task's change log, which already keeps full old values (T2 keeps the replaced description). The log rows gain `source: 'github'` or `source: 'sent'`, and `restorable: true`.
 - **Restore my value** puts it back on the task as a normal local change, so it's reviewed and sent like any other. Where no full copy exists, the screen offers no Restore.
 - Main's audit log (§7.3) keeps **no body text**. The lead's pick between plan §4.6 (first 200 characters) and the Czar's lean (none): this design takes none, because the full values the person needs live in the task's change log, on their own machine.
 
@@ -328,7 +334,7 @@ Every claim here comes from docs.github.com, read on 2026-11-27. The full notes,
   4. **A fine-grained personal access token: not possible** for user-owned Projects (above).
 - **Recommendation:**
   - T4 supports organisation-owned Projects.
-  - In setup, user-owned Projects are shown as "Projects on personal accounts can't be connected with the GitHub App. Move the Project to an organisation, or ask for the separate personal-board sign-in."
+  - In setup, user-owned Projects are shown as "Projects owned by a personal account can't be connected. To use one here, move it to an organisation." (UX's wording: T4b isn't built, so the line offers nothing that doesn't exist.)
   - Option 2 becomes its own step (**T4b**) only if the owner wants it after that.
 
 ### 6.5 Projects v2 operations, order and limits
@@ -477,9 +483,17 @@ With the GitHub Czar, who owns the broker and Electron main (Czar note, adopted)
 - **Native confirmation in main as well, for the lead to decide** (Czar). An in-page review isn't enforcement. Recommended: main also confirms natively for:
   - the **first write of each kind per repo**;
   - any **burst of more than 10 writes within a minute**;
-  - **every** write to a **public** repo, which is the publishing risk of §7.0. The dialog shows the text to be sent.
+  - **every** write to a **public** repo, which is the publishing risk of §7.0.
 
   The cost is more clicks; the screens keep their in-page review either way.
+- **When it opens (UX):**
+  - Only straight after something the person just did. It never opens from the background sender, a reconnect or a timer, so no dialog appears unprompted when GitHub comes back.
+  - A row that needs it at sending time is **Held**, with "Needs your confirmation" (`holdReason: needs-confirmation`). The confirmation opens when the person presses **Review and send**.
+  - Cancelling the dialog holds the row with `holdReason: confirmation-cancelled`.
+  - One dialog per action or batch. Cancel is the default button. The in-page button that leads to it reads "Continue to confirm…".
+- **What it shows:** the account, the repo, a **PUBLIC** warning when it applies, and each change by field. Text fields show their first lines and their full length. The full text is in the in-page review, which the person has just read.
+  - A native message box can't show a 65,536-character body usably, so the dialog doesn't claim to.
+  - If the lead wants the full text in main as well, main owns a small scrolling confirmation window instead of a message box. That's about **S** more for the Czar.
 
 ### 7.3 The audit log (Czar)
 
