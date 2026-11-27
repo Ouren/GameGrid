@@ -27,7 +27,7 @@
     { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "areas": [
-    { "paths": ["scripts/third-party-notices.mjs", "scripts/license-texts/**", "src/runtime/notices.ts", "src/app/(frontend)/runtime/third-party-notices/**"], "specs": ["third-party-notices"], "why": "the notices the packaged app ships and serves" },
+    { "paths": ["scripts/third-party-notices.mjs", "scripts/lgpl-sources.mjs", "scripts/license-texts/**", "src/runtime/notices.ts", "src/app/(frontend)/runtime/third-party-notices/**"], "specs": ["third-party-notices"], "why": "the notices the packaged app ships and serves" },
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
     { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git"], "why": "repositories, commits, suggestions" },
     { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/Github*", "src/components/app/github*", "src/components/app/useGithubStatus*"], "specs": ["github-signin", "tasks-github"], "why": "sign-in, the main-process broker and its status routes; issue sync reads through the same broker" },

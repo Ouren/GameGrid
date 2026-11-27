@@ -52,6 +52,12 @@ describe('the release jobs in CI', () => {
     expect(draft).toContain('needs: [plan, windows-installer]')
   })
 
+  it('attaches the LGPL sources to the same release as the installer', () => {
+    expect(installer).toMatch(/npm run package:installer\n[\s\S]*node scripts\/lgpl-sources\.mjs --out release\/lgpl-sources\n/)
+    expect(installer).toContain('release/lgpl-sources/*')
+    expect(installer).toContain('if-no-files-found: error')
+  })
+
   it('may write only in the draft job, which runs no repo or npm code', () => {
     expect(workflow.match(/: write\b/g)).toHaveLength(1)
     expect(draft).toContain('contents: write')
@@ -60,7 +66,7 @@ describe('the release jobs in CI', () => {
   })
 
   it('only ever makes a draft', () => {
-    expect(draft).toContain('gh release create "$TAG" files/installer/*.exe --draft --verify-tag')
+    expect(draft).toContain('gh release create "$TAG" files/installer/*.exe files/lgpl-sources/* --draft --verify-tag')
     expect(workflow).not.toMatch(/gh release (edit|upload)|--draft=false|--publish (always|onTag)/)
   })
 

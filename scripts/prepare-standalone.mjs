@@ -44,6 +44,10 @@ copy(path.join(root, 'public'), path.join(standalone, 'public'))
   console.log(`prepare-standalone: bundled ${entries.length} worker(s)`)
 }
 
+// Next's image generator for next/og, which GameGrid does not use. It is under the MPL, and Next's
+// tracer copies it into every server. check:licenses fails if a copy ships anywhere else.
+fs.rmSync(path.join(standalone, 'node_modules', 'next', 'dist', 'compiled', '@vercel', 'og'), { recursive: true, force: true })
+
 // Never ship a local dev database or env file inside the app.
 for (const f of fs.readdirSync(standalone)) {
   if (/^\.env/.test(f) || /\.db(-wal|-shm)?$/.test(f)) fs.rmSync(path.join(standalone, f), { force: true })

@@ -13,6 +13,10 @@ Next bundles libraries into its own chunks and does not say which, so the list i
   used while building;
 - plus anything the Next tracer copied, or esbuild bundled into `dist-electron` and the workers, from outside that set.
 
+Every `package.json` in the shipped server counts, at any depth, so the copies Next carries under `next/dist/compiled`
+are listed too, named after their place and Next's version. `@vercel/og` (MPL, used only by `next/og`, which GameGrid
+does not use) is deleted from the build by `scripts/prepare-standalone.mjs`.
+
 A test requires every runtime import in `src/` and `electron/` to be a production dependency, so that a library the
 app imports directly cannot be missing from the list. Code that a dependency had already bundled into its own
 published files is covered only by that dependency's own license files.
@@ -23,9 +27,22 @@ A package's own license, notice and copyright files are copied. A package that s
 standard text of its declared license from `scripts/license-texts/`, labelled as such with the declared author. If
 there is no standard text for it, the build fails.
 
-libvips (inside sharp's binary package) also gets that package's list of bundled libraries, their versions, links to
-the source, and the full LGPL-3.0, GPL-3.0 and MPL-1.1 texts. Those three were copied from
+libvips (inside sharp's binary package) also gets that package's list of bundled libraries, their versions, the names
+of the LGPL source archives, and the full LGPL-3.0, GPL-3.0 and MPL-1.1 texts. Those three were copied from
 `LICENSES.chromium.html`, which Electron ships.
+
+## LGPL source code
+
+`.github/lgpl-sources.json` lists, for each LGPL library in `versions.json`, the source archive of the version that
+ships, with the SHA-256 its build recipe states, and the three archives of build scripts and patches. The release job
+runs `scripts/lgpl-sources.mjs`, which downloads them (only in GitHub Actions), stops on a checksum that differs, and
+the draft release gets them next to the installer. The build scripts' archives have no published checksum; the job
+records theirs in `SHA256SUMS.txt`.
+
+**After a sharp upgrade** the build stops until the list names the new versions. Take them, and their checksums, from
+the recipes of the matching `build-win64-mxe` release.
+
+An installer built anywhere else (`npm run package:installer` on a PC) has no sources beside it: do not hand it out.
 
 ## What stops a build without it
 

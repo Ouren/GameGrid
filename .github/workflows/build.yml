@@ -258,6 +258,8 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: npm run package:installer
+      # The source of the LGPL libraries in the installer, checksum-verified, to attach to the same release.
+      - run: node scripts/lgpl-sources.mjs --out release/lgpl-sources
       - run: node scripts/release-notes.mjs "$env:GITHUB_REF_NAME" --out release/release-notes.md
       - name: Upload the installer and the release notes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -265,6 +267,7 @@ jobs:
           name: gamegrid-windows-installer
           path: |
             release/installer/*.exe
+            release/lgpl-sources/*
             release/release-notes.md
           retention-days: 7
           if-no-files-found: error
@@ -293,7 +296,7 @@ jobs:
             echo "::error::$TAG already has a release. Delete that draft to make it again."
             exit 1
           fi
-          gh release create "$TAG" files/installer/*.exe --draft --verify-tag --title "GameGrid $TAG" --notes-file files/release-notes.md
+          gh release create "$TAG" files/installer/*.exe files/lgpl-sources/* --draft --verify-tag --title "GameGrid $TAG" --notes-file files/release-notes.md
 
   # macOS and Linux were tabled by the owner on 2026-11-25: manual runs with other_os only.
   untested-platforms:

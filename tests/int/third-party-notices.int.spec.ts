@@ -1,4 +1,5 @@
 import { spawnSync } from 'child_process'
+import { createHash } from 'crypto'
 import fs from 'fs'
 import { builtinModules } from 'module'
 import os from 'os'
@@ -7,8 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { handleThirdPartyNotices } from '../../src/runtime/notices'
 import afterPack from '../../scripts/after-pack.mjs'
+import { checkedSources, downloadSources } from '../../scripts/lgpl-sources.mjs'
 import {
-  bundlesDir, collect, entrySection, generate, noticeProblems, noticesPath, packageDirOf, shippedPackages,
+  bundlesDir, collect, entrySection, generate, lgplComponents, noticeProblems, noticesPath, packageDirOf, shippedPackages,
 } from '../../scripts/third-party-notices.mjs'
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person.'
@@ -74,20 +76,75 @@ describe('third-party notices', () => {
     expect(() => generate(root)).toThrow('bundle list workers.json is missing')
   })
 
-  it('writes the full LGPL, GPL and MPL texts for the libvips that sharp ships', () => {
-    addPackage('.next/standalone/node_modules/@img/sharp-win32-x64', { name: '@img/sharp-win32-x64', version: '1.0.0', license: 'Apache-2.0 AND LGPL-3.0-or-later', repository: { url: 'git+https://example.invalid/sharp.git' } }, {
-      LICENSE: 'Apache License', 'README.md': '| cairo | Mozilla Public License 1.1 |', 'versions.json': '{"vips":"8.0.0"}',
+  const sharpBinary = (versions: string) =>
+    addPackage('.next/standalone/node_modules/@img/sharp-win32-x64', { name: '@img/sharp-win32-x64', version: '1.0.0', license: 'Apache-2.0 AND LGPL-3.0-or-later' }, {
+      LICENSE: 'Apache License',
+      'README.md': '| cairo | Mozilla Public License 1.1 |\n| glib | LGPLv3 |\n| libvips       | LGPLv3  |',
+      'versions.json': versions,
     })
+  const sourceList = (glib = '2.0.0') =>
+    write('.github/lgpl-sources.json', JSON.stringify({
+      package: '@img/sharp-win32-x64@1.0.0', sharpLibvipsTag: 'v9.9.9', buildTag: 'v8.0.0',
+      components: [{ key: 'glib', version: glib, file: `glib-${glib}.tar.xz` }, { key: 'vips', version: '8.0.0', file: 'vips-8.0.0.tar.xz' }],
+      recipes: [{ file: 'build-scripts.tar.gz' }],
+    }))
+
+  it('writes the full LGPL, GPL and MPL texts for the libvips that sharp ships, and where its source is', () => {
+    sharpBinary('{"glib":"2.0.0","vips":"8.0.0"}')
+    sourceList()
     const { text } = generate(root)
     expect(text).toContain('| cairo | Mozilla Public License 1.1 |')
-    expect(text).toContain('{"vips":"8.0.0"}')
-    expect(text).toContain('https://www.libvips.org/')
-    expect(text).toContain('The binary package names this repository: git+https://example.invalid/sharp.git')
+    expect(text).toContain('{"glib":"2.0.0","vips":"8.0.0"}')
+    expect(text).toContain('sharp-libvips release v9.9.9')
+    expect(text).toContain('attached to the same GitHub Release as the GameGrid installer')
+    expect(text).toContain('  glib 2.0.0: glib-2.0.0.tar.xz\n  libvips 8.0.0: vips-8.0.0.tar.xz')
+    expect(text).toContain('  build-scripts.tar.gz')
+    expect(text).toContain('You may replace them with your own build')
     // A line from the end of each, so that a cut-off text fails.
     expect(text).toContain('permanent authorization for you to choose that version')
     expect(text).toContain('END OF TERMS AND CONDITIONS')
     expect(text).toContain('why-not-lgpl.html')
     expect(text).toContain('EXHIBIT A -Mozilla Public License.')
+  })
+
+  it('stops when the source list names another version of an LGPL library than the one that ships', () => {
+    sharpBinary('{"glib":"2.0.0","vips":"8.0.0"}')
+    sourceList('1.9.0')
+    expect(() => generate(root)).toThrow('has no source for glib 2.0.0')
+    sharpBinary('{"vips":"8.0.0"}')
+    expect(() => generate(root)).toThrow('names no version for the LGPL library glib')
+  })
+
+  describe('a package carried inside another one', () => {
+    const SHIPPED = '.next/standalone/node_modules/traced/dist/compiled/inner'
+    const plant = (license: string) => {
+      // As in next/dist/compiled: no version, and the shipped copy has lost its license file.
+      addPackage('node_modules/traced/dist/compiled/inner', { name: 'inner', license }, { LICENSE: `${MIT}\nCopyright Inner` })
+      addPackage(SHIPPED, { name: 'inner', license })
+      write('.next/standalone/node_modules/traced/dist/esm/package.json', '{"type":"module"}')
+    }
+
+    it('is listed under its host, with the license file of the installed copy', () => {
+      plant('MIT')
+      const { text } = generate(root)
+      expect(entrySection(text, 'traced/dist/compiled/inner@1.0.0')).toContain('Copyright Inner')
+      expect([...shippedPackages(root).keys()]).toEqual(['traced@1.0.0', 'traced/dist/compiled/inner@1.0.0', 'bundled@3.0.0'])
+    })
+
+    it('fails the check when the notices lack it', () => {
+      generate(root)
+      plant('MIT')
+      expect(noticeProblems(root)).toContainEqual('THIRD_PARTY_NOTICES.txt has no entry for the shipped package traced/dist/compiled/inner@1.0.0')
+    })
+
+    it('is held to the license allowlist', () => {
+      plant('MPL-2.0')
+      generate(root)
+      write('scripts/license-exceptions.json', '[]')
+      const r = spawnSync(process.execPath, [path.resolve('scripts/check-licenses.mjs')], { cwd: root, encoding: 'utf8' })
+      expect(r.status).toBe(1)
+      expect(r.stderr).toContain('traced/dist/compiled/inner@1.0.0: license "MPL-2.0" is not on the allowlist')
+    })
   })
 
   it('finds the package folder of a bundled file', () => {
@@ -177,6 +234,55 @@ describe('the gate on the notices', () => {
     expect(scripts['package:installer']).toMatch(/^npm run build && /)
     expect(scripts['package:dir']).toMatch(/^npm run build && /)
     expect(build.afterPack).toBe('scripts/after-pack.mjs')
+  })
+})
+
+describe('the LGPL sources of the release', () => {
+  const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'))
+  const SHARP = 'node_modules/@img/sharp-win32-x64'
+
+  it.skipIf(!fs.existsSync(SHARP))('names a source, at the shipped version, for every LGPL library of the installed sharp', () => {
+    const versions = readJson(`${SHARP}/versions.json`)
+    const found = lgplComponents(fs.readFileSync(`${SHARP}/README.md`, 'utf8'), versions, readJson('.github/lgpl-sources.json'))
+    expect(found.map((c) => c.name).sort()).toEqual(['fribidi', 'glib', 'libexif', 'libheif', 'librsvg', 'libvips', 'pango', 'proxy-libintl'])
+    for (const c of found) expect(c.file).toContain(c.version)
+    expect(checkedSources(process.cwd()).components).toHaveLength(found.length)
+  })
+
+  it('states a checksum for every library, and every address names its file or version', () => {
+    const { components } = readJson('.github/lgpl-sources.json')
+    for (const c of components) {
+      expect(c.sha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(c.url).toContain(c.version)
+    }
+  })
+
+  const bytes = Buffer.from('source')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const get = async () => new Response(bytes)
+  const list = (sum: string) => ({ components: [{ file: 'lib.tar.xz', url: 'https://example.invalid/lib.tar.xz', sha256: sum }], recipes: [{ file: 'recipe.tar.gz', url: 'https://example.invalid/r' }] })
+
+  it('writes the archives and their checksums', async () => {
+    const out = path.join(root, 'sources')
+    await downloadSources(list(sha256), out, get)
+    expect(fs.readdirSync(out).sort()).toEqual(['SHA256SUMS.txt', 'lib.tar.xz', 'recipe.tar.gz'])
+    expect(fs.readFileSync(path.join(out, 'SHA256SUMS.txt'), 'utf8')).toBe(`${sha256}  lib.tar.xz\n${sha256}  recipe.tar.gz\n`)
+  })
+
+  it('stops on a wrong or missing checksum without writing that archive, and on a failed download', async () => {
+    const out = path.join(root, 'sources')
+    await expect(downloadSources(list('0'.repeat(64)), out, get)).rejects.toThrow('lib.tar.xz: checksum')
+    expect(fs.readdirSync(out)).toEqual([])
+    await expect(downloadSources(list(''), out, get)).rejects.toThrow('has no checksum')
+    await expect(downloadSources(list(sha256), out, async () => new Response('', { status: 404 }))).rejects.toThrow('404')
+  })
+
+  it('downloads nothing outside GitHub Actions', () => {
+    const env = { ...process.env, GITHUB_ACTIONS: '' }
+    const r = spawnSync(process.execPath, [path.resolve('scripts/lgpl-sources.mjs'), '--out', path.join(root, 'none')], { env, encoding: 'utf8' })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('runs only in GitHub Actions')
+    expect(fs.existsSync(path.join(root, 'none'))).toBe(false)
   })
 })
 

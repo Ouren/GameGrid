@@ -34,5 +34,23 @@
     "license": "MIT",
     "reason": "React marker package (facebook/react), ships no license file; the React repo is MIT.",
     "decision": "verified-upstream"
+  },
+  {
+    "package": "next/dist/compiled/@edge-runtime/(cookies|ponyfill|primitives)",
+    "license": "MIT",
+    "reason": "A copy Next carries, without a license file. Its package.json in vercel/edge-runtime declares MIT (raw.githubusercontent.com, 2026-11-27; the repository's license file was not read). The notices carry the standard MIT text.",
+    "decision": "verified-upstream"
+  },
+  {
+    "package": "next/dist/compiled/string-hash",
+    "license": "CC0-1.0",
+    "reason": "A copy Next carries, without a license file. The package.json in darkskyapp/string-hash declares CC0-1.0 (raw.githubusercontent.com, 2026-11-27). The notices carry the CC0 text.",
+    "decision": "verified-upstream"
+  },
+  {
+    "package": "next/dist/compiled/busboy",
+    "license": null,
+    "reason": "A copy Next carries. Its package.json declares no license; the license file beside the installed copy has the MIT terms, and the notices carry that file.",
+    "decision": "verified-upstream"
   }
 ]

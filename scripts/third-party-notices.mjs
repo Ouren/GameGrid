@@ -7,12 +7,14 @@
 // Which packages: Next bundles libraries into its own chunks without listing them, so scanning what was
 // built cannot find them all. The list is every installed package that package-lock.json does not mark
 // as dev-only (this can name more than ships), plus whatever the Next tracer copied or esbuild bundled
-// from outside that set.
+// from outside that set, including packages another package carries inside it (next/dist/compiled).
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const NOTICES_NAME = 'THIRD_PARTY_NOTICES.txt'
+/** The source archives of the LGPL libraries, which the release job attaches to the release. */
+export const SOURCES_FILE = '.github/lgpl-sources.json'
 export const noticesPath = (root) => path.join(root, '.next', 'standalone', NOTICES_NAME)
 /** Where the esbuild scripts leave their metafiles. */
 export const bundlesDir = (root) => path.join(root, '.next', 'gg-bundles')
@@ -82,16 +84,56 @@ function* bundledDirs(root) {
   }
 }
 
+/**
+ * Every package.json under a shipped node_modules folder, at any depth. One that is not a package's own is
+ * a copy that package carries inside it (next/dist/compiled/*): it is named after its host and its place,
+ * with the host's version. A package.json with neither a name nor a license is only a module type marker.
+ */
+function* shippedDirs(scanRoot, rel = []) {
+  const dir = path.join(scanRoot, ...rel)
+  if (!fs.existsSync(dir)) return
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (name === '.bin' || !fs.statSync(path.join(dir, name)).isDirectory()) continue
+    const here = [...rel, name]
+    if (fs.existsSync(path.join(scanRoot, ...here, 'package.json'))) {
+      const found = shippedPackage(scanRoot, here)
+      if (found) yield found
+    }
+    yield* shippedDirs(scanRoot, here)
+  }
+}
+
+function shippedPackage(scanRoot, parts) {
+  const dir = path.join(scanRoot, ...parts)
+  const from = parts.lastIndexOf('node_modules') + 1
+  const own = from + (parts[from]?.startsWith('@') ? 2 : 1)
+  if (parts.length === own) {
+    const pkg = readPackage(dir)
+    return pkg ? { dir, pkg } : null
+  }
+  const json = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+  if (!json.name && !json.license && !json.licenses) return null
+  const host = parts.length > own ? readPackage(path.join(scanRoot, ...parts.slice(0, own))) : null
+  if (!host) throw new Error(`${parts.join('/')} has a package.json but no package around it`)
+  const sub = parts.slice(own).join('/')
+  const { license, licenses, author } = json
+  return {
+    dir,
+    pkg: { name: `${host.name}/${sub}`, version: host.version, license, licenses, author },
+    vendored: { host: `${host.name}@${host.version}`, sub },
+  }
+}
+
 /** What the build visibly ships: traced into the standalone server, or bundled by esbuild. Keyed name@version. */
 export function shippedPackages(root) {
   const standalone = path.join(root, '.next', 'standalone')
   if (!fs.existsSync(path.join(standalone, 'node_modules'))) throw new Error('.next/standalone/node_modules not found: run "npm run build"')
   const found = new Map()
-  const add = (dir, pkg) => {
-    if (pkg && !found.has(`${pkg.name}@${pkg.version}`)) found.set(`${pkg.name}@${pkg.version}`, { dir, pkg })
+  const add = (dir, pkg, vendored) => {
+    if (!found.has(`${pkg.name}@${pkg.version}`)) found.set(`${pkg.name}@${pkg.version}`, { dir, pkg, vendored })
   }
   for (const d of [path.join(standalone, 'node_modules'), path.join(standalone, '.next', 'node_modules')]) {
-    for (const dir of packageDirs(d)) add(dir, readPackage(dir))
+    for (const { dir, pkg, vendored } of shippedDirs(d)) add(dir, pkg, vendored)
   }
   for (const dir of bundledDirs(root)) {
     const pkg = readPackage(dir)
@@ -153,11 +195,14 @@ export function collect(root) {
   // Installed copies first: the tracer drops license files from what it copies.
   for (const { dir, pkg } of productionPackages(root)) add(dir, pkg)
   let installed
-  for (const [id, { dir, pkg }] of shippedPackages(root)) {
+  for (const [id, { dir, pkg, vendored }] of shippedPackages(root)) {
     if (!all.has(id)) {
-      // Outside the production list: find the installed copy of the same name and version.
+      // Outside the production list: find the installed copy of the same name and version, or, for a copy
+      // another package carries, the same place inside the installed host.
       installed ??= installedPackages(root)
-      if (installed.has(id)) add(installed.get(id), pkg)
+      const host = vendored && installed.get(vendored.host)
+      const copy = vendored ? host && path.join(host, vendored.sub) : installed.get(id)
+      if (copy && fs.existsSync(copy)) add(copy, pkg)
     }
     add(dir, pkg)
   }
@@ -174,8 +219,7 @@ export function collect(root) {
         }
         standard = { license, author: person(pkg.author), text: standardText(license) }
       }
-      const repository = typeof pkg.repository === 'string' ? pkg.repository : (pkg.repository?.url ?? null)
-      return { id, name: pkg.name, license, files, standard, dirs, repository }
+      return { id, name: pkg.name, license, files, standard, dirs }
     })
 }
 
@@ -196,12 +240,38 @@ function entryText(e) {
   return out.join('\n')
 }
 
+/** The names versions.json uses for the libraries sharp's README lists under another name. */
+const VERSION_KEY = { libexif: 'exif', libheif: 'heif', librsvg: 'rsvg', libvips: 'vips' }
+
+/**
+ * The LGPL libraries of a sharp binary package, each with the version it ships and its source archive. Stops
+ * unless every one is in the source list at that very version: a sharp upgrade must update the list.
+ */
+export function lgplComponents(readme, versions, sources) {
+  const names = [...readme.matchAll(/^\|\s*([\w.-]+)\s*\|\s*LGPL[^|]*\|/gm)].map((m) => m[1])
+  if (!names.length) throw new Error('no LGPL library found in the sharp README: its format may have changed')
+  return names.map((name) => {
+    const key = VERSION_KEY[name] ?? name
+    const version = versions[key]
+    if (!version) throw new Error(`versions.json names no version for the LGPL library ${name}`)
+    const source = sources.components.find((c) => c.key === key)
+    if (!source || source.version !== version) {
+      throw new Error(`${SOURCES_FILE} has no source for ${name} ${version}: update it for this sharp version`)
+    }
+    return { name, version, file: source.file }
+  })
+}
+
 /** libvips and the libraries inside it: LGPL (which builds on the GPL) and MPL. */
-function libvipsText(sharp) {
+function libvipsText(sharp, sources) {
   const read = (name) => {
     for (const d of sharp.dirs) if (fs.existsSync(path.join(d, name))) return readText(path.join(d, name))
     throw new Error(`${sharp.id}: ${name} is missing, so its libvips notice cannot be written`)
   }
+  if (sources.package !== sharp.id) {
+    throw new Error(`${SOURCES_FILE} is for ${sources.package}, but ${sharp.id} ships: update it`)
+  }
+  const components = lgplComponents(read('README.md'), JSON.parse(read('versions.json')), sources)
   return [
     '#### libvips and the libraries built into it ####',
     '',
@@ -211,11 +281,12 @@ function libvipsText(sharp) {
     'License version 3, which adds permissions to the GNU General Public License version 3; cairo is used',
     'under the Mozilla Public License 1.1. All three texts follow.',
     '',
-    'Source code:',
-    '  libvips: https://www.libvips.org/',
-    '  The binary is built by the sharp-libvips project, whose address is in the list below. Its build',
-    '  scripts download the source of each library at the versions listed below.',
-    ...(sharp.repository ? [`  The binary package names this repository: ${sharp.repository}`] : []),
+    `Source code. The binary is the one of sharp-libvips release ${sources.sharpLibvipsTag}, built with`,
+    `build-win64-mxe ${sources.buildTag}. The source archives of these LGPL libraries, at the versions that`,
+    'ship, are attached to the same GitHub Release as the GameGrid installer:',
+    ...components.map((c) => `  ${c.name} ${c.version}: ${c.file}`),
+    'The build scripts, with the patches they apply, are attached there too:',
+    ...sources.recipes.map((r) => `  ${r.file}`),
     '',
     "--- The binary package's own list of libraries and their terms ---",
     read('README.md'),
@@ -234,7 +305,7 @@ function libvipsText(sharp) {
   ].join('\n')
 }
 
-export function render(entries) {
+export function render(entries, root) {
   const out = [
     'THIRD-PARTY NOTICES FOR GAMEGRID',
     '',
@@ -247,7 +318,10 @@ export function render(entries) {
     '',
     `Packages: ${entries.length}`,
   ]
-  for (const sharp of entries.filter((e) => SHARP_BINARY.test(e.name))) out.push('', '', libvipsText(sharp))
+  for (const sharp of entries.filter((e) => SHARP_BINARY.test(e.name))) {
+    const sources = JSON.parse(fs.readFileSync(path.join(root, SOURCES_FILE), 'utf8'))
+    out.push('', '', libvipsText(sharp, sources))
+  }
   out.push('', '', '#### Packages ####')
   for (const e of entries) out.push('', '', entryText(e))
   return out.join('\n') + '\n'
@@ -255,7 +329,7 @@ export function render(entries) {
 
 export function generate(root) {
   const entries = collect(root)
-  const text = render(entries)
+  const text = render(entries, root)
   fs.writeFileSync(noticesPath(root), text)
   return { entries, text }
 }
@@ -277,7 +351,7 @@ export function noticeProblems(root) {
   for (const id of shippedPackages(root).keys()) {
     if (!entrySection(have, id)) problems.push(`${NOTICES_NAME} has no entry for the shipped package ${id}`)
   }
-  if (have !== render(collect(root))) problems.push(`${NOTICES_NAME} is stale: it does not match the installed and built packages`)
+  if (have !== render(collect(root), root)) problems.push(`${NOTICES_NAME} is stale: it does not match the installed and built packages`)
   return problems
 }
 
