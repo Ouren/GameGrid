@@ -6,6 +6,20 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Hint } from './PageHeader'
 import { useModalPause } from './runtimeActivity'
 import { Tip } from './Tip'
+import { useRuntimeEvents } from './useRuntimeEvents'
+
+/** How often the list is reloaded while a scan can still add to it. */
+const SCANNING_POLL_MS = 2000
+
+interface SourceScan {
+  state: string
+  phase?: string
+  git?: { lastScanAt?: string }
+}
+
+/** A source that may still turn up a repository: scanning, or not yet checked for git. */
+const stillLooking = (s: SourceScan) =>
+  s.state === 'starting' || (s.state === 'watching' && (s.phase === 'scanning' || !s.git?.lastScanAt))
 
 interface Repo {
   id: number | string
@@ -74,7 +88,7 @@ function Commits({ repoId }: { repoId: Repo['id'] }) {
   )
 }
 
-function RepoCard({ repo, onChanged }: { repo: Repo; onChanged: () => void }) {
+function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean; onChanged: () => void }) {
   const [confirming, setConfirming] = useState<null | { kind: 'link'; value: string } | { kind: 'unlink' }>(null)
   const [manual, setManual] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -97,6 +111,11 @@ function RepoCard({ repo, onChanged }: { repo: Repo; onChanged: () => void }) {
     <Stack gap="xs" data-testid="git-repo" p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4 }}>
       <Group gap="xs">
         <Text fw={600}>{place}</Text>
+        {!repo.lastScanAt ? (
+          <Badge variant="light" color={scanning ? 'blue' : 'orange'} data-testid="git-history-state">
+            {scanning ? 'Reading history…' : 'History not read yet'}
+          </Badge>
+        ) : null}
         {repo.defaultBranch ? <Badge variant="light">{repo.defaultBranch}</Badge> : null}
         {repo.githubRepo ? (
           <Badge variant="light" color="green" aria-label={`Linked to GitHub repository ${repo.githubRepo}`}>
@@ -174,12 +193,18 @@ function RepoCard({ repo, onChanged }: { repo: Repo; onChanged: () => void }) {
 export function GitRepos() {
   const [repos, setRepos] = useState<Repo[] | null>(null)
   const [failed, setFailed] = useState(false)
+  const [scanning, setScanning] = useState(false)
 
   const load = useCallback(async () => {
     try {
+      // Status first: if it says the check is done, the list read after it is complete.
+      const status = await fetch('/runtime/status', { cache: 'no-store' })
+        .then((r) => (r.ok ? (r.json() as Promise<{ sources: SourceScan[] }>) : null))
+        .catch(() => null)
       const res = await fetch('/api/git-repos?limit=100&depth=0&sort=rootRelPath', { cache: 'no-store' })
       if (!res.ok) throw new Error('bad')
       setRepos(((await res.json()) as { docs: Repo[] }).docs)
+      setScanning(Boolean(status?.sources.some(stillLooking)))
       setFailed(false)
     } catch {
       setFailed(true)
@@ -189,9 +214,25 @@ export function GitRepos() {
     const t = setTimeout(() => void load(), 0)
     return () => clearTimeout(t)
   }, [load])
+  useEffect(() => {
+    if (!scanning) return
+    const t = setInterval(() => void load(), SCANNING_POLL_MS)
+    return () => clearInterval(t)
+  }, [scanning, load])
+  // A source that was just added or rescanned starts a new round.
+  useRuntimeEvents((e) => {
+    if (e.name === 'sourceStatus') void load()
+  })
 
   if (failed) return <Text size="sm">Git repositories are not available.</Text>
   if (!repos) return <Text size="sm">Loading repositories&hellip;</Text>
+  if (repos.length === 0 && scanning)
+    return (
+      <div role="status" data-testid="git-scanning">
+        <Text size="sm">Still scanning&hellip;</Text>
+        <Hint>Repositories are listed here as GameGrid finds them. A large folder can take several minutes.</Hint>
+      </div>
+    )
   if (repos.length === 0)
     return (
       <>
@@ -202,7 +243,7 @@ export function GitRepos() {
   return (
     <Stack gap="sm" data-testid="git-repos">
       {repos.map((r) => (
-        <RepoCard key={r.id} repo={r} onChanged={() => void load()} />
+        <RepoCard key={r.id} repo={r} scanning={scanning} onChanged={() => void load()} />
       ))}
     </Stack>
   )

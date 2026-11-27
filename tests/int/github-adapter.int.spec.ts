@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createGithubAdapter, createGithubPoller, DEFAULT_ACCOUNT_ID, getGithub, GitHubError, startGithubPolling, stopGithubPolling, type GitHubBroker } from '@/github'
-import { githubCancelSignIn, githubPollSignIn, githubStartSignIn, githubStatus } from '@/github/service'
+import { githubCancelSignIn, githubPollSignIn, githubRefreshNow, githubStartSignIn, githubStatus } from '@/github/service'
 
 import {
   COMMITS_ROUTE,
@@ -152,6 +152,101 @@ describe('sign-in service', () => {
     expect((await githubStatus()).poller).toBe('not-configured')
     configured = true
     expect((await githubStatus()).poller).toBe('idle')
+  })
+})
+
+/** What "Check now" answers: the finished result of that check. */
+describe('check now', () => {
+  const linkedTo = (name: string) => ({ sourceId: '1', rootRelPath: name, githubRepo: name })
+  const rig = (repos: Record<string, unknown>[], gh = createMockGithub()) => {
+    const t = make(gh)
+    startGithubPolling(fakePayload(repos).payload, { broker: t.broker, intervalMs: 3_600_000 })
+    return t
+  }
+  /** The app has one GitHub rate budget; each case starts with a fresh one. */
+  const reset = () => {
+    stopGithubPolling()
+    delete (globalThis as { __ggGithubBudget?: unknown }).__ggGithubBudget
+  }
+  afterEach(reset)
+
+  it('says when no folder is linked, without calling GitHub', async () => {
+    const t = rig([{ sourceId: '1', rootRelPath: '' }])
+    const { check } = await githubRefreshNow()
+    expect(check).toMatchObject({ linked: 0, checked: 0, newCommits: 0, waiting: 0, failed: [] })
+    expect(Date.parse(check!.at)).not.toBeNaN()
+    expect(t.gh.count(COMMITS_ROUTE)).toBe(0)
+  })
+
+  it('counts the repositories checked and the commits that are new', async () => {
+    const gh = createMockGithub()
+    gh.on(COMMITS_ROUTE, paginatedCommits(2))
+    gh.on('GET /repos/example-owner/other-repo/commits', paginatedCommits(0))
+    rig([linkedTo(repo), linkedTo('example-owner/other-repo')], gh)
+    expect((await githubRefreshNow()).check).toMatchObject({ linked: 2, checked: 2, newCommits: 2, failed: [] })
+    expect((await githubRefreshNow()).check).toMatchObject({ checked: 2, newCommits: 0 }) // nothing new the second time
+  })
+
+  it('names each repository that failed and why, and still checks the others', async () => {
+    const gh = createMockGithub()
+    gh.on(COMMITS_ROUTE, paginatedCommits(1))
+    gh.on('GET /repos/example-owner/gone/commits', () => new Response('{}', { status: 404 }))
+    rig([linkedTo('example-owner/gone'), linkedTo(repo)], gh)
+    expect((await githubRefreshNow()).check).toMatchObject({ linked: 2, checked: 1, newCommits: 1, failed: [{ repo: 'example-owner/gone', kind: 'not_found' }] })
+  })
+
+  it('reports a rate limit as waiting, and a rejected sign-in as the reason it stopped', async () => {
+    const limited = createMockGithub()
+    limited.on(COMMITS_ROUTE, () => rateLimited('429', 600, Date.now()))
+    rig([linkedTo(repo)], limited)
+    expect((await githubRefreshNow()).check).toMatchObject({ linked: 1, checked: 0, waiting: 1, failed: [] })
+    reset()
+    const rejected = createMockGithub()
+    rejected.on(COMMITS_ROUTE, unauthorized)
+    rig([linkedTo(repo)], rejected)
+    expect((await githubRefreshNow()).check).toMatchObject({ stopped: 'needs-signin' })
+  })
+
+  it('does not report an older pass that was already running as this check', async () => {
+    const gh = createMockGithub()
+    let release!: () => void
+    let reached!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const asked = new Promise<void>((r) => (reached = r))
+    const pages = paginatedCommits(1)
+    gh.on(COMMITS_ROUTE, async (req) => {
+      reached()
+      await gate
+      return pages(req)
+    })
+    gh.on('GET /repos/example-owner/other-repo/commits', paginatedCommits(0))
+    const t = make(gh)
+    const db = fakePayload([linkedTo(repo)])
+    startGithubPolling(db.payload, { broker: t.broker, intervalMs: 3_600_000 })
+    const older = getGithub()!.poller.tick()
+    await asked
+    db.repos.push({ id: '2', ...linkedTo('example-owner/other-repo') }) // linked while that pass runs
+    const clicked = githubRefreshNow()
+    release()
+    await older
+    expect((await clicked).check).toMatchObject({ linked: 2, checked: 2 })
+  })
+
+  it('says a failure to save is on this computer, not that GitHub was unreachable', async () => {
+    const gh = createMockGithub()
+    gh.on(COMMITS_ROUTE, paginatedCommits(1))
+    const t = make(gh)
+    const db = fakePayload([linkedTo(repo)])
+    ;(db.payload as unknown as { create: () => Promise<never> }).create = () => Promise.reject(new Error('database is locked'))
+    startGithubPolling(db.payload, { broker: t.broker, intervalMs: 3_600_000 })
+    expect((await githubRefreshNow()).check).toMatchObject({ failed: [{ repo, kind: 'internal' }] })
+  })
+
+  it('gives no result when the check itself could not run', async () => {
+    const t = make()
+    const broken = { find: async () => Promise.reject(new Error('database is closed')) } as never
+    startGithubPolling(broken, { broker: t.broker, intervalMs: 3_600_000 })
+    expect((await githubRefreshNow()).check).toBeUndefined()
   })
 })
 

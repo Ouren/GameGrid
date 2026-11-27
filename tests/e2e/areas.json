@@ -54,7 +54,7 @@
     { "paths": ["src/storage/appNotices.ts"], "specs": ["third-party-notices"], "why": "reads the notices file" },
     { "paths": ["src/storage/gitFs.ts"], "specs": ["git"], "why": "how git repositories are read" },
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
-    { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git"], "why": "repositories, commits, suggestions" },
+    { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git", "git-root"], "why": "repositories, commits, suggestions" },
     { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/Github*", "src/components/app/github*", "src/components/app/useGithubStatus*"], "specs": ["github-signin", "tasks-github"], "why": "sign-in, the main-process broker and its status routes; issue sync reads through the same broker" },
     { "paths": ["src/tasks/**"], "specs": ["tasks-t1", "v1-complete", "review", "tasks-github"], "why": "v1-complete creates tasks; review changes status through the task-aware UI; tasks-github syncs issues" },
     { "paths": ["src/components/tasks/github/**", "src/app/(frontend)/runtime/task-connections/**", "src/app/(frontend)/runtime/tasks/*/link/**", "src/app/(frontend)/runtime/tasks/*/unlink/**", "src/app/(frontend)/runtime/tasks/*/github/**"], "specs": ["tasks-github"], "why": "GitHub issues on tasks: connect, link, import, locks" },
