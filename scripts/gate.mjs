@@ -5,15 +5,16 @@
 //   node scripts/gate.mjs step lint|unit   one selected step, for CI (reads GG_*)
 // One gate runs at a time on a machine (scripts/gate-lock.mjs). Others wait, then choose their tests.
 // --no-lock skips that; CI ignores it.
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
-import { changesSince, checkMap, describe, git, listSpecs, loadMap, select, specPath } from './test-select.mjs'
+import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, select, specPath } from './test-select.mjs'
 
 // What goes into the packaged app. A change here after the build means that build is stale.
-export const SOURCES = ['src', 'electron', 'vendor', 'assets', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json']
+export const SOURCES = ['src', 'electron', 'vendor', 'assets', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json', '.github/lgpl-sources.json', 'LICENSE']
 const LINTED = /^(src|electron|scripts|tests)\//
 
 /** A file in the git folder, so it is never committed. */
@@ -21,6 +22,64 @@ export const gitFile = (name) => path.resolve(git(['rev-parse', '--git-path', na
 /** The last commit that passed the gate here. */
 export const BASELINE_FILE = 'gg-last-pass'
 export const RESULT_FILE = 'gg-gate-result.json'
+/** Passing commits of every worktree, in the git folder they share. */
+export const SHARED_PASSES = 'gg-passes'
+const KEEP_PASSES = 100
+/** Written beside a package the gate built: the hash of what went into it, and that build's id. */
+const INPUTS_FILE = path.join('release', 'latest.inputs')
+
+/** A hash of everything a package is built from, uncommitted and untracked files included, and what is installed. */
+export function inputsHash(gitRun = git, read = (f) => (fs.existsSync(f) ? fs.readFileSync(f) : null)) {
+  const listed = gitRun(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...SOURCES])
+  if (listed === null) return null
+  const hash = createHash('sha256')
+  for (const file of [...new Set(listed.split('\0').filter(Boolean))].sort().concat('node_modules/.package-lock.json')) {
+    const bytes = read(file)
+    hash.update(`${file}\0${bytes === null ? 'missing' : bytes.length}\0`)
+    if (bytes !== null) hash.update(bytes)
+  }
+  return hash.digest('hex')
+}
+
+const readIfThere = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null)
+
+/** The build ids of the last package and of .next. Next makes a new one for every build. */
+function buildIds() {
+  const release = readIfThere(path.join('release', 'latest.txt'))
+  return {
+    release,
+    packaged: release && readIfThere(path.join(release, 'win-unpacked', 'resources', 'server', '.next', 'BUILD_ID')),
+    standalone: readIfThere(path.join('.next', 'standalone', '.next', 'BUILD_ID')),
+  }
+}
+
+/** What the gate noted about the package it built, or null. */
+function readRecord() {
+  try {
+    return JSON.parse(readIfThere(INPUTS_FILE) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+/** Whether the note is about exactly this package, built from exactly these inputs. */
+export const describesPackage = (record, inputs, packaged) =>
+  Boolean(record && inputs && packaged && record.inputs === inputs && record.buildId === packaged)
+
+/**
+ * Why the last package cannot stand for the current sources, or null if it can: the gate's note must name these
+ * inputs AND that very build, and .next, which the license check reads, must still be the build that was packaged.
+ */
+export function reuseVerdict({ record, inputs, ids }) {
+  if (!ids.release) return 'no packaged build found'
+  if (!ids.packaged) return 'the packaged app is gone'
+  if (!record) return 'the last package was not built by the gate'
+  if (!inputs || record.inputs !== inputs) return 'what goes into the app changed since the last package'
+  if (!describesPackage(record, inputs, ids.packaged)) return 'the last package is not the one the gate built'
+  return ids.standalone === ids.packaged ? null : '.next was rebuilt since the last package'
+}
+
+export const reuseBlocker = () => reuseVerdict({ record: readRecord(), inputs: inputsHash(), ids: buildIds() })
 
 /** Why the packaged app cannot be trusted as a build of the current sources, or null if it can. */
 export function staleBuildReason() {
@@ -29,6 +88,8 @@ export function staleBuildReason() {
   const release = fs.readFileSync(latest, 'utf8').trim()
   const buildId = path.join(release, 'win-unpacked', 'resources', 'server', '.next', 'BUILD_ID')
   if (!fs.existsSync(buildId)) return 'the packaged app has no BUILD_ID'
+  // The same content counts even if a checkout touched the files.
+  if (describesPackage(readRecord(), inputsHash(), readIfThere(buildId))) return null
   const built = fs.statSync(buildId).mtimeMs
   const newer = (git(['ls-files', '--', ...SOURCES]) ?? '')
     .split('\n')
@@ -38,10 +99,16 @@ export function staleBuildReason() {
 
 class StepFailed extends Error {}
 
+const timings = []
+export const timingReport = (steps) =>
+  [...steps, { label: 'all steps', ms: steps.reduce((a, s) => a + s.ms, 0) }].map((s) => `  ${(s.ms / 1000).toFixed(1).padStart(7)} s  ${s.label}`).join('\n')
+
 async function exec(label, cmd, args, options = {}) {
   if (wasInterrupted()) throw new StepFailed('interrupted')
   console.log(`\n> ${label}`)
+  const started = Date.now()
   const status = await runStep(cmd, args, options)
+  timings.push({ label: label.length > 90 ? `${label.slice(0, 87)}...` : label, ms: Date.now() - started })
   if (wasInterrupted()) throw new StepFailed('interrupted')
   if (status !== 0) throw new StepFailed(`${label} failed`)
 }
@@ -98,13 +165,79 @@ async function ciStep(name) {
 export function dirtyReason(gitRun = git) {
   if (gitRun(['status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude).claude']) !== '') return 'the working tree has uncommitted changes to tracked files'
   const untracked = gitRun(['ls-files', '--others', '--exclude-standard', '--', '.', ':(exclude).claude'])
-  return untracked === '' ? null : 'there are untracked files, which the gate would test but the commit does not hold'
+  if (untracked === '') return null
+  const names = (untracked ?? '').split('\n').filter(Boolean).slice(0, 5)
+  return `there are untracked files, which the gate would test but the commit does not hold${names.length ? ` (${names.join(', ')})` : ''}`
 }
 
 /** A pass vouches for a commit only if exactly that commit was on disk for the whole run. */
 export function mayRecord({ headAtStart, headAtEnd, dirtyAtStart, dirtyAtEnd }) {
   return headAtStart === headAtEnd && !dirtyAtStart && !dirtyAtEnd
 }
+
+/**
+ * The recorded pass to compare with: of those in this history, the one with the fewest commits since. A pass in
+ * another worktree counts: it is the same commit, and a change of packages or config since then runs everything.
+ * @param {string[]} candidates commit ids
+ * @param {(sha: string) => number | null} since null when the commit is not in this history
+ */
+export function nearestPass(candidates, since) {
+  let best = null
+  for (const sha of new Set(candidates.filter(Boolean))) {
+    const distance = since(sha)
+    if (distance !== null && (best === null || distance < best.distance)) best = { sha, distance }
+  }
+  return best?.sha ?? null
+}
+
+const sharedPassesFile = () => path.resolve(git(['rev-parse', '--git-common-dir']).trim(), SHARED_PASSES)
+const readPasses = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean) : [])
+function commitsSince(sha) {
+  if (git(['merge-base', '--is-ancestor', sha, 'HEAD']) === null) return null
+  const count = git(['rev-list', '--count', `${sha}..HEAD`])
+  return count === null ? null : Number(count.trim())
+}
+
+/** The opt-in variables that point tests at folders git does not hold (the real-asset tests). */
+const INPUT_VARS = /^GG_(SAMPLES_DIR|REAL_)/
+
+/** Each file under a folder with its size and time; nothing for a value that is not a folder. */
+function listing(target) {
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) return []
+  return fs
+    .readdirSync(target, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => {
+      const file = path.join(e.parentPath, e.name)
+      const st = fs.statSync(file)
+      return `${path.relative(target, file)}|${st.size}|${Math.round(st.mtimeMs)}`
+    })
+    .sort()
+}
+
+/**
+ * A hash of what a test run depends on besides the commit: the installed packages, the Node version, .env (the
+ * test setup loads it), and the variables that point tests at real assets, with what those folders hold. Null
+ * when the installed packages cannot be read, which shares nothing.
+ */
+export function environmentHash(root = '.', env = process.env) {
+  const read = (name) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8') : null)
+  const installed = read('node_modules/.package-lock.json')
+  if (installed === null) return null
+  const picked = Object.keys(env)
+    .filter((name) => INPUT_VARS.test(name) && env[name])
+    .sort()
+    .map((name) => [name, env[name], listing(env[name])])
+  return createHash('sha256').update(JSON.stringify([installed, process.version, read('.env'), picked])).digest('hex')
+}
+
+/** Shared passes are lines of "commit environment". Only those of this environment count. */
+export const passesFor = (lines, environment) =>
+  environment === null ? [] : lines.map((l) => l.split(' ')).filter(([, e]) => e === environment).map(([sha]) => sha)
+
+/** Adds a pass, dropping an older line for the same commit and environment. */
+export const withPass = (lines, sha, environment) =>
+  environment === null ? lines : [...lines.filter((l) => l !== `${sha} ${environment}`), `${sha} ${environment}`].slice(-KEEP_PASSES)
 
 /** What to run, decided from the files as they are now. */
 function plan({ full, since }) {
@@ -114,9 +247,10 @@ function plan({ full, since }) {
   if (problems.length) throw new StepFailed(`tests/e2e/areas.json: ${problems.join('; ')}`)
 
   const file = gitFile(BASELINE_FILE)
-  const base = since ?? (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null)
+  // This checkout's own pass, and those of any worktree that tested with the same packages and ignored inputs.
+  const base = since ?? nearestPass([...readPasses(file), ...passesFor(readPasses(sharedPassesFile()), environmentHash())], commitsSince)
   const changes = full ? [] : changesSince(base, { workingTree: true })
-  const sel = select({ changes, map, full, noBaselineReason: 'no passing run is recorded in this checkout' })
+  const sel = select({ changes, map, oldMap: full ? null : mapAt(base), full, noBaselineReason: 'no passing run is recorded in this history' })
   const usedBase = sel.mode === 'changed-only' ? base : null
   console.log(describe(sel, usedBase, specs))
   return { file, sel, usedBase }
@@ -132,12 +266,22 @@ async function localGate({ full, dryRun, since, noLock }) {
 }
 
 async function runGate({ full }) {
+  const environmentAtStart = environmentHash()
   const { file, sel, usedBase } = plan({ full })
   const head = git(['rev-parse', 'HEAD']).trim()
   const dirtyAtStart = dirtyReason()
   const result = gitFile(RESULT_FILE)
   fs.rmSync(result, { force: true })
+  timings.length = 0
+  // Printed after a failed run too.
+  try {
+    await gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, environmentAtStart })
+  } finally {
+    console.log(`\ntime per step:\n${timingReport(timings)}`)
+  }
+}
 
+async function gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, environmentAtStart }) {
   // First, and never skipped. Also ahead of the unit tests, so that the last test total in the output is theirs.
   await npm('check:secrets')
 
@@ -150,15 +294,20 @@ async function runGate({ full }) {
   await unitStep(sel.unit)
 
   if (sel.package) {
-    // Only an e2e spec was edited: the last package may still match the sources.
-    if (sel.mode === 'changed-only' && !sel.appChanged && !staleBuildReason()) {
-      console.log('\npackage: reusing the current build (the app did not change)')
-    } else {
+    // A full run always builds. Otherwise the last package serves while everything that goes into it is the same.
+    const blocker = sel.mode === 'changed-only' ? reuseBlocker() : 'a full run always builds'
+    if (blocker) {
+      console.log(`\npackage: building (${blocker})`)
+      fs.rmSync(INPUTS_FILE, { force: true })
+      const inputs = inputsHash()
       await npm('package:dir')
-      // It reads .next/standalone, so it can only follow a build.
-      await npm('check:licenses')
-      await npm('smoke:packaged')
-    }
+      // Only if nothing changed while it was building.
+      const buildId = buildIds().packaged
+      if (inputs && buildId && inputs === inputsHash()) fs.writeFileSync(INPUTS_FILE, JSON.stringify({ inputs, buildId }) + '\n')
+    } else console.log('\npackage: reusing the current build (nothing that goes into it changed)')
+    // It reads .next/standalone, so it can only follow a build.
+    await npm('check:licenses')
+    await npm('smoke:packaged')
   } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
   await e2eStep(sel.e2e)
 
@@ -169,8 +318,13 @@ async function runGate({ full }) {
   const end = { headAtStart: head, headAtEnd: git(['rev-parse', 'HEAD']).trim(), dirtyAtStart, dirtyAtEnd: dirtyReason() }
   if (mayRecord(end)) {
     fs.writeFileSync(file, head + '\n')
+    // Shared only if the packages and ignored inputs stayed the same through the run.
+    if (environmentAtStart && environmentAtStart === environmentHash()) {
+      const shared = sharedPassesFile()
+      fs.writeFileSync(shared, withPass(readPasses(shared), head, environmentAtStart).join('\n') + '\n')
+    }
     console.log(`recorded ${head.slice(0, 7)} as the last passing commit`)
-  } else console.log('not recorded as a baseline: the tree was not clean from start to end, or HEAD moved')
+  } else console.log(`not recorded as a baseline: ${end.dirtyAtStart ?? end.dirtyAtEnd ?? 'HEAD moved during the run'}`)
 }
 
 async function main(argv) {

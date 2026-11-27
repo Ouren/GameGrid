@@ -11,6 +11,8 @@ build/
 tests/fixtures/engine-real/
 .claude/settings.local.json
 release/
+# Crash dumps Git Bash leaves behind: untracked, they stopped the gate from recording a pass.
+*.stackdump
 dist-electron/
 next-env.d.ts
 *.tsbuildinfo
