@@ -365,7 +365,7 @@ All candidates go through `resolveSiblings`. **[repo] Percent-encode every path 
 
 WAD3 and BSP30 textures carry their own. WAD2 and BSP29 need Quake's 256-colour palette, which is id's data and **is never bundled or generated to imitate it**.
 
-Search order [design]: a palette chosen in Settings **from files already indexed in a folder source** (the preference stores its record id, never a path, and it is revalidated at use: present, not code, 768 bytes; a palette elsewhere means adding its folder as a source; this needs a new preference and picker); `gfx/palette.lmp` or `palette.lmp` in the map folder or parents; a WAD2 `0x40` lump in the map's WADs; (phase 3) `gfx/palette.lmp` read in memory from the user's own indexed `pak0.pak`. Require exactly 768 bytes.
+Search order: a palette chosen **for the project** from files already indexed in one of its folder sources (built in 1b-4, below, without a picker: the project's settings store the record id with its folder source and checksum, never a path, and it is checked again at every use; a palette elsewhere means adding its folder as a source). The rest is [design]: `gfx/palette.lmp` or `palette.lmp` in the map folder or parents; a WAD2 `0x40` lump in the map's WADs; (phase 3) `gfx/palette.lmp` read in memory from the user's own indexed `pak0.pak`. Require exactly 768 bytes.
 
 **Fallback:** no palette means each texture is drawn in a flat colour derived from a hash of its name, shaded by the index value, so walls stay distinct. It will not look like Quake, and a banner says "No palette found: colours are placeholders" with how to add one.
 
@@ -401,7 +401,7 @@ Search order [design]: a palette chosen in Settings **from files already indexed
 
 ### As built (1b-3)
 
-The map preview draws textures from WAD2 and WAD3 files, and a `.wad` file's page has a texture sheet. Still not built: the WAD2 `0x40` palette lump, a palette chosen in Settings, palettes from a PAK, and WADs named only in Godot settings.
+The map preview draws textures from WAD2 and WAD3 files, and a `.wad` file's page has a texture sheet. Still not built: the WAD2 `0x40` palette lump, the picker for a project's palette (its server side is 1b-4, below), palettes from a PAK, and WADs named only in Godot settings.
 
 **Preview source** (a contract; `src/preview/types.ts`). All URLs are app routes.
 ```ts
@@ -444,6 +444,28 @@ The map preview draws textures from WAD2 and WAD3 files, and a `.wad` file's pag
 - **Known (security review):** a change during a read is detected from the ETag and size that the raw route takes from the file record, not from the bytes on disk. A WAD saved in place before the watcher has hashed it again can mix two versions, and a record with no checksum sends no ETag, so only a change of recorded size is seen. Every length and offset is still checked, so the effect is wrong pictures, not a read out of bounds. Comparing the live size or modification time needs the raw route (`src/runtime`) to send it.
 - **Known (UX review):** a `palette.lmp` of the wrong size is passed over like a missing one, so the banner says "No palette found". Saying that it was there needs a new field in the preview source.
 - **Known:** loose `{` images do not get the colour bleed (they are decoded straight to bitmaps; bleeding them would mean reading their pixels back), so their cut-out edges can look slightly dark at a distance.
+
+### As built (1b-4)
+
+The server side of a palette chosen for a project. **There is no picker yet:** nothing in the app's pages writes the choice, only `PUT /quake/palette`. The preview fields and the two routes are in docs/contracts/step-7-preview.md (Amendment, Quake 1b-4).
+
+**Stored** (no migration): `projects.settings.quakePalette = { fileRecordId, sourceId, checksum }`: no path and no copy of the file. Payload's REST can write any JSON there, so it is parsed strictly at every use; anything else is "unusable" and never breaks a preview. One function writes it (`writeQuakePalette`, `src/preview/quakePaletteChoice.ts`): it reads the project again right before the write, treats settings that are not an object as empty, and keeps every other key.
+
+**One predicate** for the routes and the previews: the record exists, its folder source belongs to the project, it is a present file, not code, extension `lmp`, exactly 768 bytes by its record. A stored choice must also match `sourceId` and `checksum`, so changed bytes, a reused folder-source id or a reused record id cannot swap palettes unnoticed. The PUT also reads the bytes through `FileAccess` (at most 768; exactly 768 required) and takes `sourceId` and `checksum` from the record, never from the request.
+
+**Previews.** The project is the one that owns the folder of the `.map` or `.wad`. A usable choice is used instead of the automatic search; an unusable one is said in a note, and the search runs. A chosen palette that the browser then cannot read is not replaced by another, and the banner says so. A palette under `addons` can be chosen on purpose (the list marks it); the automatic search still ignores those. A `palette.lmp` of the wrong size is now named in the banner in place of "No palette found" (this answers the 1b-3 UX note above). The check gets at most 750 ms, and in a map's request at most a quarter of the whole; a failure or a hang leaves the automatic search to run.
+
+**The list** is one SQL statement over the project's folder sources, using the `(source, status)` index; `files` has no index on extension or name. On a synthetic table with the same two indexes (in memory, 200,000 present rows in the project's folders) it took about 100 ms, during which the server answers nothing else. It was not measured in the app.
+
+**Limits:**
+- The raw route takes the size from the index. A chosen or found palette that **grew** on disk before a rescan is served as its first 768 bytes, and the browser's check of 768 bytes cannot see it. One that shrank fails to load. The checksum check sees a change only once the index has it.
+- A file **moved to another folder source** loses the choice.
+- Writers of a project's settings are not serialised: two that write at the same time can still drop a key, until the shared locked merge helper is in.
+- A folder shared by two projects has to be added once for each, and each project has its own choice.
+- The `quake-map` page looks at the choice only for a map that lists a WAD.
+- No picker UI yet.
+
+**Tested:** `quake-palette-choice` (the stored value, the predicate, both routes and both preview kinds, with the real indexer, database and `FileAccess`), the texts in `quake-wad-viewer` and `quake-ui`. The packaged-app spec `quake-palette` **has not been run**.
 
 ### 2.7 Entities and special surfaces
 

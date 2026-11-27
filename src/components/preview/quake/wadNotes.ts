@@ -4,9 +4,10 @@
  */
 import { displayText } from '@/engine/quake/text'
 import type { MapWadTextures, PaletteUse, WadSheet, WadState } from '@/engine/quake/wadTextures'
-import type { PreviewSource } from '@/preview/types'
+import type { PreviewSource, QuakePaletteFields, QuakePaletteProblem } from '@/preview/types'
 
 type MapSource = Extract<PreviewSource, { kind: 'quake-map' }>
+type PaletteSaid = Pick<QuakePaletteFields, 'paletteChoice' | 'paletteWrongSize'>
 
 export interface WadNote {
   /** For tests and styling. */
@@ -33,8 +34,24 @@ const NEVER_OPENED: Record<Exclude<WadState, 'read' | 'not-needed'>, string> = {
   time: 'Reading this WAD took too long, so none of its textures is shown. Reload the page to try again.',
 }
 
+const WHY: Record<QuakePaletteProblem, string> = {
+  invalid: 'the saved choice is not valid',
+  missing: 'the file is no longer there',
+  offline: 'its folder is offline',
+  changed: 'the file has changed since it was chosen',
+  'wrong-size': 'the file is not exactly 768 bytes',
+  'not-in-project': 'the file is not in one of this project’s folders',
+  unknown: 'it could not be checked',
+}
+
+/** A note, not the banner: it is said also when another palette was found and nothing is a placeholder. */
+const choiceNote = ({ paletteChoice }: PaletteSaid): WadNote[] =>
+  paletteChoice?.state === 'unusable'
+    ? [{ key: 'palette-choice', text: `The palette chosen for this project can’t be used: ${WHY[paletteChoice.reason]}. GameGrid searched for another instead.` }]
+    : []
+
 export function mapWadNotes(source: MapSource, report: MapWadTextures | null): WadNote[] {
-  const notes: WadNote[] = []
+  const notes: WadNote[] = choiceNote(source)
   const say = (key: string, text: string) => notes.push({ key, text })
   if (source.missingWads.length > 0) {
     say('wads-missing', `WAD files not found: ${names(source.missingWads)}. They are looked for in the map’s folder, wads/ and textures/, there and in up to 4 folders above, in the same folder source.`)
@@ -71,18 +88,28 @@ export function mapWadNotes(source: MapSource, report: MapWadTextures | null): W
 
 /**
  * The banner over pictures drawn in placeholder colours, or null. `placeholders` says whether any
- * picture is drawn in them.
+ * picture is drawn in them; `source` is the preview source's word on the palette.
  */
-export function paletteBanner(use: PaletteUse, searchStopped: boolean, where: 'map' | 'WAD', placeholders: boolean): string | null {
+export function paletteBanner(use: PaletteUse, searchStopped: boolean, where: 'map' | 'WAD', placeholders: boolean, source: PaletteSaid = {}): string | null {
   if (!placeholders || (use !== 'none' && use !== 'unusable')) return null
   // A map can mix WADs, and a WAD3 has its own colours; a .wad sheet in placeholders is all of one kind.
-  const lead = `${use === 'unusable' ? 'The palette file could not be used' : 'No palette found'}, so ${where === 'map' ? 'some ' : ''}colours are placeholders.`
+  const so = `so ${where === 'map' ? 'some ' : ''}colours are placeholders.`
+  // The chosen palette stands alone: adding another file would change nothing.
+  if (use === 'unusable' && source.paletteChoice?.state === 'used') {
+    return `The palette chosen for this project could not be read, ${so} No other palette was tried. Rescan the folder that holds it, then reload this page.`
+  }
+  const wrong = use === 'none' ? source.paletteWrongSize : undefined
+  const why = wrong
+    ? `A palette.lmp was found at ${displayText(wrong.relPath)}, but it is ${plural(wrong.size, 'byte')} and a palette is exactly 768`
+    : use === 'unusable'
+      ? 'The palette file could not be used'
+      : 'No palette found'
   const stopped = use === 'none' && searchStopped ? ' The search for a palette stopped early, so reloading may find one.' : ''
-  return `${lead}${stopped} For the real colours, add your game’s palette.lmp (768 bytes) to the ${where}’s folder or a gfx folder in it, or up to 4 folders above in the same folder source. Then rescan the folder and reload this page. Palettes under a folder named addons are ignored.`
+  return `${why}, ${so}${stopped} For the real colours, add your game’s palette.lmp (768 bytes) to the ${where}’s folder or a gfx folder in it, or up to 4 folders above in the same folder source. Then rescan the folder and reload this page. The automatic search ignores palettes under a folder named addons.`
 }
 
-export function wadSheetNotes(sheet: WadSheet): WadNote[] {
-  const notes: WadNote[] = []
+export function wadSheetNotes(sheet: WadSheet, source: PaletteSaid = {}): WadNote[] {
+  const notes: WadNote[] = choiceNote(source)
   const say = (key: string, text: string) => notes.push({ key, text })
   if (sheet.state !== 'read') say(`wad-${sheet.state}`, sheet.flavour === null ? NEVER_OPENED[sheet.state] : `This WAD ${STATE[sheet.state]}`)
   if (sheet.omitted > 0) say('wad-omitted', `${plural(sheet.omitted, 'more texture is', 'more textures are')} not listed: too many in one WAD.`)

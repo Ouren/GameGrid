@@ -618,7 +618,8 @@ describe('the texture sheet of a .wad file', () => {
     const id = (await record('q/textures/first.wad')).id
     read.length = 0
     const got = await source('q/textures/first.wad')
-    expect(got).toEqual({ kind: 'quake-wad', name: 'first.wad', url: `/files/${id}/raw`, fileRecordId: id, paletteUrl: `/files/${(await record('q/gfx/palette.lmp')).id}/raw` })
+    // This folder belongs to no project, which the source says.
+    expect(got).toEqual({ kind: 'quake-wad', name: 'first.wad', url: `/files/${id}/raw`, fileRecordId: id, paletteUrl: `/files/${(await record('q/gfx/palette.lmp')).id}/raw`, paletteProject: null })
     expect(isPosterable(got)).toBe(false)
     expect(read).toEqual([])
   })

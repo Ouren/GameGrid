@@ -458,6 +458,22 @@ describe('the texture sheet of a .wad page', () => {
     expect(t.events).toEqual(['rendered'])
   })
 
+  it('notes on the sheet that the chosen palette cannot be used, also when another was found and used', async () => {
+    const t = harness()
+    await t.show({ paletteChoice: { state: 'unusable', reason: 'offline' } })
+    await t.answer({ ok: true, sheet: sheet() })
+    expect(all('quake-palette-banner')).toHaveLength(0)
+    expect(one('quake-wad-viewer').textContent).toContain('The palette chosen for this project can’t be used: its folder is offline.')
+  })
+
+  it('says in the banner that the chosen palette could not be read', async () => {
+    const t = harness()
+    await t.show({ paletteChoice: { state: 'used' } })
+    const placeholders = entry('wall', { pixels: { width: 8, height: 8, rgba: new Uint8ClampedArray(256), cutout: false, colours: 'placeholder' } })
+    await t.answer({ ok: true, sheet: sheet({ palette: 'unusable', entries: [placeholders] }) })
+    expect(one('quake-palette-banner').textContent).toContain('No other palette was tried.')
+  })
+
   it('shows the banner for placeholder colours', async () => {
     const t = harness()
     await t.show({ paletteUrl: undefined })

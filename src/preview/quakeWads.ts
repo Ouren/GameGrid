@@ -12,6 +12,7 @@ import { PALETTE_LMP_BYTES } from '@/engine/quake/palette'
 import type { FileAccess, FileDoc } from '@/storage/fileAccess'
 
 import { deadline, within } from './quakeDeadline'
+import { underAddons } from './quakePaletteChoice'
 
 export const QUAKE_WAD_LOOKUP = {
   /** Entries of the stored `wad` list that are read. */
@@ -42,12 +43,18 @@ export interface QuakeWadFile {
   size: number | null
 }
 
+/** The first candidate, nearest first, that was passed over only for its size. */
+export interface WrongSizePalette {
+  relPath: string
+  size: number
+}
+
 export type QuakePaletteFile =
   | { state: 'found'; fileRecordId: Id }
   /** Every candidate was asked for and none will do. */
-  | { state: 'none' }
+  | { state: 'none'; wrongSize?: WrongSizePalette }
   /** The search failed or stopped early: there may be one. */
-  | { state: 'unsearched' }
+  | { state: 'unsearched'; wrongSize?: WrongSizePalette }
 
 /**
  * Each different name of the row's first 64 entries is in one of the four lists, in list order; a
@@ -74,6 +81,11 @@ export interface QuakeWadLookupLimits {
   totalMs?: number
 }
 
+export interface QuakeWadLookupOptions {
+  /** A palette is already known (the project's chosen one): none is looked for, and it says 'none'. */
+  skipPalette?: boolean
+}
+
 /** A stored WAD name that may be looked up, or null: a plain file name that ends in `.wad`. */
 export function wadRefName(name: unknown): string | null {
   if (typeof name !== 'string' || name.length > QUAKE_WAD_LOOKUP.nameChars) return null
@@ -81,9 +93,6 @@ export function wadRefName(name: unknown): string | null {
 }
 
 const lowered = (value: number | undefined, cap: number): number => (value === undefined ? cap : value >= 0 ? Math.min(value, cap) : 0)
-
-/** True when a folder above the file is called addons, in any case. FuncGodot ships a palette there. */
-const underAddons = (relPath: string): boolean => relPath.split('/').slice(0, -1).some((s) => s.toLowerCase() === 'addons')
 
 /** The map's folder and the parents inside the source root, nearest first, as reference prefixes. */
 function levels(mapRelPath: string): string[] {
@@ -125,9 +134,12 @@ async function findPalette(search: Search, mapRelPath: string): Promise<QuakePal
   try {
     if (refs.length === 0) return { state: 'unsearched' }
     const docs = await search.ask(refs)
-    const found = docs.find((doc) => doc !== null && doc.size === PALETTE_LMP_BYTES && !underAddons(doc.relPath))
+    const candidates = docs.filter((doc): doc is FileDoc => doc !== null && !underAddons(doc.relPath))
+    const found = candidates.find((doc) => doc.size === PALETTE_LMP_BYTES)
     if (found) return { state: 'found', fileRecordId: found.id }
-    return { state: refs.length < all.length ? 'unsearched' : 'none' }
+    // Every one left has another size.
+    const wrong = candidates[0]
+    return { state: refs.length < all.length ? 'unsearched' : 'none', ...(wrong ? { wrongSize: { relPath: wrong.relPath, size: wrong.size } } : {}) }
   } catch (e) {
     warn('a palette', e)
     return { state: 'unsearched' }
@@ -176,7 +188,7 @@ const record = (v: unknown): Record<string, unknown> | null => (typeof v === 'ob
  * `map` is the map's file record (id and root-relative path as indexed); `rowData` the data of its
  * `quake-map` row, read as untrusted JSON. Never rejects.
  */
-export async function findQuakeTextureFiles(access: FileAccess, map: { id: Id; relPath: string }, rowData: unknown, limits: QuakeWadLookupLimits = {}): Promise<QuakeTextureFiles> {
+export async function findQuakeTextureFiles(access: FileAccess, map: { id: Id; relPath: string }, rowData: unknown, limits: QuakeWadLookupLimits = {}, options: QuakeWadLookupOptions = {}): Promise<QuakeTextureFiles> {
   const data = record(rowData)
   const stored: unknown[] = data?.kind === 'quake-map' && Array.isArray(data.wads) ? data.wads : []
   const listed = [...new Set(stored.slice(0, QUAKE_WAD_LOOKUP.wads).filter((s): s is string => typeof s === 'string'))]
@@ -184,7 +196,7 @@ export async function findQuakeTextureFiles(access: FileAccess, map: { id: Id; r
 
   const search = searchOf(access, map.id, limits)
   // First: it is at most ten references, and a long WAD list must not starve it.
-  const palette = await findPalette(search, map.relPath)
+  const palette: QuakePaletteFile = options.skipPalette ? { state: 'none' } : await findPalette(search, map.relPath)
   const { found, open } = await findWads(search, map.relPath, usable)
 
   const out: QuakeTextureFiles = { wads: [], missing: [], unsearched: [], refused: [], stoppedEarly: stored.length > QUAKE_WAD_LOOKUP.wads || open.size > 0, palette }

@@ -19,9 +19,9 @@ import { paletteBanner, wadSheetNotes } from './wadNotes'
 
 type WadSource = Extract<PreviewSource, { kind: 'quake-wad' }>
 
-function Sheet({ sheet, onRendered, onEmpty }: { sheet: WadSheet; onRendered: () => void; onEmpty?: () => void }) {
+function Sheet({ source, sheet, onRendered, onEmpty }: { source: WadSource; sheet: WadSheet; onRendered: () => void; onEmpty?: () => void }) {
   const { list, images } = useMemo(() => wadSheetTextures(sheet), [sheet])
-  const notes = useMemo(() => wadSheetNotes(sheet), [sheet])
+  const notes = useMemo(() => wadSheetNotes(sheet, source), [sheet, source])
   const pictures = images.size
   const lost = sheet.flavour === null
 
@@ -47,7 +47,7 @@ function Sheet({ sheet, onRendered, onEmpty }: { sheet: WadSheet; onRendered: ()
 }
 
 const bannerOf = (source: WadSource, sheet: WadSheet) =>
-  sheet.flavour === null ? null : paletteBanner(sheet.palette, source.paletteUnsearched === true, 'WAD', sheet.entries.some((e) => e.pixels?.colours === 'placeholder'))
+  sheet.flavour === null ? null : paletteBanner(sheet.palette, source.paletteUnsearched === true, 'WAD', sheet.entries.some((e) => e.pixels?.colours === 'placeholder'), source)
 
 function summaryOf(sheet: WadSheet): string {
   if (sheet.flavour === null) return ''
@@ -94,7 +94,7 @@ export function QuakeWadViewer({ source, onRendered, onEmpty, createWorker }: Pr
       <p role="status" data-testid={sheet ? undefined : 'quake-loading'} style={{ margin: '0 0 4px' }}>
         {sheet ? summaryOf(sheet) : 'Reading the WAD…'}
       </p>
-      {sheet && <Sheet key={key} sheet={sheet} onRendered={onRendered} onEmpty={onEmpty} />}
+      {sheet && <Sheet key={key} source={source} sheet={sheet} onRendered={onRendered} onEmpty={onEmpty} />}
     </div>
   )
 }
