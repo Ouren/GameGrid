@@ -5,7 +5,7 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  describesPackage, dirtyReason, environmentHash, inputsHash, mayRecord, nearestPass, passesFor, reuseVerdict, SOURCES, timingReport, withPass,
+  describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, passesFor, reuseVerdict, SOURCES, timingReport, withPass,
 } from '../../scripts/gate.mjs'
 import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
@@ -566,6 +566,32 @@ describe('sharing a pass between worktrees', () => {
     const both = withPass(withPass(lines, 'aaa', 'env2'), 'aaa', 'env1')
     expect(passesFor(both, 'env1')).toEqual(['aaa'])
     expect(passesFor(both, 'env2')).toEqual(['bbb', 'aaa'])
+  })
+})
+
+describe('two e2e workers', () => {
+  const alone = ['render-idle', 'viewport', 'shell-keys', 'quake-viewer', 'layout', 'ux', 'preview', 'samples']
+
+  it('never runs a spec that shares focus, the window, the clipboard, held keys or drawing times with another', () => {
+    const named = listSpecs().map((f) => f.split('/').pop())
+    for (const name of alone) expect(map.twoWorkers, name).not.toContain(name)
+    for (const name of map.twoWorkers) expect(named, name).toContain(`${name}.e2e.spec.ts`)
+  })
+
+  it('runs every selected spec exactly once: the listed ones two at a time, the rest alone', () => {
+    const selected = ['git', 'viewport', 'review', 'brand-new', 'render-idle']
+    const runs = e2eRuns(selected, map.twoWorkers)
+    expect(runs).toEqual([
+      { workers: 2, specs: ['git', 'review'] },
+      { workers: 1, specs: ['viewport', 'brand-new', 'render-idle'] },
+    ])
+    expect(runs.flatMap((r) => r.specs).sort()).toEqual([...selected].sort())
+  })
+
+  it('makes one run, one at a time, when there is nothing to share out or one worker is asked for', () => {
+    expect(e2eRuns(['git', 'ux'], map.twoWorkers)).toEqual([{ workers: 1, specs: ['git', 'ux'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers, 1)).toEqual([{ workers: 1, specs: ['git', 'review'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers)).toEqual([{ workers: 2, specs: ['git', 'review'] }])
   })
 })
 
