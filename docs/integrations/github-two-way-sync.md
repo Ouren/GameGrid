@@ -147,8 +147,8 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 | T4 | Person saves value v | `conflict` or `choice-pending` | unchanged; the task keeps v ("Yours" in the prompt); nothing is queued |
 | T5 | Person saves value v | `kept` | Asks **Sync this field again?** No: `kept`, and v is saved here only. Yes: as Keep mine (T18). base := mirror (the GitHub value the screen showed); if v equals it, `clean`; otherwise `local-pending`, with a row and its review. |
 | T6 | Row s applied with value a | `local-pending` | base := mirror := a; `editSeq` = s: `clean`. `editSeq` > s: stays `local-pending`, and the newer row goes next. **A newer edit is never treated as "before the base".** |
-| T7 | Row s not applied; GitHub kept g | `local-pending` | base := mirror := g; `editSeq` = s: `choice-pending` (`not-applied`). `editSeq` > s: stays `local-pending`, and the newer row's review says the earlier value wasn't applied. |
-| T8 | Row s failed; nothing reached GitHub | `local-pending` | unchanged; the row backs off, or is superseded if a newer row exists (§5.2) |
+| T7 | Row s not applied; GitHub kept g | `local-pending` | `editSeq` = s: base := mirror := g, `choice-pending` (`not-applied`). `editSeq` > s (a newer edit waits): if g is the base, nothing moves and the newer row goes; **if g differs from the base, `conflict`** (mirror := g, rows held), never a silent base move that the newer row would then overwrite unseen (found by the checker's "shown" ghost). |
+| T8 | Row s failed, signed out or moved; nothing reached GitHub | `local-pending` | unchanged; the row backs off, or is superseded if a newer row exists (§5.2). Outside `local-pending` (the target agreed with GitHub, or waits on the person) the row is `superseded`: nothing is left for it to send (T26). |
 | T9 | Row s unknown | `local-pending` | unchanged; the row is `unknown`, settled by T10–T12 |
 | T10 | Unknown row s found to have landed | `local-pending` | as T6 |
 | T11 | Unknown row s didn't land, and a newer row exists | `local-pending` | row s `superseded`; stays `local-pending` |
@@ -166,7 +166,7 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 | T23 | Turn two-way on | `clean` | base := mirror := GitHub's value. Task = GitHub: `clean`. One side empty: `choice-pending` (`setup-fill`). Different: `choice-pending` (`setup-differs`). |
 | T24 | Create queued from the preview | — | The create target holds the create row. Each field target sent as the task has it: `local-pending` at the create's sequence. Each one the person chose to keep different: `kept` (`kept-different`), with no base until the create lands (T26). All in the same transaction. The create's result settles each target as T6, T7 or T26. |
 | T25 | Start-up check | any | Only half-done transitions are finished or rolled back. Today that is one thing: a `sending` row becomes `unknown` (T9). A target whose stored values break its state's invariant becomes `conflict`, and the person is asked. **A person's value is never reverted.** |
-| T26 | A row settles (applied, not applied, or unknown and not landed) while its target is **not** `local-pending` (the target moved to `conflict`, `choice-pending` or `kept` while the row was in flight) | `conflict`, `choice-pending`, `kept` | The row closes: `sent`, `not-applied` or `superseded`. mirror := GitHub's value; a `kept` target also takes it as its base (this is how a kept-different target of a create gets its base). The target's state is unchanged; the next pass merges as T16 or T17. **No unknown row is ever stuck.** |
+| T26 | A row settles (applied, not applied, or unknown and not landed) while its target is **not** `local-pending` (the target moved to `conflict`, `choice-pending` or `kept` while the row was in flight) | `clean`, `conflict`, `choice-pending`, `kept` | The row closes: `sent`, `not-applied` or `superseded`. For `conflict` and `choice-pending`, mirror := GitHub's value; a `kept` target also takes it as its base (this is how a kept-different target of a create gets its base). A **`clean`** target changes nothing: the next pass takes GitHub's new value as T13, so clean keeps task = base = mirror (found by the checker). A row that failed here is `superseded` (T8). **No unknown row is ever stuck.** |
 | T27 | Turn two-way off | any | States and values stay as they are. The target's waiting and failed rows are Held, "Sending is paused". |
 | T28 | Turn two-way on again | any | `clean`: as T23. Any other state: the pass rules (T14, T16, T17) against GitHub's current value, so a pending target never keeps a mirror that differs from its base. Held rows stay Held until the person reviews them. |
 | T29 | Link or Import, in two-way mode | — | The task takes GitHub's values (Link replaces, after its preview; Import creates the task from the issue): `clean`, base := mirror := GitHub's value. **Relink** compares instead, as T23. |
@@ -354,7 +354,7 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 | `target` | the ordering key: `field` for single-value fields (title, body, state, milestone, a Project field), or `field + element` for sets (one label, one login). Empty for creates and comments. |
 | `args` | the arguments, validated with the same schema main uses |
 | `approval` | main's approval id for this row (§7.2), plus the binding: payload hash, repo id, issue number, visibility as main read it, account user id |
-| `base` | the base value it was computed from |
+| `base` | the target's base when the row was made, **for the review screen only**. The check just before sending compares GitHub with the target's own base in `task-sync-targets`, never with this (lead's decision after the checker review). |
 | `key` | a random id made with the row. Main refuses a key it has seen before (§7.2). |
 | `state` | `waiting`, `held`, `sending`, `sent`, `not-applied`, `failed`, `unknown`, `superseded`, `discarded`, `untracked` |
 | `holdReason` | not-approved, changed-since-approval, needs-confirmation, confirmation-cancelled, paused, account-changed, signed-out, missing, moved, project-fields-changed, label-gone, bulk-review, waits-for-issue, issue-not-created |
@@ -368,7 +368,8 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 - **Stored and kept.** The outbox lives in SQLite and survives restarts. Rows are never deleted. `sent`, `not-applied`, `superseded`, `discarded` and `untracked` rows stay for the activity view, pruned after 90 days.
 - **Strict order per target.**
   - At most **one non-terminal row per target**. Non-terminal means `waiting`, `held`, `failed` (backing off) or `unknown`.
-  - A new change to a target with an older `waiting`, `held` or `failed` row **supersedes** it. The old row becomes `superseded`, and the new row keeps the old row's `base`.
+  - A new change to a target with an older `waiting`, `held` or `failed` row **supersedes** it.
+  - A row with `dependsOn` waits until that row is `sent`, or `not-applied` (for a create, GitHub made the issue but dropped some values; the issue exists). The old row becomes `superseded`. The new row records the target's base as it is now; nothing is carried over from the old row, because Keep mine (T18) and a landed send (T6) move the target's base.
   - Behind a `sending` or `unknown` row, the new row waits. It isn't sent until the older row **settles**, which means reaching a terminal state (`sent`, `not-applied`, `superseded`, `discarded` or `untracked`), or Held for review (T12). An `unknown` row blocks its target until then.
   - **When a row leaves `sending` without being applied and a newer row exists for its target,** the older row becomes `superseded` (terminal, never retried), instead of `failed` or `unknown`. "Without being applied" means failed (any kind), or unknown and then settled as not landed. So an older value can never be sent over a newer one, whether by back-off, by Retry, or by Retry all.
   - So a backed-off or failed older row can never be sent after a newer one.
@@ -386,7 +387,7 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
   - **Signed out:** a 401 whose refresh failed, or an App authorisation revoked on github.com. Nothing was sent. The rows go back to Held (`signed-out`) and main revokes its grants. After the next sign-in, main must see the **same numeric user id** before the rows can be reviewed again. Another account means the account-change hold (UX §6).
   - **Unknown:** a timeout, reset or 5xx after the request left, or the app stopped while the row was `sending`. The row becomes `unknown` ("Check on GitHub"). **It is never sent again by itself**: not on reconnect, not by Retry all, not after a restart. The one exception is `project.item.add`, which GitHub de-duplicates (§3.4).
 - **A 401 that refreshes is retried once.** Main refreshes and retries once, as reads do; a 401 means GitHub didn't carry the request out. It is the only other automatic retry (Czar).
-- **Settling unknown updates.** The next pass reads the issue.
+- **Settling unknown updates: main's status first.** The pass asks main's `github.write.status(key)` (§7.6, B11), which knows whether the request reached GitHub. Only when main can't say does it read the issue and compare values. Comparing values alone is unsound: a create that landed looks "not landed" once a teammate changes the field, and would be offered for sending again, a duplicate issue (found by the checker). With the answer:
   - If it shows the row's sent values, the row is `sent`.
   - If it shows another value and a newer row for the same target exists, the row is `superseded` (T11).
   - If it shows another value and **no** newer row exists, the change **didn't land**. The row is Held, "Not sent: review to send again". The target stays `local-pending` (T12): never superseded, never shown as Synced.
@@ -421,7 +422,10 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
   - **State, labels, milestone, assignees:** their events.
 
   If none is found, the prompt says "Changed on GitHub (who and when unknown)" rather than guessing. GameGrid's side shows the profile and time from its change log.
-- **The window GitHub leaves open.** GitHub has no conditional write (§6.7). The screens say "GameGrid checks GitHub just before sending", never "can't overwrite". A change in the moment between that read and the write can be replaced. Its value is kept in the recovery store (§5.5), so it can be found again.
+- **The window GitHub leaves open: the one accepted exception** (lead's decision). GitHub has no conditional write (§6.7). GameGrid reads just before sending, and main reads again right before the write (§7.6, B2). A change made on GitHub in the moment between main's last read and the write can still be replaced.
+  - **That replaced value is not in GameGrid's recovery store.** The store keeps the value main read (§5.5), not the one that slipped in after it. The replaced value can be found only in **GitHub's own history**: a title in the issue's events (`renamed`), a body in its edit history (`userContentEdits`), labels, assignees, milestone and state in the issue's events.
+  - The screens and main's confirmation say so in plain words: "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it." Never "can't overwrite".
+  - The model checker counts how often it hits this exception (§8.2), so it stays the only path by which a value nobody saw is overwritten.
 
 ### 5.5 Restore: a recovery store for both sides (UX need 6)
 
@@ -754,6 +758,7 @@ The Czar owns this code. Each rule below is adopted as written in `github-two-wa
 - **The window names the target and shows what is replaced (B2).** Before showing the window, main reads the target itself and shows its number, current title and state. Pull requests are refused.
   - For every replace, remove or close, it shows **main's own current value** beside the new one, with a diff for the body.
   - The approval binds a hash of that current value. Main reads again just before sending, and any difference holds the row as changed-since-approval.
+  - The window says plainly: "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it." (§5.4)
   - Main returns its own pre-write value as the recovery copy (§5.5), so a hostile server can't skip or falsify it. That copy is kept encrypted in main until the engine acknowledges it: an explicit exception to "no body text", kept out of the audit log.
   - Every row in a batch gets the same read and display. Single-use writes, not only standing ones, are limited to main's record of linked issues.
 - **What GitHub does that the text doesn't show (B3).** Above the full text, main's window lists:
@@ -859,16 +864,30 @@ The e2e loopback mock and the int `FakeGithubBroker` both gain:
 ### 8.2 Int tests (`src/tasks`, against the fake broker)
 
 - **The merge as a table:** every synced field × {neither, GitHub only, GameGrid only, both same, both different}. When both changed differently, neither side is written. **Sets never conflict**: adds and removes from both sides merge, per element.
-- **The model checker** (`tests/int/tasks-sync-modelcheck.int.spec.ts`, fourth review). It runs every event sequence up to length 4, plus 20,000 seeded runs of length 14, over one field and one set element. Each event goes through `transition()` and the outbox functions: edits, GitHub edits, six send outcomes (applied, not applied, failed, unknown and landed, unknown and lost, signed out), passes, the choices, restarts, reviews, and turning off and on. After **every step** it checks:
-  - I1: no person's value is overwritten without a choice;
-  - I2: no GitHub change is lost, and no send overwrites a GitHub value the person hasn't seen;
-  - I3: at most one row in flight and one queued per target;
-  - I4: base, mirror and task are consistent with the state, including mirror = base while pending.
-
-  At the end of every sequence it checks I5 with two drains: the person takes GitHub's value, or the person keeps their own, which must then land on GitHub. Each must reach `clean`, in step with GitHub, with no row left.
-  - **Numbers:** field: 224,205 sequences, 8,299,212 invariant checks; set element: 157,561 sequences, 5,884,645 checks; about 5 s. `GG_MODELCHECK_DEPTH` runs deeper exhaustive searches by hand.
-  - **It fails on the revision-4 table:** T18 without base := mirror, and T16 without base := g (results in Appendix D).
-  - **It found three more gaps, now fixed:** T5's Sync again compared against a stale base; T28 left a pending target with mirror ≠ base; T15 updated the mirror silently.
+- **The model checker** (`tests/int/tasks-sync-modelcheck.int.spec.ts`; fourth review, extended after the lead's review of the checker). It explores event sequences through `transition()` and the outbox functions over a world of targets, with their task values, GitHub's values, states and outbox rows. It runs over one field, from an ordinary link and from two kinds of create (as the task has it, and with a kept-different field), and over **two label elements through the real set path**, with case-folded spellings. Every sequence up to length 3 is run exhaustively, plus 20,000 seeded runs of length 16.
+  - **Sending is split** into a start (the read just before sending, then the row is `sending`) and separate results: applied, not applied, failed, unknown and landed, unknown and lost, signed out. Edits, GitHub changes, passes, turning off, and restarts (landed or not) can all come in between.
+  - **The events:** edits (including GitHub's own value, and the base), edits to a kept field with Sync again yes and no, stale saves (T3), GitHub edits (including the person's value), passes, Keep mine, Take GitHub's, Keep it in GameGrid only, Decide later, Sync again, reviews, turning off and on, Link (replace) and Relink (compare).
+  - **After every step** it checks:
+    - I1: no person's value is overwritten without a choice;
+    - I2: a pass leaves mirror = GitHub, and an in-step task = GitHub. A write overwrites only the value the person was last **shown** (a ghost updated by prompts, choice screens, applied values and in-step targets), or their own value, except in the race of §5.4;
+    - I3: at most one row in flight and one queued per target, and one write at a time;
+    - I4: base, mirror and task are consistent with the state, including mirror = base while pending;
+    - I6: a transition that replaces the task's value asks for a recovery copy (§5.5);
+    - every row records the target's base when made, and the check just before sending reads the target's own base.
+  - **At the end of every sequence**, I5: two drains (taking GitHub's value, or keeping one's own, which must then land unless it already landed and a teammate changed it since) each reach `clean`, in step with GitHub, with no row left. Every (event, state) pair the table defines must be reached; the run fails if one isn't.
+  - **Numbers:**
+    - field: 112,352 sequences, 12,761,832 invariant checks, 72 (event, state) pairs reached, **204 writes in the race window**;
+    - two label elements: 31,155 sequences, 5,277,274 checks, 55 pairs, **508 writes in the race window**;
+    - about 6 s in the gate. `GG_MODELCHECK_DEPTH` and `GG_MODELCHECK_RUNS` run deeper by hand.
+    - The race count is the only way the checker lets an unseen value be overwritten, and it is reached only by a GitHub change made while the row is sending, counted even when changed back (A→B→A).
+  - **Mutation checks,** each bug put into the code on its own and then restored; every one fails the run:
+    - a second write while one is sending: I3, one write at a time;
+    - T14 silently taking GitHub's value while staying pending: I2, the "shown" ghost;
+    - a superseding row carrying an old row's base: the row-base check;
+    - revision 4's T18 and T16 (Appendix D), and the four bugs below.
+  - **What it found, now fixed:**
+    - revision 5: T5's Sync again against a stale base; T28 leaving mirror ≠ base; T15 updating the mirror silently;
+    - since: T7's newer-edit branch moved the base to an unseen GitHub value (now a conflict); T26 on a clean target moved only the mirror; a row that failed outside `local-pending` backed off forever (now superseded); a create that ended `not-applied` blocked its dependants (an issue was still made); unknown creates settled by comparing values (now main's status first).
 - **The state table, every transition (§2.3 T1–T30), table-driven:** one case per row, from a state and an event to the expected state, rows and effects. It includes the three cases from the third review:
   - A sending, B queued, A lands: B stays `local-pending` and goes next (T6), and nothing is reverted;
   - turn-on differences and fills stay `choice-pending` through a restart and a pass (T23, T17, T25);

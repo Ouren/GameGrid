@@ -37,7 +37,7 @@ export interface PlanRow {
   nextAttemptAt?: string | null
   /** Another row that must be sent first (a comment on an issue not yet created). */
   dependsOn?: number | null
-  /** The base it was computed from (kept by a superseding row). */
+  /** The target's base when the row was made: for the review screen only. The check just before sending reads the target's own base (task-sync-targets), never this. */
   base?: unknown
 }
 
@@ -72,7 +72,12 @@ export interface Plan {
   supersede: number[]
   /** Whether to create a new row. False when the change cancels out (back to the base). */
   create: boolean
-  /** The base the new row keeps: the oldest superseded row's, so the check just before sending compares against what both sides last agreed. */
+  /**
+   * The base recorded on the new row: the target's base now, for the review screen. Not carried
+   * over from a superseded row: Keep mine (T18) and a landed send (T6) move the target's base, and
+   * the check just before sending compares GitHub with the target's own base (lead's decision, the
+   * checker review).
+   */
   base: unknown
   /** A row the new one must wait behind (sending or unknown, same target). */
   waitsBehind: number | null
@@ -83,7 +88,7 @@ export function planChange(rows: readonly PlanRow[], change: Change): Plan {
   const same = rows.filter((r) => r.target === change.target && !TERMINAL.has(r.state))
   const replaceable = same.filter((r) => SUPERSEDABLE.has(r.state)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   const inFlight = same.filter((r) => IN_FLIGHT.has(r.state)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const base = replaceable.length ? replaceable[0].base : change.base
+  const base = change.base
   // The net effect against the base: is there anything left to send?
   const noOp = change.setOp ? (change.setOp === 'add') === Boolean(change.inBase) : Boolean(change.equalsBase)
   // Behind a row in flight, even a change back to the base must be sent: the in-flight row may have landed.
@@ -113,8 +118,10 @@ export function nextToSend(rows: readonly PlanRow[], now: string): PlanRow | nul
       if (blocked) continue
     }
     if (r.dependsOn != null) {
+      // A create that ended not-applied still made its issue (GitHub dropped some values): its
+      // dependants may go (found by the model checker after its review).
       const dep = byId.get(r.dependsOn)
-      if (!dep || dep.state !== 'sent') continue
+      if (!dep || (dep.state !== 'sent' && dep.state !== 'not-applied')) continue
     }
     return r
   }

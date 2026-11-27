@@ -9,12 +9,12 @@ import { afterUnapplied, nextToSend, planChange, settleUnknownUpdate, targetOf, 
 const row = (over: Partial<PlanRow> & { id: number }): PlanRow => ({ target: 'title', state: 'waiting', createdAt: String(over.id).padStart(4, '0'), ...over })
 
 describe('planChange: one row per target, supersession, net intent', () => {
-  it('a newer title change supersedes a waiting, held or backing-off one and keeps its base', () => {
+  it("a newer title change supersedes a waiting, held or backing-off one, and records the target's base now", () => {
     const rows = [row({ id: 1, state: 'waiting', base: 'O' }), row({ id: 2, state: 'held', base: 'O2' }), row({ id: 3, state: 'failed', base: 'O3' })]
     const p = planChange(rows, { target: 'title', base: 'B', value: 'new', equalsBase: false })
     expect(p.supersede.sort()).toEqual([1, 2, 3])
     expect(p.create).toBe(true)
-    expect(p.base).toBe('O') // the oldest one's
+    expect(p.base).toBe('B') // the target's base now, never an old row's (the pre-send check reads the target)
     expect(p.waitsBehind).toBeNull()
   })
   it('a change back to the base cancels: the old row is superseded and nothing new is made', () => {
@@ -78,6 +78,8 @@ describe('nextToSend: strict order, one at a time', () => {
     const comment = row({ id: 2, target: null, dependsOn: 1 })
     expect(nextToSend([create, comment], now)).toBeNull()
     expect(nextToSend([{ ...create, state: 'sent' }, comment], now)?.id).toBe(2)
+    // A create that ended not-applied still made its issue, so its dependants go.
+    expect(nextToSend([{ ...create, state: 'not-applied' }, comment], now)?.id).toBe(2)
   })
 })
 

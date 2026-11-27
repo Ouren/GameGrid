@@ -158,21 +158,34 @@ export function transition<T>(cur: TargetSync<T>, event: SyncEvent<T>, task: T, 
         if (cur.editSeq !== null && cur.editSeq > event.seq) return { next: withState(cur, { base: event.value, mirror: event.value }), closeRow: 'sent' }
         return { next: clean(cur, event.value), closeRow: 'sent' }
       }
-      // T26: a row settled after its target left local-pending. GitHub has the value now; the
-      // next pass merges it. A kept target takes it as its base (it had none since the create).
+      // T26: a row settled after its target left local-pending. GitHub has the value now. A kept
+      // target takes it as its base (it had none since the create); a conflict or a choice shows it.
+      // A clean target leaves it to the next pass (T13), so clean keeps task = base = mirror (found
+      // by the model checker after its review).
+      if (cur.state === 'clean') return { next: cur, closeRow: 'sent' }
       return { next: withState(cur, { mirror: event.value, ...(cur.state === 'kept' ? { base: event.value } : {}) }), closeRow: 'sent' }
     }
     case 'not-applied': {
       if (cur.state === 'local-pending') {
         // T7
-        const moved = withState(cur, { base: event.remote, mirror: event.remote })
-        if (cur.editSeq !== null && cur.editSeq > event.seq) return { next: moved, closeRow: 'not-applied' }
-        return { next: withState(moved, { state: 'choice-pending', reason: 'not-applied' }), closeRow: 'not-applied' }
+        if (cur.editSeq !== null && cur.editSeq > event.seq) {
+          // A newer edit waits. If GitHub still has the base, the newer row goes. If GitHub changed
+          // it, nobody has seen that value: a conflict, never a silent base move that the newer row
+          // would then overwrite (found by the model checker's "shown" ghost).
+          if (eq(event.remote, cur.base)) return { next: cur, closeRow: 'not-applied' }
+          return { next: withState(cur, { state: 'conflict', mirror: event.remote }), closeRow: 'not-applied', holdRows: true }
+        }
+        return { next: withState(cur, { state: 'choice-pending', reason: 'not-applied', base: event.remote, mirror: event.remote }), closeRow: 'not-applied' }
       }
+      if (cur.state === 'clean') return { next: cur, closeRow: 'not-applied' } // T26, as for applied
       return { next: withState(cur, { mirror: event.remote, ...(cur.state === 'kept' ? { base: event.remote } : {}) }), closeRow: 'not-applied' } // T26
     }
-    case 'failed': // T8
-    case 'unknown': // T9
+    case 'failed': // T8 (also a signed-out or moved end: nothing reached GitHub)
+      // T26: outside local-pending (the target agreed with GitHub, or waits on the person) there is
+      // nothing left for the row to send, so it closes instead of backing off forever (found by the
+      // model checker after its review).
+      return cur.state === 'local-pending' ? { next: cur } : { next: cur, closeRow: 'superseded' }
+    case 'unknown': // T9; settled later (T10–T12, or T26 outside local-pending)
       return { next: cur }
     case 'unknown-missed':
       if (cur.state === 'local-pending') {
