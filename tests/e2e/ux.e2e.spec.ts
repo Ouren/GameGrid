@@ -383,9 +383,12 @@ test.describe('B1 preferences', () => {
     const resized = await width()
     expect((await storedSidebarSize()) ?? 0, 'nothing has saved the new width yet').toBeLessThan(resized - 1)
 
-    // The window's own close, as its X does, not an app quit.
+    // The window's own close, as its X does, not an app quit. It has to be asked of the main process:
+    // a page's window.close() destroys the window without the "close" event, which the X always sends
+    // and which holds the window for the save. No page of the app calls it.
     const exited = app.waitForEvent('close', { timeout: 30_000 })
-    await page.evaluate(() => void window.requestAnimationFrame(() => window.close()))
+    const mainWindow = await app.browserWindow(page)
+    await mainWindow.evaluate((w) => void setTimeout(() => w.close(), 100))
     await exited
     ;({ app, page, base } = await launchApp(userData))
     await setWindowWidth(app, page, 1600)
