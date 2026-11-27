@@ -114,7 +114,15 @@ export function paletteBanner(use: PaletteUse, searchStopped: boolean, where: 'm
   const chosen = `The palette chosen for ${owner?.name ?? 'this project'}`
   // A check that did not finish does not say that the palette is no good.
   const refused = choice?.state === 'unusable' ? `${chosen} ${choice.reason === 'unknown' ? 'could not be checked' : 'cannot be used'}` : ''
-  const again = link(`Choose ${owner?.name}’s palette again`)
+  // After a check that did not finish, the same choice may well be fine, and the picker would not save
+  // it again: the way on is a reload.
+  const unchecked = choice?.state === 'unusable' && choice.reason === 'unknown'
+  const again = link(unchecked ? `Check ${owner?.name}’s palette setting` : `Choose ${owner?.name}’s palette again`)
+  /** A refused choice: what is said, then the way on. */
+  const andOn = (said: string) => {
+    const full = unchecked ? `${said} Reload this page to try again.` : said
+    return again ? box(`${full} `, again) : box(full)
+  }
 
   if (use === 'used') {
     if (choice?.state === 'used') {
@@ -122,8 +130,7 @@ export function paletteBanner(use: PaletteUse, searchStopped: boolean, where: 'm
       return { kind: 'line', parts: [`Colours for Quake (WAD2) textures use the palette chosen for ${owner?.name ?? 'this project'}: ${displayText(choice.relPath)} (${displayText(choice.sourceName)}).${change ? ' ' : ''}`, ...(change ? [change] : [])] }
     }
     if (!refused) return null
-    const said = `${refused}, so the one found automatically is used.`
-    return again ? box(`${said} `, again) : box(said)
+    return andOn(`${refused}, so the one found automatically is used.`)
   }
 
   if (!placeholders) return null
@@ -138,8 +145,7 @@ export function paletteBanner(use: PaletteUse, searchStopped: boolean, where: 'm
     return another ? box(`${said} or `, another, '.') : box(`${said}.`)
   }
   if (refused && use === 'none') {
-    const said = `${refused} and no other was found, ${so}${stopped}`
-    return again ? box(`${said} `, again) : box(said)
+    return andOn(`${refused} and no other was found, ${so}${stopped}`)
   }
 
   const wrong = use === 'none' && !refused && source.paletteWrongSize ? ' A palette.lmp was found, but it is not 768 bytes.' : ''

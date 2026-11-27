@@ -560,6 +560,99 @@ describe('the project of a preview’s link', () => {
     expect(save().getAttribute('aria-disabled')).toBeNull()
   })
 
+  it('looks again when a save that was left behind turns out to be for the project shown again', async () => {
+    route = byProject
+    await show()
+    await click(radio('11'))
+    const reply = later()
+    route = (url, init) => (init?.method === 'PUT' ? reply.promise : byProject(url))
+    await click(save())
+    await show({ id: 4, name: 'Fourth' })
+    await show()
+    expect(checked()).toEqual(['auto'])
+    // The save ends only now; the list loaded on the way back is older than it.
+    route = () => json(viewFor({ choice: chosen() }))
+    await reply.give(json(viewFor({ choice: chosen() })))
+    await tick()
+    expect(checked()).toEqual(['11'])
+    expect(calls.at(-1)).toMatchObject({ url: '/quake/palette?project=3', method: 'GET' })
+  })
+
+  describe('the list that scrolls', () => {
+    const ROW = 60
+    const HIGH = 320
+    const tops = new WeakMap<Element, number>()
+    const restore: (() => void)[] = []
+    const patch = (name: string, descriptor: PropertyDescriptor) => {
+      const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)
+      Object.defineProperty(HTMLElement.prototype, name, { configurable: true, ...descriptor })
+      restore.push(() => (before ? void Object.defineProperty(HTMLElement.prototype, name, before) : void delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name]))
+    }
+    const list = () => q('[data-testid="quake-palette-list"]')
+    /** Where a radio's row is, in the list's own box, after the list's scrolling. */
+    const rowTop = (value: string) => radios().findIndex((r) => r.value === value) * ROW - list().scrollTop
+    const visible = (value: string) => rowTop(value) >= 0 && rowTop(value) + ROW <= HIGH
+    const intoView = vi.fn()
+
+    beforeEach(() => {
+      // jsdom lays nothing out: rows of 60 in a box of 320.
+      patch('scrollTop', {
+        get(this: Element) {
+          return tops.get(this) ?? 0
+        },
+        set(this: Element, v: number) {
+          tops.set(this, v)
+        },
+      })
+      patch('clientHeight', { get: () => HIGH })
+      patch('scrollIntoView', { value: intoView, writable: true })
+      patch('getBoundingClientRect', {
+        writable: true,
+        value(this: HTMLElement) {
+          const box = this.closest('[data-testid="quake-palette-list"]')
+          const row = this.closest('[data-palette-row]')
+          if (!box || !row) return new DOMRect(0, 0, 500, HIGH)
+          const index = [...box.querySelectorAll('[data-palette-row]')].indexOf(row)
+          return new DOMRect(0, index * ROW - (tops.get(box) ?? 0), 500, ROW)
+        },
+      })
+      intoView.mockClear()
+    })
+    afterEach(() => {
+      while (restore.length) restore.pop()!()
+    })
+
+    const many = Array.from({ length: 11 }, (_, i) => file(20 + i, `mod_${i}/gfx/palette.lmp`))
+    const fourth = { id: 4, name: 'Fourth' }
+
+    it('shows the saved choice after a load, by scrolling the list and nothing else', async () => {
+      route = () => json(viewFor({ candidates: many, choice: chosen(28, 'mod_8/gfx/palette.lmp') }))
+      const focused = document.activeElement
+      await show()
+      expect(checked()).toEqual(['28'])
+      expect(visible('28'), `row at ${rowTop('28')}`).toBe(true)
+      expect(intoView).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(focused)
+    })
+
+    it('does so again after a Reload and for another project, and leaves a row that is in sight', async () => {
+      route = () => json(viewFor({ candidates: many, choice: chosen(28, 'mod_8/gfx/palette.lmp') }))
+      await show()
+      list().scrollTop = 0
+      await click(reload())
+      expect(visible('28')).toBe(true)
+      route = () => json(viewFor({ project: fourth, candidates: many, choice: chosen(30, 'mod_10/gfx/palette.lmp') }))
+      await show(fourth)
+      expect(visible('30')).toBe(true)
+      route = () => json(viewFor({ project: fourth, candidates: many, choice: chosen(20, 'mod_0/gfx/palette.lmp') }))
+      await click(reload())
+      expect(visible('20')).toBe(true)
+      const at = list().scrollTop
+      await click(reload())
+      expect(list().scrollTop).toBe(at)
+    })
+  })
+
   it('has Next forget the pages it keeps after a save, so that Back shows no old colours', async () => {
     const refresh = vi.fn()
     nav.refresh = refresh

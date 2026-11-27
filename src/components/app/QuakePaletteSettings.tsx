@@ -152,10 +152,13 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
 
   const heading = useRef<HTMLHeadingElement>(null)
   const section = useRef<HTMLElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   /** Each request's number: only the latest one's reply is applied. */
   const asked = useRef(0)
   const loading = useRef<AbortController | null>(null)
   const saving = useRef(false)
+  /** The project on the page now; null once the section is gone. */
+  const shown = useRef<number | null>(null)
   const announcement = useRef<{ target: number; text: string } | null>(null)
   const latest = useRef({ current: project.id, raw })
   useEffect(() => {
@@ -209,6 +212,7 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
   useEffect(() => {
     // A counter, not a node: the cleanup must change the one the requests compare with.
     const requests = asked
+    shown.current = target
     // After a frame of its own, so that the status region is there, empty, before it is filled.
     const timer = setTimeout(() => void load(target), 0)
     return () => {
@@ -216,10 +220,22 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
       requests.current++
       loading.current?.abort()
       saving.current = false
+      shown.current = null
     }
   }, [target, load])
 
   const view = state.view
+  // A new list starts at its top, which can hide the filled radio and read as if nothing were saved.
+  // Only the list is scrolled: the page and the focus stay where they are.
+  useEffect(() => {
+    const box = list.current
+    const row = box?.querySelector('input:checked')?.closest('[data-palette-row]')
+    if (!box || !row) return
+    const outer = box.getBoundingClientRect()
+    const inner = row.getBoundingClientRect()
+    if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top
+    else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom
+  }, [view])
   const selection = view ? (state.picked ?? savedSelection(view)) : null
   const blocked = view ? saveBlock(view, selection) : null
   const isSaving = state.busy === 'saving'
@@ -246,7 +262,11 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
     // Whatever is shown by now, the app's pages are old.
     if (saved) setSaves((n) => n + 1)
     // The section shows another project by now, or is gone.
-    if (mine !== asked.current) return
+    if (mine !== asked.current) {
+      // Or this project again, with a list that may be older than the save: look once more.
+      if (saved && shown.current === id && !saving.current) void load(id)
+      return
+    }
     saving.current = false
     if (!saved) return update(id, () => ({ busy: null, saveError: why }))
     const got = saved
@@ -273,8 +293,8 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
   const unusable = view ? view.candidates.filter((c) => !c.selectable) : []
 
   const radio = (value: Selection, label: string, help: React.ReactNode) => (
+    <div key={value} data-palette-row="">
     <Radio
-      key={value}
       name="quake-palette"
       value={String(value)}
       label={<span style={{ overflowWrap: 'anywhere' }}>{label}</span>}
@@ -284,6 +304,7 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
       onChange={() => pick(value)}
       data-testid={value === 'auto' ? 'quake-palette-auto' : 'quake-palette-candidate'}
     />
+    </div>
   )
 
   return (
@@ -342,7 +363,7 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
           <>
             <fieldset aria-describedby={note !== null ? noteId : undefined} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
               <legend style={{ padding: 0, marginBottom: 6, fontWeight: 600, fontSize: 'var(--mantine-font-size-sm)' }}>Palette</legend>
-              <Stack gap="xs" style={{ maxHeight: 320, overflowY: 'auto', padding: 4 }}>
+              <Stack gap="xs" ref={list} data-testid="quake-palette-list" style={{ maxHeight: 320, overflowY: 'auto', padding: 4 }}>
                 {radio('auto', 'Automatic', AUTOMATIC_HELP)}
                 {selectable.map((c) =>
                   radio(

@@ -579,10 +579,12 @@ describe('what is said about the WADs', () => {
       kind: 'box',
       parts: [`The palette chosen for ${P} cannot be used, so the one found automatically is used. `, choose(`Choose ${P}’s palette again`)],
     })
-    // A check that did not finish does not say that the palette cannot be used.
-    expect(messageText(said('used', 'map', false, { paletteProject: project, ...unusable('unknown') })!)).toBe(
-      `The palette chosen for ${P} could not be checked, so the one found automatically is used. Choose ${P}’s palette again`,
-    )
+    // A check that did not finish does not say that the palette cannot be used, and does not ask for a
+    // new choice: the same one may well check fine, and could then not be saved again.
+    expect(said('used', 'map', false, { paletteProject: project, ...unusable('unknown') })).toEqual({
+      kind: 'box',
+      parts: [`The palette chosen for ${P} could not be checked, so the one found automatically is used. Reload this page to try again. `, choose(`Check ${P}’s palette setting`)],
+    })
   })
 
   it('e: an unusable choice and nothing automatic, with the search-stopped sentence', () => {
@@ -590,9 +592,10 @@ describe('what is said about the WADs', () => {
       kind: 'box',
       parts: [`The palette chosen for ${P} cannot be used and no other was found, so some colours are placeholders.${STOPPED} `, choose(`Choose ${P}’s palette again`)],
     })
-    expect(messageText(said('none', 'WAD', true, { paletteProject: project, ...unusable('unknown') })!)).toBe(
-      `The palette chosen for ${P} could not be checked and no other was found, so colours are placeholders. Choose ${P}’s palette again`,
-    )
+    expect(said('none', 'WAD', true, { paletteProject: project, ...unusable('unknown') }, true)).toEqual({
+      kind: 'box',
+      parts: [`The palette chosen for ${P} could not be checked and no other was found, so colours are placeholders.${STOPPED} Reload this page to try again. `, choose(`Check ${P}’s palette setting`)],
+    })
     expect(said('unusable', 'WAD', true, { paletteProject: project, ...unusable() })).toEqual({
       kind: 'box',
       parts: [`The palette chosen for ${P} cannot be used. ${AUTO_BAD} Rescan its folder, then reload this page. `, choose(`Choose a palette for ${P}`)],
