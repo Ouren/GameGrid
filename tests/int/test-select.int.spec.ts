@@ -1,11 +1,15 @@
+import { spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { describe, expect, it } from 'vitest'
 
-import { dirtyReason, mayRecord } from '../../scripts/gate.mjs'
+import {
+  describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, passesFor, reuseVerdict, SOURCES, timingReport, withPass,
+} from '../../scripts/gate.mjs'
+import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
-import { checkMap, findBaseline, globToRegExp, listSpecs, loadMap, pickBaseline, refPlan, runsPath, select } from '../../scripts/test-select.mjs'
+import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, targetBranch, targetMapAt, loadMap, pickBaseline, refPlan, runsPath, select } from '../../scripts/test-select.mjs'
 
 const map = loadMap()
 const run = (...files: string[]) => select({ changes: files.map((file) => ({ status: 'M', file })), map })
@@ -50,15 +54,14 @@ describe('choosing what to run', () => {
     const s = run('src/tasks/actions.ts')
     expect(s.mode).toBe('changed-only')
     expect(s.e2e.specs).toEqual(['review', 'tasks-github', 'tasks-t1', 'v1-complete'])
-    expect(s.unit.files).toEqual(['src/tasks/actions.ts'])
+    // Beside the changed file, the test that scans every source file.
+    expect(s.unit.files).toEqual(['src/tasks/actions.ts', 'tests/int/third-party-notices.int.spec.ts'])
     expect(s.package).toBe(true)
   })
 
   it.each([
     'package.json', 'package-lock.json', 'tsconfig.json', 'next.config.ts', 'playwright.config.ts', 'vitest.config.mts',
-    'electron/main.ts', 'src/payload.config.ts', 'src/migrations/index.ts', 'src/storage/local.ts', 'src/proxy.ts',
-    'tests/helpers/e2eApp.ts', 'tests/e2e/areas.json', 'vitest.setup.ts',
-    '.github/workflows/build.yml', '.github/actions/setup/action.yml',
+    'src/payload.config.ts', 'src/migrations/index.ts', 'src/proxy.ts', 'vitest.setup.ts',
   ])('runs everything when %s changes', (file) => {
     expect(run(file, 'docs/ci.md')).toMatchObject({ mode: 'full', unit: { mode: 'all' }, e2e: { mode: 'all' }, package: true, lint: { mode: 'all' } })
   })
@@ -66,11 +69,14 @@ describe('choosing what to run', () => {
   it.each(['src/lib/anything.ts', 'src/components/app/AppFrame.tsx', 'src/components/brand-new/Thing.tsx', 'src/runtime/index.ts'])(
     'runs every e2e spec, but only related unit tests, for shared code such as %s',
     (file) => {
-      expect(run(file)).toMatchObject({ mode: 'changed-only', e2e: { mode: 'all' }, unit: { mode: 'related', files: [file] }, package: true })
+      expect(run(file)).toMatchObject({ mode: 'changed-only', e2e: { mode: 'all' }, unit: { mode: 'related' }, package: true })
+      expect(run(file).unit.files).toContain(file)
+      // The changed file and at most the few tests that read sources as text.
+      expect(run(file).unit.files.length).toBeLessThanOrEqual(3)
     },
   )
 
-  it.each(['tests/e2e/notes.txt', 'brand-new-root-file.toml'])('runs everything for %s, a path nothing knows', (file) => {
+  it.each(['tests/e2e/notes.txt', 'brand-new-root-file.toml', 'electron/brand-new.ts', '.github/brand-new.yml', 'tests/helpers/brandNew.ts'])('runs everything for %s, a path nothing knows', (file) => {
     expect(run(file).mode).toBe('full')
   })
 
@@ -155,6 +161,437 @@ describe('the CI baseline', () => {
 
   it('ignores a successful commit that is not in this history', () => {
     expect(pickBaseline({ branch: 'feature', branchRuns: [pushed('gone')], isUsable: () => false }).base).toBeNull()
+  })
+})
+
+describe('narrowed rules', () => {
+  const unitFiles = (file: string) => run(file).unit.files
+
+  it('runs only the workflow unit tests for a workflow or action change, with no package', () => {
+    for (const file of ['.github/workflows/build.yml', '.github/workflows/verify-lgpl-sources.yml', '.github/actions/setup/action.yml']) {
+      expect(run(file)).toMatchObject({ mode: 'changed-only', package: false, e2e: { mode: 'none' } })
+      expect(unitFiles(file)).toEqual(expect.arrayContaining(['tests/int/release.int.spec.ts', 'tests/int/third-party-notices.int.spec.ts']))
+    }
+  })
+
+  it('runs the notices tests and their spec for a change to the source list', () => {
+    expect(run('.github/lgpl-sources.json')).toMatchObject({ package: true, e2e: { specs: ['third-party-notices'] } })
+    expect(unitFiles('.github/lgpl-sources.json')).toContain('tests/int/third-party-notices.int.spec.ts')
+  })
+
+  it.each(['electron/shutdown.ts', 'src/desktop/lifecycle.ts', 'src/desktop/shutdown.ts'])('runs the quit tests and packages, for the packaged quit smoke, for %s', (file) => {
+    expect(run(file)).toMatchObject({ mode: 'changed-only', package: true, appChanged: true })
+    expect(run(file).e2e.specs).toEqual(expect.arrayContaining(['shell-keys', 'ux']))
+  })
+
+  it('runs only the quit tests for electron/shutdown.ts', () => {
+    expect(run('electron/shutdown.ts').e2e.specs).toEqual(['shell-keys', 'ux'])
+  })
+
+  it('runs the shell specs, not the rendering ones, for electron/main.ts', () => {
+    const s = run('electron/main.ts')
+    expect(s).toMatchObject({ mode: 'changed-only', package: true })
+    expect(s.e2e.specs).toEqual(expect.arrayContaining(['shell-keys', 'ux', 'browse-extras', 'github-signin', 'quake-analyzers', 'preview']))
+    for (const slow of ['render-idle', 'viewport']) expect(s.e2e.specs).not.toContain(slow)
+    expect(unitFiles('electron/main.ts')).toContain('tests/int/brand-icon.int.spec.ts')
+  })
+
+  it.each([
+    ['electron/windowKeys.ts', ['shell-keys']],
+    ['electron/startup.ts', ['shell-keys', 'ux']],
+    ['electron/openable.ts', ['browse-extras']],
+    ['electron/preload.ts', ['browse-extras', 'github-signin', 'tasks-github', 'top5', 'v1-complete']],
+    ['electron/origin.ts', ['browse-extras', 'github-signin', 'tasks-github', 'top5', 'v1-complete']],
+    ['src/storage/appLog.ts', ['top5']],
+    ['src/storage/appNotices.ts', ['third-party-notices']],
+    ['src/storage/gitFs.ts', ['git', 'git-root']],
+  ])('runs the specs that can notice %s', (file, wanted) => {
+    expect(run(file).e2e.specs).toEqual(wanted)
+  })
+
+  it('has a rule for every file under electron/', () => {
+    for (const f of fs.readdirSync('electron')) expect(run(`electron/${f}`), f).toMatchObject({ mode: 'changed-only', package: true })
+  })
+
+  it('still runs every e2e spec for other storage code, with related unit tests', () => {
+    expect(run('src/storage/local.ts')).toMatchObject({ mode: 'changed-only', e2e: { mode: 'all' }, package: true })
+  })
+
+  it('runs the specs that use a test helper, through other helpers too', () => {
+    const tree = new Map([
+      ['tests/helpers/a.ts', ''],
+      ['tests/helpers/b.ts', "import { x } from './a'"],
+      ['tests/e2e/one.e2e.spec.ts', "import { y } from '../helpers/b'"],
+      ['tests/e2e/two.e2e.spec.ts', "const worker = 'tests/helpers/a.ts'"],
+      ['tests/e2e/three.e2e.spec.ts', ''],
+      ['tests/int/x.int.spec.ts', "import '../helpers/onlyUnit'"],
+      ['vitest.config.mts', "globalSetup: ['./tests/helpers/global.ts']"],
+    ])
+    expect(helperUsers('tests/helpers/a.ts', tree)).toEqual(['one', 'two'])
+    expect(helperUsers('tests/helpers/onlyUnit.ts', tree)).toEqual([])
+    expect(helperUsers('tests/helpers/global.ts', tree)).toBeNull()
+    expect(helperUsers('tests/helpers/nobody.ts', tree)).toBeNull()
+    expect(helperUsers('tests/helpers/data.json', tree)).toBeNull()
+  })
+
+  it('reads the real helpers: runner setup runs everything, a narrow helper only its users', () => {
+    expect(helperUsers('tests/helpers/tmp.ts')).toBeNull()
+    expect(helperUsers('tests/helpers/e2eCi.ts')).toBeNull()
+    expect(helperUsers('tests/helpers/e2eApp.ts')!.length).toBeGreaterThan(15)
+    expect(helperUsers('tests/helpers/fixturesPbr.ts')).toHaveLength(1)
+    expect(helperUsers('tests/helpers/perfBudget.ts')).toEqual([])
+    expect(run('tests/helpers/perfBudget.ts')).toMatchObject({ mode: 'changed-only', package: false, e2e: { mode: 'none' } })
+    expect(select({ changes: [{ status: 'D', file: 'tests/helpers/perfBudget.ts' }], map }).mode).toBe('full')
+  })
+
+  it('keeps GitHub running everything for what it did before', () => {
+    for (const file of ['.github/workflows/build.yml', 'electron/main.ts', 'src/storage/local.ts', 'tests/helpers/perfBudget.ts', 'tests/e2e/areas.json']) {
+      expect(select({ changes: [{ status: 'M', file }], map, oldMap: map, ci: true }).mode, file).toBe('full')
+    }
+  })
+
+  const changed = (files: string[], oldMap: typeof map | null) => select({ changes: files.map((file) => ({ status: 'M', file })), map, oldMap })
+
+  it.each(['electron/main.ts', 'src/storage/local.ts', 'tests/helpers/perfBudget.ts', '.github/workflows/build.yml', 'tests/e2e/areas.json'])(
+    'keeps the full run on GitHub for %s when the same change takes it off ciRunAll',
+    (file) => {
+      const pr = { ...map, ciRunAll: [] as string[] }
+      const changes = [file, 'tests/e2e/areas.json'].map((f) => ({ status: 'M', file: f }))
+      expect(select({ changes, map: pr, oldMap: map, ci: true }).mode).toBe('full')
+    },
+  )
+
+  it.each(['electron/main.ts', 'src/storage/local.ts', 'tests/helpers/perfBudget.ts', '.github/workflows/build.yml'])(
+    'keeps the full run on GitHub for a change of only %s when just the earlier map lists it',
+    (file) => {
+      const pr = { ...map, ciRunAll: [] as string[] }
+      const changes = [{ status: 'M', file }]
+      expect(select({ changes, map: pr, oldMap: map, ci: true }).mode).toBe('full')
+      // Without the earlier map nothing would hold it.
+      expect(select({ changes, map: pr, oldMap: pr, ci: true }).mode).toBe('changed-only')
+    },
+  )
+
+  it('holds over two pushes: the first takes a path off the list, the second changes it', () => {
+    // Push A took electron/** off ciRunAll (its own run was full and passed), so A is push B's baseline.
+    const afterA = { ...map, ciRunAll: map.ciRunAll.filter((g: string) => g !== 'electron/**') }
+    const pushB = { changes: [{ status: 'M', file: 'electron/main.ts' }], map: afterA, oldMap: afterA, ci: true }
+    expect(select(pushB).mode).toBe('changed-only')
+    expect(select({ ...pushB, targetMap: map }).mode).toBe('full')
+    // A target whose map had the path on its run-everything list counts the same.
+    const older = { ...map, ciRunAll: [] as string[], runAll: [...map.runAll, 'electron/**'] }
+    expect(select({ ...pushB, targetMap: older }).mode).toBe('full')
+    // Locally the target's lists are not asked.
+    expect(select({ ...pushB, targetMap: map, ci: false }).mode).toBe('changed-only')
+  })
+
+  it('asks the target branch for a pull request and for a push to another branch, not on main or a tag', () => {
+    expect(targetBranch({ GITHUB_BASE_REF: 'main', GITHUB_HEAD_REF: 'main', GITHUB_REF_NAME: '7/merge' })).toBe('main')
+    expect(targetBranch({ GITHUB_BASE_REF: 'release', GITHUB_HEAD_REF: 'feature' })).toBe('release')
+    expect(targetBranch({ GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'feature' })).toBe('main')
+    expect(targetBranch({ GITHUB_REF_TYPE: 'branch', GITHUB_REF_NAME: 'main' })).toBeNull()
+    expect(targetBranch({ GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'v1.0.0' })).toBeNull()
+  })
+
+  it("reads the target's map where the branch left it, and says why when it cannot", () => {
+    const asked: string[][] = []
+    const found = targetMapAt('main', (args: string[]) => (asked.push(args), 'abc\n'), (sha: string) => (sha === 'abc' ? map : null))
+    expect(asked).toEqual([['merge-base', 'origin/main', 'HEAD']])
+    expect(found).toEqual({ map })
+    expect(targetMapAt('main', () => null, () => map).why).toMatch(/cannot be read/)
+    expect(targetMapAt('main', () => 'abc', () => null).why).toMatch(/cannot be read/)
+  })
+
+  it('runs everything for a path the earlier map did not know, whatever the new map says', () => {
+    const pr = { ...map, areas: [...map.areas, { paths: ['brand-new-root-file.toml'], specs: ['git'] }] }
+    const changes = ['brand-new-root-file.toml', 'tests/e2e/areas.json'].map((file) => ({ status: 'A', file }))
+    expect(select({ changes, map: pr, oldMap: map }).mode).toBe('full')
+    // A path the earlier map called docs is known.
+    expect(select({ changes: [{ status: 'M', file: 'docs/ci.md' }], map, oldMap: map }).mode).toBe('changed-only')
+  })
+
+  it('runs only the map tests for a map change, and everything if the earlier map is unreadable', () => {
+    const s = changed(['tests/e2e/areas.json'], map)
+    expect(s).toMatchObject({ mode: 'changed-only', package: false, e2e: { mode: 'none' } })
+    expect(s.unit.files).toContain('tests/int/test-select.int.spec.ts')
+    expect(changed(['tests/e2e/areas.json'], null).mode).toBe('full')
+  })
+
+  it('cannot drop a spec of a changed file by editing the map in the same change', () => {
+    const had = { ...map, areas: [...map.areas, { paths: ['electron/openable.ts'], specs: ['git'] }] }
+    expect(changed(['electron/openable.ts', 'tests/e2e/areas.json'], had).e2e.specs).toEqual(['browse-extras', 'git'])
+    expect(changed(['electron/openable.ts'], { ...map, runAll: [...map.runAll, 'electron/**'] }).mode).toBe('full')
+    // A spec that no longer exists is not asked for.
+    const gone = { ...map, areas: [...map.areas, { paths: ['electron/openable.ts'], specs: ['deleted-spec'] }] }
+    expect(changed(['electron/openable.ts'], gone).e2e.specs).toEqual(['browse-extras'])
+  })
+
+  it('has a unitAlways rule for every source or workflow file a unit test reads as text', () => {
+    // "vitest related" follows imports only. A new read of this kind needs a rule.
+    const missing: string[] = []
+    for (const test of fs.readdirSync('tests/int').filter((f) => f.endsWith('.int.spec.ts'))) {
+      const text = fs.readFileSync(`tests/int/${test}`, 'utf8')
+      for (const m of text.matchAll(/readFile(?:Sync)?\(\s*(?:path\.resolve\(\s*)?['"]((?:src|electron|\.github)\/[^'"$]+\.[a-z]+)['"]/g)) {
+        const picked = run(m[1]!)
+        const files: string[] = picked.unit.files
+        if (picked.unit.mode !== 'all' && !files.includes(`tests/int/${test}`)) missing.push(`${test} reads ${m[1]}`)
+      }
+    }
+    expect(missing).toEqual([])
+  })
+
+  it('names only unit tests that exist', () => {
+    for (const rule of map.unitAlways) for (const t of rule.tests) expect(fs.existsSync(t), t).toBe(true)
+  })
+})
+
+describe('the shared baseline', () => {
+  const distances: Record<string, number | null> = { old: 9, near: 2, elsewhere: null }
+  it('takes the recorded pass closest to HEAD, from any worktree, and none outside this history', () => {
+    expect(nearestPass(['old', 'elsewhere', 'near', 'near'], (s: string) => distances[s]!)).toBe('near')
+    expect(nearestPass(['elsewhere'], (s: string) => distances[s]!)).toBeNull()
+    expect(nearestPass([], () => 0)).toBeNull()
+  })
+
+  it("ignores crash dumps and graphify's cache, and names the untracked files that block a recording", () => {
+    // git's own answer. The selector and the clean-tree check list untracked files with --exclude-standard.
+    const ignored = (file: string) => spawnSync('git', ['check-ignore', '--no-index', '-q', file]).status
+    for (const file of ['bash.exe.stackdump', 'graphify-out/cache/graph.json']) expect(ignored(file), file).toBe(0)
+    expect(ignored('notes.txt')).toBe(1)
+    expect(fs.readFileSync('scripts/test-select.mjs', 'utf8')).toContain("['ls-files', '--others', '--exclude-standard', '-z']")
+    expect(dirtyReason((args: string[]) => (args[0] === 'status' ? '' : 'notes.txt\n'))).toContain('(notes.txt)')
+  })
+})
+
+describe('reusing a package', () => {
+  const files: Record<string, string> = { 'src/a.ts': 'one', 'package.json': '{}' }
+  const hash = (list: Record<string, string>, installed = '') =>
+    inputsHash(() => Object.keys(list).join('\0'), (f: string) => (f in list ? Buffer.from(list[f]!) : installed ? Buffer.from(installed) : null))
+
+  it('changes its hash with any content, any new or removed file, and what is installed', () => {
+    const base = hash(files)
+    expect(hash({ ...files })).toBe(base)
+    expect(hash({ ...files, 'src/a.ts': 'two' })).not.toBe(base)
+    expect(hash({ ...files, 'src/b.ts': '' })).not.toBe(base)
+    expect(hash({ 'package.json': '{}' })).not.toBe(base)
+    expect(hash(files, 'installed')).not.toBe(base)
+    expect(inputsHash(() => null)).toBeNull()
+  })
+
+  it('counts the files the notices are built from', () => {
+    expect(SOURCES).toEqual(expect.arrayContaining(['src', 'electron', 'scripts', 'package-lock.json', '.github/lgpl-sources.json']))
+  })
+
+  it('reports the time of each step and their total', () => {
+    expect(timingReport([{ label: 'a', ms: 1500 }, { label: 'b', ms: 500 }])).toBe('      1.5 s  a\n      0.5 s  b\n      2.0 s  all steps')
+  })
+})
+
+describe('what a reused package must match', () => {
+  const ids = { release: 'release/1', packaged: 'build-a', standalone: 'build-a' }
+  const record = { inputs: 's1', buildId: 'build-a' }
+
+  it('reuses only the very build the gate made from these inputs', () => {
+    expect(reuseVerdict({ record, inputs: 's1', ids })).toBeNull()
+    expect(reuseVerdict({ record, inputs: 's2', ids })).toMatch(/changed since/)
+    expect(reuseVerdict({ record: null, inputs: 's1', ids })).toMatch(/not built by the gate/)
+    expect(reuseVerdict({ record, inputs: null, ids })).not.toBeNull()
+    expect(reuseVerdict({ record, inputs: 's1', ids: { ...ids, standalone: 'build-b' } })).toMatch(/rebuilt/)
+    expect(reuseVerdict({ record, inputs: 's1', ids: { ...ids, packaged: null } })).toMatch(/gone/)
+  })
+
+  it('refuses a package built by hand from other sources after the gate, even with the sources put back', () => {
+    // The gate built s1; package:dir then ran by hand at s2 (build-b); the sources went back to s1.
+    const byHand = { release: 'release/2', packaged: 'build-b', standalone: 'build-b' }
+    expect(reuseVerdict({ record, inputs: 's1', ids: byHand })).toMatch(/not the one the gate built/)
+    expect(describesPackage(record, 's1', 'build-b')).toBe(false)
+  })
+
+  // No process is started: the real builder is never reached from a test.
+  it("package:dir removes the gate's note before it builds anything, and a failed build names no package", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-pkgdir-'))
+    const note = path.join(root, 'release', 'latest.inputs')
+    try {
+      fs.mkdirSync(path.join(root, 'release'))
+      fs.writeFileSync(note, JSON.stringify(record))
+      let noteWhileBuilding = true
+      const status = packageDir({ root, run: () => ((noteWhileBuilding = fs.existsSync(note)), 7) })
+      expect(status).toBe(7)
+      expect(noteWhileBuilding).toBe(false)
+      expect(fs.existsSync(note)).toBe(false)
+      expect(fs.existsSync(path.join(root, 'release', 'latest.txt'))).toBe(false)
+      expect(packageDir({ root, run: () => 0 })).toBe(0)
+      expect(fs.readFileSync(path.join(root, 'release', 'latest.txt'), 'utf8')).toMatch(/release[\\/]\d{14}$/)
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  const OUT = path.join('release', '20260101000000')
+  const cli = path.resolve('node_modules', 'electron-builder', 'cli.js')
+
+  it('hands node the installed electron-builder with exactly these arguments, through no shell and no npx', () => {
+    const calls: unknown[][] = []
+    const status = runBuilder(OUT, ((...call: unknown[]) => (calls.push(call), { status: 3 })) as never)
+    expect(status).toBe(3)
+    expect(calls).toEqual([
+      [process.execPath, [expect.any(String), '--dir', '--publish', 'never', `-c.directories.output=${OUT}`], { stdio: 'inherit' }],
+    ])
+    expect(fs.realpathSync(builderCommand(OUT).args[0]!)).toBe(fs.realpathSync(cli))
+  })
+
+  it("passes electron-builder's own strict parser, with publish and the output folder as meant", async () => {
+    // The parser and options its command line uses (out/cli/cli.js), without building anything.
+    const { createYargs, configureBuildCommand } = await import('electron-builder/out/builder')
+    const parse = (args: string[]) =>
+      createYargs()
+        .command(['build', '*'], 'Build', configureBuildCommand)
+        .strict()
+        .exitProcess(false)
+        .fail((message: string, error: Error) => {
+          throw error ?? new Error(message)
+        })
+        .parse(args) as unknown as Record<string, unknown>
+    const parsed = parse(builderCommand(OUT).args.slice(1))
+    expect(parsed.publish).toBe('never')
+    expect(parsed.dir).toBe(true)
+    expect(JSON.stringify([parsed.c, parsed.config])).toContain(JSON.stringify({ directories: { output: OUT } }))
+    // The failure this replaces: "--publish" lost on the way, leaving a stray "never".
+    expect(() => parse(['--dir', 'never'])).toThrow(/never/)
+  })
+})
+
+describe('sharing a pass between worktrees', () => {
+  const folder = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gg-env-'))
+  const write = (dir: string, name: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true })
+    fs.writeFileSync(path.join(dir, name), text)
+  }
+
+  it('changes with the installed packages, .env and the real assets the tests are pointed at', () => {
+    const dir = folder()
+    const assets = folder()
+    try {
+      expect(environmentHash(dir, {})).toBeNull()
+      write(dir, 'node_modules/.package-lock.json', '{"a":1}')
+      const base = environmentHash(dir, {})
+      expect(environmentHash(dir, { UNRELATED: 'x', GG_KEEP_TMP: '1' })).toBe(base)
+      write(dir, 'node_modules/.package-lock.json', '{"a":2}')
+      const other = environmentHash(dir, {})
+      expect(other).not.toBe(base)
+      write(dir, '.env', 'X=1')
+      expect(environmentHash(dir, {})).not.toBe(other)
+      const pointed = environmentHash(dir, { GG_SAMPLES_DIR: assets })
+      expect(pointed).not.toBe(environmentHash(dir, {}))
+      write(assets, 'model.obj', 'v 0 0 0')
+      expect(environmentHash(dir, { GG_SAMPLES_DIR: assets })).not.toBe(pointed)
+    } finally {
+      for (const d of [dir, assets]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  })
+
+  const withDirs = (body: (dir: string, assets: string) => void) => {
+    const dir = folder()
+    const assets = folder()
+    try {
+      write(dir, 'node_modules/.package-lock.json', '{}')
+      body(dir, assets)
+    } finally {
+      for (const d of [dir, assets]) fs.rmSync(d, { recursive: true, force: true })
+    }
+  }
+
+  it('covers the folders that .env names, not only those set outside', () => {
+    withDirs((dir, assets) => {
+      write(dir, '.env', `# real assets\nGG_REAL_GODOT="${assets.split(path.sep).join('/')}"\n`)
+      const before = environmentHash(dir, {})
+      write(assets, 'a.tscn', 'x')
+      expect(environmentHash(dir, {})).not.toBe(before)
+    })
+  })
+
+  it('follows a linked folder or junction, and ends on a link back to its parent', () => {
+    withDirs((dir, assets) => {
+      const outside = folder()
+      const links = ['linked', 'loop'].map((name) => path.join(assets, name))
+      try {
+        // A junction needs no special rights on Windows; elsewhere this makes a folder link.
+        fs.symlinkSync(outside, links[0]!, 'junction')
+        fs.symlinkSync(assets, links[1]!, 'junction')
+        const env = { GG_SAMPLES_DIR: assets }
+        const before = environmentHash(dir, env)
+        expect(before).not.toBeNull()
+        write(outside, 'model.obj', 'v 0 0 0')
+        expect(environmentHash(dir, env)).not.toBe(before)
+        // A link to nowhere cannot be read.
+        fs.rmSync(outside, { recursive: true, force: true })
+        expect(environmentHash(dir, env)).toBeNull()
+      } finally {
+        // The links go first, so that no removal walks through one.
+        for (const link of links) if (fs.lstatSync(link, { throwIfNoEntry: false })) fs.unlinkSync(link)
+        fs.rmSync(outside, { recursive: true, force: true })
+      }
+    })
+  })
+
+  it.each(['EPERM', 'ENOENT', 'EACCES', 'EBUSY'])('shares nothing, and does not throw, when the walk hits %s', (code) => {
+    withDirs((dir, assets) => {
+      write(assets, 'sub/a.obj', 'x')
+      const failing = {
+        ...fs,
+        readdirSync: (p: string, o: { withFileTypes: true }) => {
+          if (p.endsWith('sub')) throw Object.assign(new Error(code), { code })
+          return fs.readdirSync(p, o)
+        },
+      }
+      expect(environmentHash(dir, { GG_SAMPLES_DIR: assets }, failing as never)).toBeNull()
+    })
+  })
+
+  it('takes a variable that names no folder as just its value', () => {
+    withDirs((dir, assets) => {
+      expect(environmentHash(dir, { GG_SAMPLES_DIR: path.join(assets, 'not-there') })).not.toBeNull()
+      expect(environmentHash(dir, { GG_REAL_CONCURRENCY: '2' })).not.toBe(environmentHash(dir, { GG_REAL_CONCURRENCY: '3' }))
+    })
+  })
+
+  it('accepts only passes recorded with the same packages and inputs', () => {
+    const lines = withPass(withPass(['oldformat'], 'aaa', 'env1'), 'bbb', 'env2')
+    expect(passesFor(lines, 'env1')).toEqual(['aaa'])
+    expect(passesFor(lines, 'env2')).toEqual(['bbb'])
+    expect(passesFor(lines, 'env3')).toEqual([])
+    expect(passesFor(lines, null)).toEqual([])
+    expect(withPass(lines, 'ccc', null)).toEqual(lines)
+    // The same commit may hold a pass for each environment, once each.
+    const both = withPass(withPass(lines, 'aaa', 'env2'), 'aaa', 'env1')
+    expect(passesFor(both, 'env1')).toEqual(['aaa'])
+    expect(passesFor(both, 'env2')).toEqual(['bbb', 'aaa'])
+  })
+})
+
+describe('two e2e workers', () => {
+  const alone = ['render-idle', 'viewport', 'shell-keys', 'quake-viewer', 'layout', 'ux', 'preview', 'samples']
+
+  it('never runs a spec that shares focus, the window, the clipboard, held keys or drawing times with another', () => {
+    const named = listSpecs().map((f) => f.split('/').pop())
+    for (const name of alone) expect(map.twoWorkers, name).not.toContain(name)
+    for (const name of map.twoWorkers) expect(named, name).toContain(`${name}.e2e.spec.ts`)
+  })
+
+  it('runs every selected spec exactly once: the listed ones two at a time, the rest alone', () => {
+    const selected = ['git', 'viewport', 'review', 'brand-new', 'render-idle']
+    const runs = e2eRuns(selected, map.twoWorkers)
+    expect(runs).toEqual([
+      { workers: 2, specs: ['git', 'review'] },
+      { workers: 1, specs: ['viewport', 'brand-new', 'render-idle'] },
+    ])
+    expect(runs.flatMap((r) => r.specs).sort()).toEqual([...selected].sort())
+  })
+
+  it('makes one run, one at a time, when there is nothing to share out or one worker is asked for', () => {
+    expect(e2eRuns(['git', 'ux'], map.twoWorkers)).toEqual([{ workers: 1, specs: ['git', 'ux'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers, 1)).toEqual([{ workers: 1, specs: ['git', 'review'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers)).toEqual([{ workers: 2, specs: ['git', 'review'] }])
   })
 })
 
