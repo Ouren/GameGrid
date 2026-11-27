@@ -3,10 +3,10 @@
  * can be tested.
  */
 
-import { WriterModeError } from '../src/lib/writerMode'
+import { WRITER_FAILED_EXIT, WriterModeError } from '../src/lib/writerMode'
 
 export class ServerStoppedError extends Error {
-  constructor(code: number) {
+  constructor(readonly code: number) {
     super(`the server stopped while starting (exit code ${code})`)
     this.name = 'ServerStoppedError'
   }
@@ -32,8 +32,10 @@ export function startupFailure(error: unknown, logFile: string): { title: string
 
 ${error.message}` }
   const what =
-    error instanceof ServerStoppedError
-      ? 'GameGrid could not start: its server stopped while starting up.\n\nIf this happened while your database was being upgraded, the upgrade step that failed was undone, and GameGrid will not run on a half-upgraded database. A full disk is one possible cause.'
-      : 'GameGrid could not start: its server did not answer.'
+    error instanceof ServerStoppedError && error.code === WRITER_FAILED_EXIT
+      ? 'GameGrid could not start: the part that saves to your database could not start, so nothing could be saved.\n\nTry starting GameGrid again. If this keeps happening, reinstall GameGrid.'
+      : error instanceof ServerStoppedError
+        ? 'GameGrid could not start: its server stopped while starting up.\n\nIf this happened while your database was being upgraded, the upgrade step that failed was undone, and GameGrid will not run on a half-upgraded database. A full disk is one possible cause.'
+        : 'GameGrid could not start: its server did not answer.'
   return { title: 'GameGrid could not start', message: `${what}\n\nDetails are in the log:\n${logFile}` }
 }

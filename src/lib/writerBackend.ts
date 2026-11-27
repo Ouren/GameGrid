@@ -176,7 +176,10 @@ export function threadBackend(url: string, busyTimeoutMs: number, file: string =
 
   worker.on('message', (m: Reply & { ready?: boolean; pragmas?: Record<string, unknown> }) => {
     if (m.ready !== undefined) {
-      const p = m.pragmas
+      // Tests only (smoke mode and its own variable, both): the writer reports a setting that must be
+      // refused, to prove that start-up then fails and says why.
+      const forced = !!process.env.GG_SMOKE_OUT && process.env.GG_TEST_WRITER_FAILURE === '1'
+      const p = forced ? { ...m.pragmas, synchronous: 0 } : m.pragmas
       if (m.ready && p?.journal_mode === 'wal' && Number(p.synchronous) === 2 && Number(p.foreign_keys) === 1) {
         isReady = true
         holdProcess()

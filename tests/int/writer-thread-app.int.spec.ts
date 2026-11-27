@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { createIndexer } from '@/indexer'
 import { singleWriter, writerClosed, writerReady } from '@/lib/singleWriter'
+import { WRITER_FAILED_EXIT } from '@/lib/writerMode'
 import { localAdapter } from '@/storage'
 
 import { bootPayload, fetchFiles, makeEnv, seedTree } from '../helpers/indexMatchesDisk'
@@ -146,6 +147,22 @@ describe('the write-ahead log', () => {
 })
 
 describe.runIf(THREAD)('start-up with a writer that cannot start', () => {
+  it('in production, a refused database setting ends the server with the writer exit code', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('GG_SMOKE_OUT', 'unused') // the failure hook works only in smoke mode
+    vi.stubEnv('GG_TEST_WRITER_FAILURE', '1')
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never)
+    const written = vi.spyOn(process.stderr, 'write')
+    try {
+      await expect(getPayload({ config, key: 'refused-writer' })).rejects.toThrow(/unsafe database settings/)
+      expect(exit).toHaveBeenCalledWith(WRITER_FAILED_EXIT)
+      expect(written.mock.calls.map((c) => String(c[0])).join('')).toMatch(/database writer could not start[\s\S]*unsafe database settings/)
+    } finally {
+      vi.unstubAllEnvs()
+      vi.restoreAllMocks()
+    }
+  })
+
   // The database is already migrated, so start-up writes nothing. The worker file exists and only
   // later says it cannot open: nothing but start-up's wait for the writer can fail it.
   it('fails with the reason the writer thread gives', async () => {
