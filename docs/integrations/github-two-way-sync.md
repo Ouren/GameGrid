@@ -1,6 +1,6 @@
 # GitHub two-way sync: design (T3 issue writes, T4 Projects)
 
-> **Status: DESIGN, revision 2, for the lead's re-review.** Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits. This revision answers every one. Appendix A maps each finding to the section that answers it. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
+> **Status: DESIGN, revision 3, for the lead's re-review.** Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits; Appendix A maps each one. Revision 2 (6f6b905) was re-reviewed: three must-fixes stayed open, with should-fixes and nits; Appendix B maps those. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
 >
 > The owner's ask (verbatim, through the lead): "the github integrations should be able to work with GitHub Issues and "Github Projects" to allow users to interact with eachother via GameGrid and Github tickts/issues to talk about, manage and assign other GitHub users to various tickets, etc. Full intergration with GameGrid's offline tasking when the user sets up syncing."
 
@@ -82,8 +82,8 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 
 | Task field | Issue field | Two-way | How it's sent |
 |---|---|---|---|
-| title | title | yes | `issue.editText` |
-| description | body (Markdown) | yes, only when the body is complete and round-trips (§2.4) | `issue.editText` |
+| title | title | yes | `issue.setTitle` |
+| description | body (Markdown) | yes, only when the body is complete and round-trips (§2.4) | `issue.setBody` |
 | status | state + `state_reason` | yes, through the status match | `issue.setState` |
 | labels | labels | yes: repo labels only, and only with push access (§2.6) | `issue.labels.add` / `.remove` |
 | milestone | milestone | yes: repo milestones only, and only with push access (§2.6) | `issue.setMilestone` |
@@ -100,7 +100,7 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 - **Create an issue from this task** (UX §1b): pick a two-way repo, then check the prefilled title, body (raw Markdown), labels, milestone and assignees.
 - **Continue to confirm…** opens main's confirmation window (§7.2). The window shows everything to be sent, in full; GameGrid sends exactly that.
 - **When it's sent,** the task is linked to the new issue. Its base is what GitHub **returned**, not what was sent (§2.6 explains why).
-- **If what was sent differs from the task** (edited in the form), the person chooses: update the task to match, or keep them different. A kept difference stays unsynced for that field until the person chooses (UX §1b).
+- **If what was sent differs from the task** (edited in the form), the person chooses: update the task to match, or keep them different. A kept difference gets the `kept-different` marker (§2.3) and stays unsynced for that field until the person chooses **Sync this field again** (UX §1b).
 - **Comments written before the issue exists** stay "GameGrid only" unless the person sends them.
   - A comment queued for a not-yet-created issue waits for it (`dependsOn`).
   - If the create fails or stops being tracked, dependants are Held with "The issue wasn't created". They offer to link (if "Look for it" found the issue) or to keep the comment in GameGrid only (§5.3).
@@ -113,10 +113,16 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
   - This replaces today's `rebase()` in `TaskDetail.tsx`, which keeps any field the person touched over a newer server value. The description editor's whole-document PATCH gets the same check.
 - **What counts as a local change** (this matters for §5.1): a local change to a field is a **change-log entry** for that field, from a person, written after the field's base was set. Change-log entries are written in the same transaction as the task.
   - A difference between the task and the base, with no such entry, is **never** treated as a local change and never sent. It's repaired by taking the stored mirror value (§5.1).
+  - **Kept differences are explicit, so repair never undoes them.** Each link holds, per field, a `keep` marker: `{ field, reason, since }`. The reasons are:
+    - `kept-different` (the person chose "Keep them different" on create, §2.2);
+    - `not-applied-pending` (GitHub didn't apply a value and the person hasn't chosen yet, §2.6);
+    - `kept-local` (they chose "Keep it in GameGrid only", §2.6).
+
+    The marker is written in the same transaction as the choice. Start-up repair and the merge **skip** a marked field: it neither takes GitHub's value nor sends its own. The field shows its reason, and **Sync this field again** removes the marker, after which the field merges normally from GitHub's current value. A GitHub change to a marked field is still recorded in the mirror, so the person can see it.
 - **What gets queued.** The engine queues outbox rows (§5.2) per operation, carrying only the changed fields. Sets carry their net adds and removes.
 - **The send review (UX §1c; decided).**
-  - **Always**, in main's confirmation window (§7.2): descriptions, closing or reopening, comments, new issues, and any write to a Public or Internal repo.
-  - **Other kinds** (title, labels, milestone, assignees, Project fields in a private repo): reviewed in the page, unless the person ticked "Don't ask again for this kind of change" on this connection. That tick is off by default.
+  - **Always**, in main's confirmation window (§7.2): titles, descriptions, closing or reopening, comments, new issues, dates, and any write to a Public or Internal repo.
+  - **Structured kinds only** (labels, milestone, assignees, a Project's single-select or iteration field, in a private repo): reviewed in the page, unless the person ticked "Don't ask again for this kind of change" on this connection. That tick is off by default.
     - Ticking it opens main's window once, to create a **standing approval** for that kind (§7.2).
     - Main caps how many writes a standing approval covers (§7.2), so even a hijacked page can't write in bulk through it.
   - **Save here only** keeps the change local, Held.
@@ -130,6 +136,12 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
   - The mirror's `bodyMarkdown` cap is raised to GitHub's own limit, 65,536 characters (§6.1). Characters, not bytes: T2's 64 KB cap cut long multi-byte bodies.
   - The mirror row gets `bodyTruncated: boolean`.
   - A body that was ever cut, or that is longer than the cap, makes the description **read-only** in GameGrid: "This description is too long to edit here. Edit it on GitHub." So a sent edit can never cut off an issue.
+  - **T2 rows can't be trusted.** T2 cut bodies at 64 KB of **bytes**, with no flag, so a multi-byte body under 65,536 characters can look complete. So:
+    - the migration that adds `bodyTruncated` sets it to `true` on **every** existing mirror row;
+    - turning two-way on re-fetches each linked issue (`GET …/issues/{n}`, one call each, paced like reads) and sets the body base from that full body;
+    - a row's flag clears only when its body was read in full after the migration, and is at most 65,536 characters.
+
+    Until then, the description is read-only.
 - **Round-trip check.** A description can be edited and sent only if Markdown → document → Markdown gives back the same text **after normalisation**:
   - line endings become `\n`;
   - trailing spaces are removed from blank lines;
@@ -154,9 +166,9 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
   - The window says "Sends as @login" and the repo's visibility, and that GameGrid can't edit or delete the comment afterwards.
 - **Deleted on GitHub.** The repo-wide feed doesn't report deletions (a deleted comment just stops appearing). So deletions are found by re-listing one issue's comments (`GET …/issues/{n}/comments`, paged by 100, ETag):
   - when the person opens the task, at most once every 5 minutes per task;
-  - in the daily reconcile, for up to 50 linked issues whose comments changed in the last 30 days.
+  - in the daily reconcile, for up to 50 linked issues whose comments changed in the last 30 days, taken in turn: the ones re-listed longest ago go first, so every issue gets its turn.
 
-  A mirror comment missing from a complete re-list is marked **Deleted on GitHub** and kept.
+  A mirror comment is marked **Deleted on GitHub** only after a **complete** re-list: every page answered, with no error, timeout or rate-limit stop, and the last page reached. A partial re-list marks nothing, and that issue goes first next time.
   - **Cost:** one request per 100 comments per issue, mostly 304s.
   - Between re-lists, a deleted comment can still show for a while. The screens say "as of {time}".
 - **Edited on GitHub** shows the new text, marked "edited on GitHub".
@@ -167,8 +179,8 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 - **Silent drops.** Without push access, GitHub **silently drops** labels, milestone and assignees on create and update, and answers success (§6.1).
 - **Main reports what was applied.** Main returns the values GitHub applied (from the response, or from a read just after the write). For each field it sent, the engine compares them with what was sent.
   - **Applied:** the row is `sent`, and the base moves to the applied value.
-  - **Not applied:** the row is `not-applied`, and the base moves to GitHub's value. The field shows "GitHub didn't apply this. You may not have push access to this repo." with **Keep it in GameGrid only** and **Discard**.
-  - A `not-applied` row is never resent by itself. And because the base equals GitHub's value and no new local change-log entry exists, the merge sees nothing to send. So it can't loop, and it never shows Synced falsely.
+  - **Not applied:** the row is `not-applied`, and the base moves to GitHub's value. The field gets the `not-applied-pending` marker (§2.3), and shows "GitHub didn't apply this. You may not have push access to this repo." with **Keep it in GameGrid only** (the marker becomes `kept-local`) and **Discard** (the marker is removed, and the task takes GitHub's value).
+  - A `not-applied` row is never resent by itself. Because the base equals GitHub's value, no new local change-log entry exists, and the marker stops repair from reverting the person's value while they decide, the merge sees nothing to send. So it can't loop, it never shows Synced falsely, and the value isn't lost.
 - **Setup checks push access first.** It reads `permissions.push` for the signed-in user on each repo (from `GET /repos/{o}/{r}`, §6.1). Without push access, labels, milestone and assignees are read-only on that repo, with that reason, before anything is sent.
 
 ### 2.7 Deleting, moving or unlinking a linked task
@@ -271,7 +283,9 @@ These rules hold for every pass and every send. They are what makes a crash safe
 1. `sending`, plus main's intent line, before the request.
 2. After the answer, one transaction: the outbox row's state, the applied values, the base, the mirror row, and the recovery copy of GitHub's previous value (§5.5).
 
-**Repair on start.** The rule of §2.3 decides: a field whose task value differs from its base, with no local change-log entry after the base, is set back to the mirror's value and logged. It is never sent. A crash can therefore never push an old value to GitHub.
+**Repair on start.** The rule of §2.3 decides: a field whose task value differs from its base, with no local change-log entry after the base, **and no `keep` marker** (§2.3), is set back to the mirror's value and logged. It is never sent. A crash can therefore never push an old value to GitHub, and a difference the person chose to keep is never reverted.
+
+**A local save commits in one transaction too:** the task's new values, their change-log entries, any `keep` marker, and the outbox rows they create, supersede or cancel (§5.2). So there is never a change-log entry without its outbox row, or a row without its entry.
 
 ### 5.2 The outbox
 
@@ -299,8 +313,9 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 - **Strict order per target.**
   - At most **one non-terminal row per target**. Non-terminal means `waiting`, `held`, `failed` (backing off) or `unknown`.
   - A new change to a target with an older `waiting`, `held` or `failed` row **supersedes** it. The old row becomes `superseded`, and the new row keeps the old row's `base`.
-  - Behind a `sending` or `unknown` row, the new row waits. It isn't sent until the older row settles (§5.3).
-  - So a backed-off older row can never be sent after a newer one.
+  - Behind a `sending` or `unknown` row, the new row waits. It isn't sent until the older row **settles**, which means reaching a terminal state: `sent`, `not-applied`, `superseded`, `discarded` or `untracked` (§5.3). An `unknown` row blocks its target until then.
+  - **When a row leaves `sending` without being applied and a newer row exists for its target,** the older row becomes `superseded` (terminal, never retried), instead of `failed` or `unknown`. "Without being applied" means failed (any kind), or unknown and then settled as not landed. So an older value can never be sent over a newer one, whether by back-off, by Retry, or by Retry all.
+  - So a backed-off or failed older row can never be sent after a newer one.
 - **Sets coalesce to net intent.** The target is the element, so "add bug" then "add art" are two rows that both go. "Add bug" then "remove bug", with "bug" not in the base, cancels: both rows become `superseded`, and nothing is sent.
 - **New rows need new approvals.** A superseding row's payload changed, so it needs its own approval (§7.2). A row that is `sending` or later is never changed.
 - **One sender.** Rows go oldest first, **one write at a time**, in the same queue as sync passes. A pass and a write never overlap on one connection.
@@ -558,11 +573,14 @@ With the GitHub Czar, who owns the broker and Electron main.
 | Operation | GitHub call |
 |---|---|
 | `issue.create` | `POST /repos/{o}/{r}/issues` |
-| `issue.editText` (title, body) | `PATCH /repos/{o}/{r}/issues/{n}` |
+| `issue.setTitle` | `PATCH /repos/{o}/{r}/issues/{n}` with `title` only |
+| `issue.setBody` | `PATCH /repos/{o}/{r}/issues/{n}` with `body` only |
 | `issue.setState` (state, state_reason) | `PATCH /repos/{o}/{r}/issues/{n}` |
 | `issue.setMilestone` | `PATCH /repos/{o}/{r}/issues/{n}` |
 | `issue.labels.add` / `.remove` | `POST /repos/{o}/{r}/issues/{n}/labels`, `DELETE …/labels/{name}` |
 | `issue.assignees.add` / `.remove` | `POST /repos/{o}/{r}/issues/{n}/assignees`, `DELETE …/assignees` |
+
+  A **404 on a remove** whose label or assignee is already gone from the issue counts as **success**: the intended state is reached. Main confirms it with its own read of the issue before reporting it.
 | `issue.comment.create` | `POST /repos/{o}/{r}/issues/{n}/comments` |
 | `project.item.add` | GraphQL `addProjectV2ItemById` |
 | `project.item.setField` | GraphQL `updateProjectV2ItemFieldValue` (mapped fields and types only, §3.2) |
@@ -606,6 +624,8 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
   - Main **sends exactly the bytes it displayed.** It holds the payload from the moment the window opens. Nothing is read again from the server after the click.
 - **When it opens (UX):**
   - Only directly after something the person did in the window. Main checks that real input (a key or a click) reached the window within the last 2 seconds. *To verify in T3a:* Electron's input events on `webContents` give main this signal.
+  - **At most one window a minute** that wasn't asked for by a press of **Review and send** on a Held row. Requests past that are refused, and the rows stay Held.
+  - **An activation delay:** the window's **Send** button only works about 1 second after the window appears and has focus. So a key the person was already pressing, or typing that carries on, can't press it.
   - It never opens from the background sender, a reconnect or a timer.
   - A row that needs it at sending time is **Held**, with "Needs your confirmation" (`needs-confirmation`). It opens when the person presses **Review and send**.
   - Cancelling holds the row as `confirmation-cancelled`.
@@ -620,19 +640,30 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
 
   If any of these differs when the row is sent, main refuses it, and the row is Held, `changed-since-approval`.
 - **Standing approvals** let the person skip the in-page review for one kind, after ticking "Don't ask again".
-  - They're created only through main's window ("Send title, label, milestone and assignee changes to owner/repo without asking each time?").
-  - They never cover descriptions, closing or reopening, comments, new issues, or any write to a public or internal repo.
+  - **Structured fields only** (lead's decision): labels, milestone, assignees, and a Project's single-select (Status, priority) or iteration field. **No free text**, so titles always go through main's window (`issue.setTitle` is its own operation, §7.1).
+  - They're created only through main's window ("Send label, milestone, assignee and board-field changes to owner/repo without asking each time?").
+  - They never cover titles, descriptions, closing or reopening, comments, new issues, dates, or any write to a public or internal repo.
+  - **Main checks every value against its own reads,** never the caller's:
+    - each label against the repo's label list main just read;
+    - each assignee against the assignable list main read;
+    - each milestone against the repo's open milestones main read;
+    - each option or iteration id against the mapped field main read;
+    - the issue or item against main's own record of this connection's linked issues, which main keeps from the results of the creates and links it confirmed.
+
+    Content checks still apply.
   - **Main caps them: at most 10 writes a minute and 60 an hour per account.** Past the cap, the remaining rows are Held, `needs-confirmation`, until the person confirms them in one batch window. So a hijacked page or a server bug can't write in bulk.
   - They're revoked with the grant, and from Settings.
 - **Repeated keys.** Main records every outbox key it has sent an intent for, and refuses any key it has seen. A row copied, reset or replayed by the server is refused, whatever its state in SQLite says.
-- **Content checks** run in main, on the exact text to be sent, in every repo, private ones too:
+- **Content checks** run in main, on the exact text to be sent, in every repo, private ones too. **They work on the parsed Markdown tree**, not the raw text. Main parses with the same GFM parser, in its own worker with a time limit; text that times out is refused. So a code span or code block containing `<x>` or `![` is just code, and is fine.
   - **Refused**, because GameGrid's serializer never produces them, so their presence means something else wrote the text:
-    - raw HTML and HTML comments (`<…>`, `<!--`);
-    - image syntax (`![`);
+    - HTML nodes, including HTML comments;
+    - image nodes;
     - link reference definitions;
-    - `file:` and other non-http(s) URLs;
-    - bidi controls (U+202A–U+202E, U+2066–U+2069);
-    - zero-width and other invisible format characters (Unicode category Cf).
+    - links and autolinks whose URL isn't `http:`, `https:` or `mailto:` (so no `file:`);
+    - bidi controls (U+202A–U+202E, U+2066–U+2069, U+061C, U+200E, U+200F);
+    - zero-width characters (U+200B–U+200D, U+2060, U+FEFF), anywhere in the text, code included.
+
+    Other Unicode format characters are allowed: emoji sequences and some scripts need them.
   - **Warned about in the window,** each listed and highlighted, with Send still allowed:
     - text that looks like a local path (a drive letter and backslash, `\\host\`, `/Users/`, `/home/`, `~/`, or the person's own user folder);
     - links to any host other than github.com.
@@ -704,11 +735,16 @@ The e2e loopback mock and the int `FakeGithubBroker` both gain:
 - **Edit-began values:** a field changed underneath is neither saved nor queued.
 - **Bodies:**
   - a truncated or over-cap body is read-only;
+  - **a multi-byte body from T2** (for example 40,000 characters of CJK text, cut at 64 KB of bytes with no flag) is marked `bodyTruncated` by the migration and stays read-only until it has been re-read in full;
   - CRLF and trailing blank-line spaces round-trip;
   - unchanged lines keep their bytes;
   - a worker timeout makes the body read-only.
 - **Outbox:**
   - Order per target: a backed-off row is superseded by a newer one and never sent after it.
+  - **An older row that leaves `sending` unapplied while a newer row waits behind it** (failed with back-off, failed with a 4xx, or unknown and then not landed) becomes `superseded`. Back-off, Retry and Retry all never send it, and the newer row goes next.
+  - An `unknown` row blocks its target until it reaches a terminal state.
+  - A local save writes the task, its change-log entries, any marker and its outbox rows in one transaction: a crash injected between them leaves all or none.
+  - **Kept differences:** a field with a `kept-different`, `not-applied-pending` or `kept-local` marker is never repaired, never sent and never overwritten by GitHub, until Sync this field again.
   - Sets coalesce by element: add then add sends both; add then remove of the same new element cancels.
   - Supersession re-asks for approval.
   - Unknown updates settle, or are superseded, once newer values appear.
@@ -828,11 +864,12 @@ Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of s
 8. No hidden marker in sent text. Unknown creates and comments are matched automatically, and "Look for it" comes after (§5.3).
 9. "Send board order" is off by default.
 
-**New in revision 2, for the lead to confirm:**
-- **The standing-approval cap:** 10 writes a minute and 60 an hour per account (§7.2).
-- **The confirmation window opens only within 2 s of real input** (§7.2). It depends on an Electron API check in T3a.
-- **The comment-deletion re-list cadence and cost** (§2.5).
-- **The hourly full Project read** until the spike settles `updatedAt` (§3.1).
+**Decided in the re-review of revision 2 (lead):**
+10. The standing-approval cap: 10 writes a minute and 60 an hour per account.
+11. Standing approvals cover structured fields only (labels, milestone, assignees, a Project single-select or iteration). No free text, so `issue.setTitle` and `issue.setBody` are separate operations. Main checks the values against its own reads.
+12. The confirmation window opens only within 2 s of real input, at most one a minute, with about 1 s before Send works (§7.2).
+13. Content checks work on the parsed Markdown tree. The character ban is narrowed to bidi controls and zero-width characters (§7.2).
+14. The comment-deletion re-list cadence (§2.5), and the hourly full Project read until the spike settles `updatedAt` (§3.1).
 
 **For the owner:**
 - The App permission change (§6.11).
@@ -877,3 +914,18 @@ Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of s
 | "Create an issue" doesn't accept Pull requests write | nit | §6.1 |
 | 900 points a minute is an aggregate, not per endpoint | nit | §6.6 |
 | Dependants of a create that never resolves (not in the lead's list, fixed anyway) | nit | §2.2, §5.3 |
+
+## Appendix B. The lead's re-review of revision 2: where each point is answered
+
+| Point | Severity | Answered in |
+|---|---|---|
+| (a) An older row that leaves `sending` unapplied can be sent over a newer one | must-fix | §5.2 (it becomes `superseded`; "settles" means terminal), §8.2 |
+| (b) T2's byte-cut bodies look complete | must-fix | §2.4 (the migration marks every T2 row; turning on re-fetches in full), §8.2 |
+| (c) Repair reverts differences the person chose to keep | must-fix | §2.3 (`keep` markers), §2.2, §2.6, §5.1, §8.2 |
+| Content checks on the parsed tree; narrow the character ban | should-fix | §7.2 |
+| Standing approvals for structured fields only; split title and body; main checks values | should-fix | §7.2, §7.1, §2.1, §2.3 |
+| The 2 s input rule needs a rate limit and an activation delay | should-fix | §7.2 |
+| A 404 on removing a label or assignee that's already gone is success | nit | §7.1 |
+| The outbox row commits with the task and its change-log entry | nit | §5.1 |
+| A partial re-list must not mark deletions; rotate the cap fairly | nit | §2.5 |
+| An unknown row blocks its field until it settles | nit | §5.2 |
