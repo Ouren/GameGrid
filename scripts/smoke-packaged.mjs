@@ -1,8 +1,9 @@
 // Launches the packaged (unpacked --dir) app in smoke mode with a throwaway userData folder,
 // then checks that it served Next, did a Payload write/read round trip through the expected
 // writer (src/lib/singleWriter.ts), and runs with WAL and busy_timeout. Then launches it with
-// GG_SINGLE_WRITER=off, which must refuse to start and say why. Exit code 0 means the step-1
-// packaging gate passed.
+// GG_SINGLE_WRITER=off, which must refuse to start and say why, and once with a writer made to
+// fail, which must stop at once with the writer named. Exit code 0 means the step-1 packaging
+// gate passed.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -66,7 +67,10 @@ child.on('exit', () => {
     'Markdown worker loads and formats': r.markdownWorker?.ok === true,
   }
   let failed = !report(checks)
-  void refusesWriterOff().then((passed) => process.exit(failed || !passed ? 1 : 0))
+  void refusesWriterOff().then(async (off) => {
+    const broken = await failsWithBrokenWriter()
+    process.exit(failed || !off || !broken ? 1 : 0)
+  })
 })
 
 function report(checks) {
@@ -100,6 +104,41 @@ function refusesWriterOff() {
           'writer off: the startup box names GG_SINGLE_WRITER and says to remove it':
             r.startupBox?.title === 'GameGrid could not start' && /GG_SINGLE_WRITER=off[\s\S]*Remove it/.test(r.startupBox.message),
           'writer off: no database was created': !fs.existsSync(path.join(userData, 'gamegrid.db')),
+        }),
+      )
+    })
+  })
+}
+
+/** A writer thread that cannot be used must end start-up at once, and the user must be told it was the writer. */
+function failsWithBrokenWriter() {
+  const userData = path.join(tmp, 'userData-broken-writer')
+  const result = path.join(tmp, 'result-broken-writer.json')
+  const broken = spawn(exe, [], {
+    // The failure hook works only in smoke mode (src/lib/writerBackend.ts), and only for the writer thread.
+    env: { ...process.env, GG_WRITER_THREAD: 'on', GG_TEST_WRITER_FAILURE: '1', GG_SMOKE_OUT: result, GG_USER_DATA: userData },
+    stdio: 'inherit',
+  })
+  // Well under the app's 90 s health wait.
+  let hung = false
+  const limit = setTimeout(() => {
+    hung = true
+    broken.kill()
+  }, 60_000)
+  return new Promise((resolve) => {
+    broken.on('exit', (code) => {
+      clearTimeout(limit)
+      const r = fs.existsSync(result) ? JSON.parse(fs.readFileSync(result, 'utf8')) : {}
+      console.log(JSON.stringify(r, null, 2))
+      const log = path.join(userData, 'logs', 'server.log')
+      resolve(
+        report({
+          'broken writer: stops within 60 s': !hung,
+          'broken writer: exits with a failure': code !== 0,
+          'broken writer: the startup box says the saving part could not start':
+            r.startupBox?.title === 'GameGrid could not start' && /saves to your database could not start/.test(r.startupBox.message),
+          'broken writer: server.log gives the reason':
+            fs.existsSync(log) && /database writer could not start[\s\S]*unsafe database settings/.test(fs.readFileSync(log, 'utf8')),
         }),
       )
     })

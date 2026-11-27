@@ -19,7 +19,7 @@ import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
-import { healthOrExit, startupFailure } from './startup'
+import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
 const HOST = '127.0.0.1'
@@ -512,6 +512,8 @@ if (!app.requestSingleInstanceLock()) {
       console.error(err)
       // Without this the app would just vanish.
       if (!smokeOut) dialog.showErrorBox(box.title, box.message)
+      // The server's last lines say why it stopped; give them time to reach server.log.
+      if (err instanceof ServerStoppedError) await new Promise((r) => setTimeout(r, 1000))
       app.exit(1)
     }
   })

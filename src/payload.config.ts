@@ -19,7 +19,7 @@ import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
 import { recoverFailedStatements } from './lib/recoveringClient'
 import { reportFailedCommits, singleWriter, writerReady } from './lib/singleWriter'
-import { singleWriterEnabled } from './lib/writerMode'
+import { singleWriterEnabled, startWriter } from './lib/writerMode'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { auditCollections } from './audits/collections'
 import { taskCollections } from './collections/TaskCollections'
@@ -83,9 +83,12 @@ export default buildConfig({
     keepBusyTimeout(client, SQLITE_BUSY_TIMEOUT_MS)
     // All write transactions on one reused connection: the client opens a new native connection per
     // transaction and the native module leaks ~160 KB each, which crashed big indexes (0xC0000005).
-    if (singleWriterEnabled(process.env)) singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
+    const single = singleWriterEnabled(process.env) // outside startWriter: a refused switch is not a broken writer
     // A writer that cannot start must stop start-up here: a launch with nothing to migrate writes nothing.
-    await writerReady(client)
+    await startWriter(async () => {
+      if (single) singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
+      await writerReady(client)
+    })
     // Before any transaction, migrations included: Payload otherwise reports a failed COMMIT as success.
     reportFailedCommits(payload.db)
     // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
