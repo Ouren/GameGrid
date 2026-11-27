@@ -1,6 +1,9 @@
 /**
  * FuncGodot map to scene links on a real project. Skips unless GG_REAL_QUAKE is a folder.
  *
+ * The owner's project is active and changes under this test, so it asserts structure only: the maps
+ * parse, and every link found from one end is found from the other. No count of theirs is pinned.
+ *
  * THE OWNER'S RULE: READ ONLY. The tree is snapshotted before the whole run and checked after it
  * (tests/helpers/readOnlyGuard.ts), git is never run there, and GameGrid's database and cache live
  * under the temp folder. Only `godot` and `quake-map` analyse. Only counts are printed, and every
@@ -14,6 +17,7 @@ import { describe, expect, it } from 'vitest'
 
 import { analyzePending, godotAnalyzer, quakeMapAnalyzer } from '@/analysis'
 import { findFuncGodotScenes } from '@/analysis/quakeFuncGodot'
+import { findFuncGodotMaps } from '@/analysis/quakeFuncGodotReverse'
 import { createIndexer } from '@/indexer'
 import { closeWorkers } from '@/jobs/offload'
 import { isCodeFile } from '@/lib/codeFiles'
@@ -84,9 +88,39 @@ async function run(root: string) {
         }
         return out
       })
+      const links = await quietly('both ways', async () => {
+        const files = (await fetchFiles(payload, sourceId)).filter((f) => f.status === 'present')
+        const rows = (await payload.find({ collection: 'file-metadata', where: { analyzer: { equals: 'quake-map' } }, limit: 0, pagination: false, depth: 0 })).docs
+        const out = { mapsNotParsed: rows.filter((r) => r.error).length, agreed: 0, oneWay: 0, notChecked: 0 }
+        const same = (a: { fileRecordId: string | number }, id: string | number) => String(a.fileRecordId) === String(id)
+        // From each map to its scenes and back.
+        for (const row of rows) {
+          const id = row.fileRecordId as string
+          const forward = await findFuncGodotScenes({ payload, access }, id)
+          if (forward.kind !== 'func-godot') continue
+          for (const scene of forward.scenes) {
+            const back = await findFuncGodotMaps({ payload, access }, scene.fileRecordId)
+            if (back.kind === 'scene' && back.maps.some((m) => same(m, id))) out.agreed++
+            else if (back.kind === 'scene' && back.incomplete) out.notChecked++
+            else out.oneWay++
+          }
+        }
+        // And from each scene to its maps and back.
+        for (const scene of files.filter((f) => String(f.name).toLowerCase().endsWith('.tscn'))) {
+          const back = await findFuncGodotMaps({ payload, access }, scene.id)
+          if (back.kind !== 'scene') continue
+          for (const map of back.maps) {
+            const forward = await findFuncGodotScenes({ payload, access }, map.fileRecordId)
+            if (forward.kind === 'func-godot' && forward.scenes.some((s) => same(s, scene.id))) out.agreed++
+            else if (forward.kind === 'func-godot' && forward.incomplete) out.notChecked++
+            else out.oneWay++
+          }
+        }
+        return out
+      })
       // Code files may be hashed by the indexer, but are never opened or read.
       const codeReads = spy.calls.filter((c) => (c.method === 'openRead' || c.method === 'readBytes') && isCodeFile(c.rel)).length
-      return { counts, codeReads, analysisFailures: reports.reduce((n, r) => n + r.failed.length, 0) }
+      return { counts, links, codeReads, analysisFailures: reports.reduce((n, r) => n + r.failed.length, 0) }
     } finally {
       await access.close()
     }
@@ -111,10 +145,14 @@ describe.skipIf(!isFolder(REAL))('real FuncGodot project (read-only)', () => {
         await quietly('read-only check: the folder changed or could not be read', () => assertUnchanged(root, before))
       }
 
-      process.stdout.write(`[real-quake-funcgodot] ${JSON.stringify({ ...result.counts, analysisFailures: result.analysisFailures })}\n`)
+      process.stdout.write(`[real-quake-funcgodot] ${JSON.stringify({ ...result.counts, ...result.links, analysisFailures: result.analysisFailures })}\n`)
 
       expect(result.codeReads, 'code files must never be read').toBe(0)
       expect(result.counts.maps, 'maps found').toBeGreaterThan(0)
+      expect(result.links.mapsNotParsed, 'maps that did not parse').toBe(0)
+      expect(result.links.oneWay, 'links found from one end only').toBe(0)
+      // A project with scenes that build its maps must have had them compared.
+      if (result.counts.scenesLinked > 0) expect(result.links.agreed, 'links compared both ways').toBeGreaterThan(0)
     },
     30 * 60_000,
   )
