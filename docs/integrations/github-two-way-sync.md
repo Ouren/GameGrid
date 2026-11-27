@@ -1,6 +1,6 @@
 # GitHub two-way sync: design (T3 issue writes, T4 Projects)
 
-> **Status: DESIGN, revision 3, for the lead's re-review.** Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits; Appendix A maps each one. Revision 2 (6f6b905) was re-reviewed: three must-fixes stayed open, with should-fixes and nits; Appendix B maps those. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
+> **Status: DESIGN, revision 4, for the lead's re-review.** Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits; Appendix A maps each one. Revision 2 (6f6b905) was re-reviewed: three must-fixes stayed open, with should-fixes and nits; Appendix B maps those. Revision 3 (e3e401c) was reviewed a third time: the remaining must-fixes shared one cause, "is this a local change?" inferred from times. Revision 4 replaces that inference with an explicit per-field sync state (§2.3); Appendix C maps the review. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
 >
 > The owner's ask (verbatim, through the lead): "the github integrations should be able to work with GitHub Issues and "Github Projects" to allow users to interact with eachother via GameGrid and Github tickts/issues to talk about, manage and assign other GitHub users to various tickets, etc. Full intergration with GameGrid's offline tasking when the user sets up syncing."
 
@@ -46,9 +46,11 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
   - the Project and its mapped fields, if any.
 
   Only a click there creates the grant. The server's `mode` is display state only.
-- **Turning it on sends nothing.** Existing differences are listed by field (UX §5 step 5).
-  - A value on only one side is a proposed fill.
-  - Values that differ on both sides wait as "Needs your choice".
+- **Turning it on sends nothing.** Every target gets a base: GitHub's value (§2.3, T23).
+  - A target where the task and GitHub match is `clean`.
+  - A value on only one side is a proposed fill: `choice-pending` (`setup-fill`).
+  - Values that differ are `choice-pending` (`setup-differs`), "Needs your choice".
+  - Nothing is applied or sent for those until the person chooses (UX §5 step 5).
 - **Turning it off** stops all sending at once and revokes main's grants. Waiting changes are kept, not sent, unless the person discards them.
 
 ### 1.3 What never happens
@@ -100,7 +102,7 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 - **Create an issue from this task** (UX §1b): pick a two-way repo, then check the prefilled title, body (raw Markdown), labels, milestone and assignees.
 - **Continue to confirm…** opens main's confirmation window (§7.2). The window shows everything to be sent, in full; GameGrid sends exactly that.
 - **When it's sent,** the task is linked to the new issue. Its base is what GitHub **returned**, not what was sent (§2.6 explains why).
-- **If what was sent differs from the task** (edited in the form), the person chooses: update the task to match, or keep them different. A kept difference gets the `kept-different` marker (§2.3) and stays unsynced for that field until the person chooses **Sync this field again** (UX §1b).
+- **If what is sent differs from the task** (edited in the form), the person chooses in the preview, before anything is queued: update the task to match, or keep them different. The choice is written with the create row, in one transaction (§2.3, T24). So an offline create sent hours later never finds an undecided field. A kept difference is `kept` (`kept-different`) until **Sync this field again** (T5, T19).
 - **Comments written before the issue exists** stay "GameGrid only" unless the person sends them.
   - A comment queued for a not-yet-created issue waits for it (`dependsOn`).
   - If the create fails or stops being tracked, dependants are Held with "The issue wasn't created". They offer to link (if "Look for it" found the issue) or to keep the comment in GameGrid only (§5.3).
@@ -111,14 +113,58 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 - **Edit-began values (UX need 1).** When editing begins, the form records each synced field's value. The save sends those values with the change, and the server checks them in the same write against the stored task.
   - If a field changed underneath it (for example, a sync brought a GitHub change while the person was typing), that field isn't saved or sent. The form shows "GitHub changed this while you were editing", with **Keep my text** and **Use GitHub's**.
   - This replaces today's `rebase()` in `TaskDetail.tsx`, which keeps any field the person touched over a newer server value. The description editor's whole-document PATCH gets the same check.
-- **What counts as a local change** (this matters for §5.1): a local change to a field is a **change-log entry** for that field, from a person, written after the field's base was set. Change-log entries are written in the same transaction as the task.
-  - A difference between the task and the base, with no such entry, is **never** treated as a local change and never sent. It's repaired by taking the stored mirror value (§5.1).
-  - **Kept differences are explicit, so repair never undoes them.** Each link holds, per field, a `keep` marker: `{ field, reason, since }`. The reasons are:
-    - `kept-different` (the person chose "Keep them different" on create, §2.2);
-    - `not-applied-pending` (GitHub didn't apply a value and the person hasn't chosen yet, §2.6);
-    - `kept-local` (they chose "Keep it in GameGrid only", §2.6).
+- **Each field has an explicit sync state** (lead's decision in the third review). Nothing is inferred from timestamps, and nothing is reverted because it can't be explained. The state is stored on the link, per **target**:
+  - a field (title, body, state, milestone, a Project field);
+  - or, for labels and assignees, **one element** (one label, one login). So a choice about one label never freezes the rest of the set.
 
-    The marker is written in the same transaction as the choice. Start-up repair and the merge **skip** a marked field: it neither takes GitHub's value nor sends its own. The field shows its reason, and **Sync this field again** removes the marker, after which the field merges normally from GitHub's current value. A GitHub change to a marked field is still recorded in the mirror, so the person can see it.
+  Each target stores `{ state, reason?, editSeq, base, mirror, since }`:
+  - `base`: the value both sides last agreed on;
+  - `mirror`: GitHub's latest value as read;
+  - `editSeq`: the outbox sequence number of the newest local edit for that target. Ordering is by **outbox sequence**, never by time.
+
+  The state is written **in the same transaction** as every save, send result, pass and choice that changes it (§5.1).
+
+| State | Meaning | Invariant |
+|---|---|---|
+| `clean` | in step | task = base = mirror |
+| `local-pending` | a person's edit not yet confirmed by GitHub | a non-terminal outbox row for the target exists, or a Held "review to send again" row |
+| `remote-pending` | GitHub has a value that isn't on the task yet, because that field is open in the form with a change (UX "changed while you were editing") | mirror ≠ task; no row is sent |
+| `conflict` | changed on both sides, differently | never applied, never sent, until the person chooses |
+| `choice-pending` | waiting for a person's choice; reason `setup-differs`, `setup-fill` or `not-applied` | never applied, never sent |
+| `kept` | the person chose to keep a difference; reason `kept-different` or `kept-local` | never applied, never sent |
+
+**Every transition** (a target is in exactly one state; "row s" is the outbox row with sequence s):
+
+| # | Event | From | To, and what happens |
+|---|---|---|---|
+| T1 | Person saves value v | `clean` | `local-pending`; a row is queued; `editSeq` = its sequence |
+| T2 | Person saves value v | `local-pending` | `local-pending`; a new row (superseding or waiting, §5.2); `editSeq` = its sequence |
+| T3 | Person saves value v | `remote-pending` | v = mirror: `clean` (base := mirror). Otherwise `conflict`. |
+| T4 | Person saves value v | `conflict` or `choice-pending` | unchanged; the task keeps v ("Yours" in the prompt); nothing is queued |
+| T5 | Person saves value v | `kept` | asks **Sync this field again?** Yes: `local-pending`, with a row and its review. No: `kept`, and v is saved here only. |
+| T6 | Row s applied with value a | `local-pending` | base := mirror := a; `editSeq` = s: `clean`. `editSeq` > s: stays `local-pending`, and the newer row goes next. **A newer edit is never treated as "before the base".** |
+| T7 | Row s not applied; GitHub kept g | `local-pending` | base := mirror := g; `editSeq` = s: `choice-pending` (`not-applied`). `editSeq` > s: stays `local-pending`, and the newer row's review says the earlier value wasn't applied. |
+| T8 | Row s failed; nothing reached GitHub | `local-pending` | unchanged; the row backs off, or is superseded by a newer one (§5.2) |
+| T9 | Row s unknown | `local-pending` | unchanged; the row is `unknown`, settled by T10–T12 |
+| T10 | Unknown row s found to have landed | `local-pending` | as T6 |
+| T11 | Unknown row s didn't land, and a newer row exists | `local-pending` | row s `superseded`; stays `local-pending` |
+| T12 | Unknown row s didn't land, and no newer row exists | `local-pending` | row s is Held, **"Not sent: review to send again"**; stays `local-pending`. Never superseded, never shown as Synced. |
+| T13 | A pass reads g | `clean` | g = base: nothing. Otherwise the task takes g: task := base := mirror := g, with a recovery copy (§5.5); stays `clean`. |
+| T14 | A pass reads g | `local-pending` | mirror := g. g = base: nothing. g = the task's value: `clean` (they agree; waiting rows superseded; base := g). Otherwise: `conflict`, and the target's waiting rows are Held. |
+| T15 | A pass reads g | `remote-pending` | mirror := g; once the field isn't open in the form, as T13 |
+| T16 | A pass reads g | `conflict` | mirror := g; g = the task's value: `clean` (they agree). Otherwise stays `conflict`, and the prompt shows the new value. |
+| T17 | A pass reads g | `choice-pending` or `kept` | mirror := g only; the screen can show it |
+| T18 | Keep mine | `conflict`, or `choice-pending` (`setup-differs`) | `local-pending`, with a row through the send review |
+| T19 | Take GitHub's | `conflict`, `choice-pending` or `kept` | `clean`: task := base := mirror, with a recovery copy |
+| T20 | Decide later | `conflict` or `choice-pending` | unchanged (folded on screen) |
+| T21 | Use GitHub's / Send mine on a fill | `choice-pending` (`setup-fill`) | as T19 / T18 |
+| T22 | Keep it in GameGrid only | `choice-pending` (`not-applied`) | `kept` (`kept-local`) |
+| T23 | Turn two-way on | — | base := mirror := GitHub's value for every target. Task = GitHub: `clean`. One side empty: `choice-pending` (`setup-fill`). Different: `choice-pending` (`setup-differs`). |
+| T24 | Create queued from the preview | — | each target sent as the task has it: `local-pending` at the create's sequence. Each one the person chose to keep different: `kept` (`kept-different`), in the same transaction. The create's result then settles each target as T6 or T7. |
+| T25 | Start-up check | any | Only half-done transitions are finished or rolled back. Today that is one thing: a `sending` row becomes `unknown` (T9). A target whose stored values break its state's invariant becomes `conflict`, and the person is asked. **A person's value is never reverted.** |
+
+- **Sets** use the same table per element, where an element's value is "present" or "absent". Against one base, an element can only be kept or changed one way on each side, so T14's "otherwise" case can't arise for an element, and sets never reach `conflict` (the second review's finding). An element can still be `choice-pending` (`not-applied`) or `kept` on its own.
+- **Sends and incoming values skip** `conflict`, `choice-pending` and `kept` until the person acts. A row for such a target is Held.
 - **What gets queued.** The engine queues outbox rows (§5.2) per operation, carrying only the changed fields. Sets carry their net adds and removes.
 - **The send review (UX §1c; decided).**
   - **Always**, in main's confirmation window (§7.2): titles, descriptions, closing or reopening, comments, new issues, dates, and any write to a Public or Internal repo.
@@ -138,7 +184,7 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
   - A body that was ever cut, or that is longer than the cap, makes the description **read-only** in GameGrid: "This description is too long to edit here. Edit it on GitHub." So a sent edit can never cut off an issue.
   - **T2 rows can't be trusted.** T2 cut bodies at 64 KB of **bytes**, with no flag, so a multi-byte body under 65,536 characters can look complete. So:
     - the migration that adds `bodyTruncated` sets it to `true` on **every** existing mirror row;
-    - turning two-way on re-fetches each linked issue (`GET …/issues/{n}`, one call each, paced like reads) and sets the body base from that full body;
+    - turning two-way on re-reads the bodies through the repo-wide issues list (`GET /repos/{o}/{r}/issues?state=all&per_page=100`, which carries full bodies), paged and paced like any pass. One call covers 100 issues, and rows not linked to a task are skipped. Only an issue the list didn't return (a pull request, or a transferred issue) gets one `GET …/issues/{n}`. The body base is set from the result;
     - a row's flag clears only when its body was read in full after the migration, and is at most 65,536 characters.
 
     Until then, the description is read-only.
@@ -179,8 +225,8 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 - **Silent drops.** Without push access, GitHub **silently drops** labels, milestone and assignees on create and update, and answers success (§6.1).
 - **Main reports what was applied.** Main returns the values GitHub applied (from the response, or from a read just after the write). For each field it sent, the engine compares them with what was sent.
   - **Applied:** the row is `sent`, and the base moves to the applied value.
-  - **Not applied:** the row is `not-applied`, and the base moves to GitHub's value. The field gets the `not-applied-pending` marker (§2.3), and shows "GitHub didn't apply this. You may not have push access to this repo." with **Keep it in GameGrid only** (the marker becomes `kept-local`) and **Discard** (the marker is removed, and the task takes GitHub's value).
-  - A `not-applied` row is never resent by itself. Because the base equals GitHub's value, no new local change-log entry exists, and the marker stops repair from reverting the person's value while they decide, the merge sees nothing to send. So it can't loop, it never shows Synced falsely, and the value isn't lost.
+  - **Not applied:** the row is `not-applied`. Base and mirror move to GitHub's value, and the target becomes `choice-pending` (`not-applied`) (§2.3, T7). It shows "GitHub didn't apply this. You may not have push access to this repo.", with **Keep it in GameGrid only** (T22) and **Take GitHub's** (T19).
+  - A `not-applied` row is never resent by itself. `choice-pending` is skipped by sends and by incoming values, so the change can't loop, never shows Synced falsely, and the person's value is never lost. For a label or assignee, only that element waits.
 - **Setup checks push access first.** It reads `permissions.push` for the signed-in user on each repo (from `GET /repos/{o}/{r}`, §6.1). Without push access, labels, milestone and assignees are read-only on that repo, with that reason, before anything is sent.
 
 ### 2.7 Deleting, moving or unlinking a linked task
@@ -283,9 +329,9 @@ These rules hold for every pass and every send. They are what makes a crash safe
 1. `sending`, plus main's intent line, before the request.
 2. After the answer, one transaction: the outbox row's state, the applied values, the base, the mirror row, and the recovery copy of GitHub's previous value (§5.5).
 
-**Repair on start.** The rule of §2.3 decides: a field whose task value differs from its base, with no local change-log entry after the base, **and no `keep` marker** (§2.3), is set back to the mirror's value and logged. It is never sent. A crash can therefore never push an old value to GitHub, and a difference the person chose to keep is never reverted.
+**The start-up check (§2.3, T25)** never reverts a person's value. It only finishes or rolls back half-done transitions: a `sending` row becomes `unknown`. A target whose stored values break its state's invariant becomes `conflict`, and the person is asked. A crash therefore can't push an old value to GitHub (nothing is sent without a row in `local-pending`), and can't silently drop an edit.
 
-**A local save commits in one transaction too:** the task's new values, their change-log entries, any `keep` marker, and the outbox rows they create, supersede or cancel (§5.2). So there is never a change-log entry without its outbox row, or a row without its entry.
+**A local save commits in one transaction too:** the task's new values, their change-log entries, the targets' new states, and the outbox rows they create, supersede or cancel (§5.2). So there's never a state without its row, or a row without its state.
 
 ### 5.2 The outbox
 
@@ -313,7 +359,7 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 - **Strict order per target.**
   - At most **one non-terminal row per target**. Non-terminal means `waiting`, `held`, `failed` (backing off) or `unknown`.
   - A new change to a target with an older `waiting`, `held` or `failed` row **supersedes** it. The old row becomes `superseded`, and the new row keeps the old row's `base`.
-  - Behind a `sending` or `unknown` row, the new row waits. It isn't sent until the older row **settles**, which means reaching a terminal state: `sent`, `not-applied`, `superseded`, `discarded` or `untracked` (§5.3). An `unknown` row blocks its target until then.
+  - Behind a `sending` or `unknown` row, the new row waits. It isn't sent until the older row **settles**, which means reaching a terminal state (`sent`, `not-applied`, `superseded`, `discarded` or `untracked`), or Held for review (T12). An `unknown` row blocks its target until then.
   - **When a row leaves `sending` without being applied and a newer row exists for its target,** the older row becomes `superseded` (terminal, never retried), instead of `failed` or `unknown`. "Without being applied" means failed (any kind), or unknown and then settled as not landed. So an older value can never be sent over a newer one, whether by back-off, by Retry, or by Retry all.
   - So a backed-off or failed older row can never be sent after a newer one.
 - **Sets coalesce to net intent.** The target is the element, so "add bug" then "add art" are two rows that both go. "Add bug" then "remove bug", with "bug" not in the base, cancels: both rows become `superseded`, and nothing is sent.
@@ -332,8 +378,9 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 - **A 401 that refreshes is retried once.** Main refreshes and retries once, as reads do; a 401 means GitHub didn't carry the request out. It is the only other automatic retry (Czar).
 - **Settling unknown updates.** The next pass reads the issue.
   - If it shows the row's sent values, the row is `sent`.
-  - If it shows any other value, or a newer row for the same target was sent since, the row is `superseded`. Its outcome no longer matters, and the field is merged normally from the current base (§5.4). That may ask the person, and that is safe.
-  - An unknown row never stays stuck behind newer changes.
+  - If it shows another value and a newer row for the same target exists, the row is `superseded` (T11).
+  - If it shows another value and **no** newer row exists, the change **didn't land**. The row is Held, "Not sent: review to send again". The target stays `local-pending` (T12): never superseded, never shown as Synced.
+  - An unknown row blocks its target until it reaches one of these.
 - **Settling unknown creates and comments: automatic matching first** (UX §1b, §1d). Every pass compares each unknown create or comment with the inbound mirror rows. A candidate must have:
   - the signed-in account as author;
   - the same normalised text (§2.4);
@@ -349,15 +396,7 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 ### 5.4 Merging and conflicts (lead's decision)
 
 - **The base.** Each link keeps, per field, the value both sides last agreed on, set by the last successful sync of that field (§5.1). Text is stored in full, the body as its complete raw Markdown (§2.4).
-- **When it runs:** on every pass, and again right before sending. Each synced field is compared three ways (base, GameGrid, GitHub):
-
-| GameGrid changed (a local change-log entry after the base, §2.3) | GitHub changed | Result |
-|---|---|---|
-| no | no | nothing |
-| no | yes | GitHub's value is taken on the task, in one transaction with the base, mirror and recovery copy (§5.1, §5.5) |
-| yes | no | the approved row is sent |
-| yes, to the same value | yes | nothing to send; the base moves |
-| yes | yes, differently | **conflict**: neither side is touched |
+- **When it runs:** on every pass (T13–T17), and again right before sending. Just before a send, a fresh read that shows GitHub changed the target turns it to `conflict` (T14), and nothing is sent. The state table in §2.3 is the merge. What was three-way "GameGrid changed?" is now the target's state, never an inference.
 
 - **Sets never conflict.** Labels and assignees are compared per element against one base, so the same element can't be added on one side and removed on the other: an element in the base can only be kept or removed on each side; one outside it can only be kept or added. Each side's adds and removes merge by themselves. A removal on either side removes the element; an addition on either side adds it. The doc and the tests say so, and e2e step 4 tests this (§8.4).
 - **A conflict is never resolved automatically, and never overwritten on either side.** It waits with the "Ask me" prompt (UX §4): before, yours and GitHub's. The choices are:
@@ -624,7 +663,7 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
   - Main **sends exactly the bytes it displayed.** It holds the payload from the moment the window opens. Nothing is read again from the server after the click.
 - **When it opens (UX):**
   - Only directly after something the person did in the window. Main checks that real input (a key or a click) reached the window within the last 2 seconds. *To verify in T3a:* Electron's input events on `webContents` give main this signal.
-  - **At most one window a minute** that wasn't asked for by a press of **Review and send** on a Held row. Requests past that are refused, and the rows stay Held.
+  - **At most one window a minute,** except for rows on **main's own Held list**: rows main itself refused for want of an approval, which it records by outbox key and payload hash. A request to review one of those is allowed beyond the rate. A claim from the renderer or the server that a row is Held counts for nothing. Requests past the rate are refused, and the rows stay Held.
   - **An activation delay:** the window's **Send** button only works about 1 second after the window appears and has focus. So a key the person was already pressing, or typing that carries on, can't press it.
   - It never opens from the background sender, a reconnect or a timer.
   - A row that needs it at sending time is **Held**, with "Needs your confirmation" (`needs-confirmation`). It opens when the person presses **Review and send**.
@@ -642,13 +681,18 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
 - **Standing approvals** let the person skip the in-page review for one kind, after ticking "Don't ask again".
   - **Structured fields only** (lead's decision): labels, milestone, assignees, and a Project's single-select (Status, priority) or iteration field. **No free text**, so titles always go through main's window (`issue.setTitle` is its own operation, §7.1).
   - They're created only through main's window ("Send label, milestone, assignee and board-field changes to owner/repo without asking each time?").
-  - They never cover titles, descriptions, closing or reopening, comments, new issues, dates, or any write to a public or internal repo.
+  - They never cover titles, descriptions, closing or reopening, comments, new issues, dates, any write to a public or internal repo, or **any removal** (a label or assignee taken off, a milestone cleared: lead's decision). So a standing approval can only add or set.
   - **Main checks every value against its own reads,** never the caller's:
     - each label against the repo's label list main just read;
     - each assignee against the assignable list main read;
     - each milestone against the repo's open milestones main read;
     - each option or iteration id against the mapped field main read;
-    - the issue or item against main's own record of this connection's linked issues, which main keeps from the results of the creates and links it confirmed.
+    - the issue or item against **main's own record of linked issues** for the grant. Main adds an issue to that record only through its own windows:
+      - an issue main created;
+      - the issues listed in the grant window at setup, which shows the connection's existing T2 links by number and title;
+      - the issues listed in a window for each later **Link**, **Import** or **Relink** in two-way mode ("Allow writes to these 3 issues?").
+
+      The server can't add to the record.
 
     Content checks still apply.
   - **Main caps them: at most 10 writes a minute and 60 an hour per account.** Past the cap, the remaining rows are Held, `needs-confirmation`, until the person confirms them in one batch window. So a hijacked page or a server bug can't write in bulk.
@@ -730,7 +774,15 @@ The e2e loopback mock and the int `FakeGithubBroker` both gain:
 ### 8.2 Int tests (`src/tasks`, against the fake broker)
 
 - **The merge as a table:** every synced field × {neither, GitHub only, GameGrid only, both same, both different}. When both changed differently, neither side is written. **Sets never conflict**: adds and removes from both sides merge, per element.
-- **What counts as a local change:** a task-versus-base difference with no change-log entry is repaired from the mirror, never sent (§2.3, §5.1).
+- **The state table, every transition (§2.3 T1–T25), table-driven:** one case per row, from a state and an event to the expected state, rows and effects. It includes the three cases from the third review:
+  - A sending, B queued, A lands: B stays `local-pending` and goes next (T6), and nothing is reverted;
+  - turn-on differences and fills stay `choice-pending` through a restart and a pass (T23, T17, T25);
+  - an offline create sent hours later keeps its `kept-different` fields (T24, T25).
+- **The other confirmed cases:**
+  - an edit to a `kept` field asks (T5);
+  - one label `choice-pending` doesn't freeze the others;
+  - an unknown update that didn't land, with no newer row, is Held for review and stays `local-pending`, never Synced (T12).
+- **Start-up check:** values that break an invariant become `conflict`; no value is ever reverted (T25).
 - **Atomicity:** a crash injected between each pair of writes in a pass, and in a send, never leads to a sent old value or a lost page. Cursors and ETags never get ahead of their data.
 - **Edit-began values:** a field changed underneath is neither saved nor queued.
 - **Bodies:**
@@ -741,13 +793,13 @@ The e2e loopback mock and the int `FakeGithubBroker` both gain:
   - a worker timeout makes the body read-only.
 - **Outbox:**
   - Order per target: a backed-off row is superseded by a newer one and never sent after it.
-  - **An older row that leaves `sending` unapplied while a newer row waits behind it** (failed with back-off, failed with a 4xx, or unknown and then not landed) becomes `superseded`. Back-off, Retry and Retry all never send it, and the newer row goes next.
+  - **An older row that leaves `sending` unapplied while a newer row waits behind it** (failed with back-off, failed with a 4xx, or unknown and then not landed) becomes `superseded`. Back-off, Retry and Retry all never send it, and the newer row goes next. With no newer row, an unknown row that didn't land is Held for review (T12).
   - An `unknown` row blocks its target until it reaches a terminal state.
-  - A local save writes the task, its change-log entries, any marker and its outbox rows in one transaction: a crash injected between them leaves all or none.
-  - **Kept differences:** a field with a `kept-different`, `not-applied-pending` or `kept-local` marker is never repaired, never sent and never overwritten by GitHub, until Sync this field again.
+  - A local save writes the task, its change-log entries, the targets' states and its outbox rows in one transaction: a crash injected between them leaves all or none.
+  - **Skipped states:** a target in `conflict`, `choice-pending` or `kept` is never sent and never overwritten by GitHub, until the person acts (§2.3).
   - Sets coalesce by element: add then add sends both; add then remove of the same new element cancels.
   - Supersession re-asks for approval.
-  - Unknown updates settle, or are superseded, once newer values appear.
+  - Unknown updates settle as T10–T12.
   - Unknown creates and comments are matched automatically against inbound rows, with a skewed clock; Send again is offered only after a pass finds nothing.
   - A restart while `sending` → `unknown`, and nothing is resent by itself, including by Retry all.
   - A timed-out Project add is retried once.
@@ -871,6 +923,11 @@ Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of s
 13. Content checks work on the parsed Markdown tree. The character ban is narrowed to bidi controls and zero-width characters (§7.2).
 14. The comment-deletion re-list cadence (§2.5), and the hourly full Project read until the spike settles `updatedAt` (§3.1).
 
+**Decided in the third review (lead):**
+15. An explicit sync state per field, or per element for sets, written in the same transaction as every change; ordering by outbox sequence, never by time; start-up never reverts a person's value (§2.3).
+16. An unknown update that didn't land, with no newer row, goes back for review, not superseded (T12).
+17. Standing approvals exclude every removal (§7.2).
+
 **For the owner:**
 - The App permission change (§6.11).
 - User-owned Projects: move them into an organisation (recommended), or ask for T4b (§6.4).
@@ -921,7 +978,7 @@ Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of s
 |---|---|---|
 | (a) An older row that leaves `sending` unapplied can be sent over a newer one | must-fix | §5.2 (it becomes `superseded`; "settles" means terminal), §8.2 |
 | (b) T2's byte-cut bodies look complete | must-fix | §2.4 (the migration marks every T2 row; turning on re-fetches in full), §8.2 |
-| (c) Repair reverts differences the person chose to keep | must-fix | §2.3 (`keep` markers), §2.2, §2.6, §5.1, §8.2 |
+| (c) Repair reverts differences the person chose to keep | must-fix | §2.3 (`keep` markers in revision 3; replaced by the sync states in revision 4, Appendix C), §2.2, §2.6, §5.1, §8.2 |
 | Content checks on the parsed tree; narrow the character ban | should-fix | §7.2 |
 | Standing approvals for structured fields only; split title and body; main checks values | should-fix | §7.2, §7.1, §2.1, §2.3 |
 | The 2 s input rule needs a rate limit and an activation delay | should-fix | §7.2 |
@@ -929,3 +986,19 @@ Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of s
 | The outbox row commits with the task and its change-log entry | nit | §5.1 |
 | A partial re-list must not mark deletions; rotate the cap fairly | nit | §2.5 |
 | An unknown row blocks its field until it settles | nit | §5.2 |
+
+## Appendix C. The lead's third review (of revision 3): where each point is answered
+
+| Point | Severity | Answered in |
+|---|---|---|
+| A sending, B queued behind it, A lands: B's edit is reverted and its row orphaned | must-fix | §2.3 (states; T6 by outbox sequence), §5.1, §8.2 |
+| Turn-on differences and fills have no base or marker, so they're overwritten | must-fix | §2.3 T23, §1.2, §8.2 |
+| An offline create sent later has no marker until the person chooses | must-fix | §2.3 T24, §2.2, §8.2 |
+| Edits on a marked field are undefined | should-fix | §2.3 T4, T5 |
+| Per-field markers freeze whole label and assignee sets | should-fix | §2.3 (states per element) |
+| An unknown update that didn't land, with no newer row, is superseded and shows Synced | should-fix | §2.3 T12, §5.3 |
+| The turn-on re-fetch should use the repo-wide list | should-fix | §2.4 |
+| "Asked from a Held row" must be main's own Held list | should-fix | §7.2 |
+| Main's record of linked issues: its source for T2 links, Import and Relink | should-fix | §7.2 |
+| Removes under a standing approval | should-fix | §7.2 (excluded) |
+| Refuted, no change: the emoji and RTL ban, the one-a-minute limit in normal work, relink bases | — | — |
