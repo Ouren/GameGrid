@@ -1,6 +1,8 @@
 # GitHub two-way sync: design (T3 issue writes, T4 Projects)
 
-> **Status: DESIGN, revision 4, for the lead's re-review.** Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits; Appendix A maps each one. Revision 2 (6f6b905) was re-reviewed: three must-fixes stayed open, with should-fixes and nits; Appendix B maps those. Revision 3 (e3e401c) was reviewed a third time: the remaining must-fixes shared one cause, "is this a local change?" inferred from times. Revision 4 replaces that inference with an explicit per-field sync state (§2.3); Appendix C maps the review. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
+> **Status: DESIGN, revision 5, for the lead's re-review.** Revision 4 (5b12b08) was reviewed a fourth time: the state model was confirmed, and gaps in the table were filled here, checked by a model checker (§8.2); Appendix D maps them.
+>
+> Earlier: Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits; Appendix A maps each one. Revision 2 (6f6b905) was re-reviewed: three must-fixes stayed open, with should-fixes and nits; Appendix B maps those. Revision 3 (e3e401c) was reviewed a third time: the remaining must-fixes shared one cause, "is this a local change?" inferred from times. Revision 4 replaces that inference with an explicit per-field sync state (§2.3); Appendix C maps the review. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
 >
 > The owner's ask (verbatim, through the lead): "the github integrations should be able to work with GitHub Issues and "Github Projects" to allow users to interact with eachother via GameGrid and Github tickts/issues to talk about, manage and assign other GitHub users to various tickets, etc. Full intergration with GameGrid's offline tasking when the user sets up syncing."
 
@@ -115,56 +117,64 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
   - This replaces today's `rebase()` in `TaskDetail.tsx`, which keeps any field the person touched over a newer server value. The description editor's whole-document PATCH gets the same check.
 - **Each field has an explicit sync state** (lead's decision in the third review). Nothing is inferred from timestamps, and nothing is reverted because it can't be explained. The state is stored on the link, per **target**:
   - a field (title, body, state, milestone, a Project field);
-  - or, for labels and assignees, **one element** (one label, one login). So a choice about one label never freezes the rest of the set.
+  - one **element** of labels or assignees (one label, one login), so a choice about one label never freezes the rest of the set;
+  - for an issue not yet created, one **create** target holding the create row, so per-target order and supersession apply to it as to any row.
 
   Each target stores `{ state, reason?, editSeq, base, mirror, since }`:
   - `base`: the value both sides last agreed on;
   - `mirror`: GitHub's latest value as read;
-  - `editSeq`: the outbox sequence number of the newest local edit for that target. Ordering is by **outbox sequence**, never by time.
+  - `editSeq`: the outbox sequence of the newest local edit for that target. Ordering is by **outbox sequence**, never by time.
 
-  The state is written **in the same transaction** as every save, send result, pass and choice that changes it (§5.1).
+  The state is written **in the same transaction** as every save, send result, pass and choice that changes it (§5.1). The code is `src/tasks/sync/fieldSync.ts` (`transition()`, one case per row below). A model checker explores event sequences through it (§8.2).
 
-| State | Meaning | Invariant |
+| State | Meaning | Invariant (checked by the model checker after every step) |
 |---|---|---|
 | `clean` | in step | task = base = mirror |
-| `local-pending` | a person's edit not yet confirmed by GitHub | a non-terminal outbox row for the target exists, or a Held "review to send again" row |
-| `remote-pending` | GitHub has a value that isn't on the task yet, because that field is open in the form with a change (UX "changed while you were editing") | mirror ≠ task; no row is sent |
-| `conflict` | changed on both sides, differently | never applied, never sent, until the person chooses |
-| `choice-pending` | waiting for a person's choice; reason `setup-differs`, `setup-fill` or `not-applied` | never applied, never sent |
-| `kept` | the person chose to keep a difference; reason `kept-different` or `kept-local` | never applied, never sent |
+| `local-pending` | a person's edit not yet confirmed by GitHub | a non-terminal row for the target exists (waiting, held, failed or unknown); **mirror = base** (a GitHub change is a conflict, never a silent mirror update) |
+| `conflict` | changed on both sides, differently | no row is sent; nothing is applied until the person chooses |
+| `choice-pending` | waiting for a person's choice; reason `setup-differs`, `setup-fill` or `not-applied` | no row is sent; nothing is applied |
+| `kept` | the person chose to keep a difference; reason `kept-different` or `kept-local` | no row is sent; nothing is applied |
 
-**Every transition** (a target is in exactly one state; "row s" is the outbox row with sequence s):
+  Revision 4's `remote-pending` is gone. It was unreachable, and contradicted T13 and the edit-began check. The form's "changed while you were editing" is now T3, with no state of its own.
+
+**Every transition** (a target is in exactly one state; "row s" is the outbox row with sequence s). **In a pass, the target's unknown rows are settled first (T10–T12, T26), and only then merged (T13–T17).**
 
 | # | Event | From | To, and what happens |
 |---|---|---|---|
 | T1 | Person saves value v | `clean` | `local-pending`; a row is queued; `editSeq` = its sequence |
 | T2 | Person saves value v | `local-pending` | `local-pending`; a new row (superseding or waiting, §5.2); `editSeq` = its sequence |
-| T3 | Person saves value v | `remote-pending` | v = mirror: `clean` (base := mirror). Otherwise `conflict`. |
+| T3 | A save of a field GitHub changed while the form was open (its edit-began value differs from the task) | any | Nothing is saved for that field. The form asks **Keep my text** (then T1 or T2, now that the person has seen GitHub's value) or **Use GitHub's** (nothing happens). |
 | T4 | Person saves value v | `conflict` or `choice-pending` | unchanged; the task keeps v ("Yours" in the prompt); nothing is queued |
-| T5 | Person saves value v | `kept` | asks **Sync this field again?** Yes: `local-pending`, with a row and its review. No: `kept`, and v is saved here only. |
+| T5 | Person saves value v | `kept` | Asks **Sync this field again?** No: `kept`, and v is saved here only. Yes: as Keep mine (T18). base := mirror (the GitHub value the screen showed); if v equals it, `clean`; otherwise `local-pending`, with a row and its review. |
 | T6 | Row s applied with value a | `local-pending` | base := mirror := a; `editSeq` = s: `clean`. `editSeq` > s: stays `local-pending`, and the newer row goes next. **A newer edit is never treated as "before the base".** |
 | T7 | Row s not applied; GitHub kept g | `local-pending` | base := mirror := g; `editSeq` = s: `choice-pending` (`not-applied`). `editSeq` > s: stays `local-pending`, and the newer row's review says the earlier value wasn't applied. |
-| T8 | Row s failed; nothing reached GitHub | `local-pending` | unchanged; the row backs off, or is superseded by a newer one (§5.2) |
+| T8 | Row s failed; nothing reached GitHub | `local-pending` | unchanged; the row backs off, or is superseded if a newer row exists (§5.2) |
 | T9 | Row s unknown | `local-pending` | unchanged; the row is `unknown`, settled by T10–T12 |
 | T10 | Unknown row s found to have landed | `local-pending` | as T6 |
 | T11 | Unknown row s didn't land, and a newer row exists | `local-pending` | row s `superseded`; stays `local-pending` |
 | T12 | Unknown row s didn't land, and no newer row exists | `local-pending` | row s is Held, **"Not sent: review to send again"**; stays `local-pending`. Never superseded, never shown as Synced. |
 | T13 | A pass reads g | `clean` | g = base: nothing. Otherwise the task takes g: task := base := mirror := g, with a recovery copy (§5.5); stays `clean`. |
-| T14 | A pass reads g | `local-pending` | mirror := g. g = base: nothing. g = the task's value: `clean` (they agree; waiting rows superseded; base := g). Otherwise: `conflict`, and the target's waiting rows are Held. |
-| T15 | A pass reads g | `remote-pending` | mirror := g; once the field isn't open in the form, as T13 |
-| T16 | A pass reads g | `conflict` | mirror := g; g = the task's value: `clean` (they agree). Otherwise stays `conflict`, and the prompt shows the new value. |
-| T17 | A pass reads g | `choice-pending` or `kept` | mirror := g only; the screen can show it |
-| T18 | Keep mine | `conflict`, or `choice-pending` (`setup-differs`) | `local-pending`, with a row through the send review |
-| T19 | Take GitHub's | `conflict`, `choice-pending` or `kept` | `clean`: task := base := mirror, with a recovery copy |
+| T14 | A pass reads g | `local-pending` | g = base: nothing. g = the task's value: `clean` (they agree; base := mirror := g; waiting rows superseded). Otherwise: `conflict`, mirror := g, and the target's waiting rows are Held. |
+| T15 | A **read-mode** pass (two-way off) reads g | any | **The same merge as a pass (T13, T14, T16, T17).** An in-step target follows GitHub, as in read mode; a pending one meets a GitHub change as a conflict, shown when the person next looks. Nothing is sent: sending is stopped (T27). |
+| T16 | A pass reads g | `conflict` | g = the task's value: `clean`, with **base := mirror := g** (they agree; held rows superseded). Otherwise stays `conflict`, mirror := g, and the prompt shows the new value. |
+| T17 | A pass reads g | `choice-pending` or `kept` | mirror := g only; the screen shows it |
+| T18 | Keep mine | `conflict`, or `choice-pending` (`setup-differs`) | **base := mirror, the GitHub value the prompt showed**, in the same transaction. So the check just before sending finds nothing new, and the row can go. If the task's value already equals it: `clean`. Otherwise `local-pending`, with a row through the send review. |
+| T19 | Take GitHub's | `conflict`, `choice-pending` or `kept` | `clean`: task := base := mirror, with a recovery copy; held rows superseded |
 | T20 | Decide later | `conflict` or `choice-pending` | unchanged (folded on screen) |
-| T21 | Use GitHub's / Send mine on a fill | `choice-pending` (`setup-fill`) | as T19 / T18 |
+| T21 | Use GitHub's / Send mine on a fill | `choice-pending` (`setup-fill`) | as T19 / T18 (including base := mirror) |
 | T22 | Keep it in GameGrid only | `choice-pending` (`not-applied`) | `kept` (`kept-local`) |
-| T23 | Turn two-way on | — | base := mirror := GitHub's value for every target. Task = GitHub: `clean`. One side empty: `choice-pending` (`setup-fill`). Different: `choice-pending` (`setup-differs`). |
-| T24 | Create queued from the preview | — | each target sent as the task has it: `local-pending` at the create's sequence. Each one the person chose to keep different: `kept` (`kept-different`), in the same transaction. The create's result then settles each target as T6 or T7. |
+| T23 | Turn two-way on | `clean` | base := mirror := GitHub's value. Task = GitHub: `clean`. One side empty: `choice-pending` (`setup-fill`). Different: `choice-pending` (`setup-differs`). |
+| T24 | Create queued from the preview | — | The create target holds the create row. Each field target sent as the task has it: `local-pending` at the create's sequence. Each one the person chose to keep different: `kept` (`kept-different`), with no base until the create lands (T26). All in the same transaction. The create's result settles each target as T6, T7 or T26. |
 | T25 | Start-up check | any | Only half-done transitions are finished or rolled back. Today that is one thing: a `sending` row becomes `unknown` (T9). A target whose stored values break its state's invariant becomes `conflict`, and the person is asked. **A person's value is never reverted.** |
+| T26 | A row settles (applied, not applied, or unknown and not landed) while its target is **not** `local-pending` (the target moved to `conflict`, `choice-pending` or `kept` while the row was in flight) | `conflict`, `choice-pending`, `kept` | The row closes: `sent`, `not-applied` or `superseded`. mirror := GitHub's value; a `kept` target also takes it as its base (this is how a kept-different target of a create gets its base). The target's state is unchanged; the next pass merges as T16 or T17. **No unknown row is ever stuck.** |
+| T27 | Turn two-way off | any | States and values stay as they are. The target's waiting and failed rows are Held, "Sending is paused". |
+| T28 | Turn two-way on again | any | `clean`: as T23. Any other state: the pass rules (T14, T16, T17) against GitHub's current value, so a pending target never keeps a mirror that differs from its base. Held rows stay Held until the person reviews them. |
+| T29 | Link or Import, in two-way mode | — | The task takes GitHub's values (Link replaces, after its preview; Import creates the task from the issue): `clean`, base := mirror := GitHub's value. **Relink** compares instead, as T23. |
+| T30 | Person saves the base value back, with nothing in flight (the save cancels, §5.2) | `clean` or `local-pending` | The target's waiting rows are superseded. mirror = base: `clean`. mirror ≠ base can't arise while pending (the invariant); if it ever did, `conflict`, so GitHub's value is never taken over the person's. **A set element's add-then-remove that cancels returns it to where it was, so it is never left pending with no row.** |
 
-- **Sets** use the same table per element, where an element's value is "present" or "absent". Against one base, an element can only be kept or changed one way on each side, so T14's "otherwise" case can't arise for an element, and sets never reach `conflict` (the second review's finding). An element can still be `choice-pending` (`not-applied`) or `kept` on its own.
+- **Sets** use the same table per element, with values "present" and "absent". Against one base, an element can only be kept or changed one way on each side. So sets never reach `conflict` through T14 (the second review's finding), though T30's safety branch and T25 still can. An element can be `choice-pending` (`not-applied`) or `kept` on its own.
 - **Sends and incoming values skip** `conflict`, `choice-pending` and `kept` until the person acts. A row for such a target is Held.
+- **Rows that end signed-out or moved** follow the same rule as failed ones (`afterUnapplied`): with a newer row behind them they're `superseded`; otherwise Held. So a target never has two rows waiting.
 - **What gets queued.** The engine queues outbox rows (§5.2) per operation, carrying only the changed fields. Sets carry their net adds and removes.
 - **The send review (UX §1c; decided).**
   - **Always**, in main's confirmation window (§7.2): titles, descriptions, closing or reopening, comments, new issues, dates, and any write to a Public or Internal repo.
@@ -396,7 +406,7 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 ### 5.4 Merging and conflicts (lead's decision)
 
 - **The base.** Each link keeps, per field, the value both sides last agreed on, set by the last successful sync of that field (§5.1). Text is stored in full, the body as its complete raw Markdown (§2.4).
-- **When it runs:** on every pass (T13–T17), and again right before sending. Just before a send, a fresh read that shows GitHub changed the target turns it to `conflict` (T14), and nothing is sent. The state table in §2.3 is the merge. What was three-way "GameGrid changed?" is now the target's state, never an inference.
+- **When it runs:** on every pass (T13–T17, after settling unknown rows), and again right before sending. Just before a send, a fresh read that shows GitHub changed the target turns it to `conflict` (T14), and nothing is sent. The state table in §2.3 is the merge. What was three-way "GameGrid changed?" is now the target's state, never an inference.
 
 - **Sets never conflict.** Labels and assignees are compared per element against one base, so the same element can't be added on one side and removed on the other: an element in the base can only be kept or removed on each side; one outside it can only be kept or added. Each side's adds and removes merge by themselves. A removal on either side removes the element; an addition on either side adds it. The doc and the tests say so, and e2e step 4 tests this (§8.4).
 - **A conflict is never resolved automatically, and never overwritten on either side.** It waits with the "Ask me" prompt (UX §4): before, yours and GitHub's. The choices are:
@@ -663,7 +673,11 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
   - Main **sends exactly the bytes it displayed.** It holds the payload from the moment the window opens. Nothing is read again from the server after the click.
 - **When it opens (UX):**
   - Only directly after something the person did in the window. Main checks that real input (a key or a click) reached the window within the last 2 seconds. *To verify in T3a:* Electron's input events on `webContents` give main this signal.
-  - **At most one window a minute,** except for rows on **main's own Held list**: rows main itself refused for want of an approval, which it records by outbox key and payload hash. A request to review one of those is allowed beyond the rate. A claim from the renderer or the server that a row is Held counts for nothing. Requests past the rate are refused, and the rows stay Held.
+  - **At most one window a minute.** The only exemption is a row on **main's own Held list**, and being refused for want of an approval does **not** earn a place on it (Czar B4). A row is on the list only if one of two things holds:
+    - main held it **after the person had already seen it in one of main's windows**;
+    - it hit the standing-approval cap.
+
+    Each entry is exempt **once**. After any Cancel or close, all send windows are blocked for the full minute, exempt ones included, unless the person starts again from a control main owns (a native menu item). Held rows are grouped into one batch window, and the list's size and how fast it can grow are capped. A claim from the renderer or the server that a row is Held counts for nothing.
   - **An activation delay:** the window's **Send** button only works about 1 second after the window appears and has focus. So a key the person was already pressing, or typing that carries on, can't press it.
   - It never opens from the background sender, a reconnect or a timer.
   - A row that needs it at sending time is **Held**, with "Needs your confirmation" (`needs-confirmation`). It opens when the person presses **Review and send**.
@@ -679,7 +693,8 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
 
   If any of these differs when the row is sent, main refuses it, and the row is Held, `changed-since-approval`.
 - **Standing approvals** let the person skip the in-page review for one kind, after ticking "Don't ask again".
-  - **Structured fields only** (lead's decision): labels, milestone, assignees, and a Project's single-select (Status, priority) or iteration field. **No free text**, so titles always go through main's window (`issue.setTitle` is its own operation, §7.1).
+  - **Structured fields only** (lead's decision): labels, milestone, assignees, and a Project's single-select or iteration field. **No free text**, so titles always go through main's window (`issue.setTitle` is its own operation, §7.1).
+  - **Not Project Status** (Czar B3; changes the lead's decision 11, for the lead to confirm): an organisation Project's built-in workflow can close or reopen an issue when Status changes. So a Status write always goes through main's window, which says that Project workflows may close or reopen the issue. Other single-selects (priority) and iterations stay eligible. The T4 spike checks whether API field writes trigger those workflows.
   - They're created only through main's window ("Send label, milestone, assignee and board-field changes to owner/repo without asking each time?").
   - They never cover titles, descriptions, closing or reopening, comments, new issues, dates, any write to a public or internal repo, or **any removal** (a label or assignee taken off, a milestone cleared: lead's decision). So a standing approval can only add or set.
   - **Main checks every value against its own reads,** never the caller's:
@@ -712,6 +727,76 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
     - text that looks like a local path (a drive letter and backslash, `\\host\`, `/Users/`, `/home/`, `~/`, or the person's own user folder);
     - links to any host other than github.com.
   - **Bodies brought from GitHub.** A body that round-trips (§2.4) can't contain the refused forms. If a GitHub body does, it isn't editable here, so the refusal can only fire on text GameGrid didn't produce.
+
+### 7.6 Broker hardening (the Czar's review of revision 4, adopted)
+
+The Czar owns this code. Each rule below is adopted as written in `github-two-way-broker-concerns-r4.md` (shared notes), with the Czar's numbering: A1–A6 are the Czar's own, B1–B11 come from two read-only reviewers.
+
+- **Main's windows (A1).** They're separate from the main window:
+  - a page bundled with the app, never served by the local server;
+  - their own minimal preload, sandboxed, under a strict CSP;
+  - all text set with `textContent`, and no navigation or new windows.
+
+  Main accepts Send or Grant only from that window's own main frame. The main window and its preload get no handle on it.
+- **Hidden text (A2).** Tag characters (U+E0000 block) and variation selectors are allowed only inside valid emoji sequences. Otherwise they're refused, or shown as code points. Titles too.
+- **Paths (A3).** Label names `.` and `..` are refused. After filling a route template, main checks that the final `URL.pathname` equals the template filled with the encoded values, for the label, owner and repo alike.
+- **Stores fail closed (A4).** If the grant, sent-keys, counter or audit store can't be read or written, every write is refused. An unreadable sent-keys store never loads as empty. The intent line and the key claim are durably written (flushed) before the fetch.
+- **Revocation on a failed refresh (A5)** happens only when GitHub **rejected** the refresh, never on a network error, a 5xx or an unknown OAuth error. Grants are also revoked when an account is dropped because the client id changed in the file or the environment.
+- **Deadlines (A6, B11).** A write never waits in main past a short deadline: it returns `rate_limited`, meaning not sent. A client IPC timeout counts as `unknown_outcome`, never as a retryable `network`. When the deadline passes, the server exits or quit begins, a queued job ends `not_sent` and is never sent later.
+- **The canonical envelope (B1).** Main builds one envelope per write and renders the window only from it. It holds:
+  - the op and the API base;
+  - the account id and the repo id;
+  - the issue number, or an explicit `new`;
+  - the project, item, field and option ids, and `afterId` (an explicit null means "to the top");
+  - every argument, including `state`, `state_reason` and `milestone`, with explicit nulls.
+
+  The approval and the Held-list entry both store the envelope's hash, and at send time main recomputes it from the actual request. Standing-approval kinds are derived from the op and its arguments, never from a label the caller gives. So an approved comment can't run as `setBody`, and an approved add can't run as a remove.
+- **The window names the target and shows what is replaced (B2).** Before showing the window, main reads the target itself and shows its number, current title and state. Pull requests are refused.
+  - For every replace, remove or close, it shows **main's own current value** beside the new one, with a diff for the body.
+  - The approval binds a hash of that current value. Main reads again just before sending, and any difference holds the row as changed-since-approval.
+  - Main returns its own pre-write value as the recovery copy (§5.5), so a hostile server can't skip or falsify it. That copy is kept encrypted in main until the engine acknowledges it: an explicit exception to "no body text", kept out of the audit log.
+  - Every row in a batch gets the same read and display. Single-use writes, not only standing ones, are limited to main's record of linked issues.
+- **What GitHub does that the text doesn't show (B3).** Above the full text, main's window lists:
+  - every mention, with teams marked, since mentions notify people and can't be recalled;
+  - every issue or commit reference, including cross-repo ones and GitHub URLs, with its resolved destination, since these add cross-references on other issues;
+  - every link whose visible text differs from its URL.
+
+  Mentions and references are found with GitHub's autolink rules on text nodes, titles included. `mermaid`, `math`, `geojson`, `topojson` and `stl` blocks are marked "GitHub shows this differently".
+- **Main's record of linked issues (B5).**
+  - The Link, Import and Relink windows follow the send windows' input, rate and activation-delay rules.
+  - Main shows each number and title from its own read, refuses pull requests, shows the full count, and flags issues the person didn't pick in that action.
+  - Entries are removed on unlink, task delete, disconnect, and moved or gone. A removal request from the server is always honoured.
+  - The person can view and remove entries in a window main owns. Turning two-way off or revoking the grant clears the record.
+- **Duplicate creates and comments (B6).** Main keeps a durable index of create and comment intents: account, repo id, issue number or `new`, a hash of the normalised content, the outcome and the time. It's independent of audit-log rotation.
+  - A new request that matches an entry that is sent, unknown or has no result line shows "GameGrid already sent, or may have sent, this at {time}", links the issue where known, and needs a separate explicit confirmation.
+- **Writes have their own exchange (B7).** It reports an explicit phase.
+  - Only connect-phase causes on an allowlist (DNS failure, connection refused, connect timeout) mean `not_sent`. Any unrecognised error is `unknown_outcome`.
+  - Once headers arrive, the status decides. A 2xx is `sent` even if the body is too large, unreadable or corrupt, or the read after the write fails; its applied values are then `unverified`, never failed or retried.
+  - Any exception after the fetch starts maps to `unknown_outcome` or `sent`, never to `network`.
+- **One write queue per account in main (B8).** A queued job's first step, before any network await, atomically checks and claims the key, the approval and the cap slot, and persists the claim. The claim is released only on a proven `not_sent`, and reusing the approval then has its own defined path. A second call with a claimed key is refused.
+- **One write attempt function (B9).** The read path's inline retry is not reused for writes. One attempt does three things in order:
+  1. refreshes the token if needed;
+  2. runs every check: the grant and its revocation counter, the account id and generation, the repo id, the visibility, the value lists, and the approval binding;
+  3. sends, with no await between the checks and the fetch except local synchronous ones.
+
+  After a 401, the whole function runs again from the top. **Stop all writing** sets a flag that is read immediately before the fetch.
+- **The account is known (B10).**
+  - Writes and both windows need a user id read by `GET /user` with a token of the current account generation. A missing id means refuse (`signed_out` or held), never a match. It must equal the ids in both the grant and the approval.
+  - A sign-in that replaces an account suspends writes at once, and revokes grants unless the id is proven the same.
+  - The window records the generation it was opened under.
+- **Results survive (B11).**
+  - The result line stores the created ids (issue number, comment id, item id) and the applied non-text values.
+  - A read op, `github.write.status(key)`, returns `queued`, `in_flight`, `sent` (with ids), `not_sent` or `unknown` (an intent with no result). The server calls it for every sending or unknown row at start-up, after an IPC timeout, and before it offers Send again. Send again is refused while the key is queued or in flight. The settlement of unknown rows (§5.3, T10–T12) asks main first, and only then reads GitHub.
+  - `will-quit` refuses new writes. It then waits, for a bounded time longer than the fetch timeout, for the write in flight and for its result line to be durably written. If time runs out, the lone intent line reads as unknown.
+- **Tests (8.3) gain:**
+  - comment swapped for `setBody`, add swapped for remove, and a changed `afterId`, each refused;
+  - a 201 with a stalled, oversized or garbled body, which stays sent;
+  - two simultaneous calls with the same key, and a parallel burst against the cap;
+  - a 401 refresh during which Stop all writing is pressed, after which the write is refused;
+  - a sign-in replacing the account while a row waits, after which writes are suspended;
+  - a quit with a write in flight, after which the result line is written or reads as unknown;
+  - `.` and `..` labels refused;
+  - a store that can't be read, after which writes are refused.
 
 ### 7.3 Write grants in main (Czar)
 
@@ -774,7 +859,17 @@ The e2e loopback mock and the int `FakeGithubBroker` both gain:
 ### 8.2 Int tests (`src/tasks`, against the fake broker)
 
 - **The merge as a table:** every synced field × {neither, GitHub only, GameGrid only, both same, both different}. When both changed differently, neither side is written. **Sets never conflict**: adds and removes from both sides merge, per element.
-- **The state table, every transition (§2.3 T1–T25), table-driven:** one case per row, from a state and an event to the expected state, rows and effects. It includes the three cases from the third review:
+- **The model checker** (`tests/int/tasks-sync-modelcheck.int.spec.ts`, fourth review). It runs every event sequence up to length 4, plus 20,000 seeded runs of length 14, over one field and one set element. Each event goes through `transition()` and the outbox functions: edits, GitHub edits, six send outcomes (applied, not applied, failed, unknown and landed, unknown and lost, signed out), passes, the choices, restarts, reviews, and turning off and on. After **every step** it checks:
+  - I1: no person's value is overwritten without a choice;
+  - I2: no GitHub change is lost, and no send overwrites a GitHub value the person hasn't seen;
+  - I3: at most one row in flight and one queued per target;
+  - I4: base, mirror and task are consistent with the state, including mirror = base while pending.
+
+  At the end of every sequence it checks I5 with two drains: the person takes GitHub's value, or the person keeps their own, which must then land on GitHub. Each must reach `clean`, in step with GitHub, with no row left.
+  - **Numbers:** field: 224,205 sequences, 8,299,212 invariant checks; set element: 157,561 sequences, 5,884,645 checks; about 5 s. `GG_MODELCHECK_DEPTH` runs deeper exhaustive searches by hand.
+  - **It fails on the revision-4 table:** T18 without base := mirror, and T16 without base := g (results in Appendix D).
+  - **It found three more gaps, now fixed:** T5's Sync again compared against a stale base; T28 left a pending target with mirror ≠ base; T15 updated the mirror silently.
+- **The state table, every transition (§2.3 T1–T30), table-driven:** one case per row, from a state and an event to the expected state, rows and effects. It includes the three cases from the third review:
   - A sending, B queued, A lands: B stays `local-pending` and goes next (T6), and nothing is reverted;
   - turn-on differences and fills stay `choice-pending` through a restart and a pass (T23, T17, T25);
   - an offline create sent hours later keeps its `kept-different` fields (T24, T25).
@@ -928,6 +1023,12 @@ Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of s
 16. An unknown update that didn't land, with no newer row, goes back for review, not superseded (T12).
 17. Standing approvals exclude every removal (§7.2).
 
+**Decided in the fourth review (lead):**
+18. Delete `remote-pending`; the form's choices are T3.
+19. A model checker over the pure transition and outbox functions, run in the gate (§8.2).
+21. **Project Status out of standing approvals** (Czar B3; for the lead to confirm, as it changes decision 11), and the Czar's broker hardening adopted in full (§7.6).
+20. **The I3 interpretation (for the lead to confirm):** "never two non-terminal rows per target" is checked as at most one row in flight (sending or unknown) and at most one waiting, held or failed row. A new edit made while a row is in flight waits behind it (§5.2); the stricter reading would make the person wait to save.
+
 **For the owner:**
 - The App permission change (§6.11).
 - User-owned Projects: move them into an organisation (recommended), or ask for T4b (§6.4).
@@ -1002,3 +1103,27 @@ Sizes as in the area plan: S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks of s
 | Main's record of linked issues: its source for T2 links, Import and Relink | should-fix | §7.2 |
 | Removes under a standing approval | should-fix | §7.2 (excluded) |
 | Refuted, no change: the emoji and RTL ban, the one-a-minute limit in normal work, relink bases | — | — |
+
+## Appendix D. The lead's fourth review (of revision 4): where each point is answered
+
+| Point | Severity | Answered in |
+|---|---|---|
+| T18 (and T21) never set base := mirror, so Keep mine re-conflicts forever | must-fix | §2.3 T18, T21. The code already set it; the table didn't. The checker fails with the table's version (below). |
+| An unknown row is stuck once its target leaves local-pending | must-fix | §2.3 T26 |
+| Settle unknown rows before the merge in a pass | should-fix | §2.3 (precedence), §5.4 |
+| T16 "g = task: clean" must set base := g | should-fix | §2.3 T16. The code already did; the checker fails with the table's version. |
+| A set add-then-remove that cancels leaves the element pending with no row | should-fix | §2.3 T30 |
+| remote-pending is unreachable and contradicts T13 | should-fix | §2.3 (deleted; T3 is the form's choices) |
+| Offline create: kept-different targets have no base, and the create row has no target | should-fix | §2.3 (create target), T24, T26 |
+| Signed-out and moved rows behind a newer one leave two rows | should-fix | §2.3 (`afterUnapplied`), §5.2 |
+| Turning off, read-mode passes, turning on again | should-fix | §2.3 T15, T27, T28 |
+| Link, Import and Relink need a starting state | should-fix | §2.3 T29 |
+| Refuted, no change: Held rows surviving into clean; status driving two targets | — | — |
+| **Found by the model checker:** T5's Sync again compared against a stale base | — | §2.3 T5 |
+| **Found by the model checker:** T28 left a pending target with mirror ≠ base | — | §2.3 T28, and the mirror = base invariant |
+| **Found by the model checker:** T15 updated a pending target's mirror silently | — | §2.3 T15 |
+| The Czar's broker concerns on revision 4 (A1–A6, B1–B11) | must and should | §7.6, §7.2 (Held list, Project Status) |
+
+**The checker against revision 4's table** (each put into the code on its own, then restored):
+- **T18 without base := mirror:** both runs fail, the field and the set element, with "I4: a pending target has mirror = base".
+- **T16's agreement without base := g:** the field run fails, with "I4: clean means task = base = mirror". The set-element run passes, as it should: an element never reaches `conflict` through a pass, so T16 can't arise for it.
