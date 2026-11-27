@@ -52,7 +52,7 @@
     { "paths": ["electron/origin.ts"], "specs": ["browse-extras", "github-signin", "tasks-github", "top5", "v1-complete"], "why": "which pages the main process trusts, and navigation" },
     { "paths": ["src/storage/appLog.ts"], "specs": ["top5"], "why": "the log view" },
     { "paths": ["src/storage/appNotices.ts"], "specs": ["third-party-notices"], "why": "reads the notices file" },
-    { "paths": ["src/storage/gitFs.ts"], "specs": ["git"], "why": "how git repositories are read" },
+    { "paths": ["src/storage/gitFs.ts"], "specs": ["git", "git-root"],"why": "how git repositories are read" },
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts", "src/audits/collections.ts"], "specs": ["*"], "why": "every spec waits for analysis" },
     { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git", "git-root"], "why": "repositories, commits, suggestions" },
     { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/Github*", "src/components/app/github*", "src/components/app/useGithubStatus*"], "specs": ["github-signin", "tasks-github"], "why": "sign-in, the main-process broker and its status routes; issue sync reads through the same broker" },

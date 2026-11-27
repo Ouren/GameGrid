@@ -204,7 +204,7 @@ describe('narrowed rules', () => {
     ['electron/origin.ts', ['browse-extras', 'github-signin', 'tasks-github', 'top5', 'v1-complete']],
     ['src/storage/appLog.ts', ['top5']],
     ['src/storage/appNotices.ts', ['third-party-notices']],
-    ['src/storage/gitFs.ts', ['git']],
+    ['src/storage/gitFs.ts', ['git', 'git-root']],
   ])('runs the specs that can notice %s', (file, wanted) => {
     expect(run(file).e2e.specs).toEqual(wanted)
   })
