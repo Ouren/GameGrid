@@ -9,6 +9,11 @@ import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { analyzePending, defaultAnalyzers } from '@/analysis'
+import { loadMapScene } from '@/components/preview/quake/loadMapScene'
+import { createWorkerSession } from '@/components/preview/quake/quakeViewer.worker'
+import type { QuakeWorkerReply, WorkerLike } from '@/components/preview/quake/runQuakeWorker'
+import { isPixelImage } from '@/components/preview/quake/wadImages'
+import { placeholderPalette } from '@/engine/quake/palette'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model'
 import { getFilePagePreview } from '@/preview/filePage'
@@ -20,6 +25,9 @@ import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
 import { resolveRef, type FileAccess } from '@/storage/fileAccess'
 
 import { boxBrush, mapText, worldspawn, type Vec3 } from '../helpers/fixturesQuake'
+import { madeUpPaletteLmp, textureWad } from '../helpers/fixturesWad'
+import { BARE_WAD2_FILE, BARE_WAD_MAP, WAD2_FILE, WAD_FLOOR_COLOUR, WAD_FLOOR_INDEX, WAD_MAP, WAD_PILLAR_COLOUR, writeQuakeRoom } from '../helpers/fixturesQuakeRoom'
+import { rawRoute } from '../helpers/rawRoute'
 import { bootPayload, makeEnv, type Env } from '../helpers/indexMatchesDisk'
 
 type Doc = Record<string, unknown> & { id: string | number }
@@ -81,7 +89,18 @@ const scene = (nodes: [uid: string, settingsPath: string | null][]) =>
 const NAMES = ['brick', 'metal', 'only_fallback', '__TB_empty', 'nowhere']
 const PNG = 'not really a png: bytes are never read here'
 
-const FILES: Record<string, string> = {
+const tinyWad = (kind: 'WAD2' | 'WAD3') => textureWad(kind, [{ name: 'floor', width: 16, height: 16, index: 1 }])
+
+const FILES: Record<string, string | Uint8Array> = {
+  // ---- a Quake folder with WADs and a palette. Nothing here may be read for a map's source.
+  'q/maps/level.map': mapWith(['floor', 'loose'], [['wad', 'C:/Users/someone/dev/first.wad;../gfx/second.wad;gone.wad;thing.pk3']]),
+  'q/maps/nowad.map': mapWith(['floor']),
+  'q/textures/first.wad': tinyWad('WAD2'),
+  'q/maps/wads/second.wad': tinyWad('WAD3'),
+  'q/gfx/palette.lmp': madeUpPaletteLmp(),
+  'q/maps/textures/loose.png': 'png',
+  'q/other/doom.wad': 'IWAD not ours at all, only the magic',
+  'q/other/broken.wad': 'WAD2 broken, and the rest of these bytes make no sense as a header',
   // ---- a plain Quake folder: loose images only.
   'plain/maps/level.map': mapWith(['brick', 'sub/tile', 'Upper', 'up2', '100%', '#1', 'a%41', 'esc', '__TB_empty', 'script', 'deep', 'toofar', 'MixedCase'], [['wad', 'C:/x/one.wad']]),
   'plain/maps/textures/brick.jpg': PNG,
@@ -157,7 +176,7 @@ let access: FileAccess
 const read: string[] = []
 const previousDir = process.env.GG_WORKER_DIR
 
-function write(rel: string, text: string) {
+function write(rel: string, text: string | Uint8Array) {
   const abs = path.join(env.root, ...rel.split('/'))
   fs.mkdirSync(path.dirname(abs), { recursive: true })
   fs.writeFileSync(abs, text)
@@ -193,6 +212,8 @@ beforeAll(async () => {
   closePayload = booted.close
   env = makeEnv('quake-preview')
   for (const [rel, text] of Object.entries(FILES)) write(rel, text)
+  // The packaged-app spec's own fixture, in a folder of its own.
+  await writeQuakeRoom(path.join(env.root, 'packaged'))
   sourceId = String((await L.create({ collection: 'folder-sources', data: { name: env.sourceId, mappings: { [process.platform]: env.root }, caseSensitive: 'auto' } })).id)
   const doc = await L.findByID({ collection: 'folder-sources', id: sourceId, depth: 0 })
   const indexer = createIndexer({ payload, adapter: localAdapter, source: toStorageSource(doc as never), watchMode: 'off' })
@@ -225,7 +246,7 @@ describe('which .map files get the viewer', () => {
   it('gives an analyzed map the viewer, with app routes only, and no poster', async () => {
     const id = (await record('plain/maps/level.map')).id
     const s = await mapSource('plain/maps/level.map')
-    expect(s).toMatchObject({ url: `/files/${id}/raw`, fileRecordId: id, wads: ['one.wad'] })
+    expect(s).toMatchObject({ url: `/files/${id}/raw`, fileRecordId: id, wads: [], missingWads: ['one.wad'], unsearchedWads: [] })
     expect(s).not.toHaveProperty('texturesIncomplete')
     for (const t of s.textures) expect(t.url).toMatch(/^\/files\/\d+\/raw$/)
     expect(isPosterable(s)).toBe(false)
@@ -326,10 +347,13 @@ describe('loose images', () => {
     try {
       const file = await record('plain/maps/level.map')
       const full = await quakeMapSource(payload, file as never, { access })
-      expect(asked.length).toBeLessThanOrEqual(13 * 5 * 6)
+      // The search for the map's one WAD and a palette has a cap of its own (quake-wad-lookup).
+      const images = () => asked.filter((r) => /\.(png|jpe?g|webp|bmp)$/.test(r))
+      expect(images().length).toBeLessThanOrEqual(13 * 5 * 6)
+      expect(asked.length - images().length).toBeLessThanOrEqual(10 + 15)
       asked.length = 0
       const cut = await quakeMapSource(payload, file as never, { access }, { refs: 10 })
-      expect(asked.length).toBeLessThanOrEqual(10)
+      expect(images().length).toBeLessThanOrEqual(10)
       expect(cut).toMatchObject({ kind: 'quake-map', texturesIncomplete: true })
       expect(full).not.toHaveProperty('texturesIncomplete')
     } finally {
@@ -353,7 +377,7 @@ describe('loose images', () => {
       await L.update({ collection: 'file-metadata', id: row.id, data: { data: { ...data, textures: [...hostile, ...Array.from({ length: 4000 }, (_, i) => ({ name: `n${i}` }))], wads: 'no' } }, depth: 0 })
       const s = await mapSource('noscene/maps/level.map')
       expect(s.textures).toEqual([])
-      expect(s.wads).toEqual([])
+      expect([s.wads, s.missingWads, s.unsearchedWads]).toEqual([[], [], []])
       expect(asked.length).toBeLessThanOrEqual(2048 * 5 * 6)
       expect(asked.some((r) => r.endsWith('/n3000.png'))).toBe(false)
       // Whatever was asked stays literal: decoding it once must give no new '..' segment.
@@ -388,7 +412,8 @@ describe('the file page', () => {
 
   it('is what the file page calls', () => {
     const page = fs.readFileSync(path.resolve('src/app/(frontend)/files/[id]/page.tsx'), 'utf8')
-    expect(page).toContain('getFilePagePreview(payload, id)')
+    expect(page).toContain('getFilePageWithLinks(payload, file)')
+    expect(fs.readFileSync(path.resolve('src/preview/filePage.ts'), 'utf8')).toContain('getFilePagePreview(payload, file.id,')
     expect(page).not.toContain('sharedFileAccess')
   })
 })
@@ -424,6 +449,14 @@ describe('FuncGodot texture folder', () => {
     expect(await brickOf(dir)).toBe(want)
   })
 
+  it('marks the images that come from the configured folder, and no others', async () => {
+    const s = await mapSource('one/maps/level.map')
+    const marked = s.textures.map((t) => [t.name, t.configured ?? false] as const)
+    expect(Object.fromEntries(marked)).toEqual({ brick: true, metal: true, only_fallback: false })
+    // A map outside Godot has no configured folder.
+    expect((await mapSource('plain/maps/level.map')).textures.some((t) => t.configured)).toBe(false)
+  })
+
   it('falls back to textures/ when the scene search fails or takes too long, and still previews', async () => {
     const file = await record('one/maps/level.map')
     const brick = async (s: PreviewSource) => (await chosen(s as MapSource))['brick']
@@ -436,6 +469,22 @@ describe('FuncGodot texture folder', () => {
     const started = Date.now()
     expect(await brick(await quakeMapSource(payload, file as never, { access: hanging }, { joinMs: 50 }))).toBe('one/textures/brick.png')
     expect(Date.now() - started).toBeLessThan(3000)
+  })
+
+  it('hands out its scene search for this request only when the search ran to its end', async () => {
+    const run = async (deps: Partial<Parameters<typeof quakeMapSource>[2]> = {}, limits = {}, rel = 'one/maps/level.map') => {
+      const joins: unknown[] = []
+      await quakeMapSource(payload, (await record(rel)) as never, { access, onSceneJoin: (join) => void joins.push(join), ...deps }, limits)
+      return joins
+    }
+    const done = await run()
+    expect(done).toHaveLength(1)
+    expect(done[0]).toMatchObject({ kind: 'func-godot', inProject: true })
+    // A map outside Godot: the search ran, and its answer is that there is nothing to link.
+    expect(await run({}, {}, 'plain/maps/level.map')).toEqual([{ kind: 'not-func-godot' }])
+    // Failed, or stopped at its limit: there is no result to reuse.
+    expect(await run({ access: { ...access, resolveSibling: async () => Promise.reject(new Error('boom')) } })).toEqual([])
+    expect(await run({ access: { ...access, resolveSibling: () => new Promise(() => {}) } }, { joinMs: 50 })).toEqual([])
   })
 
   it('keeps its time limit when queries answer without ever letting a timer run', async () => {
@@ -474,5 +523,188 @@ describe('FuncGodot texture folder', () => {
     const s = await quakeMapSource(payload, file as never, { access: hanging }, { joinMs: 50, totalMs: 100 })
     expect(s).toMatchObject({ kind: 'quake-map', textures: [], texturesIncomplete: true })
     expect(Date.now() - started).toBeLessThan(3000)
+  })
+})
+
+describe('WADs and the palette of a map', () => {
+  const urlOf = async (rel: string) => `/files/${(await record(rel)).id}/raw`
+
+  it('names the WADs found, in list order, the palette file and the WADs that are not there', async () => {
+    const got = await mapSource('q/maps/level.map')
+    expect(got.wads).toEqual([
+      { name: 'first.wad', url: await urlOf('q/textures/first.wad') },
+      { name: 'second.wad', url: await urlOf('q/maps/wads/second.wad') },
+    ])
+    expect(got.paletteUrl).toBe(await urlOf('q/gfx/palette.lmp'))
+    expect(got.missingWads).toEqual(['gone.wad'])
+    // Not a .wad file name: never looked for.
+    expect(got.unsearchedWads).toEqual(['thing.pk3'])
+    expect(got).not.toHaveProperty('wadSearchStopped')
+    expect(got).not.toHaveProperty('paletteUnsearched')
+    // Loose images are still listed: they come after the WADs, in the browser.
+    expect(got.textures.map((t) => t.name)).toEqual(['loose'])
+    // App routes only, and no folder from the map file.
+    expect(JSON.stringify(got)).not.toContain('someone')
+    for (const url of [got.paletteUrl!, ...got.wads.map((w) => w.url)]) expect(url).toMatch(/^\/files\/\d+\/raw$/)
+  })
+
+  it('reads no byte of any file', async () => {
+    read.length = 0
+    await mapSource('q/maps/level.map')
+    expect(read).toEqual([])
+  })
+
+  const isWadSearch = (refs: readonly string[]) => refs.some((r) => /\.(wad|lmp)$/.test(r))
+
+  it('looks for no WAD and no palette for a map that lists none', async () => {
+    const spy = vi.spyOn(access, 'resolveSiblings')
+    try {
+      const got = await mapSource('q/maps/nowad.map')
+      expect(got).toMatchObject({ wads: [], missingWads: [], unsearchedWads: [] })
+      expect(got).not.toHaveProperty('paletteUrl')
+      expect(spy.mock.calls.filter(([, refs]) => isWadSearch(refs))).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('keeps the preview and its loose images when the WAD search fails', async () => {
+    const failing: FileAccess = { ...access, resolveSiblings: (id, refs) => (isWadSearch(refs) ? Promise.reject(new Error('boom')) : access.resolveSiblings(id, refs)) }
+    const got = (await source('q/maps/level.map', { access: failing })) as MapSource
+    expect(got).toMatchObject({ kind: 'quake-map', wads: [], missingWads: [], wadSearchStopped: true, paletteUnsearched: true })
+    expect(got.unsearchedWads).toEqual(['first.wad', 'second.wad', 'gone.wad', 'thing.pk3'])
+    expect(got.textures.map((t) => t.name)).toEqual(['loose'])
+  })
+
+  it('gives the WAD search a part of the time of the request, so that one that hangs leaves loose images theirs', async () => {
+    const hanging: FileAccess = { ...access, resolveSiblings: (id, refs) => (isWadSearch(refs) ? new Promise(() => {}) : access.resolveSiblings(id, refs)) }
+    const file = await record('q/maps/level.map')
+    const started = Date.now()
+    const got = (await quakeMapSource(payload, file as never, { access: hanging }, { totalMs: 2000 })) as MapSource
+    expect(Date.now() - started).toBeLessThan(3000)
+    expect(got).toMatchObject({ kind: 'quake-map', wadSearchStopped: true })
+    expect(got.textures.map((t) => t.name)).toEqual(['loose'])
+  })
+
+  it('searches for WADs inside the time of the request, also when the folder never answers at all', async () => {
+    const dead: FileAccess = { ...access, resolveSiblings: () => new Promise(() => {}) }
+    const file = await record('q/maps/level.map')
+    const started = Date.now()
+    const got = await quakeMapSource(payload, file as never, { access: dead }, { totalMs: 1200 })
+    // Once the request's own time is spent, no second clock may start.
+    expect(Date.now() - started).toBeLessThan(1650)
+    expect(got).toMatchObject({ kind: 'quake-map', wads: [], wadSearchStopped: true })
+  })
+
+  it('flags a WAD that comes after one that was not searched', async () => {
+    const id = (await record('q/maps/level.map')).id
+    const row = (await L.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: String(id) } }, { analyzer: { equals: 'quake-map' } }] }, limit: 1, depth: 0 })).docs[0]!
+    const data = row.data as Record<string, unknown>
+    try {
+      await L.update({ collection: 'file-metadata', id: row.id, data: { data: { ...data, wads: ['first.wad', 'thing.pk3', 'second.wad'] } }, depth: 0 })
+      const got = await mapSource('q/maps/level.map')
+      expect(got.wads.map((w) => [w.name, w.afterUnsearched ?? false])).toEqual([
+        ['first.wad', false],
+        ['second.wad', true],
+      ])
+    } finally {
+      await L.update({ collection: 'file-metadata', id: row.id, data: { data }, depth: 0 })
+    }
+  })
+})
+
+describe('the texture sheet of a .wad file', () => {
+  it('gives an analyzed WAD its own kind, with the palette found from its own folder, and no poster', async () => {
+    const id = (await record('q/textures/first.wad')).id
+    read.length = 0
+    const got = await source('q/textures/first.wad')
+    // This folder belongs to no project, which the source says.
+    expect(got).toEqual({ kind: 'quake-wad', name: 'first.wad', url: `/files/${id}/raw`, fileRecordId: id, paletteUrl: `/files/${(await record('q/gfx/palette.lmp')).id}/raw`, paletteProject: null })
+    expect(isPosterable(got)).toBe(false)
+    expect(read).toEqual([])
+  })
+
+  it('says why not', async () => {
+    expect(await source('q/other/doom.wad')).toEqual({ kind: 'none', reason: 'not analyzed yet, or not a Quake or Half-Life WAD' })
+    expect(await source('q/other/broken.wad')).toEqual({ kind: 'none', reason: expect.stringMatching(/^could not analyse this file: /) })
+    expect(await source('q/textures/first.wad', { access, inCompare: true })).toEqual({ kind: 'none', reason: 'WAD texture sheets are not available in Compare yet' })
+    expect(await source('q/textures/first.wad', {})).toEqual({ kind: 'none', reason: 'preview unavailable' })
+  })
+
+  it('gives no palette when none is found, and says so when the search failed', async () => {
+    const none: FileAccess = { ...access, resolveSiblings: async (_, refs) => refs.map(() => null) }
+    const bare = await source('q/textures/first.wad', { access: none })
+    expect(bare.kind).toBe('quake-wad')
+    expect(bare).not.toHaveProperty('paletteUrl')
+    expect(bare).not.toHaveProperty('paletteUnsearched')
+    const failing: FileAccess = { ...access, resolveSiblings: (id, refs) => (refs.length ? Promise.reject(new Error('boom')) : access.resolveSiblings(id, refs)) }
+    expect(await source('q/textures/first.wad', { access: failing })).toMatchObject({ kind: 'quake-wad', paletteUnsearched: true })
+  })
+
+  it('is given by the file page with file access of its own', async () => {
+    const got = await getFilePagePreview(payload, (await record('q/maps/wads/second.wad')).id)
+    expect(got.kind).toBe('quake-wad')
+  })
+})
+
+/**
+ * The WAD rooms of the packaged-app spec, without a browser: the real source, the real worker session
+ * and the real raw-route answer over the files on disk. Only WebGL and the browser's Worker are not.
+ */
+describe('from the preview source to the textures (the packaged spec’s WAD rooms)', () => {
+  async function loaded(rel: string) {
+    const got = await mapSource(`packaged/${rel}`)
+    const files: Record<string, { bytes: Uint8Array }> = {}
+    for (const url of [...got.wads.map((w) => w.url), ...(got.paletteUrl ? [got.paletteUrl] : [])]) {
+      files[`http://127.0.0.1:9${url}`] = { bytes: fs.readFileSync(path.join(env.root, ...(await relPathOf(url)).split('/'))) }
+    }
+    const route = rawRoute(files)
+    const createWorker = (): WorkerLike => {
+      const worker: WorkerLike = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        terminate() {},
+        postMessage: (message) => void session(message),
+      }
+      const session = createWorkerSession((data) => queueMicrotask(() => worker.onmessage?.({ data } as MessageEvent<QuakeWorkerReply>)), { fetchImpl: route.fetchImpl })
+      return worker
+    }
+    const bytes = new Uint8Array(fs.readFileSync(path.join(env.root, 'packaged', ...rel.split('/'))))
+    const result = await loadMapScene(got, bytes, { signal: new AbortController().signal, baseUrl: 'http://127.0.0.1:9/files/1', createWorker })
+    const colourOf = (name: string) => {
+      const image = result.images.get(result.scene.textures.find((t) => t.name === name)!.source ?? '')
+      return image && isPixelImage(image) ? [...image.pixels.subarray(0, 3)] : null
+    }
+    return { got, result, colourOf }
+  }
+
+  it('finds both WADs and the palette, and gives the colours the packaged spec looks for', async () => {
+    const { got, result, colourOf } = await loaded(WAD_MAP)
+    expect(got.wads.map((w) => w.name)).toEqual(['floors.wad', 'pillars.wad'])
+    expect(got.missingWads).toEqual(['absent.wad'])
+    expect(colourOf('wadfloor')).toEqual(WAD_FLOOR_COLOUR)
+    expect(colourOf('WadPillar')).toEqual(WAD_PILLAR_COLOUR)
+    expect(result.wad!.palette).toBe('used')
+    expect(result.scene.missingTextures).toEqual([])
+    expect([...result.origins.values()].sort()).toEqual(['floors.wad', 'pillars.wad'])
+  })
+
+  it('has no palette in the bare folder, and placeholder colours far from the palette’s', async () => {
+    const { got, result, colourOf } = await loaded(BARE_WAD_MAP)
+    expect(got).not.toHaveProperty('paletteUrl')
+    expect(result.wad!.palette).toBe('none')
+    const placeholder = [...placeholderPalette('wadfloor').rgb.subarray(WAD_FLOOR_INDEX * 3, WAD_FLOOR_INDEX * 3 + 3)]
+    expect(colourOf('wadfloor')).toEqual(placeholder)
+    // The packaged spec tells colours apart with a tolerance of 40 a channel.
+    expect(Math.max(...placeholder.map((v, i) => Math.abs(v - WAD_FLOOR_COLOUR[i]!)))).toBeGreaterThan(80)
+    expect(colourOf('WadPillar'), 'a WAD3 keeps its own colours').toEqual(WAD_PILLAR_COLOUR)
+  })
+
+  it('gives the two floor WADs their sheets, with and without a palette', async () => {
+    expect(await source(`packaged/${WAD2_FILE}`)).toMatchObject({ kind: 'quake-wad', paletteUrl: expect.any(String) })
+    const bare = await source(`packaged/${BARE_WAD2_FILE}`)
+    expect(bare.kind).toBe('quake-wad')
+    expect(bare).not.toHaveProperty('paletteUrl')
   })
 })

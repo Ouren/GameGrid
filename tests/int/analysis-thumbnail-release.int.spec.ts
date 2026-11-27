@@ -88,6 +88,9 @@ async function run(fileId: string | number, analyzer: Analyzer = quakeMapAnalyze
   return report
 }
 
+/** A version newer than the real map analyzer's, so that a stand-in with it runs again. */
+const NEXT = quakeMapAnalyzer.version + 1
+
 /** A stand-in analyzer; bump `version` to make it run again. */
 const stub = (id: string, version: number, thumbnail: boolean, extra: Partial<Analyzer> = {}): Analyzer => ({
   id,
@@ -160,7 +163,7 @@ describe('a map thumbnail', () => {
 
     expect((await run(file!.id)).ran).toEqual(['quake-map'])
     const row = (await rowOf(file!.id))!
-    expect(row).toMatchObject({ analyzerVersion: 2, data: { kind: 'quake-map', thumbnail: 'drawn' } })
+    expect(row).toMatchObject({ analyzerVersion: quakeMapAnalyzer.version, data: { kind: 'quake-map', thumbnail: 'drawn' } })
     expect(row.thumbnailKey).toBe(thumbnailKeyFor(file!.checksum))
     expect(await cache.has(row.thumbnailKey!)).toBe(true)
     expect((await run(file!.id)).skipped).toEqual(['quake-map'])
@@ -216,7 +219,7 @@ describe('removing one map thumbnail never removes another', () => {
     await run(b!.id, stub('other', 1, true))
     expect((await rowOf(b!.id, 'other'))!.thumbnailKey).toBe(a.key)
 
-    await run(a.file.id, stub('quake-map', 3, false))
+    await run(a.file.id, stub('quake-map', NEXT, false))
     expect((await rowOf(a.file.id))!.thumbnailKey).toBeNull()
     expect(await cache.has(a.key)).toBe(true)
 
@@ -229,9 +232,9 @@ describe('removing one map thumbnail never removes another', () => {
     const same = drawable('error reference')
     const a = await drawn('errref/a.map', same)
     const b = await drawn('errref/b.map', same)
-    const broken = stub('quake-map', 3, false, { analyze: async () => Promise.reject(new Error('boom')) })
+    const broken = stub('quake-map', NEXT, false, { analyze: async () => Promise.reject(new Error('boom')) })
     await runAnalysis(deps(broken), b.file.id)
-    await run(a.file.id, stub('quake-map', 3, false))
+    await run(a.file.id, stub('quake-map', NEXT, false))
     expect(await cache.has(a.key)).toBe(true)
   })
 })
@@ -244,7 +247,7 @@ describe('when the thumbnail is never deleted', () => {
 
   it('after an analysis error', async () => {
     const a = await drawn('never/error.map')
-    const broken = stub('quake-map', 3, false, { analyze: async () => Promise.reject(new Error('boom')) })
+    const broken = stub('quake-map', NEXT, false, { analyze: async () => Promise.reject(new Error('boom')) })
     expect((await runAnalysis(deps(broken), a.file.id)).failed).toHaveLength(1)
     await kept(a)
   })
@@ -252,7 +255,7 @@ describe('when the thumbnail is never deleted', () => {
   it.each([false, true])('after a cancel (not applicable: %s)', async (notApplicable) => {
     const a = await drawn(`never/cancel-${notApplicable}.map`)
     const ctrl = new AbortController()
-    const late = stub('quake-map', 3, false, {
+    const late = stub('quake-map', NEXT, false, {
       analyze: async () => {
         ctrl.abort()
         return { tags: [], metadata: {}, notApplicable }
@@ -264,7 +267,7 @@ describe('when the thumbnail is never deleted', () => {
 
   it('after a run cut by the clock', async () => {
     const a = await drawn('never/clock.map')
-    const cut: Analyzer = { ...createQuakeMapAnalyzer({ deadlineMs: 0 }), version: 3 }
+    const cut: Analyzer = { ...createQuakeMapAnalyzer({ deadlineMs: 0 }), version: NEXT }
     const report = await runAnalysis(deps(cut), a.file.id)
     expect(report.failed).toHaveLength(1)
     expect((await rowOf(a.file.id))!.error).toMatch(/time limit/)
@@ -280,7 +283,7 @@ describe('when the thumbnail is never deleted', () => {
         return real()
       },
     })
-    expect((await runAnalysis(deps(stub('quake-map', 3, false), { payload: failing }), a.file.id)).failed).toHaveLength(1)
+    expect((await runAnalysis(deps(stub('quake-map', NEXT, false), { payload: failing }), a.file.id)).failed).toHaveLength(1)
     await kept(a)
   })
 
@@ -292,7 +295,7 @@ describe('when the thumbnail is never deleted', () => {
         return real()
       },
     })
-    const removed = stub('quake-map', 3, false, { analyze: async () => ({ notApplicable: true, tags: [], metadata: {} }) })
+    const removed = stub('quake-map', NEXT, false, { analyze: async () => ({ notApplicable: true, tags: [], metadata: {} }) })
     expect((await runAnalysis(deps(removed, { payload: failing }), a.file.id)).failed).toHaveLength(1)
     await kept(a)
   })
@@ -305,7 +308,7 @@ describe('when the thumbnail is never deleted', () => {
         return real()
       },
     })
-    expect((await runAnalysis(deps(stub('quake-map', 3, false), { payload: failing }), a.file.id)).failed).toHaveLength(1)
+    expect((await runAnalysis(deps(stub('quake-map', NEXT, false), { payload: failing }), a.file.id)).failed).toHaveLength(1)
     expect(await cache.has(a.key)).toBe(true)
   })
 
@@ -319,10 +322,10 @@ describe('when the thumbnail is never deleted', () => {
 
   it('when making the picture failed: the row keeps the old thumbnail', async () => {
     const a = await drawn('never/encode.map')
-    const failed: Analyzer = { ...stub('quake-map', 3, false), analyze: async () => ({ tags: [], metadata: { thumbnail: 'error' }, thumbnailFailed: true }) }
+    const failed: Analyzer = { ...stub('quake-map', NEXT, false), analyze: async () => ({ tags: [], metadata: { thumbnail: 'error' }, thumbnailFailed: true }) }
     await run(a.file.id, failed)
     expect(await cache.has(a.key)).toBe(true)
-    expect(await rowOf(a.file.id)).toMatchObject({ analyzerVersion: 3, thumbnailKey: a.key, data: { thumbnail: 'error' } })
+    expect(await rowOf(a.file.id)).toMatchObject({ analyzerVersion: NEXT, thumbnailKey: a.key, data: { thumbnail: 'error' } })
   })
 
   it('when a cancel arrives while the new row is being written', async () => {
@@ -334,7 +337,7 @@ describe('when the thumbnail is never deleted', () => {
         return real()
       },
     })
-    await runAnalysis(deps(stub('quake-map', 3, false), { payload: cancelling }), a.file.id, { signal: ctrl.signal })
+    await runAnalysis(deps(stub('quake-map', NEXT, false), { payload: cancelling }), a.file.id, { signal: ctrl.signal })
     expect(await cache.has(a.key)).toBe(true)
   })
 
@@ -347,7 +350,7 @@ describe('when the thumbnail is never deleted', () => {
         return real()
       },
     })
-    const removed: Analyzer = { ...stub('quake-map', 3, false), analyze: async () => ({ notApplicable: true, tags: [], metadata: {} }) }
+    const removed: Analyzer = { ...stub('quake-map', NEXT, false), analyze: async () => ({ notApplicable: true, tags: [], metadata: {} }) }
     await runAnalysis(deps(removed, { payload: cancelling }), a.file.id, { signal: ctrl.signal })
     expect(await cache.has(a.key)).toBe(true)
   })
@@ -373,7 +376,7 @@ describe('a failing clean-up never fails the analysis', () => {
         throw new Error('EPERM')
       },
     }
-    expect((await run(a.file.id, stub('quake-map', 3, false), { cache: failing })).ran).toEqual(['quake-map'])
+    expect((await run(a.file.id, stub('quake-map', NEXT, false), { cache: failing })).ran).toEqual(['quake-map'])
     expect(asked).toEqual([a.key])
     expect(await rowOf(a.file.id)).toMatchObject({ thumbnailKey: null, error: null })
   })
@@ -391,7 +394,7 @@ describe('a failing clean-up never fails the analysis', () => {
         return answer()
       },
     })
-    expect((await run(a.file.id, stub('quake-map', 3, false), { payload: failing })).ran).toEqual(['quake-map'])
+    expect((await run(a.file.id, stub('quake-map', NEXT, false), { payload: failing })).ran).toEqual(['quake-map'])
     expect(asked).toBe(1)
     expect(await rowOf(a.file.id)).toMatchObject({ thumbnailKey: null, error: null })
     expect(await cache.has(a.key)).toBe(true)
@@ -409,7 +412,7 @@ describe('the order of writes', () => {
         await cache.delete(key)
       },
     }
-    await run(a.file.id, stub('quake-map', 3, false), { cache: watched })
+    await run(a.file.id, stub('quake-map', NEXT, false), { cache: watched })
     expect(referredAtDelete).toBeNull()
   })
 
@@ -434,7 +437,7 @@ describe('the order of writes', () => {
       },
     })
 
-    const releasing = run(a.file.id, stub('quake-map', 3, false), { payload: paused })
+    const releasing = run(a.file.id, stub('quake-map', NEXT, false), { payload: paused })
     await reached
     const storing = run(b!.id)
     // Long enough for the second run to store, if nothing made it wait.

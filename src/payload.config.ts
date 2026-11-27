@@ -1,3 +1,4 @@
+import type { Client as LibsqlClient } from '@libsql/client'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import path from 'path'
@@ -16,7 +17,8 @@ import { folderSourceHooks, startRuntime } from './runtime'
 import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
-import { singleWriter } from './lib/singleWriter'
+import { recoverFailedStatements } from './lib/recoveringClient'
+import { reportFailedCommits, singleWriter } from './lib/singleWriter'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { auditCollections } from './audits/collections'
 import { taskCollections } from './collections/TaskCollections'
@@ -70,10 +72,16 @@ export default buildConfig({
   }),
   onInit: async (payload) => {
     const client = (payload.db as unknown as { client: Parameters<typeof keepBusyTimeout>[0] & Parameters<typeof singleWriter>[0] }).client
+    // Before the other two wrappers: a connection that a failed statement may have poisoned is
+    // replaced before anything else uses it (a refused write otherwise loses every later one).
+    const synchronous = Number(Object.values((await (client as unknown as LibsqlClient).execute('PRAGMA synchronous')).rows[0]!)[0])
+    recoverFailedStatements(client, { url: DATABASE_URL, pragmas: [`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`, `PRAGMA synchronous = ${synchronous}`] })
     keepBusyTimeout(client, SQLITE_BUSY_TIMEOUT_MS)
     // All write transactions on one reused connection: the client opens a new native connection per
     // transaction and the native module leaks ~160 KB each, which crashed big indexes (0xC0000005).
     if (process.env.GG_SINGLE_WRITER !== 'off') singleWriter(client, { url: DATABASE_URL, busyTimeoutMs: SQLITE_BUSY_TIMEOUT_MS })
+    // Before any transaction, migrations included: Payload otherwise reports a failed COMMIT as success.
+    reportFailedCommits(payload.db)
     // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
     await payload.db.migrate({ migrations: migrations as unknown as Migration[] })
     // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.

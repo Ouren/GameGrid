@@ -1,0 +1,33 @@
+/**
+ * What the app does when its server cannot start. Kept apart from main.ts, without Electron, so it
+ * can be tested.
+ */
+
+export class ServerStoppedError extends Error {
+  constructor(code: number) {
+    super(`the server stopped while starting (exit code ${code})`)
+    this.name = 'ServerStoppedError'
+  }
+}
+
+/**
+ * Resolves with the health answer, or rejects as soon as the server stops. A failed database upgrade
+ * stops the server (Payload exits), and waiting out the health timeout would only hide that.
+ */
+export function healthOrExit<T>(health: Promise<T>, exited: Promise<number>): Promise<T> {
+  return Promise.race([
+    health,
+    exited.then((code): never => {
+      throw new ServerStoppedError(code)
+    }),
+  ])
+}
+
+/** The error box. It names the log, and never quotes it: it can hold paths. */
+export function startupFailure(error: unknown, logFile: string): { title: string; message: string } {
+  const what =
+    error instanceof ServerStoppedError
+      ? 'GameGrid could not start: its server stopped while starting up.\n\nIf this happened while your database was being upgraded, the upgrade step that failed was undone, and GameGrid will not run on a half-upgraded database. A full disk is one possible cause.'
+      : 'GameGrid could not start: its server did not answer.'
+  return { title: 'GameGrid could not start', message: `${what}\n\nDetails are in the log:\n${logFile}` }
+}

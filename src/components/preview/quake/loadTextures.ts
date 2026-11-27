@@ -14,8 +14,8 @@ export const TEXTURE_LOAD_LIMITS = {
   fileBytes: 16 * 1024 * 1024,
   side: QUAKE_LIMITS.textureSide,
   pixels: QUAKE_LIMITS.texturePixels,
-  /** Four bytes per pixel, over all textures of one preview. */
-  totalBytes: 256 * 1024 * 1024,
+  /** Four bytes per pixel, over all textures of one preview: WAD textures are charged to it first. */
+  totalBytes: QUAKE_LIMITS.textureDecodedBytes,
   /** Time for all textures together; what has not arrived by then is left out. */
   allMs: 60_000,
 } as const

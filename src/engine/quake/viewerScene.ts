@@ -7,12 +7,14 @@
  * geometry's origin. That is a turn about X with determinant +1: nothing is mirrored and triangles
  * keep their winding.
  */
-import { numbers, SPAWN_CLASSES, spawnOf, yawOf } from './analyze'
+import { numbers, SPAWN_CLASSES, yawOf } from './analyze'
+import { buildEntityTable, entityBuffers, type EntityTable } from './entities'
 import { buildGeometry } from './geometry'
 import { RANGE_STRIDE, SURFACE, type GeometryBatch, type QuakeGeometry, type Surface } from './geometryTypes'
 import { TEXTURE_OVERFLOW_NAME } from './limits'
 import { parseMap } from './map'
-import { storedName } from './storedText'
+import { buildPickData, type PickData } from './pick'
+import { HIDDEN_PATH, holdsAbsolutePath, shownText, storedFreeText, storedName } from './storedText'
 import { inheritFlags, mapStructure } from './structure'
 import { entitySurface } from './surface'
 import { displayText } from './text'
@@ -25,6 +27,8 @@ export const VIEWER_LIMITS = {
   /** Characters of a layer or group name. */
   nameChars: 200,
   listedMissingTextures: 500,
+  /** Player starts the camera can go to. */
+  spawns: 256,
 } as const
 
 /** Map units per three.js unit. */
@@ -58,6 +62,8 @@ export interface ViewerTexture {
   name: string
   /** The name, among the sizes given, whose picture this texture takes; null when there is none. */
   source: string | null
+  /** Faces of the map file that use it, drawn or not. */
+  faces: number
 }
 
 export interface ViewerItem {
@@ -70,6 +76,13 @@ export interface ViewerItem {
   omitFromExport: boolean
   /** The layer or group entity holding this one, or -1. */
   parent: number
+}
+
+export interface ViewerSpawn {
+  /** The entity's origin: the eye is above it. */
+  position: [number, number, number]
+  /** Degrees from east toward north. */
+  yaw: number
 }
 
 export interface ViewerMarkers {
@@ -96,6 +109,11 @@ export type ViewerNoticeKind =
   | 'markers-truncated'
 
 export interface ViewerScene {
+  /** The world's `message`, as it may be shown; null when there is none or it holds a file path. */
+  title: string | null
+  /** Every layer and group of the file, listed or not. The default layer is not one. */
+  layerCount: number
+  groupCount: number
   positions: Float32Array
   uvs: Float32Array
   /** Per vertex: the linear brightness of its face's direction. */
@@ -120,7 +138,16 @@ export interface ViewerScene {
   items: ViewerItem[]
   itemsTotal: number
   markers: ViewerMarkers
-  spawn: { position: [number, number, number]; yaw: number } | null
+  /** What the crosshair is tested against (pick.ts). */
+  pick: PickData
+  /** What the entity list and the crosshair readout show (entities.ts). */
+  entities: EntityTable
+  /** The map point at the viewer's zero, to give positions back in map units. */
+  origin: [number, number, number]
+  /** Player starts with a usable origin: info_player_start first, then coop, then deathmatch, each in file order. */
+  spawns: ViewerSpawn[]
+  /** The first of `spawns`: where the camera starts. */
+  spawn: ViewerSpawn | null
   /** What to frame: without stray brushes. The markers' box when there is no geometry. */
   framingBounds: Box3 | null
   bounds: Box3 | null
@@ -191,6 +218,20 @@ function markersOf(map: QuakeMap, structure: MapStructure, origin: readonly numb
   }
 }
 
+function spawnsOf(map: QuakeMap, structure: MapStructure, origin: readonly number[]): ViewerSpawn[] {
+  const found: ViewerSpawn[] = []
+  for (const classname of SPAWN_CLASSES) {
+    for (const index of structure.playerStarts) {
+      if (found.length === VIEWER_LIMITS.spawns) return found
+      const start = map.entities[index]!
+      if (start.properties.get('classname') !== classname) continue
+      const at = numbers(start.properties.get('origin') ?? '', 3)
+      if (at) found.push({ position: toThree(at[0]!, at[1]!, at[2]!, origin), yaw: yawOf(start) })
+    }
+  }
+  return found
+}
+
 function boxOfPoints(points: Float32Array): Box3 | null {
   if (points.length === 0) return null
   const box: Box3 = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }
@@ -222,10 +263,14 @@ function outliersOf(geometry: QuakeGeometry): number {
 /** The surfaces that show a texture's picture. */
 const TEXTURED: ReadonlySet<Surface> = new Set<Surface>([SURFACE.normal, SURFACE.moving, SURFACE.liquid, SURFACE.cutout])
 
-export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly ViewerTextureSize[], options: ViewerSceneOptions = {}): ViewerScene {
-  const map = parseMap(bytes)
+/** `input` is the map's bytes, or the map already parsed from them (it is not changed). */
+export function buildViewerScene(input: Uint8Array | QuakeMap, textureSizes: readonly ViewerTextureSize[], options: ViewerSceneOptions = {}): ViewerScene {
+  // Only a parsed map has brushes counted: anything else goes to the parser, which refuses what is not bytes.
+  const map = input && 'brushCount' in input ? input : parseMap(input)
   const structure = mapStructure(map)
 
+  const faceCounts = new Uint32Array(map.textureNames.length)
+  for (const texture of map.faceTexture) faceCounts[texture]!++
   const given = new Map(textureSizes.map((t) => [t.name, t]))
   const sizes = new Float64Array(map.textureNames.length * 2)
   const textures = map.textureNames.map((raw, index): ViewerTexture => {
@@ -236,7 +281,7 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
       sizes[index * 2] = size.width
       sizes[index * 2 + 1] = size.height
     }
-    return { name: stored, source: size ? size.name : null }
+    return { name: stored, source: size ? size.name : null, faces: faceCounts[index]! }
   })
 
   const geometry = buildGeometry(map, structure, { textureSizes: sizes, stop: options.stop, workBudget: options.workBudget })
@@ -287,15 +332,18 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
       entity: item.entity,
       kind: item.kind,
       // Cut first: cleaning a long run of control characters is slow.
-      name: displayText(item.name.slice(0, VIEWER_LIMITS.nameChars)),
+      name: holdsAbsolutePath(item.name) ? HIDDEN_PATH : displayText(item.name.slice(0, VIEWER_LIMITS.nameChars)),
       hidden: item.hidden,
       omitFromExport: item.omitFromExport,
       parent: structure.parents[item.entity]!,
     }),
   )
 
+  const message = storedFreeText(map.entities[structure.roles.indexOf('worldspawn')]?.properties.get('message')).text
+  const layerCount = structure.layersAndGroups.filter((item) => item.kind === 'layer').length
+
   const markers = markersOf(map, structure, origin)
-  const start = spawnOf(structure.playerStarts.map((i) => map.entities[i]!).filter((e) => SPAWN_CLASSES.includes(e.properties.get('classname')!)))
+  const spawns = spawnsOf(map, structure, origin)
 
   let brushesDrawn = 0
   for (const built of geometry.brushBuilt) brushesDrawn += built
@@ -314,7 +362,21 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
   note('outliers', outliersOf(geometry))
   note('markers-truncated', markers.total - markers.entity.length)
 
+  const pick = buildPickData({
+    positions,
+    normals: geometry.normals,
+    indices,
+    ranges,
+    batches,
+    brushCount: map.brushCount,
+    triggerEntity,
+    markerPositions: markers.positions,
+  })
+
   return {
+    title: message?.trim() ? shownText(message).text : null,
+    layerCount,
+    groupCount: structure.layersAndGroups.length - layerCount,
     positions,
     uvs: geometry.uvs,
     shade,
@@ -331,7 +393,11 @@ export function buildViewerScene(bytes: Uint8Array, textureSizes: readonly Viewe
     items,
     itemsTotal: structure.layersAndGroups.length,
     markers,
-    spawn: start ? { position: toThree(...start.origin, origin), yaw: start.yaw } : null,
+    pick,
+    entities: buildEntityTable(map, structure, { brushBounds: geometry.brushBounds, brushBuilt: geometry.brushBuilt, origin }, { unit: VIEWER_UNIT, familyOf, yawOf }),
+    origin: [origin[0]!, origin[1]!, origin[2]!],
+    spawns,
+    spawn: spawns[0] ?? null,
     framingBounds: boxToThree(geometry.framingBounds, origin) ?? boxOfPoints(markers.positions),
     bounds: boxToThree(geometry.bounds, origin) ?? boxOfPoints(markers.positions),
     counts: { entities: map.entities.length, brushes: map.brushCount, brushesDrawn, faces: map.faceCount },
@@ -356,8 +422,9 @@ export function transferListOf(scene: ViewerScene): ArrayBuffer[] {
     markers.family,
     markers.yaw,
     markers.entity,
+    ...Object.values(scene.pick),
   ]
-  return [...new Set(arrays.map((a) => a.buffer as ArrayBuffer))]
+  return [...new Set([...arrays.map((a) => a.buffer as ArrayBuffer), ...entityBuffers(scene.entities)])]
 }
 
 /** What the person has switched on. */

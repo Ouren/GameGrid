@@ -3,6 +3,8 @@
 export type {
   FileStat, FolderSource, ListOptions, MountedRoot, OsKey, RelPath, StorageAdapter, WatchEvent, WatchEventType, WatchHandle, WatchOptions,
 } from './types'
+export { updateProjectSetting } from './projectSettings'
+export type { SettingUpdater } from './projectSettings'
 export { classify } from './classify'
 export type { Classification, FileClass } from './classify'
 export { buildIgnoreMatcher, DEFAULT_IGNORE, loadIgnoreMatcher } from './ignore'

@@ -96,8 +96,8 @@ describe('raw pixels: in-thread and in the real worker bundle', () => {
 })
 
 describe('the analyzer result', () => {
-  it('is version 2', () => {
-    expect(quakeMapAnalyzer.version).toBe(2)
+  it('is version 3', () => {
+    expect(quakeMapAnalyzer.version).toBe(3)
   })
 
   it.each(['inline', 'worker'])('has a 256 px WebP of the raw picture (%s)', async (ranIn) => {
@@ -158,20 +158,20 @@ describe('the analyzer result', () => {
     }
     const short = createQuakeMapAnalyzer({ timeoutMs: 700 })
 
-    it('the first stop notes version 2', async () => {
+    it('the first stop notes version 3', async () => {
       hung()
-      await expect(analyze(simpleMap(), short)).rejects.toThrow(note(2))
+      await expect(analyze(simpleMap(), short)).rejects.toThrow(note(3))
     }, 30_000)
 
     it('a second stop after that note is tooComplex, without a thumbnail', async () => {
       hung()
-      const result = await analyze(simpleMap(), short, note(2))
+      const result = await analyze(simpleMap(), short, note(3))
       expect(result).toEqual({ tags: ['quake', 'quake-map'], metadata: { kind: 'quake-map', tooComplex: true } })
     }, 30_000)
 
-    it('a note left by version 1 does not count', async () => {
+    it('a note left by version 2 does not count', async () => {
       hung()
-      await expect(analyze(simpleMap(), short, note(1))).rejects.toThrow(note(2))
+      await expect(analyze(simpleMap(), short, note(2))).rejects.toThrow(note(3))
     }, 30_000)
   })
 })

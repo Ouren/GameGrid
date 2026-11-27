@@ -35,6 +35,8 @@ export const QUAKE_LIMITS = {
   /** Longest side and most pixels of one texture. */
   textureSide: 4096,
   texturePixels: 4 * 1024 * 1024,
+  /** Decoded RGBA bytes of all textures of one preview (checker beyond). */
+  textureDecodedBytes: 256 * 1024 * 1024,
 } as const
 
 export const TEXTURE_OVERFLOW_NAME = '__gg_overflow'

@@ -18,11 +18,14 @@ import { TagEditor } from '@/components/app/TagEditor'
 import { TaskList } from '@/components/app/TaskList'
 import { loadTaskData } from '@/components/app/serverHelpers'
 import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
+import { QuakeLinks } from '@/components/preview/quake/QuakeLinks'
+import { QuakeLinksLoader } from '@/components/preview/quake/QuakeLinksLoader'
+import { linksRevision } from '@/preview/quakeLinks'
 import { effectiveTags, versionsForFile } from '@/model'
 import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import config from '@/payload.config'
-import { getFilePagePreview } from '@/preview/filePage'
+import { getFilePageWithLinks } from '@/preview/filePage'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,7 +45,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const tasks = await loadTaskData(payload, { fileId: id })
   const isCode = file.class === 'code'
 
-  const [versions, tags, hiddenOverrides, metadata, source] = await Promise.all([
+  const [versions, tags, hiddenOverrides, metadata, { source, links }] = await Promise.all([
     versionsForFile(payload, id),
     effectiveTags(payload, { relationTo: 'files', value: id }),
     payload.find({
@@ -53,7 +56,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       depth: 1,
     }),
     payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
-    isCode ? Promise.resolve(null) : getFilePagePreview(payload, id),
+    getFilePageWithLinks(payload, file),
   ])
   const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
   const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
@@ -190,6 +193,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         ) : null}
         <OpenReveal fileId={id} isCode={isCode} />
       </div>
+      {links && 'view' in links ? <QuakeLinks view={links.view} /> : null}
+      {links && 'finding' in links ? <QuakeLinksLoader key={id} fileId={id} finding={links.finding} revision={linksRevision(file.checksum, metadata.docs)} /> : null}
 
       <FileTabs
         fileId={id}

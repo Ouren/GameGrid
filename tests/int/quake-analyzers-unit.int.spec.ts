@@ -106,8 +106,8 @@ describe('quake analyzers: what they accept', () => {
   const doc = (ext: string) => ({ ext, name: `a.${ext}` }) as unknown as FileDoc
 
   it('by extension, in any case', () => {
-    expect(quakeMapAnalyzer).toMatchObject({ id: 'quake-map', version: 2 })
-    expect(quakeWadAnalyzer).toMatchObject({ id: 'quake-wad', version: 1 })
+    expect(quakeMapAnalyzer).toMatchObject({ id: 'quake-map', version: 3 })
+    expect(quakeWadAnalyzer).toMatchObject({ id: 'quake-wad', version: 2 })
     expect(quakeMapAnalyzer.accepts(doc('map'))).toBe(true)
     expect(quakeMapAnalyzer.accepts(doc('.MAP'))).toBe(true)
     expect(quakeWadAnalyzer.accepts(doc('WAD'))).toBe(true)

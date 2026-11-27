@@ -18,6 +18,7 @@ import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
+import { healthOrExit, startupFailure } from './startup'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
 const HOST = '127.0.0.1'
@@ -26,6 +27,9 @@ const smokeOut = process.env.GG_SMOKE_OUT
 if (process.env.GG_USER_DATA) app.setPath('userData', path.resolve(process.env.GG_USER_DATA))
 
 let server: UtilityProcess | null = null
+/** Resolves with the exit code when the current server process ends. */
+let serverExited: Promise<number> = new Promise(() => undefined)
+const serverLogFile = () => path.join(app.getPath('userData'), 'logs', 'server.log')
 let serverBase = ''
 
 /** Per-launch secret: only this process can ask the server for a file's OS path (/files/:id/os-path). */
@@ -141,6 +145,8 @@ async function startServer(): Promise<string> {
     if (!isBrokerMessage(msg)) return
     void handleBrokerMessage(githubBroker(), msg).then((reply) => server?.postMessage(reply))
   })
+  const child = server
+  serverExited = new Promise((resolve) => child.once('exit', resolve))
   server.on('exit', (code) => {
     log.write(`[main] server exited with code ${code}\n`)
     server = null
@@ -174,7 +180,7 @@ async function checkMarkdownWorker(): Promise<{ ok: boolean; error?: string }> {
 }
 
 async function smoke(base: string): Promise<void> {
-  const health = await waitForHealth(base)
+  const health = await healthOrExit(waitForHealth(base), serverExited)
   const markdownWorker = await checkMarkdownWorker()
   const name = `smoke-${Date.now()}`
   const created = await fetch(`${base}/api/projects`, {
@@ -488,12 +494,17 @@ if (!app.requestSingleInstanceLock()) {
         app.quit()
         return
       }
-      await waitForHealth(base)
+      await healthOrExit(waitForHealth(base), serverExited)
       createWindow(base)
       startPosterLoop(base)
     } catch (err) {
       if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err) }, null, 2))
       console.error(err)
+      // Without this the app would just vanish. Not in smoke mode, which has no one to click it away.
+      if (!smokeOut) {
+        const { title, message } = startupFailure(err, serverLogFile())
+        dialog.showErrorBox(title, message)
+      }
       app.exit(1)
     }
   })

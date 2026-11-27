@@ -1,5 +1,6 @@
 /**
  * Which Godot scenes were built from a FuncGodot map (docs/engines/quake.md §2.9), the live part.
+ * The other direction, from a scene to its maps, is in quakeFuncGodotReverse.ts.
  * The only bytes read are the map's `.map.import`, through FileAccess; everything else comes from
  * the file index and the stored `godot` rows. No code file is ever read. There is no default
  * settings folder and no look at project.godot's settings: a node without settings says so.
@@ -15,7 +16,7 @@ import type { FileDoc } from './types'
 
 const MAP_SUFFIX = '.map'
 const SCENE_EXT = 'tscn'
-const MAX_PROJECT_CLIMB = 32 // as in the godot analyzer
+export const MAX_PROJECT_CLIMB = 32 // as in the godot analyzer
 /** Scene records, and then their rows, held at once. A stored row can be large. */
 const PAGE_SIZE = 50
 
@@ -35,6 +36,7 @@ export interface FuncGodotSceneNode {
 
 export interface FuncGodotScene {
   fileRecordId: string | number
+  relPath: string
   nodes: FuncGodotSceneNode[]
 }
 
@@ -71,6 +73,10 @@ export interface FuncGodotOptions {
    * fed by a timer is not enough there.
    */
   checkpoint?: () => void | Promise<void>
+  /** Told once the map's import file says it is a FuncGodot map. */
+  onFuncGodot?: () => void
+  /** Told of each linked scene as it is found: what a caller keeps when it has to stop early. */
+  onScene?: (scene: FuncGodotScene) => void
 }
 
 const NOT_FUNC_GODOT: FuncGodotJoin = { kind: 'not-func-godot' }
@@ -79,7 +85,7 @@ const NOT_FUNC_GODOT: FuncGodotJoin = { kind: 'not-func-godot' }
 const UNREADABLE = ['error', 'offline']
 
 /** The map's import file as it is on disk now, null when there is none to use. */
-async function readImport({ payload, access }: FuncGodotDeps, map: FileDoc): Promise<string | null | { unreadable: true }> {
+export async function readImport({ payload, access }: FuncGodotDeps, map: FileDoc): Promise<string | null | { unreadable: true }> {
   let sibling: FileDoc | null
   try {
     sibling = await access.resolveSibling(map.id, literalRef(`${map.name}.import`))
@@ -96,7 +102,11 @@ async function readImport({ payload, access }: FuncGodotDeps, map: FileDoc): Pro
     })
     return hidden.docs.length ? { unreadable: true } : null
   }
-  const id = sibling.id
+  return readImportRecord(access, sibling.id)
+}
+
+/** The text of an import file's record; null when it is longer than one can be. */
+export async function readImportRecord(access: FileAccess, id: string | number): Promise<string | null> {
   const bytes = await withoutPaths(async () => {
     try {
       return await access.readBytes(id, MAP_IMPORT_MAX_BYTES)
@@ -109,7 +119,7 @@ async function readImport({ payload, access }: FuncGodotDeps, map: FileDoc): Pro
 }
 
 /** The nearest project.godot above a file: its record, and how many folders up it is. */
-async function projectOf(access: FileAccess, file: FileDoc): Promise<{ id: string; up: number } | null> {
+export async function projectOf(access: FileAccess, file: FileDoc): Promise<{ id: string; up: number } | null> {
   const folders = file.relPath.split('/').length - 1
   const refs = Array.from({ length: Math.min(folders, MAX_PROJECT_CLIMB) + 1 }, (_, k) => '../'.repeat(k) + 'project.godot')
   const found = await access.resolveSiblings(file.id, refs)
@@ -118,8 +128,30 @@ async function projectOf(access: FileAccess, file: FileDoc): Promise<{ id: strin
 }
 
 /** A res:// path as the file it names under a project folder (prefix ends in '/' or is empty). */
-const underProject = (prefix: string, resFile: string): string =>
+export const underProject = (prefix: string, resFile: string): string =>
   (prefix + resFile.slice('res://'.length).split('/').filter((s) => s !== '' && s !== '.').join('/')).normalize('NFC')
+
+/** The folder of a record, ending in '/' or empty. */
+export const folderOf = (d: Pick<FileDoc, 'relPath'>): string => d.relPath.slice(0, d.relPath.lastIndexOf('/') + 1)
+
+export interface ProjectMarkers {
+  /** Folders of the readable project.godot files of a source. */
+  open: string[]
+  /** Folders of those that could not be read: they still mark a project. */
+  closed: string[]
+}
+
+/** Every project.godot of a source, in one query. */
+export async function projectMarkers(payload: Payload, sourceId: string): Promise<ProjectMarkers> {
+  const marked = await payload.find({
+    collection: 'files',
+    where: { and: [{ sourceId: { equals: sourceId } }, { name: { like: 'project.godot' } }, { status: { in: ['present', ...UNREADABLE] } }] },
+    pagination: false,
+    depth: 0,
+  })
+  const markers = (marked.docs as FileDoc[]).filter((d) => d.name.toLowerCase() === 'project.godot' && d.kind === 'file' && d.class !== 'code')
+  return { open: markers.filter((d) => d.status === 'present').map(folderOf), closed: markers.filter((d) => d.status !== 'present').map(folderOf) }
+}
 
 /**
  * A stored settings id is a snapshot. The record must still be there, present, in the same source,
@@ -172,21 +204,13 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
   if (typeof text !== 'string') return { kind: 'import-unreadable' }
   const imported = parseMapImport(text)
   if (imported.kind !== 'func-godot') return NOT_FUNC_GODOT
+  options.onFuncGodot?.()
 
   signal?.throwIfAborted()
   const project = await projectOf(access, map)
   const empty = { kind: 'func-godot' as const, uid: imported.uid, scenes: [] as FuncGodotScene[], unknownScenes: 0 }
-  // Every project.godot of the source, in one query. One that could not be read still marks a
-  // project: what lies below it is not ours to link.
-  const marked = await payload.find({
-    collection: 'files',
-    where: { and: [{ sourceId: { equals: map.sourceId } }, { name: { like: 'project.godot' } }, { status: { in: ['present', ...UNREADABLE] } }] },
-    pagination: false,
-    depth: 0,
-  })
-  const markers = (marked.docs as FileDoc[]).filter((d) => d.name.toLowerCase() === 'project.godot' && d.kind === 'file' && d.class !== 'code')
-  const folderOf = (d: FileDoc) => d.relPath.slice(0, d.relPath.lastIndexOf('/') + 1)
-  const closedFolders = markers.filter((d) => d.status !== 'present').map(folderOf)
+  // One that could not be read still marks a project: what lies below it is not ours to link.
+  const { open: openFolders, closed: closedFolders } = await projectMarkers(payload, map.sourceId)
   // With no readable project above the map, an unreadable one there means the answer is unknown.
   if (!project) return { ...empty, inProject: false, resPath: null, incomplete: closedFolders.some((folder) => map.relPath.startsWith(folder)) }
 
@@ -200,7 +224,7 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
   const below = (folder: string) => folder.length > prefix.length && folder.startsWith(prefix)
   const boundaries = closedFolders.filter(below)
   // Projects of their own inside this one: their scenes are theirs.
-  const nested = markers.filter((d) => d.status === 'present').map(folderOf).filter(below)
+  const nested = openFolders.filter(below)
   if (boundaries.some((folder) => map.relPath.startsWith(folder))) return { ...empty, inProject: false, resPath: null, incomplete: true }
 
   // Scenes whose record is not present are counted as unknown, never left out in silence.
@@ -269,7 +293,9 @@ export async function findFuncGodotScenes({ payload, access }: FuncGodotDeps, ma
           await pause()
           nodes.push(await checkSettings(node))
         }
-        scenes.push({ fileRecordId: scene.id, nodes })
+        const linked = { fileRecordId: scene.id, relPath: scene.relPath, nodes }
+        scenes.push(linked)
+        options.onScene?.(linked)
       }
     }
     if (found.docs.length < limit) break
