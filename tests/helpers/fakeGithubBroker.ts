@@ -28,6 +28,16 @@ export interface MockRepo {
   issues: MockIssue[]
   /** When set, /repos/<fullName>... answers 301 pointing here. */
   renamedTo?: string
+  /** For the fake writer (fakeGithubWriter.ts): the repo's labels (default: those used on its issues). */
+  labels?: string[]
+  /** For the fake writer: the repo's milestones. */
+  milestones?: { number: number; title: string }[]
+  /** For the fake writer: the signed-in person lacks push access, so labels, milestone and assignees are silently dropped (§6.1). */
+  noPush?: boolean
+  /** For the fake writer: logins that can be assigned (default: any). */
+  assignable?: string[]
+  /** For the fake writer: issue numbers whose conversation is locked. */
+  locked?: number[]
 }
 
 const API = 'https://api.github.com'
