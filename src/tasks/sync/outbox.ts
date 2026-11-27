@@ -23,7 +23,9 @@ type Row = { id: number; dependsOn?: number | { id: number } | null }
  * Deletes finished rows last changed more than OUTBOX_KEEP_DAYS ago, in one transaction. It always
  * keeps the row with the highest id, and every row an unfinished row depends on: dependsOn is "set
  * null", so pruning it would make the dependant look like a row with no dependency, and a comment
- * waiting on a create that never happened would then go (File IO's review). Returns how many rows
+ * waiting on a create that never happened would then go (File IO's review). Only direct
+ * dependencies are kept: the sender (outboxPlan's nextToSend) decides from the direct dependency's
+ * state alone and never walks a chain. If that ever changes, keep the whole chain here. Returns how many rows
  * were really deleted: Payload's bulk delete reports a row it couldn't delete in its result's
  * errors instead of throwing.
  */
