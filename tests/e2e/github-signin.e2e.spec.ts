@@ -11,7 +11,8 @@ import os from 'os'
 import path from 'path'
 
 import { decideMockBase } from '../../src/desktop/githubMockBase'
-import { launchApp } from '../helpers/e2eApp'
+import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
+import { buildGitFixture, type GitFixture } from '../helpers/fixturesGit'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -23,6 +24,13 @@ const CLIENT_ID = 'e2e-client-id'
 let server: http.Server
 let mockBase: string
 const seen: { path: string; authorization?: string }[] = []
+/** The commits the mock has for each "owner/name". Any other repository is a 404. */
+const repoCommits: Record<string, unknown[]> = {}
+const commit = (n: number) => ({
+  sha: n.toString(16).padStart(40, 'e'),
+  commit: { message: `Mock commit ${n}`, author: { name: 'Test Author', date: '2026-06-01T00:00:00Z' } },
+  parents: [],
+})
 /** While true, the mock says the code hasn't been entered yet. */
 let keepWaiting = false
 
@@ -101,6 +109,8 @@ test.beforeAll(async () => {
       return send(200, keepWaiting ? { error: 'authorization_pending' } : { access_token: ACCESS, refresh_token: REFRESH, expires_in: 28800 })
     }
     if (route === '/user' && req.headers.authorization === `Bearer ${ACCESS}`) return send(200, { login: 'e2e-user', id: 42 })
+    const commits = /^\/repos\/([^/]+\/[^/]+)\/commits$/.exec(route)?.[1]
+    if (commits && commits in repoCommits) return send(200, repoCommits[commits])
     return send(404, {})
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -279,5 +289,64 @@ test('screens: when the saved sign-in stops working they ask for a new one', asy
   keepWaiting = false
   await page.getByTestId('github-sign-out').click()
   await expect(page.getByTestId('github-sign-in')).toHaveText('Sign in to GitHub')
+})
+
+// ------------------------------------------------------------------ "Check now" says what it found
+
+let fixture: GitFixture | undefined
+test.afterAll(() => fixture?.cleanup())
+
+const result = () => page.getByTestId('github-message')
+const checkNow = () => page.getByTestId('github-refresh').click()
+const CHECKED = /^Checked at .+: /
+type RepoDoc = { id: number; rootRelPath: string }
+const localRepos = async () => ((await (await page.request.get(`${base}/api/git-repos?limit=0&depth=0&sort=rootRelPath`)).json()) as { docs: RepoDoc[] }).docs
+const link = (id: number, githubRepo: string) =>
+  page.evaluate(
+    async ([repoId, name]) => (await fetch(`/git/repos/${repoId}/github`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ githubRepo: name }) })).status,
+    [String(id), githubRepo],
+  )
+
+test('check now: with no linked folder it says there is nothing to check', async () => {
+  await ensureProfile(page, base, 'Default')
+  await openSettings()
+  await signIn()
+  await openSettings()
+  await expect(result()).toHaveAttribute('aria-live', 'polite')
+  await checkNow()
+  await expect(result()).toHaveText(CHECKED)
+  await expect(result()).toContainText('no folders are linked to a GitHub repository yet. Link one on the Sources page.')
+  await shot('settings-check-none')
+})
+
+test('check now: with linked repositories it counts them and the new commits', async () => {
+  test.setTimeout(600_000)
+  fixture = await buildGitFixture()
+  await addFolder(page, base, 'git-fixture', path.dirname(fixture.dir))
+  await waitSettled(page, base)
+  await expect.poll(async () => (await localRepos()).length, { timeout: 120_000, message: 'the git scan to store both checkouts' }).toBe(2)
+  const [first, second] = await localRepos()
+  repoCommits['mock-owner/first'] = [commit(1), commit(2)]
+  repoCommits['mock-owner/second'] = []
+  expect(await link(first!.id, 'mock-owner/first')).toBe(200)
+  expect(await link(second!.id, 'mock-owner/second')).toBe(200)
+
+  await openSettings()
+  await checkNow()
+  await expect(result()).toContainText('2 repositories, 2 new commits.')
+  await expect(result()).toHaveText(CHECKED)
+  await shot('settings-check-some')
+  await checkNow()
+  await expect(result()).toContainText('2 repositories, no new commits.')
+})
+
+test('check now: a repository GitHub cannot show is named, in plain words', async () => {
+  delete repoCommits['mock-owner/second']
+  await openSettings()
+  await checkNow()
+  await expect(result()).toContainText('1 repository, no new commits.')
+  await expect(result()).toContainText('Couldn’t check mock-owner/second: GitHub can’t find it, or your GitHub App isn’t installed on it.')
+  await expect(result()).not.toContainText('not_found')
+  await shot('settings-check-error')
 })
 
