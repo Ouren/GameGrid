@@ -5,7 +5,7 @@
  * Smoke mode (GG_SMOKE_OUT=<file>): no window; does a Payload write/read round trip over HTTP,
  * writes the result as JSON to that file, and quits. Used by scripts/smoke-packaged.mjs.
  */
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -16,9 +16,11 @@ import { createGithubBroker, type MainGithubBroker } from '../src/desktop/github
 import { createClientIdSetting } from '../src/desktop/githubClientId'
 import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
+import { singleWriterEnabled } from '../src/lib/writerMode'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
 import { healthOrExit, startupFailure } from './startup'
+import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
 const HOST = '127.0.0.1'
 const smokeOut = process.env.GG_SMOKE_OUT
@@ -106,6 +108,10 @@ async function waitForHealth(base: string, timeoutMs = 90_000): Promise<Record<s
 }
 
 async function startServer(): Promise<string> {
+  // The server inherits this process's environment. A switch it must refuse is refused here, where
+  // the user can be told: the server would only fail every request until the health wait ran out.
+  singleWriterEnabled({ NODE_ENV: 'production', GG_SINGLE_WRITER: process.env.GG_SINGLE_WRITER })
+
   const userData = app.getPath('userData')
   const logDir = path.join(userData, 'logs')
   fs.mkdirSync(logDir, { recursive: true })
@@ -226,7 +232,8 @@ function startPosterLoop(base: string): void {
   let stopped = false
   app.on('before-quit', () => {
     stopped = true
-    win?.destroy()
+    // This runs twice when the main window holds a quit to save: the second time the window is gone.
+    if (win && !win.isDestroyed()) win.destroy()
   })
 
   const ensureWindow = () => {
@@ -235,7 +242,7 @@ function startPosterLoop(base: string): void {
       show: false,
       width: 512,
       height: 512,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, devTools: !app.isPackaged },
     })
     win.webContents.on('will-navigate', (e, url) => {
       if (!isAppOrigin(url, base)) e.preventDefault()
@@ -317,13 +324,36 @@ function testDisplayArea(): Rectangle | null {
 // The brand icon (not MIT, see assets/brand/LICENSE). dist-electron/ sits beside assets/, packaged or not.
 const APP_ICON = path.join(__dirname, '..', 'assets', 'brand', 'icon.ico')
 
+/** The zoom and full screen keys the default menu used to provide (see windowKeys.ts). */
+function addWindowKeys(win: BrowserWindow): void {
+  win.webContents.on('before-input-event', (event, input) => {
+    const action = windowKeyAction(input)
+    if (!action) return
+    event.preventDefault()
+    if (action === 'full-screen') win.setFullScreen(!win.isFullScreen())
+    else {
+      const level = action === 'zoom-reset' ? 0 : win.webContents.getZoomLevel() + (action === 'zoom-in' ? ZOOM_STEP : -ZOOM_STEP)
+      win.webContents.setZoomLevel(level)
+    }
+  })
+}
+
+/**
+ * Packaged builds have no menu, so no Ctrl+W, reload or DevTools shortcut; dev builds keep Electron's
+ * default one. macOS needs a menu for Quit and the editing keys, so it gets those two only.
+ */
+function setPackagedMenu(): void {
+  if (!app.isPackaged) return
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null)
+}
+
 /** The longest the window waits for the page to finish saving preferences before it closes anyway. */
 const SAVE_ON_CLOSE_MS = 5000
 
 /**
  * Holds the window open until the page has saved what is still waiting (window.ggFlushPrefs, PrefsProvider).
  * Preferences are sent one at a time, so a change made just before quitting could still be queued.
- * Holding a window also holds a quit; closing it afterwards quits through window-all-closed.
+ * Holding a window also holds a quit. Once it has closed, createWindow's "closed" handler quits.
  */
 function saveBeforeClose(win: BrowserWindow, base: string): void {
   let saving = false
@@ -357,8 +387,12 @@ function createWindow(base: string): void {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, 'preload.cjs'),
+      devTools: !app.isPackaged,
     },
   })
+  if (app.isPackaged) addWindowKeys(win)
+  // Closing this window quits. "window-all-closed" alone never fires while the hidden poster window is open.
+  win.on('closed', () => app.quit())
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
     if (!isAppOrigin(url, base)) {
@@ -483,6 +517,9 @@ if (!app.requestSingleInstanceLock()) {
   // Not before-quit: that fires before the windows close, and the page still has to save to the server then.
   app.on('will-quit', () => server?.kill())
 
+  // Before "ready": Electron then never builds its default menu.
+  setPackagedMenu()
+
   void app.whenReady().then(async () => {
     try {
       const base = await startServer()
@@ -495,13 +532,12 @@ if (!app.requestSingleInstanceLock()) {
       createWindow(base)
       startPosterLoop(base)
     } catch (err) {
-      if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err) }, null, 2))
+      const box = startupFailure(err, serverLogFile())
+      // Smoke mode has no one to click a box away, so it records what the box would say.
+      if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err), startupBox: box }, null, 2))
       console.error(err)
-      // Without this the app would just vanish. Not in smoke mode, which has no one to click it away.
-      if (!smokeOut) {
-        const { title, message } = startupFailure(err, serverLogFile())
-        dialog.showErrorBox(title, message)
-      }
+      // Without this the app would just vanish.
+      if (!smokeOut) dialog.showErrorBox(box.title, box.message)
       app.exit(1)
     }
   })
