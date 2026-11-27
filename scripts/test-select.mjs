@@ -39,10 +39,79 @@ export function checkMap(map, specFiles) {
 }
 
 /**
+ * The e2e specs that use a shared test helper, directly or through other helpers. Null means "cannot tell", which
+ * runs everything: a runner config uses it, or nothing names it (so something may load it another way).
+ */
+export function helperUsers(file, tree = readTestTree()) {
+  const name = /^tests\/helpers\/(.+)\.ts$/.exec(file)?.[1]
+  if (!name) return null
+  // Any quoted "…helpers/<name>" or "./<name>" counts, a path in a string included.
+  const mentions = (text, helper) => new RegExp(`(helpers/|['"\`]\\./)${helper.replace(/\./g, '\\.')}(\\.ts)?['"\`]`).test(text)
+  const seen = new Set([name])
+  const specs = new Set()
+  let used = false
+  for (const helper of seen) {
+    for (const [other, text] of tree) {
+      if (!mentions(text, helper)) continue
+      const next = /^tests\/helpers\/(.+)\.ts$/.exec(other)?.[1]
+      if (next) {
+        seen.add(next)
+        continue
+      }
+      if (/^(playwright|vitest)\.(config|setup)\./.test(other)) return null
+      used = true
+      if (specName(other)) specs.add(specName(other))
+    }
+  }
+  return used ? [...specs].sort() : null
+}
+
+/** The text of every file that may use a test helper. */
+function readTestTree() {
+  const found = new Map()
+  for (const f of ['playwright.config.ts', 'vitest.config.mts', 'vitest.setup.ts']) {
+    if (fs.existsSync(f)) found.set(f, fs.readFileSync(f, 'utf8'))
+  }
+  for (const dir of ['tests/helpers', 'tests/e2e', 'tests/int']) {
+    if (!fs.existsSync(dir)) continue
+    for (const f of fs.readdirSync(dir, { recursive: true })) {
+      const file = `${dir}/${String(f).split('\\').join('/')}`
+      // The selection's own test names helpers as sample data.
+      if (file.endsWith('.ts') && file !== 'tests/int/test-select.int.spec.ts') found.set(file, fs.readFileSync(file, 'utf8'))
+    }
+  }
+  return found
+}
+
+/** What one version of the map says about one changed file under no other rule; null if it does not know it. */
+function classify(file, map) {
+  const hit = map.areas.filter((a) => matches(file, a.paths))
+  const noE2e = map.noE2e.filter((n) => matches(file, n.paths))
+  const nothing = { specs: [], allSpecs: false, appChanged: false, packaging: false }
+  if (hit.length) {
+    const mine = [...new Set(hit.flatMap((a) => a.specs))].sort()
+    return {
+      ...nothing,
+      appChanged: true,
+      allSpecs: mine.includes('*'),
+      specs: mine.filter((s) => s !== '*'),
+      why: `e2e: ${mine.includes('*') ? 'every spec' : mine.join(', ')}`,
+    }
+  }
+  if (noE2e.length) return { ...nothing, packaging: noE2e.some((n) => n.package), why: `no e2e: ${noE2e[0].why}` }
+  if (matches(file, map.fallback.paths)) return { ...nothing, appChanged: true, allSpecs: true, why: `e2e: every spec (${map.fallback.why})` }
+  return null
+}
+
+/**
  * @param changes [{ status: 'A'|'M'|'D'|..., file }] since the baseline, or null when there is no usable baseline.
+ * @param oldMap the map as it was at the baseline. Both versions apply, and what either selects runs, so a change
+ *   cannot drop a test of its own files by editing the map.
+ * @param ci GitHub also runs everything for the paths under "ciRunAll".
+ * @param usersOf the e2e specs that use a test helper (helperUsers).
  * @returns what to run, with a reason for every file.
  */
-export function select({ changes, map, full = false, noBaselineReason = 'there is no known passing baseline' }) {
+export function select({ changes, map, oldMap = null, full = false, ci = false, usersOf = helperUsers, noBaselineReason = 'there is no known passing baseline' }) {
   const everything = (why, files = []) => ({
     mode: 'full',
     why,
@@ -55,6 +124,8 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
   if (full) return everything(['a full run was asked for'])
   if (changes === null) return everything([noBaselineReason])
 
+  const maps = oldMap ? [map, oldMap] : [map]
+  const current = new Set(map.areas.flatMap((a) => a.specs))
   const files = []
   const runAll = []
   const specs = new Set()
@@ -69,14 +140,26 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
 
   for (const { status, file } of changes) {
     const note = (why) => files.push({ file, why })
-    if (matches(file, map.runAll)) {
-      runAll.push(`${file} is on the run-everything list`)
+    const everythingFor = (why) => {
+      runAll.push(why)
       note('run everything')
+    }
+    if (maps.some((m) => matches(file, m.runAll))) {
+      everythingFor(`${file} is on the run-everything list`)
       continue
     }
-    for (const rule of map.unitAlways) if (matches(file, rule.when)) for (const t of rule.tests) unitAlways.add(t)
-    if (matches(file, map.lintAll)) allLint = true
-    if (matches(file, map.none)) {
+    if (ci && maps.some((m) => matches(file, m.ciRunAll ?? []))) {
+      everythingFor(`${file} runs everything on GitHub`)
+      continue
+    }
+    // Without the earlier map, a map change could hide what it dropped.
+    if (file === MAP_FILE && !oldMap) {
+      everythingFor(`${file} changed and the earlier map cannot be read`)
+      continue
+    }
+    for (const m of maps) for (const rule of m.unitAlways) if (matches(file, rule.when)) for (const t of rule.tests) unitAlways.add(t)
+    if (maps.some((m) => matches(file, m.lintAll))) allLint = true
+    if (maps.every((m) => matches(file, m.none))) {
       note('docs or repository notes: cheap checks only')
       continue
     }
@@ -93,31 +176,36 @@ export function select({ changes, map, full = false, noBaselineReason = 'there i
       note(deleted ? 'deleted e2e spec' : 'e2e spec: runs itself')
       continue
     }
+    if (file.startsWith('tests/helpers/')) {
+      const users = deleted ? null : usersOf(file)
+      if (users === null) everythingFor(`${file} is a test helper whose users cannot be told`)
+      else {
+        related.add(file)
+        for (const s of users) specs.add(s)
+        note(`test helper: its unit tests, and e2e ${users.join(', ') || 'none'}`)
+      }
+      continue
+    }
 
-    const hit = map.areas.filter((a) => matches(file, a.paths))
-    const noE2e = map.noE2e.filter((n) => matches(file, n.paths))
-    if (!hit.length && !noE2e.length && !matches(file, map.fallback.paths)) {
-      runAll.push(`${file} is not covered by ${MAP_FILE}`)
-      note('unmapped: run everything')
+    const mine = classify(file, map)
+    const theirs = oldMap ? classify(file, oldMap) : null
+    // Unknown to either version of the map runs everything: the new one cannot make a path known by itself.
+    if (!mine || (oldMap && !theirs && !matches(file, oldMap.none))) {
+      everythingFor(`${file} is not covered by ${MAP_FILE}${mine ? ' as it was at the baseline' : ''}`)
       continue
     }
     // A deleted source cannot be traced through the import graph any more.
     if (deleted) allUnit = true
     else related.add(file)
-    if (hit.length) {
-      appChanged = true
-      const mine = [...new Set(hit.flatMap((a) => a.specs))].sort()
-      if (mine.includes('*')) allSpecs = true
-      for (const s of mine) if (s !== '*') specs.add(s)
-      note(`e2e: ${mine.includes('*') ? 'every spec' : mine.join(', ')}`)
-    } else if (noE2e.length) {
-      if (noE2e.some((n) => n.package)) packaging = true
-      note(`no e2e: ${noE2e[0].why}`)
-    } else {
-      appChanged = true
-      allSpecs = true
-      note(`e2e: every spec (${map.fallback.why})`)
+    for (const found of [mine, theirs]) {
+      if (!found) continue
+      if (found.appChanged) appChanged = true
+      if (found.allSpecs) allSpecs = true
+      if (found.packaging) packaging = true
+      // A spec that is gone cannot be run.
+      for (const s of found.specs) if (current.has(s)) specs.add(s)
     }
+    note(mine.why)
   }
 
   if (runAll.length) return everything(runAll, files)
@@ -174,6 +262,16 @@ export function changesSince(base, { workingTree = false } = {}) {
 }
 
 export const loadMap = () => JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'))
+
+/** The map as it was at a commit, or null if it cannot be read. */
+export function mapAt(commit) {
+  const text = commit ? git(['show', `${commit}:${MAP_FILE}`]) : null
+  try {
+    return text === null ? null : JSON.parse(text)
+  } catch {
+    return null
+  }
+}
 
 /** Every spec under tests/e2e, subfolders included: Playwright collects them all. */
 export const listSpecs = (root = 'tests/e2e') =>
@@ -287,7 +385,7 @@ async function ciMain() {
   const specs = listSpecs()
   const problems = checkMap(map, specs)
   if (problems.length) throw new Error(problems.join('\n'))
-  const sel = select({ changes: full ? [] : changesSince(picked.base), map, full, noBaselineReason: picked.why })
+  const sel = select({ changes: full ? [] : changesSince(picked.base), map, oldMap: mapAt(picked.base), full, ci: true, noBaselineReason: picked.why })
 
   const e2eNote = release
     ? 'A major version tag: the whole e2e suite runs here, and it blocks.'
