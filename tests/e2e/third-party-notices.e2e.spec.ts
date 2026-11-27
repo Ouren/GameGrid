@@ -49,6 +49,12 @@ test('the packaged app ships and serves the third-party notices', async () => {
     // Next's own copies of other packages are listed, and the MPL image generator GameGrid does not use is gone.
     expect(text).toContain('\n=== next/dist/compiled/semver@')
     expect(text).toContain('attached to the same GitHub Release')
+    expect(text).toContain('  cairo 1.18.6 (Mozilla Public License 1.1): cairo-1.18.6.tar.xz')
+    // Payload's image route is off: it must refuse, not fail on the generator the build deleted.
+    const og = await page.request.get(`${base}/api/og?title=GameGrid`)
+    expect(og.status()).toBe(400)
+    expect(await og.json()).toEqual({ error: 'Open Graph images are disabled' })
+    expect(await (await page.request.get(`${base}/admin`)).text()).not.toContain('/api/og')
     const server = path.join(path.dirname(packagedExecutable()), 'resources', 'server')
     expect(fs.existsSync(path.join(server, 'node_modules', 'next', 'dist', 'compiled', '@vercel', 'og'))).toBe(false)
     expect(text).toBe(fs.readFileSync(path.join(server, 'THIRD_PARTY_NOTICES.txt'), 'utf8'))

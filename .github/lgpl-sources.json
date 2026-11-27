@@ -1,9 +1,11 @@
 {
   "about": [
-    "The corresponding source of the LGPL libraries inside the libvips that @img/sharp-win32-x64 ships.",
+    "The corresponding source of the copyleft libraries inside the libvips that @img/sharp-win32-x64 ships:",
+    "the LGPL ones and cairo, used under the MPL. The file keeps its first name.",
     "The release job downloads these (scripts/lgpl-sources.mjs, CI only) and attaches them to the GitHub Release.",
     "Update it with every sharp upgrade: the build stops while a version here differs from sharp's versions.json.",
     "Component checksums are the ones the build recipes of build-win64-mxe and its MXE branch state (read 2026-11-27).",
+    "cairo's, from build-win64-mxe's overrides.mk, also matches the .sha256sum file cairographics.org publishes.",
     "The build scripts and patches (recipes) are pinned to commits, read from the GitHub API on 2026-11-27.",
     "v1.3.4 and v8.18.7 are the commits of those tags. The build only names the MXE branch llvm-mingw-20260924:",
     "c36160b was its head, with no later commit dated before the build. That is inferred; the build records no commit.",
@@ -14,6 +16,7 @@
   "sharpLibvipsTag": "v1.3.4",
   "buildTag": "v8.18.7",
   "components": [
+    { "key": "cairo", "version": "1.18.6", "file": "cairo-1.18.6.tar.xz", "sha256": "1c767308174337a74694da0f3ec069c271452163a1ef4540964c50c301f157d4", "url": "https://cairographics.org/releases/cairo-1.18.6.tar.xz" },
     { "key": "vips", "version": "8.18.7", "file": "vips-8.18.7.tar.xz", "sha256": "5baaead3b0bb20ffdb9e9ff09aa9fda08620923df77b63b436654cb5e0b3bf94", "url": "https://github.com/libvips/libvips/releases/download/v8.18.7/vips-8.18.7.tar.xz" },
     { "key": "glib", "version": "2.90.0", "file": "glib-2.90.0.tar.xz", "sha256": "17d15cac2af80a33271127408e0abc2748eb297c595c2a26409e81e14e7d1b8f", "url": "https://download.gnome.org/sources/glib/2.90/glib-2.90.0.tar.xz" },
     { "key": "pango", "version": "1.58.2", "file": "pango-1.58.2.tar.xz", "sha256": "342385b6ca3b7c73455d7c80a13b7dbe4489e00bc3bd4c5bd6ed4dce421e374a", "url": "https://download.gnome.org/sources/pango/1.58/pango-1.58.2.tar.xz" },

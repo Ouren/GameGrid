@@ -13,7 +13,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const NOTICES_NAME = 'THIRD_PARTY_NOTICES.txt'
-/** The source archives of the LGPL libraries, which the release job attaches to the release. */
+/** The source archives of the copyleft libraries (LGPL, MPL) inside libvips, which the release job attaches to the release. */
 export const SOURCES_FILE = '.github/lgpl-sources.json'
 export const noticesPath = (root) => path.join(root, '.next', 'standalone', NOTICES_NAME)
 /** Where the esbuild scripts leave their metafiles. */
@@ -243,23 +243,49 @@ function entryText(e) {
 /** The names versions.json uses for the libraries sharp's README lists under another name. */
 const VERSION_KEY = { libexif: 'exif', libheif: 'heif', librsvg: 'rsvg', libvips: 'vips' }
 
+/** Terms that come with a duty to give the source. */
+const COPYLEFT = /\b(AGPL|LGPL|GPL|MPL|EPL|CDDL)|Mozilla Public|General Public|Eclipse Public|Common Development and Distribution/i
+/** The other terms sharp's README may name. A new one stops the build until somebody has read it. */
+const PERMISSIVE = new Set([
+  'MIT License', 'BSD 2-Clause', 'BSD 3-Clause', 'New BSD License', 'Alliance for Open Media Patent License 1.0',
+  'zlib License', 'IJG License', 'fontconfig License', 'freetype License', 'libpng License', 'libtiff License',
+])
+
+/** The library table of a sharp binary package's README: each library and the terms it is used under. */
+function libraryTable(readme) {
+  const rows = [...readme.matchAll(/^\|([^|\n]+)\|([^|\n]+)\|[ \t]*\r?$/gm)].map((m) => ({ name: m[1].trim(), terms: m[2].trim() }))
+  const libraries = rows.filter((r) => r.name !== 'Library' && !/^:?-+:?$/.test(r.name))
+  if (!libraries.length) throw new Error('no library table found in the sharp README: its format may have changed')
+  return libraries
+}
+
 /**
- * The LGPL libraries of a sharp binary package, each with the version it ships and its source archive. Stops
- * unless every one is in the source list at that very version: a sharp upgrade must update the list.
+ * The copyleft libraries of a sharp binary package, each with the version it ships and its source archive.
+ * Stops on terms it does not know, and unless every copyleft library is in the source list at that very
+ * version: a sharp upgrade must update the list.
  */
-export function lgplComponents(readme, versions, sources) {
-  const names = [...readme.matchAll(/^\|\s*([\w.-]+)\s*\|\s*LGPL[^|]*\|/gm)].map((m) => m[1])
-  if (!names.length) throw new Error('no LGPL library found in the sharp README: its format may have changed')
-  return names.map((name) => {
+export function copyleftComponents(readme, versions, sources) {
+  const found = []
+  for (const { name, terms } of libraryTable(readme)) {
+    const plain = terms.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\(BSD-like\)/g, '').trim()
+    if (!COPYLEFT.test(plain)) {
+      const unknown = plain.split(/\s*[+,]\s*/).find((t) => !PERMISSIVE.has(t.trim()))
+      if (unknown !== undefined) throw new Error(`${name} is used under terms this build does not know: "${unknown}"`)
+      continue
+    }
     const key = VERSION_KEY[name] ?? name
     const version = versions[key]
-    if (!version) throw new Error(`versions.json names no version for the LGPL library ${name}`)
+    if (!version) throw new Error(`versions.json names no version for the copyleft library ${name}`)
     const source = sources.components.find((c) => c.key === key)
     if (!source || source.version !== version) {
-      throw new Error(`${SOURCES_FILE} has no source for ${name} ${version}: update it for this sharp version`)
+      throw new Error(`${SOURCES_FILE} has no source for ${name} ${version} (${plain}): update it for this sharp version`)
     }
-    return { name, version, file: source.file }
-  })
+    found.push({ name, terms: plain, version, file: source.file })
+  }
+  if (!found.some((c) => c.name === 'libvips')) {
+    throw new Error('the sharp README does not list libvips under copyleft terms: its format may have changed')
+  }
+  return found
 }
 
 /** libvips and the libraries inside it: LGPL (which builds on the GPL) and MPL. */
@@ -271,7 +297,7 @@ function libvipsText(sharp, sources) {
   if (sources.package !== sharp.id) {
     throw new Error(`${SOURCES_FILE} is for ${sources.package}, but ${sharp.id} ships: update it`)
   }
-  const components = lgplComponents(read('README.md'), JSON.parse(read('versions.json')), sources)
+  const components = copyleftComponents(read('README.md'), JSON.parse(read('versions.json')), sources)
   return [
     '#### libvips and the libraries built into it ####',
     '',
@@ -282,9 +308,9 @@ function libvipsText(sharp, sources) {
     'under the Mozilla Public License 1.1. All three texts follow.',
     '',
     `Source code. The binary is the one of sharp-libvips release ${sources.sharpLibvipsTag}, built with`,
-    `build-win64-mxe ${sources.buildTag}. The source archives of these LGPL libraries, at the versions that`,
-    'ship, are attached to the same GitHub Release as the GameGrid installer:',
-    ...components.map((c) => `  ${c.name} ${c.version}: ${c.file}`),
+    `build-win64-mxe ${sources.buildTag}. The source archives of these libraries under copyleft terms, at the`,
+    'versions that ship, are attached to the same GitHub Release as the GameGrid installer:',
+    ...components.map((c) => `  ${c.name} ${c.version} (${c.terms}): ${c.file}`),
     'The build scripts, with the patches they apply, are attached there too:',
     ...sources.recipes.map((r) => `  ${r.file}`),
     '',
@@ -342,26 +368,65 @@ export function entrySection(text, id) {
   return text.slice(start + 1, end < 0 ? undefined : end)
 }
 
-const NEXT_OG = /(\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](next\/og|next\/dist\/compiled\/@vercel\/og|@vercel\/og)\b/
+const NEXT_OG = /(\bfrom\s+|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](next\/og(\.js)?|next\/dist\/compiled\/@vercel\/og[^'"]*|@vercel\/og)['"]/
+/** In built chunks only a call or the generator's own path counts: Next's error messages quote `from "next/og"`. */
+const BUILT_OG = /next\/dist\/compiled\/@vercel\/og|\b(require|import)\s*\(\s*['"](next\/og(\.js)?|@vercel\/og)['"]/
+const CODE = /\.(m?[jt]sx?|cjs)$/
+/** The one dependency file allowed to import next/og: Payload's image route, while the config turns it off. */
+export const PAYLOAD_OG_ROUTE = '@payloadcms/next/dist/routes/rest/og/index.js'
+const PAYLOAD_OG_GUARD = "config.admin.meta.defaultOGImageType === 'off'"
+const OG_OFF = /^(?![ \t]*(\/\/|\*))[^\n]*\bdefaultOGImageType:\s*'off'/m
+
+/** The code files under a folder that match, as paths from `base`. `skip` decides which folders to leave out. */
+function importers(base, dir, pattern, skip = () => false) {
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) return skip(p, e.name) ? [] : importers(base, p, pattern, skip)
+    return CODE.test(e.name) && pattern.test(fs.readFileSync(p, 'utf8')) ? [path.relative(base, p).split(path.sep).join('/')] : []
+  })
+}
+
+/** Our own files that import next/og. */
+export const nextOgImports = (root) => ['src', 'electron'].flatMap((name) => importers(root, path.join(root, name), NEXT_OG))
+
+/** Whether Payload's route answers without next/og: the config turns it off, and the route still obeys that. */
+function payloadOgDisabled(root) {
+  const read = (...parts) => {
+    const file = path.join(root, ...parts)
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  }
+  return OG_OFF.test(read('src', 'payload.config.ts')) && read('node_modules', PAYLOAD_OG_ROUTE).includes(PAYLOAD_OG_GUARD)
+}
 
 /**
- * Our own files that import next/og. The build deletes its MPL image generator (prepare-standalone.mjs), so
- * such an import would break in the app, and putting the generator back needs a license decision.
+ * Why next/og, whose MPL image generator the build deletes (prepare-standalone.mjs), could still be reached.
+ * Next bundles dependencies into chunks without saying whose code is whose, so two things are checked: which
+ * production dependencies import it (only one that depends on Next can), and whether the shipped server still
+ * refers to it. The only accepted user is Payload's route, while it is turned off.
  */
-export function nextOgImports(root) {
-  const found = []
-  const walk = (dir) => {
-    if (!fs.existsSync(dir)) return
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const p = path.join(dir, e.name)
-      if (e.isDirectory()) walk(p)
-      else if (/\.(m?[jt]sx?|cjs)$/.test(e.name) && NEXT_OG.test(fs.readFileSync(p, 'utf8'))) {
-        found.push(path.relative(root, p).split(path.sep).join('/'))
+export function nextOgProblems(root) {
+  const problems = nextOgImports(root).map((f) => `${f} imports next/og, which the build removes (docs/third-party-notices.md)`)
+  const disabled = payloadOgDisabled(root)
+  for (const { dir, pkg } of productionPackages(root)) {
+    if (pkg.name === 'next' || !(pkg.dependencies?.next || pkg.peerDependencies?.next)) continue
+    for (const file of importers(path.join(root, 'node_modules'), dir, NEXT_OG, (_, name) => name === 'node_modules')) {
+      if (file !== PAYLOAD_OG_ROUTE) problems.push(`the dependency file ${file} imports next/og, which the build removes`)
+      else if (!disabled) {
+        problems.push("Payload's /api/og imports next/og and is not off: keep admin.meta.defaultOGImageType: 'off' in src/payload.config.ts")
       }
     }
   }
-  for (const name of ['src', 'electron']) walk(path.join(root, name))
-  return found
+  const standalone = path.join(root, '.next', 'standalone')
+  const isNext = (p) => path.basename(path.dirname(p)) === 'node_modules' && readPackage(p)?.name === 'next'
+  const shipped = [
+    ...importers(root, path.join(standalone, 'node_modules'), NEXT_OG, isNext),
+    ...importers(root, path.join(standalone, '.next', 'server'), BUILT_OG),
+  ]
+  if (shipped.length && !disabled) {
+    problems.push(`the shipped server refers to next/og (${shipped[0]}) while Payload's /api/og is not off`)
+  }
+  return problems
 }
 
 /** Why the notices file of this build cannot be shipped. An empty list means it can. */
@@ -369,7 +434,7 @@ export function noticeProblems(root) {
   const file = noticesPath(root)
   if (!fs.existsSync(file)) return [`${NOTICES_NAME} is missing: run "npm run build"`]
   const have = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-  const problems = nextOgImports(root).map((f) => `${f} imports next/og, which the build removes (docs/third-party-notices.md)`)
+  const problems = nextOgProblems(root)
   for (const id of shippedPackages(root).keys()) {
     if (!entrySection(have, id)) problems.push(`${NOTICES_NAME} has no entry for the shipped package ${id}`)
   }

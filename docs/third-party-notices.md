@@ -14,9 +14,14 @@ Next bundles libraries into its own chunks and does not say which, so the list i
 - plus anything the Next tracer copied, or esbuild bundled into `dist-electron` and the workers, from outside that set.
 
 Every `package.json` in the shipped server counts, at any depth, so the copies Next carries under `next/dist/compiled`
-are listed too, named after their place and Next's version. `@vercel/og` (MPL, used only by `next/og`, which GameGrid
-does not use) is deleted from the build by `scripts/prepare-standalone.mjs`. Packaging and `check:licenses` fail if a
-file in `src/` or `electron/` imports `next/og`.
+are listed too, named after their place and Next's version.
+
+`@vercel/og` (MPL), the image generator behind `next/og`, is deleted from the build by `scripts/prepare-standalone.mjs`.
+GameGrid draws no such images, but Payload ships a route that does, `GET /api/og`. `src/payload.config.ts` turns it off
+(`admin.meta.defaultOGImageType: 'off'`): it answers 400, and admin pages stop linking to it. Packaging and
+`check:licenses` fail if that setting goes, if Payload's route stops obeying it, if a file in `src/` or `electron/`, or
+another production dependency that depends on Next, imports `next/og`, or if the shipped server refers to it while the
+route is on. Next puts dependencies into shared chunks, so the shipped server alone does not show whose import it is.
 
 A test requires every runtime import in `src/` and `electron/` to be a production dependency, so that a library the
 app imports directly cannot be missing from the list. Code that a dependency had already bundled into its own
@@ -29,13 +34,14 @@ standard text of its declared license from `scripts/license-texts/`, labelled as
 there is no standard text for it, the build fails.
 
 libvips (inside sharp's binary package) also gets that package's list of bundled libraries, their versions, the names
-of the LGPL source archives, and the full LGPL-3.0, GPL-3.0 and MPL-1.1 texts. Those three were copied from
+of the source archives of its copyleft libraries, and the full LGPL-3.0, GPL-3.0 and MPL-1.1 texts. Those three were copied from
 `LICENSES.chromium.html`, which Electron ships.
 
-## LGPL source code
+## Copyleft source code
 
-`.github/lgpl-sources.json` lists, for each LGPL library in `versions.json`, the source archive of the version that
-ships, with the SHA-256 its build recipe states, and the three archives of build scripts and patches, each pinned to a
+Every library in sharp's README table that is under copyleft terms (LGPL, and cairo under the MPL) needs a source
+entry; GPL, EPL and CDDL terms would too. Terms the build does not know stop it. `.github/lgpl-sources.json` (named
+before cairo joined it) lists, for each, the source archive of the version that ships, with the SHA-256 its build recipe states, and the three archives of build scripts and patches, each pinned to a
 commit. The release job runs `scripts/lgpl-sources.mjs`, which downloads them (only in GitHub Actions) and fails unless
 every archive, build scripts included, matches the checksum in the list. The draft release gets them next to the
 installer.

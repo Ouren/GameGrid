@@ -1,4 +1,4 @@
-// Downloads the source archives of the LGPL libraries in the shipped libvips, for the release job to attach to
+// Downloads the source archives of the copyleft libraries (LGPL, and cairo under the MPL) in the shipped libvips, for the release job to attach to
 // the GitHub Release (.github/lgpl-sources.json, docs/third-party-notices.md). It runs only in GitHub Actions.
 //   node scripts/lgpl-sources.mjs [--out release/lgpl-sources]
 import { createHash } from 'node:crypto'
@@ -6,11 +6,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { lgplComponents, SOURCES_FILE } from './third-party-notices.mjs'
+import { copyleftComponents, SOURCES_FILE } from './third-party-notices.mjs'
 
 const SHARP = path.join('node_modules', '@img', 'sharp-win32-x64')
 
-/** The source list, checked against the installed sharp binary: its version and every LGPL library's. */
+/** The source list, checked against the installed sharp binary: its version and every copyleft library's. */
 export function checkedSources(root) {
   const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8')
   const sources = JSON.parse(read(SOURCES_FILE))
@@ -18,7 +18,7 @@ export function checkedSources(root) {
   if (sources.package !== `${pkg.name}@${pkg.version}`) {
     throw new Error(`${SOURCES_FILE} is for ${sources.package}, but ${pkg.name}@${pkg.version} is installed`)
   }
-  lgplComponents(read(SHARP, 'README.md'), JSON.parse(read(SHARP, 'versions.json')), sources)
+  copyleftComponents(read(SHARP, 'README.md'), JSON.parse(read(SHARP, 'versions.json')), sources)
   return sources
 }
 

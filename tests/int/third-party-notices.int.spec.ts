@@ -10,7 +10,7 @@ import { handleThirdPartyNotices } from '../../src/runtime/notices'
 import afterPack from '../../scripts/after-pack.mjs'
 import { checkedSources, downloadSources } from '../../scripts/lgpl-sources.mjs'
 import {
-  bundlesDir, collect, entrySection, generate, lgplComponents, nextOgImports, noticeProblems, noticesPath, packageDirOf, shippedPackages,
+  bundlesDir, collect, entrySection, generate, copyleftComponents, nextOgImports, nextOgProblems, noticeProblems, PAYLOAD_OG_ROUTE, noticesPath, packageDirOf, shippedPackages,
 } from '../../scripts/third-party-notices.mjs'
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person.'
@@ -79,25 +79,33 @@ describe('third-party notices', () => {
   const sharpBinary = (versions: string) =>
     addPackage('.next/standalone/node_modules/@img/sharp-win32-x64', { name: '@img/sharp-win32-x64', version: '1.0.0', license: 'Apache-2.0 AND LGPL-3.0-or-later' }, {
       LICENSE: 'Apache License',
-      'README.md': '| cairo | Mozilla Public License 1.1 |\n| glib | LGPLv3 |\n| libvips       | LGPLv3  |',
+      'README.md': '| cairo | Mozilla Public License 1.1 |\n| expat | MIT License |\n| glib | LGPLv3 |\n| libvips       | LGPLv3  |',
       'versions.json': versions,
     })
-  const sourceList = (glib = '2.0.0') =>
+  const sourceList = (glib = '2.0.0', cairo = true) =>
     write('.github/lgpl-sources.json', JSON.stringify({
       package: '@img/sharp-win32-x64@1.0.0', sharpLibvipsTag: 'v9.9.9', buildTag: 'v8.0.0',
-      components: [{ key: 'glib', version: glib, file: `glib-${glib}.tar.xz` }, { key: 'vips', version: '8.0.0', file: 'vips-8.0.0.tar.xz' }],
+      components: [
+        ...(cairo ? [{ key: 'cairo', version: '1.2.0', file: 'cairo-1.2.0.tar.xz' }] : []),
+        { key: 'glib', version: glib, file: `glib-${glib}.tar.xz` },
+        { key: 'vips', version: '8.0.0', file: 'vips-8.0.0.tar.xz' },
+      ],
       recipes: [{ file: 'build-scripts.tar.gz' }],
     }))
 
+  const VERSIONS = '{"cairo":"1.2.0","glib":"2.0.0","vips":"8.0.0"}'
+
   it('writes the full LGPL, GPL and MPL texts for the libvips that sharp ships, and where its source is', () => {
-    sharpBinary('{"glib":"2.0.0","vips":"8.0.0"}')
+    sharpBinary(VERSIONS)
     sourceList()
     const { text } = generate(root)
     expect(text).toContain('| cairo | Mozilla Public License 1.1 |')
-    expect(text).toContain('{"glib":"2.0.0","vips":"8.0.0"}')
+    expect(text).toContain(VERSIONS)
     expect(text).toContain('sharp-libvips release v9.9.9')
     expect(text).toContain('attached to the same GitHub Release as the GameGrid installer')
-    expect(text).toContain('  glib 2.0.0: glib-2.0.0.tar.xz\n  libvips 8.0.0: vips-8.0.0.tar.xz')
+    expect(text).toContain(
+      '  cairo 1.2.0 (Mozilla Public License 1.1): cairo-1.2.0.tar.xz\n  glib 2.0.0 (LGPLv3): glib-2.0.0.tar.xz\n  libvips 8.0.0 (LGPLv3): vips-8.0.0.tar.xz',
+    )
     expect(text).toContain('  build-scripts.tar.gz')
     expect(text).toContain('You may replace them with your own build')
     // A line from the end of each, so that a cut-off text fails.
@@ -107,12 +115,36 @@ describe('third-party notices', () => {
     expect(text).toContain('EXHIBIT A -Mozilla Public License.')
   })
 
-  it('stops when the source list names another version of an LGPL library than the one that ships', () => {
-    sharpBinary('{"glib":"2.0.0","vips":"8.0.0"}')
+  it('stops when the source list names another version of a copyleft library than the one that ships', () => {
+    sharpBinary(VERSIONS)
     sourceList('1.9.0')
     expect(() => generate(root)).toThrow('has no source for glib 2.0.0')
-    sharpBinary('{"vips":"8.0.0"}')
-    expect(() => generate(root)).toThrow('names no version for the LGPL library glib')
+    sharpBinary('{"cairo":"1.2.0","vips":"8.0.0"}')
+    expect(() => generate(root)).toThrow('names no version for the copyleft library glib')
+  })
+
+  it('stops when an MPL library has no source entry', () => {
+    sharpBinary(VERSIONS)
+    sourceList('2.0.0', false)
+    expect(() => generate(root)).toThrow('has no source for cairo 1.2.0 (Mozilla Public License 1.1)')
+  })
+
+  const row = (terms: string) => `| Library | Used under the terms of |\n|---|---|\n| planted | ${terms} |\n| libvips | LGPLv3 |`
+  const vipsOnly = { components: [{ key: 'vips', version: '8.0.0', file: 'vips.tar.xz' }] }
+
+  it.each(['MPL 2.0', 'Mozilla Public License 1.1', 'GPLv2', 'LGPL 2.1', 'AGPLv3', 'EPL-2.0', 'Eclipse Public License 2.0', 'CDDL 1.1', 'MIT License + GPLv3'])(
+    'needs a source for a planted copyleft row: %s',
+    (terms) => {
+      expect(() => copyleftComponents(row(terms), { planted: '1.0', vips: '8.0.0' }, vipsOnly)).toThrow('has no source for planted 1.0')
+    },
+  )
+
+  it('stops on terms it does not know, and accepts the permissive ones', () => {
+    for (const terms of ['Server Side Public License', 'MIT License + Commons Clause', '[Custom](https://example.invalid/l) (BSD-like)']) {
+      expect(() => copyleftComponents(row(terms), { vips: '8.0.0' }, vipsOnly)).toThrow('terms this build does not know')
+    }
+    const fine = row('[zlib License, IJG License, BSD 3-Clause](https://example.invalid/l)')
+    expect(copyleftComponents(fine, { vips: '8.0.0' }, vipsOnly).map((c) => c.name)).toEqual(['libvips'])
   })
 
   describe('a package carried inside another one', () => {
@@ -225,6 +257,57 @@ describe('the gate on the notices', () => {
     expect(nextOgImports(process.cwd())).toEqual([])
   })
 
+  describe('next/og in what ships', () => {
+    const ROUTE = `import { ImageResponse } from 'next/og.js';\nif (config.admin.meta.defaultOGImageType === 'off') {}`
+    const CHUNK = '.next/standalone/.next/server/chunks/og.js'
+    const config = (line: string) => write('src/payload.config.ts', `export default { admin: {\n${line}\n} }\n`)
+    const payload = (route = ROUTE) => {
+      addPackage('node_modules/@payloadcms/next', { name: '@payloadcms/next', version: '1.0.0', license: 'MIT', peerDependencies: { next: '*' } }, { LICENSE: MIT })
+      write(`node_modules/${PAYLOAD_OG_ROUTE}`, route)
+      write('package-lock.json', JSON.stringify({ packages: { 'node_modules/@payloadcms/next': {}, 'node_modules/traced': {} } }))
+      write(CHUNK, 'e.y("next/dist/compiled/@vercel/og/index.node.js")')
+    }
+
+    it("accepts Payload's route while it is turned off", () => {
+      payload()
+      config("  meta: { defaultOGImageType: 'off' },")
+      expect(nextOgProblems(root)).toEqual([])
+    })
+
+    it.each(['', "  // meta: { defaultOGImageType: 'off' },", "  meta: { defaultOGImageType: 'dynamic' },"])('fails while it is not off: %j', (line) => {
+      payload()
+      config(line)
+      expect(nextOgProblems(root)).toEqual([
+        expect.stringContaining("Payload's /api/og imports next/og and is not off"),
+        expect.stringContaining('the shipped server refers to next/og (.next/standalone/.next/server/chunks/og.js)'),
+      ])
+    })
+
+    it('fails when a Payload upgrade stops obeying the setting', () => {
+      payload("import { ImageResponse } from 'next/og.js';")
+      config("  meta: { defaultOGImageType: 'off' },")
+      expect(nextOgProblems(root)).toHaveLength(2)
+    })
+
+    it('fails on any other dependency that imports it, even with the route off', () => {
+      payload()
+      config("  meta: { defaultOGImageType: 'off' },")
+      write('node_modules/@payloadcms/next/dist/other.js', "const og = await import('next/og')")
+      expect(nextOgProblems(root)).toEqual(['the dependency file @payloadcms/next/dist/other.js imports next/og, which the build removes'])
+    })
+
+    it('fails on a shipped reference that nothing disables, but not on an error message that only quotes next/og', () => {
+      write(CHUNK, `throw Error('ImageResponse moved to "next/og", import from "next/og" instead')`)
+      expect(nextOgProblems(root)).toEqual([])
+      write('.next/standalone/node_modules/traced/index.js', "require('next/og')")
+      expect(nextOgProblems(root)).toEqual([expect.stringContaining('the shipped server refers to next/og')])
+    })
+
+    it("holds for this app: Payload's route is off in the config", () => {
+      expect(nextOgProblems(process.cwd()).filter((p) => !p.startsWith('the shipped server'))).toEqual([])
+    })
+  })
+
   it('counts traced and bundled packages as shipped', () => {
     expect([...shippedPackages(root).keys()]).toEqual(['traced@1.0.0', 'bundled@3.0.0'])
   })
@@ -251,14 +334,14 @@ describe('the gate on the notices', () => {
   })
 })
 
-describe('the LGPL sources of the release', () => {
+describe('the copyleft sources of the release', () => {
   const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'))
   const SHARP = 'node_modules/@img/sharp-win32-x64'
 
-  it.skipIf(!fs.existsSync(SHARP))('names a source, at the shipped version, for every LGPL library of the installed sharp', () => {
+  it.skipIf(!fs.existsSync(SHARP))('names a source, at the shipped version, for every copyleft library of the installed sharp', () => {
     const versions = readJson(`${SHARP}/versions.json`)
-    const found = lgplComponents(fs.readFileSync(`${SHARP}/README.md`, 'utf8'), versions, readJson('.github/lgpl-sources.json'))
-    expect(found.map((c) => c.name).sort()).toEqual(['fribidi', 'glib', 'libexif', 'libheif', 'librsvg', 'libvips', 'pango', 'proxy-libintl'])
+    const found = copyleftComponents(fs.readFileSync(`${SHARP}/README.md`, 'utf8'), versions, readJson('.github/lgpl-sources.json'))
+    expect(found.map((c) => c.name).sort()).toEqual(['cairo', 'fribidi', 'glib', 'libexif', 'libheif', 'librsvg', 'libvips', 'pango', 'proxy-libintl'])
     for (const c of found) expect(c.file).toContain(c.version)
     expect(checkedSources(process.cwd()).components).toHaveLength(found.length)
   })
