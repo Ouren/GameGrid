@@ -16,9 +16,11 @@ import { createGithubBroker, type MainGithubBroker } from '../src/desktop/github
 import { createClientIdSetting } from '../src/desktop/githubClientId'
 import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
+import { SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
+import { stopServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
@@ -31,6 +33,15 @@ let server: UtilityProcess | null = null
 /** Resolves with the exit code when the current server process ends. */
 let serverExited: Promise<number> = new Promise(() => undefined)
 const serverLogFile = () => path.join(app.getPath('userData'), 'logs', 'server.log')
+/** Written at once: used while quitting, when a stream would not be flushed in time. */
+function noteInServerLog(line: string): void {
+  try {
+    fs.appendFileSync(serverLogFile(), `${line}
+`)
+  } catch {
+    // The log is for diagnosis only: quitting goes on.
+  }
+}
 let serverBase = ''
 
 /** Per-launch secret: only this process can ask the server for a file's OS path (/files/:id/os-path). */
@@ -218,7 +229,30 @@ async function smoke(base: string): Promise<void> {
     versions: { electron: process.versions.electron, node: process.versions.node },
     packaged: app.isPackaged,
   }
-  fs.writeFileSync(smokeOut!, JSON.stringify(result, null, 2))
+  const quitWrites = await writeAndLeave(base, Number(process.env.GG_SMOKE_QUIT_WRITES ?? 0))
+  fs.writeFileSync(smokeOut!, JSON.stringify({ ...result, quitWrites }, null, 2))
+}
+
+/**
+ * Smoke only: sends many writes at once and returns at the first answer, so that the app then quits
+ * with most of them waiting for the writer. Says how many had been answered by then.
+ */
+async function writeAndLeave(base: string, count: number): Promise<{ sent: number; answeredAtQuit: number } | undefined> {
+  if (!count) return undefined
+  let answered = 0
+  const sends = Array.from({ length: count }, (_, i) =>
+    fetch(`${base}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', origin: base },
+      // Large enough that the writes cannot all be done at once.
+      body: JSON.stringify({ name: `quit-write-${i}`, description: 'x'.repeat(200_000) }),
+    }).then(
+      (r) => void (r.ok && answered++),
+      () => undefined,
+    ),
+  )
+  await Promise.race(sends)
+  return { sent: count, answeredAtQuit: answered }
 }
 
 /**
@@ -235,7 +269,8 @@ function startPosterLoop(base: string): void {
   let stopped = false
   app.on('before-quit', () => {
     stopped = true
-    win?.destroy()
+    // This runs twice when the main window holds a quit to save: the second time the window is gone.
+    if (win && !win.isDestroyed()) win.destroy()
   })
 
   const ensureWindow = () => {
@@ -262,8 +297,11 @@ function startPosterLoop(base: string): void {
         settled = true
         clearTimeout(timer)
         // Remove both listeners every time, so the long-lived poster window never accumulates them.
-        w.webContents.removeListener('page-title-updated', onTitle)
-        w.webContents.removeListener('render-process-gone', onGone)
+        // Quitting may have destroyed the window already.
+        if (!w.isDestroyed()) {
+          w.webContents.removeListener('page-title-updated', onTitle)
+          w.webContents.removeListener('render-process-gone', onGone)
+        }
         resolve(result)
       }
       const onTitle = (_e: unknown, title: string) => {
@@ -284,10 +322,12 @@ function startPosterLoop(base: string): void {
       if (res.ok) {
         const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean }
         if (body.paused) wait = BUSY_MS * 5
-        else if (body.items && body.items.length > 0) {
+        // A quit can start while the answer is on its way: no new render then.
+        else if (!stopped && body.items && body.items.length > 0) {
           const id = body.items[0].fileRecordId
           const outcome = await renderOne(id)
-          if (outcome.startsWith('poster:failed')) {
+          // A render cut short by quitting says nothing about the file.
+          if (!stopped && outcome.startsWith('poster:failed')) {
             // Tell the server, so a file that cannot be rendered is not offered again forever.
             // The route is same-origin only; this process sets the server's own origin explicitly.
             await fetch(`${base}/runtime/posters/failed`, {
@@ -349,6 +389,32 @@ function setPackagedMenu(): void {
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null)
 }
 
+/** The longest the window waits for the page to finish saving preferences before it closes anyway. */
+const SAVE_ON_CLOSE_MS = 5000
+
+/**
+ * Holds the window open until the page has saved what is still waiting (window.ggFlushPrefs, PrefsProvider).
+ * Preferences are sent one at a time, so a change made just before quitting could still be queued.
+ * Holding a window also holds a quit. Once it has closed, createWindow's "closed" handler quits.
+ */
+function saveBeforeClose(win: BrowserWindow, base: string): void {
+  let saving = false
+  let saved = false
+  win.on('close', (e) => {
+    if (saved || !isAppOrigin(win.webContents.getURL(), base)) return
+    e.preventDefault()
+    if (saving) return
+    saving = true
+    const timeout = new Promise((resolve) => setTimeout(resolve, SAVE_ON_CLOSE_MS))
+    void Promise.race([win.webContents.executeJavaScript('window.ggFlushPrefs?.()'), timeout])
+      .catch(() => undefined)
+      .finally(() => {
+        saved = true
+        if (!win.isDestroyed()) win.close()
+      })
+  })
+}
+
 function createWindow(base: string): void {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
@@ -380,6 +446,7 @@ function createWindow(base: string): void {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  saveBeforeClose(win, base)
   if (testArea) win.showInactive()
   void win.loadURL(base)
 }
@@ -486,9 +553,24 @@ if (!app.requestSingleInstanceLock()) {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Add a folder to GameGrid' })
     return r.canceled || r.filePaths.length === 0 ? null : { path: r.filePaths[0] }
   })
-  app.on('before-quit', () => {
-    void github?.flush() // a token write that failed earlier
-    server?.kill()
+  // will-quit, not before-quit: by now the windows are closed, so the page has sent what it had to.
+  // The quit is held while the server finishes its writes and a GitHub token write is retried.
+  let readyToQuit = false
+  let quitting = false
+  app.on('will-quit', (event) => {
+    if (readyToQuit) return
+    event.preventDefault()
+    if (quitting) return
+    quitting = true
+    const running = server
+    const stopped = running
+      ? stopServer(running, serverExited).then((r) => noteInServerLog(`[main] quit: server ${r.how === 'killed' ? 'killed after the time limit' : `exited with code ${r.code}`}`))
+      : Promise.resolve()
+    const flushed = Promise.race([Promise.resolve(github?.flush()), new Promise((r) => setTimeout(r, SERVER_STOP_MS))])
+    void Promise.allSettled([stopped, flushed]).then(() => {
+      readyToQuit = true
+      app.exit(0)
+    })
   })
 
   // Before "ready": Electron then never builds its default menu.

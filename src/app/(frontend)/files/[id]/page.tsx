@@ -21,6 +21,8 @@ import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { QuakeLinks } from '@/components/preview/quake/QuakeLinks'
 import { QuakeLinksLoader } from '@/components/preview/quake/QuakeLinksLoader'
 import { linksRevision } from '@/preview/quakeLinks'
+import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
+import { quakeFacts } from '@/components/app/quakeFactsView'
 import { effectiveTags, versionsForFile } from '@/model'
 import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
@@ -155,18 +157,33 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           </Title>
           <Hint>What each analyzer read from this file.</Hint>
           <Stack gap="sm">
-            {analysis.map((m) => (
-              <div key={m.id} data-testid="metadata-block">
-                <Text fw={600}>{m.analyzer}</Text>
-                {m.error ? (
-                  <Text c="red">Could not read this file: {m.error}</Text>
-                ) : (
-                  <Code block aria-label={`${m.analyzer} metadata`}>
-                    {JSON.stringify(m.data ?? {}, null, 2)}
-                  </Code>
-                )}
-              </div>
-            ))}
+            {analysis.map((m) => {
+              // Analyzers with a card show it, with the stored data folded away under it.
+              const facts = m.error ? null : quakeFacts(m.analyzer, m.data)
+              const stored = (
+                <Code block aria-label={`${m.analyzer} metadata`}>
+                  {JSON.stringify(m.data ?? {}, null, 2)}
+                </Code>
+              )
+              return (
+                <div key={m.id} data-testid="metadata-block">
+                  {facts ? (
+                    <>
+                      <QuakeFactsCard facts={facts} />
+                      <details>
+                        <summary>Stored data</summary>
+                        {stored}
+                      </details>
+                    </>
+                  ) : (
+                    <>
+                      <Text fw={600}>{m.analyzer}</Text>
+                      {m.error ? <Text c="red">Could not read this file: {m.error}</Text> : stored}
+                    </>
+                  )}
+                </div>
+              )
+            })}
           </Stack>
         </section>
       ) : null}

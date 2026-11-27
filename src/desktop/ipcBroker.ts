@@ -55,7 +55,7 @@ export interface ParentPort {
   on(event: 'message', listener: (e: { data: unknown }) => void): void
 }
 
-const parentPort = (): ParentPort | undefined => (process as unknown as { parentPort?: ParentPort }).parentPort
+export const parentPort = (): ParentPort | undefined => (process as unknown as { parentPort?: ParentPort }).parentPort
 
 export const hasDesktopParent = (): boolean => Boolean(parentPort())
 

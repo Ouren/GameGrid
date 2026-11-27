@@ -42,6 +42,7 @@ type MainClient = {
   close: () => void
   __ggSingleWriter?: SingleWriterStats
   __ggWritesSettled?: () => Promise<void>
+  __ggStopWrites?: () => Promise<void>
   __ggWriterBackend?: WriterBackend
   __ggWriterClosed?: Promise<void>
 }
@@ -64,6 +65,19 @@ export const withTransactionSignal = <T>(signal: AbortSignal | undefined, fn: ()
  */
 export const writesSettled = (client: unknown): Promise<void> =>
   (client as MainClient | undefined)?.__ggWritesSettled?.() ?? Promise.resolve()
+
+/**
+ * For quitting: from now on every new write is refused. Resolves when those already open or waiting
+ * have finished; only then may the database be closed.
+ */
+export const stopWrites = (client: unknown): Promise<void> => (client as MainClient | undefined)?.__ggStopWrites?.() ?? Promise.resolve()
+
+export class DatabaseClosingError extends Error {
+  constructor() {
+    super('GameGrid is closing: this change was not saved.')
+    this.name = 'DatabaseClosingError'
+  }
+}
 
 /** Resolves when the writer can be used. Await it at start-up: a normal launch may write nothing. */
 export const writerReady = (client: unknown): Promise<void> =>
@@ -265,9 +279,16 @@ export function singleWriter(client: MainClient, opts: SingleWriterOptions): Sin
   let queued = 0
   let holder: Turn | undefined
   client.__ggWritesSettled = () => tail
+  /** Quitting: no write joins the queue any more, so `tail` is the last one. */
+  let stopped = false
+  client.__ggStopWrites = () => {
+    stopped = true
+    return tail
+  }
   const acquire = (signal?: AbortSignal): Promise<Turn> =>
     new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason)
+      if (stopped) return reject(new DatabaseClosingError())
       const previous = tail
       let release!: () => void
       tail = previous.then(() => new Promise<void>((r) => (release = r)))
