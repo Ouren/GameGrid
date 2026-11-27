@@ -47,7 +47,7 @@ function Sheet({ sheet, onRendered, onEmpty }: { sheet: WadSheet; onRendered: ()
 }
 
 const bannerOf = (source: WadSource, sheet: WadSheet) =>
-  sheet.flavour === null ? null : paletteBanner(sheet.palette, source.paletteUnsearched === true, 'WAD', sheet.entries.some((e) => e.pixels?.colours === 'placeholder'))
+  sheet.flavour === null ? null : paletteBanner(sheet.palette, source.paletteUnsearched === true, 'WAD', sheet.entries.some((e) => e.pixels?.colours === 'placeholder'), source)
 
 function summaryOf(sheet: WadSheet): string {
   if (sheet.flavour === null) return ''
@@ -89,7 +89,7 @@ export function QuakeWadViewer({ source, onRendered, onEmpty, createWorker }: Pr
   const sheet = loaded?.key === key ? loaded.sheet : null
   return (
     <div data-testid={sheet ? 'quake-wad-viewer' : undefined}>
-      {sheet && <PaletteBanner text={bannerOf(source, sheet)} />}
+      {sheet && <PaletteBanner message={bannerOf(source, sheet)} />}
       {/* One node from the wait to the result: a region that arrives with its text is not announced. */}
       <p role="status" data-testid={sheet ? undefined : 'quake-loading'} style={{ margin: '0 0 4px' }}>
         {sheet ? summaryOf(sheet) : 'Reading the WAD…'}

@@ -374,7 +374,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const spawns = scene.spawns.length
 
   const wadNotes = useMemo(() => mapWadNotes(source, preview.wad), [source, preview])
-  const banner = preview.wad ? paletteBanner(preview.wad.palette, source.paletteUnsearched === true, 'map', preview.wad.textures.some((t) => t.colours === 'placeholder')) : null
+  const banner = preview.wad ? paletteBanner(preview.wad.palette, source.paletteUnsearched === true, 'map', preview.wad.textures.some((t) => t.colours === 'placeholder'), source) : null
   const view = useMemo<LevelView>(() => ({ hidden, highlight, showTools, showSky, showMarkers }), [hidden, highlight, showTools, showSky, showMarkers])
   // The cut is the orbit view's: flying, it would take the roof off the room you are in. The setting is kept.
   const ceiling = cut && mode === 'orbit' ? height : null
@@ -401,7 +401,7 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
 
   return (
     <div data-testid="quake-viewer" ref={rootRef}>
-      <PaletteBanner text={banner} />
+      <PaletteBanner message={banner} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
         <div
           ref={viewportRef}
