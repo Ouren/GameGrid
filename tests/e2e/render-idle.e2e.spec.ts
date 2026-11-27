@@ -23,7 +23,6 @@ test.describe.configure({ mode: 'serial' })
 
 const ANIMATED = 'anim/spin.glb'
 const IDLE_MS = 2000
-const SETTLE_MS = 500
 
 let tmp: string
 let app: ElectronApplication
@@ -44,51 +43,33 @@ const counts = (): Promise<Counts> =>
     draws: (window as unknown as { ggDraws: number }).ggDraws,
   }))
 
+/** What was drawn during `ms` of doing nothing. */
+async function drawnDuring(ms: number): Promise<Counts> {
+  const a = await counts()
+  await page.waitForTimeout(ms)
+  const b = await counts()
+  return { frames: b.frames - a.frames, draws: b.draws - a.draws }
+}
+
 /** For a failure message: input, size and scroll events, and the camera and canvas size at each frame, in the last seconds. */
 const trace = (): Promise<string> => page.evaluate(() => (window as unknown as { ggTrace?: () => string }).ggTrace?.() ?? 'no trace')
 
-/** The counts at the end of the last two quiet seconds that were seen; none after a new page. */
-let quiet: Counts | undefined
-
-/**
- * Waits for drawing to stop (half a second without a draw), then requires two seconds with nothing drawn, that
- * half second included.
- */
+/** Waits for drawing to stop (half a second without a frame), then requires two seconds with none at all. */
 async function expectIdle(label: string): Promise<void> {
-  quiet = undefined
-  let from = await counts()
-  await expect
-    .poll(
-      async () => {
-        from = await counts()
-        await page.waitForTimeout(SETTLE_MS)
-        return (await counts()).draws - from.draws
-      },
-      { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` },
-    )
-    .toBe(0)
-  await page.waitForTimeout(IDLE_MS - SETTLE_MS)
-  const end = await counts()
-  const drawn = { frames: end.frames - from.frames, draws: end.draws - from.draws }
+  await expect.poll(async () => (await drawnDuring(500)).draws, { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` }).toBe(0)
+  const drawn = await drawnDuring(IDLE_MS)
   const why = drawn.frames || drawn.draws ? `
 ${await trace()}` : ''
   expect(drawn, `${label}: nothing drawn while idle${why}`).toEqual({ frames: 0, draws: 0 })
-  quiet = end
 }
 
 /** The action must draw nothing at all, then or in the two seconds after it. */
 async function expectNothingDrawn(label: string, action: () => Promise<unknown>): Promise<void> {
-  // Already seen quiet for two seconds with nothing drawn since: there is nothing to wait for again.
-  let before = await counts()
-  if (!quiet || before.frames !== quiet.frames || before.draws !== quiet.draws) {
-    await expectIdle(`before ${label}`)
-    before = await counts()
-  }
+  await expectIdle(`before ${label}`)
+  const before = await counts()
   await action()
   await page.waitForTimeout(IDLE_MS)
-  const after = await counts()
-  expect(after, `${label}: draws nothing`).toEqual(before)
-  quiet = after
+  expect(await counts(), `${label}: draws nothing`).toEqual(before)
 }
 
 /** The action must draw at least one frame, and drawing must stop again. */
@@ -105,7 +86,6 @@ async function expectDrawing(label: string): Promise<void> {
 }
 
 async function open(rel: string): Promise<void> {
-  quiet = undefined
   await page.goto(`${base}/files/${(await fileByPath(page, base, rel)).id}`)
   await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 })
 }
