@@ -30,9 +30,49 @@ type Ctx = { fs: PromiseFsClient; dir: string; gitdir: string; cache: object }
 const ctxOf = (h: GitFsHandle, loc: RepoLocation): Ctx => ({ fs: h.fs as PromiseFsClient, dir: loc.workDir, gitdir: loc.commondir, cache: {} })
 
 type TreeEntry = Awaited<ReturnType<typeof git.readTree>>['tree'][number]
-/** Trees already read: a commit's tree is read again as its child's parent. Bounded. */
-type TreeMemo = Map<string, Map<string, TreeEntry>>
-const TREE_MEMO = 4000
+type Tree = Map<string, TreeEntry>
+
+/**
+ * Bounded by the total number of entries held, not the number of trees: in a game repo one flat
+ * asset folder can have tens of thousands of entries and a new version in most commits.
+ */
+export const TREE_MEMO_ENTRIES = 200_000
+
+/**
+ * Trees already read: a commit's tree is read again as its child's parent. The least recently
+ * used go first; a tree bigger than the whole cap is not kept.
+ */
+export function createTreeMemo(maxEntries: number = TREE_MEMO_ENTRIES) {
+  const trees = new Map<string, Tree>()
+  let held = 0
+  let peak = 0
+  let hits = 0
+  return {
+    get(oid: string): Tree | undefined {
+      const tree = trees.get(oid)
+      if (tree) {
+        hits++
+        trees.delete(oid)
+        trees.set(oid, tree) // now the newest
+      }
+      return tree
+    },
+    set(oid: string, tree: Tree): void {
+      if (trees.has(oid) || tree.size > maxEntries) return
+      for (const [old, dropped] of trees) {
+        if (held + tree.size <= maxEntries) break
+        trees.delete(old)
+        held -= dropped.size
+      }
+      trees.set(oid, tree)
+      held += tree.size
+      peak = Math.max(peak, held)
+    },
+    /** Entries held now, the most ever held, and reads saved. */
+    stats: () => ({ held, peak, hits, trees: trees.size }),
+  }
+}
+export type TreeMemo = ReturnType<typeof createTreeMemo>
 
 /**
  * Files that differ between two trees (a null side is an empty tree). A subtree is read only when
@@ -42,12 +82,11 @@ const TREE_MEMO = 4000
 async function changedPaths(c: Ctx, memo: TreeMemo, tree: string, parentTree: string | null, cap: number): Promise<{ paths: string[]; truncated: boolean }> {
   const paths: string[] = []
   let truncated = false
-  const entries = async (oid: string | null): Promise<Map<string, TreeEntry>> => {
+  const entries = async (oid: string | null): Promise<Tree> => {
     if (oid === null) return new Map()
     let found = memo.get(oid)
     if (!found) {
       found = new Map((await git.readTree({ ...c, oid })).tree.map((e) => [e.path, e]))
-      if (memo.size >= TREE_MEMO) memo.delete(memo.keys().next().value as string) // oldest first
       memo.set(oid, found)
     }
     return found
@@ -133,7 +172,7 @@ export async function readRefs(h: GitFsHandle, loc: RepoLocation): Promise<RepoR
 export async function readRepo(
   h: GitFsHandle,
   loc: RepoLocation,
-  opts: { known?: ReadonlySet<string>; limits?: Partial<GitLimits> } = {},
+  opts: { known?: ReadonlySet<string>; limits?: Partial<GitLimits>; treeMemo?: TreeMemo } = {},
 ): Promise<RepoSnapshot> {
   const lim: GitLimits = { ...DEFAULT_GIT_LIMITS, ...opts.limits }
   const known = opts.known ?? new Set<string>()
@@ -141,7 +180,7 @@ export async function readRepo(
   const refs = await readRefs(h, loc)
   try {
     const seen = new Set<string>()
-    const memo: TreeMemo = new Map()
+    const memo = opts.treeMemo ?? createTreeMemo()
     const trees = new Map<string, string>() // commit id -> its tree, so a parent already listed is not read again
     const commits: ScannedCommit[] = []
     let truncated = false
