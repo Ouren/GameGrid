@@ -62,6 +62,12 @@ describe('the result of Check now', () => {
     expect(text).toBe('Checked at 12:22:43: Couldn’t check owner/a: GitHub couldn’t be reached.')
   })
 
+  it('does not blame the connection for a problem on this computer', () => {
+    const text = say(report({ linked: 1, checked: 0, failed: [{ repo: 'owner/a', kind: 'internal' }] }))
+    expect(text).toContain('a problem on this computer')
+    expect(text).not.toContain('reached')
+  })
+
   it('names three failures at most', () => {
     const failed = ['a', 'b', 'c', 'd', 'e'].map((n) => ({ repo: `owner/${n}`, kind: 'forbidden' as const }))
     const text = say(report({ linked: 5, checked: 0, failed }))

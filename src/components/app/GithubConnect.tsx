@@ -1,7 +1,7 @@
 'use client'
 
 import { Alert, Badge, Button, Code, Group, Stack, Text } from '@mantine/core'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { GithubClientId } from './GithubClientId'
 import { checkMessage, connectState, pollStep, signInError, STORE_PROBLEM, type CheckReport, type ConnectState, type GithubStatus, type Pending } from './githubView'
@@ -39,6 +39,8 @@ export function GithubConnect() {
 
   const [starting, setStarting] = useState(false)
   const [checking, setChecking] = useState(false)
+  /** Bumped by anything newer than a running check, so its late result can't replace what came after. */
+  const latest = useRef(0)
 
   // A page opened while a code is waiting shows it again. Only a status just read counts: an older
   // one may still name a code that has since been replaced.
@@ -84,6 +86,7 @@ export function GithubConnect() {
   }, [code, first, reload])
 
   const signIn = useCallback(async () => {
+    latest.current++
     setMessage(null)
     setStarting(true)
     try {
@@ -101,6 +104,7 @@ export function GithubConnect() {
   }, [])
 
   async function act(path: string, done: string) {
+    latest.current++
     setMessage(null)
     try {
       const res = await fetch(path, { method: 'POST', cache: 'no-store' })
@@ -114,14 +118,18 @@ export function GithubConnect() {
 
   /** Waits for the whole check, then says what it found. */
   async function checkNow() {
+    const mine = ++latest.current
+    const say = (text: string) => {
+      if (latest.current === mine) setMessage(text)
+    }
     setChecking(true)
     setMessage('Checking GitHub\u2026')
     try {
       const res = await fetch('/git/github/refresh', { method: 'POST', cache: 'no-store' })
       if (!res.ok) throw new Error('refresh')
-      setMessage(checkMessage(((await res.json()) as { check?: CheckReport }).check))
+      say(checkMessage(((await res.json()) as { check?: CheckReport }).check))
     } catch {
-      setMessage(checkMessage(undefined))
+      say(checkMessage(undefined))
     }
     await reload()
     setChecking(false)
@@ -136,6 +144,7 @@ export function GithubConnect() {
   /** Only a saved change ends a waiting sign-in: its code belongs to the old App. */
   const appChanged = async (saved: boolean) => {
     if (saved) {
+      latest.current++
       setPending(null)
       setMessage(null)
       await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)

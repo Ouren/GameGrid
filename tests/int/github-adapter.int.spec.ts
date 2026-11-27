@@ -207,6 +207,41 @@ describe('check now', () => {
     expect((await githubRefreshNow()).check).toMatchObject({ stopped: 'needs-signin' })
   })
 
+  it('does not report an older pass that was already running as this check', async () => {
+    const gh = createMockGithub()
+    let release!: () => void
+    let reached!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const asked = new Promise<void>((r) => (reached = r))
+    const pages = paginatedCommits(1)
+    gh.on(COMMITS_ROUTE, async (req) => {
+      reached()
+      await gate
+      return pages(req)
+    })
+    gh.on('GET /repos/example-owner/other-repo/commits', paginatedCommits(0))
+    const t = make(gh)
+    const db = fakePayload([linkedTo(repo)])
+    startGithubPolling(db.payload, { broker: t.broker, intervalMs: 3_600_000 })
+    const older = getGithub()!.poller.tick()
+    await asked
+    db.repos.push({ id: '2', ...linkedTo('example-owner/other-repo') }) // linked while that pass runs
+    const clicked = githubRefreshNow()
+    release()
+    await older
+    expect((await clicked).check).toMatchObject({ linked: 2, checked: 2 })
+  })
+
+  it('says a failure to save is on this computer, not that GitHub was unreachable', async () => {
+    const gh = createMockGithub()
+    gh.on(COMMITS_ROUTE, paginatedCommits(1))
+    const t = make(gh)
+    const db = fakePayload([linkedTo(repo)])
+    ;(db.payload as unknown as { create: () => Promise<never> }).create = () => Promise.reject(new Error('database is locked'))
+    startGithubPolling(db.payload, { broker: t.broker, intervalMs: 3_600_000 })
+    expect((await githubRefreshNow()).check).toMatchObject({ failed: [{ repo, kind: 'internal' }] })
+  })
+
   it('gives no result when the check itself could not run', async () => {
     const t = make()
     const broken = { find: async () => Promise.reject(new Error('database is closed')) } as never

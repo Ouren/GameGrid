@@ -118,9 +118,8 @@ export async function githubRefreshNow(): Promise<GithubStatus & { check?: Check
   const g = getGithub()
   let check: (CheckResult & { at: string }) | undefined
   if (g) {
-    g.poller.resume()
     try {
-      const { lastCheck } = await g.poller.tick()
+      const lastCheck = await g.poller.checkNow()
       check = lastCheck && { ...lastCheck, at: new Date().toISOString() }
     } catch {
       check = undefined

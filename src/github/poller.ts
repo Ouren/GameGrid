@@ -28,7 +28,8 @@ export interface CheckResult {
   newCommits: number
   /** Left for later because of a rate limit or a back-off. */
   waiting: number
-  failed: { repo: string; kind: GitHubErrorKind }[]
+  /** 'internal': the problem was on this computer (saving, say), not with GitHub. */
+  failed: { repo: string; kind: GitHubErrorKind | 'internal' }[]
   /** Why the pass ended early, if it did. */
   stopped?: 'needs-signin' | 'not-configured' | 'paused'
 }
@@ -199,7 +200,7 @@ export function createGithubPoller(deps: PollerDeps) {
               result.waiting++
               continue
             }
-            result.failed.push({ repo: r.githubRepo, kind })
+            result.failed.push({ repo: r.githubRepo, kind: e instanceof GitHubError ? e.kind : 'internal' })
             // A repo that moved or is gone is that repo's own problem: it backs off alone, up to a limit.
             const own = kind === 'moved' || kind === 'not_found'
             const count = own ? gone : status.failures
@@ -228,6 +229,24 @@ export function createGithubPoller(deps: PollerDeps) {
     return status
   }
 
+  /**
+   * A pass made for a person who asked now. One already under way may have started before what they
+   * just changed, so it is left to finish and a new one is run.
+   */
+  async function checkNow(): Promise<CheckResult | undefined> {
+    while (running_tick) await running_tick.catch(() => undefined)
+    resume()
+    return (await tick()).lastCheck
+  }
+
+  /** After the user signs in again, fixes the settings, or wants to retry a paused poller. */
+  function resume() {
+    status.state = 'idle'
+    status.failures = {}
+    for (const id of Object.keys(gone)) delete gone[id]
+    status.waitingUntil = {}
+  }
+
   function loop() {
     if (!running) return
     cancel = schedule(() => {
@@ -239,6 +258,8 @@ export function createGithubPoller(deps: PollerDeps) {
 
   return {
     tick,
+    checkNow,
+    resume,
     getStatus: (): PollerStatus => ({ ...status, waitingUntil: { ...status.waitingUntil }, failures: { ...status.failures } }),
     /** Starts the timer. The first poll runs after one interval; call tick() for an immediate one. */
     start() {
@@ -250,13 +271,6 @@ export function createGithubPoller(deps: PollerDeps) {
       running = false
       cancel?.()
       cancel = undefined
-    },
-    /** After the user signs in again, fixes the settings, or wants to retry a paused poller. */
-    resume() {
-      status.state = 'idle'
-      status.failures = {}
-      for (const id of Object.keys(gone)) delete gone[id]
-      status.waitingUntil = {}
     },
   }
 }

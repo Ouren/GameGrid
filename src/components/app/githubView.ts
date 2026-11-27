@@ -44,6 +44,8 @@ function failureReason(kind: string): string {
       return 'GitHub refused access. Check that your GitHub App can read the repository’s contents'
     case 'network':
       return 'GitHub couldn’t be reached'
+    case 'internal':
+      return 'GameGrid hit a problem on this computer while checking it'
     case 'corrupt':
     case 'too_large':
       return 'GitHub sent an answer GameGrid couldn’t read'
