@@ -20,7 +20,7 @@ import type { BrokerAccount, RemoteItemData, RepoCursor, TaskProvider } from '..
 
 type Doc = Record<string, unknown> & { id: number }
 
-export const COLLECTIONS = { connections: 'task-connections', items: 'remote-items', links: 'task-links' } as const
+export const COLLECTIONS = { connections: 'task-connections', items: 'remote-items', links: 'task-links', outbox: 'task-outbox' } as const
 export const IMPORT_MAX = 500
 export const IMPORT_PREVIEW = 20
 export const RECONCILE_STALE_DAYS = 7
@@ -681,6 +681,10 @@ export async function disconnect(payload: Payload, connectionId: number, profile
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
   return inTransaction(payload, async (req) => {
+    // Two-way sync (design §2.7): never disconnect while a change may be on its way to GitHub.
+    // Checked inside the same transaction as the delete, so no send can start in between (File IO).
+    const inFlight = await find(payload, COLLECTIONS.outbox, { and: [{ connection: { equals: conn.id } }, { state: { in: ['sending', 'unknown'] } }] }, req, 1)
+    if (inFlight.length) throw new SyncError('A change is being sent to GitHub, or may have reached it. Resolve it before disconnecting.', 409)
     const unlinked = await dropLinksAndMirror(payload, req, conn, null, profileId)
     await payload.delete({ collection: COLLECTIONS.connections as never, id: conn.id, req })
     return { unlinked }

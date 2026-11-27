@@ -78,6 +78,8 @@ export interface RemoteItemData {
   stateReason: string | null
   title: string
   bodyMarkdown: string
+  /** The body was longer than GitHub's 65,536 characters and is stored cut: never edited from GameGrid (two-way design §2.4). */
+  bodyTruncated?: boolean
   labels: string[]
   assignees: string[]
   milestone: string | null

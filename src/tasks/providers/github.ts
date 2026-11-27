@@ -6,13 +6,14 @@
 import { z } from 'zod'
 
 import { REPO_PART, isRepoName } from '../refs'
-import { capUtf8, cleanOneLine } from '../remoteText'
+import { capUtf8, cleanOneLine, sliceWhole } from '../remoteText'
 import { ProviderError } from './types'
 import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider } from './types'
 
 const API = 'https://api.github.com'
 export const MAX_PAGES_PER_PASS = 10
-export const BODY_MAX = 64 * 1024
+/** GitHub's own limit for an issue body, in characters (two-way design §2.4). Longer bodies are stored cut, and flagged. */
+export const BODY_MAX = 65_536
 export const TITLE_MAX = 256
 
 const issueSchema = z.object({
@@ -50,9 +51,12 @@ function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData 
     state: raw.state,
     stateReason: raw.state_reason ?? null,
     // One-line remote text is cleaned on the way into the mirror (contract §6): no control or bidi
-    // characters, capped without splitting a character. The body is capped at 64 KB of UTF-8.
+    // characters, capped without splitting a character. The body is capped at GitHub's own 65,536
+    // characters (T2 cut at 64 KB of UTF-8, with no flag); a cut body is flagged, so two-way sync never
+    // edits it (design §2.4).
     title: cleanOneLine(raw.title, TITLE_MAX),
-    bodyMarkdown: capUtf8(raw.body ?? '', BODY_MAX),
+    bodyMarkdown: capUtf8(sliceWhole(raw.body ?? '', BODY_MAX), 4 * BODY_MAX),
+    bodyTruncated: (raw.body ?? '').length > BODY_MAX,
     labels: labels.slice(0, 100).map((l) => cleanOneLine(l, 50)).filter(Boolean),
     assignees: (raw.assignees ?? []).slice(0, 50).map((a) => cleanOneLine(a.login, 39)).filter(Boolean),
     milestone: raw.milestone?.title ? cleanOneLine(raw.milestone.title, 120) || null : null,

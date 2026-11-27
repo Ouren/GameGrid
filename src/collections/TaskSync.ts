@@ -7,6 +7,8 @@
 import type { SQLiteSchemaHook } from '@payloadcms/db-sqlite'
 import type { CollectionConfig } from 'payload'
 
+import { WRITE_OPS } from '../github/writeOps'
+
 const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
 
 export const TaskConnections: CollectionConfig = {
@@ -23,7 +25,8 @@ export const TaskConnections: CollectionConfig = {
     { name: 'accountUserId', type: 'number' },
     /** [{ fullName: 'owner/name', repoId }], picked by the user. */
     { name: 'repos', type: 'json', defaultValue: [] },
-    { name: 'mode', type: 'select', options: ['read'], defaultValue: 'read', required: true },
+    /** 'two-way' only after Set up two-way sync, and main's own grant (two-way design §1.2). Display state: main decides what may be written. */
+    { name: 'mode', type: 'select', options: ['read', 'two-way'], defaultValue: 'read', required: true },
     { name: 'pollSec', type: 'number', defaultValue: 300, min: 60, required: true },
     /** [{ login, profile }]. Logins only, never emails. */
     { name: 'loginMap', type: 'json', defaultValue: [] },
@@ -62,6 +65,12 @@ export const RemoteItems: CollectionConfig = {
      * so views, links and retries never parse remote Markdown again (lead S2 review, blocker 8).
      */
     { name: 'bodyDoc', type: 'json' },
+    /**
+     * The body was longer than GitHub's 65,536 characters and is stored cut, or was stored by T2,
+     * which cut at 64 KB of UTF-8 with no flag (the migration sets this on every T2 row). Two-way
+     * sync never edits a body with this set; a full re-read clears it (two-way design §2.4).
+     */
+    { name: 'bodyTruncated', type: 'checkbox', defaultValue: false },
     { name: 'labels', type: 'json' },
     { name: 'assignees', type: 'json' },
     { name: 'milestone', type: 'text' },
@@ -98,6 +107,106 @@ export const TaskLinks: CollectionConfig = {
   ],
 }
 
+/**
+ * The sync state of each target of a link (two-way design §2.3, src/tasks/sync/fieldSync.ts): one
+ * row per field, per label or login, and one for an issue not yet created. Written in the same
+ * transaction as every save, send result, pass and choice that changes it.
+ */
+export const TaskSyncTargets: CollectionConfig = {
+  slug: 'task-sync-targets',
+  admin: { defaultColumns: ['link', 'target', 'state'] },
+  access: readOnly,
+  indexes: [{ fields: ['link', 'target'], unique: true }, { fields: ['state'] }],
+  fields: [
+    { name: 'link', type: 'relationship', relationTo: 'task-links', required: true },
+    /** 'title', 'body', 'state', 'milestone', 'project:<fieldId>', 'labels:<name>', 'assignees:<login>' or 'create'. */
+    { name: 'target', type: 'text', required: true },
+    { name: 'state', type: 'select', options: ['clean', 'local-pending', 'conflict', 'choice-pending', 'kept'], defaultValue: 'clean', required: true },
+    { name: 'reason', type: 'select', options: ['setup-differs', 'setup-fill', 'not-applied', 'kept-different', 'kept-local'] },
+    /** The outbox sequence (row id) of the newest local edit for the target. */
+    { name: 'editSeq', type: 'number' },
+    /**
+     * What both sides last agreed on, in full (a body as its complete raw Markdown), as { value }:
+     * Payload reads a bare string in a json field as JSON text, so values are always wrapped.
+     */
+    { name: 'base', type: 'json' },
+    /** GitHub's latest value as read, as { value }. */
+    { name: 'mirror', type: 'json' },
+    { name: 'since', type: 'text' },
+  ],
+}
+
+/**
+ * Changes waiting for GitHub (two-way design §5.2). The row id is the outbox sequence. The table is
+ * `id integer PRIMARY KEY` without AUTOINCREMENT, so SQLite would reuse the highest id once that row
+ * is gone (File IO's review): rows are never deleted by sync, and pruning (finished rows after 90
+ * days) always keeps the newest row, so an id is never reused.
+ * Nothing here is sent by the server: main sends, after its own checks and approvals (§7).
+ */
+export const TaskOutbox: CollectionConfig = {
+  slug: 'task-outbox',
+  admin: { defaultColumns: ['task', 'op', 'target', 'state'] },
+  access: readOnly,
+  indexes: [{ fields: ['link', 'target', 'state'] }, { fields: ['connection', 'state'] }],
+  fields: [
+    /**
+     * Not required, and "set null" on delete (File IO's review): disconnecting keeps sent and unknown
+     * rows for the activity view. Disconnect is refused while a row is sending or unknown (§2.7).
+     */
+    { name: 'connection', type: 'relationship', relationTo: 'task-connections' },
+    { name: 'task', type: 'relationship', relationTo: 'tasks' },
+    /** Empty for a create until it lands. */
+    { name: 'link', type: 'relationship', relationTo: 'task-links' },
+    /** The ordering target (as in task-sync-targets); empty for a comment. */
+    { name: 'target', type: 'text', index: true },
+    { name: 'op', type: 'select', options: [...WRITE_OPS], required: true },
+    /** The request's arguments, validated with the same schema main uses (src/github/writeOps.ts). */
+    { name: 'args', type: 'json', required: true },
+    /** Main's approval id and the canonical envelope's hash (§7.2, §7.6). */
+    { name: 'approval', type: 'json' },
+    { name: 'base', type: 'json' },
+    /** The outbox key: main refuses one it has seen. */
+    { name: 'key', type: 'text', required: true, unique: true },
+    {
+      name: 'state',
+      type: 'select',
+      options: ['waiting', 'held', 'sending', 'sent', 'not-applied', 'failed', 'unknown', 'superseded', 'discarded', 'untracked'],
+      defaultValue: 'waiting',
+      required: true,
+      index: true,
+    },
+    {
+      name: 'holdReason',
+      type: 'select',
+      options: [
+        'not-approved',
+        'changed-since-approval',
+        'needs-confirmation',
+        'confirmation-cancelled',
+        'paused',
+        'account-changed',
+        'signed-out',
+        'missing',
+        'moved',
+        'project-fields-changed',
+        'label-gone',
+        'bulk-review',
+        'waits-for-issue',
+        'issue-not-created',
+        'review-to-send',
+      ],
+    },
+    { name: 'attempts', type: 'number', defaultValue: 0 },
+    { name: 'nextAttemptAt', type: 'text' },
+    /** A fixed kind, never GitHub's text. */
+    { name: 'error', type: 'select', options: ['no-permission', 'not-approved-yet', 'locked', 'gone', 'rejected', 'rate-limited', 'network', 'moved', 'signed-out'] },
+    /** What GitHub applied: the issue number, comment id, item id and the non-text values set. */
+    { name: 'result', type: 'json' },
+    { name: 'dependsOn', type: 'relationship', relationTo: 'task-outbox' },
+    { name: 'sentAt', type: 'text' },
+  ],
+}
+
 /** The part of Payload's not-yet-built tables that holds the foreign keys. */
 type RawTables = Record<string, { columns: Record<string, { name: string; reference?: { table: string; onDelete: string } }> }>
 
@@ -111,6 +220,10 @@ export const TASK_SYNC_CASCADES = [
   ['task_links', 'task_id', 'tasks'],
   ['task_links', 'connection_id', 'task_connections'],
   ['task_links', 'remote_item_id', 'remote_items'],
+  // Two-way sync: a target means nothing without its link. Outbox rows cascade from nothing: their
+  // connection, task, link and dependsOn are "set null", so finished rows outlive an unlink, a task
+  // delete and a disconnect, for the activity view.
+  ['task_sync_targets', 'link_id', 'task_links'],
 ] as const
 
 /**
@@ -131,4 +244,4 @@ export const taskSyncCascades: SQLiteSchemaHook = (args) => {
   return schema
 }
 
-export const taskSyncCollections: CollectionConfig[] = [TaskConnections, RemoteItems, TaskLinks]
+export const taskSyncCollections: CollectionConfig[] = [TaskConnections, RemoteItems, TaskLinks, TaskSyncTargets, TaskOutbox]

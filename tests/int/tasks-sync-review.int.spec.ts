@@ -239,7 +239,7 @@ describe('review 6: an unparseable date is corrupt, not a crash', () => {
 })
 
 describe('review 7 and the body nit: remote text is clean in the mirror', () => {
-  it('strips control and bidi characters from titles, labels, logins and milestones, and caps bodies by UTF-8 bytes', async () => {
+  it("strips control and bidi characters from titles, labels, logins and milestones, and caps bodies at GitHub's 65,536 characters, not bytes", async () => {
     const body = '🐉'.repeat(20_000) // 80 KB of UTF-8, 40,000 UTF-16 units
     const { conn, deps } = await setup([
       {
@@ -254,7 +254,10 @@ describe('review 7 and the body nit: remote text is clean in the mirror', () => 
     expect(item.labels).toEqual(['bad', 'ok line'])
     expect(item.assignees).toEqual(['dev'])
     expect(item.milestone).toBe('M1')
-    expect(Buffer.byteLength(String(item.bodyMarkdown), 'utf8')).toBeLessThanOrEqual(64 * 1024)
+    // Two-way design §2.4: 40,000 characters is under GitHub's limit, so the body is kept whole and not
+    // flagged, though it is 80 KB of UTF-8 (T2 used to cut it there, with no flag).
+    expect(item.bodyMarkdown).toBe(body)
+    expect(item.bodyTruncated).toBe(false)
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(String(item.bodyMarkdown))).toBe(false)
   })
 })
