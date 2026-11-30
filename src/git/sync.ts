@@ -8,6 +8,7 @@ import type { Payload } from 'payload'
 import { detectRepos } from './repo'
 import { readRefs, readRepo } from './scan'
 import { explicitRefs } from './scan'
+import { GIT_JOB_TIMEOUT_MS } from './types'
 import type { GitFsHandle, GitLimits, RepoLocation, ScannedCommit } from './types'
 
 /**
@@ -51,6 +52,8 @@ export interface SyncResult {
   truncated: boolean
   /** The repo could not be read; the rest of the source is unaffected. */
   error?: 'corrupt'
+  /** The job's time limit passed: the history read so far is kept. */
+  timedOut?: boolean
 }
 
 async function storeCommits(
@@ -107,7 +110,7 @@ export async function syncRepo(
   h: GitFsHandle,
   sourceId: string,
   loc: RepoLocation,
-  opts: { force?: boolean; limits?: Partial<GitLimits> } = {},
+  opts: { force?: boolean; limits?: Partial<GitLimits>; outOfTime?: () => boolean; keepOnTimeout?: boolean } = {},
 ): Promise<SyncResult> {
   const found = await loose(payload).find({
     collection: 'git-repos',
@@ -144,18 +147,24 @@ export async function syncRepo(
   const repoId = String(doc.id)
   let snap
   try {
-    snap = await readRepo(h, loc, { known: existing ? await knownOids(payload, String(existing.id)) : new Set(), limits: opts.limits })
+    const known = existing ? await knownOids(payload, String(existing.id)) : new Set<string>()
+    snap = await readRepo(h, loc, { known, limits: opts.limits, outOfTime: opts.outOfTime, refs })
   } catch {
     return { ...base, repoId, scanned: false, newCommits: 0, truncated: false, error: 'corrupt' }
   }
   const newCommits = await storeCommits(payload, repoId, sourceId, loc.rootRelPath, snap.commits, 'local')
+  // A repo that only got what was left of the job is not marked as read: the next job gives it a full one.
+  if (snap.timedOut && opts.keepOnTimeout === false) {
+    return { ...base, repoId, scanned: true, newCommits, truncated: true, timedOut: true }
+  }
   await loose(payload).update({
     collection: 'git-repos',
     id: doc.id,
     // What the history was read from: if refs moved meanwhile, the next check sees a difference.
+    // Stored after a time-out too, so a repo too big for one job isn't read again until its refs move.
     data: { headOid: snap.headOid, branches: snap.branches, tags: snap.tags, refsHash: snap.refsHash, truncated: snap.truncated, lastScanAt: now() },
   })
-  return { ...base, repoId, scanned: true, newCommits, truncated: snap.truncated }
+  return { ...base, repoId, scanned: true, newCommits, truncated: snap.truncated, ...(snap.timedOut ? { timedOut: true } : {}) }
 }
 
 /**
@@ -166,10 +175,20 @@ export async function syncSource(
   payload: Payload,
   h: GitFsHandle,
   sourceId: string,
-  opts: { force?: boolean; limits?: Partial<GitLimits> } = {},
+  opts: { force?: boolean; limits?: Partial<GitLimits>; timeoutMs?: number; now?: () => number } = {},
 ): Promise<SyncResult[]> {
+  const now = opts.now ?? Date.now
+  const deadline = now() + (opts.timeoutMs ?? GIT_JOB_TIMEOUT_MS)
+  const outOfTime = () => now() >= deadline
   const results: SyncResult[] = []
-  for (const loc of await detectRepos(h)) results.push(await syncRepo(payload, h, sourceId, loc, opts))
+  for (const loc of await detectRepos(h)) {
+    // A repo not started in time is left as it is (nothing recorded), so a later job reads it. The
+    // first one always starts; one already read costs a refs read, so later jobs get further.
+    if (results.length && outOfTime()) break
+    // Only a repo that had (nearly) the whole job to itself is given up on when time runs out.
+    const keepOnTimeout = !results.some((r) => r.scanned)
+    results.push(await syncRepo(payload, h, sourceId, loc, { force: opts.force, limits: opts.limits, outOfTime, keepOnTimeout }))
+  }
   return results
 }
 
