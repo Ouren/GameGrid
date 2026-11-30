@@ -50,11 +50,11 @@ describe('the closed set of operations', () => {
     expect(() => parseWriteRequest(req('issue.setState', { repoId: 1, number: 2, state: 'closed', stateReason: null }))).toThrow()
     expect(() => parseWriteRequest(req('issue.setState', { repoId: 1, number: 2, state: 'open', stateReason: 'completed' }))).toThrow()
   })
-  it('Project fields take an option, an iteration or a date: never text or a number', () => {
-    const base = { projectId: 'PVT_abcd', itemId: 'PVTI_abcd', fieldId: 'PVTF_abcd' }
-    expect(() => parseWriteRequest(req('project.item.setField', { ...base, value: { text: 'C:\\Users\\x' } }))).toThrow()
-    expect(() => parseWriteRequest(req('project.item.setField', { ...base, value: { number: 3 } }))).toThrow()
-    expect(parseWriteRequest(req('project.item.setField', { ...base, value: { singleSelectOptionId: 'opt_1234' } })).op).toBe('project.item.setField')
+  it('has no Projects ops in 1.1: each is refused as an unknown op', () => {
+    for (const op of ['project.item.add', 'project.item.setField', 'project.item.move']) {
+      expect(WRITE_OPS as string[]).not.toContain(op)
+      expect(() => parseWriteRequest({ ...req('issue.setTitle', { repoId: 1, number: 2, title: 'x' }), op, expected: null }), op).toThrow()
+    }
   })
 })
 
@@ -66,9 +66,7 @@ describe('the canonical envelope an approval binds (Czar B1)', () => {
     const add = req('issue.labels.add', { repoId: 1, number: 2, label: 'bug' })
     expect(envelopeHash(add, ctx)).not.toBe(envelopeHash({ ...add, op: 'issue.labels.remove' }, ctx))
   })
-  it('differs for afterId null (to the top) and an item id, and for another issue or account', () => {
-    const top = req('project.item.move', { projectId: 'PVT_abcd', itemId: 'PVTI_abcd', afterId: null })
-    expect(envelopeHash(top, ctx)).not.toBe(envelopeHash({ ...top, args: { ...top.args, afterId: 'PVTI_efgh' } } as WriteRequest, ctx))
+  it('differs for another issue or account', () => {
     const t = req('issue.setTitle', { repoId: 1, number: 2, title: 'x' })
     expect(envelopeHash(t, ctx)).not.toBe(envelopeHash({ ...t, args: { ...t.args, number: 3 } } as WriteRequest, ctx))
     expect(envelopeHash(t, ctx)).not.toBe(envelopeHash(t, { ...ctx, accountUserId: 2002 }))

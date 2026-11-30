@@ -6,6 +6,9 @@
  *
  * There is no operation to delete, archive, transfer or lock anything, to edit or delete comments,
  * or to create labels or milestones. Sets go as adds and removes.
+ *
+ * No Projects ops in 1.1 (owner: "skip projects for now, focus on issues"): neither side can parse
+ * or approve one. They come back with T4, from git history (§3, marked later).
  */
 import { createHash } from 'node:crypto'
 
@@ -27,8 +30,6 @@ const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,3
 const label = oneLine(50).refine((s) => s !== '.' && s !== '..', 'not a label name')
 const repoId = z.number().int().positive()
 const issueNumber = z.number().int().positive()
-/** GitHub node ids are opaque; main checks what they belong to with its own reads (§7.1). */
-const nodeId = z.string().regex(/^[A-Za-z0-9_=-]{4,100}$/)
 
 export const WRITE_ARGS = {
   'issue.create': z
@@ -53,17 +54,6 @@ export const WRITE_ARGS = {
   'issue.assignees.add': z.object({ repoId, number: issueNumber, login }).strict(),
   'issue.assignees.remove': z.object({ repoId, number: issueNumber, login }).strict(),
   'issue.comment.create': z.object({ repoId, number: issueNumber, body: text(65_536, 1) }).strict(),
-  'project.item.add': z.object({ projectId: nodeId, contentId: nodeId }).strict(),
-  'project.item.setField': z
-    .object({
-      projectId: nodeId,
-      itemId: nodeId,
-      fieldId: nodeId,
-      // Mapped fields only (§3.2): a single-select option, an iteration, or a date. Never text or number.
-      value: z.union([z.object({ singleSelectOptionId: nodeId }).strict(), z.object({ iterationId: nodeId }).strict(), z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict()]),
-    })
-    .strict(),
-  'project.item.move': z.object({ projectId: nodeId, itemId: nodeId, afterId: nodeId.nullable() }).strict(),
 } as const
 
 export type WriteOp = keyof typeof WRITE_ARGS
@@ -72,9 +62,9 @@ export type WriteArgs<O extends WriteOp> = z.infer<(typeof WRITE_ARGS)[O]>
 
 /**
  * Operations a standing approval may cover (§7.2): structured adds and sets only. Never a removal,
- * never free text, never Project Status (which main tells apart by the mapped field, not by op).
+ * never free text.
  */
-export const STANDING_KINDS: ReadonlySet<WriteOp> = new Set(['issue.labels.add', 'issue.assignees.add', 'issue.setMilestone', 'project.item.setField'])
+export const STANDING_KINDS: ReadonlySet<WriteOp> = new Set(['issue.labels.add', 'issue.assignees.add', 'issue.setMilestone'])
 
 /**
  * One issue field as GitHub holds it (§5.4, §5.5, §7.6 B2): what GameGrid read just before sending
@@ -116,7 +106,7 @@ export function normalState(state: 'open' | 'closed', reason: string | null | un
 
 export type IssueField = 'title' | 'body' | 'state' | 'milestone' | 'labels' | 'assignees'
 
-/** Which field an op writes, or null for one that writes no existing issue field (a create, a comment, Projects). */
+/** Which field an op writes, or null for one that writes no existing issue field (a create, a comment). */
 export function fieldOf(op: WriteOp): IssueField | null {
   switch (op) {
     case 'issue.setTitle':

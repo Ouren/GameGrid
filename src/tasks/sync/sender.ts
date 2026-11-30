@@ -400,7 +400,9 @@ export async function settleInFlight(deps: SenderDeps, connectionId: number): Pr
     try {
       status = await deps.writer.status(row.key)
     } catch {
-      status = { kind: 'unknown' }
+      // Main didn't answer: the row stays `sending` and is asked about again (Czar). Never read as
+      // 'none' (that would resend), nor as 'unknown' (main may well know).
+      continue
     }
     if (status.kind === 'queued' || status.kind === 'in_flight') continue // main is still on it
     if (status.kind === 'none' || status.kind === 'not_sent') {

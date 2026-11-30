@@ -873,10 +873,7 @@ export interface TaskOutbox {
     | 'issue.labels.remove'
     | 'issue.assignees.add'
     | 'issue.assignees.remove'
-    | 'issue.comment.create'
-    | 'project.item.add'
-    | 'project.item.setField'
-    | 'project.item.move';
+    | 'issue.comment.create';
   args:
     | {
         [k: string]: unknown;

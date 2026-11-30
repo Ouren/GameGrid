@@ -1,5 +1,7 @@
 # GitHub two-way sync: design (T3 issue writes, T4 Projects)
 
+> **Scope for 1.1 (owner, 2026-11-30): "skip projects for now, focus on issues".** 1.1 ships T3a (issue writes) and T3c (people), and T3b (comments) only if it carries no risk. Everything about Projects (§3, §6.4, §6.5 and the T4 and T4b rows) is kept as design for **later** and is not built: the write contract has no Projects ops, and no screen offers Projects.
+
 > **Status: DESIGN, revision 5, for the lead's re-review.** Revision 4 (5b12b08) was reviewed a fourth time: the state model was confirmed, and gaps in the table were filled here, checked by a model checker (§8.2); Appendix D maps them.
 >
 > Earlier: Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits; Appendix A maps each one. Revision 2 (6f6b905) was re-reviewed: three must-fixes stayed open, with should-fixes and nits; Appendix B maps those. Revision 3 (e3e401c) was reviewed a third time: the remaining must-fixes shared one cause, "is this a local change?" inferred from times. Revision 4 replaces that inference with an explicit per-field sync state (§2.3); Appendix C maps the review. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
@@ -261,7 +263,7 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 
 ---
 
-## 3. Projects (v2, organisation-owned)
+## 3. Projects (v2, organisation-owned) — later, not in 1.1
 
 ### 3.1 Choosing a Project
 

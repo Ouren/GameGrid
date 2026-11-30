@@ -191,6 +191,19 @@ describe('the sender against the fake GitHub', () => {
     expect(w.writer.acked.has(String(row.key))).toBe(true)
   })
 
+  it('start-up: when main doesn’t answer status, the row stays sending and nothing is sent', async () => {
+    const w = await world()
+    const row = await w.edit('title', 'issue.setTitle', { title: 'Run' }, 'Walk')
+    await payload.update({ collection: 'task-outbox', id: row.id, data: { state: 'sending' }, depth: 0 } as never)
+    w.writer.status = async () => {
+      throw new Error('main did not answer')
+    }
+    expect(await S.settleInFlight(w.deps, w.conn.id)).toEqual([])
+    expect(await get('task-outbox', row.id)).toMatchObject({ state: 'sending' })
+    expect(await S.sendNext(w.deps, w.conn.id)).toEqual({ kind: 'busy', row: row.id }) // one write at a time
+    expect(w.writer.log).toHaveLength(0)
+  })
+
   it('a row whose repo was removed from the connection is never sent (sendRefusal)', async () => {
     const w = await world()
     const row = await w.edit('title', 'issue.setTitle', { title: 'Run' }, 'Walk')

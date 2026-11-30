@@ -16,7 +16,6 @@
  *    keep period end (dropBefore stands in for that end).
  * `read(req)` is GameGrid's own read just before sending, for building `expected`. `afterMainRead`
  * runs between main's read and the write: a test changes GitHub there to make the race of §5.4.
- * Projects are not here yet: they come with T4 and its constant GraphQL documents.
  */
 import {
   b2Matches,
@@ -224,7 +223,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
         commentId = 5000 + this.log.length + 1
         break
       default:
-        return { kind: 'refused', reason: 'invalid' } // Projects come with T4
+        return { kind: 'refused', reason: 'invalid' }
     }
     issue.updated_at = this.now()
     return { kind: 'sent', applied: { ...this.applied(repo, issue), ...(commentId ? { commentId } : {}) }, before }
