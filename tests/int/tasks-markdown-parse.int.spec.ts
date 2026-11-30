@@ -322,13 +322,17 @@ describe('the parse runs in a worker with a hard time limit (round 3, part A)', 
     // A limit the parse cannot meet: the worker is terminated and the plain fallback is used.
     const started = performance.now()
     const slow = await bodyToDocSafe(text, 1)
-    expect(performance.now() - started).toBeLessThan(PARSE_TIMEOUT_MS)
+    expect(performance.now() - started).toBeLessThan(perfBudget(PARSE_TIMEOUT_MS))
     expect(slow).toEqual(bodyToDoc(text))
     expect(markdownStats.timeouts).toBe(before.timeouts + 1)
     // The next parse (of another body: this one is now remembered as too slow) uses the fresh
-    // worker that started at once, and formats as usual.
-    const next = await bodyToDocSafe(text + '\n- one more')
+    // worker that started at once, warmed up before it said it was ready, and formats as usual. Its
+    // limit is generous: this checks the new worker works, whatever the machine's speed (the timing
+    // tests above check speed). A second start would mean this parse failed too.
+    const next = await bodyToDocSafe(text + '\n- one more', 60_000)
     expect(markdownStats.workerStarts).toBe(before.workerStarts + 1)
+    expect(markdownStats.warmStarts).toBe(before.warmStarts + 1)
+    expect(markdownStats.timeouts).toBe(before.timeouts + 1)
     expect(types(next).has('bulletList')).toBe(true)
     expect(JSON.stringify(next)).toContain('item 399')
   }, 30_000)

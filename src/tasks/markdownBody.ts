@@ -26,7 +26,7 @@ export const PARSE_TIMEOUT_MS = 250
 const BOOT_TIMEOUT_MS = 10_000
 
 /** Counts, for tests and diagnostics. */
-export const markdownStats = { parses: 0, timeouts: 0, fallbacks: 0, workerStarts: 0 }
+export const markdownStats = { parses: 0, timeouts: 0, fallbacks: 0, workerStarts: 0, warmStarts: 0 }
 
 /** Who asked: a person waiting on the screen goes before the background sync (lead round-2 review). */
 export type ParsePriority = 'user' | 'background'
@@ -97,8 +97,11 @@ class MarkdownWorker {
         void worker.terminate().catch(() => undefined)
         reject(new Error('markdown worker did not start'))
       }, markdownWorkerTuning.bootTimeoutMs)
-      worker.on('message', (m: { ready?: boolean; id?: number; ok?: boolean; result?: unknown; error?: { message?: string } }) => {
+      worker.on('message', (m: { ready?: boolean; warmed?: boolean; id?: number; ok?: boolean; result?: unknown; error?: { message?: string } }) => {
         if (m.ready) {
+          // The worker parses a sample before saying it is ready (markdown.worker.ts), so the first
+          // real parse, which the clock below times, does not pay for cold code.
+          if (m.warmed) markdownStats.warmStarts++
           clearTimeout(t)
           resolve()
           return
@@ -133,7 +136,8 @@ class MarkdownWorker {
     if (!worker) throw new Error('markdown worker stopped')
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
-      // The clock starts when the parse is handed over: the worker's start-up and the queue do not count.
+      // The clock starts when the parse is handed over to a ready worker: its start-up, its warm-up
+      // and the queue do not count.
       const timer = setTimeout(() => {
         if (this.pending?.id !== id) return
         this.pending = undefined
@@ -141,7 +145,8 @@ class MarkdownWorker {
         this.reset()
         void worker.terminate().catch(() => undefined)
         reject(new TimedOut())
-        // A fresh worker starts now, so the next parse does not wait for it to load.
+        // A fresh worker starts and warms up now, so the next parse neither waits for it to load nor
+        // runs on its cold code.
         void this.start().catch(() => undefined)
       }, timeoutMs)
       this.pending = {
