@@ -10,6 +10,7 @@ Status: written 2026-11-24, against branch `v1/completion`. Every "exists today"
 | [api.md](api.md) | What can be reached today (Payload REST/GraphQL, custom routes, SSE), how to reach it, and the planned agent API and MCP tools |
 | [security.md](security.md) | The security model, the rules an agent surface must keep, prompt-injection handling, and known gaps |
 | [recipes.md](recipes.md) | Worked agent tasks, with today's REST calls and the planned MCP tool calls |
+| [codebase-graph.md](codebase-graph.md) | **For coding agents working on GameGrid's own code**, not agents using the app: the graphify knowledge graph of the repo, and how to query it before searching |
 
 ## What GameGrid is, in one paragraph
 
