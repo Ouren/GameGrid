@@ -9,6 +9,8 @@ import { useRuntimeEvents } from './useRuntimeEvents'
 
 const POLL_MS = 3000
 
+type Asked = { state: string; at: number }
+
 /**
  * The Overview's numbers are counted on the server. This asks it to count again when the scan state differs from the
  * one they were counted at (`seen`). The state is compared, not only events: the event stream has no replay, so a
@@ -19,7 +21,7 @@ const POLL_MS = 3000
 export function OverviewRefresh({ seen, audits }: { seen: string; audits?: { projectId: number; seen: string } }) {
   const router = useRouter()
   const shown = useRef({ scan: seen, audits })
-  const asked = useRef<{ scan: string | null; audits: string | null }>({ scan: null, audits: null })
+  const asked = useRef<{ scan: Asked | null; audits: Asked | null }>({ scan: null, audits: null })
   useEffect(() => {
     shown.current = { scan: seen, audits }
   }, [seen, audits])
@@ -38,8 +40,9 @@ export function OverviewRefresh({ seen, audits }: { seen: string; audits?: { pro
         return res.ok ? res.json() : null
       }
       const ask = (kind: 'scan' | 'audits', current: string, onScreen: string) => {
-        if (!wantsRefresh(current, onScreen, asked.current[kind])) return
-        asked.current[kind] = current
+        const now = Date.now()
+        if (!wantsRefresh(current, onScreen, asked.current[kind], now)) return
+        asked.current[kind] = { state: current, at: now }
         router.refresh()
       }
       const status = (await read('/runtime/status')) as { sources?: ScanStatus[] } | null
