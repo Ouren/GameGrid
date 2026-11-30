@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { AUDIO_EXTS } from '@/analysis/audio'
+
 import { isOpenable } from '../../electron/openable'
 
 // "Open with the default app" must never hand a file that can run code to the OS. The review found
@@ -29,6 +31,12 @@ describe('isOpenable (Open with default app allowlist)', () => {
     expect(isOpenable('C:\\art\\a.png:evil.exe')).toBe(false)
     expect(isOpenable('Makefile')).toBe(false)
     expect(isOpenable('.png')).toBe(false)
+  })
+
+  it('allows every audio type the audio analyzer reads (1.1.1), and nothing executable alongside it', () => {
+    for (const ext of AUDIO_EXTS) expect(isOpenable(`sfx/Hit.${ext}`), ext).toBe(true)
+    for (const name of ['Hit.OPUS', 'Hit.Wave', 'pad.aifc', 'theme.m4a']) expect(isOpenable(name), name).toBe(true)
+    for (const name of ['theme.m4a.exe', 'theme.m4p', 'theme.m3u', 'theme.pls', 'theme.asx', 'theme.wpl']) expect(isOpenable(name), name).toBe(false)
   })
 
   it('treats a trailing-dot asset name as its real extension', () => {
