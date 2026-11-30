@@ -18,6 +18,7 @@ import { effectiveTags, setTagOverride, toStorageSource } from '@/model'
 import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
 
 import { buildFixtures2d, pngBytes } from '../helpers/fixtures2d'
+import { flacFile } from '../helpers/fixturesAudio'
 import { buildFixtures3d } from '../helpers/fixtures3d'
 import { bootPayload, makeEnv, waitFor, type Env } from '../helpers/indexMatchesDisk'
 
@@ -400,5 +401,29 @@ describe('overrides and failures keep user data', () => {
     expect(report.ran).toEqual([])
     expect(w.analyzed.filter((a) => a.fileId === id)).toEqual([])
     await waitFor(async () => (await rowsFor(id)).length === 0, { description: 'no row for a missing file' })
+  })
+})
+
+describe('a newer classifier table (audio, 1.1.1)', () => {
+  it('reclassifies an unchanged .flac stored as "other" on the next reconcile, with no change event, and the audio analyzer reads it', async () => {
+    const w = await mkWorld({ 'sfx/hit.flac': flacFile({ comments: ['LOOPSTART=0', 'LOOPEND=4800'] }) })
+    const id = await w.fileId('sfx/hit.flac')
+    // As an index from before 1.1.1 stored it: flac was not in the table.
+    await payload.update({ collection: 'files', id, data: { class: 'asset', assetType: 'other' }, overrideAccess: true })
+    const events = async () => (await L.find({ collection: 'file-events', where: { fileRecordId: { equals: String(id) } }, depth: 0, limit: 0, pagination: false, overrideAccess: true })).docs.length
+    const before = await events()
+
+    const result = await w.indexer.reconcile()
+    const changed = Array.isArray(result.changed) ? result.changed.length : result.changed
+    expect(changed).toBe(0)
+    const row = (await L.find({ collection: 'files', where: { id: { equals: id } }, depth: 0, limit: 1 })).docs[0] as Doc & { class: string; assetType: string }
+    expect(row).toMatchObject({ class: 'asset', assetType: 'audio' })
+    expect(await events()).toBe(before)
+
+    const report = await runAnalysis(w.deps(), id)
+    expect(report.ran).toContain('audio')
+    const audio = (await rowsFor(id)).find((r) => r.analyzer === 'audio')
+    expect(audio?.error ?? null).toBeNull()
+    expect(audio?.data).toMatchObject({ container: 'flac', loop: { startSample: 0, endSample: 4800 } })
   })
 })
