@@ -66,3 +66,25 @@ An installer built anywhere else (`npm run package:installer` on a PC) has no so
   list are not held to the allowlist.
 
 These checks do not replace a legal review.
+
+## Electron's own files: facts (checked for 1.0, Electron 45.4.1, Windows x64)
+
+These record what ships. They are not a licensing opinion; any decision is the owner's.
+
+- The packaged app folder (`win-unpacked`, which the installer is made from) holds `LICENSE.electron.txt` (1,096 bytes,
+  Electron's `LICENSE` under another name) and `LICENSES.chromium.html` (5,705,935 bytes). An installed copy was not
+  listed for these two files.
+- `THIRD_PARTY_NOTICES.txt` points to both by name ("in the app's folder").
+- `LICENSES.chromium.html` has an `ffmpeg` entry. Its text says FFmpeg as a whole is under the LGPL v2.1 or later, and
+  that some optional parts are GPL, used only when it is configured with `--enable-gpl`.
+- `ffmpeg.dll` (3,097,600 bytes) ships next to the executable, as a separate library. Its SHA-256,
+  `f77b7b9c729184323cf4b61f60ab71b77f5eb96cb1aa18cc1a583d10d65a8bc3`, equals that of the `ffmpeg.dll` inside the
+  official `electron-v45.4.1-win32-x64.zip` the build used: it is Electron's standard build, unchanged.
+- Electron's build settings at tag `v45.4.1` (read as web pages) set, for that standard build,
+  `ffmpeg_branding = "Chrome"` and `proprietary_codecs = true` (`build/args/all.gn`), and `is_component_ffmpeg = true`
+  (`build/args/release.gn`). So by those settings it is built **with** proprietary codecs. The DLL itself was not
+  analysed for which codecs it contains.
+- The same tag has `build/args/ffmpeg.gn`, which configures an FFmpeg with `proprietary_codecs = false` and
+  `ffmpeg_branding = "Chromium"`. Whether the release publishes that build as a download was not confirmed.
+- The sources the release attaches (`.github/lgpl-sources.json`) cover only the libraries inside sharp's libvips, not
+  FFmpeg or anything else of Electron's.
