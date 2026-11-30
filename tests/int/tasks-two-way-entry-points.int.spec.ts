@@ -50,7 +50,7 @@ async function linked(state: string) {
     expect(await find('task-links', { id: { equals: link.id } })).toHaveLength(1)
     expect(await states()).toEqual([state, 'waiting'])
   }
-  return { project, task, link, states, untouched }
+  return { project, conn, item, task, link, states, untouched }
 }
 
 const ORIGIN = 'http://127.0.0.1:3000'
@@ -127,6 +127,30 @@ describe('moving a linked task to another project', () => {
     await t.untouched()
   })
 
+  it('unlinks the task: no link and no sync state stay, the old issue and the task itself do', async () => {
+    const t = await linked('held')
+    await create('task-sync-targets', { link: t.link.id, target: 'title', state: 'local-pending', base: { value: 'x' } })
+    const to = await elsewhere()
+    screensUseRest()
+    expect(await apiSend(`/api/tasks/${t.task.id}`, 'PATCH', { project: to.id }, 'Could not save the task.')).toMatchObject({ ok: true })
+    expect(await find('task-links', { task: { equals: t.task.id } })).toHaveLength(0)
+    expect(await find('task-sync-targets', { link: { equals: t.link.id } })).toHaveLength(0)
+    expect(await find('remote-items', { id: { equals: t.item.id } })).toHaveLength(1)
+    expect((await find('tasks', { id: { equals: t.task.id } }))[0]).toMatchObject({ project: to.id, title: expect.stringMatching(/^task /) })
+    // The change log goes by the task's lasting number, not its row id.
+    const events = await find('task-events', { and: [{ task: { equals: t.task.ref } }, { field: { equals: 'unlink' } }] })
+    expect(events).toHaveLength(1)
+    expect(events[0].from).toMatchObject({ repo: 'fake-org/entry', number: t.item.number })
+  })
+
+  it('a linked task with no outbox rows is unlinked by a move too', async () => {
+    const t = await linked('held')
+    for (const row of await find('task-outbox', { task: { equals: t.task.id } })) await payload.delete({ collection: 'task-outbox' as never, id: row.id, overrideAccess: true })
+    const to = await elsewhere()
+    await payload.update({ collection: 'tasks', id: t.task.id, data: { project: to.id } })
+    expect(await find('task-links', { task: { equals: t.task.id } })).toHaveLength(0)
+  })
+
   it('discards its unsent changes', async () => {
     const t = await linked('held')
     const to = await elsewhere()
@@ -151,11 +175,13 @@ describe('moving a linked task to another project', () => {
     await busy.untouched()
     expect((await find('tasks', { id: { equals: free.task.id } }))[0].project).toBe(to.id)
     expect(await free.states()).toEqual(['discarded', 'discarded'])
+    expect(await find('task-links', { id: { equals: free.link.id } })).toHaveLength(0)
   })
 
   it('a save that does not move it keeps its changes', async () => {
     const t = await linked('sending')
     await payload.update({ collection: 'tasks', id: t.task.id, data: { priority: 'high', project: t.project.id } })
     expect(await t.states()).toEqual(['sending', 'waiting'])
+    expect(await find('task-links', { id: { equals: t.link.id } })).toHaveLength(1)
   })
 })

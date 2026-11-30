@@ -24,13 +24,30 @@ export const TASK_DELETE_CONTEXT = 'ggTaskDelete'
 export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, operation, req }) => {
   if (!data) return data
   const checked = await validateTask(req.payload, req, data, originalDoc, operation === 'create' ? 'create' : 'update')
-  // A move to another project goes through the same step as a removed link (two-way design §2.7):
-  // refused while a change may be on its way to GitHub, its unsent changes discarded. In the save's
-  // own transaction, so a save that fails later keeps them.
   if (operation === 'update' && originalDoc && checked.project !== undefined && idOf(checked.project) !== idOf(originalDoc.project)) {
-    if ((req.payload.collections as Record<string, unknown>)['task-outbox']) await releaseOutbox(req.payload, req, { tasks: [Number(originalDoc.id)] })
+    await unlinkMovedTask(req, originalDoc as Record<string, unknown>)
   }
   return checked
+}
+
+/**
+ * A move to another project unlinks the task (two-way design §2.7): its link belongs to the old
+ * project's connection. Refused while a change may be on its way to GitHub; unsent changes are
+ * discarded; then the link goes, with its sync targets. The task keeps its values and its change
+ * log, and the issue stays as it is, here and on GitHub. All in the save's own transaction, so a
+ * save that fails later keeps everything.
+ */
+async function unlinkMovedTask(req: Parameters<CollectionBeforeValidateHook>[0]['req'], task: Record<string, unknown>): Promise<void> {
+  const { payload } = req
+  const has = (slug: string) => Boolean((payload.collections as Record<string, unknown>)[slug])
+  if (has('task-outbox')) await releaseOutbox(payload, req, { tasks: [Number(task.id)] })
+  if (!has('task-links')) return
+  const links = (await payload.find({ collection: 'task-links' as never, where: { task: { equals: task.id } } as never, limit: 0, pagination: false, depth: 0, req })).docs as unknown as { id: number; remoteItem: unknown }[]
+  for (const link of links) {
+    const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as { repo?: unknown; number?: unknown } | undefined
+    await payload.delete({ collection: 'task-links' as never, id: link.id, req })
+    await writeTaskEvents(payload, req, task as Parameters<typeof writeTaskEvents>[2], [{ field: 'unlink', from: item ? { repo: item.repo, number: item.number } : null, to: null }])
+  }
 }
 
 /** Writes task-events rows: one per changed field on update (none for a no-op), one `create` row on create. */
