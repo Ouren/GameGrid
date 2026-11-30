@@ -55,7 +55,7 @@ An MIT-licensed production tracker for game teams: a **Windows desktop app** for
 - Keep storage and file access behind adapter interfaces. No hard-coded local paths outside the adapter.
 - Treat engine-file parsing as untrusted input: parsers should fail safely on malformed files.
 - Don't let tag re-analysis overwrite user overrides.
-- Keep Blender (GPL), FFmpeg, OpenUSD and the like out of the core; never bundle them as tools. Avoid libgm, FModel and nodegit (GPL or GPL-linked terms).
+- Keep Blender (GPL), FFmpeg, OpenUSD and the like out of the core; never bundle them as tools (Electron ships its own ffmpeg.dll: see third-party-notices.md). Avoid libgm, FModel and nodegit (GPL or GPL-linked terms).
 
 ## 7. Sources
 

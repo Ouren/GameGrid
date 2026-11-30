@@ -1,12 +1,17 @@
 import { withPayload } from '@payloadcms/next/withPayload'
 import type { NextConfig } from 'next'
+import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
 const __filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(__filename)
 
+// Only the version goes into the pages, not the rest of package.json.
+const { version } = JSON.parse(fs.readFileSync(path.join(dirname, 'package.json'), 'utf8')) as { version: string }
+
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_GG_VERSION: version },
   // Payload needs a real Node server; Electron runs the standalone server.js in a utilityProcess.
   output: 'standalone',
   outputFileTracingRoot: path.resolve(dirname),

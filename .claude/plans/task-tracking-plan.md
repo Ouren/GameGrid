@@ -1,5 +1,9 @@
 # Task tracking and integrations plan (GitHub first)
 
+> **Superseded on boards (1.0 release):** only **organisation-owned** GitHub Projects are planned (1.1). Personal boards
+> are not planned: a GitHub App user sign-in cannot reach user-owned Projects (confirmed against GitHub's docs in the
+> two-way design). What this plan says about personal boards (D2, section 5.4, Q7, Q8, T4) is kept as history only.
+
 Owner: **Task Tracking & Integrations (GameGrid)** session. Status: **Phase 1 (plan only)**, 2026-11-24. The lead writes the contracts that come out of it in `docs/contracts/`. User-facing description: `docs/integrations/github-tasks.md` (marked planned).
 
 The owner's ask: producers track and create tasks in GameGrid, connected to GitHub Issues and GitHub Projects first, with other tools (GitLab, Jira, Linear, Trello and others) added later.
@@ -15,7 +19,7 @@ Ground rules carried into every phase:
 | # | Decision | Effect on this plan |
 |---|---|---|
 | D1 | **Issue writes:** read and link first, then two-way, with a preview and a first-time confirm | T2 is read and link only; T3 adds writes (§4.5) |
-| D2 | **Boards:** "Some are on personal, some are on org. We need to support both." | A second auth path for personal boards (§5.4). Org boards use the GitHub App; personal boards use a separate OAuth App device-flow token with `read:project` or `project` only. |
+| D2 | **Superseded: organisation-owned boards only (see the note above).** Earlier decision: **Boards:** "Some are on personal, some are on org. We need to support both." | A second auth path for personal boards (§5.4). Org boards use the GitHub App; personal boards use a separate OAuth App device-flow token with `read:project` or `project` only. |
 | D3 | **Installing the GitHub App, and token expiry:** "ask me later" | T1 needs no GitHub decision. Decision gate G2, before T2, asks about the App, token expiry and refresh, and the main-process broker (§9). |
 | D4 | **Local-only tasks stay**; agents read tasks read-only; "needs changes" offers a task, ticked, never silent | §2.3, T5 |
 | D5 | **Task refs must not break `GG-123`**, which means a version today | `GGT-<n>` for tasks (§5.5) |
@@ -297,7 +301,7 @@ Local statuses stay fixed (todo, in-progress, blocked, done). Each connection ho
 
 ### 5.2 Projects v2 (GraphQL)
 
-- Setup: pick a board, either **organization-owned** (through the GitHub App account) or **personal**, owned by a user account (through the personal-board account, §5.4). Setup shows which account each board uses. The `describe` step reads its fields: Status (single-select), plus iteration, date, number, text and single-select fields, each with ids and option ids. The user maps them in the field map UI.
+- Setup: pick an **organisation-owned** board (through the GitHub App account). Personal boards are not planned. The `describe` step reads its fields: Status (single-select), plus iteration, date, number, text and single-select fields, each with ids and option ids. The user maps them in the field map UI.
 - Read: `node(id: $project) { … on ProjectV2 { updatedAt items(first: 100, after: $c) { nodes { id updatedAt content { … on Issue { id number repository { nameWithOwner } } … on PullRequest { … } … on DraftIssue { title } } fieldValues(first: 20) { … } } pageInfo { … } } } }`.
 - **Cost control:**
   - Each pass first runs a 1-point query for the project's `updatedAt`, and skips paging when it hasn't changed.
@@ -320,7 +324,7 @@ Local statuses stay fixed (todo, in-progress, blocked, done). Each connection ho
 - Secondary limits on content creation (GitHub documents per-minute and per-hour caps on POST, PATCH and PUT): the outbox sends at most 1 write a second and stops at the first 403 or 429 carrying `retry-after`.
 - Estimate for a normal team: 3 repos and 1 board at 5- and 10-minute intervals. Mostly 304s, so under 200 REST calls and under 100 GraphQL points an hour.
 
-### 5.4 Auth, scopes and least privilege (two account kinds, D2)
+### 5.4 Auth, scopes and least privilege (two account kinds, D2) (the personal-board account here is not planned)
 
 Checked against GitHub's docs on 2026-11-24. The sources are listed at the end of this section.
 
@@ -477,7 +481,7 @@ Issue titles, bodies, comments, labels and logins are **untrusted input**:
 
 ## 8. Questions for the owner (with recommended defaults)
 
-Answered on 2026-11-24 (see Decisions at the top): Q2 issue writes (D1), Q3 local-only tasks (D4), Q5 agents read-only (D4), Q6 review-to-task offered and ticked (D4), and boards, both personal and org (D2).
+Answered on 2026-11-24 (see Decisions at the top): Q2 issue writes (D1), Q3 local-only tasks (D4), Q5 agents read-only (D4), Q6 review-to-task offered and ticked (D4), and boards (D2, since narrowed to organisation-owned only).
 
 Still open, by the gate that needs them. **T1 needs none of them.**
 
@@ -487,8 +491,8 @@ Still open, by the gate that needs them. **T1 needs none of them.**
 | Q4a | G2 | May the org (and any personal accounts) install the GameGrid GitHub App with the §5.4 permissions: Issues R in T2, R/W in T3; PR R; Org Projects R or R/W? | Yes, on the chosen repos only |
 | Q4b | G2 | Should GitHub App user tokens expire? | **Yes, keep expiry on.** Device-flow refresh needs no client secret (§5.4), so GameGrid refreshes them itself. |
 | Q4c | G2 (lead) | Build the main-process broker (§7.1)? | **Decided: yes, in T2 (D6)** |
-| Q7 | G4 (before T4) | Register a second, OAuth App for personal boards (`read:project` or `project` only)? | Yes; turn on its device flow |
-| Q8 | G4 | If items in private repos on personal boards need `repo` to be readable (the T4 spike), may personal-board accounts opt in to `repo`? | **No.** Show such items as "no access" and keep issue data on the App token. |
+| Q7 | **Dropped (no personal boards).** G4 (before T4) | Register a second, OAuth App for personal boards (`read:project` or `project` only)? | Yes; turn on its device flow |
+| Q8 | **Dropped (no personal boards).** G4 | If items in private repos on personal boards need `repo` to be readable (the T4 spike), may personal-board accounts opt in to `repo`? | **No.** Show such items as "no access" and keep issue data on the App token. |
 
 ---
 
@@ -508,7 +512,7 @@ Order and decision gates (D3):
 | **T1 Local producer tasks** | Fields (§2.1), `milestones`, `task-labels`, assignees→profiles (migrating `owner` text), notes on tasks, list paging and grouping, board, my tasks, home card, task filters and saved-view scope, review-to-task, task change log | **L** | File IO (collections, migrations, `owner` migration); Task Tracking (`src/tasks` model rules, filter schema, review hook); UX/UI (list, board, detail, my tasks, review form); Bug Fixing (int + e2e) |
 | **T2 Framework + GitHub read & link** | `TaskProvider`, the sync engine, `task-connections` and `task-links`, the scheduler and shared budget, issues read, link and import, PR refs, `GGT-` and `#123` refs, safe Markdown, device-flow token refresh (no secret), the account-labelled token store, the `GGT-` recompute migration, the App permissions guide | **L** | Task Tracking (engine, provider); Connections/Online (adapter transport, refresh, shared budget, `git/scan` refs); File IO (collections); UX/UI (connect, link and import UI, badges); Bug Fixing (mock GitHub API suite, no network); Lead (Electron token store keyed by account; the main-process broker, D6) |
 | **T3 GitHub writes** | Outbox, preview + first-time confirm, create, update, close and comment, three-way merge and the conflict UI, `task-sync-log` and the Activity view, soft delete for linked tasks | **L** | Task Tracking; UX/UI (preview, conflict, activity); File IO; Bug Fixing (merge rules table tests, offline/outbox e2e) |
-| **T4 Projects v2, org and personal** | A spike first (personal-board item visibility, §5.4). Then board pick (org via the App, personal via the OAuth device-flow account), field and status map, cost-aware GraphQL polling (check the REST items endpoint), add-to-board and field updates, the GameGrid board using remote columns, the "via account" display, drafts read-only | **L** (+S spike) | Task Tracking; Connections (GraphQL transport, second device flow, cost tracking); Lead (second account kind in main); UX/UI (field map, board, account picker); Bug Fixing |
+| **T4 Projects v2, organisation-owned** (the personal parts of this row are not planned) | A spike first (personal-board item visibility, §5.4). Then board pick (org via the App, personal via the OAuth device-flow account), field and status map, cost-aware GraphQL polling (check the REST items endpoint), add-to-board and field updates, the GameGrid board using remote columns, the "via account" display, drafts read-only | **L** (+S spike) | Task Tracking; Connections (GraphQL transport, second device flow, cost tracking); Lead (second account kind in main); UX/UI (field map, board, account picker); Bug Fixing |
 | **T5 Agents (D4: read-only)** | Read-only `tasks.list` and `tasks.get` with sanitized remote text | S | Agent Integration; Task Tracking (data shape) |
 | **T6 Second provider** | GitLab or Linear, chosen by the owner, to prove the interface | M | Task Tracking; Connections |
 
