@@ -3,6 +3,7 @@
 import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
 import React, { useReducer, useState, useSyncExternalStore } from 'react'
 
+import { AppVersion } from './AppVersion'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
@@ -266,6 +267,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <Title order={2} size="h3" id="h-credits" mb="xs">
           Credits
         </Title>
+        <AppVersion />
         <Text size="sm" maw={560} mb="xs">
           GameGrid logo © the owner, all rights reserved
         </Text>

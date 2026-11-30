@@ -1,8 +1,12 @@
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { assertTestFolder, changes, OUTPUT, realEntries, TEST_NAME, TEST_PACKAGE, testEntries, testOverrides } from '../../scripts/installer.mjs'
+import {
+  assertTestFolder, changes, creditsText, installedNoticesProblem, noticesIn, OUTPUT, realEntries, TEST_NAME, TEST_PACKAGE, testEntries,
+  testOverrides,
+} from '../../scripts/installer.mjs'
 
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
 
@@ -50,6 +54,75 @@ describe('the test-only installer variant', () => {
       expect(() => assertTestFolder(path.join(roaming, name))).toThrow('not a test folder')
     }
     expect(() => assertTestFolder(path.join(roaming, TEST_NAME, '..', 'GameGrid'))).toThrow('not a test folder')
+  })
+})
+
+describe('the notices of the installed app', () => {
+  let root: string
+  const app = (name: string) => path.join(root, name)
+  const put = (dir: string, text: string) => {
+    fs.mkdirSync(path.dirname(noticesIn(dir)), { recursive: true })
+    fs.writeFileSync(noticesIn(dir), text)
+  }
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-inst-notices-'))
+  })
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  it('must exist and be the built file byte for byte', () => {
+    const [built, installed] = [app('built'), app('installed')]
+    expect(installedNoticesProblem(built, installed)).toMatch(/build has no/)
+    put(built, 'notices\n')
+    expect(installedNoticesProblem(built, installed)).toMatch(/installed app has no/)
+    put(installed, 'notices\r\n')
+    expect(installedNoticesProblem(built, installed)).toMatch(/differs/)
+    put(installed, 'notices\n')
+    expect(installedNoticesProblem(built, installed)).toBeNull()
+    put(built, '')
+    put(installed, '')
+    expect(installedNoticesProblem(built, installed)).toMatch(/empty/)
+  })
+
+  const fakeApp = (page: Record<string, unknown>, log: string[]) => async (options: { executablePath: string; env: Record<string, string> }) => {
+    log.push(`launched ${options.executablePath} on ${options.env.GG_USER_DATA} smoke=${options.env.GG_SMOKE_OUT ?? 'unset'}`)
+    return { firstWindow: async () => page, close: async () => void log.push('closed') }
+  }
+  const settingsPage = (asked: string[]) => ({
+    waitForURL: async () => {},
+    url: () => 'http://127.0.0.1:5000/',
+    goto: async (url: string) => void asked.push(url),
+    getByTestId: (id: string) => ({ click: async () => void asked.push(`click ${id}`), waitFor: async () => {}, textContent: async () => 'the notices' }),
+  })
+
+  it('is read from Settings > Credits, on a data folder of its own, and the app is closed', async () => {
+    const asked: string[] = []
+    const log: string[] = []
+    expect(await creditsText('app.exe', 'own-data', fakeApp(settingsPage(asked), log) as never)).toBe('the notices')
+    expect(asked).toEqual(['http://127.0.0.1:5000/settings', 'click notices-toggle'])
+    expect(log).toEqual(['launched app.exe on own-data smoke=unset', 'closed'])
+  })
+
+  it('closes the app when Credits does not load', async () => {
+    const log: string[] = []
+    const page = {
+      ...settingsPage([]),
+      goto: async () => {
+        throw new Error('no settings page')
+      },
+    }
+    await expect(creditsText('app.exe', 'own-data', fakeApp(page, log) as never)).rejects.toThrow('no settings page')
+    expect(log.at(-1)).toBe('closed')
+  })
+
+  it('is checked in the smoke test while the app is installed', () => {
+    const script = fs.readFileSync('scripts/installer.mjs', 'utf8')
+    const smoke = script.slice(script.indexOf('async function smoke()'))
+    const at = (part: string) => {
+      expect(smoke).toContain(part)
+      return smoke.indexOf(part)
+    }
+    expect(at('installedNoticesProblem(unpacked, installDir)')).toBeGreaterThan(at('the installer ran silently'))
+    expect(at("creditsText(exe, path.join(tmp, 'credits-data'))")).toBeLessThan(at('the uninstaller ran silently'))
   })
 })
 

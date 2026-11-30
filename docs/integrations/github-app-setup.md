@@ -47,7 +47,7 @@ From the App's page: **Install App** → your organisation → **Only select rep
 - It reads issues and pull requests of connected repos about every 5 minutes while it's open, or when you click **Sync now**. It stays well inside GitHub's usage limits and slows down by itself if they run low.
 - On a linked task, the **title, description, open/closed state and matched assignees come from GitHub**. Those fields show "Edit on GitHub". While the issue is open you can still move the task between To do, In progress and Blocked. Priority, due date, local labels, milestones and asset links stay yours.
 - Linking shows you first what it will replace. Your old title and description are kept in the task's history.
-- Issue text is shown as formatted text (headings, lists, bold, links, code, tables). Web code never runs, pictures don't load, and links open in your normal browser, never inside GameGrid. Very long or very complex issue text (roughly over 20 KB) is shown unformatted, as plain paragraphs, so a huge issue can never slow GameGrid down.
+- Issue text is shown as formatted text (headings, lists, bold, links and code; a table shows as plain text rows). It is never inserted as web page code. Pictures don't load; a label says there is an image on GitHub. `https` links open in your normal browser, never inside GameGrid. Other links don't open. Very long or very complex issue text (roughly over 20 KB) is shown unformatted, as plain paragraphs, so a huge issue can never slow GameGrid down.
 - A linked task's page lists the pull requests and commits that mention the issue or name the task's reference (for example `GGT-12`), and which of them will close the issue.
 
 ## What GameGrid never does
