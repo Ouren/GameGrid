@@ -1,6 +1,8 @@
 // The test gate.
 //   npm run ci:local              tests what changed since the last commit that passed here
 //   npm run ci:local:full         runs everything (always do this before a release build)
+//   npm run ci:local -- --suite=tasks,viewer   the usual checks, with these e2e suites in place of the selected
+//                                 specs; never recorded as a pass
 //   npm run ci:local -- --dry-run lists what would run and why, and runs nothing
 //   node scripts/gate.mjs step lint|unit   one selected step, for CI (reads GG_*)
 // One gate runs at a time on a machine (scripts/gate-lock.mjs). Others wait, then choose their tests.
@@ -13,7 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { parse as parseEnv } from 'dotenv'
 
 import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
-import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, select, specName, specPath } from './test-select.mjs'
+import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, select, specName, specPath, suiteSpecs } from './test-select.mjs'
 
 // What goes into the packaged app. A change here after the build means that build is stale.
 export const SOURCES = ['src', 'electron', 'vendor', 'assets', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json', '.github/lgpl-sources.json', 'LICENSE']
@@ -287,8 +289,45 @@ export const passesFor = (lines, environment) =>
 export const withPass = (lines, sha, environment) =>
   environment === null ? lines : [...lines.filter((l) => l !== `${sha} ${environment}`), `${sha} ${environment}`].slice(-KEEP_PASSES)
 
+/**
+ * A suite run: the selection's checks and unit tests, with the e2e of the named suites in place of the selected
+ * specs. It may leave out what the changes need, so it can never count as a pass.
+ * @param {any} sel what select() chose
+ */
+export function withSuites(sel, map, names) {
+  return { ...sel, suites: names, e2e: { mode: 'selected', specs: suiteSpecs(map, names) }, package: true }
+}
+
+/** Only a run of the whole selection may stand as a pass, here or on GitHub. */
+export const countsAsPass = (sel) => !sel.suites
+
+const suiteNote = (names) => `suite run (${names.join(', ')}): not the whole selection, so no pass is recorded and no result is kept for GitHub`
+
+/** The arguments of "gate.mjs", --no-lock aside. Throws for anything it does not know or that does not go together. */
+export function parseArgs(args, map = loadMap) {
+  const value = (name) => args.filter((a) => a.startsWith(`--${name}=`)).map((a) => a.slice(name.length + 3))
+  const unknown = args.find((a) => !['--full', '--dry-run'].includes(a) && !a.startsWith('--since=') && !a.startsWith('--suite='))
+  if (unknown) throw new StepFailed(`unknown argument ${unknown}`)
+  const [since] = value('since')
+  const given = value('suite')
+  const full = args.includes('--full')
+  const dryRun = args.includes('--dry-run')
+  // --since previews a selection: a real run starts only from a recorded pass.
+  if (since && !dryRun) throw new StepFailed('--since works only with --dry-run')
+  if (given.length > 1) throw new StepFailed('give --suite once, with commas between names')
+  if (given.length && full) throw new StepFailed('--suite does not go with --full, which runs every suite')
+  const suites = given.length ? given[0].split(',').filter(Boolean) : undefined
+  // A name the map does not have fails here, before any wait for the lock.
+  try {
+    if (suites) suiteSpecs(map(), suites)
+  } catch (e) {
+    throw new StepFailed(e.message)
+  }
+  return { full, dryRun, since, suites }
+}
+
 /** What to run, decided from the files as they are now. */
-function plan({ full, since }) {
+function plan({ full, since, suites }) {
   const map = loadMap()
   const specs = listSpecs()
   const problems = checkMap(map, specs)
@@ -298,24 +337,26 @@ function plan({ full, since }) {
   // This checkout's own pass, and those of any worktree that tested with the same packages and ignored inputs.
   const base = since ?? nearestPass([...readPasses(file), ...passesFor(readPasses(sharedPassesFile()), environmentHash())], commitsSince)
   const changes = full ? [] : changesSince(base, { workingTree: true })
-  const sel = select({ changes, map, oldMap: full ? null : mapAt(base), full, noBaselineReason: 'no passing run is recorded in this history' })
-  const usedBase = sel.mode === 'changed-only' ? base : null
+  const chosen = select({ changes, map, oldMap: full ? null : mapAt(base), full, noBaselineReason: 'no passing run is recorded in this history' })
+  const usedBase = chosen.mode === 'changed-only' ? base : null
+  const sel = suites ? withSuites(chosen, map, suites) : chosen
   console.log(describe(sel, usedBase, specs))
+  if (suites) console.log(`\n${suiteNote(suites)}`)
   return { file, sel, usedBase }
 }
 
-async function localGate({ full, dryRun, since, noLock }) {
+async function localGate({ full, dryRun, since, suites, noLock }) {
   if (dryRun) {
-    plan({ full, since })
+    plan({ full, since, suites })
     return console.log('\ndry run: nothing was run')
   }
   // The lock comes first: after a wait, the selection and the checks must describe the files as they are then.
-  await withGateLock(noLock, () => runGate({ full }))
+  await withGateLock(noLock, () => runGate({ full, suites }))
 }
 
-async function runGate({ full }) {
+async function runGate({ full, suites }) {
   const environmentAtStart = environmentHash()
-  const { file, sel, usedBase } = plan({ full })
+  const { file, sel, usedBase } = plan({ full, suites })
   const head = git(['rev-parse', 'HEAD']).trim()
   const dirtyAtStart = dirtyReason()
   const result = gitFile(RESULT_FILE)
@@ -359,6 +400,9 @@ async function gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, envi
   } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
   await e2eStep(sel.e2e)
 
+  // Before anything that records the run.
+  if (!countsAsPass(sel)) return console.log(`\nthe suites passed\n${suiteNote(sel.suites)}`)
+
   const ran = { unit: sel.unit.mode !== 'none', e2e: sel.e2e.mode !== 'none', package: sel.package }
   fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
   console.log(`\ngate passed (${sel.mode})`)
@@ -379,12 +423,7 @@ async function main(argv) {
   const noLock = argv.includes('--no-lock')
   const args = argv.filter((a) => a !== '--no-lock')
   if (args[0] === 'step') return withGateLock(noLock, () => ciStep(args[1]))
-  const since = args.find((a) => a.startsWith('--since='))?.slice('--since='.length)
-  const unknown = args.find((a) => !['--full', '--dry-run'].includes(a) && !a.startsWith('--since='))
-  if (unknown) throw new StepFailed(`unknown argument ${unknown}`)
-  // --since previews a selection: a real run starts only from a recorded pass.
-  if (since && !args.includes('--dry-run')) throw new StepFailed('--since works only with --dry-run')
-  await localGate({ full: args.includes('--full'), dryRun: args.includes('--dry-run'), since, noLock })
+  await localGate({ ...parseArgs(args), noLock })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

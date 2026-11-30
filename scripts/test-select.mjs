@@ -28,12 +28,36 @@ const matches = (file, globs) => globs.some((g) => globToRegExp(g).test(file))
 export const specName = (file) => /^tests\/e2e\/(.+)\.e2e\.spec\.ts$/.exec(file)?.[1]
 export const specPath = (name) => `tests/e2e/${name}.e2e.spec.ts`
 
+/** The specs an area selects: those it names, and those of the suites it names, from the same version of the map. */
+export function areaSpecs(area, map) {
+  return [
+    ...(area.specs ?? []),
+    // A suite the map does not define must never read as "no specs".
+    ...(area.suites ?? []).flatMap((name) => map.suites?.[name]?.specs ?? ['*']),
+  ]
+}
+
+/** The specs of the named suites, for "--suite". Throws, listing the suites, for a name the map does not have. */
+export function suiteSpecs(map, names) {
+  const known = Object.keys(map.suites ?? {})
+  const unknown = names.filter((n) => !known.includes(n))
+  if (!names.length || unknown.length) throw new Error(`unknown suite "${unknown.join(', ')}": choose from ${known.join(', ')}`)
+  return [...new Set(names.flatMap((n) => map.suites[n].specs))].sort()
+}
+
 /** Every problem with the map: a spec it never names, or a name with no file. An empty list means it is sound. */
 export function checkMap(map, specFiles) {
   const onDisk = new Set(specFiles.map(specName).filter(Boolean))
-  const named = new Set(map.areas.flatMap((a) => a.specs).filter((s) => s !== '*'))
+  const suites = map.suites ?? {}
+  const inSuite = new Set(Object.values(suites).flatMap((s) => s.specs))
+  const unknownSuites = [...new Set(map.areas.flatMap((a) => a.suites ?? []))].filter((n) => !suites[n])
+  const byArea = new Set(map.areas.flatMap((a) => areaSpecs(a, map)).filter((s) => s !== '*'))
+  const named = new Set([...byArea, ...inSuite])
   return [
-    ...[...onDisk].filter((s) => !named.has(s)).map((s) => `spec "${s}" is in no area: it would never be selected`),
+    ...unknownSuites.map((n) => `an area names the suite "${n}", which the map does not define`),
+    ...map.areas.filter((a) => !areaSpecs(a, map).length).map((a) => `the area for ${a.paths[0]} selects no spec`),
+    ...[...onDisk].filter((s) => !inSuite.has(s)).map((s) => `spec "${s}" is in no suite`),
+    ...[...onDisk].filter((s) => !byArea.has(s)).map((s) => `spec "${s}" is in no area: it would never be selected`),
     ...[...named].filter((s) => !onDisk.has(s)).map((s) => `the map names "${s}", but ${specPath(s)} does not exist`),
   ]
 }
@@ -89,7 +113,7 @@ function classify(file, map) {
   const noE2e = map.noE2e.filter((n) => matches(file, n.paths))
   const nothing = { specs: [], allSpecs: false, appChanged: false, packaging: false }
   if (hit.length) {
-    const mine = [...new Set(hit.flatMap((a) => a.specs))].sort()
+    const mine = [...new Set(hit.flatMap((a) => areaSpecs(a, map)))].sort()
     return {
       ...nothing,
       appChanged: true,
@@ -127,7 +151,7 @@ export function select({ changes, map, oldMap = null, targetMap = null, full = f
   if (changes === null) return everything([noBaselineReason])
 
   const maps = oldMap ? [map, oldMap] : [map]
-  const current = new Set(map.areas.flatMap((a) => a.specs))
+  const current = new Set(map.areas.flatMap((a) => areaSpecs(a, map)))
   const files = []
   const runAll = []
   const specs = new Set()
