@@ -1,37 +1,47 @@
 /**
  * A model checker for two-way sync's per-target states (docs/integrations/github-two-way-sync.md
  * §2.3) and the outbox's order (§5.2, §5.3). Asked for in the fourth review, extended after the
- * lead's review of the checker itself.
+ * lead's two reviews of the checker itself.
  *
  * It explores event sequences over a small world through the pure transition() and outboxPlan
  * functions. The world has targets, each with its task value, GitHub's value and its sync state,
  * plus outbox rows. It runs over one field, and over two label elements through the real set path
- * with case folding. Starting worlds include an ordinary linked field and creates, with and without
- * a kept-different field.
+ * with case folding. Starting worlds: an ordinary linked field, and an unlinked task that a create
+ * (T24) links mid-sequence, sent as the task has it or with a kept-different field.
  *
- * Sending is split: `start` does the read just before sending and marks the row sending; results
- * come as separate events. Edits, GitHub changes, passes, turning off and restarts can all happen
- * in between. A GitHub change while a row is sending is the race (§5.4), the one accepted way a
- * value nobody saw is overwritten. It is counted.
+ * Sending has three steps, with other events allowed between them:
+ *  1. `start`: GameGrid's read just before sending (a pass), then the row is sending;
+ *  2. `main-read`: main's own read just before the write. If GitHub changed since GameGrid's read,
+ *     main refuses ("changed since you approved", §7.6 B2) and the row ends Held, nothing written;
+ *  3. a result: applied, not applied, failed, unknown (landed or lost), signed out.
+ * A GitHub change after main's read and before the write is the race (§5.4): the one accepted way a
+ * value nobody saw is overwritten. It is counted, it must be a real change in GitHub's history, and
+ * the state before sending must still have been sound.
  *
  * After every step:
  *  - I1: no person's value is overwritten without a choice;
- *  - I2: a pass leaves mirror = GitHub, and an in-step task = GitHub; a write overwrites only the
- *    value the person was last shown, or their own (a ghost tracks "shown"), except in the race;
- *  - I3: at most one row in flight (sending or unknown) and one queued per target;
+ *  - I2: a pass leaves mirror = GitHub, and an in-step task = GitHub; GameGrid's check just before
+ *    sending and every write find only the value the person was last shown, or their own (a ghost
+ *    tracks "shown"), except the race;
+ *  - I3: at most one row in flight (sending or unknown) and one queued per target, one write at a time;
  *  - I4: base, mirror and task are consistent with the state, including mirror = base while pending;
- *  - I6: a transition that replaces the task's value with a different one asks for a recovery copy (§5.5);
+ *  - I6: a transition that replaces the task's value with a different one asks for a recovery copy;
+ *  - §5.5, GitHub's side: a send that replaced a GitHub value records the value main read just
+ *    before the write, in the transition that moves the base (a ghost tracks which writes owe one);
  *  - rows record the target's base when made (the review screen's), and the pre-send check reads the
  *    target's own base.
  *
  * At the end of each sequence, I5: two drains (the person takes GitHub's value, or keeps their
  * own, which must then land) each reach clean, in step with GitHub, with no row left. And each
  * (event, state) pair the §2.3 table defines must be reached somewhere.
+ *
+ * The mutation checks at the end put one known bug in at a time (through the `mutant` switch) and
+ * require the checker to fail, so a weakened checker shows up as a failing test.
  */
 import { describe, expect, it } from 'vitest'
 
 import { transition, type Outcome, type SyncEvent, type TargetSync } from '@/tasks/sync/fieldSync'
-import { afterUnapplied, nextToSend, planChange, settleUnknownUpdate, targetOf, TERMINAL, type OutboxState, type PlanRow } from '@/tasks/sync/outboxPlan'
+import { afterUnapplied, nextToSend, planChange, settleUnknownUpdate, targetOf, TERMINAL, type Change, type OutboxState, type PlanRow } from '@/tasks/sync/outboxPlan'
 
 /** 3 in the gate; GG_MODELCHECK_DEPTH=4 or more by hand for a deeper search. */
 const EXHAUSTIVE_DEPTH = Number(process.env.GG_MODELCHECK_DEPTH ?? 3)
@@ -47,6 +57,8 @@ interface Target {
   shown: V
   intent: V
   intentPending: boolean
+  /** GitHub's own history of this target's values (issue events, userContentEdits): every real change. */
+  history: V[]
 }
 interface Row {
   seq: number
@@ -64,16 +76,22 @@ interface Row {
   base: V
   /** A create row: sendable even while its field target is kept. */
   create?: boolean
+  /** The ghost for §5.5: the GitHub value main read before this row's write replaced it. */
+  before?: V
+  /** Whether that value was recorded. */
+  recovered?: boolean
 }
 interface World {
   t: Record<string, Target>
   rows: Row[]
   seq: number
   on: boolean
-  /** The row being sent: GitHub's value at the read just before it, and whether GitHub changed since (the race). */
-  sending?: { seq: number; readGh: V; race?: boolean }
+  /** The row being sent: GameGrid's read just before it, main's read, and whether GitHub really changed after main's read (the race). */
+  sending?: { seq: number; readGh: V; shownAtRead: V; mainRead?: V; historyAtMainRead?: number; raced?: boolean }
   /** A create not yet landed: its field has no issue on GitHub, so GitHub edits, passes and choices on it wait. */
   pendingCreate?: number
+  /** The task isn't linked yet: edits are local, and a create (T24) links it. */
+  unlinked?: boolean
 }
 
 type Ev =
@@ -81,7 +99,9 @@ type Ev =
   | { k: 'edit-kept'; target: string; v: V; yes: boolean }
   | { k: 'stale-save'; target: string }
   | { k: 'gh'; target: string; v: V }
+  | { k: 'create'; keepDifferent: boolean }
   | { k: 'start' }
+  | { k: 'main-read' }
   | { k: 'result'; how: 'applied' | 'not-applied' | 'failed' | 'unknown-landed' | 'unknown-lost' | 'signed-out' }
   | { k: 'pass' }
   | { k: 'keep-mine'; target: string }
@@ -97,13 +117,73 @@ type Ev =
 
 const eq = (a: V, b: V) => a === b
 const empty = (v: V) => v === '' || v === false
-const stats = { checks: 0, races: 0 }
+const stats = { checks: 0, races: 0, quietRaces: 0, holds: 0 }
+/** Whether the current sequence began with nothing sending: its races are counted apart, to show how rare the window is. */
+let quietStart = true
 const reached = new Set<string>()
 
 class Violation extends Error {}
 function check(ok: boolean, what: string, w: World, trail: Ev[]) {
   stats.checks++
   if (!ok) throw new Violation(`${what}\n  after: ${trail.map((e) => JSON.stringify(e)).join(' → ')}\n  world: ${JSON.stringify(w)}`)
+}
+
+/**
+ * Known bugs, put in one at a time by the mutation checks. Each is a real bug that the code had, or
+ * that a review asked the checker to catch.
+ */
+type Mutant =
+  | 't14-adopt' // T14 silently takes GitHub's value while staying pending
+  | 't18-no-base' // Keep mine without base := mirror (revision 4)
+  | 't16-no-base' // T16's agreement without base := g (revision 4)
+  | 't7-silent' // T7 with a newer edit moves the base to an unseen GitHub value
+  | 't26-clean' // T26 on a clean target moves only the mirror
+  | 'failed-stuck' // a failed row outside local-pending backs off forever
+  | 'race-on-no-op' // the harness counts a GitHub "change" to the same value as the race
+  | 'split-send' // nextToSend hands out a second row while one is sending
+  | 'row-base' // a superseding row carries the oldest row's base again
+  | 'dep-not-applied-blocks' // a create that ended not-applied blocks its dependants
+  | 'no-github-recovery' // a send that replaced a GitHub value records nothing
+  | 'no-b2-hold' // main writes even though GitHub changed since GameGrid's read
+let mutant: Mutant | undefined
+
+function tx(cur: TargetSync<V>, event: SyncEvent<V>, task: V): Outcome<V> {
+  const out = transition(cur, event, task, eq)
+  switch (mutant) {
+    case 't14-adopt':
+      if (event.type === 'pass' && cur.state === 'local-pending' && !eq(event.remote, cur.base) && !eq(event.remote, task)) return { next: { ...cur, base: event.remote, mirror: event.remote } }
+      break
+    case 't18-no-base':
+      if (event.type === 'keep-mine' && out.queue) return { ...out, next: { ...out.next, base: cur.base } }
+      break
+    case 't16-no-base':
+      if (event.type === 'pass' && cur.state === 'conflict' && eq(event.remote, task)) return { ...out, next: { ...out.next, base: cur.base } }
+      break
+    case 't7-silent':
+      if (event.type === 'not-applied' && cur.state === 'local-pending' && cur.editSeq !== null && cur.editSeq > event.seq) return { next: { ...cur, base: event.remote, mirror: event.remote }, closeRow: 'not-applied' }
+      break
+    case 't26-clean':
+      if (event.type === 'applied' && cur.state === 'clean') return { ...out, next: { ...cur, mirror: event.value } }
+      break
+    case 'failed-stuck':
+      if (event.type === 'failed' && cur.state !== 'local-pending') return { next: cur }
+      break
+    case 'no-github-recovery':
+      if (event.type === 'applied') return { ...out, recoverGithub: undefined }
+      break
+  }
+  return out
+}
+function nextToSendM(rows: PlanRow[], now: string) {
+  if (mutant === 'split-send') return nextToSend(rows.filter((r) => r.state !== 'sending'), now)
+  if (mutant === 'dep-not-applied-blocks') return nextToSend(rows.map((r) => (r.state === 'not-applied' ? { ...r, state: 'discarded' as const } : r)), now)
+  return nextToSend(rows, now)
+}
+function planChangeM(rows: PlanRow[], change: Change) {
+  const plan = planChange(rows, change)
+  if (mutant !== 'row-base') return plan
+  const oldest = rows.filter((r) => r.target === change.target && ['waiting', 'held', 'failed'].includes(r.state)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
+  return oldest ? { ...plan, base: oldest.base } : plan
 }
 
 const nonTerminal = (r: Row) => !TERMINAL.has(r.state)
@@ -114,9 +194,21 @@ const planRows = (w: World): PlanRow[] =>
 function run(w: World, name: string, event: SyncEvent<V>, trail: Ev[], rowSeq?: number): Outcome<V> {
   const T = w.t[name]
   reached.add(`${event.type}:${T.s.state}`)
-  const out = transition(T.s, event, T.task, eq)
+  const baseBefore = T.s.base
+  const out = tx(T.s, event, T.task)
   // I6: replacing the task's value with a different one asks for a recovery copy.
   if (out.setTask !== undefined && !eq(out.setTask, T.task)) check(out.recovery === true, 'I6: a replaced task value has a recovery copy', w, trail)
+  // §5.5, GitHub's side: the value main read before a write that replaced it is recorded in the
+  // same transition that settles the write (and moves the base).
+  if (event.type === 'applied' && event.before !== undefined && !eq(event.before, event.value)) {
+    check(out.recoverGithub !== undefined && eq(out.recoverGithub.value, event.before), '§5.5: a send that replaced a GitHub value records the value main read, in the same transaction', w, trail)
+    const r = w.rows.find((x) => x.seq === event.seq)
+    if (r) r.recovered = true
+  }
+  // The base moving to a sent value means the send is settled: its recovery copy must be there by
+  // then. (A person's own choice can move the base to another value first, while a landed write's
+  // outcome is still unknown; that write's copy comes when it settles, from main's status.)
+  if (!eq(out.next.base, baseBefore)) check(!w.rows.some((r) => r.field === name && r.before !== undefined && !r.recovered && eq(r.value, out.next.base)), "§5.5: GitHub's replaced value is recorded before the base moves to the sent value", w, trail)
   T.s = out.next
   if (out.setTask !== undefined) T.task = out.setTask
   // The person's value is settled the moment it is in step with GitHub; a later GitHub change is
@@ -124,7 +216,8 @@ function run(w: World, name: string, event: SyncEvent<V>, trail: Ev[], rowSeq?: 
   if (T.s.state === 'clean' && eq(T.s.base, T.intent)) T.intentPending = false
   // What the person is shown: GitHub's value whenever a prompt, a choice screen or an applied value
   // shows it, and whenever the target is in step (the task they see then equals GitHub's value).
-  // A target that silently takes GitHub's value while staying pending never updates it.
+  // "Shown" counts as seen once on screen (accepted, lead's review). A target that silently takes
+  // GitHub's value while staying pending never updates it.
   if (out.setTask !== undefined || ['clean', 'conflict', 'choice-pending', 'kept'].includes(out.next.state)) T.shown = out.next.mirror
   for (const r of w.rows) {
     if (r.field !== name || r.create) continue
@@ -143,9 +236,9 @@ function queueChange(w: World, name: string, value: V, event: (seq: number, canc
   const seq = ++w.seq
   const base = opts.rebased ? T.s.mirror : T.s.base
   const isSet = typeof value === 'boolean'
-  const plan = planChange(planRows(w), isSet ? { target: name, setOp: value ? 'add' : 'remove', inBase: Boolean(base), base } : { target: name, base, value, equalsBase: eq(value, base) })
+  const plan = planChangeM(planRows(w), isSet ? { target: name, setOp: value ? 'add' : 'remove', inBase: Boolean(base), base } : { target: name, base, value, equalsBase: eq(value, base) })
   // A dry run first: the save sets the task's value only if the transition takes it.
-  const dry = transition(T.s, event(seq, !plan.create), T.task, eq)
+  const dry = tx(T.s, event(seq, !plan.create), T.task)
   if (opts.saves && !dry.ask && !dry.ignored) T.task = value
   const real = run(w, name, event(seq, !plan.create), trail)
   if (real.queue || (real.next.state === 'clean' && real.supersedeRows)) for (const r of w.rows) if (plan.supersede.includes(r.seq)) r.state = 'superseded'
@@ -157,16 +250,29 @@ function queueChange(w: World, name: string, value: V, event: (seq: number, canc
   return real
 }
 
+/** T24: a create links the task, through run() so I6 and "shown" apply. */
+function createQueued(w: World, keepDifferent: boolean, trail: Ev[]) {
+  const T = w.t.title
+  const seq = ++w.seq
+  w.unlinked = false
+  run(w, 'title', { type: 'create-queued', seq, keepDifferent }, trail)
+  // The create sends the task's text, or, kept different, another text for the issue.
+  w.rows.push({ seq, target: 'create', field: 'title', value: keepDifferent ? 'I' : T.task, state: 'waiting', base: T.s.base, create: true })
+  w.pendingCreate = seq
+  T.intent = T.task
+  T.intentPending = true
+}
+
 function settleUnknown(w: World, trail: Ev[]) {
   for (const r of w.rows.filter((x) => x.state === 'unknown')) {
     const T = w.t[r.field]
     const newerRow = w.rows.some((o) => o.target === r.target && o.seq > r.seq && nonTerminal(o))
-    // Main's status(key) answers first (§7.6, B11); reading GitHub is only the fallback. Comparing
-    // values alone would call a landed create "not landed" once a teammate changed the field, and
-    // offer to send it again: a duplicate issue (found by the model checker after its review).
+    // Main's status(key) answers first (§7.6, B11), with the value it read before the write;
+    // reading GitHub is only the fallback. Comparing values alone would call a landed create "not
+    // landed" once a teammate changed the field, and offer to send it again: a duplicate issue.
     const landedNow = r.landed ?? eq(T.gh, r.value)
     const verdict = settleUnknownUpdate({ remoteKnown: true, remoteEqualsSent: landedNow, newerRow })
-    const event: SyncEvent<V> = verdict === 'sent' ? { type: 'applied', seq: r.seq, value: r.value } : { type: 'unknown-missed', seq: r.seq, newerRow: verdict === 'superseded' }
+    const event: SyncEvent<V> = verdict === 'sent' ? { type: 'applied', seq: r.seq, value: r.value, ...(r.before !== undefined ? { before: r.before } : {}) } : { type: 'unknown-missed', seq: r.seq, newerRow: verdict === 'superseded' }
     if (r.create && verdict !== 'sent') {
       // The create target's own settlement: not landed, so it waits for review (T12 for the create).
       r.state = 'held'
@@ -184,6 +290,7 @@ function pass(w: World, trail: Ev[]) {
   settleUnknown(w, trail) // settle first, then merge (fourth review)
   if (w.pendingCreate !== undefined) return // nothing on GitHub to read yet
   for (const [name, T] of Object.entries(w.t)) {
+    // With two-way off, the read pass updates "shown" too: the task follows GitHub and shows it.
     run(w, name, w.on ? { type: 'pass', remote: T.gh } : { type: 'read-pass', remote: T.gh }, trail)
     check(eq(T.s.mirror, T.gh), 'I2: after a pass the mirror is GitHub', w, trail)
     if (T.s.state === 'clean') check(eq(T.task, T.gh), 'I2: after a pass an in-step task equals GitHub', w, trail)
@@ -192,45 +299,85 @@ function pass(w: World, trail: Ev[]) {
 
 function start(w: World, trail: Ev[]) {
   if (!w.on) return
-  const first = nextToSend(planRows(w), '1')
+  const first = nextToSendM(planRows(w), '1')
   if (!first) return
   if (w.sending) {
     // nextToSend must never hand out a second row while one is sending; if it does, the
-    // one-write-at-a-time check below sees two rows sending.
+    // one-write-at-a-time check sees two rows sending.
     w.rows.find((x) => x.seq === first.id)!.state = 'sending'
     return
   }
-  pass(w, trail) // the read just before sending (§5.4)
-  const next = nextToSend(planRows(w), '1')
+  pass(w, trail) // GameGrid's read just before sending (§5.4)
+  const next = nextToSendM(planRows(w), '1')
   if (!next || next.id !== first.id) return
   const r = w.rows.find((x) => x.seq === next.id)!
   const T = w.t[r.field]
   if (T.s.state !== 'local-pending' && !r.create) return
   r.state = 'sending'
-  w.sending = { seq: r.seq, readGh: T.gh }
+  w.sending = { seq: r.seq, readGh: T.gh, shownAtRead: T.shown }
 }
 
-/** I2 at the moment of a write: GitHub's value then is what the person was shown, or their own; else it is the race. */
+/**
+ * Main's read just before the write (§7.6 B2). GitHub changed since GameGrid's read: main refuses,
+ * nothing is written, and the row ends Held (or superseded, if the target no longer needs it).
+ * Returns whether the write may go on.
+ */
+function mainRead(w: World, trail: Ev[]): boolean {
+  const S = w.sending!
+  if (S.mainRead !== undefined) return true
+  const r = w.rows.find((x) => x.seq === S.seq)!
+  const T = w.t[r.field]
+  if (!eq(T.gh, S.readGh) && mutant !== 'no-b2-hold') {
+    stats.holds++
+    r.state = afterUnapplied(planRows(w).find((p) => p.id === r.seq)!, planRows(w), 'held')
+    w.sending = undefined
+    if (!r.create) run(w, r.field, { type: 'failed', seq: r.seq }, trail, r.seq)
+    check(r.state === 'held' || r.state === 'superseded', 'B2: a GitHub change between the two reads ends Held, nothing written', w, trail)
+    return false
+  }
+  S.mainRead = T.gh
+  S.historyAtMainRead = T.history.length
+  return true
+}
+
+/** A write lands on GitHub. */
 function writes(w: World, r: Row, trail: Ev[]) {
   const T = w.t[r.field]
-  // Any GitHub change to the target while its row was sending is the race, even one changed back
-  // (A→B→A): main can't tell either.
-  const race = Boolean(w.sending!.race) || !eq(T.gh, w.sending!.readGh)
-  if (race) stats.races++
-  else check(eq(T.gh, T.shown) || eq(T.gh, r.value), 'I2: a write overwrites only what the person was shown, or their own value', w, trail)
+  const S = w.sending!
+  check(S.mainRead !== undefined, 'main reads GitHub just before every write', w, trail)
+  // The state before sending was sound, race or not: GameGrid's read found what the person had
+  // been shown then (they may have been shown a newer value since), or their own value.
+  check(eq(S.readGh, S.shownAtRead) || eq(S.readGh, r.value), 'I2: the check just before sending found only what the person was shown, or their own value', w, trail)
+  check(eq(S.mainRead as V, S.readGh), "B2: main writes only when its read matches GameGrid's", w, trail)
+  if (S.raced) {
+    // The one accepted exception (§5.4): GitHub changed after main's read. The value it overwrites
+    // is only in GitHub's own history.
+    stats.races++
+    if (quietStart) stats.quietRaces++
+    check(T.history.length > S.historyAtMainRead!, "the race: GitHub changed after main's read", w, trail)
+  } else {
+    // By value: an A→B→A change before main's read leaves A, which the person saw; B was replaced by
+    // the teammate who made it, not by this write.
+    check(eq(T.gh, S.shownAtRead) || eq(T.gh, r.value), 'I2: a write overwrites only what the person was shown, or their own value', w, trail)
+  }
+  // §5.5's ghost: this write owes a recovery copy of the value main read, if it replaced one.
+  if (!r.create && !eq(S.mainRead as V, r.value)) r.before = S.mainRead
+  if (!eq(T.gh, r.value)) T.history.push(r.value)
   T.gh = r.value
   r.landed = true
   if (r.create) w.pendingCreate = undefined // the issue exists now
 }
 
-function result(w: World, how0: Extract<Ev, { k: 'result' }>['how'], trail: Ev[]) {
+function result(w: World, how: Extract<Ev, { k: 'result' }>['how'], trail: Ev[]) {
   if (!w.sending) return
   const r = w.rows.find((x) => x.seq === w.sending!.seq)!
   const T = w.t[r.field]
+  // Outcomes that reached GitHub went through main's read first.
+  if ((how === 'applied' || how === 'unknown-landed' || how === 'not-applied') && !mainRead(w, trail)) return
   // A create that GitHub made but dropped some values of: the issue exists, and the title (this
   // model's field) is there, so the field settles as landed; the create row itself ends not-applied,
   // and the rows waiting for it must still go.
-  if (r.create && how0 === 'not-applied') {
+  if (r.create && how === 'not-applied') {
     writes(w, r, trail)
     run(w, r.field, { type: 'applied', seq: r.seq, value: r.value }, trail)
     r.state = 'not-applied'
@@ -238,11 +385,10 @@ function result(w: World, how0: Extract<Ev, { k: 'result' }>['how'], trail: Ev[]
     w.sending = undefined
     return
   }
-  const how = how0
   switch (how) {
     case 'applied':
       writes(w, r, trail)
-      run(w, r.field, { type: 'applied', seq: r.seq, value: r.value }, trail, r.seq)
+      run(w, r.field, { type: 'applied', seq: r.seq, value: r.value, ...(r.before !== undefined ? { before: r.before } : {}) }, trail, r.seq)
       T.shown = r.value
       break
     case 'not-applied':
@@ -273,6 +419,15 @@ function result(w: World, how0: Extract<Ev, { k: 'result' }>['how'], trail: Ev[]
 }
 
 function step(w: World, e: Ev, trail: Ev[]) {
+  if (w.unlinked) {
+    // Not linked yet: edits are the task's own, and a create (T24) links it.
+    if (e.k === 'edit' && w.t[e.target]) w.t[e.target].task = e.v
+    else if (e.k === 'create' && w.on) createQueued(w, e.keepDifferent, trail)
+    else if (e.k === 'turn-off') w.on = false
+    else if (e.k === 'turn-on') w.on = true
+    invariants(w, trail)
+    return
+  }
   const T = 'target' in e ? w.t[e.target] : undefined
   switch (e.k) {
     case 'edit': {
@@ -301,13 +456,23 @@ function step(w: World, e: Ev, trail: Ev[]) {
     case 'stale-save':
       if (T) check(run(w, e.target, { type: 'stale-save' }, trail).ask === 'changed-while-editing', 'T3 asks and saves nothing', w, trail)
       break
-    case 'gh':
+    case 'gh': {
       if (!T || w.pendingCreate !== undefined) break // no issue on GitHub yet
+      const S = w.sending
+      const changes = !eq(e.v, T.gh)
+      // Only a real change after main's read is the race; a change before it is caught by main (B2).
+      if (S && S.mainRead !== undefined && w.rows.find((r) => r.seq === S.seq)?.field === e.target && (changes || mutant === 'race-on-no-op')) S.raced = true
+      if (changes) T.history.push(e.v)
       T.gh = e.v
-      if (w.sending && w.rows.find((r) => r.seq === w.sending!.seq)?.field === e.target) w.sending.race = true
       break
+    }
+    case 'create':
+      break // only an unlinked task is created
     case 'start':
       start(w, trail)
+      break
+    case 'main-read':
+      if (w.sending) mainRead(w, trail)
       break
     case 'result':
       result(w, e.how, trail)
@@ -353,9 +518,10 @@ function step(w: World, e: Ev, trail: Ev[]) {
     case 'restart': {
       if (w.sending) {
         const r = w.rows.find((x) => x.seq === w.sending!.seq)!
-        if (e.landed) writes(w, r, trail)
-        else r.landed = false
-        r.state = 'unknown' // T25: a row left sending is unknown at start-up, never resent blindly
+        // A write that landed went through main's read; if main held it instead, nothing landed.
+        if (e.landed && mainRead(w, trail)) writes(w, r, trail)
+        else if (w.sending) r.landed = false
+        if (w.sending) r.state = 'unknown' // T25: a row left sending is unknown at start-up, never resent blindly
         w.sending = undefined
       }
       for (const name of Object.keys(w.t)) run(w, name, { type: 'startup', hasRow: w.rows.some((r) => r.field === name && nonTerminal(r)) }, trail)
@@ -376,6 +542,7 @@ function step(w: World, e: Ev, trail: Ev[]) {
     case 'turn-on':
       if (w.on) break
       w.on = true
+      settleUnknown(w, trail) // turning on reads first, and settles before it merges
       for (const [name, X] of Object.entries(w.t)) run(w, name, { type: 'turn-on', remote: X.gh, empty }, trail)
       break
     case 'link': {
@@ -391,6 +558,9 @@ function step(w: World, e: Ev, trail: Ev[]) {
 }
 
 function invariants(w: World, trail: Ev[]) {
+  check(w.rows.filter((r) => r.state === 'sending').length <= (w.sending ? 1 : 0), 'I3: one write at a time', w, trail)
+  check(!w.rows.some((r) => r.before !== undefined && !r.recovered && TERMINAL.has(r.state)), "§5.5: no finished write leaves GitHub's replaced value unrecorded", w, trail)
+  if (w.unlinked) return // a task not yet linked has no sync state to check
   for (const [name, T] of Object.entries(w.t)) {
     check(!T.intentPending || eq(T.task, T.intent), "I1: a person's value is never overwritten without a choice", w, trail)
     const mine = w.rows.filter((r) => r.field === name)
@@ -411,7 +581,6 @@ function invariants(w: World, trail: Ev[]) {
         check(!mine.some((r) => !r.create && (r.state === 'waiting' || r.state === 'failed')), 'I4: a target waiting on the person sends nothing', w, trail)
     }
   }
-  check(w.rows.filter((r) => r.state === 'sending').length <= (w.sending ? 1 : 0), 'I3: one write at a time', w, trail)
 }
 
 /** I5: from any world, a way back to clean. */
@@ -420,6 +589,7 @@ function drain(w0: World, trail: Ev[], keepMine: boolean) {
   const t = [...trail, { k: keepMine ? 'drain-keep-mine' : 'drain-take-github' } as unknown as Ev]
   if (w.sending) step(w, { k: 'result', how: 'applied' }, t)
   if (!w.on) step(w, { k: 'turn-on' }, t)
+  if (w.unlinked) step(w, { k: 'create', keepDifferent: false }, t)
   // A value the person keeps must reach GitHub, unless it already did (a row carrying it landed) and
   // a teammate changed it after: that later change is an ordinary incoming one.
   const landed = (n: string, v: V) => w.rows.some((r) => r.field === n && r.landed && eq(r.value, v))
@@ -446,27 +616,38 @@ function drain(w0: World, trail: Ev[], keepMine: boolean) {
   check(!w.rows.some(nonTerminal), 'I5: no row left', w, t)
 }
 
-const target = (base: V, over: Partial<Target> = {}): Target => ({ s: { state: 'clean', editSeq: null, base, mirror: base }, task: base, gh: base, shown: base, intent: base, intentPending: false, ...over })
+const target = (base: V, over: Partial<Target> = {}): Target => ({ s: { state: 'clean', editSeq: null, base, mirror: base }, task: base, gh: base, shown: base, intent: base, intentPending: false, history: [base], ...over })
 
-/** Starting worlds: an ordinary linked field; a create sent as the task has it; a create with a kept-different field. */
+/**
+ * A starting world reached by real steps, every invariant checked on the way. Used to start the
+ * exhaustive search inside the race window: since it opens only after main's read, a bug in it takes
+ * five to seven events, past the exhaustive depth.
+ */
+function via(w: World, evs: Ev[]): World {
+  evs.forEach((e, i) => step(w, e, evs.slice(0, i + 1)))
+  return w
+}
+
+/**
+ * Starting worlds: an ordinary linked field; the same with a row sending after main's read, and with
+ * a newer edit queued behind it; an unlinked task (created mid-sequence); a create sent as the task
+ * has it; a create with a kept-different field.
+ */
 function fieldStarts(): World[] {
-  const linked: World = { t: { title: target('O') }, rows: [], seq: 0, on: true }
-  const create = (keepDifferent: boolean): World => {
-    const w: World = { t: { title: target('') }, rows: [], seq: 0, on: true }
-    const T = w.t.title
-    T.task = 'A'
-    T.intent = 'A'
-    T.intentPending = true
-    reached.add('create-queued:clean')
-    T.s = transition(T.s, { type: 'create-queued', seq: 1, keepDifferent }, T.task, eq).next
-    // The create sends the task's text, or, kept different, another text for the issue.
-    w.rows.push({ seq: 1, target: 'create', field: 'title', value: keepDifferent ? 'I' : 'A', state: 'waiting', base: '', create: true })
-    w.seq = 1
-    w.pendingCreate = 1
+  const linkedW = (): World => ({ t: { title: target('O') }, rows: [], seq: 0, on: true })
+  const linked = linkedW()
+  const inFlight = via(linkedW(), [{ k: 'edit', target: 'title', v: 'A' }, { k: 'start' }, { k: 'main-read' }])
+  const inFlightQueued = via(linkedW(), [{ k: 'edit', target: 'title', v: 'A' }, { k: 'start' }, { k: 'main-read' }, { k: 'edit', target: 'title', v: 'B' }])
+  const unlinked = (task: V): World => ({ t: { title: target('', { task }) }, rows: [], seq: 0, on: true, unlinked: true })
+  const created = (keepDifferent: boolean) => {
+    const w = unlinked('A')
+    createQueued(w, keepDifferent, [])
     return w
   }
-  return [linked, create(false), create(true)]
+  return [linked, inFlight, inFlightQueued, unlinked(''), created(false), created(true)]
 }
+
+const RESULTS = ['applied', 'not-applied', 'failed', 'unknown-landed', 'unknown-lost', 'signed-out'] as const
 
 function fieldEvents(): Ev[] {
   const t = 'title'
@@ -476,8 +657,11 @@ function fieldEvents(): Ev[] {
     { k: 'edit-kept', target: t, v: 'G', yes: false },
     { k: 'stale-save', target: t },
     ...['G', 'A', 'B', 'O'].map((v) => ({ k: 'gh', target: t, v }) as Ev),
+    { k: 'create', keepDifferent: false },
+    { k: 'create', keepDifferent: true },
     { k: 'start' },
-    ...(['applied', 'not-applied', 'failed', 'unknown-landed', 'unknown-lost', 'signed-out'] as const).map((how) => ({ k: 'result', how }) as Ev),
+    { k: 'main-read' },
+    ...RESULTS.map((how) => ({ k: 'result', how }) as Ev),
     { k: 'pass' },
     { k: 'keep-mine', target: t },
     { k: 'take-github', target: t },
@@ -496,7 +680,8 @@ function fieldEvents(): Ev[] {
 
 /** Two label elements through the real set path: targetOf folds case, planChange gets setOp and inBase. */
 function setStarts(): World[] {
-  return [{ t: { [targetOf('labels', 'bug')]: target(true), [targetOf('labels', 'art')]: target(false) }, rows: [], seq: 0, on: true }]
+  const linked = (): World => ({ t: { [targetOf('labels', 'bug')]: target(true), [targetOf('labels', 'art')]: target(false) }, rows: [], seq: 0, on: true })
+  return [linked(), via(linked(), [{ k: 'edit', target: targetOf('labels', 'bug'), v: false, name: 'BUG' }, { k: 'start' }, { k: 'main-read' }])]
 }
 
 function setEvents(): Ev[] {
@@ -507,27 +692,39 @@ function setEvents(): Ev[] {
     { k: 'edit', target: bug, v: true, name: 'bug' },
     { k: 'edit', target: art, v: true, name: 'ART' },
     { k: 'edit', target: art, v: false, name: 'art' },
+    { k: 'edit-kept', target: bug, v: false, yes: true },
+    { k: 'edit-kept', target: art, v: true, yes: false },
+    { k: 'stale-save', target: bug },
     ...[bug, art].flatMap((x) => [true, false].map((v) => ({ k: 'gh', target: x, v }) as Ev)),
     { k: 'start' },
-    ...(['applied', 'not-applied', 'failed', 'unknown-landed', 'unknown-lost'] as const).map((how) => ({ k: 'result', how }) as Ev),
+    { k: 'main-read' },
+    ...RESULTS.map((how) => ({ k: 'result', how }) as Ev),
     { k: 'pass' },
+    { k: 'keep-mine', target: bug },
+    { k: 'keep-mine', target: art },
     { k: 'keep-local', target: bug },
     { k: 'take-github', target: art },
+    { k: 'take-github', target: bug },
+    { k: 'decide-later', target: bug },
+    { k: 'decide-later', target: art },
     { k: 'sync-again', target: bug },
+    { k: 'restart', landed: true },
     { k: 'restart', landed: false },
     { k: 'review-send' },
     { k: 'turn-off' },
     { k: 'turn-on' },
+    { k: 'link', target: bug, replace: true },
+    { k: 'link', target: art, replace: false },
   ]
 }
 
-function explore(starts: World[], events: Ev[]) {
+function explore(starts: World[], events: Ev[], opts: { depth: number; runs: number } = { depth: EXHAUSTIVE_DEPTH, runs: RANDOM_RUNS }) {
   let sequences = 0
   const visit = (w: World, trail: Ev[], depth: number) => {
     drain(w, trail, false)
     drain(w, trail, true)
     sequences++
-    if (depth === EXHAUSTIVE_DEPTH) return
+    if (depth === opts.depth) return
     for (const e of events) {
       const next = structuredClone(w)
       const t = [...trail, e]
@@ -535,7 +732,10 @@ function explore(starts: World[], events: Ev[]) {
       visit(next, t, depth + 1)
     }
   }
-  for (const s of starts) visit(structuredClone(s), [], 0)
+  for (const s of starts) {
+    quietStart = !s.sending
+    visit(structuredClone(s), [], 0)
+  }
   let seed = 0x9e3779b9
   const rand = () => {
     seed ^= seed << 13
@@ -543,11 +743,16 @@ function explore(starts: World[], events: Ev[]) {
     seed ^= seed << 5
     return (seed >>> 0) / 0x100000000
   }
-  for (let r = 0; r < RANDOM_RUNS; r++) {
+  // The send cycle's events are weighted up: since the race window opens only after main's read, a
+  // bug inside it takes five to seven events in the right order (edit, start, main-read, a GitHub
+  // change, a choice, a result), which a uniform walk rarely finds.
+  const weighted = events.flatMap((e) => (['start', 'main-read', 'result', 'gh'].includes(e.k) ? [e, e, e] : [e]))
+  for (let r = 0; r < opts.runs; r++) {
     const w = structuredClone(starts[r % starts.length])
+    quietStart = !w.sending
     const trail: Ev[] = []
     for (let i = 0; i < RANDOM_LENGTH; i++) {
-      const e = events[Math.floor(rand() * events.length)]
+      const e = weighted[Math.floor(rand() * weighted.length)]
       trail.push(e)
       step(w, e, trail)
     }
@@ -593,22 +798,66 @@ const REQUIRED = [
   'startup:clean',
   'startup:local-pending',
 ]
+/** The set has no create: an element is added to an issue that exists. */
+const SET_REQUIRED = REQUIRED.filter((p) => !['create-queued:clean', 'applied:kept'].includes(p))
+
+function measured(name: string, starts: () => World[], events: () => Ev[], required: string[]) {
+  Object.assign(stats, { checks: 0, races: 0, quietRaces: 0, holds: 0 })
+  reached.clear()
+  const n = explore(starts(), events())
+  console.log(`[modelcheck] ${name}: ${n} sequences, ${stats.checks} invariant checks, ${stats.races} writes in the race window (${stats.quietRaces} from a start with nothing sending), ${stats.holds} B2 holds, ${reached.size} (event, state) pairs reached`)
+  expect(required.filter((r) => !reached.has(r)), 'every (event, state) pair of the table is reached').toEqual([])
+  expect(stats.races, 'the race is reached, and only there is an unseen value overwritten').toBeGreaterThan(0)
+  expect(stats.quietRaces, 'the race is reached from a quiet start too').toBeGreaterThan(0)
+  expect(stats.holds, "main's hold (B2) is reached").toBeGreaterThan(0)
+  return n
+}
 
 describe('the model checker', () => {
-  it('a field, from a linked task and from two kinds of create: every invariant after every step', () => {
-    Object.assign(stats, { checks: 0, races: 0 })
-    reached.clear()
-    const n = explore(fieldStarts(), fieldEvents())
-    console.log(`[modelcheck] field: ${n} sequences, ${stats.checks} invariant checks, ${stats.races} writes in the race window, ${reached.size} (event, state) pairs reached`)
-    expect(REQUIRED.filter((r) => !reached.has(r)), 'every (event, state) pair of the table is reached').toEqual([])
-    expect(stats.races, 'the race is reached, and only there is an unseen value overwritten').toBeGreaterThan(0)
-    expect(n).toBeGreaterThan(50_000)
+  it('a field, from a linked task and from an unlinked one that a create links: every invariant after every step', () => {
+    expect(measured('field', fieldStarts, fieldEvents, REQUIRED)).toBeGreaterThan(50_000)
   }, 600_000)
   it('two label elements through the real set path, with case folding: the same', () => {
-    Object.assign(stats, { checks: 0, races: 0 })
-    reached.clear()
-    const n = explore(setStarts(), setEvents())
-    console.log(`[modelcheck] set: ${n} sequences, ${stats.checks} invariant checks, ${stats.races} writes in the race window, ${reached.size} (event, state) pairs reached`)
-    expect(n).toBeGreaterThan(20_000)
+    expect(measured('set', setStarts, setEvents, SET_REQUIRED)).toBeGreaterThan(20_000)
   }, 600_000)
+})
+
+describe('mutation checks: each known bug, put in on its own, fails the checker', () => {
+  const cases: [Mutant, RegExp, 'field' | 'set'][] = [
+    ['t14-adopt', /^I2: /, 'field'],
+    ['t18-no-base', /^I4: a pending target has mirror = base/, 'field'],
+    ['t16-no-base', /^I4: clean means task = base = mirror/, 'field'],
+    ['t7-silent', /^I2: /, 'field'],
+    ['t26-clean', /^I4: clean means task = base = mirror/, 'field'],
+    ['failed-stuck', /^I[45]: /, 'field'],
+    ['race-on-no-op', /^the race: GitHub changed after main's read/, 'field'],
+    ['split-send', /^I3: one write at a time/, 'field'],
+    ['row-base', /^rows record the target's base when made/, 'field'],
+    ['dep-not-applied-blocks', /^I5: /, 'field'],
+    ['no-github-recovery', /^§5\.5: a send that replaced a GitHub value records/, 'field'],
+    ['no-b2-hold', /^B2: main writes only when its read matches/, 'field'],
+    ['t14-adopt', /^I2: /, 'set'],
+    // No 't26-clean' for the set: one element is present or not, so GitHub can't hold a third value
+    // that differs from both the base and the person's; T26 on a clean element always gets the value
+    // it has already, and the bug can't show there.
+    ['race-on-no-op', /^the race: GitHub changed after main's read/, 'set'],
+  ]
+  for (const [m, expected, world] of cases) {
+    it(`${m} (${world})`, () => {
+      mutant = m
+      try {
+        const [starts, events] = world === 'field' ? [fieldStarts, fieldEvents] : [setStarts, setEvents]
+        let caught: unknown
+        try {
+          explore(starts(), events(), { depth: 3, runs: 20_000 })
+        } catch (e) {
+          caught = e
+        }
+        expect(caught, 'the checker fails').toBeInstanceOf(Violation)
+        expect((caught as Error).message).toMatch(expected)
+      } finally {
+        mutant = undefined
+      }
+    }, 600_000)
+  }
 })

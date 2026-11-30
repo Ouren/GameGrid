@@ -422,7 +422,10 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
   - **State, labels, milestone, assignees:** their events.
 
   If none is found, the prompt says "Changed on GitHub (who and when unknown)" rather than guessing. GameGrid's side shows the profile and time from its change log.
-- **The window GitHub leaves open: the one accepted exception** (lead's decision). GitHub has no conditional write (§6.7). GameGrid reads just before sending, and main reads again right before the write (§7.6, B2). A change made on GitHub in the moment between main's last read and the write can still be replaced.
+- **The window GitHub leaves open: the one accepted exception** (lead's decision). GitHub has no conditional write (§6.7). GameGrid reads just before sending, and main reads again right before the write (§7.6, B2).
+  - **A change between GameGrid's read and main's read is caught.** Main's value differs from the one the person approved, so main refuses ("changed on GitHub since you approved") and the row ends **Held**, nothing written. The next pass shows the change (a conflict, or in step if it matches the person's value).
+  - **Main compares values.** A change made and undone between the two reads (A→B→A) leaves A, the value the person saw; B was replaced by the teammate who made it, not by GameGrid.
+  - **Only a change in the moment between main's read and the write can still be replaced.** That is the whole window.
   - **That replaced value is not in GameGrid's recovery store.** The store keeps the value main read (§5.5), not the one that slipped in after it. The replaced value can be found only in **GitHub's own history**: a title in the issue's events (`renamed`), a body in its edit history (`userContentEdits`), labels, assignees, milestone and state in the issue's events.
   - The screens and main's confirmation say so in plain words: "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it." Never "can't overwrite".
   - The model checker counts how often it hits this exception (§8.2), so it stays the only path by which a value nobody saw is overwritten.
@@ -430,7 +433,7 @@ A new collection, `task-outbox`. It's REST read-only and written only by `src/ta
 ### 5.5 Restore: a recovery store for both sides (UX need 6)
 
 - **GameGrid's side.** When GitHub's value replaces one on the task (an automatic merge, or Take GitHub's), the **full replaced value** is written in the same transaction. That is the full document for a description, the whole list for labels and assignees, and the plain value otherwise.
-- **GitHub's side.** When GameGrid **sends**, GitHub's previous value, as read just before sending, is written in the same transaction that records the send, before the base moves (§5.1). That is the complete raw body, the whole lists, or the plain value.
+- **GitHub's side.** When GameGrid **sends**, GitHub's previous value, **as main read it just before the write**, is written in the same transaction that settles the send, before the base moves to the sent value (§5.1). Main returns that value with the write's result, and with `status(key)` after an unknown outcome, so a send settled after a restart still records it. That is the complete raw body, the whole lists, or the plain value. In code: the `applied` event carries `before`, and its outcome's `recoverGithub` is the copy to write.
 - **Where it lives.** Both go to the task's change log, which already keeps full old values. Its rows gain `source: 'github' | 'sent'` and `restorable: true`.
 - **Restore.** **Restore my value** puts a value back as a normal local change, which is reviewed and sent like any other. A replaced GitHub value can be copied back the same way. Where no full copy exists, the screen offers no Restore.
 - **No body text in main's log.** Main's audit log keeps no body text (decided); the full values the person needs live in the change log, on their own machine.
@@ -864,30 +867,71 @@ The e2e loopback mock and the int `FakeGithubBroker` both gain:
 ### 8.2 Int tests (`src/tasks`, against the fake broker)
 
 - **The merge as a table:** every synced field × {neither, GitHub only, GameGrid only, both same, both different}. When both changed differently, neither side is written. **Sets never conflict**: adds and removes from both sides merge, per element.
-- **The model checker** (`tests/int/tasks-sync-modelcheck.int.spec.ts`; fourth review, extended after the lead's review of the checker). It explores event sequences through `transition()` and the outbox functions over a world of targets, with their task values, GitHub's values, states and outbox rows. It runs over one field, from an ordinary link and from two kinds of create (as the task has it, and with a kept-different field), and over **two label elements through the real set path**, with case-folded spellings. Every sequence up to length 3 is run exhaustively, plus 20,000 seeded runs of length 16.
-  - **Sending is split** into a start (the read just before sending, then the row is `sending`) and separate results: applied, not applied, failed, unknown and landed, unknown and lost, signed out. Edits, GitHub changes, passes, turning off, and restarts (landed or not) can all come in between.
-  - **The events:** edits (including GitHub's own value, and the base), edits to a kept field with Sync again yes and no, stale saves (T3), GitHub edits (including the person's value), passes, Keep mine, Take GitHub's, Keep it in GameGrid only, Decide later, Sync again, reviews, turning off and on, Link (replace) and Relink (compare).
+- **The model checker** (`tests/int/tasks-sync-modelcheck.int.spec.ts`; fourth review, extended after the lead's two reviews of the checker). It explores event sequences through `transition()` and the outbox functions over a world of targets, with their task values, GitHub's values, states and outbox rows.
+  - **Worlds:**
+    - one field, from an ordinary link;
+    - from an unlinked task that a create (T24) links mid-sequence, sent as the task has it or with a kept-different field;
+    - from two worlds already inside the race window (a row sending after main's read, with and without a newer edit queued), built by real steps with every invariant checked;
+    - **two label elements through the real set path**, with case-folded spellings, from a link and from inside the window.
+  - **The search:** every sequence up to length 3 from each world, plus 20,000 seeded runs of length 16 that favour the send cycle (start, main's read, GitHub changes, results). A bug inside the window takes five to seven events in order.
+  - **Sending has three steps,** with any event allowed between them:
+    1. GameGrid's read just before sending; the row is `sending`;
+    2. **main's read** just before the write, which holds the row if GitHub changed since GameGrid's read (B2);
+    3. a result: applied, not applied, failed, unknown and landed, unknown and lost, signed out.
+
+    Edits, GitHub changes, passes, turning off and restarts (landed or not) can come anywhere.
+  - **The events, for both worlds:** edits (including GitHub's own value, and the base), edits to a kept target with Sync again yes and no, stale saves (T3), GitHub edits (including the person's value), creates, passes, Keep mine, Take GitHub's, Keep it in GameGrid only, Decide later, Sync again, reviews, turning off and on, Link (replace) and Relink (compare).
   - **After every step** it checks:
     - I1: no person's value is overwritten without a choice;
-    - I2: a pass leaves mirror = GitHub, and an in-step task = GitHub. A write overwrites only the value the person was last **shown** (a ghost updated by prompts, choice screens, applied values and in-step targets), or their own value, except in the race of §5.4;
+    - I2: a pass leaves mirror = GitHub, and an in-step task = GitHub. GameGrid's check just before sending finds only the value the person was last **shown**, or their own, and so does every write, except the race;
+    - **the race,** counted: a write after a real GitHub change (one that appears in GitHub's history) made after main's read. The state before sending must still have been sound;
+    - B2: main writes only when its read matches GameGrid's; otherwise the row ends Held and nothing is written;
     - I3: at most one row in flight and one queued per target, and one write at a time;
     - I4: base, mirror and task are consistent with the state, including mirror = base while pending;
     - I6: a transition that replaces the task's value asks for a recovery copy (§5.5);
+    - §5.5, GitHub's side: a send that replaced a GitHub value records the value main read. It does so in the transition that settles the send, before the base moves to the sent value, and no finished write is left without its copy;
     - every row records the target's base when made, and the check just before sending reads the target's own base.
-  - **At the end of every sequence**, I5: two drains (taking GitHub's value, or keeping one's own, which must then land unless it already landed and a teammate changed it since) each reach `clean`, in step with GitHub, with no row left. Every (event, state) pair the table defines must be reached; the run fails if one isn't.
+  - **"Shown"** is a ghost: the last GitHub value the person was shown.
+    - It's updated by prompts, choice screens, applied values and in-step targets, including a read pass with two-way off, where the task follows GitHub.
+    - **A value counts as seen once it was on screen** (accepted): the checker doesn't model whether the person looked.
+  - **At the end of every sequence**, I5: two drains each reach `clean`, in step with GitHub, with no row left. One drain takes GitHub's value. The other keeps the person's own value, which must then land, unless it already landed and a teammate changed it since.
+  - **The run fails if:**
+    - an (event, state) pair the table defines isn't reached, for the field or for the set;
+    - the race or a B2 hold is never reached;
+    - the race is never reached from a world with nothing sending.
   - **Numbers:**
-    - field: 112,352 sequences, 12,761,832 invariant checks, 72 (event, state) pairs reached, **204 writes in the race window**;
-    - two label elements: 31,155 sequences, 5,277,274 checks, 55 pairs, **508 writes in the race window**;
-    - about 6 s in the gate. `GG_MODELCHECK_DEPTH` and `GG_MODELCHECK_RUNS` run deeper by hand.
-    - The race count is the only way the checker lets an unseen value be overwritten, and it is reached only by a GitHub change made while the row is sending, counted even when changed back (A→B→A).
-  - **Mutation checks,** each bug put into the code on its own and then restored; every one fails the run:
-    - a second write while one is sending: I3, one write at a time;
-    - T14 silently taking GitHub's value while staying pending: I2, the "shown" ghost;
-    - a superseding row carrying an old row's base: the row-base check;
-    - revision 4's T18 and T16 (Appendix D), and the four bugs below.
+    - field: 262,970 sequences, 31,309,135 invariant checks, 76 (event, state) pairs reached, 233 B2 holds, 23,915 writes in the race window, of which **3 from a world with nothing sending**;
+    - two label elements: 108,272 sequences, 15,172,890 checks, 71 pairs, 156 B2 holds, 4,994 race writes, of which **8 from a world with nothing sending**;
+    - the large race totals come from the two worlds that start inside the window, where every write that follows a GitHub change is one;
+    - from an ordinary start, a race takes a GitHub change in the moment between main's read and the write: 3 and 8 runs in about 280,000 hit it;
+    - about 25 s in the gate with the mutation checks. `GG_MODELCHECK_DEPTH` and `GG_MODELCHECK_RUNS` run deeper by hand.
+  - **Mutation checks are tests** (lead's review). Each known bug is put in through the checker's `mutant` switch, which wraps `transition()`, `nextToSend()` and `planChange()` or changes the harness. The test requires the checker to fail with the expected invariant, so a checker change that stops catching one fails the gate.
+
+    | Bug | Fails |
+    |---|---|
+    | T14 silently takes GitHub's value while staying pending (field and set) | I2 |
+    | Keep mine (T18) without base := mirror | I4, mirror = base while pending |
+    | T16's agreement without base := g | I4, clean |
+    | T7 with a newer edit moves the base to an unseen value | I2 |
+    | T26 on a clean target moves only the mirror | I4, clean |
+    | a failed row outside `local-pending` backs off forever | I4 or I5 |
+    | the race counted for a GitHub "change" to the same value (field and set) | the race: GitHub changed after main's read |
+    | a second write while one is sending | I3, one write at a time |
+    | a superseding row carries the oldest row's base | the row-base check |
+    | a create that ended `not-applied` blocks its dependants | I5 |
+    | a send that replaced a GitHub value records nothing | §5.5 |
+    | main writes though GitHub changed since GameGrid's read | B2 |
+
+    T26 on a clean label can't show the bug: one element is present or not, so GitHub can't hold a third value.
   - **What it found, now fixed:**
     - revision 5: T5's Sync again against a stale base; T28 leaving mirror ≠ base; T15 updating the mirror silently;
-    - since: T7's newer-edit branch moved the base to an unseen GitHub value (now a conflict); T26 on a clean target moved only the mirror; a row that failed outside `local-pending` backed off forever (now superseded); a create that ended `not-applied` blocked its dependants (an issue was still made); unknown creates settled by comparing values (now main's status first).
+    - revision 6:
+      - T7's newer-edit branch moved the base to an unseen GitHub value (now a conflict);
+      - T26 on a clean target moved only the mirror;
+      - a row that failed outside `local-pending` backed off forever (now superseded);
+      - a create that ended `not-applied` blocked its dependants (an issue was still made);
+      - unknown creates settled by comparing values (now main's status first);
+    - revision 7: the race window narrowed to after main's own read, and §5.5's GitHub-side copy defined as main's read, carried on `applied` as `before`.
 - **The state table, every transition (§2.3 T1–T30), table-driven:** one case per row, from a state and an event to the expected state, rows and effects. It includes the three cases from the third review:
   - A sending, B queued, A lands: B stays `local-pending` and goes next (T6), and nothing is reverted;
   - turn-on differences and fills stay `choice-pending` through a restart and a pass (T23, T17, T25);

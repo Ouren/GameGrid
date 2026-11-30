@@ -37,8 +37,12 @@ export type SyncEvent<T> =
   | { type: 'save'; value: T; seq: number; cancels?: boolean; syncAgain?: boolean }
   /** T3: the save was refused because GitHub changed the field while the form was open. */
   | { type: 'stale-save' }
-  /** T6, T10, and T26 outside local-pending: row `seq` was applied with value a. */
-  | { type: 'applied'; seq: number; value: T }
+  /**
+   * T6, T10, and T26 outside local-pending: row `seq` was applied with value a. `before` is
+   * GitHub's value as main read it just before the write (from main's result, or its status(key)
+   * after an unknown outcome); absent for a create, which replaced nothing.
+   */
+  | { type: 'applied'; seq: number; value: T; before?: T }
   /** T7, and T26 outside local-pending: row `seq` was not applied; GitHub kept `remote`. */
   | { type: 'not-applied'; seq: number; remote: T }
   /** T8, T9: row `seq` failed (nothing reached GitHub) or ended unknown. */
@@ -84,6 +88,12 @@ export interface Outcome<T> {
   closeRow?: 'sent' | 'not-applied' | 'superseded'
   /** Write a recovery copy of the task value being replaced (§5.5). */
   recovery?: boolean
+  /**
+   * Write a recovery copy of the GitHub value a send replaced (§5.5, GitHub's side): the value main
+   * read just before the write, in the same transaction that moves the base. In the race of §5.4
+   * the value GitHub really had can differ; it is then only in GitHub's own history.
+   */
+  recoverGithub?: { value: T }
   /** The person must be asked first: "Sync this field again?" (T5), or "GitHub changed this while you were editing" (T3). */
   ask?: 'sync-again' | 'changed-while-editing'
   /** The event doesn't apply in this state: nothing changes. */
@@ -153,17 +163,18 @@ export function transition<T>(cur: TargetSync<T>, event: SyncEvent<T>, task: T, 
     case 'stale-save': // T3: nothing is saved; the form asks Keep my text (a save) or Use GitHub's (nothing)
       return { next: cur, ask: 'changed-while-editing' }
     case 'applied': {
+      const replaced = event.before !== undefined && !eq(event.before, event.value) ? { recoverGithub: { value: event.before } } : {}
       if (cur.state === 'local-pending') {
         // T6, T10
-        if (cur.editSeq !== null && cur.editSeq > event.seq) return { next: withState(cur, { base: event.value, mirror: event.value }), closeRow: 'sent' }
-        return { next: clean(cur, event.value), closeRow: 'sent' }
+        if (cur.editSeq !== null && cur.editSeq > event.seq) return { next: withState(cur, { base: event.value, mirror: event.value }), closeRow: 'sent', ...replaced }
+        return { next: clean(cur, event.value), closeRow: 'sent', ...replaced }
       }
       // T26: a row settled after its target left local-pending. GitHub has the value now. A kept
       // target takes it as its base (it had none since the create); a conflict or a choice shows it.
       // A clean target leaves it to the next pass (T13), so clean keeps task = base = mirror (found
       // by the model checker after its review).
-      if (cur.state === 'clean') return { next: cur, closeRow: 'sent' }
-      return { next: withState(cur, { mirror: event.value, ...(cur.state === 'kept' ? { base: event.value } : {}) }), closeRow: 'sent' }
+      if (cur.state === 'clean') return { next: cur, closeRow: 'sent', ...replaced }
+      return { next: withState(cur, { mirror: event.value, ...(cur.state === 'kept' ? { base: event.value } : {}) }), closeRow: 'sent', ...replaced }
     }
     case 'not-applied': {
       if (cur.state === 'local-pending') {

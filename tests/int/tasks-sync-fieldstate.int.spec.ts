@@ -189,6 +189,19 @@ describe('sets: per element, never a conflict, and one element does not freeze t
   })
 })
 
+describe("§5.5, GitHub's side: a send that replaced a GitHub value records the value main read", () => {
+  it('in the transition that settles the send, in every state', () => {
+    for (const from of [st('local-pending', { editSeq: 5 }), st('local-pending', { editSeq: 6 }), st('clean'), st('conflict', { mirror: 'G' }), st('kept', { reason: 'kept-different' })]) {
+      const out = transition(from, { type: 'applied', seq: 5, value: 'X', before: 'B' }, 'X')
+      expect(out.recoverGithub, from.state).toEqual({ value: 'B' })
+    }
+  })
+  it('nothing when main read the sent value already, or for a create (no before)', () => {
+    expect(transition(st('local-pending', { editSeq: 5 }), { type: 'applied', seq: 5, value: 'X', before: 'X' }, 'X').recoverGithub).toBeUndefined()
+    expect(transition(st('local-pending', { editSeq: 5 }), { type: 'applied', seq: 5, value: 'X' }, 'X').recoverGithub).toBeUndefined()
+  })
+})
+
 describe('sameValue', () => {
   it('compares JSON-shaped values deeply', () => {
     expect(sameValue({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toBe(true)
