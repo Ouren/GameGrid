@@ -2,8 +2,8 @@
 // All bytes come through FileAccess; the input is untrusted, so every read is bounds-checked,
 // depth and element counts are capped, and anything unexpected throws VideoParseError.
 // Ranged openRead (not readBytes) because readBytes refuses any file larger than its cap.
-import type { FileAccess } from '@/storage/fileAccess'
-
+import { isoBmff, view, type Budget } from './isoBmff'
+import { readRange, type ReadRange } from './readRange'
 import type { Analyzer, FileDoc } from './types'
 
 export const VIDEO_HEAD_BYTES = 4 * 1024 * 1024
@@ -11,7 +11,6 @@ export const VIDEO_HEAD_BYTES = 4 * 1024 * 1024
 export const VIDEO_MOOV_MAX_BYTES = 4 * 1024 * 1024
 
 const EXTS = new Set(['mp4', 'm4v', 'mov', 'webm'])
-const MAX_TOP_BOXES = 64
 const MAX_ELEMENTS = 20_000
 
 export class VideoParseError extends Error {
@@ -31,76 +30,13 @@ interface VideoInfo {
   hasAudio: boolean
 }
 
-type Budget = { left: number }
-
-function spend(b: Budget): void {
-  if (--b.left < 0) throw new VideoParseError('too many elements')
-}
-
-const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength)
-
-function need(b: Uint8Array, offset: number, length: number): void {
-  if (offset < 0 || offset + length > b.length) throw new VideoParseError('truncated')
-}
-const u16 = (b: Uint8Array, o: number) => (need(b, o, 2), view(b).getUint16(o))
-const u32 = (b: Uint8Array, o: number) => (need(b, o, 4), view(b).getUint32(o))
-const u64 = (b: Uint8Array, o: number) => u32(b, o) * 2 ** 32 + u32(b, o + 4)
-
-function ascii(b: Uint8Array, o: number, n: number): string {
-  need(b, o, n)
-  let s = ''
-  for (let i = o; i < o + n; i++) s += b[i]! >= 0x20 && b[i]! < 0x7f ? String.fromCharCode(b[i]!) : '?'
-  return s
-}
+const { spend, need, u16, u32, ascii, children, find, timing, findMoov } = isoBmff((why) => new VideoParseError(why))
 
 const dimension = (n: number) => (Number.isInteger(n) && n > 0 && n <= 65535 ? n : undefined)
 const frameRate = (n: number) => (Number.isFinite(n) && n > 0 && n <= 1000 ? Math.round(n * 1000) / 1000 : undefined)
 const seconds = (n: number) => (Number.isFinite(n) && n > 0 && n < 1e8 ? Math.round(n * 1000) / 1000 : undefined)
 
 // ---------- MP4 / MOV ----------
-
-interface Box {
-  type: string
-  body: Uint8Array
-}
-
-function boxHeader(b: Uint8Array, o: number, available: number): { type: string; header: number; size: number } {
-  let size = u32(b, o)
-  const type = ascii(b, o + 4, 4)
-  let header = 8
-  if (size === 1) {
-    size = u64(b, o + 8)
-    header = 16
-  } else if (size === 0) size = available // runs to the end of its parent
-  if (!Number.isSafeInteger(size) || size < header) throw new VideoParseError(`bad size for box ${type}`)
-  return { type, header, size }
-}
-
-/** One level of the tree. The parsers below name each level, so depth is fixed by the code. */
-function children(b: Uint8Array, budget: Budget): Box[] {
-  const out: Box[] = []
-  let o = 0
-  while (o + 8 <= b.length) {
-    spend(budget)
-    const h = boxHeader(b, o, b.length - o)
-    if (o + h.size > b.length) throw new VideoParseError(`box ${h.type} overruns its parent`)
-    out.push({ type: h.type, body: b.subarray(o + h.header, o + h.size) })
-    o += h.size
-  }
-  return out
-}
-
-const find = (boxes: Box[], type: string): Uint8Array | undefined => boxes.find((x) => x.type === type)?.body
-
-/** mvhd and mdhd share the layout up to the duration. */
-function timing(b: Uint8Array): { timescale: number; duration: number | undefined } {
-  need(b, 0, 4)
-  const v1 = b[0] === 1
-  const timescale = u32(b, v1 ? 20 : 12)
-  const raw = v1 ? u64(b, 24) : u32(b, 16)
-  const unknown = v1 ? raw >= 2 ** 63 : raw === 0xffffffff
-  return { timescale, duration: unknown ? undefined : raw }
-}
 
 /** Mean rate from the sample timing table: samples divided by their total duration. */
 function sttsRate(b: Uint8Array, timescale: number, signal?: AbortSignal): number | undefined {
@@ -166,32 +102,10 @@ function parseMoov(moov: Uint8Array, container: 'mp4' | 'mov', signal?: AbortSig
   return info
 }
 
-type ReadRange = (start: number, length: number) => Promise<Uint8Array>
-
 /** Walks the top-level boxes (headers only) to `moov`, wherever it is in the file. */
 async function parseMp4(head: Uint8Array, fileSize: number, ext: string, read: ReadRange, signal?: AbortSignal): Promise<VideoInfo> {
-  let offset = 0
-  let brand = ''
-  for (let i = 0; i < MAX_TOP_BOXES && offset + 8 <= fileSize; i++) {
-    const want = Math.min(16, fileSize - offset)
-    const hb = offset + want <= head.length ? head.subarray(offset, offset + want) : await read(offset, want)
-    const h = boxHeader(hb, 0, fileSize - offset)
-    if (h.type === 'ftyp' && offset + 12 <= head.length) brand = ascii(head, offset + 8, 4)
-    if (h.type === 'moov') {
-      if (offset + h.size > fileSize) throw new VideoParseError('moov is truncated')
-      const length = h.size - h.header
-      let body: Uint8Array
-      if (offset + h.size <= head.length) body = head.subarray(offset + h.header, offset + h.size)
-      else {
-        if (length > VIDEO_MOOV_MAX_BYTES) throw new VideoParseError('moov is too large')
-        body = await read(offset + h.header, length)
-        if (body.length < length) throw new VideoParseError('moov is truncated')
-      }
-      return parseMoov(body, ext === 'mov' || brand === 'qt  ' ? 'mov' : 'mp4', signal)
-    }
-    offset += h.size
-  }
-  throw new VideoParseError('no moov box')
+  const { moov, brand } = await findMoov(head, fileSize, read, VIDEO_MOOV_MAX_BYTES)
+  return parseMoov(moov, ext === 'mov' || brand === 'qt  ' ? 'mov' : 'mp4', signal)
 }
 
 // ---------- WebM / Matroska ----------
@@ -339,31 +253,6 @@ function parseWebm(head: Uint8Array): VideoInfo {
 // ---------- analyzer ----------
 
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
-
-/**
- * Reads [start, start+length) and never keeps more than `length` bytes. Every caller's length is
- * capped (VIDEO_HEAD_BYTES, VIDEO_MOOV_MAX_BYTES, a box header), so a cancel waits for the range:
- * cancelling a file stream mid-read crashed Node on Windows (see gamemaker.ts).
- */
-async function readRange(access: FileAccess, id: FileDoc['id'], start: number, length: number, signal?: AbortSignal): Promise<Uint8Array> {
-  signal?.throwIfAborted()
-  const reader = (await access.openRead(id, { start, end: start + length - 1 })).getReader()
-  const out = new Uint8Array(length)
-  let got = 0
-  try {
-    while (got < length) {
-      const { done, value } = await reader.read()
-      if (done) break
-      const part = value.subarray(0, length - got)
-      out.set(part, got)
-      got += part.length
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined)
-  }
-  signal?.throwIfAborted()
-  return out.subarray(0, got)
-}
 
 export const videoAnalyzer: Analyzer = {
   id: 'video',
