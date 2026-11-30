@@ -171,7 +171,7 @@ describe('outbox keys', () => {
     expect(new Set(keys).size).toBe(keys.length)
     for (const key of keys.slice(0, 20)) {
       expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-      expect(() => parseWriteRequest({ accountId: 'a', key, op: 'issue.setTitle', args: { repoId: 1, number: 1, title: 't' } })).not.toThrow()
+      expect(() => parseWriteRequest({ accountId: 'a', key, op: 'issue.setTitle', args: { repoId: 1, number: 1, title: 't' }, expected: { title: 'x' } })).not.toThrow()
     }
     expect(O.newOutboxKey.length).toBe(0)
   })
