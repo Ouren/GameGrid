@@ -15,7 +15,7 @@ import type {
 
 import { diffTask, writeTaskEvents } from './events'
 import { releaseOutbox } from './sync/removal'
-import { validateLabel, validateMilestone, validateTask } from './validate'
+import { idOf, validateLabel, validateMilestone, validateTask } from './validate'
 
 /** Set on req.context while this module tombstones a deleted task's notes. Server-set only. */
 export const TASK_DELETE_CONTEXT = 'ggTaskDelete'
@@ -23,7 +23,14 @@ export const TASK_DELETE_CONTEXT = 'ggTaskDelete'
 /** Validates a task (project-scoped refs, limits, title, dates, description) and derives descriptionText. */
 export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, operation, req }) => {
   if (!data) return data
-  return validateTask(req.payload, req, data, originalDoc, operation === 'create' ? 'create' : 'update')
+  const checked = await validateTask(req.payload, req, data, originalDoc, operation === 'create' ? 'create' : 'update')
+  // A move to another project goes through the same step as a removed link (two-way design §2.7):
+  // refused while a change may be on its way to GitHub, its unsent changes discarded. In the save's
+  // own transaction, so a save that fails later keeps them.
+  if (operation === 'update' && originalDoc && checked.project !== undefined && idOf(checked.project) !== idOf(originalDoc.project)) {
+    if ((req.payload.collections as Record<string, unknown>)['task-outbox']) await releaseOutbox(req.payload, req, { tasks: [Number(originalDoc.id)] })
+  }
+  return checked
 }
 
 /** Writes task-events rows: one per changed field on update (none for a no-op), one `create` row on create. */
