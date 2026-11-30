@@ -154,6 +154,8 @@ export async function syncRepo(
     keepOnTimeout?: boolean
     /** How long the history read may take before it returns what it has. */
     softTimeMs?: () => number
+    /** The whole job's time limit, which the reader process's hard limit is set from. */
+    jobTimeMs?: number
     worker?: Partial<GitWorkerLimits>
   } = {},
 ): Promise<SyncResult> {
@@ -166,18 +168,19 @@ export async function syncRepo(
   })
   const existing = found.docs[0]
   const base = { rootRelPath: loc.rootRelPath }
-  const existingId = existing ? String(existing.id) : ''
   const unread = { ...base, scanned: false, newCommits: 0, truncated: false }
   let key = ''
   if (usesGitWorker(h)) {
     try {
       key = await refsFingerprint(h, loc)
     } catch {
-      return { ...unread, repoId: existingId, error: 'corrupt' }
+      // The ref files themselves can't be read (an oversized packed-refs, say): listed, with that said.
+      const repoId = await recordFailure(payload, existing, { sourceId, rootRelPath: loc.rootRelPath }, 'corrupt', '')
+      return { ...unread, repoId, error: 'corrupt' }
     }
     const failed = existing?.scanFailure as ScanFailure | null | undefined
     if (!opts.force && failed && failed.key === key && failed.reason !== 'corrupt' && failed.failures >= GIVE_UP_AFTER) {
-      return { ...unread, repoId: existingId, error: failed.reason }
+      return { ...unread, repoId: String(existing!.id), error: failed.reason }
     }
   }
   /** A stopped or unreadable repo is recorded; anything else (a broken worker, the database) is not its fault. */
@@ -217,7 +220,7 @@ export async function syncRepo(
   try {
     const known = existing ? await knownOids(payload, String(existing.id)) : new Set<string>()
     const softTimeMs = opts.softTimeMs?.() ?? GIT_JOB_TIMEOUT_MS
-    snap = await readRepoOffThread(h, loc, { refs, known, limits: opts.limits, outOfTime: opts.outOfTime, softTimeMs }, worker)
+    snap = await readRepoOffThread(h, loc, { refs, known, limits: opts.limits, outOfTime: opts.outOfTime, softTimeMs, jobTimeMs: opts.jobTimeMs ?? GIT_JOB_TIMEOUT_MS }, worker)
   } catch (e) {
     return failure(e, doc)
   }
@@ -258,7 +261,7 @@ export async function syncSource(
     // Only a repo that had (nearly) the whole job to itself is given up on when time runs out.
     const keepOnTimeout = !results.some((r) => r.scanned)
     const softTimeMs = () => deadline - now()
-    results.push(await syncRepo(payload, h, sourceId, loc, { force: opts.force, limits: opts.limits, outOfTime, keepOnTimeout, softTimeMs, worker: opts.worker }))
+    results.push(await syncRepo(payload, h, sourceId, loc, { force: opts.force, limits: opts.limits, outOfTime, keepOnTimeout, softTimeMs, jobTimeMs: opts.timeoutMs, worker: opts.worker }))
   }
   return results
 }
