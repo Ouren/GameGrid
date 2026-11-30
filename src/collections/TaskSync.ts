@@ -8,6 +8,7 @@ import type { SQLiteSchemaHook } from '@payloadcms/db-sqlite'
 import type { CollectionConfig } from 'payload'
 
 import { WRITE_OPS } from '../github/writeOps'
+import { HOLD_REASONS, OUTBOX_STATES, SEND_ERRORS } from '../tasks/sync/screenTypes'
 
 const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
 
@@ -170,7 +171,7 @@ export const TaskOutbox: CollectionConfig = {
     {
       name: 'state',
       type: 'select',
-      options: ['waiting', 'held', 'sending', 'sent', 'not-applied', 'failed', 'unknown', 'superseded', 'discarded', 'untracked'],
+      options: [...OUTBOX_STATES],
       defaultValue: 'waiting',
       required: true,
       index: true,
@@ -178,28 +179,12 @@ export const TaskOutbox: CollectionConfig = {
     {
       name: 'holdReason',
       type: 'select',
-      options: [
-        'not-approved',
-        'changed-since-approval',
-        'needs-confirmation',
-        'confirmation-cancelled',
-        'paused',
-        'account-changed',
-        'signed-out',
-        'missing',
-        'moved',
-        'project-fields-changed',
-        'label-gone',
-        'bulk-review',
-        'waits-for-issue',
-        'issue-not-created',
-        'review-to-send',
-      ],
+      options: [...HOLD_REASONS],
     },
     { name: 'attempts', type: 'number', defaultValue: 0 },
     { name: 'nextAttemptAt', type: 'text' },
     /** A fixed kind, never GitHub's text. */
-    { name: 'error', type: 'select', options: ['no-permission', 'not-approved-yet', 'locked', 'gone', 'rejected', 'rate-limited', 'network', 'moved', 'signed-out'] },
+    { name: 'error', type: 'select', options: [...SEND_ERRORS] },
     /** What GitHub applied: the issue number, comment id, item id and the non-text values set. */
     { name: 'result', type: 'json' },
     { name: 'dependsOn', type: 'relationship', relationTo: 'task-outbox' },
