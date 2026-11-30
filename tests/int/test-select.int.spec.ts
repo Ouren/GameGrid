@@ -85,7 +85,7 @@ describe('choosing what to run', () => {
   })
 
   it.each([
-    'src/payload-types.ts', 'src/app/(payload)/admin/[[...segments]]/page.tsx', 'src/app/(payload)/api/graphql/route.ts',
+    'src/payload-types.ts', 'src/app/(payload)/admin/[[...segments]]/page.tsx', 'src/app/(payload)/admin/importMap.js',
     'src/app/(payload)/custom.scss',
   ])('packages when %s changes, since it is in the Next build', (file) => {
     expect(run(file)).toMatchObject({ package: true, e2e: { mode: 'none' } })
