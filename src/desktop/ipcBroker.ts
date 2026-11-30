@@ -8,6 +8,7 @@
 import type { BrokerRequest, GitHubBroker } from '../github/broker'
 import { GitHubError } from '../github/types'
 import type { GitHubErrorKind } from '../github/types'
+import type { GitHubWriterLike, WriteOutcome, WriteRequest, WriteStatus } from '../github/writeOps'
 
 export const CHANNEL = 'gamegrid'
 
@@ -19,6 +20,11 @@ const OPS = {
   'github.signIn.cancel': (b: GitHubBroker, arg: unknown) => b.cancelSignIn(arg as string),
   'github.signOut': (b: GitHubBroker, arg: unknown) => b.signOut(arg as string),
   'github.request': (b: GitHubBroker, arg: unknown) => b.request(arg as BrokerRequest),
+  // Writes: these two only. Approvals, grants and the rest are main's own (./githubWrites.ts).
+  'github.write': async (_b: GitHubBroker, arg: unknown, w?: GitHubWriterLike): Promise<WriteOutcome> =>
+    w ? w.write(arg as WriteRequest) : { kind: 'refused', reason: 'stopped' },
+  'github.write.status': async (_b: GitHubBroker, arg: unknown, w?: GitHubWriterLike): Promise<WriteStatus> =>
+    w ? w.status(arg as string) : { kind: 'unknown' },
 }
 type Op = keyof typeof OPS
 
@@ -41,10 +47,10 @@ export const isBrokerMessage = (m: unknown): m is BrokerMessage => {
 }
 
 /** Main-process side. Never throws, and a failure is only a kind. */
-export async function handleBrokerMessage(broker: GitHubBroker, msg: BrokerMessage): Promise<BrokerReply> {
+export async function handleBrokerMessage(broker: GitHubBroker, msg: BrokerMessage, writer?: GitHubWriterLike): Promise<BrokerReply> {
   const base = { channel: CHANNEL, id: msg.id } as const
   try {
-    return { ...base, ok: true, result: await OPS[msg.op](broker, msg.arg) }
+    return { ...base, ok: true, result: await OPS[msg.op](broker, msg.arg, writer) }
   } catch (e) {
     return { ...base, ok: false, kind: e instanceof GitHubError ? e.kind : 'network' }
   }
@@ -60,7 +66,7 @@ export const parentPort = (): ParentPort | undefined => (process as unknown as {
 export const hasDesktopParent = (): boolean => Boolean(parentPort())
 
 /** Server side. */
-export function createIpcBroker(port: ParentPort | undefined = parentPort()): GitHubBroker {
+export function createIpcBroker(port: ParentPort | undefined = parentPort()): GitHubBroker & GitHubWriterLike {
   if (!port) throw new Error('the GitHub broker needs the Electron main process')
   let next = 1
   const waiting = new Map<number, { resolve: (r: BrokerReply) => void; timer: NodeJS.Timeout }>()
@@ -101,5 +107,9 @@ export function createIpcBroker(port: ParentPort | undefined = parentPort()): Gi
     cancelSignIn: (accountId) => call('github.signIn.cancel', accountId),
     signOut: (accountId) => call('github.signOut', accountId),
     request: (r) => call('github.request', r),
+    // Once a write is posted, no failure here says whether it was sent (Czar A6): never 'network',
+    // which would be retried.
+    write: (r) => call<WriteOutcome>('github.write', r).catch((): WriteOutcome => ({ kind: 'unknown_outcome' })),
+    status: (key) => call('github.write.status', key),
   }
 }
