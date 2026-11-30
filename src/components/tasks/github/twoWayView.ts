@@ -77,6 +77,26 @@ export interface Context {
   offline?: boolean
   /** How a time is written for the person. */
   time?: (iso: string) => string
+  /** The connection's problem now (TwoWayTask.banner). Left out: not known. */
+  banner?: ConnectionBanner | null
+  /** There is no issue yet (a new one is queued, held or unknown). */
+  noIssue?: boolean
+}
+
+/**
+ * Holds whose cause can pass while the row stays held (§5.3, T28): once it has, the row waits only
+ * for the person's review, and the line must not go on saying the cause is still there. null: the
+ * cause is still there.
+ */
+function passed(reason: HoldReason, ctx: Context, link: LinkInput): string | null {
+  if (reason === 'missing') return link.missing ? null : 'Held while the issue couldn’t be found.'
+  if (reason === 'moved') return link.moved ? null : 'Held when the issue moved on GitHub.'
+  // The banner names one problem at a time: only with none (or just being offline) is it known that
+  // sending is neither paused nor signed out.
+  if (ctx.banner !== null && ctx.banner !== 'offline') return null
+  if (reason === 'paused') return 'Held while sending was paused.'
+  if (reason === 'signed-out') return 'Held while you were signed out.'
+  return null
 }
 
 const FAILED: Record<SendError, string> = {
@@ -107,7 +127,8 @@ const HELD: Record<Exclude<HoldReason, 'review-to-send'>, Held> = {
   'signed-out': { why: 'you’re signed out of GitHub', can: ['discard'] },
   missing: { why: 'the issue can’t be found on GitHub', can: ['discard'] },
   moved: { why: 'the issue moved on GitHub', can: ['discard'] },
-  'project-fields-changed': { why: 'the Project’s fields changed; check the matches in Settings', can: ['discard'] },
+  // Whether the matches have been checked since isn't known here: the engine refuses a review until they are.
+  'project-fields-changed': { why: 'the Project’s fields changed; check the matches in Settings, then review', can: ['review', 'discard'] },
   'label-gone': { why: 'the label is no longer in the repository', can: ['discard'] },
   'bulk-review': { why: 'many changes are waiting for one review', can: ['review', 'discard'] },
   'waits-for-issue': { why: 'it waits for the new issue', can: ['discard'] },
@@ -115,7 +136,7 @@ const HELD: Record<Exclude<HoldReason, 'review-to-send'>, Held> = {
 }
 
 /** What one outbox row says. Finished rows say nothing: the target's state speaks for them. */
-export function sayRow(row: RowView, kind: RowKind, ctx: Context = {}): Said | null {
+export function sayRow(row: RowView, kind: RowKind, ctx: Context = {}, link: LinkInput = {}): Said | null {
   // The state is the shared one (screenState.ts); only the words and the actions are decided here.
   const state = rowScreenState(row)
   if (state === null) return null
@@ -137,12 +158,14 @@ export function sayRow(row: RowView, kind: RowKind, ctx: Context = {}): Said | n
       if (kind === 'update') return said(`${lead} It checks at the next sync and won’t send it again by itself.`)
       if ((row.matches?.length ?? 0) > 1) return said(`${lead} Several on GitHub look like it.`, 'choose-match')
       // Offered only once a full pass has looked and found nothing (§5.3): sooner could make a duplicate.
-      if (row.lookDone) return said(`${lead} A sync found no match, which doesn’t prove it isn’t there.`, 'look', 'send-again', 'stop-tracking')
+      if (row.lookDone) return said(`${lead} A sync found no match, which doesn’t prove it isn’t there: sending again can make a duplicate.`, 'look', 'send-again', 'stop-tracking')
       return said(`${lead} GameGrid looks for it at the next sync and won’t send it again by itself.`)
     }
     case 'held': {
       if (row.holdReason === 'review-to-send') return said('Not sent: review to send again.', 'review', 'discard')
       const held = row.holdReason ? HELD[row.holdReason] : undefined
+      const gone = row.holdReason ? passed(row.holdReason, ctx, link) : null
+      if (gone) return said(`${gone} Review it to send.`, 'review', 'discard')
       if (!held) return said('Held.', 'review', 'discard')
       return said(`Held: ${held.why}.`, ...held.can)
     }
@@ -170,16 +193,18 @@ export function sayTarget(target: TargetView, link: LinkInput = {}, ctx: Context
     case 'choice':
       if (target.state === 'conflict') return said('Changed here and on GitHub.', 'choose')
       return said(target.reason === 'setup-fill' ? 'Only one side has a value.' : 'Different here and on GitHub.', 'choose')
+    // Both of these lead to a block that shows the two values before anything is replaced or sent.
     case 'not-applied':
-      return said('GitHub didn’t apply this. You may not have push access to this repository.', 'keep-local', 'take-github')
+      return said('GitHub didn’t apply this. You may not have push access to this repository.', 'choose')
     case 'kept':
+      if (ctx.noIssue) return said('Will stay different on the new issue.')
       return said(target.reason === 'kept-different' ? 'Kept different: this field doesn’t sync.' : 'Kept in GameGrid only.', 'sync-again')
     case 'synced':
       return said('')
     default: {
       // The line and actions of the first row in that state; with no row yet, the edit is on its way.
       const row = target.rows.find((r) => rowScreenState(r) === state)
-      return (row && sayRow(row, kind, ctx)) || said('Waiting to send.')
+      return (row && sayRow(row, kind, ctx, link)) || said('Waiting to send.')
     }
   }
 }

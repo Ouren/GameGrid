@@ -6,7 +6,7 @@
  * twoWayView.ts. None of them has a live region of its own: the section around them has one.
  */
 import { Alert, Badge, Button, Group, Text } from '@mantine/core'
-import React, { useId } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 
 import { GameIcon, type GameIconName } from '@/components/app/GameIcon'
 import type { ConnectionBanner, ScreenState } from '@/tasks/sync/screenTypes'
@@ -49,13 +49,53 @@ interface LineProps {
   id?: string
 }
 
+/**
+ * Calls `left` when a blur is the person leaving `e.currentTarget`: for another control, or for blank
+ * space. A control that new data removed is not the person leaving. (Where the blur names no new
+ * target, that is only known a moment later: a removed control is no longer on the page, and one that
+ * kept the focus, as when the window loses it, is still the active element.)
+ */
+export function whenLeft(e: React.FocusEvent<HTMLElement>, left: () => void): void {
+  const to = e.relatedTarget as Node | null
+  if (to) {
+    if (!e.currentTarget.contains(to)) left()
+    return
+  }
+  const from = e.target as HTMLElement
+  queueMicrotask(() => {
+    if (from.isConnected && document.activeElement !== from) left()
+  })
+}
+
 /** The one line under a field that isn't Synced (UX §3). Renders nothing when it is. */
 export function SyncLine({ name, said, onAction, busy, id }: LineProps) {
   const own = useId()
   const lineId = `${id ?? own}-text`
-  if (!said.line) return null
+  const line = useRef<HTMLDivElement>(null)
+  /** The focus is in the line, or was when its buttons last changed. */
+  const [held, setHeld] = useState(false)
+  const shape = `${said.line}|${said.actions.map((a) => a.id).join()}`
+  // New data can take away the button that has the focus (Retry becomes Sending…): the line takes it,
+  // and says its new state, so that the focus is never dropped to the page.
+  useEffect(() => {
+    if (held && (!document.activeElement || document.activeElement === document.body)) line.current?.focus()
+  }, [held, shape])
+  const keep = {
+    ref: line,
+    tabIndex: -1,
+    onFocus: () => setHeld(true),
+    onBlur: (e: React.FocusEvent<HTMLDivElement>) => whenLeft(e, () => setHeld(false)),
+  }
+  if (!said.line) {
+    // In step: nothing to show, unless the focus is here and needs somewhere to stay.
+    return held ? (
+      <Text size="sm" id={id} data-testid="tw-line" data-state="synced" {...keep}>
+        {name}: synced.
+      </Text>
+    ) : null
+  }
   return (
-    <Group gap="xs" align="center" id={id} tabIndex={-1} data-testid="tw-line" data-state={said.state}>
+    <Group gap="xs" align="center" id={id} role="group" aria-label={`${name}: ${said.line}`} data-testid="tw-line" data-state={said.state} {...keep}>
       <SyncBadge state={said.state} />
       <Text size="sm" id={lineId} style={{ overflowWrap: 'anywhere' }}>
         {said.line}

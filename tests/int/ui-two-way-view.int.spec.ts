@@ -21,9 +21,10 @@ describe('two-way sync wording', () => {
 
   it('offers review only where it can send now', () => {
     expect(ids(sayRow(row({ state: 'held', holdReason: 'needs-confirmation' }), 'update'))).toContain('review')
-    for (const holdReason of ['paused', 'signed-out', 'missing', 'waits-for-issue', 'label-gone'] as const) {
+    for (const holdReason of ['paused', 'signed-out', 'waits-for-issue', 'label-gone'] as const) {
       expect(ids(sayRow(row({ state: 'held', holdReason }), 'update'))).not.toContain('review')
     }
+    expect(ids(sayRow(row({ state: 'held', holdReason: 'missing' }), 'update', {}, { missing: true }))).not.toContain('review')
   })
 
   it('never offers to send an unknown create or comment again before a full sync has looked and found nothing', () => {
@@ -61,7 +62,32 @@ describe('two-way sync wording', () => {
   it('shows a value GitHub did not apply as that, never as synced', () => {
     const said = sayTarget({ state: 'choice-pending', reason: 'not-applied', rows: [] })
     expect(said.state).toBe('not-applied')
-    expect(ids(said)).toEqual(['keep-local', 'take-github'])
+    // Nothing is replaced from the line itself: it leads to the block that shows both values.
+    expect(ids(said)).toEqual(['choose'])
+  })
+
+  it('stops saying a cause is there once it has passed, and offers the review then', () => {
+    for (const holdReason of ['paused', 'signed-out'] as const) {
+      const held = row({ state: 'held', holdReason })
+      expect(ids(sayRow(held, 'update', { banner: holdReason }))).toEqual(['discard'])
+      const after = sayRow(held, 'update', { banner: null })!
+      expect(ids(after)).toEqual(['review', 'discard'])
+      expect(after.line).toMatch(/^Held (while|when) .*Review it to send\.$/)
+    }
+    for (const holdReason of ['missing', 'moved'] as const) {
+      expect(ids(sayRow(row({ state: 'held', holdReason }), 'update', {}, { [holdReason]: true }))).toEqual(['discard'])
+      expect(ids(sayRow(row({ state: 'held', holdReason }), 'update'))).toEqual(['review', 'discard'])
+    }
+  })
+
+  it('warns of a duplicate on the line that offers to send again', () => {
+    expect(sayRow(row({ state: 'unknown', lookDone: true }), 'comment')!.line).toContain('can make a duplicate')
+  })
+
+  it('offers no syncing of a kept field while there is no issue yet', () => {
+    const kept = { state: 'kept' as const, reason: 'kept-different' as const, rows: [] }
+    expect(ids(sayTarget(kept))).toEqual(['sync-again'])
+    expect(ids(sayTarget(kept, {}, { noIssue: true }))).toEqual([])
   })
 
   it('takes the worst of several rows, so a newer waiting edit does not hide an unknown one', () => {
