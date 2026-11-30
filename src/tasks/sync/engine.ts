@@ -6,7 +6,7 @@
  * engine's own writes carry `ggSync` so the read-mode locks (§4.2) let them through. Nothing is
  * deleted silently (§4.4): remote deletions only mark links missing. Server only.
  */
-import type { Payload, PayloadRequest } from 'payload'
+import { ValidationError, type Payload, type PayloadRequest } from 'payload'
 
 import { chunked, inTransaction } from '../../model/tx'
 import { writeTaskEvents } from '../events'
@@ -16,7 +16,7 @@ import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBod
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { ProviderError } from '../providers/types'
-import type { BrokerAccount, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
+import type { BrokerAccount, ItemError, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
 import { releaseOutbox } from './removal'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -330,16 +330,33 @@ export async function rereadBodies(deps: EngineDeps, connectionId: number): Prom
       if (!mine.length) return
       const at = now().toISOString()
       const prepared = await prepareBodies(payload, conn.id, mine)
-      const saved = await inTransaction(payload, async (req) => {
+      const write = (part: PreparedItem[]) => inTransaction(payload, async (req) => {
         const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
         if (!current || !reposOf(current).some((r) => r.fullName === repo.fullName)) return null
         // Only rows still in the mirror: one unlinked or removed meanwhile is never brought back.
-        const live = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { remoteId: { in: prepared.map((i) => i.remoteId) } }] }, req)
+        const live = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { remoteId: { in: part.map((i) => i.remoteId) } }] }, req)
         const stored = new Map(live.map((d) => [String(d.remoteId), String(d.remoteUpdatedAt ?? '')]))
         // Never an older version over a newer one that a sync pass stored meanwhile.
-        const fresh = prepared.filter((i) => stored.has(i.remoteId) && !(Date.parse(i.remoteUpdatedAt) < Date.parse(stored.get(i.remoteId)!)))
+        const fresh = part.filter((i) => stored.has(i.remoteId) && !(Date.parse(i.remoteUpdatedAt) < Date.parse(stored.get(i.remoteId)!)))
         return { current, docs: await upsertItems(payload, req, conn.id, fresh, at) }
       })
+      let parts = [prepared]
+      try {
+        await keep(await write(prepared), at)
+        parts = []
+      } catch (e) {
+        if (!(e instanceof ValidationError)) throw e
+      }
+      // One item was refused: each by itself. A refused one stays flagged and is counted as not read.
+      for (const item of parts.length ? prepared : []) {
+        try {
+          await keep(await write([item]), at)
+        } catch (e) {
+          if (!(e instanceof ValidationError)) throw e
+        }
+      }
+    }
+    const keep = async (saved: { current: Doc; docs: Doc[] } | null, at: string) => {
       if (!saved) return
       for (const doc of saved.docs) {
         if (bodyIsComplete(doc)) result.cleared++
@@ -367,6 +384,77 @@ export async function rereadBodies(deps: EngineDeps, connectionId: number): Prom
 }
 
 // ---- one sync pass ---------------------------------------------------------------------------------------
+
+/** How many items a repo's record of failed ones keeps: the newest. */
+export const ITEM_ERRORS_KEPT = 20
+
+type StoredPage = { state: 'gone' } | { state: 'removed' } | { state: 'ok'; current: Doc; docs: Doc[]; failed: ItemError[] }
+
+/**
+ * Saves a page's mirror rows. In one transaction, unless one of its items is refused as invalid:
+ * then each item is saved in a transaction of its own, so that one bad item never stops a repo's
+ * sync. Any other failure (the database busy, the disk) is not about an item: it fails the page and
+ * the cursor stays. So does a page of several items that are ALL refused, which means the fault is
+ * not theirs.
+ */
+async function storePage(payload: Payload, connectionId: number, repo: string, items: PreparedItem[], at: string): Promise<StoredPage> {
+  const store = (part: PreparedItem[]) =>
+    inTransaction(payload, async (req) => {
+      const current = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
+      if (!current) return { state: 'gone' as const }
+      if (!reposOf(current).some((r) => r.fullName === repo)) return { state: 'removed' as const }
+      return { state: 'ok' as const, current, docs: await upsertItems(payload, req, connectionId, part, at) }
+    })
+  try {
+    const all = await store(items)
+    return all.state === 'ok' ? { ...all, failed: [] } : all
+  } catch (e) {
+    if (!(e instanceof ValidationError)) throw e
+    const docs: Doc[] = []
+    const failed: ItemError[] = []
+    let current: Doc | undefined
+    let first: unknown
+    for (const item of items) {
+      try {
+        const saved = await store([item])
+        if (saved.state !== 'ok') return saved
+        current = saved.current
+        docs.push(...saved.docs)
+      } catch (itemError) {
+        if (!(itemError instanceof ValidationError)) throw itemError
+        first ??= itemError
+        const error = invalidText(itemError)
+        failed.push({ number: item.number, error, at })
+        await markUnstored(payload, connectionId, item, error, at)
+      }
+    }
+    if (failed.length > 1 && !docs.length) throw first
+    current ??= await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+    return current ? { state: 'ok', current, docs, failed } : { state: 'gone' }
+  }
+}
+
+/** Which field was refused and why. Payload's messages name the rule, never the value. */
+function invalidText(e: unknown): string {
+  const first = (e as { data?: { errors?: { label?: unknown; path?: unknown; message?: unknown }[] } }).data?.errors?.[0]
+  return `${String(first?.label ?? first?.path ?? 'item')}: ${errorText(e)}`.slice(0, 200)
+}
+
+/** A linked task whose item could not be saved says so, as for an item that could not be fetched. */
+async function markUnstored(payload: Payload, connectionId: number, item: RemoteItemData, error: string, at: string): Promise<void> {
+  const rows = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { remoteId: { equals: item.remoteId } }] })
+  if (!rows.length) return
+  for (const link of await find(payload, COLLECTIONS.links, { remoteItem: { in: rows.map((r) => r.id) } })) {
+    // By id: Payload's update by `where` records a failed row in its result and resolves.
+    await payload.update({ collection: COLLECTIONS.links as never, id: link.id, data: { syncState: 'error', errorKind: 'fetch', lastError: error, lastErrorAt: at, errorCount: 0 } as never, depth: 0 })
+  }
+}
+
+/** The repo's record after a page: items stored now come off it, newly failed ones go on. */
+function nextItemErrors(before: ItemError[] | undefined, stored: Doc[], failed: ItemError[]): ItemError[] {
+  const settled = new Set([...stored.map((d) => Number(d.number)), ...failed.map((f) => f.number)])
+  return [...(before ?? []).filter((e) => !settled.has(e.number)), ...failed].slice(-ITEM_ERRORS_KEPT)
+}
 
 export interface SyncResult {
   /**
@@ -447,24 +535,21 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
         throw e
       }
       if (page.notModified) {
-        if (before.error) await saveRepoCursor(payload, conn.id, repo.fullName, { etag: before.etag, since: before.since })
+        if (before.error) await saveRepoCursor(payload, conn.id, repo.fullName, { etag: before.etag, since: before.since, ...(before.itemErrors ? { itemErrors: before.itemErrors } : {}) })
         continue
       }
       const at = now().toISOString()
       const prepared = await prepareBodies(payload, conn.id, page.items)
       // The page's mirror rows commit on their own. Then each linked task in its own transaction.
       // The cursor moves LAST, so a crash or failure in between only re-reads the page next pass.
-      const status = await inTransaction(payload, async (req) => {
-        const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
-        if (!current) return { state: 'gone' as const }
-        if (!reposOf(current).some((r) => r.fullName === repo.fullName)) return { state: 'removed' as const }
-        return { state: 'ok' as const, current, docs: await upsertItems(payload, req, conn.id, prepared, at) }
-      })
+      const status = await storePage(payload, conn.id, repo.fullName, prepared, at)
       if (status.state === 'gone') return { ...result, state: 'gone' }
       if (status.state === 'ok') {
         result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
-        await saveRepoCursor(payload, conn.id, repo.fullName, page.cursor)
-        result.items += page.items.length
+        const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
+        const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
+        await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, ...(itemErrors.length ? { itemErrors } : {}) })
+        result.items += status.docs.length
         result.more ||= page.more
       }
     } catch (e) {

@@ -94,11 +94,22 @@ export interface RepoCursor {
   /** The last error kind for this repo alone (one failing repo never stops the others). */
   error?: string
   errorAt?: string
+  /** Issues of this repo that could not be read or stored, each by itself; the rest carried on. */
+  itemErrors?: ItemError[]
+}
+
+export interface ItemError {
+  /** The issue number; 0 when even that could not be read. */
+  number: number
+  error: string
+  at: string
 }
 
 export interface RepoPage {
   notModified: boolean
   items: RemoteItemData[]
+  /** Issue numbers (0: unknown) the page held in a shape that could not be read. */
+  unreadable?: number[]
   cursor: RepoCursor
   /** The page cap was hit: the next pass carries on from `cursor`. */
   more: boolean
