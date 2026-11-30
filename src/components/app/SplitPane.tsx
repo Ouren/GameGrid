@@ -134,10 +134,22 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   // keyboard collapse, or after a narrow window), and that would then be saved over the person's size.
   const openSize = useRef(saved.size)
 
+  /**
+   * The "apply the saved width" step that is still waiting (see the follow effect below). On a busy machine it
+   * can run after the person has already resized the panel, before their new width is saved, and put the old
+   * width back. So anything the person does to the panel cancels it: theirs is the newer width.
+   */
+  const follow = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelFollow = useCallback(() => {
+    if (follow.current) clearTimeout(follow.current)
+    follow.current = null
+  }, [])
+
   const toggle = () => {
     if (narrow) return setDrawer((o) => !o)
     const p = panel.current
     if (!p) return
+    cancelFollow()
     if (p.isCollapsed()) {
       const size = openSize.current
       p.expand()
@@ -176,7 +188,8 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
       dropPending()
     }
   }, [runPending, dropPending])
-  const onLayoutChanged = (layout: Record<string, number>) => {
+  const onLayoutChanged = (layout: Record<string, number>, meta?: { isUserInteraction: boolean }) => {
+    if (meta?.isUserInteraction) cancelFollow()
     dropPending()
     // A narrow window has nothing to remember. The window is asked directly too: on the first render the
     // media query hook still says "wide", and that mount layout must not overwrite a saved collapsed panel.
@@ -201,10 +214,13 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
       dropPending()
       return
     }
-    const t = setTimeout(() => {
+    follow.current = setTimeout(() => {
       const p = panel.current
       const g = group.current
       if (!p || !g) return
+      // Someone is holding the handle (the library marks it). Their release decides the width; setting it under a
+      // pointer that is holding still would stick, and their drag would be lost.
+      if (document.getElementById(`resize-${region}`)?.dataset.separator === 'active') return
       try {
         if (saved.collapsed) {
           openSize.current = saved.size
@@ -220,10 +236,11 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
         // The group is not measurable yet; the next change applies it.
       }
     }, 0)
-    return () => clearTimeout(t)
-  }, [saved.size, saved.collapsed, narrow, panel, group, sideId, layoutFor, dropPending])
+    return cancelFollow
+  }, [saved.size, saved.collapsed, narrow, panel, group, sideId, region, layoutFor, dropPending, cancelFollow])
 
   const reset = () => {
+    cancelFollow()
     const p = panel.current
     if (p?.isCollapsed()) p.expand()
     group.current?.setLayout(layoutFor(b.def))

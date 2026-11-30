@@ -42,7 +42,75 @@ async function openFiles() {
   await page.goto(`${base}/files`)
   await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
   await expect(sep('sidebar')).toBeVisible({ timeout: 30_000 })
+  // The handle gets its value once the panel library has it. Read earlier, Number(null) is 0.
+  await expect.poll(() => size('sidebar'), { timeout: 30_000, message: 'the handle to report a width' }).toBeGreaterThan(0)
 }
+
+/** Press the sidebar's handle and move it to the right, still holding it. */
+async function holdSidebarRight(by: number) {
+  const box = (await sep('sidebar').boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + by, y, { steps: 12 })
+}
+
+/** Press the sidebar's handle, move it to the right and let go. */
+async function dragSidebarRight(by = 90) {
+  await holdSidebarRight(by)
+  await page.mouse.up()
+}
+
+const storedSidebarOff = async (from: number) => Math.abs(((await stored('Default'))?.sidebar?.size ?? 99) - from)
+
+/** Reset the sidebar to its default width and wait until that is stored. */
+async function resetSidebar() {
+  await sep('sidebar').focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => storedSidebarOff(SIDEBAR.def), { timeout: 15_000, message: 'the default width stored' }).toBeLessThan(TOL)
+}
+
+type Held = { ggHeld: { asked: number; ran: number; run: () => void } }
+
+/**
+ * From the next page load on, the panel's "apply the saved width" steps (zero-delay timers) wait until the test
+ * runs them: on a busy machine they can run late, because input goes ahead of timers. relaunch() removes this.
+ */
+async function holdSavedWidthSteps() {
+  await page.addInitScript(() => {
+    const set = window.setTimeout.bind(window)
+    const clear = window.clearTimeout.bind(window)
+    const held = new Map<number, () => void>()
+    let nextId = 1e9
+    const w = window as unknown as { ggHeld: { asked: number; ran: number; run: () => void } }
+    w.ggHeld = {
+      asked: 0,
+      ran: 0,
+      run: () => {
+        const due = [...held.values()]
+        held.clear()
+        due.forEach((fn) => fn())
+        w.ggHeld.ran++
+      },
+    }
+    window.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) => {
+      // Known by what it calls on the panel; method names survive minification.
+      if (!ms && typeof fn === 'function' && /isCollapsed/.test(String(fn))) {
+        w.ggHeld.asked++
+        held.set(++nextId, fn as () => void)
+        return nextId
+      }
+      return set(fn, ms, ...rest)
+    }) as typeof window.setTimeout
+    window.clearTimeout = ((id?: number) => {
+      if (id !== undefined && held.delete(id)) return
+      clear(id)
+    }) as typeof window.clearTimeout
+  })
+}
+
+const heldSteps = () => page.evaluate(() => (window as unknown as Held).ggHeld.asked)
 
 /** The layout stored on a profile, read through REST (the page saves it 400 ms after a drag or collapse ends). */
 async function stored(profileName: string): Promise<Record<string, { size?: number; collapsed?: boolean }> | undefined> {
@@ -114,13 +182,7 @@ test.describe('1. resize with the mouse', () => {
     test.setTimeout(240_000)
     await openFiles()
     const before = await size('sidebar')
-    const box = (await sep('sidebar').boundingBox())!
-    const x = box.x + box.width / 2
-    const y = box.y + box.height / 2
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.move(x + 90, y, { steps: 12 })
-    await page.mouse.up()
+    await dragSidebarRight()
     await expect.poll(() => size('sidebar'), { timeout: 15_000, message: 'the sidebar to grow' }).toBeGreaterThan(before + 1)
     const after = await size('sidebar')
     expect(after).toBeLessThanOrEqual(SIDEBAR.max + 0.5)
@@ -134,6 +196,56 @@ test.describe('1. resize with the mouse', () => {
     await openFiles()
     await expect.poll(() => size('sidebar'), { timeout: 15_000, message: 'the dragged size after a restart' }).toBeGreaterThan(after - TOL)
     expect(await size('sidebar')).toBeLessThan(after + TOL)
+  })
+
+  // A late "apply the saved width" step, run just after a drag, put the saved width back and the drag was never
+  // saved. Here it is held, then run inside the page as the pointer is released (after the library has seen it).
+  test('a drag made before the saved width has been applied is kept', async () => {
+    test.setTimeout(240_000)
+    await openFiles()
+    await resetSidebar()
+    await holdSavedWidthSteps()
+    await openFiles()
+    expect(await heldSteps(), 'the late step was caught').toBeGreaterThan(0)
+
+    const before = await size('sidebar')
+    await page.evaluate(() => window.addEventListener('pointerup', () => (window as unknown as Held).ggHeld.run(), { once: true }))
+    await dragSidebarRight()
+    expect(await page.evaluate(() => (window as unknown as Held).ggHeld.ran), 'run at the release').toBe(1)
+    const after = await size('sidebar')
+    expect(after, 'the dragged width is still shown').toBeGreaterThan(before + 1)
+    await expect.poll(() => storedSidebarOff(after), { timeout: 15_000, message: 'the dragged width stored' }).toBeLessThan(TOL)
+
+    // A new window, so the held steps do not reach the tests that follow.
+    await relaunch()
+  })
+
+  // The same step can come while the next drag is under way (the one before it has just been saved). Run under a
+  // pointer that is holding still, it must not move the handle.
+  test('a saved width that arrives while the handle is held does not pull it back', async () => {
+    test.setTimeout(240_000)
+    await openFiles()
+    await resetSidebar()
+    await holdSavedWidthSteps()
+    await openFiles()
+    await dragSidebarRight(45)
+    const first = await size('sidebar')
+    await expect.poll(() => storedSidebarOff(first), { timeout: 15_000, message: 'the first drag stored' }).toBeLessThan(0.3)
+
+    await holdSidebarRight(45)
+    await expect.poll(() => size('sidebar'), { timeout: 15_000, message: 'the second drag to move the handle' }).toBeGreaterThan(first + TOL)
+    const second = await size('sidebar')
+    // Run the held steps, then give the page time to show anything they changed.
+    await page.evaluate(async () => {
+      ;(window as unknown as Held).ggHeld.run()
+      await new Promise((r) => setTimeout(r, 250))
+    })
+    expect(await size('sidebar'), 'still where it is held').toBeCloseTo(second, 0)
+    await page.mouse.up()
+    await expect.poll(() => storedSidebarOff(second), { timeout: 15_000, message: 'the second drag stored' }).toBeLessThan(TOL)
+    expect(await size('sidebar')).toBeCloseTo(second, 0)
+
+    await relaunch()
   })
 })
 
