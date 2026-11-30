@@ -6,8 +6,16 @@
  * newest row, and nothing else ever deletes outbox rows (File IO's review). Order, keys and
  * dependsOn can then rely on an id never coming round again.
  */
+import { randomUUID } from 'node:crypto'
+
 import type { Payload } from 'payload'
 import { chunked, inTransaction } from '../../model/tx'
+
+/**
+ * A new row's key: main refuses a key it has seen (§7.2). Random, and made from nothing about the
+ * row: row ids can come round again after a rolled-back migration or a restored database.
+ */
+export const newOutboxKey = (): string => randomUUID()
 
 /** Finished rows older than this are pruned. */
 export const OUTBOX_KEEP_DAYS = 90

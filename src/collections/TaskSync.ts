@@ -8,6 +8,8 @@ import type { SQLiteSchemaHook } from '@payloadcms/db-sqlite'
 import type { CollectionConfig } from 'payload'
 
 import { WRITE_OPS } from '../github/writeOps'
+import { BODY_MAX } from '../tasks/providers/github'
+import { HOLD_REASONS, OUTBOX_STATES, SEND_ERRORS } from '../tasks/sync/screenTypes'
 
 const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
 
@@ -59,7 +61,9 @@ export const RemoteItems: CollectionConfig = {
     { name: 'stateReason', type: 'text' },
     { name: 'title', type: 'text' },
     /** UNTRUSTED text from GitHub, kept raw and capped by the writer. Never render it as it is. */
-    { name: 'bodyMarkdown', type: 'textarea' },
+    // Payload's own limit for a textarea is 40,000 characters: a longer description failed the whole
+    // page's save. The provider cuts at GitHub's limit and flags the row.
+    { name: 'bodyMarkdown', type: 'textarea', maxLength: BODY_MAX },
     /**
      * bodyMarkdown as a safe note document (contract §6), made ONCE when the mirror row is written,
      * so views, links and retries never parse remote Markdown again (lead S2 review, blocker 8).
@@ -170,7 +174,7 @@ export const TaskOutbox: CollectionConfig = {
     {
       name: 'state',
       type: 'select',
-      options: ['waiting', 'held', 'sending', 'sent', 'not-applied', 'failed', 'unknown', 'superseded', 'discarded', 'untracked'],
+      options: [...OUTBOX_STATES],
       defaultValue: 'waiting',
       required: true,
       index: true,
@@ -178,28 +182,12 @@ export const TaskOutbox: CollectionConfig = {
     {
       name: 'holdReason',
       type: 'select',
-      options: [
-        'not-approved',
-        'changed-since-approval',
-        'needs-confirmation',
-        'confirmation-cancelled',
-        'paused',
-        'account-changed',
-        'signed-out',
-        'missing',
-        'moved',
-        'project-fields-changed',
-        'label-gone',
-        'bulk-review',
-        'waits-for-issue',
-        'issue-not-created',
-        'review-to-send',
-      ],
+      options: [...HOLD_REASONS],
     },
     { name: 'attempts', type: 'number', defaultValue: 0 },
     { name: 'nextAttemptAt', type: 'text' },
     /** A fixed kind, never GitHub's text. */
-    { name: 'error', type: 'select', options: ['no-permission', 'not-approved-yet', 'locked', 'gone', 'rejected', 'rate-limited', 'network', 'moved', 'signed-out'] },
+    { name: 'error', type: 'select', options: [...SEND_ERRORS] },
     /** What GitHub applied: the issue number, comment id, item id and the non-text values set. */
     { name: 'result', type: 'json' },
     { name: 'dependsOn', type: 'relationship', relationTo: 'task-outbox' },

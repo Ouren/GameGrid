@@ -1,5 +1,7 @@
 # GitHub two-way sync: design (T3 issue writes, T4 Projects)
 
+> **Scope for 1.1 (owner, 2026-11-30): "skip projects for now, focus on issues".** 1.1 ships T3a (issue writes) and T3c (people), and T3b (comments) only if it carries no risk. Everything about Projects (§3, §6.4, §6.5 and the T4 and T4b rows) is kept as design for **later** and is not built: the write contract has no Projects ops, and no screen offers Projects.
+
 > **Status: DESIGN, revision 5, for the lead's re-review.** Revision 4 (5b12b08) was reviewed a fourth time: the state model was confirmed, and gaps in the table were filled here, checked by a model checker (§8.2); Appendix D maps them.
 >
 > Earlier: Revision 1 (7f969a7, with UX fixes in 7d17b6d) was reviewed by the lead: 23 findings were confirmed, plus nits; Appendix A maps each one. Revision 2 (6f6b905) was re-reviewed: three must-fixes stayed open, with should-fixes and nits; Appendix B maps those. Revision 3 (e3e401c) was reviewed a third time: the remaining must-fixes shared one cause, "is this a local change?" inferred from times. Revision 4 replaces that inference with an explicit per-field sync state (§2.3); Appendix C maps the review. Nothing here writes to GitHub yet. Written by Task Tracking & Integrations, 2026-11-27, with the GitHub Czar (broker and Electron main) and UX/UI (screens).
@@ -261,7 +263,7 @@ One GameGrid project, connected to GitHub repos as in T2, can be switched from *
 
 ---
 
-## 3. Projects (v2, organisation-owned)
+## 3. Projects (v2, organisation-owned) — later, not in 1.1
 
 ### 3.1 Choosing a Project
 
@@ -763,6 +765,12 @@ The Czar owns this code. Each rule below is adopted as written in `github-two-wa
   - The approval binds a hash of that current value. Main reads again just before sending, and any difference holds the row as changed-since-approval.
   - The window says plainly: "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it." (§5.4)
   - Main returns its own pre-write value as the recovery copy (§5.5), so a hostile server can't skip or falsify it. That copy is kept encrypted in main until the engine acknowledges it: an explicit exception to "no body text", kept out of the audit log.
+  - **The contract** (`src/github/writeOps.ts`, agreed with the GitHub Czar, revision 8):
+    - Every request carries `expected`, the op's field as GameGrid read it just before sending; it is null only for an op that writes no existing field (a create). Main refuses when its own read differs (`changed-since-approval`, with its read as `current`); nothing is written and the row ends Held. `expected` is outside the envelope hash, so it can only make main stricter. For single-use approvals main also requires its read to match the value its window showed.
+    - Title, body, state and milestone compare whole; the body as raw text. A label or assignee op compares **only its own element's presence** (labels case-folded, logins case-insensitively), and the single-use window binds the same: a teammate's change to another label never holds it.
+    - `expected`, `before` and `current` are GitHub's own values: checked by type and a generous size only, never by the bans on text GameGrid sends, and never normalised, except that a null body is `''` and state is normalised (an open issue's reason is null, GitHub's `reopened` included; a closed issue with no reason is `completed`).
+    - A sent outcome carries `before` (main's read; null for a create), and so does `status(key)` for `sent` and, when main had read the field, for `unknown`.
+    - `ack(key)` tells main the engine has committed the result and its copy. Main keeps the copy **at least 7 days after an ack** and at most 30 days without one; after that `status(key)` has no `before` and the engine records GitHub's previous value as unknown. An ack never changes the key's claim or status. The 7 days are the limit on a hostile server: acking at once can't erase main's copy sooner.
   - Every row in a batch gets the same read and display. Single-use writes, not only standing ones, are limited to main's record of linked issues.
 - **What GitHub does that the text doesn't show (B3).** Above the full text, main's window lists:
   - every mention, with teams marked, since mentions notify people and can't be recalled;
