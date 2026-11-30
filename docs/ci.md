@@ -39,6 +39,30 @@ under `electron/` or `.github/` included), a missing baseline, and a full run.
   map. A release tag runs the full suite in any case.
 
 Shared code under `src/` that no narrower area names selects **every e2e spec**; unit tests still follow imports.
+That covers the database layer, the core of the storage adapter, runtime start-up, the REST route and any new file.
+
+### Suites
+
+The e2e specs are grouped by part of the product, in `tests/e2e/areas.json`. A spec can be in two.
+
+| Suite | What it covers | Specs |
+|---|---|---|
+| `files` | browse, overview, real samples, naming and audits | browse-extras, naming-audits, overview-counts, samples |
+| `viewer` | viewer and 3D | preview, quake-analyzers, quake-palette, quake-viewer, render-idle, viewport |
+| `shell` | layout and shell | layout, shell-keys, ux |
+| `tasks` | tasks, review, repositories and GitHub | git, git-root, github-signin, review, tasks-github, tasks-t1 |
+| `settings` | settings and notices | quake-palette, third-party-notices |
+| `smoke` | flows across the product, for wide changes | top5, v1-complete |
+
+An area names suites, single specs or both, and says why. `smoke` goes with wide changes; where one of its specs is the
+only one that asserts something (history, compare and video in top5; OBJ, STL and PLY in v1-complete), the area names
+that spec. Where every spec would hit the same break (the form that adds a folder), the area names the parts that look
+at it closely, not every spec.
+
+Every file in `src/collections/` has an area. A schema change comes with a migration, which runs everything, so those
+areas are for hooks, access and validation.
+
+The packaged smoke test is not a suite: it runs whenever a package is needed.
 
 A docs-only change runs just the always-on checks, the secret scan among them. Unit selection follows real imports, so a change to code that the
 database setup imports (for example `src/tasks/`) selects many database tests, not only those named after it.
@@ -51,6 +75,9 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - `npm run ci:local`: changed-only. It prints what it skips and why. Add `-- --dry-run` to only list the selection, and
   `--since=<commit>` to preview from another starting point (dry run only).
 - `npm run ci:local:full`: everything.
+- `npm run ci:local -- --suite=tasks` (several with commas): the usual checks and unit tests, a package, and the e2e of
+  those suites **in place of** the selected specs. Use it to try one part of the product. It may leave out what your
+  changes need, so it records no pass and keeps no result for `post-local-status`. It does not go with `--full`.
 - **One gate at a time per machine:** a run (not a dry run) first takes the lock, then chooses its tests. It holds `gg-gate.lock` in the temp folder, and others wait for it. A lock whose process is gone is taken over. `-- --no-lock` skips it; CI ignores it. Run any other heavy job (a packaging run, one Playwright spec) as `node scripts/gate-lock.mjs run -- <command>`. The command runs in the system shell, **cmd on Windows**, so a `bash -c ...` command fails there: give a program and its arguments (`node`, `npm`, `npx`), or one line in cmd's syntax.
 - **Untracked files** count as changes, so one the map does not know runs everything. Files git ignores do not count; crash dumps (`*.stackdump`) and `graphify-out/` are ignored.
 - **The baseline** is kept in the git folder (never committed). It is written only after a pass where the tree was

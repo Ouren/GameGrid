@@ -5,11 +5,11 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, passesFor, reuseVerdict, SOURCES, timingReport, withPass,
+  countsAsPass, describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
 } from '../../scripts/gate.mjs'
 import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
-import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, targetBranch, targetMapAt, loadMap, pickBaseline, refPlan, runsPath, select } from '../../scripts/test-select.mjs'
+import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, targetBranch, targetMapAt, loadMap, pickBaseline, refPlan, runsPath, select, suiteSpecs } from '../../scripts/test-select.mjs'
 
 const map = loadMap()
 const run = (...files: string[]) => select({ changes: files.map((file) => ({ status: 'M', file })), map })
@@ -66,7 +66,7 @@ describe('choosing what to run', () => {
     expect(run(file, 'docs/ci.md')).toMatchObject({ mode: 'full', unit: { mode: 'all' }, e2e: { mode: 'all' }, package: true, lint: { mode: 'all' } })
   })
 
-  it.each(['src/lib/anything.ts', 'src/components/app/AppFrame.tsx', 'src/components/brand-new/Thing.tsx', 'src/runtime/index.ts'])(
+  it.each(['src/lib/anything.ts', 'src/storage/paths.ts', 'src/components/brand-new/Thing.tsx', 'src/runtime/index.ts'])(
     'runs every e2e spec, but only related unit tests, for shared code such as %s',
     (file) => {
       expect(run(file)).toMatchObject({ mode: 'changed-only', e2e: { mode: 'all' }, unit: { mode: 'related' }, package: true })
@@ -130,6 +130,118 @@ describe('choosing what to run', () => {
 
   it('adds the tests that read files without importing them', () => {
     expect(run('src/jobs/workers/fbxScan.worker.ts').unit.files).toContain('tests/int/analysis-fbx-unit.int.spec.ts')
+  })
+})
+
+describe('suites by part of the product', () => {
+  const TASKS = ['git', 'git-root', 'github-signin', 'review', 'tasks-github', 'tasks-t1']
+  const one = (file: string) => [{ status: 'M', file }]
+
+  it('puts every spec in a suite, and says when one is missing or a name is wrong', () => {
+    expect(Object.keys(map.suites)).toEqual(['files', 'viewer', 'shell', 'tasks', 'settings', 'smoke'])
+    expect(suiteSpecs(map, Object.keys(map.suites))).toEqual(listSpecs().map((f) => f.slice('tests/e2e/'.length, -'.e2e.spec.ts'.length)).sort())
+    const without = { ...map, suites: { ...map.suites, tasks: { specs: TASKS.filter((s) => s !== 'git') } } }
+    expect(checkMap(without, listSpecs())).toContain('spec "git" is in no suite')
+    const typo = { ...map, areas: [...map.areas, { paths: ['src/x.ts'], suites: ['task'] }] }
+    expect(checkMap(typo, listSpecs()).join()).toContain('the suite "task", which the map does not define')
+  })
+
+  it('never reads an undefined suite as nothing to run', () => {
+    const typo = { ...map, areas: [{ paths: ['src/x.ts'], suites: ['task'] }, ...map.areas] }
+    expect(select({ changes: one('src/x.ts'), map: typo }).e2e.mode).toBe('all')
+  })
+
+  it('selects only the tasks/GitHub suite for a TaskSync change, with the package and its smoke test', () => {
+    const s = run('src/collections/TaskSync.ts')
+    expect(s).toMatchObject({ mode: 'changed-only', e2e: { mode: 'selected', specs: TASKS }, unit: { mode: 'related' }, package: true })
+    expect(s.unit.files).toContain('src/collections/TaskSync.ts')
+  })
+
+  it.each([
+    ['src/collections/TaskCollections.ts', TASKS],
+    ['src/collections/Git.ts', TASKS],
+    ['src/collections/Review.ts', ['browse-extras', ...TASKS]],
+    ['src/collections/FileEvents.ts', ['top5']],
+    ['src/components/app/AppFrame.tsx', [...suiteSpecs(map, ['shell', 'smoke']), 'overview-counts', 'render-idle'].sort()],
+    ['src/collections/Files.ts', [...suiteSpecs(map, ['files', 'viewer']), 'top5'].sort()],
+    ['src/collections/FileMetadata.ts', suiteSpecs(map, ['files', 'viewer', 'smoke'])],
+    ['src/collections/Model.ts', suiteSpecs(map, ['files', 'viewer', 'shell', 'tasks', 'smoke'])],
+  ])('maps %s to the specs that use it', (file, specs) => {
+    expect(run(file).e2e).toEqual({ mode: 'selected', specs })
+  })
+
+  it('has a rule for every collection file, none of which selects every spec', () => {
+    for (const f of fs.readdirSync('src/collections')) {
+      const s = run(`src/collections/${f}`)
+      expect(s.files[0].why, f).not.toContain(map.fallback.why)
+      expect(s.e2e.mode, f).not.toBe('all')
+    }
+  })
+
+  it('leaves layout, viewport, render-idle and Quake out of task, git and GitHub changes', () => {
+    for (const file of ['src/collections/TaskSync.ts', 'src/git/sync.ts', 'src/github/poller.ts', 'src/tasks/sync/engine.ts']) {
+      const { specs } = run(file).e2e
+      expect(specs.length, file).toBeGreaterThan(0)
+      expect(specs.filter((n: string) => /^(layout|viewport|render-idle|quake-)/.test(n)), file).toEqual([])
+    }
+  })
+
+  it('runs the task page that lists commits for a git change, and the task specs for the Markdown worker', () => {
+    expect(run('src/git/refs.ts').e2e.specs).toContain('tasks-github')
+    expect(run('src/jobs/workers/markdown.worker.ts').e2e.specs).toEqual(expect.arrayContaining(['tasks-t1', 'tasks-github']))
+  })
+
+  it('still runs every spec for the database layer, the storage core and a file the map has not heard of', () => {
+    for (const file of ['src/lib/singleWriter.ts', 'src/storage/local.ts', 'src/runtime/index.ts', 'src/brand-new/thing.ts']) {
+      expect(run(file).e2e.mode, file).toBe('all')
+    }
+  })
+
+  it('still runs everything for migrations, the Payload config and unknown paths', () => {
+    for (const file of ['src/migrations/index.ts', 'src/payload.config.ts', 'brand-new/thing.ts']) {
+      expect(run(file, 'src/collections/TaskSync.ts').mode, file).toBe('full')
+    }
+  })
+
+  it('keeps the wider choice while the baseline still has the old map, and GitHub still runs all of storage', () => {
+    const old = { ...map, areas: map.areas.filter((a: { paths: string[] }) => !a.paths.includes('src/collections/TaskSync.ts')) }
+    expect(select({ changes: one('src/collections/TaskSync.ts'), map, oldMap: old }).e2e.mode).toBe('all')
+    expect(select({ changes: one('src/storage/classify.ts'), map, ci: true }).mode).toBe('full')
+  })
+
+  it('reads a suite as the version of the map that names it defines it', () => {
+    const old = { ...map, suites: { ...map.suites, tasks: { specs: [...TASKS, 'ux'] } } }
+    expect(select({ changes: one('src/collections/TaskSync.ts'), map, oldMap: old }).e2e.specs).toContain('ux')
+  })
+})
+
+describe('--suite', () => {
+  it('runs the named suites in place of the selected specs, builds a package, and never counts as a pass', () => {
+    const sel = withSuites(run('docs/ci.md'), map, ['tasks', 'settings'])
+    expect(sel.e2e).toEqual({ mode: 'selected', specs: suiteSpecs(map, ['tasks', 'settings']) })
+    expect(sel.package).toBe(true)
+    expect(countsAsPass(sel)).toBe(false)
+    expect(countsAsPass(run('docs/ci.md'))).toBe(true)
+  })
+
+  it('records nothing for a suite run: the gate leaves before it writes any result or pass', () => {
+    const gate = fs.readFileSync('scripts/gate.mjs', 'utf8')
+    const leaves = gate.indexOf('if (!countsAsPass(sel)) return')
+    expect(leaves).toBeGreaterThan(0)
+    for (const write of ['fs.writeFileSync(result,', 'fs.writeFileSync(file, head', 'fs.writeFileSync(shared,']) {
+      expect(gate.indexOf(write), write).toBeGreaterThan(leaves)
+    }
+  })
+
+  it('is read from the arguments, and refuses what does not fit', () => {
+    expect(parseArgs(['--suite=tasks,viewer', '--dry-run'])).toMatchObject({ suites: ['tasks', 'viewer'], dryRun: true, full: false })
+    expect(parseArgs(['--full']).suites).toBeUndefined()
+    expect(() => parseArgs(['--suite=taks'])).toThrow(/choose from files, viewer, shell, tasks, settings, smoke/)
+    expect(() => parseArgs(['--suite='])).toThrow(/choose from/)
+    expect(() => parseArgs(['--suite'])).toThrow(/unknown argument/)
+    expect(() => parseArgs(['--suite=tasks', '--full'])).toThrow(/does not go with --full/)
+    expect(() => parseArgs(['--suite=tasks', '--suite=viewer'])).toThrow(/once/)
+    expect(() => parseArgs(['--since=abc'])).toThrow(/only with --dry-run/)
   })
 })
 
