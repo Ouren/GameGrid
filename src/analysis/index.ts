@@ -1,3 +1,4 @@
+import { audioAnalyzer } from './audio'
 import { fbxAnalyzer } from './fbx'
 import { gamemakerAnalyzer } from './gamemaker'
 import { gltfAnalyzer } from './gltf'
@@ -14,6 +15,6 @@ import { videoAnalyzer } from './video'
 
 export { analyzePending, runAnalysis } from './runner'
 export type { AnalysisDeps, AnalysisResult, Analyzer, FileDoc, RunReport } from './types'
-export { fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, imageAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unrealAnalyzer, videoAnalyzer }
+export { audioAnalyzer, fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, imageAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unrealAnalyzer, videoAnalyzer }
 
-export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, gamemakerAnalyzer, unrealAnalyzer, videoAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
+export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, gamemakerAnalyzer, unrealAnalyzer, videoAnalyzer, audioAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
