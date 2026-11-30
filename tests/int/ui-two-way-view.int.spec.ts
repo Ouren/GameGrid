@@ -1,38 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  alsoSendsText,
-  connectionText,
-  HOLD_REASONS,
-  NEEDS_YOU,
-  needsYouText,
-  RACE_NOTE,
-  sayRow,
-  sayTarget,
-  SEND_ERRORS,
-  setChangeText,
-  STATE_LABEL,
-  WORST_FIRST,
-  worstState,
-  type RowView,
-} from '@/components/tasks/github/twoWayView'
-import { TaskOutbox } from '@/collections/TaskSync'
+import { alsoSendsText, connectionText, needsYouText, RACE_NOTE, sayRow, sayTarget, setChangeText, STATE_LABEL } from '@/components/tasks/github/twoWayView'
+import { WORST_FIRST } from '@/tasks/sync/screenState'
+import { HOLD_REASONS, SEND_ERRORS, type MatchCandidate, type RowView } from '@/tasks/sync/screenTypes'
 
 const row = (over: Partial<RowView>): RowView => ({ key: 'k1', state: 'waiting', ...over })
 const ids = (said: { actions: { id: string }[] } | null) => said?.actions.map((a) => a.id)
-
-/** The options of a select field of the outbox collection, as the database allows them. */
-const options = (name: string): string[] => {
-  const field = TaskOutbox.fields.find((f) => 'name' in f && f.name === name) as { options: string[] }
-  return field.options
-}
+const two: MatchCandidate[] = [1, 2].map((n) => ({ number: n, title: `Issue ${n}`, url: `https://example.invalid/${n}`, at: '2026-01-02T03:04:00.000Z' }))
 
 describe('two-way sync wording', () => {
-  it('knows every hold reason and error the outbox can hold, and no other', () => {
-    expect([...HOLD_REASONS].sort()).toEqual([...options('holdReason')].sort())
-    expect([...SEND_ERRORS].sort()).toEqual([...options('error')].sort())
-  })
-
   it('gives every hold reason its own line, ending as a sentence, with a way out or a cause to remove', () => {
     const lines = HOLD_REASONS.map((holdReason) => sayRow(row({ state: 'held', holdReason }), 'update')!)
     expect(new Set(lines.map((l) => l.line)).size).toBe(HOLD_REASONS.length)
@@ -53,9 +29,9 @@ describe('two-way sync wording', () => {
   it('never offers to send an unknown create or comment again before a full sync has looked and found nothing', () => {
     for (const kind of ['create', 'comment'] as const) {
       expect(ids(sayRow(row({ state: 'unknown' }), kind))).toEqual([])
-      expect(ids(sayRow(row({ state: 'unknown', matches: 2 }), kind))).toEqual(['choose-match'])
+      expect(ids(sayRow(row({ state: 'unknown', matches: two }), kind))).toEqual(['choose-match'])
       // Several matches come first, even after a full pass.
-      expect(ids(sayRow(row({ state: 'unknown', matches: 2, lookDone: true }), kind))).toEqual(['choose-match'])
+      expect(ids(sayRow(row({ state: 'unknown', matches: two, lookDone: true }), kind))).toEqual(['choose-match'])
       expect(ids(sayRow(row({ state: 'unknown', lookDone: true }), kind))).toEqual(['look', 'send-again', 'stop-tracking'])
     }
   })
@@ -73,7 +49,7 @@ describe('two-way sync wording', () => {
   })
 
   it('says nothing for a finished row', () => {
-    for (const state of ['sent', 'not-applied', 'superseded', 'discarded', 'untracked'] as const) expect(sayRow(row({ state }), 'update')).toBeNull()
+    for (const state of ['sent', 'not-applied'] as const) expect(sayRow(row({ state }), 'update')).toBeNull()
   })
 
   it('puts a conflict and a choice before any waiting row', () => {
@@ -104,11 +80,8 @@ describe('two-way sync wording', () => {
     expect(sayTarget({ state: 'clean', rows: [] }, { moved: true }).state).toBe('moved')
   })
 
-  it('orders and labels every screen state once, and counts only those that wait for the person', () => {
-    expect([...WORST_FIRST].sort()).toEqual(Object.keys(STATE_LABEL).sort())
-    expect(worstState(['synced', 'waiting', 'held', 'sending'])).toBe('held')
-    expect(worstState([])).toBe('synced')
-    for (const state of ['sending', 'waiting', 'kept', 'synced'] as const) expect(NEEDS_YOU.has(state)).toBe(false)
+  it('has a label for every shared screen state, and for no other', () => {
+    expect(Object.keys(STATE_LABEL).sort()).toEqual([...WORST_FIRST].sort())
   })
 
   it('writes the small sentences with the right number and nothing for nothing', () => {

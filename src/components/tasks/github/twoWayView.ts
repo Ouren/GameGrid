@@ -6,53 +6,8 @@
  * which is rendered as React text.
  */
 import type { ChoiceReason, KeptReason, SyncState } from '@/tasks/sync/fieldSync'
-import type { OutboxState } from '@/tasks/sync/outboxPlan'
-
-/** The outbox's hold reasons (src/collections/TaskSync.ts; a test keeps the two lists the same). */
-export const HOLD_REASONS = [
-  'not-approved',
-  'changed-since-approval',
-  'needs-confirmation',
-  'confirmation-cancelled',
-  'paused',
-  'account-changed',
-  'signed-out',
-  'missing',
-  'moved',
-  'project-fields-changed',
-  'label-gone',
-  'bulk-review',
-  'waits-for-issue',
-  'issue-not-created',
-  'review-to-send',
-] as const
-export type HoldReason = (typeof HOLD_REASONS)[number]
-
-export const SEND_ERRORS = ['no-permission', 'not-approved-yet', 'locked', 'gone', 'rejected', 'rate-limited', 'network', 'moved', 'signed-out'] as const
-export type SendError = (typeof SEND_ERRORS)[number]
-
-/** One live outbox row, as the screens need it. */
-export interface RowView {
-  key: string
-  state: OutboxState
-  holdReason?: HoldReason
-  error?: SendError
-  /** When a row that failed will be tried again by itself (ISO). */
-  retryAt?: string | null
-  /** An unknown create or comment: how many things on GitHub look like it. */
-  matches?: number
-  /** A full pass ran since the unknown outcome and found nothing. */
-  lookDone?: boolean
-}
-
-/** What a row would make on GitHub: an update can be settled by reading; a create or comment cannot. */
-export type RowKind = 'update' | 'create' | 'comment'
-
-/** The one vocabulary for the state of a field, a comment or a task (UX §0). */
-export type ScreenState = 'missing' | 'moved' | 'choice' | 'check' | 'not-sent' | 'not-applied' | 'held' | 'sending' | 'waiting' | 'kept' | 'synced'
-
-/** Worst first (UX §1c): a task shows the worst of its fields. */
-export const WORST_FIRST: readonly ScreenState[] = ['missing', 'moved', 'choice', 'check', 'not-sent', 'not-applied', 'held', 'sending', 'waiting', 'kept', 'synced']
+import { rowScreenState, screenStateOf, type LinkInput } from '@/tasks/sync/screenState'
+import type { ConnectionBanner, HoldReason, RowKind, RowView, ScreenState, SendError, TwoWayTask } from '@/tasks/sync/screenTypes'
 
 /** Said beside an icon, never by colour alone. */
 export const STATE_LABEL: Record<ScreenState, string> = {
@@ -68,11 +23,6 @@ export const STATE_LABEL: Record<ScreenState, string> = {
   kept: 'Different by your choice',
   synced: 'Synced',
 }
-
-/** States that wait for the person: counted in "needs you" and in the task filter (UX §6). */
-export const NEEDS_YOU: ReadonlySet<ScreenState> = new Set(['missing', 'moved', 'choice', 'check', 'not-sent', 'not-applied', 'held'])
-
-export const worstState = (states: readonly ScreenState[]): ScreenState => WORST_FIRST.find((s) => states.includes(s)) ?? 'synced'
 
 export type ActionId =
   | 'choose'
@@ -166,32 +116,35 @@ const HELD: Record<Exclude<HoldReason, 'review-to-send'>, Held> = {
 
 /** What one outbox row says. Finished rows say nothing: the target's state speaks for them. */
 export function sayRow(row: RowView, kind: RowKind, ctx: Context = {}): Said | null {
-  const said = (state: ScreenState, line: string, ...ids: ActionId[]): Said => ({ state, line, actions: actions(...ids), rowKey: row.key })
+  // The state is the shared one (screenState.ts); only the words and the actions are decided here.
+  const state = rowScreenState(row)
+  if (state === null) return null
+  const said = (line: string, ...ids: ActionId[]): Said => ({ state, line, actions: actions(...ids), rowKey: row.key })
   switch (row.state) {
     case 'waiting':
-      return said('waiting', ctx.offline ? 'Waiting: you’re offline.' : 'Waiting to send.', 'view', 'cancel')
+      return said(ctx.offline ? 'Waiting: you’re offline.' : 'Waiting to send.', 'view', 'cancel')
     case 'sending':
-      return said('sending', 'Sending…')
+      return said('Sending…')
     case 'failed': {
       const why = row.error ? FAILED[row.error] : 'it couldn’t be sent'
       // A failure that may pass retries by itself: say when, and the person need not act.
       const again = row.retryAt ? ` GameGrid will try again${ctx.time ? ` at ${ctx.time(row.retryAt)}` : ' by itself'}.` : ''
-      return said('not-sent', `Not sent: ${why}.${again}`, 'retry', 'discard')
+      return said(`Not sent: ${why}.${again}`, 'retry', 'discard')
     }
     case 'unknown': {
       const lead = 'GameGrid can’t tell whether this arrived.'
       // An update is settled by reading GitHub; it is never sent again by itself.
-      if (kind === 'update') return said('check', `${lead} It checks at the next sync and won’t send it again by itself.`)
-      if ((row.matches ?? 0) > 1) return said('check', `${lead} Several on GitHub look like it.`, 'choose-match')
+      if (kind === 'update') return said(`${lead} It checks at the next sync and won’t send it again by itself.`)
+      if ((row.matches?.length ?? 0) > 1) return said(`${lead} Several on GitHub look like it.`, 'choose-match')
       // Offered only once a full pass has looked and found nothing (§5.3): sooner could make a duplicate.
-      if (row.lookDone) return said('check', `${lead} A sync found no match, which doesn’t prove it isn’t there.`, 'look', 'send-again', 'stop-tracking')
-      return said('check', `${lead} GameGrid looks for it at the next sync and won’t send it again by itself.`)
+      if (row.lookDone) return said(`${lead} A sync found no match, which doesn’t prove it isn’t there.`, 'look', 'send-again', 'stop-tracking')
+      return said(`${lead} GameGrid looks for it at the next sync and won’t send it again by itself.`)
     }
     case 'held': {
-      if (row.holdReason === 'review-to-send') return said('held', 'Not sent: review to send again.', 'review', 'discard')
+      if (row.holdReason === 'review-to-send') return said('Not sent: review to send again.', 'review', 'discard')
       const held = row.holdReason ? HELD[row.holdReason] : undefined
-      if (!held) return said('held', 'Held.', 'review', 'discard')
-      return said('held', `Held: ${held.why}.`, ...held.can)
+      if (!held) return said('Held.', 'review', 'discard')
+      return said(`Held: ${held.why}.`, ...held.can)
     }
     default:
       return null
@@ -205,39 +158,34 @@ export interface TargetView {
   rows: readonly RowView[]
 }
 
-export interface LinkView {
-  missing?: boolean
-  moved?: boolean
-}
-
-const quiet: Said = { state: 'synced', line: '', actions: [] }
-
 /** What one field (or one label, or one assignee) shows. */
-export function sayTarget(target: TargetView, link: LinkView = {}, ctx: Context = {}, kind: RowKind = 'update'): Said {
-  // A missing or moved issue outranks everything: nothing can be sent until the person acts on it.
-  if (link.missing) return { state: 'missing', line: 'The issue can’t be found on GitHub.', actions: [] }
-  if (link.moved) return { state: 'moved', line: 'The issue moved on GitHub.', actions: [] }
-  if (target.state === 'conflict') return { state: 'choice', line: 'Changed here and on GitHub.', actions: actions('choose') }
-  if (target.state === 'choice-pending') {
-    if (target.reason === 'not-applied') return { state: 'not-applied', line: 'GitHub didn’t apply this. You may not have push access to this repository.', actions: actions('keep-local', 'take-github') }
-    return { state: 'choice', line: target.reason === 'setup-fill' ? 'Only one side has a value.' : 'Different here and on GitHub.', actions: actions('choose') }
+export function sayTarget(target: TargetView, link: LinkInput = {}, ctx: Context = {}, kind: RowKind = 'update'): Said {
+  const state = screenStateOf(target, link)
+  const said = (line: string, ...ids: ActionId[]): Said => ({ state, line, actions: actions(...ids) })
+  switch (state) {
+    case 'missing':
+      return said('The issue can’t be found on GitHub.')
+    case 'moved':
+      return said('The issue moved on GitHub.')
+    case 'choice':
+      if (target.state === 'conflict') return said('Changed here and on GitHub.', 'choose')
+      return said(target.reason === 'setup-fill' ? 'Only one side has a value.' : 'Different here and on GitHub.', 'choose')
+    case 'not-applied':
+      return said('GitHub didn’t apply this. You may not have push access to this repository.', 'keep-local', 'take-github')
+    case 'kept':
+      return said(target.reason === 'kept-different' ? 'Kept different: this field doesn’t sync.' : 'Kept in GameGrid only.', 'sync-again')
+    case 'synced':
+      return said('')
+    default: {
+      // The line and actions of the first row in that state; with no row yet, the edit is on its way.
+      const row = target.rows.find((r) => rowScreenState(r) === state)
+      return (row && sayRow(row, kind, ctx)) || said('Waiting to send.')
+    }
   }
-  const rows = target.rows.map((r) => sayRow(r, kind, ctx)).filter((s): s is Said => s !== null)
-  const worst = worstState(rows.map((r) => r.state))
-  const row = rows.find((r) => r.state === worst)
-  if (row) return row
-  if (target.state === 'kept') {
-    return { state: 'kept', line: target.reason === 'kept-different' ? 'Kept different: this field doesn’t sync.' : 'Kept in GameGrid only.', actions: actions('sync-again') }
-  }
-  // An edit with no row yet is still on its way.
-  if (target.state === 'local-pending') return { state: 'waiting', line: 'Waiting to send.', actions: [] }
-  return quiet
 }
 
 /** The connection-wide problems, said once as a banner and not on every field (UX §3, §5.8). */
-export type ConnectionProblem = 'signed-out' | 'access-removed' | 'app-cannot-write' | 'paused' | 'grant-missing' | 'visibility-changed' | 'offline'
-
-export function connectionText(problem: ConnectionProblem, repo: string): string {
+export function connectionText(problem: ConnectionBanner, repo: string): string {
   switch (problem) {
     case 'signed-out':
       return 'Sending is stopped: you’re signed out of GitHub. Sign in from Settings.'
@@ -256,7 +204,7 @@ export function connectionText(problem: ConnectionProblem, repo: string): string
   }
 }
 
-export type Visibility = 'public' | 'internal' | 'private'
+export type Visibility = NonNullable<TwoWayTask['repo']>['visibility']
 
 /** Always said where something is about to be sent (UX §1b, §1d). */
 export const VISIBILITY_TEXT: Record<Visibility, string> = {
