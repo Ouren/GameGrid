@@ -7,7 +7,7 @@
  */
 import type { ChoiceReason, KeptReason, SyncState } from '@/tasks/sync/fieldSync'
 import { rowScreenState, screenStateOf, type LinkInput } from '@/tasks/sync/screenState'
-import type { ConnectionBanner, HoldReason, RowKind, RowView, ScreenState, SendError, TwoWayTask } from '@/tasks/sync/screenTypes'
+import type { ConnectionBanner, HoldReason, RowKind, RowView, ScreenState, SendError, SideValue, SyncedField, TwoWayTask } from '@/tasks/sync/screenTypes'
 
 /** Said beside an icon, never by colour alone. */
 export const STATE_LABEL: Record<ScreenState, string> = {
@@ -215,6 +215,49 @@ export const VISIBILITY_TEXT: Record<Visibility, string> = {
 
 /** Said wherever GameGrid promises to check before sending; never "can’t overwrite" (§5.4). */
 export const RACE_NOTE = 'GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub’s history keeps it.'
+
+const FIELD_NAME: Record<SyncedField, string> = {
+  title: 'Title',
+  body: 'Description',
+  state: 'Open or closed',
+  milestone: 'Milestone',
+  labels: 'Labels',
+  assignees: 'Assignees',
+  priority: 'Priority',
+  dueDate: 'Due date',
+  projectStatus: 'Project status',
+}
+
+/** What a target is called. A label or an assignee is one element, with its own name. */
+export function fieldName(field: SyncedField, element?: string): string {
+  if (element === undefined) return FIELD_NAME[field]
+  if (field === 'labels') return `Label “${element}”`
+  if (field === 'assignees') return `Assignee @${element}`
+  return `${FIELD_NAME[field]} “${element}”`
+}
+
+/** Why a closed issue says it was closed. */
+const CLOSED_AS ={ completed: 'Closed as done', not_planned: 'Closed as won’t do', duplicate: 'Closed as a duplicate' } as const
+
+/** One side's value in words. Text may be GitHub's: it is only ever drawn as React text. */
+export function sideText(value: SideValue, field: SyncedField): string {
+  switch (value.kind) {
+    case 'text':
+      return value.text === '' ? '(empty)' : value.text
+    case 'present':
+      if (field === 'assignees') return value.present ? 'Assigned' : 'Not assigned'
+      return value.present ? 'On the issue' : 'Not on the issue'
+    case 'state':
+      if (value.state === 'open') return 'Open'
+      return value.stateReason ? CLOSED_AS[value.stateReason] : 'Closed'
+    case 'milestone':
+      return value.milestone ? value.milestone.title : 'None'
+    case 'option':
+      return value.option ? value.option.name : 'None'
+    case 'date':
+      return value.date ?? 'None'
+  }
+}
 
 /** "adds bug; removes ui", for labels and assignees, which are never sent as a whole list. */
 export function setChangeText(adds: readonly string[], removes: readonly string[]): string {
