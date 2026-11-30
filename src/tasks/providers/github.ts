@@ -187,7 +187,21 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       checkRepo(repo)
       if (!Number.isInteger(number) || number < 1) return { missing: true, reason: 'not_found' }
       const res = await get(accountId, `/repos/${repo}/issues/${number}`)
-      if (res.status === 200) return { item: toItem(parse(issueSchema, res.json), repo) }
+      if (res.status === 200) {
+        const raw = parse(issueSchema, res.json)
+        return {
+          item: toItem(raw, repo),
+          // As GitHub has them, for the sender's `expected` (main compares raw values, §7.6 B2).
+          raw: {
+            title: raw.title,
+            body: raw.body ?? '',
+            state: raw.state,
+            stateReason: raw.state_reason ?? null,
+            labels: (raw.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+            assignees: (raw.assignees ?? []).map((a) => a.login),
+          },
+        }
+      }
       // A moved or transferred issue counts as missing (lead decision, contract §2).
       if (res.status === 301 || res.status === 302 || res.status === 307) return { missing: true, reason: 'moved' }
       if (res.status === 404) return { missing: true, reason: 'not_found' }

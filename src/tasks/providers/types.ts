@@ -115,7 +115,21 @@ export interface RepoPage {
   more: boolean
 }
 
-export type GetResult = { item: RemoteItemData } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
+/**
+ * An issue's fields exactly as GitHub returned them: not cleaned or cut (a null body is ''). Only
+ * for the two-way sender's `expected`, which main compares with its own raw read (§7.6 B2). Never
+ * stored and never shown.
+ */
+export interface RawIssueFields {
+  title: string
+  body: string
+  state: 'open' | 'closed'
+  stateReason: string | null
+  labels: string[]
+  assignees: string[]
+}
+
+export type GetResult = { item: RemoteItemData; raw?: RawIssueFields } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
 
 export interface RemoteRepo {
   fullName: string
