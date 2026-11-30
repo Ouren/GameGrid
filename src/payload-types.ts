@@ -651,7 +651,7 @@ export interface TaskEvent {
     | number
     | boolean
     | null;
-  source?: ('local' | 'github') | null;
+  source?: ('local' | 'github' | 'sent') | null;
   updatedAt: string;
   createdAt: string;
 }
