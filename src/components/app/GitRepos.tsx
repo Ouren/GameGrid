@@ -32,6 +32,14 @@ interface Repo {
   branches?: unknown[] | null
   tags?: unknown[] | null
   truncated?: boolean | null
+  scanFailure?: { reason?: string } | null
+}
+
+const FAILURE_TEXT: Record<string, string> = {
+  time: 'reading took too long',
+  memory: 'reading needed too much memory',
+  crashed: 'the reader stopped',
+  corrupt: 'the repository data is damaged or too large',
 }
 interface Commit {
   id: number | string
@@ -117,7 +125,12 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
     <Stack gap="xs" data-testid="git-repo" p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4 }}>
       <Group gap="xs">
         <Text fw={600}>{place}</Text>
-        {!repo.lastScanAt ? (
+        {repo.scanFailure ? (
+          <Badge variant="light" color="red" data-testid="git-read-failed">
+            History not read: {FAILURE_TEXT[repo.scanFailure.reason ?? ''] ?? 'it could not be read'}
+          </Badge>
+        ) : null}
+        {!repo.lastScanAt && !repo.scanFailure ? (
           <Badge variant="light" color={scanning ? 'blue' : 'orange'} data-testid="git-history-state">
             {scanning ? 'Reading history…' : 'History not read yet'}
           </Badge>

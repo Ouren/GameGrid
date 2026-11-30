@@ -1,9 +1,13 @@
+import type { FolderSource } from '../storage/types'
+
 /** What src/git needs from the storage layer: a read-only node-fs-shaped object plus the working root. See gitFs() in src/storage. */
 export interface GitFsHandle {
   // isomorphic-git accepts any node-fs-like object.
   fs: unknown
   /** OS path of the folder source root. */
   dir: string
+  /** Set by gitHandle(): with it the reads can run in the git worker, which builds its own fs. */
+  source?: FolderSource
 }
 
 export interface RepoLocation {

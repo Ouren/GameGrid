@@ -21,6 +21,9 @@ const ALLOWED = /^src\/(engine|jobs\/workers)\//
  * src/tasks, the allowlist in src/model/noteBody.ts (with zod), and the micromark GFM parser.
  */
 const EXTRA: Record<string, RegExp> = {
+  // The git worker reads repositories itself, through the read-only, root-confined fs of
+  // src/storage/gitFs.ts, with isomorphic-git. It takes no database, network or other storage code.
+  'git.worker.ts': /^(src\/git\/(scan|refs|repo|types|task)\.ts|src\/storage\/(gitFs|paths|types)\.ts|src\/lib\/codeFiles\.ts|node_modules\/(isomorphic-git|async-lock|clean-git-ref|crc-32|pako|pify|diff3)\/)/,
   'markdown.worker.ts':
     /^(src\/tasks\/(markdown|markdownParse|markdownGuard|remoteText|constants)\.ts|src\/model\/noteBody\.ts|node_modules\/(zod|micromark|micromark-[^/]+|mdast-util-[^/]+|unist-util-[^/]+|character-entities|decode-named-character-reference|ccount|devlop|markdown-table|zwitch|longest-streak)\/)/,
 }
@@ -33,8 +36,15 @@ const EXTRA: Record<string, RegExp> = {
 const BUILTINS: Record<string, readonly string[]> = {
   'fbxScan.worker.ts': ['node:worker_threads', 'node:zlib'],
   'markdown.worker.ts': ['node:worker_threads'],
+  // `crypto` without the prefix is isomorphic-git's own import.
+  'git.worker.ts': ['node:worker_threads', 'node:fs', 'node:path', 'node:crypto', 'node:zlib', 'crypto'],
   'quakeMap.worker.ts': ['node:worker_threads'],
 }
+
+/** The one worker that reads files itself, through the read-only fs of src/storage/gitFs.ts. */
+const READS_FILES = 'git.worker.ts'
+const refusedText = (name: string, code: string): string[] =>
+  FORBIDDEN_TEXT.filter((forbidden) => forbidden.test(code) && !(name === READS_FILES && forbidden.source.endsWith('fs'))).map(String)
 
 /** The imports left in a worker's bundle that it may not have. */
 const strayExternals = (name: string, external: string[]): string[] => [...new Set(external.filter((p) => !(BUILTINS[name] ?? []).includes(p)))]
@@ -109,7 +119,7 @@ function violations(name: string, result: Awaited<ReturnType<typeof bundle>>): s
   const external = Object.values(result.metafile.outputs).flatMap((o) => o.imports.map((i) => i.path))
   const code = result.outputFiles[0]!.text
   // The paths in the metafile are relative to the working directory; `result.sources` was read there.
-  return [...strayExternals(name, external), ...FORBIDDEN_TEXT.filter((forbidden) => forbidden.test(code)).map(String), ...unnamedLoads(code, result.sources)]
+  return [...strayExternals(name, external), ...refusedText(name, code), ...unnamedLoads(code, result.sources)]
 }
 
 /** The bundle, with the text of every source in it, read while the files are still there. */
