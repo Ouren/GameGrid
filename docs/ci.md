@@ -13,6 +13,9 @@ then can affect. `scripts/test-select.mjs` decides, using the path rules in `tes
 | package, packaged smoke, dependency license check | an app path in an area changed, or an e2e spec did |
 | e2e | the specs of the changed areas, and edited specs |
 
+A changed-only run still runs **all unit tests** when a mapped source file was deleted, or when more than 150 files
+would have to be traced.
+
 **Everything runs** for: the paths under `runAll` in the map (package files, TypeScript, Next, Playwright and Vitest
 config, the Payload config, migrations and the proxy), a path outside `src/` that nothing in the map knows (a new file
 under `electron/` or `.github/` included), a missing baseline, and a full run.
@@ -63,9 +66,27 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
   full run always builds.
 - Each run ends with the **time per step**.
 
+## One gate at a time, and how long it takes
+
+Run one gate at a time on a machine, and don't line up more than one behind the lock: many waiting runs have used up
+the machine's resources. Other heavy jobs (packaging, one spec) go through the same lock.
+
+A full local gate on commit `91b4624` took **858 s (about 14 minutes)** on the development PC (16 threads):
+
+| Step | Seconds |
+|---|---|
+| secret scan, type generation, typecheck, lint, the three static checks | 53 |
+| unit tests | 222 |
+| package | 46 |
+| license check and packaged smoke test | 24 |
+| e2e: 153 tests, two at a time | 120 |
+| e2e: 101 tests, one at a time | 394 |
+
+Expect other times on other machines, and as tests are added. A changed-only run is shorter by what it skips.
+
 ## On GitHub
 
-- **Every push, pull request and manual run:** a `choose tests` job picks the work; its summary lists what runs and what
+- **Pushes to `main` or a `v1/*` branch, pushed `v*.0.0` tags, pull requests into `main` or `v1/*`, and manual runs:** a `choose tests` job picks the work; its summary lists what runs and what
   is skipped. The baseline is the newest commit in the history that a **successful push run** of the same branch tested.
   If the branch has none, it is the newest one from a successful push run on `main`; with neither, everything runs.
   Failed, cancelled and timed-out runs, pull request runs, manual runs and the push's previous commit never count.
@@ -81,15 +102,21 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - **Between releases, GitHub checks only the smoke set.** A passing run, and the baseline it sets, say nothing about
   the other e2e specs.
 - **Locally,** all selected e2e tests block `npm run ci:local`.
-- **Two at a time:** the local gate runs the specs under `twoWorkers` in the map with two Playwright workers, then the
-  others one at a time. A new spec runs alone until it is listed. `GG_E2E_WORKERS=1` runs everything one at a time.
-- **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite.
+- **Two at a time:** when at least two of the selected specs are listed under `twoWorkers` in the map, the local gate
+  runs those with two Playwright workers, then all others one at a time. The second run happens even if the first
+  fails. A new spec runs alone until it is listed. `GG_E2E_WORKERS=1` runs everything one at a time.
+- **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite; `other_os` adds the
+  untested macOS and Linux jobs. See the workflow for `defender_exclusion`.
 - **macOS and Linux:** tabled by the owner on 2026-11-25. They run only in a manual run with `other_os` turned on.
 
 ## Releases
 
-A pushed `vN.0.0` tag makes a **draft** GitHub Release with the Windows installer. Nothing publishes it: the owner
-reads the draft and publishes it by hand.
+A pushed `vN.0.0` tag makes a **draft** GitHub Release with the Windows installer and the sources of the copyleft
+libraries. Nothing publishes it: the owner reads the draft and publishes it by hand. Tags such as `v1.0.1` or `v1.1.0`
+start no run, so they get no installer and no sources from the workflow.
+
+Before tagging, also run the manual **verify LGPL sources** workflow: it only downloads the source archives and checks
+their checksums ([third-party-notices.md](third-party-notices.md)).
 
 Before pushing the tag:
 
@@ -116,7 +143,9 @@ The script posts nothing if:
 
 - tracked files have uncommitted changes;
 - the commit is not on `origin` yet (push first);
-- a source file is newer than the packaged build;
+- the packaged build is stale: a source file is newer than it, and the gate's record does not show that this build was
+  made from the same inputs;
+- it is not running on Windows, or `HEAD` moved during the run;
 - a changed-only run has no known baseline;
 - there are untracked files anywhere outside `.claude/`;
 - any step failed, or the test counts cannot be read.

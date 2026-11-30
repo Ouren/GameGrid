@@ -10,6 +10,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { NOTICES_NAME } from './third-party-notices.mjs'
+
 export const TEST_NAME = 'GameGrid Smoke Test'
 export const TEST_PACKAGE = 'gamegrid-smoketest'
 export const OUTPUT = { real: path.join('release', 'installer'), test: path.join('release', 'installer-smoke-test') }
@@ -138,6 +140,42 @@ function projectNames(dataDir) {
   return JSON.parse(r.stdout)
 }
 
+/** Where a packaged or installed app holds the third-party notices. */
+export const noticesIn = (appDir) => path.join(appDir, 'resources', 'server', NOTICES_NAME)
+
+/** Why the installed app's notices are not the built ones, or null if both exist and are the same, byte for byte. */
+export function installedNoticesProblem(builtDir, installDir) {
+  const [built, installed] = [noticesIn(builtDir), noticesIn(installDir)]
+  if (!fs.existsSync(built)) return `the build has no ${NOTICES_NAME}`
+  if (!fs.existsSync(installed)) return `the installed app has no ${NOTICES_NAME}`
+  const bytes = fs.readFileSync(built)
+  if (!bytes.length) return `the built ${NOTICES_NAME} is empty`
+  return bytes.equals(fs.readFileSync(installed)) ? null : `the installed ${NOTICES_NAME} differs from the built one`
+}
+
+const startElectron = async (options) => (await import('@playwright/test'))._electron.launch(options)
+
+/**
+ * The text Settings > Credits shows in the installed app, loaded as a person would load it. The app runs on a data
+ * folder of its own (`dataDir`), so it touches no GameGrid data, and is closed whatever happens.
+ */
+export async function creditsText(exe, dataDir, launch = startElectron) {
+  const env = { ...process.env, GG_USER_DATA: dataDir }
+  delete env.GG_SMOKE_OUT // the smoke mode opens no window
+  const app = await launch({ executablePath: exe, env, timeout: 120_000 })
+  try {
+    const page = await app.firstWindow({ timeout: 120_000 })
+    await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+/, { timeout: 120_000 })
+    await page.goto(`${new URL(page.url()).origin}/settings`, { waitUntil: 'networkidle', timeout: 120_000 })
+    await page.getByTestId('notices-toggle').click({ timeout: 60_000 })
+    const shown = page.getByTestId('notices-text')
+    await shown.waitFor({ timeout: 60_000 })
+    return await shown.textContent()
+  } finally {
+    await app.close()
+  }
+}
+
 // An NSIS /D= or _?= path must come last and must not be quoted, even with spaces in it.
 const nsis = (exe, args) => spawnSync(exe, args, { windowsVerbatimArguments: true, argv0: `"${exe}"`, timeout: 600_000 }).status
 
@@ -179,6 +217,10 @@ async function smoke() {
     check(nsis(setup, ['/S', `/D=${installDir}`]) === 0, 'the installer ran silently')
     check(fs.existsSync(exe) && fs.existsSync(uninstaller), `installed to ${installDir}`)
     check((await packagedIdentity(installDir)).productName === TEST_NAME, 'the installed app is the test variant')
+    const problem = installedNoticesProblem(unpacked, installDir)
+    check(!problem, problem ?? 'the installed third-party notices are the built file, byte for byte')
+    const loaded = await creditsText(exe, path.join(tmp, 'credits-data'))
+    check(loaded === fs.readFileSync(noticesIn(installDir), 'utf8'), "the installed app's Settings > Credits loads that file")
     const traces = testEntries(snapshot())
     check(traces.some((l) => /^registry\|.*\\Uninstall\\/.test(l)), 'it has its own uninstall entry, for this user')
     check(traces.some((l) => l.startsWith('shortcut|') && l.includes(`${TEST_NAME}.lnk`)), 'it has its own Start menu shortcut')
