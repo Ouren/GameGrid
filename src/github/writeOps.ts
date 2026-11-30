@@ -76,20 +76,122 @@ export type WriteArgs<O extends WriteOp> = z.infer<(typeof WRITE_ARGS)[O]>
  */
 export const STANDING_KINDS: ReadonlySet<WriteOp> = new Set(['issue.labels.add', 'issue.assignees.add', 'issue.setMilestone', 'project.item.setField'])
 
+/**
+ * One issue field as GitHub holds it (§5.4, §5.5, §7.6 B2): what GameGrid read just before sending
+ * (`expected`), what main read just before the write (`before`), and what main found instead when it
+ * refuses (`current`). Lists are the whole list.
+ *
+ * These are GitHub's own values, never text GameGrid sends: they are checked by type and a generous
+ * size only, with none of the bans on `args` and no normalising (bodies edited on github.com hold
+ * CRLF, and any text may hold bidi or zero-width characters). Two rules make reads comparable:
+ *  - a null body is '';
+ *  - state is normalised by normalState: an open issue has reason null (GitHub's 'reopened'
+ *    included), and a closed one with no reason is 'completed'.
+ */
+export type FieldValue =
+  | { title: string }
+  | { body: string }
+  | { state: 'open'; stateReason: null }
+  | { state: 'closed'; stateReason: 'completed' | 'not_planned' | 'duplicate' }
+  | { milestone: number | null }
+  | { labels: string[] }
+  | { assignees: string[] }
+
+const rawText = (max: number) => z.string().max(max)
+export const FIELD_VALUE = z.union([
+  z.object({ title: rawText(1_024) }).strict(),
+  z.object({ body: rawText(262_144) }).strict(),
+  z.object({ state: z.literal('open'), stateReason: z.null() }).strict(),
+  z.object({ state: z.literal('closed'), stateReason: z.enum(['completed', 'not_planned', 'duplicate']) }).strict(),
+  z.object({ milestone: z.number().int().positive().nullable() }).strict(),
+  z.object({ labels: z.array(rawText(1_024)).max(100) }).strict(),
+  z.object({ assignees: z.array(rawText(100)).max(100) }).strict(),
+]) as z.ZodType<FieldValue>
+
+/** GitHub's state and state_reason as one comparable value. */
+export function normalState(state: 'open' | 'closed', reason: string | null | undefined): FieldValue {
+  if (state === 'open') return { state: 'open', stateReason: null }
+  return { state: 'closed', stateReason: reason === 'not_planned' || reason === 'duplicate' ? reason : 'completed' }
+}
+
+export type IssueField = 'title' | 'body' | 'state' | 'milestone' | 'labels' | 'assignees'
+
+/** Which field an op writes, or null for one that writes no existing issue field (a create, a comment, Projects). */
+export function fieldOf(op: WriteOp): IssueField | null {
+  switch (op) {
+    case 'issue.setTitle':
+      return 'title'
+    case 'issue.setBody':
+      return 'body'
+    case 'issue.setState':
+      return 'state'
+    case 'issue.setMilestone':
+      return 'milestone'
+    case 'issue.labels.add':
+    case 'issue.labels.remove':
+      return 'labels'
+    case 'issue.assignees.add':
+    case 'issue.assignees.remove':
+      return 'assignees'
+    default:
+      return null
+  }
+}
+
+const fold = (s: string) => s.toLowerCase()
+
+/**
+ * Main's B2 check (§7.6): does what main read just before the write match what GameGrid read just
+ * before sending? Title, body, state and milestone compare whole (the body as raw text). A label or
+ * assignee op compares ONLY its own element's presence (labels case-folded, logins
+ * case-insensitively): a teammate's change to another element never holds it. Main's single-use
+ * window binds the same. An op that writes no field matches only with expected null.
+ */
+export function b2Matches(req: WriteRequest, current: FieldValue | null): boolean {
+  const field = fieldOf(req.op)
+  if (field === null) return req.expected === null
+  if (req.expected === null || current === null) return false
+  const e = req.expected as Record<string, unknown>
+  const c = current as Record<string, unknown>
+  if (!(field in e) || !(field in c)) return false
+  if (field === 'labels' || field === 'assignees') {
+    const a = req.args as { label?: string; login?: string }
+    const el = fold(String(a.label ?? a.login))
+    const has = (v: unknown) => (v as string[]).some((x) => fold(x) === el)
+    return has(e[field]) === has(c[field])
+  }
+  if (field === 'state') return e.state === c.state && e.stateReason === c.stateReason
+  return e[field] === c[field]
+}
+
 export interface WriteRequest<O extends WriteOp = WriteOp> {
   accountId: string
   /** The outbox key: main refuses one it has seen (§7.2). */
   key: string
   op: O
   args: WriteArgs<O>
+  /**
+   * The field as GameGrid read it just before sending (§7.6 B2): required, and the op's own field;
+   * null for an op that writes no existing field (a create). Main refuses the write when its own
+   * read differs (b2Matches). Outside the envelope hash: it can only make main stricter.
+   */
+  expected: FieldValue | null
 }
 
 /** Validates a request from the server; throws on anything outside the closed set. */
 export function parseWriteRequest(raw: unknown): WriteRequest {
   const r = z
-    .object({ accountId: z.string().min(1).max(100), key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown() })
+    .object({
+      accountId: z.string().min(1).max(100),
+      key: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+      op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]),
+      args: z.unknown(),
+      expected: FIELD_VALUE.nullable(),
+    })
     .strict()
     .parse(raw)
+  const field = fieldOf(r.op)
+  if (field === null ? r.expected !== null : r.expected === null || !(field in r.expected)) throw new Error(`expected must be ${field === null ? 'null' : `the ${field} field`} for ${r.op}`)
   return { ...r, args: WRITE_ARGS[r.op].parse(r.args) } as WriteRequest
 }
 
@@ -133,7 +235,11 @@ export interface Applied {
 }
 
 export type WriteOutcome =
-  | { kind: 'sent'; applied: Applied }
+  /**
+   * `before`: the field as main read it just before the write (§5.5, GitHub's side), the value the
+   * server copies before its base moves; null for a create. Main keeps it until ack(key).
+   */
+  | { kind: 'sent'; applied: Applied; before: FieldValue | null }
   /** Nothing reached GitHub: a connect-phase failure, or a 4xx (§6.10). */
   | { kind: 'not_sent'; error: 'no-permission' | 'not-approved-yet' | 'locked' | 'gone' | 'rejected' | 'network' }
   /** The request may have reached GitHub: never resent by itself (§5.3). */
@@ -143,12 +249,28 @@ export type WriteOutcome =
   | { kind: 'signed_out' }
   | { kind: 'moved' }
   /** Main refused before sending: no grant or approval, a key seen before, a check failed. */
-  | { kind: 'refused'; reason: 'no-grant' | 'no-approval' | 'key-seen' | 'changed-since-approval' | 'not-linked' | 'label-gone' | 'invalid' | 'stopped' }
+  | { kind: 'refused'; reason: 'no-grant' | 'no-approval' | 'key-seen' | 'not-linked' | 'label-gone' | 'invalid' | 'stopped' }
+  /** B2 (§7.6): main's read differs from `expected` (b2Matches). Nothing was written; `current` is main's read. */
+  | { kind: 'refused'; reason: 'changed-since-approval'; current: FieldValue }
 
-/** github.write.status(key) (Czar B11). */
-export type WriteStatus = { kind: 'queued' | 'in_flight' | 'not_sent' | 'unknown' | 'none' } | { kind: 'sent'; applied: Applied }
+/**
+ * github.write.status(key) (Czar B11). `before` as on a sent outcome; on `unknown`, present when main
+ * had read the field before the request went. Absent once main has dropped its copy (at least 7
+ * days after ack(key), at most 30 without one): the server then records GitHub's previous value as
+ * unknown.
+ */
+export type WriteStatus =
+  | { kind: 'queued' | 'in_flight' | 'not_sent' | 'none' }
+  | { kind: 'unknown'; before?: FieldValue | null }
+  | { kind: 'sent'; applied: Applied; before?: FieldValue | null }
 
 export interface GitHubWriterLike {
   write(req: WriteRequest): Promise<WriteOutcome>
   status(key: string): Promise<WriteStatus>
+  /**
+   * The server has committed the send's result and its recovery copy: main may drop its stored
+   * `before`, though it keeps it at least 7 more days (a server that acks at once can't erase the
+   * copy). Never changes the key's claim or status; nothing for an unknown key.
+   */
+  ack(key: string): Promise<void>
 }

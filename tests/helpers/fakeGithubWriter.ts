@@ -10,9 +10,26 @@
  *  - an assignee GitHub won't take is silently skipped;
  *  - a removal of what's already gone is success;
  *  - `forced` outcomes come first, including "it landed but no answer came" (`unknown-landed`).
+ *  - B2 (§7.6): main reads the field just before the write, and refuses `changed-since-approval`
+ *    (with its read as `current`) when that differs from the request's `expected` (b2Matches);
+ *  - a sent write carries `before`, main's read, also through status(key) until ack(key) and the
+ *    keep period end (dropBefore stands in for that end).
+ * `read(req)` is GameGrid's own read just before sending, for building `expected`. `afterMainRead`
+ * runs between main's read and the write: a test changes GitHub there to make the race of §5.4.
  * Projects are not here yet: they come with T4 and its constant GraphQL documents.
  */
-import { parseWriteRequest, type Applied, type GitHubWriterLike, type WriteOutcome, type WriteRequest, type WriteStatus } from '@/github/writeOps'
+import {
+  b2Matches,
+  fieldOf,
+  normalState,
+  parseWriteRequest,
+  type Applied,
+  type FieldValue,
+  type GitHubWriterLike,
+  type WriteOutcome,
+  type WriteRequest,
+  type WriteStatus,
+} from '@/github/writeOps'
 
 import type { FakeGithubBroker, MockIssue, MockRepo } from './fakeGithubBroker'
 
@@ -23,6 +40,10 @@ export class FakeGithubWriter implements GitHubWriterLike {
   log: { key: string; op: string }[] = []
   /** Outcomes to force on the next writes, first in first out. */
   forced: ForcedWrite[] = []
+  /** Runs after main's read and B2 check, before the write: change GitHub here to make the race. */
+  afterMainRead?: (req: WriteRequest) => void
+  /** Keys the server has acknowledged (ack). */
+  acked = new Set<string>()
   private keys = new Map<string, WriteStatus>()
   private tick = 0
 
@@ -36,6 +57,42 @@ export class FakeGithubWriter implements GitHubWriterLike {
     return this.keys.get(key) ?? { kind: 'none' }
   }
 
+  async ack(key: string): Promise<void> {
+    if (this.keys.has(key)) this.acked.add(key)
+  }
+
+  /** Main's keep period has ended: status(key) no longer carries `before`. */
+  dropBefore(key: string): void {
+    const s = this.keys.get(key)
+    if (s && (s.kind === 'sent' || s.kind === 'unknown')) {
+      const rest: Record<string, unknown> = { ...s }
+      delete rest.before
+      this.keys.set(key, rest as WriteStatus)
+    }
+  }
+
+  /** The op's field as GitHub holds it now; null for an op with no field, or no such issue. */
+  read(req: Pick<WriteRequest, 'op' | 'args'>): FieldValue | null {
+    const field = fieldOf(req.op)
+    const repo = this.repoOf(req as WriteRequest)
+    const issue = repo?.issues.find((i) => i.number === (req.args as { number?: number }).number)
+    if (!field || !repo || !issue) return null
+    switch (field) {
+      case 'title':
+        return { title: issue.title }
+      case 'body':
+        return { body: issue.body ?? '' }
+      case 'state':
+        return normalState(issue.state ?? 'open', issue.state_reason)
+      case 'milestone':
+        return { milestone: issue.milestone ? (repo.milestones?.find((m) => m.title === issue.milestone)?.number ?? null) : null }
+      case 'labels':
+        return { labels: [...(issue.labels ?? [])] }
+      case 'assignees':
+        return { assignees: [...(issue.assignees ?? [])] }
+    }
+  }
+
   async write(raw: WriteRequest): Promise<WriteOutcome> {
     let req: WriteRequest
     try {
@@ -46,6 +103,12 @@ export class FakeGithubWriter implements GitHubWriterLike {
     if (this.keys.has(req.key)) return { kind: 'refused', reason: 'key-seen' }
     const repo = this.repoOf(req)
     if (!repo) return { kind: 'not_sent', error: 'gone' }
+    // Main's own read just before the write, and B2.
+    const before = this.read(req)
+    if (fieldOf(req.op) !== null && before !== null && !b2Matches(req, before)) {
+      this.keys.set(req.key, { kind: 'not_sent' })
+      return { kind: 'refused', reason: 'changed-since-approval', current: before }
+    }
     const forced = this.forced.shift()
     switch (forced) {
       case 'not-sent-network':
@@ -63,11 +126,12 @@ export class FakeGithubWriter implements GitHubWriterLike {
         this.keys.set(req.key, { kind: 'not_sent' })
         return { kind: 'moved' }
       case 'unknown-lost':
-        // The request never reached GitHub, but the caller can't know that.
-        this.keys.set(req.key, { kind: 'unknown' })
+        // The request never reached GitHub, but the caller can't know that. Main had read the field.
+        this.keys.set(req.key, { kind: 'unknown', before })
         return { kind: 'unknown_outcome' }
     }
-    const result = this.apply(repo, req)
+    this.afterMainRead?.(req)
+    const result = this.apply(repo, req, before)
     if (result.kind !== 'sent') {
       this.keys.set(req.key, { kind: 'not_sent' })
       return result
@@ -97,7 +161,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
     }
   }
 
-  private apply(repo: MockRepo, req: WriteRequest): WriteOutcome {
+  private apply(repo: MockRepo, req: WriteRequest, before: FieldValue | null): WriteOutcome {
     const a = req.args as Record<string, unknown>
     const canAssign = (login: string) => !repo.assignable || repo.assignable.includes(login)
     const findLabel = (name: unknown) => this.labelsOf(repo).find((x) => x.toLowerCase() === String(name).toLowerCase())
@@ -118,7 +182,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
         updated_at: this.now(),
       }
       repo.issues.push(issue)
-      return { kind: 'sent', applied: this.applied(repo, issue) }
+      return { kind: 'sent', applied: this.applied(repo, issue), before: null }
     }
     const issue = repo.issues.find((i) => i.number === a.number)
     if (!issue || issue.fate === 'gone') return { kind: 'not_sent', error: 'gone' }
@@ -163,6 +227,6 @@ export class FakeGithubWriter implements GitHubWriterLike {
         return { kind: 'refused', reason: 'invalid' } // Projects come with T4
     }
     issue.updated_at = this.now()
-    return { kind: 'sent', applied: { ...this.applied(repo, issue), ...(commentId ? { commentId } : {}) } }
+    return { kind: 'sent', applied: { ...this.applied(repo, issue), ...(commentId ? { commentId } : {}) }, before }
   }
 }
