@@ -37,16 +37,37 @@ export interface RepoSnapshot {
   refsHash: string
   /** Only commits not in `known`, newest first, each listed once. */
   commits: ScannedCommit[]
-  /** A branch had more commits than the cap, or a commit had more changed paths than the cap. */
+  /** History or changed paths were cut short by a cap or by the time limit. */
   truncated: boolean
+  /** The time limit passed before the history was read; `commits` holds what was read. */
+  timedOut: boolean
   /** The `origin` URL as written in the repo config, if any. */
   originUrl: string | null
 }
 
 export interface GitLimits {
   maxCommitsPerBranch: number
+  /** Across all branches together. */
+  maxCommitsTotal: number
   maxPathsPerCommit: number
+  /** Across all commits of one read together: they are all held in memory. */
+  maxPathsTotal: number
   maxMessageChars: number
 }
 
-export const DEFAULT_GIT_LIMITS: GitLimits = { maxCommitsPerBranch: 5000, maxPathsPerCommit: 10000, maxMessageChars: 2000 }
+export const DEFAULT_GIT_LIMITS: GitLimits = { maxCommitsPerBranch: 5000, maxCommitsTotal: 20000, maxPathsPerCommit: 10000, maxPathsTotal: 200_000, maxMessageChars: 2000 }
+
+/**
+ * A commit or tag object bigger than this is not parsed: isomorphic-git parses them with patterns
+ * whose time grows with the square of the length, and nothing can interrupt that.
+ */
+export const MAX_OBJECT_BYTES = 64 * 1024
+/** Parents followed (and stored) per commit; real merges have far fewer. */
+export const MAX_PARENTS = 64
+/** Commits waiting to be walked. */
+export const MAX_QUEUE = 2000
+
+/** At most this many branches, and this many tags, are read and stored: the first by name, plus HEAD's branch. */
+export const MAX_REFS = 2000
+/** Time one git-poll job may spend reading, over all repos of a source. */
+export const GIT_JOB_TIMEOUT_MS = 60_000

@@ -29,6 +29,9 @@ interface Repo {
   githubRepo?: string | null
   originSuggestion?: string | null
   lastScanAt?: string | null
+  branches?: unknown[] | null
+  tags?: unknown[] | null
+  truncated?: boolean | null
 }
 interface Commit {
   id: number | string
@@ -38,6 +41,9 @@ interface Commit {
   authoredAt?: string | null
   source: 'local' | 'github'
 }
+
+/** Mirrors MAX_REFS in src/git (server code, not imported here). A list this long was cut off. */
+const MAX_REFS = 2000
 
 const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
@@ -117,6 +123,16 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
           </Badge>
         ) : null}
         {repo.defaultBranch ? <Badge variant="light">{repo.defaultBranch}</Badge> : null}
+        {(repo.branches?.length ?? 0) >= MAX_REFS || (repo.tags?.length ?? 0) >= MAX_REFS ? (
+          <Badge variant="light" color="orange" data-testid="git-too-many-refs">
+            Too many refs, showing {MAX_REFS} of a kind at most
+          </Badge>
+        ) : null}
+        {repo.lastScanAt && repo.truncated ? (
+          <Badge variant="outline" color="gray" data-testid="git-history-partial">
+            Partial history
+          </Badge>
+        ) : null}
         {repo.githubRepo ? (
           <Badge variant="light" color="green" aria-label={`Linked to GitHub repository ${repo.githubRepo}`}>
             GitHub: {repo.githubRepo}
