@@ -78,7 +78,8 @@ describe('the timed-out memory and the two lanes', () => {
     const again = await MB.bodyToDocSafe(text) // a normal limit now, but it is remembered
     expect(types(again).has('"type":"bulletList"')).toBe(false)
     expect(MB.markdownStats.parses).toBe(before.parses) // the worker was not asked
-    const changed = await MB.bodyToDocSafe(text + '\n- one more')
+    // A changed body is parsed again. A generous limit: this checks the memory, not the machine's speed.
+    const changed = await MB.bodyToDocSafe(text + '\n- one more', 60_000)
     expect(types(changed).has('"type":"bulletList"')).toBe(true)
     expect(MB.markdownStats.parses).toBe(before.parses + 1)
   }, 30_000)
@@ -100,7 +101,8 @@ describe('F3: an old worker never fails the new one', () => {
     MB.forgetTimedOutBodies()
     for (let i = 0; i < 10; i++) {
       await MB.bodyToDocSafe(list(400, `slow${i}`), 1) // terminates the worker; its exit comes later
-      const doc = await MB.bodyToDocSafe(`Some **bold** ${i}`)
+      // A generous limit: what is checked is that the old worker's exit never fails this parse.
+      const doc = await MB.bodyToDocSafe(`Some **bold** ${i}`, 60_000)
       expect(JSON.stringify(doc), `round ${i}`).toContain('"bold"')
     }
   }, 60_000)
@@ -121,8 +123,11 @@ describe('F2: a worker that never starts is stopped and replaced', () => {
       const first = await MB.bodyToDocSafe(s)
       expect(JSON.stringify(first)).not.toContain('"bold"') // plain: the worker never started
       // The hung worker was stopped and forgotten: the next parse starts a new one, which works.
+      // The usual start-up limit again: the short one was only for the hang, and a real worker's
+      // start and warm-up can take longer than that on a busy machine.
       fs.copyFileSync(path.join(realDir, 'markdown.worker.cjs'), script)
-      const second = await MB.bodyToDocSafe(s)
+      MB.markdownWorkerTuning.bootTimeoutMs = boot0
+      const second = await MB.bodyToDocSafe(s, 60_000)
       expect(JSON.stringify(second)).toContain('"bold"')
       expect(MB.markdownStats.workerStarts).toBe(starts + 2)
     } finally {

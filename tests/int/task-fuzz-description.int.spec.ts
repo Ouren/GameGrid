@@ -170,7 +170,21 @@ function mutate(r: Rng, doc: Record<string, unknown>, kind: (typeof MUTATIONS)[n
 
 /** Returns what happened; throws only if the validator misbehaves. */
 function check(input: unknown, where: string): 'accepted' | 'refused' {
-  const t0 = performance.now()
+  const outcome = checkOnce(input, where)
+  // Fast: the best of up to three timings must be under the limit. A real slow path (quadratic work,
+  // deep recursion) is slow every time; a pause of the machine (garbage collection, a busy runner) is
+  // not. The limit itself is not raised.
+  let best = Infinity
+  for (let i = 0; i < 3 && best > TIME_LIMIT_MS; i++) {
+    const t0 = performance.now()
+    checkOnce(input, where)
+    best = Math.min(best, performance.now() - t0)
+  }
+  if (best > TIME_LIMIT_MS) throw new Error(`${where}: took ${Math.round(best)} ms (best of 3)`)
+  return outcome
+}
+
+function checkOnce(input: unknown, where: string): 'accepted' | 'refused' {
   let outcome: 'accepted' | 'refused'
   try {
     const out = validateNoteBody(input)
@@ -181,8 +195,6 @@ function check(input: unknown, where: string): 'accepted' | 'refused' {
     expect(e.message.length, `${where}: a message for the person`).toBeGreaterThan(0)
     outcome = 'refused'
   }
-  const ms = performance.now() - t0
-  if (ms > TIME_LIMIT_MS) throw new Error(`${where}: took ${Math.round(ms)} ms`)
   return outcome
 }
 
