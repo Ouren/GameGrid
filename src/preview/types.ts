@@ -1,3 +1,5 @@
+import type { AudioFacts } from './audio'
+
 /** Most files the palette list holds (GET /quake/palette), beside a saved choice from past it. */
 export const QUAKE_PALETTE_CANDIDATES = 200
 
@@ -26,6 +28,12 @@ export type PreviewSource =
   | { kind: 'sprite'; frames: string[]; fps: number; width?: number; height?: number }
   | { kind: 'image'; url: string }
   | { kind: 'video'; url: string; fps?: number; width?: number; height?: number; durationS?: number }
+  /**
+   * Audio, played by the browser's own <audio> from /raw (docs/areas/audio.md §5). `loop`: the loop the
+   * file states, in seconds. `peaks`: up to 256 values 0-255 for the waveform (uncompressed PCM only).
+   * `playable: false`: a format Chromium has no decoder for; the player shows the facts and a message.
+   */
+  | { kind: 'audio'; url: string; durationS?: number; loop?: { startS: number; endS: number }; peaks?: number[]; facts?: AudioFacts; playable?: false }
   /**
    * A Quake .map, drawn by its own viewer: never a ModelSource, so it gets no 3D poster. All URLs are
    * app routes.

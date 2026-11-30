@@ -1,6 +1,7 @@
 # Area: Audio (1.1.1)
 
-Status: design note, no code yet. Waiting for the lead's review. Model: the video support shipped in 1.0
+Status: built on branch `claude/v1-1-1-audio-516577`, for 1.1.1; merges after 1.1 ships and a review.
+The lead's decisions on §10 are in §11. Model: the video support shipped in 1.0
 (`src/analysis/video.ts`, `src/preview/index.ts`, `src/runtime/fileResponse.ts`,
 `src/components/preview/VideoPlayer.tsx`).
 
@@ -220,3 +221,29 @@ the "can't be played" message, loop region, compare A/B. Every test command runs
 3. An `audio` kind in the large-files audit (default 100 MB): in or out.
 4. gg-fileio's sign-off on the new extensions in `classify-table.ts`.
 5. Volume: 25% on every mount (proposed), or remembered through ui-prefs.
+
+## 11. Decisions (lead, 2026-11-30) and what was built
+
+1. Slice B is **in 1.1.1**: AIFF/AIFC, and M4A through the video analyzer's MP4 box reader, now shared
+   in `src/analysis/isoBmff.ts` (with `readRange.ts`). `video.ts` uses the same code, and its tests
+   run unchanged.
+2. Reading raw PCM for the waveform is **allowed**. It runs on the same analysis path, job queue and
+   cancel signal as the other analyzers. The `data` size is cut to the file's end before any read.
+   Each analysis is capped at 40 MiB of reads (`AUDIO_MAX_READ_BYTES`, enforced by the reader:
+   1 MiB head, 32 MiB streamed peaks or 4 MiB sampled). Compressed formats get no waveform, and
+   there is no Web Audio round trip.
+3. The large-files audit has an `audio` kind, default 100 MB.
+4. The new extensions in `classify-table.ts` wait for File IO's sign-off.
+5. Volume is remembered per profile in preferences (`audio.volume`, 0 to 1, 25% on first use, an
+   unusable value falls back to 25%). Only the user's slider changes it.
+
+Built as follows, where it differs from the plan above:
+- Bitrates are whole kbps. Vorbis gives no `vbr` flag. M4A gives no bitrate.
+- M4A's sample rate comes from the track's timescale, because the sample entry's 16-bit field cannot
+  hold 96 kHz.
+- Loop ends are exclusive everywhere (`smpl` ends are inclusive in the file, so 1 is added).
+- The preview source carries the facts (`facts`) and `playable: false` for AIFF, ADPCM, ALAC, AC-3 and E-AC-3.
+- Compare: **Listen to A / B** shows when both sides are audio and *Synced views* is on.
+- Files: `src/analysis/audio*.ts`, `src/preview/audio.ts`, `src/preview/audioPlayback.ts`,
+  `src/components/preview/AudioPlayer.tsx`. Tests: `tests/int/analysis-audio.int.spec.ts` (with a seeded
+  corpus of 200 broken files per format), `tests/int/preview-source.int.spec.ts`, `tests/e2e/audio.e2e.spec.ts`.

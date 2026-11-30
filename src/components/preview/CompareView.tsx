@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { Hint } from '@/components/app/PageHeader'
 import { Tip } from '@/components/app/Tip'
 import { createViewSync, IDENTITY_PAN_ZOOM, zoomAt, type PanZoomState, type SyncBus, type ViewSync } from '@/preview/sync'
+import { audioDifferences } from '@/preview/audio'
 import type { PreviewSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
 
@@ -105,13 +106,29 @@ function PanZoom({ bus, children }: { bus?: SyncBus<PanZoomState>; children: Rea
   )
 }
 
-function Pane({ pane, item, sync, viewport, onViewportChange }: { pane: 'a' | 'b'; item: CompareItem; sync?: ViewSync; viewport?: unknown; onViewportChange?: (next: ViewportPrefs) => void }) {
-  const panel = <PreviewPanel source={item.source} viewport={viewport} onViewportChange={onViewportChange} sync={sync} />
+function Pane({
+  pane,
+  item,
+  sync,
+  viewport,
+  onViewportChange,
+  audible,
+  changedFacts,
+}: {
+  pane: 'a' | 'b'
+  item: CompareItem
+  sync?: ViewSync
+  viewport?: unknown
+  onViewportChange?: (next: ViewportPrefs) => void
+  audible?: boolean
+  changedFacts?: Set<string>
+}) {
+  const panel = <PreviewPanel source={item.source} viewport={viewport} onViewportChange={onViewportChange} sync={sync} audible={audible} changedFacts={changedFacts} />
   const flat = item.source.kind === 'image' || item.source.kind === 'sprite'
   return (
     <section data-testid="compare-pane" data-pane={pane} aria-label={item.label} style={{ flex: '1 1 320px', minWidth: 0 }}>
       <h3 style={{ fontSize: '1rem', margin: '0 0 8px', overflowWrap: 'anywhere' }}>{item.label}</h3>
-      {/* Only images and sprites are wrapped; models and video take the shared channel themselves. */}
+      {/* Only images and sprites are wrapped; models, video and audio take the shared channel themselves. */}
       {flat ? <PanZoom bus={sync?.panZoom}>{panel}</PanZoom> : panel}
     </section>
   )
@@ -192,7 +209,8 @@ function SplitSlider({ a, b, width, height }: { a: { url: string; label: string 
 /**
  * The viewer part of version compare: two panes using the normal viewers, an optional "Synced views"
  * switch (one camera for models, shared zoom and pan for images and sprites, shared play position for
- * video), and a split slider for two images of the same size. It only reads.
+ * video and audio), a split slider for two images of the same size, and for two audio files an A / B
+ * listen switch (both play in step, one is heard) and their differing facts marked. It only reads.
  */
 export function CompareView({ a, b, viewport, onViewportChange }: CompareViewProps) {
   const [synced, setSynced] = useState(false)
@@ -202,17 +220,35 @@ export function CompareView({ a, b, viewport, onViewportChange }: CompareViewPro
   const pair = JSON.stringify([a.source, b.source])
   // A fresh channel each time sync is switched on, and for each new pair.
   const sync = useMemo(() => (synced && pair ? createViewSync() : undefined), [synced, pair])
+  const bothAudio = a.source.kind === 'audio' && b.source.kind === 'audio'
+  const [listen, setListen] = useState<'a' | 'b'>('a')
+  const changedFacts = useMemo(
+    () => (a.source.kind === 'audio' && b.source.kind === 'audio' ? audioDifferences(a.source.facts ?? {}, b.source.facts ?? {}) : undefined),
+    [a.source, b.source],
+  )
+  // With synced views both audio panes play together: only the chosen one is heard.
+  const audible = (pane: 'a' | 'b') => (bothAudio && synced ? listen === pane : true)
 
   return (
     <div data-testid="compare" data-synced={String(synced)} data-mode={split ? 'split' : 'sides'}>
       <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         {!split && (
           <label>
-            <Tip label="What you do on one side also happens on the other: 3D camera, picture zoom and pan, or video playback.">
+            <Tip label="What you do on one side also happens on the other: 3D camera, picture zoom and pan, or video and audio playback.">
               <input type="checkbox" checked={synced} onChange={(e) => setSynced(e.target.checked)} aria-label="Synced views" />
             </Tip>{' '}
             Synced views
           </label>
+        )}
+        {bothAudio && synced && (
+          <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', gap: 12 }} aria-label="Listen to">
+            <label>
+              <input type="radio" name="compare-listen" checked={listen === 'a'} onChange={() => setListen('a')} aria-label={`Listen to ${a.label}`} /> Listen to A
+            </label>
+            <label>
+              <input type="radio" name="compare-listen" checked={listen === 'b'} onChange={() => setListen('b')} aria-label={`Listen to ${b.label}`} /> Listen to B
+            </label>
+          </fieldset>
         )}
         {sameSize && (
           <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', gap: 12 }} aria-label="Compare mode">
@@ -237,8 +273,8 @@ export function CompareView({ a, b, viewport, onViewportChange }: CompareViewPro
         <SplitSlider a={{ url: a.source.url, label: a.label }} b={{ url: b.source.url, label: b.label }} width={sameSize.width} height={sameSize.height} />
       ) : (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <Pane pane="a" item={a} sync={sync} viewport={viewport} onViewportChange={onViewportChange} />
-          <Pane pane="b" item={b} sync={sync} viewport={viewport} onViewportChange={onViewportChange} />
+          <Pane pane="a" item={a} sync={sync} viewport={viewport} onViewportChange={onViewportChange} audible={audible('a')} changedFacts={changedFacts} />
+          <Pane pane="b" item={b} sync={sync} viewport={viewport} onViewportChange={onViewportChange} audible={audible('b')} changedFacts={changedFacts} />
         </div>
       )}
     </div>

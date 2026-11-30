@@ -8,6 +8,7 @@ import type { ViewSync } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 import { parseViewport, type ViewportPrefs } from '@/preview/viewport'
 
+import { AudioPlayer } from './AudioPlayer'
 import { useViewportPrefs } from './useViewportPrefs'
 import { VideoPlayer } from './VideoPlayer'
 
@@ -35,6 +36,10 @@ interface PanelProps {
   onViewportChange?: (next: ViewportPrefs) => void
   /** Compare view only: keeps this viewer's camera or play position in step with the other pane. */
   sync?: ViewSync
+  /** Compare view only, audio: false keeps this side playing in step but silent (A/B listen). */
+  audible?: boolean
+  /** Compare view only, audio: the fact rows that differ from the other version. */
+  changedFacts?: Set<string>
 }
 
 /** A viewer that throws while rendering shows a message instead of taking the page down. */
@@ -69,7 +74,7 @@ function ImagePreview({ url, onRendered }: { url: string; onRendered: () => void
   )
 }
 
-function PanelBody({ source, viewport, onViewportChange, sync }: PanelProps) {
+function PanelBody({ source, viewport, onViewportChange, sync, audible, changedFacts }: PanelProps) {
   // `viewport` is the stored `viewport` preference (any shape): invalid parts fall back to defaults.
   // Keyed by the serialized value, so a new object with equal content does not reset the viewer.
   // An explicit `viewport` prop wins; otherwise the user's saved preference from PrefsProvider (if any).
@@ -96,6 +101,7 @@ function PanelBody({ source, viewport, onViewportChange, sync }: PanelProps) {
         {isModelSource(source) && <MeshViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
         {source.kind === 'video' && <VideoPlayer source={source} onRendered={onRendered} onFrame={onFrame} sync={sync?.play} />}
+        {source.kind === 'audio' && <AudioPlayer source={source} onRendered={onRendered} sync={sync?.play} audible={audible} changedFacts={changedFacts} />}
         {source.kind === 'quake-map' && <QuakeMapViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} />}
         {source.kind === 'quake-wad' && <QuakeWadViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
       </PreviewErrorBoundary>

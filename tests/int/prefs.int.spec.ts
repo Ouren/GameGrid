@@ -75,6 +75,19 @@ describe('current project preference', () => {
   })
 })
 
+describe('audio volume preference', () => {
+  it('starts at 25%, keeps 0 to 1, and falls back to 25% for anything else', () => {
+    expect(DEFAULT_PREFS.audio).toEqual({ volume: 0.25 })
+    expect(parsePrefs({ audio: { volume: 0.6 } }).audio.volume).toBe(0.6)
+    expect(parsePrefs({ audio: { volume: 0 } }).audio.volume).toBe(0)
+    for (const bad of [-0.1, 1.5, '0.5', null, Number.NaN]) expect(parsePrefs({ audio: { volume: bad } }).audio.volume).toBe(0.25)
+    expect(parsePrefs({ audio: 'loud' }).audio).toEqual({ volume: 0.25 })
+    const set = setPref(DEFAULT_PREFS, 'audio', { volume: 0.4 })
+    expect(parsePrefs(JSON.stringify(set)).audio.volume).toBe(0.4)
+    expect(resetSection(set, 'audio').audio.volume).toBe(0.25)
+  })
+})
+
 describe('panel layout preference', () => {
   it('has a default size and an open panel for every region', () => {
     expect(DEFAULT_PREFS.layout.sidebar).toEqual({ size: 16, collapsed: false })

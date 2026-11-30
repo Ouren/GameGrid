@@ -104,6 +104,15 @@ const layout = z
 /** Diagnostics (top5 contract §1): whether the app logs at debug level for this profile. */
 const diagnostics = z.object({ debugLogging: z.boolean().catch(false) }).catch({ debugLogging: false })
 
+/**
+ * Audio player (docs/areas/audio.md §5): the volume every player starts at, 0 to 1. 25% on first use;
+ * a value out of range falls back to that, never up to full volume.
+ */
+export const DEFAULT_AUDIO_VOLUME = 0.25
+const audio = z
+  .object({ volume: z.number().min(0).max(1).catch(DEFAULT_AUDIO_VOLUME) })
+  .catch({ volume: DEFAULT_AUDIO_VOLUME })
+
 export const MAX_NAMING_PRESETS = 50
 export interface NamingPreset {
   name: string
@@ -144,6 +153,7 @@ export const prefsSchema = z.object({
   layout,
   /** Conditional highlights (contract section 8): evaluated in order, the first match wins. */
   highlights: z.unknown().optional().transform((v) => cleanHighlights(v)),
+  audio,
   viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),
 })
 
