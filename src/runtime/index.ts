@@ -35,6 +35,9 @@ export type { RuntimeEvent, RuntimeEventName } from './events'
 /** More changes than this in one scan are announced as one summary event; the client refetches. */
 export const MAX_PER_FILE_EVENTS = 200
 
+/** One count for all sources, so that a restarted source never repeats a number its earlier run used. */
+let revisions = 0
+
 const log = (what: string, e: unknown) => console.error(`[runtime] ${what}:`, e instanceof Error ? e.name : 'unknown error')
 
 /**
@@ -73,7 +76,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   const id = String(doc.id)
   await stopSource(rt, id)
   let stopped = false
-  const entry: SourceEntry = { status: { id, state: 'starting', pendingAnalysis: 0, phase: 'idle', filesSeen: 0, filesTotal: null, analysisDone: 0, analysisTotal: 0, git: { repo: false } }, stop: async () => void (stopped = true) }
+  const entry: SourceEntry = { status: { id, state: 'starting', revision: 0, pendingAnalysis: 0, phase: 'idle', filesSeen: 0, filesTotal: null, analysisDone: 0, analysisTotal: 0, git: { repo: false } }, stop: async () => void (stopped = true) }
   rt.entries.set(id, entry)
   const status = entry.status
 
@@ -296,6 +299,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   indexer.on('reconciled', (report) => {
     if (stopped) return
     if (report.added + report.changed + report.removed + report.moved + report.restored > 0) {
+      status.revision = ++revisions
       runAfterScan(rt.payload, id).catch((e) => log('starting the after-scan audits', e))
     }
     status.lastReconcile = report
