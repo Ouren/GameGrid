@@ -186,7 +186,11 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
       status.git = {
         repo: results.length > 0,
         lastScanAt: new Date().toISOString(),
-        ...(results.some((r) => r.error) ? { error: 'a repository could not be read' } : {}),
+        ...(results.some((r) => r.error)
+          ? { error: 'a repository could not be read' }
+          : results.some((r) => r.timedOut)
+            ? { error: 'a repository history was only partly read (time limit)' }
+            : {}),
       }
       if (!stopped) publishStatus() // the repository list on /sources reloads
     })

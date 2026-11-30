@@ -16,6 +16,8 @@ test('Settings > Credits shows the notices only when asked, in a box the keyboar
       if (r.url().includes('/runtime/third-party-notices')) asked.push(r.url())
     })
     await page.goto(`${base}/settings`, { waitUntil: 'networkidle' })
+    const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { version: string }
+    await expect(page.getByTestId('app-version')).toHaveText(`GameGrid ${version}`)
     const toggle = page.getByTestId('notices-toggle')
     await expect(toggle).toHaveText('Show third-party notices')
     await expect(page.getByTestId('notices-text')).toHaveCount(0)

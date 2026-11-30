@@ -12,6 +12,7 @@ import { bodyToDoc } from '@/tasks/remoteText'
 
 import { useMarkdownWorker } from '../helpers/markdownWorker'
 import { markdownToDocWith, type MdNode } from '@/tasks/markdown'
+import { perfBudget } from '../helpers/perfBudget'
 
 function walk(n: NoteNode, out: NoteNode[] = []): NoteNode[] {
   out.push(n)
@@ -128,7 +129,8 @@ async function within<T>(budget: number, label: string, fn: () => Promise<T>): P
   const started = performance.now()
   const out = await fn()
   const ms = performance.now() - started
-  expect(ms, `${label}: ${ms.toFixed(0)} ms`).toBeLessThan(budget)
+  // The target holds in a perf run (GG_PERF=1); a loaded shared CI runner gets perfBudget's headroom.
+  expect(ms, `${label}: ${ms.toFixed(0)} ms`).toBeLessThan(perfBudget(budget))
   return out
 }
 const valid = (doc: NoteNode | null) => {
@@ -320,13 +322,17 @@ describe('the parse runs in a worker with a hard time limit (round 3, part A)', 
     // A limit the parse cannot meet: the worker is terminated and the plain fallback is used.
     const started = performance.now()
     const slow = await bodyToDocSafe(text, 1)
-    expect(performance.now() - started).toBeLessThan(PARSE_TIMEOUT_MS)
+    expect(performance.now() - started).toBeLessThan(perfBudget(PARSE_TIMEOUT_MS))
     expect(slow).toEqual(bodyToDoc(text))
     expect(markdownStats.timeouts).toBe(before.timeouts + 1)
     // The next parse (of another body: this one is now remembered as too slow) uses the fresh
-    // worker that started at once, and formats as usual.
-    const next = await bodyToDocSafe(text + '\n- one more')
+    // worker that started at once, warmed up before it said it was ready, and formats as usual. Its
+    // limit is generous: this checks the new worker works, whatever the machine's speed (the timing
+    // tests above check speed). A second start would mean this parse failed too.
+    const next = await bodyToDocSafe(text + '\n- one more', 60_000)
     expect(markdownStats.workerStarts).toBe(before.workerStarts + 1)
+    expect(markdownStats.warmStarts).toBe(before.warmStarts + 1)
+    expect(markdownStats.timeouts).toBe(before.timeouts + 1)
     expect(types(next).has('bulletList')).toBe(true)
     expect(JSON.stringify(next)).toContain('item 399')
   }, 30_000)

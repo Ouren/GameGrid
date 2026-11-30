@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto'
 import git from 'isomorphic-git'
 import type { PromiseFsClient } from 'isomorphic-git'
 
+import { listRefs } from './refs'
 import { readHead } from './repo'
-import { DEFAULT_GIT_LIMITS } from './types'
+import { DEFAULT_GIT_LIMITS, MAX_OBJECT_BYTES, MAX_PARENTS, MAX_QUEUE } from './types'
 import type { GitFsHandle, GitLimits, RepoLocation, RepoSnapshot, ScannedCommit } from './types'
 
 export class GitReadError extends Error {
@@ -79,7 +80,14 @@ export type TreeMemo = ReturnType<typeof createTreeMemo>
  * its id differs. git.walk isn't used here: it reads every child tree before the caller can skip it,
  * which in a project with many folders costs hundreds of reads for each commit.
  */
-async function changedPaths(c: Ctx, memo: TreeMemo, tree: string, parentTree: string | null, cap: number): Promise<{ paths: string[]; truncated: boolean }> {
+async function changedPaths(
+  c: Ctx,
+  memo: TreeMemo,
+  tree: string,
+  parentTree: string | null,
+  cap: number,
+  outOfTime: () => boolean,
+): Promise<{ paths: string[]; truncated: boolean }> {
   const paths: string[] = []
   let truncated = false
   const entries = async (oid: string | null): Promise<Tree> => {
@@ -92,12 +100,17 @@ async function changedPaths(c: Ctx, memo: TreeMemo, tree: string, parentTree: st
     return found
   }
   const visit = async (before: string | null, after: string | null, prefix: string): Promise<void> => {
+    if (outOfTime()) throw new TimeUp()
     const [a, b] = [await entries(before), await entries(after)]
     for (const name of [...new Set([...a.keys(), ...b.keys()])].sort()) {
       if (truncated) return
       const [x, y] = [a.get(name), b.get(name)]
       if (x && y && x.oid === y.oid && x.type === y.type) continue // nothing below changed
       const path = prefix + name
+      if (path.length > 4096) {
+        truncated = true
+        return
+      }
       if (x?.type === 'blob' || y?.type === 'blob') {
         if (paths.length >= cap) truncated = true // added, removed, changed, or type swapped
         else paths.push(path)
@@ -119,6 +132,14 @@ export interface RepoRefs {
   originUrl: string | null
   /** Changes whenever HEAD or any branch or tag tip moves. */
   refsHash: string
+  /** There are more branches or tags than are read. */
+  tooManyRefs: boolean
+}
+
+/** Throws before a commit or tag too big to parse safely reaches the parser. */
+async function assertParsable(c: Ctx, oid: string): Promise<void> {
+  const { object } = await git.readObject({ ...c, oid, format: 'content' })
+  if ((object as Uint8Array).length > MAX_OBJECT_BYTES) throw new Error('object too large')
 }
 
 /** Refs only (no log, no diffs): the cheap check for "did anything move". */
@@ -126,98 +147,203 @@ export async function readRefs(h: GitFsHandle, loc: RepoLocation): Promise<RepoR
   const c = ctxOf(h, loc)
   try {
     await c.fs.promises.stat(loc.commondir + '/objects') // a missing or emptied repo is an error, not an empty repo
-    const head = await readHead(h, loc)
-    const branches: RepoRefs['branches'] = []
-    for (const name of await git.listBranches(c)) {
-      try {
-        branches.push({ name, oid: await git.resolveRef({ ...c, ref: `refs/heads/${name}` }) })
-      } catch {
-        /* a broken ref is skipped; the rest still reads */
-      }
-    }
+    const checkout = await readHead(h, loc)
+    const listed = await listRefs(c.fs, loc.commondir, checkout.branch)
     const tags: RepoRefs['tags'] = []
-    for (const name of await git.listTags(c)) {
-      try {
-        const oid = await git.resolveRef({ ...c, ref: `refs/tags/${name}` })
-        let target = oid
+    for (const t of listed.tags) {
+      let target = t.peeled ?? t.oid
+      if (t.peeled === undefined) {
         try {
-          target = (await git.readTag({ ...c, oid })).tag.object // annotated tag: point at the commit
+          await assertParsable(c, t.oid)
+          target = (await git.readTag({ ...c, oid: t.oid })).tag.object // annotated tag: point at the commit
         } catch {
           /* lightweight tag */
         }
-        tags.push({ name, oid: target })
-      } catch {
-        /* skip */
       }
+      tags.push({ name: t.name, oid: target })
     }
-    const headOid = head.branch ? (branches.find((b) => b.name === head.branch)?.oid ?? null) : head.oid
+    const branches = listed.branches.map((b) => ({ name: b.name, oid: b.oid }))
+    const headOid = checkout.branch ? (branches.find((b) => b.name === checkout.branch)?.oid ?? null) : checkout.oid
     const defaultBranch =
-      head.branch ?? ['main', 'master'].find((n) => branches.some((b) => b.name === n)) ?? branches[0]?.name ?? null
+      checkout.branch ?? ['main', 'master'].find((n) => branches.some((b) => b.name === n)) ?? branches[0]?.name ?? null
     let originUrl: string | null = null
     try {
       originUrl = ((await git.getConfig({ ...c, path: 'remote.origin.url' })) as string | undefined) ?? null
     } catch {
       /* no config */
     }
+    // packedHash covers refs past the cap too, so a change to one of those is still noticed.
     const refsHash = createHash('sha1')
-      .update(JSON.stringify([head.branch, headOid, branches.map((b) => [b.name, b.oid]), tags.map((t) => [t.name, t.oid])]))
+      .update(
+        JSON.stringify([
+          checkout.branch,
+          headOid,
+          branches.map((b) => [b.name, b.oid]),
+          listed.tags.map((t) => [t.name, t.oid]),
+          listed.packedHash,
+          listed.total,
+        ]),
+      )
       .digest('hex')
-    return { headBranch: head.branch, headOid, defaultBranch, branches, tags, originUrl, refsHash }
+    return { headBranch: checkout.branch, headOid, defaultBranch, branches, tags, originUrl, refsHash, tooManyRefs: listed.tooMany }
   } catch (e) {
     throw new GitReadError('corrupt', e instanceof Error ? e.name : 'unreadable repository')
   }
 }
 
-/** Reads the repo. Commit ids in `known` are skipped, so their diffs aren't recomputed. */
+type CommitData = Awaited<ReturnType<typeof git.readCommit>>['commit']
+interface Pending {
+  oid: string
+  commit: CommitData
+}
+
+/** Newest committer time first, so a walk lists history much as git log does. */
+function createQueue() {
+  const items: Pending[] = []
+  const time = (i: number) => items[i].commit.committer?.timestamp || 0
+  const swap = (i: number, j: number) => ([items[i], items[j]] = [items[j], items[i]])
+  return {
+    size: () => items.length,
+    push(item: Pending) {
+      items.push(item)
+      for (let i = items.length - 1; i > 0; ) {
+        const up = (i - 1) >> 1
+        if (time(up) >= time(i)) break
+        swap(i, up)
+        i = up
+      }
+    },
+    pop(): Pending | undefined {
+      const top = items[0]
+      const last = items.pop()
+      if (!items.length || !last) return top
+      items[0] = last
+      for (let i = 0; ; ) {
+        let big = i
+        for (const k of [2 * i + 1, 2 * i + 2]) if (k < items.length && time(k) > time(big)) big = k
+        if (big === i) return top
+        swap(i, big)
+        i = big
+      }
+    },
+  }
+}
+
+class TimeUp extends Error {}
+
+/**
+ * Reads the repo. Commit ids in `known` are skipped, so their diffs aren't recomputed. All branch
+ * tips share one set of walked commits: each commit is listed once, and a tip's walk ends where it
+ * meets one already walked. Once `outOfTime` says so, what was read is returned with `timedOut`.
+ */
 export async function readRepo(
   h: GitFsHandle,
   loc: RepoLocation,
-  opts: { known?: ReadonlySet<string>; limits?: Partial<GitLimits>; treeMemo?: TreeMemo } = {},
+  opts: { known?: ReadonlySet<string>; limits?: Partial<GitLimits>; treeMemo?: TreeMemo; outOfTime?: () => boolean; refs?: RepoRefs } = {},
 ): Promise<RepoSnapshot> {
   const lim: GitLimits = { ...DEFAULT_GIT_LIMITS, ...opts.limits }
   const known = opts.known ?? new Set<string>()
+  const outOfTime = opts.outOfTime ?? (() => false)
   const c = ctxOf(h, loc)
-  const refs = await readRefs(h, loc)
+  const refs = opts.refs ?? (await readRefs(h, loc))
   try {
     const seen = new Set<string>()
     const memo = opts.treeMemo ?? createTreeMemo()
-    const trees = new Map<string, string>() // commit id -> its tree, so a parent already listed is not read again
+    const trees = new Map<string, string>() // commit id -> its tree, so a parent already read is not read again
     const commits: ScannedCommit[] = []
-    let truncated = false
-    const starts = refs.branches.map((b) => b.oid)
-    if (refs.headOid && !starts.includes(refs.headOid)) starts.push(refs.headOid)
-    for (const start of starts) {
-      const log = await git.log({ ...c, ref: start, depth: lim.maxCommitsPerBranch + 1 })
-      if (log.length > lim.maxCommitsPerBranch) {
-        truncated = true
-        log.length = lim.maxCommitsPerBranch
+    let truncated = refs.tooManyRefs
+    let timedOut = false
+    let pathsLeft = lim.maxPathsTotal
+    const load = async (oid: string): Promise<CommitData> => {
+      await assertParsable(c, oid)
+      const { commit } = await git.readCommit({ ...c, oid })
+      trees.set(oid, commit.tree)
+      return commit
+    }
+    // HEAD first, so the checked-out history is what a cap or the time limit keeps.
+    const tips = [...new Set([...(refs.headOid ? [refs.headOid] : []), ...refs.branches.map((b) => b.oid)])]
+    let readableTips = 0
+    walk: for (const tip of tips) {
+      if (seen.has(tip)) {
+        readableTips++
+        continue
       }
-      for (const entry of log) trees.set(entry.oid, entry.commit.tree)
-      for (const entry of log) {
-        if (seen.has(entry.oid)) continue
-        seen.add(entry.oid)
-        if (known.has(entry.oid)) continue
-        const parents = entry.commit.parent
+      if (outOfTime()) {
+        timedOut = true
+        break
+      }
+      const queue = createQueue()
+      try {
+        queue.push({ oid: tip, commit: await load(tip) })
+        readableTips++
+      } catch {
+        truncated = true // a tip that points nowhere is skipped; the rest still reads
+        continue
+      }
+      let taken = 0
+      const queued = new Set<string>([tip]) // a parent named many times is loaded once
+      for (let next = queue.pop(); next; next = queue.pop()) {
+        const { oid, commit } = next
+        if (seen.has(oid)) continue
+        if (outOfTime()) {
+          timedOut = true
+          break walk
+        }
+        if (seen.size >= lim.maxCommitsTotal) {
+          truncated = true
+          break walk
+        }
+        if (taken >= lim.maxCommitsPerBranch) {
+          truncated = true
+          break
+        }
+        seen.add(oid)
+        taken++
+        const parents = commit.parent.slice(0, MAX_PARENTS)
+        if (parents.length < commit.parent.length) truncated = true
+        for (const parent of parents) {
+          if (seen.has(parent) || queued.has(parent)) continue // already walked or waiting
+          if (outOfTime()) break
+          if (queue.size() >= MAX_QUEUE) {
+            truncated = true
+            break
+          }
+          queued.add(parent)
+          try {
+            queue.push({ oid: parent, commit: await load(parent) })
+          } catch {
+            truncated = true // a shallow clone, or a missing object
+          }
+        }
+        if (known.has(oid)) continue
         let diff = { paths: [] as string[], truncated: false }
         try {
-          const parentTree = parents[0] ? (trees.get(parents[0]) ?? (await git.readCommit({ ...c, oid: parents[0] })).commit.tree) : null
-          diff = await changedPaths(c, memo, entry.commit.tree, parentTree, lim.maxPathsPerCommit)
-        } catch {
+          const parentTree = parents[0] ? (trees.get(parents[0]) ?? (await load(parents[0])).tree) : null
+          diff = await changedPaths(c, memo, commit.tree, parentTree, Math.min(lim.maxPathsPerCommit, pathsLeft), outOfTime)
+          pathsLeft -= diff.paths.length
+        } catch (e) {
+          if (e instanceof TimeUp) {
+            timedOut = true // left out whole, so a later read diffs it properly
+            break walk
+          }
           truncated = true // an unreadable commit is still listed, without paths
         }
         if (diff.truncated) truncated = true
-        const message = entry.commit.message.slice(0, lim.maxMessageChars)
+        const message = commit.message.slice(0, lim.maxMessageChars)
+        // A nonsense date must not fail the whole read: that would repeat it on every poll.
+        const when = new Date((commit.author?.timestamp ?? 0) * 1000)
         commits.push({
-          oid: entry.oid,
+          oid,
           message,
-          authorName: entry.commit.author.name, // no email is kept
-          authoredAt: new Date(entry.commit.author.timestamp * 1000).toISOString(),
+          authorName: String(commit.author?.name ?? '').slice(0, 200), // no email is kept
+          authoredAt: (Number.isNaN(when.getTime()) ? new Date(0) : when).toISOString(),
           parents,
           changedPaths: diff.paths,
           explicitRefs: explicitRefs(message),
         })
       }
     }
+    if (tips.length && !readableTips && !timedOut) throw new Error('no readable branch')
     commits.sort((a, b) => b.authoredAt.localeCompare(a.authoredAt))
     return {
       defaultBranch: refs.defaultBranch,
@@ -226,7 +352,8 @@ export async function readRepo(
       tags: refs.tags,
       refsHash: refs.refsHash,
       commits,
-      truncated,
+      truncated: truncated || timedOut,
+      timedOut,
       originUrl: refs.originUrl,
     }
   } catch (e) {

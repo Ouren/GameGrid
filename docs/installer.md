@@ -37,9 +37,11 @@ uninstall entry, Start menu shortcut and data cannot be those of a real GameGrid
 
 1. runs the unpacked test build, which creates the data folder;
 2. installs silently into a temporary folder;
-3. starts the installed app in smoke mode and checks that it sees the earlier data;
-4. uninstalls, and checks that the app, its registry entries and its shortcut are gone and the data is kept;
-5. removes the test data.
+3. checks that the installed `THIRD_PARTY_NOTICES.txt` is the built file byte for byte, and that Settings > Credits
+   in the installed app shows it (on a data folder inside the temporary folder; a window appears for a few seconds);
+4. starts the installed app in smoke mode and checks that it sees the earlier data;
+5. uninstalls, and checks that the app, its registry entries and its shortcut are gone and the data is kept;
+6. removes the test data.
 
 It reads the per-user registry keys, shortcuts and folders named for GameGrid before and after, and fails if
 anything belonging to a real GameGrid changed. Close GameGrid first: a running app changes its own data files.

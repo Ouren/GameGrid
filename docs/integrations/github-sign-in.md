@@ -31,8 +31,8 @@ Under **Permissions**, set these four repository permissions to **Read-only**. L
 |---|---|---|
 | **Metadata** | Read-only | GitHub requires it |
 | **Contents** | Read-only | Used only for commit history from GitHub on private repositories. Branches, tags and history from folders on your computer don't need it. |
-| **Issues** | Read-only | Reading and linking issues (planned) |
-| **Pull requests** | Read-only | Showing pull request references (planned) |
+| **Issues** | Read-only | Reading, linking and importing issues |
+| **Pull requests** | Read-only | Showing pull requests that mention a task's issue |
 
 GitHub's Contents permission would also allow reading files. GameGrid refuses every request for file contents, file trees or archives.
 
@@ -67,7 +67,7 @@ You can also set it without the screen:
 
 **Or an environment variable.** Set `GG_GITHUB_CLIENT_ID` before you start GameGrid. If it's set, it wins over the file.
 
-With a file or an environment variable, restart GameGrid. With no Client ID, GameGrid says GitHub sign-in isn't configured.
+GameGrid reads the file again each time it needs it. After changing the environment variable, restart GameGrid. With no Client ID, GameGrid says GitHub sign-in isn't configured.
 
 ## 7. Sign in
 
@@ -76,6 +76,11 @@ With a file or an environment variable, restart GameGrid. With no Client ID, Gam
 3. GitHub asks you to authorise your App. GameGrid then shows that you're signed in.
 
 Signing in and installing are separate steps. If you're signed in but a repository can't be read, check that the App is installed on it (step 5).
+
+Once signed in:
+
+- GameGrid looks for new commits on linked repositories while it is open. **Check now** in **Settings → GitHub** asks at once. It checks commits, not issues.
+- To link tasks to issues, connect repositories to a project: [github-app-setup.md](github-app-setup.md), step 3.
 
 ## Where your sign-in is kept
 
