@@ -56,7 +56,8 @@ function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData 
     // edits it (design §2.4).
     title: cleanOneLine(raw.title, TITLE_MAX),
     bodyMarkdown: capUtf8(sliceWhole(raw.body ?? '', BODY_MAX), 4 * BODY_MAX),
-    bodyTruncated: (raw.body ?? '').length > BODY_MAX,
+    // With no body field at all, nothing was read: the row stays flagged. (An empty issue says null.)
+    bodyTruncated: raw.body === undefined || (raw.body ?? '').length > BODY_MAX,
     labels: labels.slice(0, 100).map((l) => cleanOneLine(l, 50)).filter(Boolean),
     assignees: (raw.assignees ?? []).slice(0, 50).map((a) => cleanOneLine(a.login, 39)).filter(Boolean),
     milestone: raw.milestone?.title ? cleanOneLine(raw.milestone.title, 120) || null : null,

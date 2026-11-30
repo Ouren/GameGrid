@@ -8,6 +8,7 @@ import type { SQLiteSchemaHook } from '@payloadcms/db-sqlite'
 import type { CollectionConfig } from 'payload'
 
 import { WRITE_OPS } from '../github/writeOps'
+import { BODY_MAX } from '../tasks/providers/github'
 
 const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
 
@@ -59,7 +60,9 @@ export const RemoteItems: CollectionConfig = {
     { name: 'stateReason', type: 'text' },
     { name: 'title', type: 'text' },
     /** UNTRUSTED text from GitHub, kept raw and capped by the writer. Never render it as it is. */
-    { name: 'bodyMarkdown', type: 'textarea' },
+    // Payload's own limit for a textarea is 40,000 characters: a longer description failed the whole
+    // page's save. The provider cuts at GitHub's limit and flags the row.
+    { name: 'bodyMarkdown', type: 'textarea', maxLength: BODY_MAX },
     /**
      * bodyMarkdown as a safe note document (contract §6), made ONCE when the mirror row is written,
      * so views, links and retries never parse remote Markdown again (lead S2 review, blocker 8).

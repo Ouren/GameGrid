@@ -14,6 +14,7 @@ import type {
 } from 'payload'
 
 import { diffTask, writeTaskEvents } from './events'
+import { releaseOutbox } from './sync/removal'
 import { validateLabel, validateMilestone, validateTask } from './validate'
 
 /** Set on req.context while this module tombstones a deleted task's notes. Server-set only. */
@@ -40,6 +41,9 @@ export const tasksAfterChange: CollectionAfterChangeHook = async ({ doc, previou
  * else's note deleted.
  */
 export const tasksBeforeDelete: CollectionBeforeDeleteHook = async ({ id, req }) => {
+  // First, in the delete's own transaction: a task whose change may be on its way to GitHub is not
+  // deleted, and its unsent changes are discarded (two-way design §2.7).
+  if ((req.payload.collections as Record<string, unknown>)['task-outbox']) await releaseOutbox(req.payload, req, { tasks: [Number(id)] })
   const ctx = req.context as Record<string, unknown>
   const before = ctx[TASK_DELETE_CONTEXT]
   ctx[TASK_DELETE_CONTEXT] = true
