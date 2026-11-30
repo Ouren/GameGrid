@@ -12,6 +12,7 @@ import { bodyToDoc } from '@/tasks/remoteText'
 
 import { useMarkdownWorker } from '../helpers/markdownWorker'
 import { markdownToDocWith, type MdNode } from '@/tasks/markdown'
+import { perfBudget } from '../helpers/perfBudget'
 
 function walk(n: NoteNode, out: NoteNode[] = []): NoteNode[] {
   out.push(n)
@@ -128,7 +129,8 @@ async function within<T>(budget: number, label: string, fn: () => Promise<T>): P
   const started = performance.now()
   const out = await fn()
   const ms = performance.now() - started
-  expect(ms, `${label}: ${ms.toFixed(0)} ms`).toBeLessThan(budget)
+  // The target holds in a perf run (GG_PERF=1); a loaded shared CI runner gets perfBudget's headroom.
+  expect(ms, `${label}: ${ms.toFixed(0)} ms`).toBeLessThan(perfBudget(budget))
   return out
 }
 const valid = (doc: NoteNode | null) => {
