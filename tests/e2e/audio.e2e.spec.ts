@@ -218,4 +218,32 @@ test.describe('audio compare', () => {
     await pane(0).getByRole('button', { name: 'Pause audio' }).click()
     for (const i of [0, 1]) await expect.poll(() => paused(i)).toBe(true)
   })
+
+  test('turning Synced views off while both play stops the silent side, so nothing the user did not start becomes audible', async () => {
+    const a = await fileByPath(page, base, 'sfx/loop.wav')
+    const b = await fileByPath(page, base, 'sfx/other.wav')
+    await page.goto(`${base}/compare?a=${a.id}&b=${b.id}`)
+    await expect(page.getByTestId('compare-pane')).toHaveCount(2, { timeout: 60_000 })
+    const pane = (i: number) => page.getByTestId('compare-pane').nth(i)
+    const el = (i: number) => pane(i).locator('audio')
+    const paused = (i: number) => el(i).evaluate((e) => (e as HTMLAudioElement).paused)
+    const muted = (i: number) => el(i).evaluate((e) => (e as HTMLAudioElement).muted)
+    for (const i of [0, 1]) await expect(pane(i).getByTestId('preview')).toHaveAttribute('data-rendered', 'true', { timeout: 60_000 })
+    for (const i of [0, 1]) await el(i).evaluate((e) => ((e as HTMLAudioElement).loop = true)) // keep both going for the whole test
+
+    await page.getByRole('checkbox', { name: 'Synced views' }).check()
+    await page.getByRole('radio', { name: /Listen to .*loop\.wav/ }).check()
+    await pane(0).getByRole('button', { name: 'Play audio' }).click()
+    for (const i of [0, 1]) await expect.poll(() => paused(i)).toBe(false)
+    await expect.poll(() => muted(1)).toBe(true)
+
+    await page.getByRole('checkbox', { name: 'Synced views' }).uncheck()
+    await expect(page.getByTestId('compare')).toHaveAttribute('data-synced', 'false')
+    // The side being listened to plays on; the silent side has stopped before it could be heard.
+    await expect.poll(() => paused(1)).toBe(true)
+    expect(await paused(0)).toBe(false)
+    await page.waitForTimeout(500)
+    expect(await paused(1)).toBe(true)
+    await pane(0).getByRole('button', { name: 'Pause audio' }).click()
+  })
 })

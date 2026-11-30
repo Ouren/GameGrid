@@ -115,6 +115,12 @@ export function AudioPlayer({
   useEffect(() => {
     if (ref.current) ref.current.muted = !sound || !audible
   }, [sound, audible, failed])
+  // What `audible` was at the last commit. React runs every effect cleanup before any new effect, so
+  // the sync cleanup below still sees the value from before the change that removed the channel.
+  const wasAudible = useRef(audible)
+  useEffect(() => {
+    wasAudible.current = audible
+  }, [audible])
 
   const loaded = useCallback(() => {
     const el = ref.current
@@ -162,6 +168,9 @@ export function AudioPlayer({
     return () => {
       waiting.abort()
       unsubscribe()
+      // A pane kept silent by compare's A / B listen was only playing to stay in step. Once the
+      // channel goes (Synced views off), it stops: it must never become audible by itself.
+      if (!wasAudible.current) start?.pause()
     }
   }, [sync, id])
 
