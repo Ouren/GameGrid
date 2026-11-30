@@ -251,15 +251,17 @@ export async function syncSource(
   opts: { force?: boolean; limits?: Partial<GitLimits>; timeoutMs?: number; now?: () => number; worker?: Partial<GitWorkerLimits> } = {},
 ): Promise<SyncResult[]> {
   const now = opts.now ?? Date.now
-  const deadline = now() + (opts.timeoutMs ?? GIT_JOB_TIMEOUT_MS)
+  const jobTimeMs = opts.timeoutMs ?? GIT_JOB_TIMEOUT_MS
+  const deadline = now() + jobTimeMs
   const outOfTime = () => now() >= deadline
   const results: SyncResult[] = []
   for (const loc of await detectRepos(h)) {
     // A repo not started in time is left as it is (nothing recorded), so a later job reads it. The
     // first one always starts; one already read costs a refs read, so later jobs get further.
     if (results.length && outOfTime()) break
-    // Only a repo that had (nearly) the whole job to itself is given up on when time runs out.
-    const keepOnTimeout = !results.some((r) => r.scanned)
+    // Only a repo that had (nearly) the whole job to itself is given up on when time runs out: the
+    // first one, or one that starts with most of the time left (those before it cost little).
+    const keepOnTimeout = results.length === 0 || deadline - now() >= 0.8 * jobTimeMs
     const softTimeMs = () => deadline - now()
     results.push(await syncRepo(payload, h, sourceId, loc, { force: opts.force, limits: opts.limits, outOfTime, keepOnTimeout, softTimeMs, jobTimeMs: opts.timeoutMs, worker: opts.worker }))
   }

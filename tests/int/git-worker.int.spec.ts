@@ -407,6 +407,64 @@ describe('hostile pointer files and refs', () => {
   })
 })
 
+describe('what a read may send back', () => {
+  it('caps the characters of changed paths, drops ids that are not ids, and ignores a huge origin URL', async () => {
+    const dir = await repo('junk')
+    const blob = await git.writeBlob({ fs, dir, blob: Buffer.from('x') })
+    const names = Array.from({ length: 50 }, (_, i) => `${String(i).padStart(3, '0')}${'n'.repeat(200)}`)
+    const tree = await git.writeTree({ fs, dir, tree: names.map((p) => ({ mode: '100644', path: p, oid: blob, type: 'blob' as const })) })
+    const who = 'T <t@example.invalid> 1700000000 +0000'
+    const tip = writeLoose(dir, 'commit', Buffer.from(`tree ${tree}\nparent ${'z'.repeat(50_000)}\nauthor ${who}\ncommitter ${who}\n\njunk\n`))
+    setRef(dir, 'refs/heads/main', tip)
+    fs.appendFileSync(path.join(dir, '.git', 'config'), `[remote "origin"]\n\turl = https://github.com/a/${'a'.repeat(100_000)}\n`)
+    const h = gitHandle(sourceFor(dir))
+    const [loc] = await detectRepos(h)
+    const refs = await readRefs(h, loc)
+    expect(refs.originUrl).toBeNull()
+    const snap = await readRepo(h, loc, { refs, limits: { maxPathCharsTotal: 1000 } })
+    expect(snap.commits[0].parents).toEqual([])
+    expect(snap.commits[0].changedPaths.join('').length).toBeLessThanOrEqual(1000)
+    expect(snap.commits[0].changedPaths.length).toBeGreaterThan(0)
+    expect(snap.truncated).toBe(true)
+  })
+})
+
+describe('a repo that only gets the end of a job', () => {
+  it('is not marked as read when an earlier repo used the time and failed', async () => {
+    const top = path.join(root, 'two-repos')
+    const first = path.join(top, 'a')
+    const second = path.join(top, 'b')
+    for (const d of [first, second]) await git.init({ fs, dir: d, defaultBranch: 'main' })
+    writePack(path.join(first, '.git'), [loopEntry()])
+    setRef(first, 'refs/tags/loop', LOOP)
+    const tree = await git.writeTree({ fs, dir: second, tree: [] })
+    let parent: string[] = []
+    for (let i = 0; i < 400; i++) {
+      parent = [await git.writeCommit({ fs, dir: second, commit: { tree, parent, message: `c${i}`, author: person, committer: person } })]
+    }
+    setRef(second, 'refs/heads/main', parent[0])
+    // A clock that jumps once the first repo has failed, leaving the second a sliver of the job.
+    let late = false
+    const clock = () => (late ? 995 : 0)
+    const original = payload.create.bind(payload)
+    payload.create = (async (args: Parameters<typeof original>[0]) => {
+      const made = await original(args)
+      if ((args as { collection: string }).collection === 'git-repos') late = true
+      return made
+    }) as typeof payload.create
+    try {
+      const results = await sync(top, '112', { timeoutMs: 1000, now: clock, worker: { refsTimeoutMs: 1500 } })
+      expect(results[0]).toMatchObject({ rootRelPath: 'a', scanned: false })
+      expect(results[1]).toMatchObject({ rootRelPath: 'b', timedOut: true })
+    } finally {
+      payload.create = original
+    }
+    const b = (await payload.find({ collection: 'git-repos', where: { and: [{ sourceId: { equals: '112' } }, { rootRelPath: { equals: 'b' } }] } })).docs[0]
+    expect(b.lastScanAt ?? null).toBeNull()
+    expect(b.refsHash ?? null).toBeNull()
+  }, 120_000)
+})
+
 describe('a worker that is missing', () => {
   it('is an error that blames no repository', async () => {
     const fx = await buildGitFixture()

@@ -96,6 +96,10 @@ export function gitFs(source: FolderSource): GitFs {
     async readFile(p, opts) {
       const abs = await allow(p)
       if (isCodeFile(path.basename(/* turbopackIgnore: true */ abs))) throw fail('EACCES', 'code files are never read')
+      // A named pipe or device would hold the read for ever (its size reads as 0). A folder is left
+      // to readFile, whose own error isomorphic-git expects.
+      const kind = await fs.promises.stat(/* turbopackIgnore: true */ abs)
+      if (!kind.isFile() && !kind.isDirectory()) throw fail('EACCES', 'not a regular file')
       return fs.promises.readFile(/* turbopackIgnore: true */ abs, opts as never)
     },
     async readdir(p, opts) {

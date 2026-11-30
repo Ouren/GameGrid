@@ -127,7 +127,7 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
         <Text fw={600}>{place}</Text>
         {repo.scanFailure ? (
           <Badge variant="light" color="red" data-testid="git-read-failed">
-            History not read: {FAILURE_TEXT[repo.scanFailure.reason ?? ''] ?? 'it could not be read'}
+            {repo.lastScanAt ? 'History not updated' : 'History not read'}: {FAILURE_TEXT[repo.scanFailure.reason ?? ''] ?? 'it could not be read'}
           </Badge>
         ) : null}
         {!repo.lastScanAt && !repo.scanFailure ? (
