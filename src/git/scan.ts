@@ -10,8 +10,11 @@ import type { PromiseFsClient } from 'isomorphic-git'
 
 import { listRefs } from './refs'
 import { readHead } from './repo'
-import { DEFAULT_GIT_LIMITS, MAX_OBJECT_BYTES, MAX_PARENTS, MAX_QUEUE } from './types'
+import { DEFAULT_GIT_LIMITS, MAX_OBJECT_BYTES, MAX_PARENTS, MAX_QUEUE, MAX_URL_CHARS } from './types'
 import type { GitFsHandle, GitLimits, RepoLocation, RepoSnapshot, ScannedCommit } from './types'
+
+/** isomorphic-git hands on whatever text follows "parent" or "object", so ids are checked before they are kept. */
+const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 
 export class GitReadError extends Error {
   constructor(readonly kind: 'corrupt' | 'unsupported', message: string) {
@@ -86,8 +89,10 @@ async function changedPaths(
   tree: string,
   parentTree: string | null,
   cap: number,
+  charCap: number,
   outOfTime: () => boolean,
-): Promise<{ paths: string[]; truncated: boolean }> {
+): Promise<{ paths: string[]; chars: number; truncated: boolean }> {
+  let chars = 0
   const paths: string[] = []
   let truncated = false
   const entries = async (oid: string | null): Promise<Tree> => {
@@ -112,15 +117,18 @@ async function changedPaths(
         return
       }
       if (x?.type === 'blob' || y?.type === 'blob') {
-        if (paths.length >= cap) truncated = true // added, removed, changed, or type swapped
-        else paths.push(path)
+        if (paths.length >= cap || chars + path.length > charCap) truncated = true // added, removed, changed, or type swapped
+        else {
+          paths.push(path)
+          chars += path.length
+        }
       }
       const [from, to] = [x?.type === 'tree' ? x.oid : null, y?.type === 'tree' ? y.oid : null]
       if (from !== null || to !== null) await visit(from, to, path + '/')
     }
   }
   await visit(parentTree, tree, '')
-  return { paths, truncated }
+  return { paths, chars, truncated }
 }
 
 export interface RepoRefs {
@@ -155,7 +163,8 @@ export async function readRefs(h: GitFsHandle, loc: RepoLocation): Promise<RepoR
       if (t.peeled === undefined) {
         try {
           await assertParsable(c, t.oid)
-          target = (await git.readTag({ ...c, oid: t.oid })).tag.object // annotated tag: point at the commit
+          const named = (await git.readTag({ ...c, oid: t.oid })).tag.object // annotated tag: point at the commit
+          if (OBJECT_ID.test(named)) target = named
         } catch {
           /* lightweight tag */
         }
@@ -172,6 +181,7 @@ export async function readRefs(h: GitFsHandle, loc: RepoLocation): Promise<RepoR
     } catch {
       /* no config */
     }
+    if (originUrl !== null && (typeof originUrl !== 'string' || originUrl.length > MAX_URL_CHARS)) originUrl = null
     // packedHash covers refs past the cap too, so a change to one of those is still noticed.
     const refsHash = createHash('sha1')
       .update(
@@ -254,6 +264,7 @@ export async function readRepo(
     let truncated = refs.tooManyRefs
     let timedOut = false
     let pathsLeft = lim.maxPathsTotal
+    let charsLeft = lim.maxPathCharsTotal
     const load = async (oid: string): Promise<CommitData> => {
       await assertParsable(c, oid)
       const { commit } = await git.readCommit({ ...c, oid })
@@ -299,7 +310,7 @@ export async function readRepo(
         }
         seen.add(oid)
         taken++
-        const parents = commit.parent.slice(0, MAX_PARENTS)
+        const parents = commit.parent.slice(0, MAX_PARENTS).filter((p) => OBJECT_ID.test(p))
         if (parents.length < commit.parent.length) truncated = true
         for (const parent of parents) {
           if (seen.has(parent) || queued.has(parent)) continue // already walked or waiting
@@ -316,11 +327,12 @@ export async function readRepo(
           }
         }
         if (known.has(oid)) continue
-        let diff = { paths: [] as string[], truncated: false }
+        let diff = { paths: [] as string[], chars: 0, truncated: false }
         try {
           const parentTree = parents[0] ? (trees.get(parents[0]) ?? (await load(parents[0])).tree) : null
-          diff = await changedPaths(c, memo, commit.tree, parentTree, Math.min(lim.maxPathsPerCommit, pathsLeft), outOfTime)
+          diff = await changedPaths(c, memo, commit.tree, parentTree, Math.min(lim.maxPathsPerCommit, pathsLeft), charsLeft, outOfTime)
           pathsLeft -= diff.paths.length
+          charsLeft -= diff.chars
         } catch (e) {
           if (e instanceof TimeUp) {
             timedOut = true // left out whole, so a later read diffs it properly

@@ -15,7 +15,6 @@ import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
 import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importItems, linkTask, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
-import { OutboxBusyError } from './sync/removal'
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
@@ -54,7 +53,6 @@ async function guard(run: () => Promise<Response>): Promise<Response> {
       return await run()
     } catch (e) {
       if (e instanceof SyncError) throw new HttpError(e.message, e.status)
-      if (e instanceof OutboxBusyError) throw new HttpError(e.message, 409)
       if (e instanceof ProviderError) {
         if (e.kind === 'unauthorized' || e.kind === 'not_configured') throw new HttpError('Sign in to GitHub again.', 409)
         if (e.kind === 'rate_limited') throw new HttpError('GitHub asked us to wait. Try again in a minute.', 429)

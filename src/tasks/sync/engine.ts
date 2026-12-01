@@ -17,7 +17,6 @@ import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { ProviderError } from '../providers/types'
 import type { BrokerAccount, ItemError, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
-import { releaseOutbox } from './removal'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -743,7 +742,6 @@ export async function unlinkTask(payload: Payload, taskId: number, profileId?: n
   const task = await one(payload, 'tasks', { id: { equals: taskId } })
   const item = await one(payload, COLLECTIONS.items, { id: { equals: idOf(link.remoteItem) } })
   await inTransaction(payload, async (req) => {
-    await releaseOutbox(payload, req, { tasks: [taskId], links: [link.id] })
     await payload.delete({ collection: COLLECTIONS.links as never, id: link.id, req })
     if (task) {
       await withContext(req, profileId != null ? { ggProfileId: profileId } : {}, () =>
@@ -842,12 +840,6 @@ async function dropLinksAndMirror(payload: Payload, req: PayloadRequest, conn: D
   const itemById = new Map(items.map((i) => [i.id, i]))
   const links: Doc[] = []
   for (const part of chunked(items.map((i) => i.id), 400)) links.push(...(await find(payload, COLLECTIONS.links, { remoteItem: { in: part } }, req)))
-  // Two-way sync (design §2.7): checked and discarded before anything is removed.
-  await releaseOutbox(payload, req, {
-    ...(repo ? { repos: { connection: conn.id, repoIds: reposOf(conn).filter((r) => r.fullName === repo).map((r) => r.repoId) } } : { connection: conn.id }),
-    tasks: links.map((l) => idOf(l.task) as number),
-    links: links.map((l) => l.id),
-  })
   let unlinked = 0
   for (const part of chunked(links, 400)) {
     for (const link of part) {

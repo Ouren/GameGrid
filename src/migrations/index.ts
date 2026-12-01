@@ -22,7 +22,8 @@ import * as migration_20261126_012300_commit_refs_ggt from './20261126_012300_co
 import * as migration_20261126_025651_task_links_item_unique from './20261126_025651_task_links_item_unique';
 import * as migration_20261126_053213_task_links_error_kind from './20261126_053213_task_links_error_kind';
 import * as migration_20261126_065515_remote_items_body_doc from './20261126_065515_remote_items_body_doc';
-import * as migration_20261127_111738_two_way_sync from './20261127_111738_two_way_sync';
+import * as migration_20261130_183439_git_scan_failure from './20261130_183439_git_scan_failure';
+import * as migration_20261201_120000_two_way_sync from './20261201_120000_two_way_sync';
 
 export const migrations = [
   {
@@ -146,8 +147,13 @@ export const migrations = [
     name: '20261126_065515_remote_items_body_doc',
   },
   {
-    up: migration_20261127_111738_two_way_sync.up,
-    down: migration_20261127_111738_two_way_sync.down,
-    name: '20261127_111738_two_way_sync'
+    up: migration_20261130_183439_git_scan_failure.up,
+    down: migration_20261130_183439_git_scan_failure.down,
+    name: '20261130_183439_git_scan_failure',
+  },
+  {
+    up: migration_20261201_120000_two_way_sync.up,
+    down: migration_20261201_120000_two_way_sync.down,
+    name: '20261201_120000_two_way_sync'
   },
 ];

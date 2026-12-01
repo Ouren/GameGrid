@@ -1,24 +1,20 @@
 /**
  * A fake of main's GitHub writer (src/github/writeOps.ts; docs/integrations/github-two-way-sync.md
- * §7.1, §7.6) over the same in-memory repos as FakeGithubBroker, so a test can send a write and
- * read back what landed. No network, no tokens, no real names. It does what GitHub does and what
- * main promises:
- *  - a key it has seen is refused (main's sent-keys record);
- *  - without push access, labels, milestone and assignees are silently dropped (GitHub, §6.1);
- *  - a comment to a locked issue is refused as `locked`;
+ * revision 7) over the same in-memory repos as FakeGithubBroker, so a test can write and read back what
+ * landed. No network, no tokens, no real names. It does what GitHub does and what main promises:
+ *  - main reads the field first, and answers `conflict` without a window when it differs from `expected`;
+ *  - the person's answer in main's window is `decide` (Send by default; Cancel, or the window expiring);
+ *  - main reads again just before the write: a change in between is a `conflict` too (`afterWindow`
+ *    runs between the window and that read; `afterMainRead` between that read and the write: the gap);
+ *  - writes only to granted repos (the repo grant is the whole limit);
+ *  - without push access, labels and assignees are silently dropped (GitHub, §3.4);
  *  - a label the repo doesn't have is refused as `label-gone`, so no add ever creates one;
- *  - an assignee GitHub won't take is silently skipped;
  *  - a removal of what's already gone is success;
- *  - `forced` outcomes come first, including "it landed but no answer came" (`unknown-landed`).
- *  - B2 (§7.6): main reads the field just before the write, and refuses `changed-since-approval`
- *    (with its read as `current`) when that differs from the request's `expected` (b2Matches);
- *  - a sent write carries `before`, main's read, also through status(key) until ack(key) and the
- *    keep period end (dropBefore stands in for that end).
- * `read(req)` is GameGrid's own read just before sending, for building `expected`. `afterMainRead`
- * runs between main's read and the write: a test changes GitHub there to make the race of §5.4.
+ *  - `forced` outcomes come first: offline, signed-out, busy, rate-limited, and a lost answer after
+ *    the write landed (`lost-landed`) or before it (`lost-unsent`), or a read-back that fails (`unverified`).
  */
 import {
-  b2Matches,
+  matchesExpected,
   fieldOf,
   normalState,
   parseWriteRequest,
@@ -27,50 +23,52 @@ import {
   type GitHubWriterLike,
   type WriteOutcome,
   type WriteRequest,
-  type WriteStatus,
+  type WriteState,
 } from '@/github/writeOps'
 
 import type { FakeGithubBroker, MockIssue, MockRepo } from './fakeGithubBroker'
 
-export type ForcedWrite = 'unknown-landed' | 'unknown-lost' | 'not-sent-network' | 'rate-limited' | 'signed-out' | 'moved' | 'rejected' | 'no-permission'
+export type ForcedWrite = 'offline' | 'signed-out' | 'busy' | 'rate-limited' | 'lost-landed' | 'lost-unsent' | 'unverified'
 
 export class FakeGithubWriter implements GitHubWriterLike {
-  /** Every request that reached GitHub, in order, for assertions such as "one create, never two". */
-  log: { key: string; op: string }[] = []
+  /** Every write that reached GitHub, in order, for assertions such as "one create, never two". */
+  log: { op: string; number?: number }[] = []
   /** Outcomes to force on the next writes, first in first out. */
   forced: ForcedWrite[] = []
-  /** Runs after main's read and B2 check, before the write: change GitHub here to make the race. */
+  /** The person's answer in main's window. */
+  decide: 'send' | 'cancel' | 'expire' = 'send'
+  /** How many windows main opened. */
+  windows = 0
+  /** Runs after the person clicked Send, before main's last read. */
+  afterWindow?: (req: WriteRequest) => void
+  /** Runs after main's last read, before the write: the gap GitHub leaves open. */
   afterMainRead?: (req: WriteRequest) => void
-  /** Keys the server has acknowledged (ack). */
-  acked = new Set<string>()
-  private keys = new Map<string, WriteStatus>()
+  stopped = false
+  /** Granted repo ids. */
+  granted = new Set<number>()
   private tick = 0
 
   constructor(private readonly broker: FakeGithubBroker) {}
 
   private now(): string {
-    return new Date(Date.UTC(2026, 10, 27, 12, 0, this.tick++)).toISOString()
+    return new Date(Date.UTC(2026, 11, 1, 12, 0, this.tick++)).toISOString()
   }
 
-  async status(key: string): Promise<WriteStatus> {
-    return this.keys.get(key) ?? { kind: 'none' }
+  async requestGrant(_accountId: string, repoIds: number[]) {
+    if (this.decide !== 'send') return { granted: false }
+    for (const id of repoIds) this.granted.add(id)
+    return { granted: true }
   }
 
-  async ack(key: string): Promise<void> {
-    if (this.keys.has(key)) this.acked.add(key)
+  async revoke(_accountId: string, repoId?: number) {
+    for (const id of repoId === undefined ? [...this.granted] : [repoId]) this.granted.delete(id)
   }
 
-  /** Main's keep period has ended: status(key) no longer carries `before`. */
-  dropBefore(key: string): void {
-    const s = this.keys.get(key)
-    if (s && (s.kind === 'sent' || s.kind === 'unknown')) {
-      const rest: Record<string, unknown> = { ...s }
-      delete rest.before
-      this.keys.set(key, rest as WriteStatus)
-    }
+  async state(): Promise<WriteState> {
+    return { stopped: this.stopped, repoIds: [...this.granted] }
   }
 
-  /** The op's field as GitHub holds it now; null for an op with no field, or no such issue. */
+  /** The op's field as GitHub holds it now (raw); null for a create, or no such issue. */
   read(req: Pick<WriteRequest, 'op' | 'args'>): FieldValue | null {
     const field = fieldOf(req.op)
     const repo = this.repoOf(req as WriteRequest)
@@ -83,8 +81,6 @@ export class FakeGithubWriter implements GitHubWriterLike {
         return { body: issue.body ?? '' }
       case 'state':
         return normalState(issue.state ?? 'open', issue.state_reason)
-      case 'milestone':
-        return { milestone: issue.milestone ? (repo.milestones?.find((m) => m.title === issue.milestone)?.number ?? null) : null }
       case 'labels':
         return { labels: [...(issue.labels ?? [])] }
       case 'assignees':
@@ -97,50 +93,46 @@ export class FakeGithubWriter implements GitHubWriterLike {
     try {
       req = parseWriteRequest(raw)
     } catch {
-      return { kind: 'refused', reason: 'invalid' }
-    }
-    if (this.keys.has(req.key)) return { kind: 'refused', reason: 'key-seen' }
-    const repo = this.repoOf(req)
-    if (!repo) return { kind: 'not_sent', error: 'gone' }
-    // Main's own read just before the write, and B2.
-    const before = this.read(req)
-    if (fieldOf(req.op) !== null && before !== null && !b2Matches(req, before)) {
-      this.keys.set(req.key, { kind: 'not_sent' })
-      return { kind: 'refused', reason: 'changed-since-approval', current: before }
+      return { kind: 'not_sent', reason: 'invalid' }
     }
     const forced = this.forced.shift()
-    switch (forced) {
-      case 'not-sent-network':
-      case 'rejected':
-      case 'no-permission':
-        this.keys.set(req.key, { kind: 'not_sent' })
-        return { kind: 'not_sent', error: forced === 'not-sent-network' ? 'network' : forced }
-      case 'rate-limited':
-        this.keys.set(req.key, { kind: 'not_sent' })
-        return { kind: 'rate_limited', retryAt: this.now() }
-      case 'signed-out':
-        this.keys.set(req.key, { kind: 'not_sent' })
-        return { kind: 'signed_out' }
-      case 'moved':
-        this.keys.set(req.key, { kind: 'not_sent' })
-        return { kind: 'moved' }
-      case 'unknown-lost':
-        // The request never reached GitHub, but the caller can't know that. Main had read the field.
-        this.keys.set(req.key, { kind: 'unknown', before })
-        return { kind: 'unknown_outcome' }
+    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy') return { kind: 'not_sent', reason: forced }
+    if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
+    if (this.stopped) return { kind: 'not_sent', reason: 'stopped' }
+    const repo = this.repoOf(req)
+    if (!repo) return { kind: 'not_sent', reason: 'not-found' }
+    if (!this.granted.has(repo.id)) return { kind: 'not_sent', reason: 'no-grant' }
+    const number = (req.args as { number?: number }).number
+    if (number !== undefined) {
+      const issue = repo.issues.find((i) => i.number === number)
+      if (!issue || issue.fate === 'gone') return { kind: 'not_sent', reason: 'not-found' }
+      if (issue.fate === 'moved') return { kind: 'not_sent', reason: 'moved' }
+      if (issue.pull) return { kind: 'not_sent', reason: 'invalid' } // main refuses pull requests
     }
+    // Main reads first: a known conflict never opens a window.
+    const first = this.read(req)
+    if (fieldOf(req.op) !== null && first !== null && !matchesExpected(req, first)) return { kind: 'conflict', current: first }
+    this.windows++
+    if (this.decide === 'cancel') return { kind: 'not_sent', reason: 'cancelled' }
+    if (this.decide === 'expire') return { kind: 'not_sent', reason: 'expired' }
+    this.afterWindow?.(req)
+    // Main's last read, just before the write.
+    const before = this.read(req)
+    if (fieldOf(req.op) !== null && before !== null && !matchesExpected(req, before)) return { kind: 'conflict', current: before }
+    if (forced === 'lost-unsent') return { kind: 'unknown', ...(before ? { current: before } : {}) }
     this.afterMainRead?.(req)
     const result = this.apply(repo, req, before)
-    if (result.kind !== 'sent') {
-      this.keys.set(req.key, { kind: 'not_sent' })
-      return result
+    if (result.kind !== 'sent') return result
+    this.log.push({ op: req.op, number: result.applied.number })
+    if (forced === 'lost-landed') {
+      const after = this.read({ op: req.op, args: { ...(req.args as object), number: result.applied.number } as never })
+      return { kind: 'unknown', ...(after ? { current: after } : {}) }
     }
-    this.log.push({ key: req.key, op: req.op })
-    this.keys.set(req.key, result)
-    return forced === 'unknown-landed' ? { kind: 'unknown_outcome' } : result
+    if (forced === 'unverified') return { ...result, applied: { unverified: true } }
+    return result
   }
 
-  private repoOf(req: WriteRequest): MockRepo | undefined {
+  private repoOf(req: Pick<WriteRequest, 'args'>): MockRepo | undefined {
     const id = (req.args as { repoId?: number }).repoId
     return [...this.broker.repos.values()].find((r) => r.id === id)
   }
@@ -149,14 +141,15 @@ export class FakeGithubWriter implements GitHubWriterLike {
     return repo.labels ?? [...new Set(repo.issues.flatMap((i) => i.labels ?? []))]
   }
 
-  private applied(repo: MockRepo, issue: MockIssue): Applied {
+  private applied(issue: MockIssue): Applied {
     return {
       number: issue.number,
       title: issue.title,
+      body: issue.body ?? '',
       state: issue.state ?? 'open',
+      stateReason: issue.state_reason ?? null,
       labels: [...(issue.labels ?? [])],
       assignees: [...(issue.assignees ?? [])],
-      milestone: issue.milestone ? (repo.milestones?.find((m) => m.title === issue.milestone)?.number ?? null) : null,
     }
   }
 
@@ -166,28 +159,22 @@ export class FakeGithubWriter implements GitHubWriterLike {
     const findLabel = (name: unknown) => this.labelsOf(repo).find((x) => x.toLowerCase() === String(name).toLowerCase())
     if (req.op === 'issue.create') {
       const labels = a.labels as string[]
-      if (labels.some((l) => !findLabel(l))) return { kind: 'refused', reason: 'label-gone' }
+      if (labels.some((l) => !findLabel(l))) return { kind: 'not_sent', reason: 'label-gone' }
       const number = Math.max(0, ...repo.issues.map((i) => i.number)) + 1
-      const milestone = a.milestone === null ? null : (repo.milestones?.find((m) => m.number === a.milestone)?.title ?? null)
       const issue: MockIssue = {
         number,
         title: a.title as string,
         body: a.body as string,
         state: 'open',
-        // Without push access these are silently dropped (§6.1).
+        // Without push access these are silently dropped.
         labels: repo.noPush ? [] : labels.map((l) => findLabel(l)!),
         assignees: repo.noPush ? [] : (a.assignees as string[]).filter(canAssign),
-        milestone: repo.noPush ? null : milestone,
         updated_at: this.now(),
       }
       repo.issues.push(issue)
-      return { kind: 'sent', applied: this.applied(repo, issue), before: null }
+      return { kind: 'sent', applied: this.applied(issue), before: null }
     }
-    const issue = repo.issues.find((i) => i.number === a.number)
-    if (!issue || issue.fate === 'gone') return { kind: 'not_sent', error: 'gone' }
-    if (issue.fate === 'moved') return { kind: 'moved' }
-    if (issue.pull) return { kind: 'refused', reason: 'invalid' } // main refuses pull requests (Czar B2)
-    let commentId: number | undefined
+    const issue = repo.issues.find((i) => i.number === a.number)!
     switch (req.op) {
       case 'issue.setTitle':
         issue.title = a.title as string
@@ -199,12 +186,9 @@ export class FakeGithubWriter implements GitHubWriterLike {
         issue.state = a.state as 'open' | 'closed'
         issue.state_reason = (a.stateReason as string | null) ?? (a.state === 'open' ? 'reopened' : null)
         break
-      case 'issue.setMilestone':
-        if (!repo.noPush) issue.milestone = a.milestone === null ? null : (repo.milestones?.find((m) => m.number === a.milestone)?.title ?? issue.milestone)
-        break
       case 'issue.labels.add': {
         const name = findLabel(a.label)
-        if (!name) return { kind: 'refused', reason: 'label-gone' }
+        if (!name) return { kind: 'not_sent', reason: 'label-gone' }
         if (!repo.noPush && !(issue.labels ?? []).some((x) => x.toLowerCase() === name.toLowerCase())) issue.labels = [...(issue.labels ?? []), name]
         break
       }
@@ -218,14 +202,10 @@ export class FakeGithubWriter implements GitHubWriterLike {
       case 'issue.assignees.remove':
         if (!repo.noPush) issue.assignees = (issue.assignees ?? []).filter((x) => x !== a.login)
         break
-      case 'issue.comment.create':
-        if (repo.locked?.includes(issue.number)) return { kind: 'not_sent', error: 'locked' }
-        commentId = 5000 + this.log.length + 1
-        break
       default:
-        return { kind: 'refused', reason: 'invalid' }
+        return { kind: 'not_sent', reason: 'invalid' }
     }
     issue.updated_at = this.now()
-    return { kind: 'sent', applied: { ...this.applied(repo, issue), ...(commentId ? { commentId } : {}) }, before }
+    return { kind: 'sent', applied: this.applied(issue), before }
   }
 }
