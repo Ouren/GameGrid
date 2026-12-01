@@ -1,5 +1,7 @@
 # Step 5 contract: metadata, thumbnails, glTF tags
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/analysis.md](../architecture/analysis.md), [docs/architecture/storage.md](../architecture/storage.md). Where they differ, the code and the architecture page win.
+
 The lead (main session) owns this file; propose changes to the lead, don't edit it. Branch: `v1/step-5-analysis`. Dependencies already installed: exifr 7.1.3, @gltf-transform/core, functions and extensions 4.5.1, sharp 0.35.5. No other installs.
 
 ## Who writes what

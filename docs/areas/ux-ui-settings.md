@@ -1,5 +1,7 @@
 # Area: UX/UI, preferences and settings
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/prefs-and-profiles.md](../architecture/prefs-and-profiles.md), [docs/architecture/frontend.md](../architecture/frontend.md). Where they differ, the code and the architecture page win.
+
 Design spec only: no code, nothing installed. Anything marked **proposed** is a recommendation, not an owner decision. Parent doc: [ux-ui.md](ux-ui.md) (sections 5.10 Settings and 8 Accessibility). Colors, palettes, tokens and theme internals live in [ux-ui-theme.md](ux-ui-theme.md) (written by a sibling session). This doc says *which* theme the user picked, never what it looks like.
 
 ## 1. Goals and non-goals

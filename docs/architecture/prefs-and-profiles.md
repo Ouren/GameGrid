@@ -1,0 +1,78 @@
+# Preferences and profiles
+
+Per-profile preferences (theme, density, motion, file browser, saved views, highlights, panel layout and more): one JSON document on the profile row, parsed by one schema, loaded on the server before first paint and saved from the client. Checked against the code at commit 07211b7 (2026-11-30).
+
+## Main files and entry points
+
+| File | What it does | Who calls it |
+|---|---|---|
+| `src/prefs/schema.ts` | `prefsSchema`, `DEFAULT_PREFS`, `parsePrefs()` (never throws), `validatePreferences()` (for the collection hook), `setPref()`, `resetSection()` | `PrefsProvider.tsx`, `src/collections/Profiles.ts`, `src/app/(frontend)/layout.tsx` |
+| `src/prefs/PrefsProvider.tsx` | Client context: `usePrefs()` gives `prefs`, `set`, `reset`, `replaceAll`, `saveError`. Owns the `MantineProvider`. Defines `window.ggFlushPrefs` | `layout.tsx`; `usePrefs()` in many `src/components/app/*` |
+| `src/prefs/storage.ts` | `savePrefs()`: `PATCH /api/profiles/:id` with the full document, `keepalive: true`; returns false on failure | `PrefsProvider.tsx` |
+| `src/prefs/saveQueue.ts` | `createSaveQueue()`: one save at a time, latest wins, `drain()` retries a last failed save once | `PrefsProvider.tsx` |
+| `src/prefs/flushRegistry.ts` | `registerFlush()`, `runFlushHooks()`: delayed writers that must save on quit | `src/components/app/SplitPane.tsx`, `src/components/preview/quake/useFly.ts`; run by `ggFlushPrefs` |
+| `src/prefs/filterState.ts` | The stacked filter in the URL (`readFilter()`, `writeFilter()`, `readTaskFilter()`), group-by keys, saved-view schemas (`savedViewSchema`, `taskViewSchema`), `cleanViews()` | Browser and task UI; `schema.ts` |
+| `src/components/app/SettingsForm.tsx` | The settings page sections, including export, import and reset all through `replaceAll()` | `src/app/(frontend)/settings/page.tsx` |
+| `src/prefs/theme.ts` | The Mantine theme object (plain data) | `PrefsProvider.tsx` |
+| `src/profiles/index.ts` | `getCurrentProfile()`, `readProfileCookie()`, `profileCookie()`, `listProfiles()` | `layout.tsx`, `src/app/(frontend)/profiles/current/route.ts`, review and publish routes, `src/tasks/http.ts`, `src/model/notes.ts` |
+| `src/collections/Profiles.ts` | The `profiles` collection and its hooks | Payload |
+
+## The profiles collection
+
+`profiles` has `name` (unique, trimmed, 1 to 60), `color` (`#rrggbb`, default `#4c6ef5`), `preferences` (JSON) and `recentItems` (JSON, cut to `MAX_RECENT_ITEMS` = 50). Access is open; there are no passwords, because a profile is a convenience, not a security boundary. `beforeValidate` runs `assertViewLimits()` on the raw preferences first, then `validatePreferences()`. `beforeDelete` refuses to delete the last profile. The collection pattern is described in [data-model.md](data-model.md).
+
+## How data flows
+
+1. **Which profile.** `getCurrentProfile()` reads the `gg_profile` cookie (digits only, up to 15). A missing or stale cookie falls back to the first profile by id. With none, it creates "Default" once, even under parallel first requests (`ensureFirstProfile()`). `POST /profiles/current` switches and `profileCookie()` sets the cookie: one year, `SameSite=Lax`, `HttpOnly`.
+2. **First paint.** `src/app/(frontend)/layout.tsx` loads the profile, runs `parsePrefs()`, and writes `data-mantine-color-scheme`, `data-density` and `data-motion` on `<html>` on the server. Any error falls back to defaults, so preferences never stop the app from starting.
+3. **In the client.** `PrefsProvider` keeps the parsed document in state. `set(section, value)` calls `setPref()`, which shallow-merges into an object section and re-parses the whole document. The provider then pushes to the save queue. It also sets `data-density` and `data-motion` (`reduce` or `full`, using `prefers-reduced-motion` when motion is `system`).
+4. **Saving.** The queue sends the full document through `savePrefs()`. A change during a save is sent right after. A failed save sets `saveError`; the value stays in memory and goes out with the next change.
+5. **On the server.** The `profiles` hook refuses over-limit views, then normalises: bad fields reset to their default, unknown keys dropped.
+6. **Quitting.** `electron/main.ts` `saveBeforeClose()` calls `window.ggFlushPrefs()`, waiting at most `SAVE_ON_CLOSE_MS` = 5000. That runs the flush hooks (panel sizes, fly speed), then `drain()`s the queue.
+
+## Schema contents
+
+`prefsSchema` sections: `version` (`PREFS_VERSION` = 1), `appearance.theme` (`light`, `dark`, `system`), `density` (`compact`, `comfortable`, `spacious`), `motion` (`system`, `reduce`, `allow`), `currentProject` (positive integer or null), `units` (length `m`/`cm`/`mm`/`in`/`ft`, file size `iec`/`si`), `diagnostics.debugLogging`, `naming.presets`, `fileBrowser` (layout, `thumbSize` clamped 96 to 320, sort, `showTree`, `savedViews`), `layout` (four regions with bounds in `LAYOUT_BOUNDS`), `highlights`, and `viewport` (parsed by `src/preview/viewport.ts`). Every field has a default and a `.catch`, so one bad value never resets the rest.
+
+## Invariants and limits
+
+- The profile row on the server is the only source of truth. There is no `localStorage` copy: the local server gets a new port, so a new origin, at every launch (`storage.ts`).
+- `MAX_PREFS_BYTES` = 64 * 1024, measured as `JSON.stringify(input).length`. A non-object or larger document is refused.
+- Saved views: `MAX_SAVED_VIEWS` = 50 refused on the server (`src/model/limits.ts`); `cleanViews()` also caps at `MAX_VIEWS` = 50, drops invalid views and duplicate ids, and keeps names unique within a kind (files or tasks, ignoring case). File and task views share the one list of 50.
+- Filters: at most `MAX_FILTER_CLAUSES` = 20 per view (refused on the server); URL reading drops invalid clauses and stops at 20.
+- Highlights: at most `MAX_HIGHLIGHT_RULES` = 20 kept, unique ids. Naming presets: `MAX_NAMING_PRESETS` = 50, names 1 to 60, unique ignoring case.
+- Nothing in the schema may hold a path, token or secret (comment in `schema.ts`). `filterState.ts` saved views may hold a `folder` (up to 500 characters), which is a root-relative folder **(unverified that it is always relative)**.
+- Writes to `/api/profiles` need a same-origin request (`src/proxy.ts`).
+
+## How it is tested
+
+- `tests/int/prefs.int.spec.ts` (schema), `prefs-save-queue.int.spec.ts`, `prefs-flush-registry.int.spec.ts`, `filter-state.int.spec.ts`, `saved-views-menu.int.spec.ts`, `filters-limits.int.spec.ts`.
+- `tests/int/profiles.int.spec.ts`: first "Default" profile, cookie pinning, switching, hostile cookies, other-origin POST, preference and recent-item limits.
+- E2E: `tests/e2e/layout.e2e.spec.ts` (panel sizes saved on the profile and kept across a restart), `tests/e2e/viewport.e2e.spec.ts`.
+
+## Built versus the design in ux-ui-settings.md
+
+[../areas/ux-ui-settings.md](../areas/ux-ui-settings.md) was written before the code. Where the code differs:
+
+- **Storage.** Proposed: a per-machine `settings.json` through a `SettingsStore` in `src/storage`, with a `localStorage` first-paint cache and a `project-settings` collection. Built: one JSON document per profile in `profiles.preferences`, read on the server for first paint, no `localStorage`, no settings file. Per-project values live in `projects.settings` (`src/storage/projectSettings.ts`), not a separate collection.
+- **Modules.** Proposed `src/settings/*` and `src/keys/*` do not exist. The schema is `src/prefs/schema.ts`; the provider is `PrefsProvider` with `usePrefs()`, not `SettingsProvider`/`useSetting`.
+- **Sections.** No keyboard bindings, notifications, language, font scale or scan and thumbnail settings in the schema. Built extras the design lacks: units, diagnostics, naming presets, panel layout, highlights, viewport, current project.
+- **Motion.** Values are `system`/`reduce`/`allow` and the attribute is `data-motion`, not `reduce: system|on|off` and `data-reduce-motion`.
+- **Saving.** No 250 ms debounce: each change is sent at once through the save queue. Only panel sizes (400 ms in `SplitPane.tsx`) and fly speed delay their own save.
+- **Versioning.** `PREFS_VERSION` is 1 and there are no migrations, backups or `.corrupt` files; bad values silently fall back to defaults with no load report.
+- **Export and import.** Proposed: a file through a save dialog, a 256 KB limit, a preview with Replace or Merge, and a backup first. Built (`src/components/app/SettingsForm.tsx`, section "Export and import"): the current document shown as JSON text to copy, and a text box to paste one; Import calls `replaceAll()`, which replaces everything and resets invalid values to their defaults. Pasted text over 200,000 characters is imported as `{}`, so it resets every preference to its default. "Reset everything" also calls `replaceAll({})`, with no confirmation (its tooltip says so).
+- Section 13 of that doc (profile switch can drop a delayed change) still matches the code: `ggFlushPrefs` runs only on window close.
+
+## Known gaps
+
+- A switch or new profile reloads the page without flushing delayed writers (see above).
+- An OS sign-out or shutdown may lose a change made just before (ux-ui-settings.md §13).
+- `PATCH` replaces the whole document, so if two windows save at once, the last one wins **(unverified whether more than one window can exist)**.
+- Importing more than 200,000 characters silently becomes a reset to defaults, not a refusal (`SettingsForm.tsx`).
+
+## Related docs
+
+- [../areas/ux-ui-settings.md](../areas/ux-ui-settings.md), [../areas/ux-ui-theme.md](../areas/ux-ui-theme.md), [../areas/ux-ui.md](../areas/ux-ui.md)
+- [../contracts/review-filters-views-publishes.md](../contracts/review-filters-views-publishes.md) (§2 filters, §3 saved views), [../contracts/group-reveal-export-highlights.md](../contracts/group-reveal-export-highlights.md)
+- [../agents/concepts.md](../agents/concepts.md) (profiles, saved views and highlights)
+- [data-model.md](data-model.md), [database.md](database.md)

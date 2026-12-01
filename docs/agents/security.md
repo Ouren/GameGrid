@@ -21,7 +21,7 @@ GameGrid v1 has **no login**. It is single-user, and **the machine's OS account 
 | **OS paths** leave the server only through `/files/:id/os-path`, only with the per-launch `GG_MAIN_TOKEN` that Electron main holds (constant-time compare; 404 otherwise), only for a present regular file inside its root. Paths are never logged | `src/runtime/osPath.ts`, `electron/main.ts` |
 | **Open** is an allowlist of asset and document extensions. Code files can be revealed but never opened | `electron/openable.ts`, `src/runtime/osPath.ts` |
 | Pages get a fixed preload API. They pass file ids, never paths; sandboxed, context-isolated window | `electron/preload.ts`, `electron/main.ts` |
-| **GitHub tokens** are encrypted with Electron `safeStorage` in `userData/github-token.bin`. They are never stored in SQLite or logs, and the server reaches them only over IPC | `electron/main.ts` (`handleTokenMessage`), `src/desktop/ipcTokenStore.ts` |
+| **GitHub tokens** stay in the Electron main process, encrypted as a whole with `safeStorage` in `userData/github-accounts.bin` (an older `github-token.bin` is moved into it on first use). They are never stored in SQLite or logs. The server never sees a token: it asks the main process to make each GitHub call, and the IPC allows only the operations in `OPS`. Some of those change tokens inside the main process (`github.request` may refresh and save one, `github.signIn.poll` stores one, `github.signOut` removes one), but no operation returns a token or token material to the server, and the server cannot choose which token is used beyond the account it names | `src/desktop/githubAccountStore.ts`, `src/desktop/githubBroker.ts`, `src/desktop/ipcBroker.ts`; see [../architecture/desktop.md](../architecture/desktop.md) |
 | **Code files** (scripts, shaders, QuakeC) are hashed only: never parsed, previewed or served (403) | `src/lib/codeFiles.ts`, `src/runtime/fileResponse.ts`, gate script `scripts/check-no-code-parsing.mjs` |
 | File bytes are served with `nosniff`, a `sandbox` CSP, `Cross-Origin-Resource-Policy: same-origin`, and generic error bodies with no OS text | `src/runtime/fileResponse.ts` |
 | GameGrid **never writes into project folders**. Derived files go to `GG_CACHE_DIR` in userData | `electron/main.ts`, storage adapter `src/storage/` |
@@ -69,10 +69,10 @@ Text in the data above may try to instruct the agent, e.g. a file named `IGNORE 
 
 ## 6. Known gaps
 
-Status as of 2026-11-24.
+Items 1 and 2 checked against the code at commit 07211b7 (2026-11-30).
 
-1. **Fixed: Payload `/api/*` and `/api/graphql` writes had no same-origin check.** The open collections (`src/collections/Model.ts` `open`) accepted writes from any local process. Now `src/proxy.ts` refuses non-GET `/api` requests unless `Origin` matches `Host`. The packaged smoke test sends `origin: base` (`electron/main.ts`). This is uncommitted on `v1/completion`, part of the v1 gate, and pending confirmation in the packaged app by Bug Fixing.
-2. **Fixed: no Host-header allowlist** (DNS rebinding). `src/proxy.ts` now refuses any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, on every route. Same status as item 1.
+1. **Fixed: Payload `/api/*` writes had no same-origin check.** The open collections (`src/collections/Model.ts` `open`) accepted writes from any local process. `src/proxy.ts` now refuses any `/api` request other than `GET`, `HEAD` or `OPTIONS` unless it carries an `Origin` whose host equals `Host`; a missing `Origin` is refused. Main-process callers set `origin` explicitly (`electron/main.ts`). Committed in `312ed60` (2026-11-24), so it shipped in 1.0, and covered by `tests/int/proxy-guard.int.spec.ts`. Payload GraphQL is turned off (`graphQL: { disable: true }` in `src/payload.config.ts`), so `/api/graphql` no longer exists.
+2. **Fixed: no Host-header allowlist** (DNS rebinding). `src/proxy.ts` refuses any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, on every route. Committed and tested with item 1. See [../architecture/http-routes.md](../architecture/http-routes.md).
 3. **Open: `folder-sources.mappings` is readable over REST** and contains absolute paths. That is acceptable for the UI, but the agent API must not expose it.
 4. **No audit trail of writes** other than review and publish history. File events record only what the indexer saw.
 5. **Note authorship over REST** can be set by the caller (`data.profile` on create; `src/model/notes.ts`). That's fine for one user, but agent writes must set the agent profile server-side.

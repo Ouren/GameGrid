@@ -1,5 +1,7 @@
 # Area: Python Handler
 
+> **Status (2026-11-30): not built in 1.0.** GameGrid 1.0 runs no Python. These are scoping notes only.
+
 Owner session: Python Handler. Status: scoping (2026-11-23). Source of truth: `gamegrid-context-package.md` and `.claude/plans/v1-loop-runbook.md`.
 
 ## 1. Summary

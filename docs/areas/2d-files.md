@@ -1,5 +1,7 @@
 # Area: 2D Files
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/analysis.md](../architecture/analysis.md), [docs/architecture/preview.md](../architecture/preview.md). Where they differ, the code and the architecture page win.
+
 Owner session: 2D Files. Status: plan, no code yet. Runbook steps: **5** (metadata, thumbnails, derived tags) and **7** (sprite preview).
 
 ## 1. Scope

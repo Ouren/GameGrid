@@ -1,5 +1,7 @@
 # Area: Building / Mastering (build, packaging, release)
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/desktop.md](../architecture/desktop.md), [docs/architecture/scripts.md](../architecture/scripts.md) and [docs/installer.md](../installer.md). Where they differ, the code and the architecture page win.
+
 Owner session: Building/Mastering. Status: proposal, 2026-11-23. Nothing here is built yet.
 Sources: `gamegrid-context-package.md` (sections 2–5, 8), `.claude/plans/v1-loop-runbook.md`.
 Facts not re-verified against live docs today are marked **(verify)**.

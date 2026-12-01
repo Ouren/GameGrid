@@ -1,5 +1,7 @@
 # Contract: group by field, open/reveal, review summary export, conditional highlights
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/frontend.md](../architecture/frontend.md), [docs/architecture/data-model.md](../architecture/data-model.md), [docs/architecture/desktop.md](../architecture/desktop.md). Where they differ, the code and the architecture page win.
+
 Owner request 2026-11-24: "build the next ShotGrid proposals" = proposals 5–8 of `docs/research/shotgrid-gaps.md` (our own design). Proposal 9 (Gantt, time logs, roles, webhooks, live sessions, client sites) stays out: out of v1 by design (multi-user/cloud). The lead owns this file. Branch: `v1/shotgrid-5-8`. No new dependencies.
 
 ## Who writes what
