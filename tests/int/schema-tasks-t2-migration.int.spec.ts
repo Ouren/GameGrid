@@ -14,7 +14,7 @@ import { down as refsDown, up as refsUp } from '@/migrations/20261126_012300_com
 import { down as uniqueDown, up as uniqueUp } from '@/migrations/20261126_025651_task_links_item_unique'
 import { down as errorKindDown, up as errorKindUp } from '@/migrations/20261126_053213_task_links_error_kind'
 import { down as bodyDocDown, up as bodyDocUp } from '@/migrations/20261126_065515_remote_items_body_doc'
-import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261127_111738_two_way_sync'
+import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -147,7 +147,7 @@ describe('the tasks_t2 migration', () => {
       'remote_items -> task_links.remote_item_id CASCADE',
       'task_connections -> remote_items.connection_id CASCADE',
       'task_connections -> task_links.connection_id CASCADE',
-      // Two-way sync (20261127_111738_two_way_sync): a link takes its sync targets; outbox rows outlive their link and connection.
+      // Two-way sync (20261201_120000_two_way_sync): a link takes its sync targets; outbox rows outlive their link and connection.
       'task_connections -> task_outbox.connection_id SET NULL',
       'task_links -> task_outbox.link_id SET NULL',
       'task_links -> task_sync_targets.link_id CASCADE',

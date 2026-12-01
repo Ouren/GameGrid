@@ -9,7 +9,7 @@ import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { parseWriteRequest } from '@/github/writeOps'
-import { down, up } from '@/migrations/20261127_111738_two_way_sync'
+import { down, up } from '@/migrations/20261201_120000_two_way_sync'
 import { sendRefusal } from '@/tasks/sync/removal'
 
 import { FakeGithubBroker, type MockIssue } from '../helpers/fakeGithubBroker'

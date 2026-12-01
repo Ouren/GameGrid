@@ -8,7 +8,7 @@ import { sql } from '@payloadcms/db-sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Payload } from 'payload'
 
-import { down, up } from '@/migrations/20261127_111738_two_way_sync'
+import { down, up } from '@/migrations/20261201_120000_two_way_sync'
 
 import { FakeGithubBroker } from '../helpers/fakeGithubBroker'
 import { boot, tempDb } from '../helpers/reviewFixtures'

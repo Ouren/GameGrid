@@ -11,7 +11,7 @@ import { down as refDown, up as refUp } from '@/migrations/20261125_062447_task_
 import { up as assignFromOwner } from '@/migrations/20261125_070000_task_assignees_from_owner'
 import { down as searchDown, up as searchUp } from '@/migrations/20261125_080000_task_search'
 import { down as t2Down, up as t2Up } from '@/migrations/20261126_012229_tasks_t2'
-import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261127_111738_two_way_sync'
+import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
 
 import { boot, mkAsset, tempDb } from '../helpers/reviewFixtures'
 
