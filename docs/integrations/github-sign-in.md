@@ -90,7 +90,7 @@ GameGrid changes GitHub only when you ask for a change in the app and then confi
 
 **What it can change:** an issue's title, description, open or closed state, labels and assignees, and it can create an issue. It can't delete, lock or transfer anything, comment, or create labels or milestones.
 
-**First, you allow repositories.** In a GameGrid window you see each repository, whether it's public, and its owner type, and choose **Allow**. The App must have Issues read and write on it. Signing out, signing in again (even as yourself) or changing the Client ID removes this permission. So does a repository changing between public, internal and private.
+**First, you allow repositories.** In a GameGrid window you see each repository, whether it's public, and its owner type, and choose **Allow**. The App must have Issues read and write on it. Signing out, signing in again (even as yourself) or changing the Client ID removes this permission. So does a repository changing between public, internal and private. To stop GameGrid changing a connection's issues, turn off **Allow edits to GitHub** for it. Turning it on again needs your **Allow** in the desktop window.
 
 **Then you confirm every change.** The window shows the repository, whether it's public, the issue, the account that sends it, and the whole new text exactly as it will be sent. It says when GameGrid hasn't written to that issue before.
 

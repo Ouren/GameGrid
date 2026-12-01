@@ -23,7 +23,8 @@ const OPS = {
   'github.signIn.cancel': (b: GitHubBroker, arg: unknown) => b.cancelSignIn(arg as string),
   'github.signOut': (b: GitHubBroker, arg: unknown) => b.signOut(arg as string),
   'github.request': (b: GitHubBroker, arg: unknown) => b.request(arg as BrokerRequest),
-  // Writes. Confirming and "Stop all writing" are main's own (./githubWrites.ts).
+  // Writes. Confirming is main's own (./githubWrites.ts). The server can ask for a grant, which only
+  // main's window gives, and for a revocation, which only takes permission away.
   'github.write': async (_b: GitHubBroker, arg: unknown, w?: GithubWriter, signal?: AbortSignal): Promise<WriteOutcome> =>
     w ? w.write(arg as WriteRequest, signal) : { kind: 'not_sent', reason: 'stopped' },
   'github.grant.request': async (_b: GitHubBroker, arg: unknown, w?: GithubWriter, signal?: AbortSignal): Promise<{ granted: boolean }> => {

@@ -271,7 +271,6 @@ describe('the window lives at most ten minutes, and a late Send sends nothing', 
 
   it.each([
     ['the caller gives up', (_h: WriteHarness, caller: AbortController) => caller.abort(), 'cancelled'],
-    ['Stop all writing', (h: WriteHarness) => h.writer.stopAll(), 'stopped'],
     ['the repo is revoked', (h: WriteHarness) => void h.writer.revoke(ID, REPO_ID), 'no-grant'],
     ['the server exits', (h: WriteHarness) => h.writer.abandonPending(), 'cancelled'],
   ] as const)('sends nothing if %s after Send, during the last reads', async (_name, act, reason) => {
@@ -298,7 +297,6 @@ describe('the window lives at most ten minutes, and a late Send sends nothing', 
   })
 
   it.each([
-    ['Stop all writing', (h: WriteHarness) => h.writer.stopAll(), 'stopped'],
     ['revoking the repo', (h: WriteHarness) => h.writer.revoke(ID, REPO_ID), 'no-grant'],
     ['signing out', (h: WriteHarness) => h.broker.signOut(ID), 'signed-out'],
     ['the server exiting', (h: WriteHarness) => h.writer.abandonPending(), 'cancelled'],
@@ -454,14 +452,9 @@ describe('grants', () => {
     expect(h.gh.writes()).toHaveLength(0)
   })
 
-  it('survive a restart, and Stop all writing does too', async () => {
+  it('survive a restart', async () => {
     const h = await ready()
     expect(await h.makeWriter().state(ID)).toEqual({ stopped: false, repoIds: [REPO_ID] })
-    h.writer.stopAll()
-    expect(await h.makeWriter().state(ID)).toEqual({ stopped: true, repoIds: [] })
-    const restarted = h.makeWriter()
-    restarted.resume()
-    expect(await restarted.state(ID)).toEqual({ stopped: false, repoIds: [] })
   })
 
   it('an unreadable store refuses every write', async () => {
@@ -478,20 +471,36 @@ describe('grants', () => {
     expect(await broken.state(ID)).toEqual({ stopped: true, repoIds: [] })
   })
 
-  it('a revocation that cannot be saved still holds, in this run and after a restart', async () => {
+  it('a revocation that cannot be saved stops all writing, until every grant has been removed on disk', async () => {
     const h = await ready()
+    const disk = { broken: true }
     const writer = h.makeWriter({
       store: {
         ...h.writeStore,
-        update: () => {
-          throw new Error('disk')
+        update: (change) => {
+          if (disk.broken) throw new Error('disk')
+          return h.writeStore.update(change)
         },
       },
     })
-    await expect(writer.revoke(ID)).rejects.toThrow()
+    await expect(writer.revoke(ID, 12345)).rejects.toThrow()
     expect(await writer.write(title(h))).toEqual(no('stopped'))
-    expect(await h.makeWriter().write(title(h))).toEqual(no('stopped'))
+    expect(await writer.state(ID)).toEqual({ stopped: true, repoIds: [] })
+    expect(h.writeStore.hasStopMarker()).toBe(true)
+    // Saving works again: even the repo that wasn't asked about must be granted again.
+    disk.broken = false
+    expect(await writer.write(title(h))).toEqual(no('no-grant'))
+    expect(h.writeStore.hasStopMarker()).toBe(false)
+    expect(await writer.requestGrant(ID, [REPO_ID])).toEqual({ granted: true })
     expect(h.gh.writes()).toHaveLength(0)
+  })
+
+  it('a restart after an unsaved revocation removes every grant before anything is written', async () => {
+    const h = await ready()
+    h.writeStore.markStop()
+    expect(await h.makeWriter().state(ID)).toEqual({ stopped: false, repoIds: [] })
+    expect(h.writeStore.read().grants).toEqual([])
+    expect(h.writeStore.hasStopMarker()).toBe(false)
   })
 })
 

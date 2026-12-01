@@ -106,9 +106,6 @@ export interface GithubWriter extends GitHubWriterLike {
   /** `signal`: the caller gave up. Nothing is sent after it aborts. */
   write(req: WriteRequest, signal?: AbortSignal): Promise<WriteOutcome>
   requestGrant(accountId: string, repoIds: number[], signal?: AbortSignal): Promise<{ granted: boolean }>
-  /** Main only. "Stop all writing": revokes every grant and refuses until resume(). */
-  stopAll(): void
-  resume(): void
   /** The server process exited: whatever has not started sending is dropped. */
   abandonPending(): void
   /** For quit: refuses new calls and waits for a send in flight. false: it gave up waiting. */
@@ -240,8 +237,8 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
   let active: Active | undefined
   let draining = false
-  /** A stop or revocation that could not be saved: everything stops until resume() saves. */
-  let stopRequested = store.hasStopMarker()
+  /** A revocation that could not be saved, perhaps by an earlier run: see readable(). */
+  let unsavedRevocation = store.hasStopMarker()
   let cancels = 0
   let cancelBlockedUntil = 0
   /** When GitHub asked us to wait until, by account, on the wall clock. */
@@ -251,26 +248,34 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
   // ---------------------------------------------------------------- the store
 
-  /** null: stopped, or the store can't be read. Never treated as empty. */
+  /**
+   * null: the store can't be used, and nothing is written. Never treated as empty. After a
+   * revocation that couldn't be saved, it is used again only once every grant has been removed
+   * on disk: stricter than what was asked, and a new grant needs main's window.
+   */
   function readable(): StoredState | null {
     try {
-      const s = store.read()
-      return stopRequested || s.stopped ? null : s
+      if (unsavedRevocation) {
+        store.update((s) => void (s.grants = []))
+        store.clearStopMarker()
+        unsavedRevocation = false
+      }
+      return store.read()
     } catch {
       return null
     }
   }
 
-  /** A change that takes permission away. If it can't be saved, everything stops, now and after a restart. */
+  /** A change that takes permission away. If it can't be saved, nothing is written, now or after a restart, until readable() has removed every grant. */
   function takeAway(change: (s: StoredState) => void): void {
     try {
       store.update(change)
     } catch (e) {
-      stopRequested = true
+      unsavedRevocation = true
       try {
         store.markStop()
       } catch {
-        // nothing can be written: the stop holds for this run
+        // nothing can be written: it holds for this run
       }
       throw e
     }
@@ -807,27 +812,6 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       const s = disabled ? null : readable()
       if (!s) return { stopped: true, repoIds: [] }
       return { stopped: false, repoIds: s.grants.filter((g) => g.accountId === accountId && g.apiBase === apiBase).map((g) => g.repoId) }
-    },
-
-    stopAll() {
-      revocations++
-      stopRequested = true
-      abortActive('stopped')
-      takeAway((s) => {
-        s.stopped = true
-        s.grants = []
-      })
-    },
-
-    resume() {
-      const marked = store.hasStopMarker()
-      store.update((s) => {
-        s.stopped = false
-        // A marker means something taken away was never saved, so nothing granted is trusted.
-        if (marked) s.grants = []
-      })
-      store.clearStopMarker()
-      stopRequested = false
     },
 
     abandonPending() {

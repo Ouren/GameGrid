@@ -1,6 +1,6 @@
 /**
- * What main's GitHub writer keeps between runs: the repository grants, "Stop all writing" and the
- * issues it has written to. One file in userData, encrypted as a whole with safeStorage. It fails
+ * What main's GitHub writer keeps between runs: the repository grants and the issues it has
+ * written to. One file in userData, encrypted as a whole with safeStorage. It fails
  * closed: a file that can't be read, decrypted, parsed or written is an error, never treated as
  * empty or overwritten. Only a missing file is a first run, which has no grants.
  *
@@ -40,8 +40,6 @@ const grantSchema = z.object({
 
 const stateSchema = z.object({
   v: z.literal(2),
-  /** "Stop all writing". */
-  stopped: z.boolean(),
   grants: z.array(grantSchema),
   /** Issues GameGrid has written to or created, so main's window can mark any other as new to it. */
   seen: z.array(z.object({ accountId: z.string(), repoId: id, number: id })),
@@ -50,7 +48,7 @@ const stateSchema = z.object({
 export type StoredState = z.infer<typeof stateSchema>
 export type Grant = z.infer<typeof grantSchema>
 
-const emptyState = (): StoredState => ({ v: 2, stopped: false, grants: [], seen: [] })
+const emptyState = (): StoredState => ({ v: 2, grants: [], seen: [] })
 
 const RENAME_TRIES = 5
 
