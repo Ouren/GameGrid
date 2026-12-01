@@ -348,7 +348,7 @@ export function FileBrowser() {
     const outline = isActive ? '2px solid var(--mantine-primary-color-filled)' : '2px solid transparent'
     if (card) {
       return (
-        <div key={r.id} role="gridcell" data-testid="file-row" data-file-id={r.id} {...common} style={{ width: thumb + 8, outline, borderRadius: 6, padding: 4 }}>
+        <div key={r.id} role="gridcell" data-testid="file-row" data-file-id={r.id} {...common} style={{ width: thumb + 8, outline, borderRadius: 6, padding: 4, background: 'var(--gg-card)', border: '1px solid var(--mantine-color-default-border)', boxSizing: 'content-box' }}>
           <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
             <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
             <span className="gg-sr">Select</span>

@@ -270,6 +270,22 @@ main .mantine-Table-th {
   background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
 }
 
+/* A small file preview on a quiet tile (Assets and Versions). */
+.gg-thumb {
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  vertical-align: middle;
+  background: var(--mantine-color-default-hover);
+  border-radius: 4px;
+}
+
+.gg-thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 /* Number tiles (Overview): the count above its label. The label stays first in the page's text, so a screen
    reader says "Overdue: 1". */
 .gg-tiles {

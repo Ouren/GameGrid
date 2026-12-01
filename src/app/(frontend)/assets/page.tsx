@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { EmptyState } from '@/components/app/EmptyState'
+import { FileThumb, firstFileId } from '@/components/app/FileThumb'
 import { PageHeader } from '@/components/app/PageHeader'
 import { currentProjectId } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
@@ -25,6 +26,9 @@ export default async function AssetsPage() {
         <Table aria-label="Assets" data-testid="assets-table">
           <TableThead>
             <TableTr>
+              <TableTh scope="col" w={52}>
+                Preview
+              </TableTh>
               <TableTh scope="col">Name</TableTh>
               <TableTh scope="col">Type</TableTh>
               <TableTh scope="col">Status</TableTh>
@@ -34,6 +38,9 @@ export default async function AssetsPage() {
           <TableTbody>
             {res.docs.map((a) => (
               <TableTr key={a.id} data-testid="asset-row" data-asset-id={a.id}>
+                <TableTd>
+                  <FileThumb id={firstFileId(a.files)} />
+                </TableTd>
                 <TableTd>
                   <Link className="gg-link" href={`/assets/${a.id}`} data-testid="asset-link">
                     {a.name}
