@@ -7,7 +7,8 @@ import { bundlesDir } from './third-party-notices.mjs'
 
 const { metafile } = await build({
   metafile: true,
-  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts' },
+  // github-content.worker: main's content check on a GitHub write, run off its event loop.
+  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'github-content.worker': 'src/jobs/workers/githubContent.worker.ts' },
   outdir: 'dist-electron',
   outExtension: { '.js': '.cjs' },
   bundle: true,
