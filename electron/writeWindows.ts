@@ -1,0 +1,97 @@
+/**
+ * Main's two GitHub windows (design revision 7, section 5): a page bundled with the app, never served by
+ * the local server, sandboxed, with its own IPC and no navigation. Closing it, Escape and Cancel
+ * all cancel. A click on Send or Allow counts only as src/desktop/confirmGate.ts says.
+ */
+import { BrowserWindow } from 'electron'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { createConfirmGate } from '../src/desktop/confirmGate'
+import { grantModel, writeModel, type ConfirmModel } from '../src/desktop/confirmModel'
+import type { WriteWindows } from '../src/desktop/githubWrites'
+
+export interface ConfirmWindowDeps {
+  /** The app window the confirmation belongs to, if it is open. */
+  parent(): BrowserWindow | undefined
+  /** dist-electron/: the preload and the page sit here. */
+  dir: string
+  icon?: string
+  devTools: boolean
+}
+
+/** true: the person clicked Send or Allow. Anything else, an abort included, is false. */
+function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve(false)
+    const parent = deps.parent()
+    const win = new BrowserWindow({
+      ...(parent && !parent.isDestroyed() ? { parent, modal: true } : {}),
+      width: 640,
+      height: model.kind === 'write' ? 720 : 480,
+      minWidth: 480,
+      minHeight: 360,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      show: false,
+      title: model.title,
+      icon: deps.icon,
+      autoHideMenuBar: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        devTools: deps.devTools,
+        preload: path.join(deps.dir, 'confirm-preload.cjs'),
+        // Its own session, so nothing the app's pages store or intercept reaches it.
+        partition: 'gamegrid-confirm',
+      },
+    })
+    win.removeMenu()
+    const gate = createConfirmGate()
+    let settled = false
+    const finish = (confirmed: boolean) => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      resolve(confirmed)
+      if (!win.isDestroyed()) win.destroy()
+    }
+    const onAbort = () => finish(false)
+    signal.addEventListener('abort', onAbort, { once: true })
+
+    const page = pathToFileURL(path.join(deps.dir, 'confirm', 'confirm.html')).href
+    const ownFrame = (frame: Electron.WebFrameMain | null) => frame !== null && !win.isDestroyed() && frame === win.webContents.mainFrame && frame.url === page
+    win.webContents.ipc.handle('confirm:model', (event) => (ownFrame(event.senderFrame) ? model : null))
+    win.webContents.ipc.handle('confirm:answer', (event, what: unknown) => {
+      const own = ownFrame(event.senderFrame)
+      if (own && what === 'cancel') {
+        finish(false)
+        return true
+      }
+      if (what !== 'confirm' || !win.isFocused() || !gate.mayConfirm(own)) return false
+      finish(true)
+      return true
+    })
+    win.webContents.on('will-navigate', (event) => event.preventDefault())
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('render-process-gone', () => finish(false))
+    win.on('focus', () => gate.focused())
+    win.on('blur', () => gate.blurred())
+    win.on('closed', () => finish(false))
+    win.once('ready-to-show', () => {
+      win.show()
+      win.focus()
+      if (win.isFocused()) gate.focused()
+    })
+    win.loadURL(page).catch(() => finish(false))
+  })
+}
+
+export function createWriteWindows(deps: ConfirmWindowDeps): WriteWindows {
+  return {
+    confirmWrite: async (view, signal) => ((await show(deps, writeModel(view), signal)) ? 'send' : 'cancel'),
+    confirmGrant: (view, signal) => show(deps, grantModel(view), signal),
+  }
+}
