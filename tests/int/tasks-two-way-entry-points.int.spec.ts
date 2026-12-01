@@ -14,11 +14,9 @@ import { boot, tempDb } from '../helpers/reviewFixtures'
 tempDb('gg-tasks-two-way-entry-')
 let payload: Payload
 let rest: typeof import('@/app/(payload)/api/[...slug]/route')
-let graphql: typeof import('@/app/(payload)/api/graphql/route')
 beforeAll(async () => {
   payload = await boot()
   rest = await import('@/app/(payload)/api/[...slug]/route')
-  graphql = await import('@/app/(payload)/api/graphql/route')
 }, 120_000)
 afterAll(async () => {
   await payload?.destroy?.()
@@ -102,15 +100,13 @@ describe.each(['sending', 'unknown'])('with a change %s, deleting the task is re
     expect(await free.states()).toEqual(['discarded', 'discarded'])
   })
 
-  // The GraphQL schema cannot be built (a select has options named "true" and "false"), so no
-  // GraphQL request does anything. If that is ever mended, expect the clear message here too.
-  it('and GraphQL, which answers nothing at all, deletes nothing', async () => {
+  // GraphQL is off (main, graphql-off.int.spec.ts): /api/graphql is just an unknown REST path, so a
+  // delete mutation sent there is not found and deletes nothing.
+  it('and a GraphQL delete, now an unknown path, deletes nothing', async () => {
     const t = await linked(state)
-    const send = async () => {
-      const response = await graphql.POST(new Request(`${ORIGIN}/api/graphql`, { method: 'POST', headers: HEADERS, body: JSON.stringify({ query: `mutation { deleteTask(id: ${t.task.id}) { id } }` }) }))
-      return (await response.json()) as { data?: unknown }
-    }
-    await expect(send()).rejects.toThrow(/Enum values cannot be named/)
+    const body = JSON.stringify({ query: `mutation { deleteTask(id: ${t.task.id}) { id } }` })
+    const response = await rest.POST(new Request(`${ORIGIN}/api/graphql`, { method: 'POST', headers: HEADERS, body }), { params: Promise.resolve({ slug: ['graphql'] }) })
+    expect([404, 405]).toContain(response.status)
     await t.untouched()
   })
 })
