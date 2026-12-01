@@ -6,5 +6,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 contextBridge.exposeInMainWorld('confirmApi', {
   model: (): Promise<unknown> => ipcRenderer.invoke('confirm:model'),
+  theme: (): Promise<unknown> => ipcRenderer.invoke('confirm:theme'),
+  /** The height the content needs, once it is on the page. */
+  size: (height: number): Promise<unknown> => ipcRenderer.invoke('confirm:size', height),
   answer: (what: 'confirm' | 'cancel'): Promise<boolean> => ipcRenderer.invoke('confirm:answer', what),
 })

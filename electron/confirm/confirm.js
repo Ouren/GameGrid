@@ -71,6 +71,14 @@
     if (event.key === 'Escape') answer('cancel')
   })
 
+  // Colours only, and on its own: nothing waits for it. Without it the system theme stays.
+  Promise.resolve()
+    .then(() => api.theme())
+    .then((theme) => {
+      if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme)
+    })
+    .catch(() => undefined)
+
   api.model().then((model) => {
     document.title = model.title
     const main = document.getElementById('content')
@@ -138,5 +146,15 @@
     })
     document.getElementById('buttons').append(cancel, confirm)
     cancel.focus()
+
+    // Main sizes the window to this before showing it, so nothing moves once it is on screen.
+    if (api.size) {
+      const last = main.lastElementChild
+      // The last line's own margin counts too, or the window comes out a few pixels short and scrolls.
+      const padding = (parseFloat(getComputedStyle(main).paddingBottom) || 0) + (last ? parseFloat(getComputedStyle(last).marginBottom) || 0 : 0)
+      const content = last ? last.getBoundingClientRect().bottom - main.getBoundingClientRect().top + main.scrollTop + padding : 0
+      const height = Math.ceil(content + document.querySelector('footer').getBoundingClientRect().height)
+      Promise.resolve(api.size(height)).catch(() => undefined)
+    }
   })
 })()

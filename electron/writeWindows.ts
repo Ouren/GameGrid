@@ -3,12 +3,13 @@
  * the local server, sandboxed, with its own IPC and no navigation. Closing it, Escape and Cancel
  * all cancel. A click on Send or Allow counts only as src/desktop/confirmGate.ts says.
  */
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, screen } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { createConfirmGate } from '../src/desktop/confirmGate'
-import { grantModel, writeModel, type ConfirmModel } from '../src/desktop/confirmModel'
+import { MIN_WINDOW_HEIGHT, grantModel, windowHeight, writeModel, type ConfirmModel } from '../src/desktop/confirmModel'
+import { themeFrom, type ConfirmTheme } from '../src/desktop/confirmTheme'
 import type { WriteWindows } from '../src/desktop/githubWrites'
 
 export interface ConfirmWindowDeps {
@@ -20,6 +21,17 @@ export interface ConfirmWindowDeps {
   devTools: boolean
 }
 
+/**
+ * GameGrid's light or dark setting, read from the app page as one of two words. It is asked for
+ * beside everything else, so a slow or hostile page can't delay the window or its buttons.
+ */
+function appTheme(parent: BrowserWindow | undefined): Promise<ConfirmTheme> {
+  if (!parent || parent.isDestroyed()) return Promise.resolve(null)
+  return parent.webContents
+    .executeJavaScript('document.documentElement.getAttribute("data-mantine-color-scheme")')
+    .then(themeFrom, () => null)
+}
+
 /** true: the person clicked Send or Allow. Anything else, an abort included, is false. */
 function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
@@ -29,8 +41,9 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
       ...(parent && !parent.isDestroyed() ? { parent, modal: true } : {}),
       width: 640,
       height: model.kind === 'write' ? 720 : 480,
+      useContentSize: true,
       minWidth: 480,
-      minHeight: 360,
+      minHeight: MIN_WINDOW_HEIGHT,
       minimizable: false,
       maximizable: false,
       fullscreenable: false,
@@ -50,6 +63,7 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
     })
     win.removeMenu()
     const gate = createConfirmGate()
+    const theme = appTheme(parent)
     let settled = false
     const finish = (confirmed: boolean) => {
       if (settled) return
@@ -64,6 +78,7 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
     const page = pathToFileURL(path.join(deps.dir, 'confirm', 'confirm.html')).href
     const ownFrame = (frame: Electron.WebFrameMain | null) => frame !== null && !win.isDestroyed() && frame === win.webContents.mainFrame && frame.url === page
     win.webContents.ipc.handle('confirm:model', (event) => (ownFrame(event.senderFrame) ? model : null))
+    win.webContents.ipc.handle('confirm:theme', (event) => (ownFrame(event.senderFrame) ? theme : null))
     win.webContents.ipc.handle('confirm:answer', (event, what: unknown) => {
       const own = ownFrame(event.senderFrame)
       if (own && what === 'cancel') {
@@ -87,11 +102,29 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
     win.on('focus', () => gate.focused())
     win.on('blur', () => gate.blurred())
     win.on('closed', () => finish(false))
-    win.once('ready-to-show', () => {
+    // Shown once, at the size its content needs: nothing moves on screen afterwards. A page that
+    // doesn't say is shown at its usual size shortly after it is ready.
+    let fallback: ReturnType<typeof setTimeout> | undefined
+    let shown = false
+    const reveal = () => {
+      clearTimeout(fallback)
+      if (shown || win.isDestroyed()) return
+      shown = true
       win.show()
       win.focus()
       if (win.isFocused()) gate.focused()
+    }
+    win.webContents.ipc.handle('confirm:size', (event, needed: unknown) => {
+      if (!ownFrame(event.senderFrame) || shown) return
+      const [width] = win.getContentSize()
+      win.setContentSize(width!, windowHeight(needed, model.kind, screen.getDisplayMatching(win.getBounds()).workAreaSize.height))
+      win.center()
+      reveal()
     })
+    win.once('ready-to-show', () => {
+      fallback = setTimeout(reveal, 1000)
+    })
+    win.once('closed', () => clearTimeout(fallback))
     win.loadURL(page).catch(() => finish(false))
   })
 }
