@@ -76,7 +76,7 @@ This page covers the server side. The main-process half of the broker (tokens, d
 
 ## Known gaps
 
-- `gitFs()` `linkWorktree()` is used only by its tests. `locateGit()` does not call it, so a linked worktree whose gitdir lies outside the source root cannot be read and is not listed.
+- A linked worktree whose repository is outside the source root is read only through `gitFs().linkWorktree()` (rules in [../areas/connections-online.md](../areas/connections-online.md)). `locateGit()` checks it on a handle of its own (`handle.ts` `linkedHandle()`), `syncRepo()` takes one such handle per repo (`handleFor()`), and the reader process checks it again. On Windows, a worktree whose repository is on a drive other than the source's own and the system drive is not read.
 - `closeGitWorker()` is exported but nothing in `src` calls it; each reader is killed after its own read, and its watchdog lifetime ends it if the server dies.
 - Without `GG_WORKER_DIR` (development) there is no fingerprint and no give-up: a repo that keeps failing is tried again on every job, in-thread, with soft limits only.
 - `src/runtime/index.ts` sums all repo errors into one source status line ("a repository could not be read"); the reason per repo is only in `scanFailure`.

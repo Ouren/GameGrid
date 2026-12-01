@@ -20,3 +20,8 @@ export type GitTask =
 export const MEMORY_MARKER = 'GG_GIT_MEMORY_LIMIT'
 
 export type GitReply = { ready: true } | { ok: true; result: unknown } | { ok: false; name: string }
+
+/** The reader's own check of a worktree link did not match the server's. */
+export class GitLinkChanged extends Error {
+  override name = 'GitLinkChanged'
+}

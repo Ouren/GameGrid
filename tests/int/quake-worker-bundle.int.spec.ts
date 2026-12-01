@@ -23,7 +23,7 @@ const ALLOWED = /^src\/(engine|jobs\/workers)\//
 const EXTRA: Record<string, RegExp> = {
   // The git worker reads repositories itself, through the read-only, root-confined fs of
   // src/storage/gitFs.ts, with isomorphic-git. It takes no database, network or other storage code.
-  'git.worker.ts': /^(src\/git\/(scan|refs|repo|types|task)\.ts|src\/storage\/(gitFs|paths|types|processWatchdog)\.ts|src\/lib\/codeFiles\.ts|node_modules\/(isomorphic-git|async-lock|clean-git-ref|crc-32|pako|pify|diff3)\/)/,
+  'git.worker.ts': /^(src\/git\/(scan|refs|repo|handle|types|task)\.ts|src\/storage\/(gitFs|paths|types|processWatchdog)\.ts|src\/lib\/codeFiles\.ts|node_modules\/(isomorphic-git|async-lock|clean-git-ref|crc-32|pako|pify|diff3)\/)/,
   'markdown.worker.ts':
     /^(src\/tasks\/(markdown|markdownParse|markdownGuard|remoteText|constants)\.ts|src\/model\/noteBody\.ts|node_modules\/(zod|micromark|micromark-[^/]+|mdast-util-[^/]+|unist-util-[^/]+|character-entities|decode-named-character-reference|ccount|devlop|markdown-table|zwitch|longest-streak)\/)/,
 }

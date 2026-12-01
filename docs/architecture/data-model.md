@@ -33,7 +33,7 @@ Access is one of two patterns. **Open**: read, create, update and delete all ret
 | `files` | read-only | Unique `(sourceId, identityKey)`; `namingStatus`/`namingSeverity` copied from the naming result |
 | `file-events` | read-only | Append-only by access; types `added`, `changed`, `moved`, `removed`, `restored` |
 | `file-metadata` | read-only | Unique `(fileRecordId, analyzer)` |
-| `git-repos`, `git-commits` | read-only | No email addresses stored (comment in `Git.ts`). `git-repos.scanFailure` (JSON `{ reason, key, failures }`, written by `src/git/sync.ts`) records why the last read failed; null once a read succeeds |
+| `git-repos`, `git-commits` | read-only | No email addresses stored (comment in `Git.ts`). `git-repos.scanFailure` (JSON `{ reason, key, failures }`, written by `src/git/sync.ts`) records why the last read failed; null once a read succeeds. A refused worktree link is `{ reason: 'link-refused', link }`. `git-repos.linkedRepoKey` says which repository the row was read from: `in-folder`, or a hash naming a worktree's outside repository |
 | `assets` | open | `customFieldsHook('assets')` |
 | `versions` | open | `number` counts up per asset on create, never renumbered; `reviewStatus` has field access create/update false |
 | `tasks` | open | `taskHooks` (from `src/tasks/hooks`), `customFieldsHook('tasks')`, `assignTaskRef`; `ref`, `descriptionText`, `owner` are not writable by requests; `maxRows` from `TASK_LIMITS` |

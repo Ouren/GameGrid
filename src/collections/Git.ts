@@ -22,6 +22,8 @@ export const GitRepos: CollectionConfig = {
     { name: 'tags', type: 'json' },
     { name: 'truncated', type: 'checkbox', defaultValue: false },
     { name: 'lastScanAt', type: 'text' },
+    /** Which repository the row was read from: 'in-folder', or a hash naming a worktree's repository outside it, so a pointer that moves resets the row. No path is stored. */
+    { name: 'linkedRepoKey', type: 'text' },
     /** Why the last read failed: { reason, key, failures } (src/git/sync.ts). Null once a read succeeds. */
     { name: 'scanFailure', type: 'json' },
     /** "owner/name", set only after the user confirms a suggested match. Never automatic. */

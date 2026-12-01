@@ -18,7 +18,7 @@ import { listRefs } from './refs'
 import { readHead } from './repo'
 import { GitReadError, readRefs, readRepo } from './scan'
 import type { RepoRefs } from './scan'
-import { MEMORY_MARKER } from './task'
+import { GitLinkChanged, MEMORY_MARKER } from './task'
 import type { GitReply, GitTask } from './task'
 import type { GitFsHandle, GitLimits, RepoLocation, RepoSnapshot } from './types'
 
@@ -113,6 +113,7 @@ function inReader<T>(task: GitTask, timeoutMs: number, limits: GitWorkerLimits):
           if (e && child.exitCode === null && child.signalCode === null) finish(() => reject(broken()))
         })
       } else if (m.ok) finish(() => resolve(m.result as T))
+      else if (m.name === 'GitLinkChanged') finish(() => reject(new GitLinkChanged()))
       else finish(() => reject(m.name === 'GitReadError' ? new GitReadError('corrupt', 'unreadable repository') : new GitWorkerStopped('crashed')))
     })
     child.on('error', () => finish(() => reject(broken())))

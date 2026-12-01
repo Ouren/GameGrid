@@ -356,6 +356,7 @@ export interface GitRepo {
     | null;
   truncated?: boolean | null;
   lastScanAt?: string | null;
+  linkedRepoKey?: string | null;
   scanFailure?:
     | {
         [k: string]: unknown;
@@ -1278,6 +1279,7 @@ export interface GitReposSelect<T extends boolean = true> {
   tags?: T;
   truncated?: T;
   lastScanAt?: T;
+  linkedRepoKey?: T;
   scanFailure?: T;
   githubRepo?: T;
   originSuggestion?: T;

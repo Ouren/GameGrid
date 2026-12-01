@@ -8,10 +8,11 @@
 import { Worker } from 'node:worker_threads'
 
 import { readRefs, readRepo } from '../../git/scan'
-import { MEMORY_MARKER } from '../../git/task'
+import { GitLinkChanged, MEMORY_MARKER } from '../../git/task'
 import type { GitReply, GitTask } from '../../git/task'
 import { gitFs } from '../../storage/gitFs'
 import { PROCESS_WATCHDOG } from '../../storage/processWatchdog'
+import type { RelPath } from '../../storage/types'
 import { installGitGuard } from './gitGuard'
 
 installGitGuard()
@@ -19,6 +20,11 @@ installGitGuard()
 async function run(task: GitTask): Promise<unknown> {
   const g = gitFs(task.source)
   const handle = { fs: g.fs, dir: g.dirFor('') }
+  if (task.loc.outsideRoot) {
+    // This process has its own fs, so the link is checked here too, and must lead where the server saw.
+    const link = await g.linkWorktree(task.loc.rootRelPath as RelPath)
+    if (!link?.ok || link.gitdir !== task.loc.gitdir || link.commondir !== task.loc.commondir || link.repoKey !== task.loc.repoKey) throw new GitLinkChanged()
+  }
   if (task.kind === 'refs') return readRefs(handle, task.loc)
   const until = performance.now() + task.softTimeMs
   return readRepo(handle, task.loc, { known: task.known, limits: task.limits, refs: task.refs, outOfTime: () => performance.now() >= until })
