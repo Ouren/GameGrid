@@ -5,6 +5,8 @@
  */
 import type { Payload } from 'payload'
 
+import type { WorktreeRefusal } from '../storage/types'
+import { handleFor } from './handle'
 import { GIT_WORKER_LIMITS, GitWorkerStopped, readRefsOffThread, readRepoOffThread, refsFingerprint, usesGitWorker } from './offload'
 import type { GitStopReason, GitWorkerLimits } from './offload'
 import { detectRepos } from './repo'
@@ -20,6 +22,7 @@ interface Loose {
   find(a: Record<string, unknown>): Promise<{ docs: Record<string, any>[]; totalDocs: number }>
   create(a: Record<string, unknown>): Promise<Record<string, any>>
   update(a: Record<string, unknown>): Promise<Record<string, any>>
+  delete(a: Record<string, unknown>): Promise<unknown>
 }
 const loose = (p: Payload): Loose => p as unknown as Loose
 
@@ -51,8 +54,8 @@ export interface SyncResult {
   scanned: boolean
   newCommits: number
   truncated: boolean
-  /** The repo could not be read ('corrupt'), or its read was stopped; the rest of the source is unaffected. */
-  error?: 'corrupt' | GitStopReason
+  /** Not read: unreadable ('corrupt'), stopped, or its worktree link refused. The rest of the source is unaffected. */
+  error?: 'corrupt' | 'link-refused' | GitStopReason
   /** The job's time limit passed: the history read so far is kept. */
   timedOut?: boolean
 }
@@ -107,7 +110,9 @@ async function knownOids(payload: Payload, repoId: string): Promise<Set<string>>
 
 /** What git-repos.scanFailure holds. */
 export interface ScanFailure {
-  reason: 'corrupt' | GitStopReason
+  reason: 'corrupt' | 'link-refused' | GitStopReason
+  /** With 'link-refused': which check the link did not pass. */
+  link?: WorktreeRefusal
   /** refsFingerprint of what was being read: '' without the worker. */
   key: string
   failures: number
@@ -141,6 +146,34 @@ const clearFailure = async (payload: Payload, row: Record<string, any>): Promise
   if (row.scanFailure) await loose(payload).update({ collection: 'git-repos', id: row.id, data: { scanFailure: null } })
 }
 
+/**
+ * A `.git` pointer that was not accepted: listed with the reason, as no repository. What an earlier
+ * read took from its refs is dropped, refsHash too, so a repaired link is read afresh. The link is
+ * checked again on every sync.
+ */
+async function recordRefusal(
+  payload: Payload,
+  existing: Record<string, any> | undefined,
+  where: { sourceId: string; rootRelPath: string },
+  link: WorktreeRefusal,
+): Promise<string> {
+  const before = existing?.scanFailure as ScanFailure | null | undefined
+  // Nothing new to say: the row isn't rewritten on every check.
+  if (existing && before?.reason === 'link-refused' && before.link === link) return String(existing.id)
+  const scanFailure: ScanFailure = { reason: 'link-refused', link, key: '', failures: 1 }
+  const data = { scanFailure, defaultBranch: null, headOid: null, branches: [], tags: [], originSuggestion: null, refsHash: null, lastScanAt: null, truncated: false }
+  // When the link failed a check, the commits read through it go too, before the row says so: another
+  // repository may be linked here next. 'missing' proves nothing (a drive unplugged, a locked file),
+  // so they are kept. The GitHub poll cursor is dropped with them: the poller skipped what was stored
+  // already, and must fetch it again.
+  const forget = existing !== undefined && link !== 'missing'
+  if (forget) await loose(payload).delete({ collection: 'git-commits', where: { and: [{ repo: { equals: existing.id } }, { source: { equals: 'local' } }] } })
+  const doc = existing
+    ? await loose(payload).update({ collection: 'git-repos', id: existing.id, data: forget ? { ...data, githubEtag: null, githubLastSha: null } : data })
+    : await loose(payload).create({ collection: 'git-repos', data: { ...where, ...data } })
+  return String(doc.id)
+}
+
 /** Scans one repo if its refs moved (or `force`). A corrupt repo is reported, not thrown. */
 export async function syncRepo(
   payload: Payload,
@@ -169,6 +202,12 @@ export async function syncRepo(
   const existing = found.docs[0]
   const base = { rootRelPath: loc.rootRelPath }
   const unread = { ...base, scanned: false, newCommits: 0, truncated: false }
+  const readWith = loc.linkRefused ? { refused: loc.linkRefused } : await handleFor(h, loc)
+  if ('refused' in readWith) {
+    const repoId = await recordRefusal(payload, existing, { sourceId, rootRelPath: loc.rootRelPath }, readWith.refused)
+    return { ...unread, repoId, error: 'link-refused' }
+  }
+  h = readWith
   let key = ''
   if (usesGitWorker(h)) {
     try {

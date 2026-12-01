@@ -120,13 +120,14 @@ describe('gitFs', () => {
       fs.writeFileSync(path.join(wtGit(), 'commondir'), '../..\n')
       fs.mkdirSync(wt())
       fs.writeFileSync(path.join(wt(), '.git'), `gitdir: ${wtGit()}\n`)
+      fs.writeFileSync(path.join(wtGit(), 'gitdir'), path.join(wt(), '.git') + '\n')
     })
 
     it('outside folders stay unreadable until the pointer is validated and linked', async () => {
       const g = gitFs(source)
       await expect(g.fs.promises.readFile(path.join(wtGit(), 'HEAD'))).rejects.toMatchObject({ code: 'EACCES' })
       const linked = await g.linkWorktree('wt' as never)
-      expect(linked).toEqual({ gitdir: wtGit() })
+      expect(linked).toEqual({ ok: true, gitdir: wtGit(), commondir: path.join(mainRepo(), '.git') })
       expect(String(await g.fs.promises.readFile(path.join(wtGit(), 'HEAD'), 'utf8')).trim()).toBe('ref: refs/heads/feature')
       expect(String(await g.fs.promises.readFile(path.join(mainRepo(), '.git', 'HEAD'), 'utf8')).trim()).toBe('ref: refs/heads/main')
       // still read-only, still nothing else outside
@@ -141,7 +142,7 @@ describe('gitFs', () => {
       fs.mkdirSync(bad)
       for (const target of [outside, path.join(base, 'does-not-exist', '.git', 'worktrees', 'x'), path.parse(base).root, '../../outside']) {
         fs.writeFileSync(path.join(bad, '.git'), `gitdir: ${target}\n`)
-        expect(await g.linkWorktree('bad' as never), target).toBeNull()
+        expect(await g.linkWorktree('bad' as never), target).toMatchObject({ ok: false })
       }
       fs.writeFileSync(path.join(bad, '.git'), 'not a pointer\n')
       expect(await g.linkWorktree('bad' as never)).toBeNull()

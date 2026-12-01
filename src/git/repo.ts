@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import type { PromiseFsClient } from 'isomorphic-git'
 
+import { linkedHandle } from './handle'
 import type { GitFsHandle, RepoLocation } from './types'
 
 type Fs = PromiseFsClient['promises']
@@ -38,6 +39,15 @@ async function readText(fs: Fs, p: string): Promise<string | null> {
   }
 }
 
+/**
+ * Whether an already resolved path is outside the root. Only the resolved place counts: git may write
+ * a network spelling for a worktree wholly inside a source that is itself on a share.
+ */
+export function leavesRoot(p: Pick<path.PlatformPath, 'relative' | 'isAbsolute' | 'sep'>, root: string, target: string): boolean {
+  const rel = p.relative(root, target)
+  return rel === '..' || rel.startsWith('..' + p.sep) || p.isAbsolute(rel)
+}
+
 /** Reads a `.git` entry at `workDir`: a folder, or a file "gitdir: <path>" (linked worktree or submodule). */
 export async function locateGit(h: GitFsHandle, workDir: string, rootRelPath: string): Promise<RepoLocation | null> {
   const fs = pfs(h)
@@ -56,6 +66,15 @@ export async function locateGit(h: GitFsHandle, workDir: string, rootRelPath: st
   const pointer = text ? afterLabel(text, 'gitdir:') : null
   if (pointer === null) return null
   const gitdir = path.resolve(workDir, pointer)
+  // Judged from the text, so nothing outside the root is touched before the link is checked.
+  if (leavesRoot(path, h.dir, gitdir)) {
+    if (!h.source) return null
+    // On a handle of its own: this one never gains access to anything outside the root.
+    const link = await linkedHandle(h.source, rootRelPath).then((l) => l.link, () => null)
+    if (!link) return null
+    if (!link.ok) return { rootRelPath, workDir, gitdir: '', commondir: '', linkedWorktree: false, linkRefused: link.refused }
+    return { rootRelPath, workDir, gitdir: link.gitdir, commondir: link.commondir, linkedWorktree: true, outsideRoot: true }
+  }
   if ((await readText(fs, path.join(gitdir, 'HEAD'))) === null) return null
   const common = await readText(fs, path.join(gitdir, 'commondir'))
   const commondir = common && common.trim() ? path.resolve(gitdir, common.trim()) : gitdir
@@ -80,7 +99,8 @@ export async function detectRepos(h: GitFsHandle): Promise<RepoLocation[]> {
       const loc = await locateGit(h, dir, toRel(h.dir, dir))
       if (loc) {
         found.push(loc)
-        continue
+        // A refused link is listed but is no repository: what is below it is still searched.
+        if (!loc.linkRefused) continue
       }
       if (depth === MAX_DEPTH) continue
       let names: string[]

@@ -1,4 +1,4 @@
-import type { FolderSource } from '../storage/types'
+import type { FolderSource, WorktreeRefusal } from '../storage/types'
 
 /** What src/git needs from the storage layer: a read-only node-fs-shaped object plus the working root. See gitFs() in src/storage. */
 export interface GitFsHandle {
@@ -20,6 +20,10 @@ export interface RepoLocation {
   /** Where objects and refs live (same as gitdir unless this is a linked worktree). */
   commondir: string
   linkedWorktree: boolean
+  /** The git data is outside the root: reading needs a handle of its own, with the link checked. */
+  outsideRoot?: boolean
+  /** The pointer leads outside the root and was not accepted. gitdir and commondir are then empty. */
+  linkRefused?: WorktreeRefusal
 }
 
 export interface ScannedCommit {
