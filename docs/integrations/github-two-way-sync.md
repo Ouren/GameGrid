@@ -701,6 +701,8 @@ The lead's must-fix: main itself refuses any write that lacks an approval bound 
   - the outbox key.
 
   If any of these differs when the row is sent, main refuses it, and the row is Held, `changed-since-approval`.
+
+  An unused approval lasts **10 minutes** by main's monotonic clock (lead's decision), checked before any network call and again last before sending. Expired, main deletes only the approval and refuses with `approval-expired`: nothing is sent, and the key's claim, status and `before` are untouched. The row is Held, "Approval expired: confirm again"; it is never retried by itself, and a new approval goes under a new key, as any retry.
 - **Standing approvals** let the person skip the in-page review for one kind, after ticking "Don't ask again".
   - **Structured fields only** (lead's decision): labels, milestone, assignees, and a Project's single-select or iteration field. **No free text**, so titles always go through main's window (`issue.setTitle` is its own operation, §7.1).
   - **Not Project Status** (Czar B3; changes the lead's decision 11, for the lead to confirm): an organisation Project's built-in workflow can close or reopen an issue when Status changes. So a Status write always goes through main's window, which says that Project workflows may close or reopen the issue. Other single-selects (priority) and iterations stay eligible. The T4 spike checks whether API field writes trigger those workflows.

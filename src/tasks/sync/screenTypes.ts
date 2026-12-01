@@ -30,6 +30,7 @@ export const HOLD_REASONS = [
   'waits-for-issue',
   'issue-not-created',
   'review-to-send',
+  'approval-expired',
 ] as const
 export type HoldReason = (typeof HOLD_REASONS)[number]
 

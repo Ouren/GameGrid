@@ -930,6 +930,7 @@ export interface TaskOutbox {
         | 'waits-for-issue'
         | 'issue-not-created'
         | 'review-to-send'
+        | 'approval-expired'
       )
     | null;
   attempts?: number | null;

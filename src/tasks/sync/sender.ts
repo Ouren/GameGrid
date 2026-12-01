@@ -64,8 +64,11 @@ type Row = Doc & {
   connection?: number | Doc | null
   task?: number | Doc | null
   link?: number | Doc | null
-  /** Set once main has said 'sent': what it applied, and whether GitHub's old value was copied. */
-  result?: { applied?: Applied; copied?: boolean } | null
+  /**
+   * Set once main has said 'sent': what it applied, and whether GitHub's old value was copied. For a
+   * row main can't tell about (status 'unknown'), main's read before the write, kept until it settles.
+   */
+  result?: { applied?: Applied; copied?: boolean; before?: FieldValue } | null
 }
 
 const idOf = (v: unknown): number | null => (typeof v === 'number' ? v : v && typeof v === 'object' && typeof (v as Doc).id === 'number' ? (v as Doc).id : null)
@@ -223,13 +226,14 @@ async function targetOf(payload: Payload, row: Row, req: PayloadRequest): Promis
  * §5.5, GitHub's side: the value main read just before the write, written before the base moves on.
  * For labels and assignees it is the whole list main read, not one element.
  */
-async function writeCopy(payload: Payload, req: PayloadRequest, row: Row, before: FieldValue, at: string): Promise<void> {
+async function writeCopy(payload: Payload, req: PayloadRequest, row: Row, before: FieldValue | null, at: string): Promise<void> {
   const taskId = idOf(row.task)
   if (taskId === null) return
   const task = await byId(payload, 'tasks', taskId, req)
   await payload.create({
     collection: 'task-events' as never,
-    data: { task: idOf(task?.ref) ?? taskId, taskTitle: String(task?.title ?? ''), at, source: 'sent', field: `github:${row.target}`, from: { value: before }, to: { value: sentValue(row) } } as never,
+    // `from: { unknown: true }`: GitHub's previous value is not known (no Restore is offered).
+    data: { task: idOf(task?.ref) ?? taskId, taskTitle: String(task?.title ?? ''), at, source: 'sent', field: `github:${row.target}`, from: before === null ? { unknown: true } : { value: before }, to: { value: sentValue(row) } } as never,
     req,
     depth: 0,
   })
@@ -330,7 +334,9 @@ async function sendOne(deps: SenderDeps, connectionId: number): Promise<SendStep
     // held and released) never reached GitHub, so it goes under a new key; a row that may have
     // reached GitHub (unknown) is never sent again by itself.
     const key = (row.attempts ?? 0) > 0 ? newOutboxKey() : row.key
-    await update(payload, ROWS, row.id, { state: 'sending', key, attempts: (row.attempts ?? 0) + 1, error: null, holdReason: null }, req)
+    // Each claim is a new write: an earlier round's result (a review's Send again) is cleared, so this
+    // write's own copy is kept when it settles.
+    await update(payload, ROWS, row.id, { state: 'sending', key, attempts: (row.attempts ?? 0) + 1, error: null, holdReason: null, result: null }, req)
     return { kind: 'go', row: { ...row, key }, request: { accountId: String(c.accountId), key, op: row.op, args: row.args as never, expected } }
   })
   if (claim.kind === 'stop') return claim.step
@@ -343,7 +349,8 @@ async function sendOne(deps: SenderDeps, connectionId: number): Promise<SendStep
     outcome = { kind: 'unknown_outcome' } // the request may have reached main: never resend it by itself
   }
   const step = await settle(deps, claim.row.id, outcome)
-  if (outcome.kind === 'sent') await writer.ack(claim.row.key).catch(() => undefined)
+  // Only once main's answer is settled and committed, recovery copy included (the Czar's red team).
+  if (outcome.kind === 'sent' && step.kind === 'settled') await writer.ack(claim.row.key).catch(() => undefined)
   return step
 }
 
@@ -359,6 +366,8 @@ const HOLD_FOR: Partial<Record<string, HoldReason>> = {
   'changed-since-approval': 'changed-since-approval',
   'no-grant': 'not-approved',
   'no-approval': 'needs-confirmation',
+  // Held until the person confirms again; a new approval goes under a new key, as any retry.
+  'approval-expired': 'approval-expired',
   'not-linked': 'missing',
   'label-gone': 'label-gone',
   stopped: 'paused',
@@ -394,19 +403,18 @@ export async function settle(deps: SenderDeps, rowId: number, outcome: WriteOutc
         // Once only: main keeps answering 'sent' (and its `before`) after the ack, so a row it has
         // settled before is never settled, copied or acked again (lead's re-review).
         if (row.result?.applied) return step(row.state)
-        const value = appliedValue(row, outcome.applied)
+        // Main says it reached GitHub (a 2xx is sent, B7): settled as applied (T10). If main couldn't
+        // read it back, the value is what was sent; GitHub's later value is the next pass's (T13/T14),
+        // never a reason to call the write "not sent" (lead's third review).
+        const value = appliedValue(row, outcome.applied) ?? sent
         const before = outcome.before ?? undefined
         const beforeValue = before !== undefined ? valueOf(before, row.target ?? '') : undefined
         const copied = before !== undefined && !sameValue(beforeValue, sent)
-        const done = { result: { applied: outcome.applied, copied }, sentAt: at }
-        if (value === undefined) {
-          // Main couldn't read its write back (Czar B7, or a status without the values): the row is
-          // unknown and settles by value (settleByValue), never resent. Main's read before the write
-          // is kept now, so acking it loses nothing.
-          if (copied) await writeCopy(payload, req, row, before!, at)
-          await run({ type: 'unknown', seq: row.id }, { ...done, state: 'unknown' })
-          return step('unknown')
-        }
+        // Main no longer has its read (its copy was pruned, or it never read one): the change log
+        // says GitHub's previous value is unknown, rather than nothing at all (the Czar's red team).
+        const lost = before === undefined && row.op !== 'issue.create'
+        if (lost) await writeCopy(payload, req, row, null, at)
+        const done = { result: { applied: outcome.applied, copied: copied || lost }, sentAt: at }
         if (sameValue(value, sent)) {
           await run({ type: 'applied', seq: row.id, value, ...(beforeValue !== undefined ? { before: beforeValue } : {}) }, done, before)
           return step('sent')
@@ -494,22 +502,23 @@ async function settlePending(deps: SenderDeps, connectionId: number): Promise<Se
       if (s) steps.push(s)
       continue
     }
-    let before: FieldValue | null | undefined
     if (status.kind === 'sent') {
-      // Settled from main's answer once; after that (or with no values to compare) by value.
+      // Main says it reached GitHub: settled from that answer, once (main's status first, §5.3).
       if (!row.result?.applied) {
-        steps.push(await settle(deps, row.id, { kind: 'sent', applied: status.applied, before: status.before ?? null }))
-        await deps.writer.ack(row.key).catch(() => undefined)
+        const s = await settle(deps, row.id, { kind: 'sent', applied: status.applied, before: status.before ?? null })
+        steps.push(s)
+        if (s.kind === 'settled') await deps.writer.ack(row.key).catch(() => undefined)
       }
-    } else {
-      // Main can't tell either: a row left sending is unknown from now on; its read, if it has one,
-      // is the copy to keep should the value turn out to have landed.
-      if (row.state === 'sending') await settle(deps, row.id, { kind: 'unknown_outcome' })
-      before = status.kind === 'unknown' ? status.before : undefined
+      continue
     }
+    if (status.kind !== 'unknown') continue
+    // Main can't tell either: only then does GitHub's value decide (§5.3). A row left sending is
+    // unknown from now on; main's read before the write, if it has one, is stored on the row.
+    if (row.state === 'sending') await settle(deps, row.id, { kind: 'unknown_outcome' })
+    if (status.before) await inTransaction(deps.payload, (req) => update(deps.payload, ROWS, row.id, { result: { ...(row.result ?? {}), before: status.before } }, req))
     const now = (await byId(deps.payload, ROWS, row.id)) as Row | null
     if (now?.state === 'unknown') {
-      const s = await settleByValue(deps, now, before ?? undefined)
+      const s = await settleByValue(deps, now)
       if (s) steps.push(s)
     }
   }
@@ -522,22 +531,33 @@ async function settlePending(deps: SenderDeps, connectionId: number): Promise<Se
  * review to send again"), never resent by itself. `before` (main's read, from status 'unknown') is
  * copied if it landed and nothing was copied yet.
  */
-async function settleByValue(deps: SenderDeps, row: Row, before?: FieldValue): Promise<SendStep | null> {
+async function settleByValue(deps: SenderDeps, row: Row): Promise<SendStep | null> {
   const { payload, provider } = deps
   const at = (deps.now ?? (() => new Date()))().toISOString()
+  const before = row.result?.before
   const conn = await byId(payload, 'task-connections', idOf(row.connection))
   const link = await byId(payload, 'task-links', idOf(row.link))
   const item = await byId(payload, 'remote-items', idOf(link?.remoteItem))
-  if (!conn || !item || !row.target) return null
+  // Never left unknown for good (that would block the target, and unlinking): with no issue to read,
+  // the row is held for the person (lead's third review, partial 2).
+  const hold = async (reason: HoldReason): Promise<SendStep> => {
+    await inTransaction(payload, async (req) => {
+      const fresh = (await byId(payload, ROWS, row.id, req)) as Row | null
+      if (fresh?.state === 'unknown') await update(payload, ROWS, row.id, { state: 'held', holdReason: reason }, req)
+    })
+    return { kind: 'settled', row: row.id, state: 'held', holdReason: reason }
+  }
+  if (!conn || !row.target) return null
+  if (!item) return hold('missing')
   let raw: RawIssueFields | undefined
   try {
     const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
-    if ('missing' in got) return null // the pass and the link's own checks deal with a missing issue
+    if ('missing' in got) return hold(got.reason === 'moved' ? 'moved' : 'missing')
     raw = got.raw
   } catch {
     return null // GitHub couldn't be read: the next drain tries again
   }
-  if (!raw) return null
+  if (!raw) return hold('review-to-send')
   const remote = valueOf(fieldFrom(row.op, raw), row.target)
   return inTransaction(payload, async (req) => {
     const fresh = (await byId(payload, ROWS, row.id, req)) as Row | null
@@ -548,7 +568,9 @@ async function settleByValue(deps: SenderDeps, row: Row, before?: FieldValue): P
     const sent = sentValue(fresh)
     const verdict = settleUnknownUpdate({ remoteKnown: true, remoteEqualsSent: sameValue(remote, sent), newerRow })
     if (verdict === 'unknown') return null
-    if (verdict === 'sent' && before !== undefined && !fresh.result?.copied && !sameValue(valueOf(before, fresh.target!), sent)) {
+    // Main's read is copied whatever the verdict: main can't say whether the write replaced it, and a
+    // teammate's later change can hide that it landed (the model checker, lead's partial 1).
+    if (before !== undefined && !fresh.result?.copied && !sameValue(valueOf(before, fresh.target!), sent)) {
       await writeCopy(payload, req, fresh, before, at)
       await update(payload, ROWS, fresh.id, { result: { ...(fresh.result ?? {}), copied: true } }, req)
     }

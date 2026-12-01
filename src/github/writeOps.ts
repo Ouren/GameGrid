@@ -240,6 +240,12 @@ export type WriteOutcome =
   | { kind: 'moved' }
   /** Main refused before sending: no grant or approval, a key seen before, a check failed. */
   | { kind: 'refused'; reason: 'no-grant' | 'no-approval' | 'key-seen' | 'not-linked' | 'label-gone' | 'invalid' | 'stopped' }
+  /**
+   * The row's single-use approval expired unused (10 minutes, main's monotonic clock), checked before
+   * any network call and last before sending. Main deletes only the approval: the key's claim, status
+   * and `before` are untouched and nothing was sent. Never retried by itself: the person confirms again.
+   */
+  | { kind: 'refused'; reason: 'approval-expired' }
   /** B2 (§7.6): main's read differs from `expected` (b2Matches). Nothing was written; `current` is main's read. */
   | { kind: 'refused'; reason: 'changed-since-approval'; current: FieldValue }
 

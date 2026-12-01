@@ -27,7 +27,9 @@
  *  - I4: base, mirror and task are consistent with the state, including mirror = base while pending;
  *  - I6: a transition that replaces the task's value with a different one asks for a recovery copy;
  *  - §5.5, GitHub's side: a send that replaced a GitHub value records the value main read just
- *    before the write, in the transition that moves the base (a ghost tracks which writes owe one);
+ *    before the write, once, in the transition that settles it (a ghost tracks which writes owe one);
+ *    a person's choice may move the base first while a landed write is still unknown, and that
+ *    write's copy comes when it settles; no finished write is left without its copy;
  *  - rows record the target's base when made (the review screen's), and the pre-send check reads the
  *    target's own base.
  *
@@ -85,13 +87,20 @@ interface Row {
   attempts?: number
   /** How many recovery copies of GitHub's replaced value were written for it (§5.5: one). */
   copies?: number
+  /** The person's Send again after a review starts a new round: a deliberate second write, not a resend. */
+  round?: number
 }
 
 /** What main keeps per key (§7.2, §7.6): whether the write landed, and its read before it until acked and dropped. */
 interface MainKey {
   seq: number
+  round?: number
   landed: boolean
   before?: V
+  /** Main itself can't tell whether it landed: its status says 'unknown', and GitHub's value decides. */
+  unsure?: boolean
+  /** Main says 'sent' but couldn't read the field back (B7). */
+  noReadback?: boolean
 }
 interface World {
   t: Record<string, Target>
@@ -166,7 +175,7 @@ type Mutant =
   | 'ack-before-settle' // main is acked (and drops its copy) before the settle that records it commits
   | 'reuse-key' // a row goes again under the key main already has
   | 'no-presend-check' // the claim doesn't compare GitHub with the base just before sending
-  | 'copy-twice' // a row settled from main's 'sent' is settled (and copied) again by value
+  | 'value-settles-sent' // a write main says is 'sent' (but couldn't read back) is settled by GitHub's value
 let mutant: Mutant | undefined
 
 function tx(cur: TargetSync<V>, event: SyncEvent<V>, task: V): Outcome<V> {
@@ -294,13 +303,29 @@ function settleUnknown(w: World, trail: Ev[]) {
   for (const r of w.rows.filter((x) => x.state === 'unknown')) {
     const T = w.t[r.field]
     const newerRow = w.rows.some((o) => o.target === r.target && o.seq > r.seq && nonTerminal(o))
-    // Main's status(key) answers first (§7.6, B11), with the value it read before the write;
-    // reading GitHub is only the fallback. Comparing values alone would call a landed create "not
-    // landed" once a teammate changed the field, and offer to send it again: a duplicate issue.
-    const landedNow = r.landed ?? eq(T.gh, r.value)
+    const m = w.main?.[r.key ?? `${r.seq}.0`]
+    if (!r.create && !m) {
+      // Main never saw it (status 'none'): not reached, so it may go again, unless a newer row
+      // carries the edit on (sender.ts notReached).
+      r.landed = false
+      r.state = afterUnapplied(planRows(w).find((p) => p.id === r.seq)!, planRows(w), 'failed') === 'superseded' ? 'superseded' : 'waiting'
+      if (r.state === 'waiting') run(w, r.field, { type: 'failed', seq: r.seq }, trail, r.seq)
+      continue
+    }
+    // Main's status(key) answers first (§5.3, B11). Only when main can't say does GitHub's value
+    // decide, as the sender's settleByValue does: the model has no ghost here. A create always has
+    // main's answer: comparing values would call a landed create "not landed" once a teammate
+    // changed the field, and offer to send it again (a duplicate issue).
+    const byValue = !r.create && (m!.unsure || (mutant === 'value-settles-sent' && m!.noReadback))
+    const landedNow = r.create ? (r.landed ?? eq(T.gh, r.value)) : byValue ? eq(T.gh, r.value) : m!.landed
     const verdict = settleUnknownUpdate({ remoteKnown: true, remoteEqualsSent: landedNow, newerRow })
-    // A copy already written (main's 'sent' that couldn't be read back) is never written again.
-    const copy = r.before !== undefined && (!r.recovered || mutant === 'copy-twice')
+    // Main's read, when it can't say whether the write landed, is copied whatever the verdict: a
+    // teammate's later change can hide that it landed (sender.ts settleByValue).
+    if (!r.create && m?.unsure && m.before !== undefined && !r.recovered && verdict !== 'sent') {
+      r.recovered = true
+      r.copies = (r.copies ?? 0) + 1
+    }
+    const copy = r.before !== undefined && !r.recovered
     const event: SyncEvent<V> = verdict === 'sent' ? { type: 'applied', seq: r.seq, value: r.value, ...(copy ? { before: r.before } : {}) } : { type: 'unknown-missed', seq: r.seq, newerRow: verdict === 'superseded' }
     if (r.create && verdict !== 'sent') {
       // The create target's own settlement: not landed, so it waits for review (T12 for the create).
@@ -386,7 +411,7 @@ function mainRead(w: World, trail: Ev[]): boolean {
     if (!r.create) run(w, r.field, { type: 'unknown', seq: r.seq }, trail)
     return false
   }
-  w.main[key] = { seq: r.seq, landed: false }
+  w.main[key] = { seq: r.seq, round: r.round ?? 0, landed: false }
   if (!eq(T.gh, S.readGh) && mutant !== 'no-b2-hold') {
     stats.holds++
     r.state = afterUnapplied(planRows(w).find((p) => p.id === r.seq)!, planRows(w), 'held')
@@ -429,7 +454,7 @@ function writes(w: World, r: Row, trail: Ev[]) {
   m.landed = true
   // Main keeps its read until the sender acks after settling; acked first, it may be gone already.
   if (r.before !== undefined && mutant !== 'ack-before-settle') m.before = r.before
-  check(Object.values(w.main!).filter((x) => x.seq === r.seq && x.landed).length <= 1, "a row's change lands at most once, whatever its keys", w, trail)
+  check(Object.values(w.main!).filter((x) => x.seq === r.seq && (x.round ?? 0) === (r.round ?? 0) && x.landed).length <= 1, "a row's change lands at most once, whatever its keys", w, trail)
   if (r.create) w.pendingCreate = undefined // the issue exists now
 }
 
@@ -471,19 +496,25 @@ function result(w: World, how: Extract<Ev, { k: 'result' }>['how'], trail: Ev[])
       break
     case 'unknown-landed':
       writes(w, r, trail)
+      // Main can't tell either (its status says 'unknown'): GitHub's value will decide.
+      if (!r.create) w.main![r.key ?? `${r.seq}.0`]!.unsure = true
       r.state = 'unknown'
       if (!r.create) run(w, r.field, { type: 'unknown', seq: r.seq }, trail)
       break
     case 'sent-unverified':
-      // Main says 'sent' but couldn't read the field back: the copy of its read is written now, and
-      // the row is unknown until a read of GitHub settles it (sender.ts settleByValue).
+      // Main says 'sent' but couldn't read the field back. A 2xx is sent (B7): settled as applied
+      // with the value sent; GitHub's later value is the next pass's (lead's third review).
       writes(w, r, trail)
-      if (r.before !== undefined) {
-        r.recovered = true
-        r.copies = (r.copies ?? 0) + 1
+      if (mutant === 'value-settles-sent' && !r.create) {
+        // The bug: left unknown, to be settled by GitHub's value as if main couldn't say.
+        w.main![r.key ?? `${r.seq}.0`]!.noReadback = true
+        r.state = 'unknown'
+        run(w, r.field, { type: 'unknown', seq: r.seq }, trail)
+        break
       }
-      r.state = 'unknown'
-      if (!r.create) run(w, r.field, { type: 'unknown', seq: r.seq }, trail)
+      run(w, r.field, { type: 'applied', seq: r.seq, value: r.value, ...(r.before !== undefined ? { before: r.before } : {}) }, trail, r.seq)
+      if (r.state === 'sending') r.state = 'sent'
+      T.shown = r.value
       break
     case 'unknown-lost':
       r.state = 'unknown'
@@ -641,7 +672,13 @@ function step(w: World, e: Ev, trail: Ev[]) {
       if (!w.on) break
       // The person reviews a held row of a pending target, or a held create (a create has its own target, §2.3).
       const r = w.rows.find((x) => x.state === 'held' && (w.t[x.field].s.state === 'local-pending' || x.create))
-      if (r) r.state = 'waiting'
+      if (r) {
+        r.state = 'waiting'
+        r.round = (r.round ?? 0) + 1 // the person decided to send it again: a new write, with its own copy
+        r.before = undefined
+        r.recovered = undefined
+        r.copies = 0
+      }
       break
     }
     case 'turn-off':
@@ -671,6 +708,9 @@ function invariants(w: World, trail: Ev[]) {
   check(w.rows.filter((r) => r.state === 'sending').length <= (w.sending ? 1 : 0), 'I3: one write at a time', w, trail)
   check(!w.rows.some((r) => r.before !== undefined && !r.recovered && TERMINAL.has(r.state)), "§5.5: no finished write leaves GitHub's replaced value unrecorded", w, trail)
   check(!w.rows.some((r) => (r.copies ?? 0) > 1), "§5.5: GitHub's replaced value is copied once per write", w, trail)
+  // B7: a write main says reached GitHub (in this round) is never shown as not sent.
+  const sureLanded = (r: Row) => Object.values(w.main ?? {}).some((m) => m.seq === r.seq && (m.round ?? 0) === (r.round ?? 0) && m.landed && !m.unsure)
+  check(!w.rows.some((r) => !r.create && sureLanded(r) && ['held', 'superseded', 'waiting', 'failed'].includes(r.state)), 'B7: a write main says reached GitHub is never shown as not sent', w, trail)
   if (w.unlinked || w.gone) return // a task not yet linked has no sync state to check
   for (const [name, T] of Object.entries(w.t)) {
     check(!T.intentPending || eq(T.task, T.intent), "I1: a person's value is never overwritten without a choice", w, trail)
@@ -967,7 +1007,7 @@ describe('mutation checks: each known bug, put in on its own, fails the checker'
     ['ack-before-settle', /^§5\.5: /, 'field'],
     ['reuse-key', /^I5: /, 'field'],
     ['no-presend-check', /^I2: /, 'field'],
-    ['copy-twice', /^§5\.5: GitHub's replaced value is copied once per write/, 'field'],
+    ['value-settles-sent', /^B7: a write main says reached GitHub is never shown as not sent|^§5\.5: /, 'field'],
     ['t14-adopt', /^I2: /, 'set'],
     // No 't26-clean' for the set: one element is present or not, so GitHub can't hold a third value
     // that differs from both the base and the person's; T26 on a clean element always gets the value
