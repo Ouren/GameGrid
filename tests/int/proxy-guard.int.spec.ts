@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { proxy } from '../../src/proxy'
 
-// Payload's /api REST and GraphQL had no origin check; src/proxy.ts adds one, plus a loopback-only
+// Payload's /api REST (and GraphQL, since switched off) had no origin check; src/proxy.ts adds one, plus a loopback-only
 // Host check against DNS rebinding.
 const BASE = 'http://127.0.0.1:41234'
 const req = (path: string, init: { method?: string; host?: string; origin?: string } = {}) => {
@@ -29,8 +29,8 @@ describe('request guard (src/proxy.ts)', () => {
     expect(status(proxy(req('/api/projects', { method, origin: 'null' })))).toBe(403)
   })
 
-  it('refuses GraphQL posts from another origin', () => {
-    expect(status(proxy(req('/api/graphql', { method: 'POST', origin: 'http://evil.example' })))).toBe(403)
+  it('refuses posts to any other /api path from another origin', () => {
+    expect(status(proxy(req('/api/tasks/1', { method: 'POST', origin: 'http://evil.example' })))).toBe(403)
   })
 
   it('refuses any request whose Host is not a loopback name (DNS rebinding)', () => {

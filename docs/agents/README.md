@@ -7,9 +7,10 @@ Status: written 2026-11-24, against branch `v1/completion`. Every "exists today"
 | File | What it covers |
 |---|---|
 | [concepts.md](concepts.md) | The data model in agent terms: projects, folder sources, files, assets, versions, publishes, review, tasks, notes, tags, custom fields, saved views, file events |
-| [api.md](api.md) | What can be reached today (Payload REST/GraphQL, custom routes, SSE), how to reach it, and the planned agent API and MCP tools |
+| [api.md](api.md) | What can be reached today (Payload REST, custom routes, SSE), how to reach it, and the planned agent API and MCP tools |
 | [security.md](security.md) | The security model, the rules an agent surface must keep, prompt-injection handling, and known gaps |
 | [recipes.md](recipes.md) | Worked agent tasks, with today's REST calls and the planned MCP tool calls |
+| [codebase-graph.md](codebase-graph.md) | **For coding agents working on GameGrid's own code**, not agents using the app: the graphify knowledge graph of the repo, and how to query it before searching |
 
 ## What GameGrid is, in one paragraph
 
@@ -19,7 +20,7 @@ GameGrid is a local-first, single-user desktop production tracker for game teams
 
 ### Today (v1): no supported agent surface yet
 
-There is **no supported agent integration in v1**. Its pieces exist: the server exposes Payload's REST and GraphQL APIs and a few custom routes (see [api.md](api.md)). But it listens on a **random port that changes every launch**, and no supported way exists for an outside program to find that port. Reads work for any local program. Writes through `/api` are refused unless the request carries the app's own `Origin` (`src/proxy.ts`), and agents must not fake it. So there is no agent write path today, by design. Staff should **not** point agents at the raw API on a machine with real projects. If you do it for read-only experiments, use a throwaway profile and folder, and read [security.md](security.md) first.
+There is **no supported agent integration in v1**. Its pieces exist: the server exposes Payload's REST API and a few custom routes (see [api.md](api.md)). But it listens on a **random port that changes every launch**, and no supported way exists for an outside program to find that port. Reads work for any local program. Writes through `/api` are refused unless the request carries the app's own `Origin` (`src/proxy.ts`), and agents must not fake it. So there is no agent write path today, by design. Staff should **not** point agents at the raw API on a machine with real projects. If you do it for read-only experiments, use a throwaway profile and folder, and read [security.md](security.md) first.
 
 ### Planned (phase 1): the GameGrid MCP server, read-only
 
