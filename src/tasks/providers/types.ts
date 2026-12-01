@@ -172,7 +172,11 @@ export const TRACKER_NOT_SENT = [
   'expired',
   'busy',
   'rate-limited',
+  // GameGrid's own refusal, never main's: the tracker's description is longer than the mirror keeps whole.
+  'too-long',
 ] as const
+/** The mirror keeps at most this many characters of a description; a longer one is stored cut, and flagged. */
+export const MIRROR_BODY_MAX = 65_536
 export type TrackerNotSentReason = (typeof TRACKER_NOT_SENT)[number]
 
 /**

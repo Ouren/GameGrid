@@ -16,7 +16,7 @@ import type { AssignableAnswer, ConflictChoice, SaveAnswer, SideValue, SyncedFie
 import { ConflictPrompt, type Conflict } from './ConflictPrompt'
 import type { CreateWrites, LinkedWrites, StateValue } from './githubTasksView'
 import { PeoplePicker } from './PeoplePicker'
-import { ConfirmButton, MayExist, SaveResult } from './writeParts'
+import { ConfirmButton, CreatedNotLinked, MayExist, SaveResult } from './writeParts'
 import { BODY_READ_ONLY, cannotWriteText, WAITING_TEXT } from './writeText'
 
 /** One edit as POST …/github/save takes it. */
@@ -382,7 +382,13 @@ export function IssueCreate({ taskId, writes, onChanged }: { taskId: number; wri
       </Title>
       <Text size="sm">The task’s title, description and matched assignees are sent. You see them in full in GameGrid’s confirmation window first.</Text>
       {writes.repos.length > 1 ? <NativeSelect size="xs" label="Repository" value={repo} disabled={write.waiting} onChange={(e) => setRepo(e.currentTarget.value)} data={writes.repos} /> : <Text size="sm">Repository: {repo}</Text>}
-      {pending ? <MayExist issuesUrl={pending.issuesUrl} at={pending.at} waiting={write.waiting} onCreateAnyway={() => create(true)} /> : <ConfirmButton waiting={write.waiting} onConfirm={() => create(false)} />}
+      {pending?.number !== undefined && pending.issueUrl ? (
+        <CreatedNotLinked number={pending.number} issueUrl={pending.issueUrl} waiting={write.waiting} onLink={() => create(false)} />
+      ) : pending ? (
+        <MayExist issuesUrl={pending.issuesUrl} at={pending.at} waiting={write.waiting} onCreateAnyway={() => create(true)} />
+      ) : (
+        <ConfirmButton waiting={write.waiting} onConfirm={() => create(false)} />
+      )}
       {/* A pending create is already said above. */}
       {pending && write.shown?.answer.kind === 'unknown' ? null : <Outcome write={write} />}
     </Stack>

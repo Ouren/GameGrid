@@ -68,6 +68,22 @@ export function MayExist({ issuesUrl, at, time, onCreateAnyway, waiting = false 
   )
 }
 
+/** A create that went through, whose link was never made (the read after it failed): link it, never create again. */
+export function CreatedNotLinked({ number, issueUrl, waiting = false, onLink }: { number: number; issueUrl: string; waiting?: boolean; onLink: () => void }) {
+  return (
+    <Alert color="blue" title={`Issue #${number} was created on GitHub`} data-testid="tw-created-not-linked">
+      <Stack gap="xs" align="flex-start">
+        <Text size="sm">
+          GameGrid created <Outside href={issueUrl}>issue #{number}</Outside> but hasn’t linked it to this task yet. Linking it sends nothing to GitHub.
+        </Text>
+        <Button size="compact-md" variant="default" loading={waiting} onClick={onLink} data-testid="tw-link-created">
+          Link it
+        </Button>
+      </Stack>
+    </Alert>
+  )
+}
+
 interface ResultProps {
   /** null until a save has answered. A conflict is drawn by ConflictPrompt, not here. */
   answer: SaveAnswer | null

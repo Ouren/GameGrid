@@ -15,7 +15,7 @@ import type { NoteDoc } from '../../model/noteBody'
 import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBody'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
-import { ProviderError } from '../providers/types'
+import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
 import type { BrokerAccount, ItemError, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -281,6 +281,16 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
  */
 export const bodyIsComplete = (item: object): boolean => (item as { bodyTruncated?: unknown }).bodyTruncated === false
 
+/**
+ * Flagged, and as long as the mirror keeps: the tracker's description is over the limit, so a full read
+ * would store it cut again. (A cut never splits a character, so it may end one short.) Never read again
+ * for editing; it is edited on the tracker.
+ */
+export const bodyOverLimit = (item: object): boolean => {
+  const i = item as { bodyTruncated?: unknown; bodyMarkdown?: unknown }
+  return i.bodyTruncated === true && String(i.bodyMarkdown ?? '').length >= MIRROR_BODY_MAX - 1
+}
+
 export interface RereadResult {
   /** Linked rows flagged as possibly cut when the read began. */
   wanted: number
@@ -322,7 +332,7 @@ export async function rereadBodies(deps: EngineDeps, connectionId: number): Prom
       for (const l of await find(payload, COLLECTIONS.links, { remoteItem: { in: part } })) linked.add(idOf(l.remoteItem) as number)
     }
     /** By remote id: what is still to be read. */
-    const wanted = new Map(flagged.filter((i) => linked.has(i.id)).map((i) => [String(i.remoteId), i]))
+    const wanted = new Map(flagged.filter((i) => linked.has(i.id) && !bodyOverLimit(i)).map((i) => [String(i.remoteId), i]))
     result.wanted += wanted.size
     if (!wanted.size) continue
 
@@ -571,7 +581,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
     }
   }
   // A create whose link was never made (the read after it failed): its issue is in the mirror now.
-  await completePendingCreates(payload, conn.id).catch(() => 0)
+  await completePendingCreates(deps, conn.id).catch(() => 0)
   // With edits on: descriptions still cut or unread become editable once read in full (§2.3).
   await rereadIfNeeded(deps, conn.id)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
@@ -1008,9 +1018,11 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
 /**
  * Finishes the creates whose issue exists but whose link was never made (the read after the create
  * failed). A marker goes once its issue is in the mirror: linked, or left for Import when the task was
- * deleted or linked meanwhile. One whose issue the mirror doesn't hold yet waits for a later pass.
+ * deleted or linked meanwhile. One the tracker says is missing or moved goes too. One whose issue the
+ * mirror doesn't hold yet, and that can't be read, waits for a later pass.
  */
-export async function completePendingCreates(payload: Payload, connectionId: number): Promise<number> {
+export async function completePendingCreates(deps: EngineDeps, connectionId: number): Promise<number> {
+  const { payload, provider } = deps
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) return 0
   const done: PendingCreate[] = []
@@ -1018,7 +1030,13 @@ export async function completePendingCreates(payload: Payload, connectionId: num
   for (const p of pendingCreatesOf(conn)) {
     if (p.number === undefined) continue
     const row = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: p.repo } }, { number: { equals: p.number } }] })
-    if (!row) continue
+    if (!row) {
+      // Deleted, transferred, or its repo renamed before it was linked: nothing is left to link, and
+      // the task may be created again. A read that fails keeps the marker for a later pass.
+      const got = await provider.get(String(conn.accountId), p.repo, p.number).catch(() => null)
+      if (got && 'missing' in got) done.push(p)
+      continue
+    }
     if (await linkCreated(payload, p.task, conn.id, row.id)) linked++
     done.push(p)
   }
@@ -1042,7 +1060,7 @@ export async function rereadIfNeeded(deps: EngineDeps, connectionId: number): Pr
   try {
     const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
     if (!conn || conn.mode !== 'two-way') return
-    const flagged = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { bodyTruncated: { not_equals: false } }] })
+    const flagged = (await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { bodyTruncated: { not_equals: false } }] })).filter((i) => !bodyOverLimit(i))
     const ids: number[] = []
     for (const part of chunked(flagged.map((i) => i.id), 400)) {
       for (const l of await find(payload, COLLECTIONS.links, { remoteItem: { in: part } })) ids.push(idOf(l.remoteItem) as number)

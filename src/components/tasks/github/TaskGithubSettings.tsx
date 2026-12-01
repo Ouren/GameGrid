@@ -317,6 +317,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   const state = connectionStateText(conn)
 
   const [allowing, setAllowing] = useState<'grant' | 'off' | null>(null)
+  const [allowingRepo, setAllowingRepo] = useState<number | null>(null)
   const [allowProblem, setAllowProblem] = useState<string | null>(null)
   const [check, setCheck] = useState<{ permission: 'ok' | 'missing' | 'unknown'; repos: { fullName: string; visibility?: 'public' | 'internal' | 'private' }[] } | null>(null)
   const [checking, setChecking] = useState(false)
@@ -339,6 +340,17 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
     setAllowing(null)
     if (!r.ok) return setAllowProblem(r.error)
     if (on && !r.doc.edits?.on) setAllowProblem('Edits are not allowed. Nothing changed.')
+    onChange(r.doc.connection)
+  }
+
+  /** A repo added while edits were on: GameGrid's own window asks for it alone. */
+  const allowRepo = async (repoId: number) => {
+    setAllowingRepo(repoId)
+    setAllowProblem(null)
+    const r = await apiSend<{ connection: TaskConnection; addedGranted?: boolean }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { allowRepo: repoId }, 'GameGrid could not change this. Try again.')
+    setAllowingRepo(null)
+    if (!r.ok) return setAllowProblem(r.error)
+    if (!r.doc.addedGranted) setAllowProblem('Edits to that repo are not allowed. Nothing changed.')
     onChange(r.doc.connection)
   }
 
@@ -393,11 +405,23 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
         <Group gap="xs" align="center">
           <Text size="sm">Repos:</Text>
           {conn.repos.length ? (
-            conn.repos.map((r) => (
-              <Text key={r.repoId} size="sm" ff="monospace" data-testid="tgh-connected-repo">
-                {r.fullName}
-              </Text>
-            ))
+            conn.repos.map((r) =>
+              r.noGrant && conn.mode === 'two-way' ? (
+                <Group key={r.repoId} gap={6} data-testid="tgh-repo-no-grant">
+                  <Text size="sm" ff="monospace" data-testid="tgh-connected-repo">
+                    {r.fullName}
+                  </Text>
+                  <Text size="xs">(edits not allowed yet)</Text>
+                  <Button type="button" size="compact-xs" variant="default" loading={allowingRepo === r.repoId} data-testid="tgh-allow-repo" onClick={() => void allowRepo(r.repoId)}>
+                    Allow edits for this repo
+                  </Button>
+                </Group>
+              ) : (
+                <Text key={r.repoId} size="sm" ff="monospace" data-testid="tgh-connected-repo">
+                  {r.fullName}
+                </Text>
+              ),
+            )
           ) : (
             <Text size="sm">none yet</Text>
           )}

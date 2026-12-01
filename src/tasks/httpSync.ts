@@ -163,7 +163,7 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     const id = idParam(rawId, 'connection')
     await connection(payload, id)
     const body = await readBody(req)
-    if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap?, edits? }')
+    if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap?, edits?, allowRepo? }')
     const data: Record<string, unknown> = {}
     if (body.pollSec !== undefined) {
       if (!Number.isInteger(body.pollSec) || (body.pollSec as number) < 60 || (body.pollSec as number) > 86_400) throw new HttpError('pollSec must be 60 to 86400 seconds')
@@ -185,6 +185,13 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       // Then main's grant window for the added ones (it waits for the person).
       const added = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
       if (twoWay && added.length && getTaskSyncRuntime()?.writer) grants = await grantAdded(writeDeps(payload), id, added)
+    }
+    // "Allow edits for this repo": main's grant window for one repo marked noGrant (one added while edits were on).
+    if (body.allowRepo !== undefined) {
+      if (!Number.isInteger(body.allowRepo)) throw new HttpError('allowRepo is a repo id')
+      const conn = await connection(payload, id)
+      if (!reposOf(conn).some((r) => r.repoId === body.allowRepo && r.noGrant)) throw new HttpError('That repo is not waiting for a grant.', 409)
+      grants = await grantAdded(writeDeps(payload), id, [body.allowRepo as number])
     }
     let edits: { on: boolean; granted?: boolean } | undefined
     if (body.edits !== undefined) {
@@ -448,11 +455,12 @@ async function createView(payload: Payload, task: Doc) {
   if (!conn) return null
   const pending = (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as { task: number; repo: string; at: string; number?: number }[]) : []).find((p) => p.task === task.id)
   const rt = getTaskSyncRuntime()
+  const granted = reposOf(conn).filter((r) => !r.noGrant).map((r) => r.fullName)
   return {
-    canWrite: conn.mode !== 'two-way' ? { ok: false, why: 'no-grant' } : !rt?.writer ? { ok: false, why: 'stopped' } : { ok: true },
-    repos: reposOf(conn).filter((r) => !r.noGrant).map((r) => r.fullName),
+    canWrite: conn.mode !== 'two-way' || !granted.length ? { ok: false, why: 'no-grant' } : !rt?.writer ? { ok: false, why: 'stopped' } : { ok: true },
+    repos: granted,
     // With a number the issue exists and only its link is left (Create links it); without, it may exist.
-    createPending: pending && rt?.writer ? { repo: pending.repo, at: pending.at, issuesUrl: rt.writer.issueUrl(pending.repo, pending.number) } : null,
+    createPending: pending && rt?.writer ? { repo: pending.repo, at: pending.at, issuesUrl: rt.writer.issueUrl(pending.repo), ...(pending.number !== undefined ? { number: pending.number, issueUrl: rt.writer.issueUrl(pending.repo, pending.number) } : {}) } : null,
   }
 }
 

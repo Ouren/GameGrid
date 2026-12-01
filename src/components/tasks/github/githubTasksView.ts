@@ -4,6 +4,8 @@
  */
 
 export interface ConnectionRepo {
+  /** Added while edits were on, and not granted yet: read, never written. */
+  noGrant?: true
   fullName: string
   repoId: number
 }
@@ -56,7 +58,8 @@ export interface LinkedWrites {
 export interface CreateWrites {
   canWrite: { ok: true } | { ok: false; why: import('@/tasks/sync/screenTypes').NotSentReason }
   repos: string[]
-  createPending: { repo: string; at: string; issuesUrl: string } | null
+  /** With `number`, the issue exists and only its link is left. */
+  createPending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string } | null
 }
 
 /** GET /runtime/tasks/:id/github */

@@ -328,7 +328,7 @@ describe('the review of 5cfa0b9', () => {
     w.repo.issues[0]!.updated_at = '2026-11-02T00:00:00Z'
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }] }
     // Edited from what the conflict prompt showed: the description as GameGrid read it, cut.
-    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash(long.slice(0, 65_536)) })).toEqual({ kind: 'not-sent', reason: 'invalid' })
+    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash(long.slice(0, 65_536)) })).toEqual({ kind: 'not-sent', reason: 'too-long' })
     expect(w.writer.windows).toBe(0)
     expect(w.repo.issues[0]!.body).toBe(long)
     expect(W.bodyEditable(await get('remote-items', w.item.id))).toMatchObject({ ok: false })
@@ -375,6 +375,86 @@ describe('the review of 5cfa0b9', () => {
     const E = await engine()
     await E.rereadIfNeeded(syncDeps(w), w.conn.id)
     expect((await get('remote-items', w.item.id)).bodyTruncated).toBe(true)
+  })
+})
+
+describe('the last round on 9459542', () => {
+  const engine = () => import('@/tasks/sync/engine')
+
+  it('A: a created issue deleted before it was linked frees the task: Create says so and clears the marker, the sync does too, and a new create can go', async () => {
+    const w = await world()
+    const t = await create('tasks', { project: w.project.id, title: 'Made, then deleted' })
+    await payload.update({ collection: 'task-connections', id: w.conn.id, data: { pendingCreates: [{ task: t.id, repo: w.repoName, at: '2026-11-30T00:00:00Z', number: 7 }] }, depth: 0, overrideAccess: true } as never)
+    // #7 isn't on GitHub (deleted or transferred): the next Create says so and sends nothing.
+    expect(await W.createIssue(w.deps, t.id, w.repoName)).toEqual({ kind: 'not-sent', reason: 'not-found' })
+    expect(w.writer.log).toHaveLength(0)
+    expect((await get('task-connections', w.conn.id)).pendingCreates).toEqual([])
+    expect(await W.createIssue(w.deps, t.id, w.repoName)).toMatchObject({ kind: 'saved', issue: { number: 2 } })
+    expect(w.writer.log).toHaveLength(1)
+    // The sync clears such a marker by itself.
+    const u = await create('tasks', { project: w.project.id, title: 'Also deleted' })
+    await payload.update({ collection: 'task-connections', id: w.conn.id, data: { pendingCreates: [{ task: u.id, repo: w.repoName, at: '2026-11-30T00:00:00Z', number: 8 }] }, depth: 0, overrideAccess: true } as never)
+    const E = await engine()
+    await E.syncConnection({ payload, provider: w.deps.provider, accounts: w.deps.accounts }, w.conn.id)
+    expect((await get('task-connections', w.conn.id)).pendingCreates).toEqual([])
+  })
+
+  it('B: a description over the limit is "cut", never "not read yet", and a save of it is GameGrid’s own refusal', async () => {
+    const w = await world()
+    w.repo.issues[0]!.body = 'z'.repeat(70_000)
+    w.repo.issues[0]!.updated_at = '2026-11-02T00:00:00Z'
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }] }
+    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash('z'.repeat(65_536)) })).toEqual({ kind: 'not-sent', reason: 'too-long' })
+    expect(W.bodyEditable(await get('remote-items', w.item.id))).toEqual({ ok: false, why: 'cut' })
+  })
+
+  it('C: turning edits on keeps a repo added and a rename made while the grant window was open', async () => {
+    const w = await world({}, { mode: 'read' })
+    w.writer.granted.clear()
+    const added = { fullName: `${w.repoName}-art`, repoId: w.repoId + 500, noGrant: true }
+    const realGrant = w.writer.requestGrant.bind(w.writer)
+    w.writer.requestGrant = async (accountId: string, repoIds: number[]) => {
+      // While main's window is open: the repo is renamed by a sync, and another is added.
+      await payload.update({ collection: 'task-connections', id: w.conn.id, data: { repos: [{ fullName: `${w.repoName}-renamed`, repoId: w.repoId }, added] }, depth: 0, overrideAccess: true } as never)
+      return realGrant(accountId, repoIds)
+    }
+    expect(await W.setEdits(w.deps, w.conn.id, true)).toEqual({ on: true, granted: true })
+    const conn = await get('task-connections', w.conn.id)
+    expect(conn.mode).toBe('two-way')
+    expect(conn.repos).toEqual([{ fullName: `${w.repoName}-renamed`, repoId: w.repoId }, added])
+  })
+})
+
+describe('D: a repo added while edits are on, in Settings and on the page', () => {
+  it('is marked until granted; Create says "no grant" when no repo is granted; "Allow edits for this repo" grants it alone', async () => {
+    const H = await import('@/tasks/httpSync')
+    const R = await import('@/tasks/sync/runtime')
+    const w = await world()
+    const base = 'http://127.0.0.1:3000'
+    const patch = (body: unknown) => H.handleUpdateConnection(payload, String(w.conn.id), new Request(`${base}/runtime/task-connections/${w.conn.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }))
+    const view = async (taskId: number) => (await (await H.handleTaskGithub(payload, String(taskId))).json()) as { writes: { canWrite: unknown; repos?: string[] } }
+    const added = { fullName: `${w.repoName}-art`, repoId: w.repoId + 700 }
+    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: GW.createGithubTaskWriter(w.writer) })
+    try {
+      // Added while edits are on; the person cancels main's window.
+      w.writer.decide = 'cancel'
+      const res = await patch({ repos: [{ fullName: w.repoName, repoId: w.repoId }, added] })
+      expect(await res.json()).toMatchObject({ addedGranted: false, connection: { repos: [{ fullName: w.repoName, repoId: w.repoId }, { ...added, noGrant: true }] } })
+      const unlinked = await create('tasks', { project: w.project.id, title: 'Not on GitHub yet' })
+      expect((await view(unlinked.id)).writes).toMatchObject({ canWrite: { ok: true }, repos: [w.repoName] })
+      // With no repo granted, Create is not offered.
+      await payload.update({ collection: 'task-connections', id: w.conn.id, data: { repos: [{ fullName: w.repoName, repoId: w.repoId, noGrant: true }, { ...added, noGrant: true }] }, depth: 0, overrideAccess: true } as never)
+      expect((await view(unlinked.id)).writes).toMatchObject({ canWrite: { ok: false, why: 'no-grant' }, repos: [] })
+      // "Allow edits for this repo": main's window for that repo alone.
+      w.writer.decide = 'send'
+      const allowed = await (await patch({ allowRepo: added.repoId })).json()
+      expect(allowed).toMatchObject({ addedGranted: true, connection: { repos: [{ fullName: w.repoName, repoId: w.repoId, noGrant: true }, added] } })
+      expect(w.writer.granted.has(added.repoId)).toBe(true)
+      // A repo that isn't waiting for a grant is refused.
+      expect((await patch({ allowRepo: added.repoId })).status).toBe(409)
+    } finally {
+      R.setTaskSyncRuntime(undefined)
+    }
   })
 })
 

@@ -25,8 +25,11 @@ export interface TaskGithubView {
   /** Whether edits can go to GitHub now, and if not, why (the same reasons a save would give). */
   canWrite: { ok: true } | { ok: false; why: NotSentReason }
   bodyEditable: { ok: true } | { ok: false; why: 'does-not-round-trip' | 'cut' | 'not-read-yet' }
-  /** A create was started and never answered (the app stopped mid-create): "This issue may already exist". */
-  createPending: { repo: string; at: string; issuesUrl: string } | null
+  /**
+   * A create was started and never answered (the app stopped mid-create): "This issue may already exist".
+   * With `number`, the issue was created and only its link is left: "Link it".
+   */
+  createPending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string } | null
 }
 
 /**

@@ -26,7 +26,7 @@ import type { NoteDoc } from '../../model/noteBody'
 import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
 import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
 import { idOf } from '../validate'
-import { bodyIsComplete, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
+import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
 import type { SaveAnswer, SideValue } from './screenTypes'
 
 export interface WriteDeps {
@@ -117,6 +117,7 @@ function mineOf(edit: FieldEdit): SideValue {
  * worker, so nothing is parsed here.
  */
 export function bodyEditable(item: Record<string, unknown>): { ok: true } | { ok: false; why: 'cut' | 'not-read-yet' | 'does-not-round-trip' } {
+  if (bodyOverLimit(item)) return { ok: false, why: 'cut' }
   if (item.bodyTruncated === true) return { ok: false, why: 'not-read-yet' }
   if (!bodyIsComplete(item)) return { ok: false, why: 'cut' }
   const doc = (item.bodyDoc ?? null) as NoteDoc | null
@@ -188,7 +189,7 @@ export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit
   // GitHub's description has grown past what GameGrid reads in full: sending ours would replace text it never showed.
   if (edit.field === 'body' && fresh.item.bodyTruncated !== false) {
     await refresh(deps, conn.id, String(item.repo), Number(item.number))
-    return notSent('invalid')
+    return notSent('too-long')
   }
   const now = shownValue(edit, fresh.item)
   const element = 'element' in edit ? { element: edit.element } : {}
@@ -292,14 +293,28 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   return finishCreate(deps, taskId, conn.id, target.fullName, number)
 }
 
-/** Reads the created issue into the mirror and links it. If the read fails, the marker stays for the next sync. */
+/**
+ * Reads the created issue into the mirror and links it. If the read fails, the marker stays for the next
+ * sync. If the tracker says the issue is missing or moved, there is nothing to link: the marker goes,
+ * and the task may be created again.
+ */
 async function finishCreate(deps: WriteDeps, taskId: number, connectionId: number, repo: string, number: number): Promise<SaveAnswer> {
   const url = deps.writer!.issueUrl(repo, number)
-  const row = await refresh(deps, connectionId, repo, number)
-  if (row) {
+  const unmark = () => setPendingCreates(deps.payload, connectionId, (list) => list.filter((p) => !(p.task === taskId && fold(p.repo) === fold(repo))))
+  let read: Awaited<ReturnType<typeof refreshItem>> = null
+  try {
+    read = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, connectionId, repo, number)
+  } catch {
+    read = null
+  }
+  if (read && 'missing' in read) {
+    await unmark()
+    return notSent(read.missing === 'moved' ? 'moved' : 'not-found')
+  }
+  if (read && 'item' in read) {
     // Linked, or the task was deleted or linked meanwhile (the issue stays in the mirror, for Import).
-    await linkCreated(deps.payload, taskId, connectionId, row.id)
-    await setPendingCreates(deps.payload, connectionId, (list) => list.filter((p) => !(p.task === taskId && fold(p.repo) === fold(repo))))
+    await linkCreated(deps.payload, taskId, connectionId, Number(read.item.id))
+    await unmark()
   }
   return { kind: 'saved', github: {}, issue: { number, url } }
 }
@@ -328,9 +343,13 @@ export async function setEdits(deps: WriteDeps, connectionId: number, on: boolea
     granted = false
   }
   if (!granted) return { on: false, granted: false }
-  // The grant covers every repo of the connection, those added since edits were first on too.
-  const repos = reposOf(conn).map(({ fullName, repoId }) => ({ fullName, repoId }))
-  await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { mode: 'two-way', repos } as never, depth: 0, overrideAccess: true } as never)
+  // Read again: repos may have been added or renamed while the window was open. Only the repos asked
+  // for lose their noGrant mark; one added meanwhile keeps it.
+  const asked = new Set(reposOf(conn).map((r) => r.repoId))
+  const now = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!now) return { on: false, granted: true }
+  const repos = reposOf(now).map((r) => (asked.has(r.repoId) ? { fullName: r.fullName, repoId: r.repoId } : r))
+  await payload.update({ collection: COLLECTIONS.connections as never, id: now.id, data: { mode: 'two-way', repos } as never, depth: 0, overrideAccess: true } as never)
   // Descriptions stored by T2 may be cut: read again in full before any is editable (a failure leaves them read-only).
   await rereadBodies({ payload, provider: deps.provider, accounts: deps.accounts, now: deps.now }, conn.id).catch(() => undefined)
   return { on: true, granted: true }
