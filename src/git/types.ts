@@ -1,9 +1,13 @@
+import type { FolderSource } from '../storage/types'
+
 /** What src/git needs from the storage layer: a read-only node-fs-shaped object plus the working root. See gitFs() in src/storage. */
 export interface GitFsHandle {
   // isomorphic-git accepts any node-fs-like object.
   fs: unknown
   /** OS path of the folder source root. */
   dir: string
+  /** Set by gitHandle(): with it the reads can run in the git worker, which builds its own fs. */
+  source?: FolderSource
 }
 
 export interface RepoLocation {
@@ -53,15 +57,22 @@ export interface GitLimits {
   /** Across all commits of one read together: they are all held in memory. */
   maxPathsTotal: number
   maxMessageChars: number
+  /**
+   * Characters of all changed paths of one read together. The count caps alone allow hundreds of
+   * megabytes of very long names, and a repeated name is copied out each time it leaves the reader.
+   */
+  maxPathCharsTotal: number
 }
 
-export const DEFAULT_GIT_LIMITS: GitLimits = { maxCommitsPerBranch: 5000, maxCommitsTotal: 20000, maxPathsPerCommit: 10000, maxPathsTotal: 200_000, maxMessageChars: 2000 }
+export const DEFAULT_GIT_LIMITS: GitLimits = { maxCommitsPerBranch: 5000, maxCommitsTotal: 20000, maxPathsPerCommit: 10000, maxPathsTotal: 200_000, maxMessageChars: 2000, maxPathCharsTotal: 16_000_000 }
 
 /**
  * A commit or tag object bigger than this is not parsed: isomorphic-git parses them with patterns
  * whose time grows with the square of the length, and nothing can interrupt that.
  */
 export const MAX_OBJECT_BYTES = 64 * 1024
+/** An origin URL longer than this is ignored. */
+export const MAX_URL_CHARS = 2048
 /** Parents followed (and stored) per commit; real merges have far fewer. */
 export const MAX_PARENTS = 64
 /** Commits waiting to be walked. */
