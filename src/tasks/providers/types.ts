@@ -117,7 +117,7 @@ export interface RepoPage {
 
 /**
  * An issue's fields exactly as GitHub returned them: not cleaned or cut (a null body is ''). Only
- * for the two-way sender's `expected`, which main compares with its own raw read (§7.6 B2). Never
+ * for a write's `expected`, which main compares with its own raw read (design §4). Never
  * stored and never shown.
  */
 export interface RawIssueFields {

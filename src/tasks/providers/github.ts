@@ -191,7 +191,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         const raw = parse(issueSchema, res.json)
         return {
           item: toItem(raw, repo),
-          // As GitHub has them, for the sender's `expected` (main compares raw values, §7.6 B2).
+          // As GitHub has them, for a write's `expected` (main compares raw values, design §4).
           raw: {
             title: raw.title,
             body: raw.body ?? '',

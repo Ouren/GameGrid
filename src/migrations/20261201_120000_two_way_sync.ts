@@ -1,0 +1,17 @@
+import { MigrateUpArgs, MigrateDownArgs, sql } from '@payloadcms/db-sqlite'
+
+/**
+ * GitHub issue writes (1.1, docs/integrations/github-two-way-sync.md revision 7). The mirror flags a
+ * description it may hold cut: a description is editable from GameGrid only once read in full.
+ */
+export async function up({ db }: MigrateUpArgs): Promise<void> {
+  await db.run(sql`ALTER TABLE \`remote_items\` ADD \`body_truncated\` integer DEFAULT false;`)
+  // Every row stored before this migration may be cut: T2 capped bodies at 64 KB of UTF-8 with no
+  // flag, so a multi-byte body under GitHub's 65,536 characters can look complete. None is editable
+  // until a full re-read clears the flag (design §2, §3.3).
+  await db.run(sql`UPDATE \`remote_items\` SET \`body_truncated\` = 1;`)
+}
+
+export async function down({ db }: MigrateDownArgs): Promise<void> {
+  await db.run(sql`ALTER TABLE \`remote_items\` DROP COLUMN \`body_truncated\`;`)
+}

@@ -14,7 +14,6 @@ import type {
 } from 'payload'
 
 import { diffTask, writeTaskEvents } from './events'
-import { releaseOutbox } from './sync/removal'
 import { idOf, validateLabel, validateMilestone, validateTask } from './validate'
 
 /** Set on req.context while this module tombstones a deleted task's notes. Server-set only. */
@@ -31,17 +30,13 @@ export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, 
 }
 
 /**
- * A move to another project unlinks the task (two-way design §2.7): its link belongs to the old
- * project's connection. Refused while a change may be on its way to GitHub; unsent changes are
- * discarded; then the link goes, with its sync targets. The task keeps its values and its change
- * log, and the issue stays as it is, here and on GitHub. All in the save's own transaction, so a
- * save that fails later keeps everything.
+ * A move to another project unlinks the task: its link belongs to the old project's connection. The
+ * task keeps its values and its change log, and the issue stays as it is, here and on GitHub. In the
+ * save's own transaction, so a save that fails later keeps everything.
  */
 async function unlinkMovedTask(req: Parameters<CollectionBeforeValidateHook>[0]['req'], task: Record<string, unknown>): Promise<void> {
   const { payload } = req
-  const has = (slug: string) => Boolean((payload.collections as Record<string, unknown>)[slug])
-  if (has('task-outbox')) await releaseOutbox(payload, req, { tasks: [Number(task.id)] })
-  if (!has('task-links')) return
+  if (!(payload.collections as Record<string, unknown>)['task-links']) return
   const links = (await payload.find({ collection: 'task-links' as never, where: { task: { equals: task.id } } as never, limit: 0, pagination: false, depth: 0, req })).docs as unknown as { id: number; remoteItem: unknown }[]
   for (const link of links) {
     const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as { repo?: unknown; number?: unknown } | undefined
@@ -65,9 +60,6 @@ export const tasksAfterChange: CollectionAfterChangeHook = async ({ doc, previou
  * else's note deleted.
  */
 export const tasksBeforeDelete: CollectionBeforeDeleteHook = async ({ id, req }) => {
-  // First, in the delete's own transaction: a task whose change may be on its way to GitHub is not
-  // deleted, and its unsent changes are discarded (two-way design §2.7).
-  if ((req.payload.collections as Record<string, unknown>)['task-outbox']) await releaseOutbox(req.payload, req, { tasks: [Number(id)] })
   const ctx = req.context as Record<string, unknown>
   const before = ctx[TASK_DELETE_CONTEXT]
   ctx[TASK_DELETE_CONTEXT] = true

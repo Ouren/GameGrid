@@ -7,3 +7,5 @@ export type { GitFsHandle, GitLimits, RepoLocation, RepoSnapshot, ScannedCommit 
 export { DEFAULT_GIT_LIMITS, GIT_JOB_TIMEOUT_MS, MAX_REFS } from './types'
 export { gitHandle } from './handle'
 export { syncSourceDoc } from './runtime'
+export { closeGitWorker, GIT_WORKER_LIMITS } from './offload'
+export type { GitStopReason, GitWorkerLimits } from './offload'

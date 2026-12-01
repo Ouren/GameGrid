@@ -14,7 +14,7 @@ import { down as refsDown, up as refsUp } from '@/migrations/20261126_012300_com
 import { down as uniqueDown, up as uniqueUp } from '@/migrations/20261126_025651_task_links_item_unique'
 import { down as errorKindDown, up as errorKindUp } from '@/migrations/20261126_053213_task_links_error_kind'
 import { down as bodyDocDown, up as bodyDocUp } from '@/migrations/20261126_065515_remote_items_body_doc'
-import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261127_111738_two_way_sync'
+import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -82,7 +82,7 @@ describe('the tasks_t2 migration', () => {
   })
 
   it('says the same about every foreign key in the newest snapshot, the schema and the database', async () => {
-    const mine = ['task_connections', 'remote_items', 'task_links', 'task_sync_targets', 'task_outbox', 'task_events', 'tasks', 'notes']
+    const mine = ['task_connections', 'remote_items', 'task_links', 'task_events', 'tasks', 'notes']
     type Snapshot = { tables: Record<string, { foreignKeys: Record<string, { columnsFrom: string[]; tableTo: string; onDelete?: string }> }> }
     const line = (table: string, column: string, target: string, onDelete = 'no action') => `${table}.${column} -> ${target} ${onDelete.toLowerCase()}`
     const ofSnapshot = (s: Snapshot) => mine.flatMap((t) => Object.values(s.tables[t]!.foreignKeys).map((k) => line(t, k.columnsFrom.join(), k.tableTo, k.onDelete))).sort()
@@ -108,7 +108,7 @@ describe('the tasks_t2 migration', () => {
     expect(real).toContain('notes.profile_id -> profiles no action')
     expect(ofSnapshot(snapshot)).toEqual(declared)
     expect(ofSnapshot(live)).toEqual(declared)
-    expect(real.filter((k) => k.endsWith(' cascade') && /^(task_connections|remote_items|task_links|task_sync_targets|task_outbox)\./.test(k)).map((k) => k.split(' ')[0]).sort()).toEqual(
+    expect(real.filter((k) => k.endsWith(' cascade') && /^(task_connections|remote_items|task_links)\./.test(k)).map((k) => k.split(' ')[0]).sort()).toEqual(
       TASK_SYNC_CASCADES.map(([table, column]) => `${table}.${column}`).sort(),
     )
     expect(real.filter((k) => /^(tasks|notes|task_events)\./.test(k) && k.endsWith(' cascade'))).toEqual([])
@@ -147,10 +147,6 @@ describe('the tasks_t2 migration', () => {
       'remote_items -> task_links.remote_item_id CASCADE',
       'task_connections -> remote_items.connection_id CASCADE',
       'task_connections -> task_links.connection_id CASCADE',
-      // Two-way sync (20261127_111738_two_way_sync): a link takes its sync targets; outbox rows outlive their link and connection.
-      'task_connections -> task_outbox.connection_id SET NULL',
-      'task_links -> task_outbox.link_id SET NULL',
-      'task_links -> task_sync_targets.link_id CASCADE',
       'tasks -> task_links.task_id CASCADE',
     ])
     expect(keys.filter((k) => k.child === 'payload_locked_documents_rels' && mine.includes(k.parent)).map((k) => k.onDelete)).not.toContain('CASCADE')

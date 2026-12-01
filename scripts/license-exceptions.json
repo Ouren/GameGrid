@@ -55,5 +55,17 @@
     "reason": "A copy Next carries. Its package.json declares no license; the license file beside the installed copy has the MIT terms, and the notices carry that file.",
     "source": "node_modules/next/dist/compiled/busboy/LICENSE, installed with next@16.4.6",
     "decision": "verified-upstream"
+  },
+  {
+    "package": "clean-git-ref",
+    "license": "Apache-2.0",
+    "reason": "Dependency of isomorphic-git, shipped since the git reader became a child process (1.1). Neither the npm package nor its upstream repository (TheSavior/clean-git-ref, checked 2026-11-30) has a license file; package.json declares Apache-2.0. The notices carry the standard Apache-2.0 text, labelled as such.",
+    "decision": "Owner approved on 2026-11-30."
+  },
+  {
+    "package": "diff3",
+    "license": "MIT",
+    "reason": "Dependency of isomorphic-git, shipped since the git reader became a child process (1.1). Neither the npm package nor its upstream repository (axosoft/diff3, checked 2026-11-30) has a license file; package.json declares MIT. The notices carry the standard MIT text, labelled as such.",
+    "decision": "Owner approved on 2026-11-30."
   }
 ]
