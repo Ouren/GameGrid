@@ -83,6 +83,8 @@ interface Row {
   /** The key the row goes under (main refuses one it has seen), and how often it was claimed. */
   key?: string
   attempts?: number
+  /** How many recovery copies of GitHub's replaced value were written for it (§5.5: one). */
+  copies?: number
 }
 
 /** What main keeps per key (§7.2, §7.6): whether the write landed, and its read before it until acked and dropped. */
@@ -116,7 +118,7 @@ type Ev =
   | { k: 'create'; keepDifferent: boolean }
   | { k: 'start' }
   | { k: 'main-read' }
-  | { k: 'result'; how: 'applied' | 'not-applied' | 'failed' | 'unknown-landed' | 'unknown-lost' | 'signed-out' }
+  | { k: 'result'; how: 'applied' | 'not-applied' | 'failed' | 'unknown-landed' | 'unknown-lost' | 'signed-out' | 'sent-unverified' }
   | { k: 'pass' }
   | { k: 'keep-mine'; target: string }
   | { k: 'take-github'; target: string }
@@ -164,6 +166,7 @@ type Mutant =
   | 'ack-before-settle' // main is acked (and drops its copy) before the settle that records it commits
   | 'reuse-key' // a row goes again under the key main already has
   | 'no-presend-check' // the claim doesn't compare GitHub with the base just before sending
+  | 'copy-twice' // a row settled from main's 'sent' is settled (and copied) again by value
 let mutant: Mutant | undefined
 
 function tx(cur: TargetSync<V>, event: SyncEvent<V>, task: V): Outcome<V> {
@@ -222,12 +225,17 @@ function run(w: World, name: string, event: SyncEvent<V>, trail: Ev[], rowSeq?: 
   if (event.type === 'applied' && event.before !== undefined && !eq(event.before, event.value)) {
     check(out.recoverGithub !== undefined && eq(out.recoverGithub.value, event.before), '§5.5: a send that replaced a GitHub value records the value main read, in the same transaction', w, trail)
     const r = w.rows.find((x) => x.seq === event.seq)
-    if (r) r.recovered = true
+    if (r) {
+      r.recovered = true
+      r.copies = (r.copies ?? 0) + 1
+    }
   }
   // The base moving to a sent value means the send is settled: its recovery copy must be there by
   // then. (A person's own choice can move the base to another value first, while a landed write's
   // outcome is still unknown; that write's copy comes when it settles, from main's status.)
-  if (!eq(out.next.base, baseBefore)) check(!w.rows.some((r) => r.field === name && r.before !== undefined && !r.recovered && eq(r.value, out.next.base)), "§5.5: GitHub's replaced value is recorded before the base moves to the sent value", w, trail)
+  // Only a transition that settles a send (applied) owes the copy then; a person's choice can move the
+  // base to the same value while the landed write is still unknown, and its copy comes when it settles.
+  if (event.type === 'applied' && !eq(out.next.base, baseBefore)) check(!w.rows.some((r) => r.field === name && r.before !== undefined && !r.recovered && eq(r.value, out.next.base)), "§5.5: GitHub's replaced value is recorded before the base moves to the sent value", w, trail)
   T.s = out.next
   if (out.setTask !== undefined) T.task = out.setTask
   // The person's value is settled the moment it is in step with GitHub; a later GitHub change is
@@ -291,7 +299,9 @@ function settleUnknown(w: World, trail: Ev[]) {
     // landed" once a teammate changed the field, and offer to send it again: a duplicate issue.
     const landedNow = r.landed ?? eq(T.gh, r.value)
     const verdict = settleUnknownUpdate({ remoteKnown: true, remoteEqualsSent: landedNow, newerRow })
-    const event: SyncEvent<V> = verdict === 'sent' ? { type: 'applied', seq: r.seq, value: r.value, ...(r.before !== undefined ? { before: r.before } : {}) } : { type: 'unknown-missed', seq: r.seq, newerRow: verdict === 'superseded' }
+    // A copy already written (main's 'sent' that couldn't be read back) is never written again.
+    const copy = r.before !== undefined && (!r.recovered || mutant === 'copy-twice')
+    const event: SyncEvent<V> = verdict === 'sent' ? { type: 'applied', seq: r.seq, value: r.value, ...(copy ? { before: r.before } : {}) } : { type: 'unknown-missed', seq: r.seq, newerRow: verdict === 'superseded' }
     if (r.create && verdict !== 'sent') {
       // The create target's own settlement: not landed, so it waits for review (T12 for the create).
       r.state = 'held'
@@ -428,7 +438,7 @@ function result(w: World, how: Extract<Ev, { k: 'result' }>['how'], trail: Ev[])
   const r = w.rows.find((x) => x.seq === w.sending!.seq)!
   const T = w.t[r.field]
   // Outcomes that reached GitHub went through main's read first.
-  if ((how === 'applied' || how === 'unknown-landed' || how === 'not-applied') && !mainRead(w, trail)) return
+  if ((how === 'applied' || how === 'unknown-landed' || how === 'not-applied' || how === 'sent-unverified') && !mainRead(w, trail)) return
   // A create that GitHub made but dropped some values of: the issue exists, and the title (this
   // model's field) is there, so the field settles as landed; the create row itself ends not-applied,
   // and the rows waiting for it must still go.
@@ -461,6 +471,17 @@ function result(w: World, how: Extract<Ev, { k: 'result' }>['how'], trail: Ev[])
       break
     case 'unknown-landed':
       writes(w, r, trail)
+      r.state = 'unknown'
+      if (!r.create) run(w, r.field, { type: 'unknown', seq: r.seq }, trail)
+      break
+    case 'sent-unverified':
+      // Main says 'sent' but couldn't read the field back: the copy of its read is written now, and
+      // the row is unknown until a read of GitHub settles it (sender.ts settleByValue).
+      writes(w, r, trail)
+      if (r.before !== undefined) {
+        r.recovered = true
+        r.copies = (r.copies ?? 0) + 1
+      }
       r.state = 'unknown'
       if (!r.create) run(w, r.field, { type: 'unknown', seq: r.seq }, trail)
       break
@@ -649,6 +670,7 @@ function step(w: World, e: Ev, trail: Ev[]) {
 function invariants(w: World, trail: Ev[]) {
   check(w.rows.filter((r) => r.state === 'sending').length <= (w.sending ? 1 : 0), 'I3: one write at a time', w, trail)
   check(!w.rows.some((r) => r.before !== undefined && !r.recovered && TERMINAL.has(r.state)), "§5.5: no finished write leaves GitHub's replaced value unrecorded", w, trail)
+  check(!w.rows.some((r) => (r.copies ?? 0) > 1), "§5.5: GitHub's replaced value is copied once per write", w, trail)
   if (w.unlinked || w.gone) return // a task not yet linked has no sync state to check
   for (const [name, T] of Object.entries(w.t)) {
     check(!T.intentPending || eq(T.task, T.intent), "I1: a person's value is never overwritten without a choice", w, trail)
@@ -747,7 +769,7 @@ function fieldStarts(): World[] {
   return [linked, inFlight, inFlightQueued, unlinked(''), created(false), created(true)]
 }
 
-const RESULTS = ['applied', 'not-applied', 'failed', 'unknown-landed', 'unknown-lost', 'signed-out'] as const
+const RESULTS = ['applied', 'not-applied', 'failed', 'unknown-landed', 'unknown-lost', 'signed-out', 'sent-unverified'] as const
 
 function fieldEvents(): Ev[] {
   const t = 'title'
@@ -945,6 +967,7 @@ describe('mutation checks: each known bug, put in on its own, fails the checker'
     ['ack-before-settle', /^§5\.5: /, 'field'],
     ['reuse-key', /^I5: /, 'field'],
     ['no-presend-check', /^I2: /, 'field'],
+    ['copy-twice', /^§5\.5: GitHub's replaced value is copied once per write/, 'field'],
     ['t14-adopt', /^I2: /, 'set'],
     // No 't26-clean' for the set: one element is present or not, so GitHub can't hold a third value
     // that differs from both the base and the person's; T26 on a clean element always gets the value

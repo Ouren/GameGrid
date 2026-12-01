@@ -52,8 +52,12 @@ export class FakeGithubWriter implements GitHubWriterLike {
     return new Date(Date.UTC(2026, 10, 27, 12, 0, this.tick++)).toISOString()
   }
 
+  /** status(key) answers 'sent' without the values main read back (Czar B11 after a restart). */
+  bareStatus = false
+
   async status(key: string): Promise<WriteStatus> {
-    return this.keys.get(key) ?? { kind: 'none' }
+    const s = this.keys.get(key) ?? { kind: 'none' }
+    return this.bareStatus && s.kind === 'sent' ? { ...s, applied: {} } : s
   }
 
   async ack(key: string): Promise<void> {

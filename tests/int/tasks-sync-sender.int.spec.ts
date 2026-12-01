@@ -302,12 +302,8 @@ describe('the sender against the fake GitHub', () => {
       const newer = await create('task-outbox', { connection: w.conn.id, task: w.task.id, link: w.link.id, target: 'title', op: 'issue.setTitle', args: { repoId: w.repo.id, number: 1, title: 'Sprint' }, key: O.newOutboxKey() })
       expect(await get('task-outbox', old.id)).toMatchObject({ state: 'unknown' })
       expect(await S.sendNext(w.deps, w.conn.id)).toEqual({ kind: 'idle' }) // the newer row waits behind it
-      // While main can't tell either, nothing moves.
-      expect(await S.drain(w.deps, w.conn.id)).toEqual([])
-      expect(await get('task-outbox', old.id)).toMatchObject({ state: 'unknown' })
-      // Main says it never sent the old one: it is superseded by the newer row, which then goes.
-      const status = w.writer.status.bind(w.writer)
-      w.writer.status = async (key) => (key === String(old.key) ? { kind: 'not_sent' } : status(key))
+      // Main can't tell either; GitHub doesn't have it, and a newer row carries the edit on (T11):
+      // the old one is superseded, never sent after the newer one, which then goes.
       expect(await S.drain(w.deps, w.conn.id)).toEqual([{ kind: 'settled', row: newer.id, state: 'sent' }])
       expect(await get('task-outbox', old.id)).toMatchObject({ state: 'superseded' })
       expect(w.repo.issues[0]!.title).toBe('Sprint')
@@ -328,6 +324,79 @@ describe('the sender against the fake GitHub', () => {
       expect(await S.sendNext(w.deps, w.conn.id)).toMatchObject({ state: 'sent' })
       const copies = await find('task-events', { and: [{ source: { equals: 'sent' } }, { field: { equals: 'github:labels:art' } }] })
       expect(copies.at(-1)).toMatchObject({ from: { value: { labels: ['bug', 'ui'] } }, to: { value: true } })
+    })
+  })
+
+  describe('the lead’s re-review of cc8946c', () => {
+    const unverified = (w: Awaited<ReturnType<typeof world>>) => {
+      const write = w.writer.write.bind(w.writer)
+      w.writer.write = async (req) => {
+        const out = await write(req)
+        return out.kind === 'sent' ? { ...out, applied: { unverified: true } } : out
+      }
+    }
+    const copies = async (field: string) => (await find('task-events', { and: [{ source: { equals: 'sent' } }, { field: { equals: field } }] })).length
+
+    it('must-fix: an unverified sent is settled once, by value, and never again: one copy, one ack, the row closed', async () => {
+      const w = await world()
+      const row = await w.edit('title', 'issue.setTitle', { title: 'Run' }, 'Walk')
+      unverified(w)
+      const acks: string[] = []
+      const ack = w.writer.ack.bind(w.writer)
+      w.writer.ack = async (key) => (acks.push(key), ack(key))
+      const before = await copies('github:title')
+      expect(await S.sendNext(w.deps, w.conn.id)).toMatchObject({ state: 'unknown' })
+      await S.drain(w.deps, w.conn.id) // settles it by value: GitHub has the title
+      await S.drain(w.deps, w.conn.id) // and nothing happens again
+      expect(await get('task-outbox', row.id)).toMatchObject({ state: 'sent' })
+      expect(await w.target('title')).toMatchObject({ state: 'clean', base: { value: 'Run' } })
+      expect((await copies('github:title')) - before).toBe(1)
+      expect(acks).toEqual([String(row.key)])
+      expect(w.writer.log).toHaveLength(1)
+    })
+
+    it('8b: a start-up status sent without the values main read back settles by value', async () => {
+      const w = await world()
+      const row = await w.edit('title', 'issue.setTitle', { title: 'Run' }, 'Walk')
+      await w.writer.write({ accountId: 'github-app:default', key: String(row.key), op: 'issue.setTitle', args: row.args as never, expected: { title: 'Walk' } })
+      await payload.update({ collection: 'task-outbox', id: row.id, data: { state: 'sending' }, depth: 0 } as never)
+      w.writer.bareStatus = true
+      await S.drain(w.deps, w.conn.id)
+      expect(await get('task-outbox', row.id)).toMatchObject({ state: 'sent' })
+      expect(await w.target('title')).toMatchObject({ state: 'clean', base: { value: 'Run' } })
+      expect(w.writer.log).toHaveLength(1)
+    })
+
+    it('3/7: status unknown: settled by value; it landed, so main’s read is kept as the copy', async () => {
+      const w = await world()
+      const row = await w.edit('title', 'issue.setTitle', { title: 'Run' }, 'Walk')
+      w.writer.forced.push('unknown-landed')
+      await S.sendNext(w.deps, w.conn.id)
+      w.writer.status = async () => ({ kind: 'unknown', before: { title: 'Walk' } })
+      const before = await copies('github:title')
+      await S.drain(w.deps, w.conn.id)
+      expect(await get('task-outbox', row.id)).toMatchObject({ state: 'sent' })
+      expect((await copies('github:title')) - before).toBe(1)
+    })
+
+    it('3/7: status unknown and it didn’t land: held for review, never resent by itself', async () => {
+      const w = await world()
+      const row = await w.edit('title', 'issue.setTitle', { title: 'Run' }, 'Walk')
+      w.writer.forced.push('unknown-lost')
+      await S.sendNext(w.deps, w.conn.id)
+      await S.drain(w.deps, w.conn.id)
+      expect(await get('task-outbox', row.id)).toMatchObject({ state: 'held', holdReason: 'review-to-send' })
+      expect(w.writer.log).toHaveLength(0)
+    })
+
+    it('9b: status not_sent after an attempt waits for Retry: never resent by itself', async () => {
+      const w = await world()
+      const row = await w.edit('title', 'issue.setTitle', { title: 'Run' }, 'Walk')
+      await payload.update({ collection: 'task-outbox', id: row.id, data: { state: 'sending', attempts: 1 }, depth: 0 } as never)
+      w.writer.status = async () => ({ kind: 'not_sent' })
+      expect(await S.drain(w.deps, w.conn.id)).toEqual([])
+      expect(await get('task-outbox', row.id)).toMatchObject({ state: 'failed', nextAttemptAt: null })
+      expect(w.writer.log).toHaveLength(0)
     })
   })
 
