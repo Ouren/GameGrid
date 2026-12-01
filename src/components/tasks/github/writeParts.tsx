@@ -5,7 +5,7 @@
  * window, what a save answered, and the warning before an issue is created a second time. Nothing here
  * sends anything: main's window does, after the person's click there.
  */
-import { Alert, Button, Group, Stack, Text } from '@mantine/core'
+import { Alert, Button, Group, Stack, Text, VisuallyHidden } from '@mantine/core'
 import React, { useId } from 'react'
 
 import type { SaveAnswer, SyncedField } from '@/tasks/sync/screenTypes'
@@ -23,12 +23,14 @@ function Outside({ href, children }: { href: string; children: React.ReactNode }
 }
 
 /** "Continue to confirm…". While main's window is open it stays, keeps the focus, and cannot be pressed twice. */
-export function ConfirmButton({ waiting, onConfirm, label = CONFIRM_LABEL, why }: { waiting: boolean; onConfirm: () => void; label?: string; why?: string | null }) {
+export function ConfirmButton({ waiting, onConfirm, label = CONFIRM_LABEL, why, quiet = false, variant = 'filled' }: { waiting: boolean; onConfirm: () => void; label?: string; why?: string | null; /** The reason is for screen readers only: the page already shows what is in the way. */ quiet?: boolean; variant?: 'filled' | 'default' }) {
+  const Said = quiet && !waiting ? VisuallyHidden : React.Fragment
   const id = useId()
   const off = waiting || !!why
   return (
     <Stack gap={4} align="flex-start">
       <Button
+        variant={variant}
         aria-disabled={off || undefined}
         data-disabled={off || undefined}
         aria-describedby={off ? `${id}-why` : undefined}
@@ -40,9 +42,11 @@ export function ConfirmButton({ waiting, onConfirm, label = CONFIRM_LABEL, why }
       </Button>
       <div role="status">
         {off ? (
-          <Text size="sm" id={`${id}-why`}>
-            {waiting ? WAITING_TEXT : why}
-          </Text>
+          <Said>
+            <Text size="sm" id={`${id}-why`}>
+              {waiting ? WAITING_TEXT : why}
+            </Text>
+          </Said>
         ) : null}
       </div>
     </Stack>
