@@ -30,6 +30,13 @@ export const TaskConnections: CollectionConfig = {
     { name: 'pollSec', type: 'number', defaultValue: 300, min: 60, required: true },
     /** [{ login, profile }]. Logins only, never emails. */
     { name: 'loginMap', type: 'json', defaultValue: [] },
+    /**
+     * Creates on GitHub started from this connection and not answered yet: [{ task, repo, at }]. Set
+     * before main's window opens and cleared on its answer, so an app stopped mid-create leaves it, and
+     * the next Create of that task warns "This issue may already exist" (design §3.4). On the
+     * connection, not the task: it outlives the task being deleted or moved while the window is open.
+     */
+    { name: 'pendingCreates', type: 'json', defaultValue: [] },
     /** Per repo { etag, since, commentsEtag? }, owned by the provider. */
     { name: 'cursor', type: 'json', defaultValue: {} },
     { name: 'state', type: 'select', options: ['idle', 'polling', 'paused', 'needs-signin', 'error'], defaultValue: 'idle', required: true },

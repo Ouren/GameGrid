@@ -690,6 +690,15 @@ export interface TaskConnection {
     | number
     | boolean
     | null;
+  pendingCreates?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   cursor?:
     | {
         [k: string]: unknown;
@@ -1436,6 +1445,7 @@ export interface TaskConnectionsSelect<T extends boolean = true> {
   mode?: T;
   pollSec?: T;
   loginMap?: T;
+  pendingCreates?: T;
   cursor?: T;
   state?: T;
   lastPolledAt?: T;

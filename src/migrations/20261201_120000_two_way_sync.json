@@ -2249,6 +2249,14 @@
           "autoincrement": false,
           "default": "'[]'"
         },
+        "pending_creates": {
+          "name": "pending_creates",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
         "cursor": {
           "name": "cursor",
           "type": "text",

@@ -1,0 +1,244 @@
+/**
+ * GitHub issue writes from the server (src/tasks/sync/writes.ts; docs/integrations/github-two-way-sync.md
+ * revision 7) against the fake GitHub (reads) and the fake of main's writer. No network, no real GitHub.
+ */
+import type { Payload } from 'payload'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { FakeGithubBroker, type MockIssue, type MockRepo } from '../helpers/fakeGithubBroker'
+import { FakeGithubWriter } from '../helpers/fakeGithubWriter'
+import { boot, tempDb } from '../helpers/reviewFixtures'
+
+tempDb('gg-tasks-github-writes-')
+let payload: Payload
+let W: typeof import('@/tasks/sync/writes')
+let P: typeof import('@/tasks/providers/github')
+beforeAll(async () => {
+  payload = await boot()
+  W = await import('@/tasks/sync/writes')
+  P = await import('@/tasks/providers/github')
+}, 120_000)
+afterAll(async () => {
+  await payload?.destroy?.()
+})
+
+type Doc = { id: number } & Record<string, unknown>
+const create = async (collection: string, data: Record<string, unknown>) => (await payload.create({ collection, data, depth: 0, overrideAccess: true } as never)) as unknown as Doc
+const find = async (collection: string, where: Record<string, unknown> = {}) =>
+  (await payload.find({ collection, where, limit: 0, pagination: false, depth: 0, sort: 'id', overrideAccess: true } as never)).docs as unknown as Doc[]
+const get = async (collection: string, id: number) => (await find(collection, { id: { equals: id } }))[0]
+let n = 0
+
+async function world(issue: Partial<MockIssue> = {}, opts: { mode?: 'two-way' | 'read'; writer?: boolean } = {}) {
+  const k = ++n
+  const repoName = `fake-org/writes${k}`
+  const repoId = 9100 + k
+  const broker = new FakeGithubBroker()
+  const repo: MockRepo = broker.addRepo(repoName, repoId, [{ number: 1, title: 'Walk', body: 'one', labels: ['bug'], assignees: [], updated_at: '2026-11-01T00:00:00Z', ...issue }])
+  repo.labels = ['bug', 'art']
+  const writer = new FakeGithubWriter(broker)
+  writer.granted.add(repoId)
+  const project = await create('projects', { name: `writes-${k}-${Date.now()}` })
+  const conn = await create('task-connections', { project: project.id, provider: 'github', accountId: 'github-app:default', mode: opts.mode ?? 'two-way', repos: [{ fullName: repoName, repoId }] })
+  const i = repo.issues[0]!
+  const item = await create('remote-items', {
+    connection: conn.id,
+    remoteId: `I_writes_${k}`,
+    repo: repoName,
+    number: 1,
+    kind: 'issue',
+    state: i.state ?? 'open',
+    title: i.title,
+    bodyMarkdown: i.body ?? '',
+    bodyTruncated: false,
+    bodyDoc: i.body ? { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: i.body }] }] } : null,
+    labels: i.labels ?? [],
+    assignees: i.assignees ?? [],
+  })
+  const task = await create('tasks', { project: project.id, title: i.title })
+  const link = await create('task-links', { task: task.id, connection: conn.id, remoteItem: item.id })
+  const deps = { payload, provider: P.createGithubProvider({ broker }), ...(opts.writer === false ? {} : { writer }), accounts: () => broker.accounts() }
+  return { k, broker, repo, repoName, repoId, writer, project, conn, item, task, link, deps }
+}
+const sentEvents = async (taskRef: unknown) => find('task-events', { and: [{ task: { equals: taskRef } }, { source: { equals: 'sent' } }] })
+
+describe('saving one field of a linked issue', () => {
+  it('a title: sent, the task follows GitHub, and GitHub’s old value is kept in the change log', async () => {
+    const w = await world()
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'saved', github: { title: { kind: 'text', text: 'Run' } } })
+    expect(w.repo.issues[0]!.title).toBe('Run')
+    expect((await get('tasks', w.task.id)).title).toBe('Run')
+    expect((await get('remote-items', w.item.id)).title).toBe('Run')
+    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'github:title', from: { value: { title: 'Walk' } } })
+  })
+
+  it('GitHub changed since the edit began: a conflict with both values, no window, nothing sent', async () => {
+    const w = await world()
+    w.repo.issues[0]!.title = 'Sprint'
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'conflict', field: 'title', mine: { kind: 'text', text: 'Run' }, github: { kind: 'text', text: 'Sprint' } })
+    expect(w.writer.windows).toBe(0)
+    expect(w.writer.log).toHaveLength(0)
+  })
+
+  it('GitHub changed while main’s window was open: main’s last read refuses it as a conflict', async () => {
+    const w = await world()
+    w.writer.afterWindow = () => {
+      w.repo.issues[0]!.title = 'Sprint'
+    }
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toMatchObject({ kind: 'conflict', github: { kind: 'text', text: 'Sprint' } })
+    expect(w.repo.issues[0]!.title).toBe('Sprint')
+  })
+
+  it('Cancel, an expired window, edits off, or no writer: nothing sent and the task unchanged', async () => {
+    const w = await world()
+    w.writer.decide = 'cancel'
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'cancelled' })
+    w.writer.decide = 'expire'
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'expired' })
+    const off = await world({}, { mode: 'read' })
+    expect(await W.saveField(off.deps, off.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'no-grant' })
+    const none = await world({}, { writer: false })
+    expect(await W.saveField(none.deps, none.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'stopped' })
+    expect((await get('tasks', w.task.id)).title).toBe('Walk')
+    expect(w.writer.log).toHaveLength(0)
+  })
+
+  it('a label add GitHub drops (no push access) is saved as partly applied, with what GitHub holds', async () => {
+    const w = await world()
+    w.repo.noPush = true
+    expect(await W.saveField(w.deps, w.task.id, { field: 'labels', element: 'art', present: true, began: false })).toEqual({ kind: 'saved', github: { labels: { kind: 'present', present: false } }, partly: ['labels'] })
+  })
+
+  it('an assignee is added and removed; another label changing meanwhile is no conflict', async () => {
+    const w = await world()
+    w.writer.afterWindow = () => {
+      w.repo.issues[0]!.labels = []
+    }
+    expect(await W.saveField(w.deps, w.task.id, { field: 'labels', element: 'art', present: true, began: false })).toMatchObject({ kind: 'saved' })
+    w.writer.afterWindow = undefined
+    expect(await W.saveField(w.deps, w.task.id, { field: 'assignees', element: 'ada', present: true, began: false })).toMatchObject({ kind: 'saved' })
+    expect(await W.saveField(w.deps, w.task.id, { field: 'assignees', element: 'ada', present: false, began: true })).toMatchObject({ kind: 'saved' })
+    expect(w.repo.issues[0]).toMatchObject({ labels: ['art'], assignees: [] })
+  })
+
+  it('state: close as not planned', async () => {
+    const w = await world()
+    expect(await W.saveField(w.deps, w.task.id, { field: 'state', value: 'closed', reason: 'not_planned', began: { state: 'open', stateReason: null } })).toMatchObject({ kind: 'saved' })
+    expect(w.repo.issues[0]).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
+  })
+
+  it('a description: sent as GameGrid’s own Markdown; one not read in full is never editable here', async () => {
+    const w = await world()
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'two' }] }] }
+    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash('one') })).toMatchObject({ kind: 'saved' })
+    expect(w.repo.issues[0]!.body).toBe('two')
+    const cut = await world()
+    await payload.update({ collection: 'remote-items', id: cut.item.id, data: { bodyTruncated: true }, depth: 0, overrideAccess: true } as never)
+    expect(await W.saveField(cut.deps, cut.task.id, { field: 'body', value: doc as never, began: W.bodyHash('one') })).toEqual({ kind: 'not-sent', reason: 'invalid' })
+    expect(cut.writer.windows).toBe(0)
+  })
+
+  it('a lost answer: the task shows what GitHub holds now, the person’s value is kept, nothing resent', async () => {
+    const w = await world()
+    w.writer.forced.push('lost-landed')
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'unknown', github: { kind: 'text', text: 'Run' } })
+    expect((await get('tasks', w.task.id)).title).toBe('Run')
+    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'github:title:unsure', to: { value: { kind: 'text', text: 'Run' } } })
+    expect(w.writer.log).toHaveLength(1)
+  })
+})
+
+describe('while main’s window is open, the task can change', () => {
+  it('deleted: the write still settles, nothing is recorded on a missing task, nothing is re-linked', async () => {
+    const w = await world()
+    let gone: Promise<unknown> | undefined
+    w.writer.afterWindow = () => {
+      gone = payload.delete({ collection: 'tasks', id: w.task.id, overrideAccess: true } as never)
+    }
+    const answer = await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })
+    await gone
+    expect(answer.kind).toBe('saved')
+    expect(await find('tasks', { id: { equals: w.task.id } })).toHaveLength(0)
+    expect(await find('task-links', { task: { equals: w.task.id } })).toHaveLength(0)
+  })
+
+  it('moved to another project: it was unlinked by the move, and the result is not applied to it', async () => {
+    const w = await world()
+    const elsewhere = await create('projects', { name: `writes-to-${w.k}-${Date.now()}` })
+    let moved: Promise<unknown> | undefined
+    w.writer.afterWindow = () => {
+      moved = payload.update({ collection: 'tasks', id: w.task.id, data: { project: elsewhere.id }, overrideAccess: true } as never)
+    }
+    await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })
+    await moved
+    expect(await find('task-links', { task: { equals: w.task.id } })).toHaveLength(0)
+    expect((await get('tasks', w.task.id)).title).toBe('Walk')
+  })
+
+  it('unlinked: the result is not applied to the task, and it isn’t linked again', async () => {
+    const w = await world()
+    let gone: Promise<unknown> | undefined
+    w.writer.afterWindow = () => {
+      gone = payload.delete({ collection: 'task-links', id: w.link.id, overrideAccess: true } as never)
+    }
+    await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })
+    await gone
+    expect(await find('task-links', { task: { equals: w.task.id } })).toHaveLength(0)
+    expect((await get('tasks', w.task.id)).title).toBe('Walk')
+  })
+
+  it('disconnected during a create: the new issue is never lost, it is named in the answer and the task’s change log', async () => {
+    const w = await world()
+    const fresh = await create('tasks', { project: w.project.id, title: 'Brand new' })
+    let gone: Promise<unknown> | undefined
+    w.writer.afterWindow = () => {
+      gone = payload.delete({ collection: 'task-connections', id: w.conn.id, overrideAccess: true } as never)
+    }
+    const answer = await W.createIssue(w.deps, fresh.id, w.repoName)
+    await gone
+    expect(answer).toMatchObject({ kind: 'saved', issue: { number: 2, url: `https://github.com/${w.repoName}/issues/2` } })
+    expect((await sentEvents(fresh.ref)).at(-1)).toMatchObject({ field: 'github-created', to: { repo: w.repoName, number: 2 } })
+  })
+})
+
+describe('creating an issue from a task', () => {
+  it('creates it, links it, and clears the marker', async () => {
+    const w = await world()
+    const t = await create('tasks', { project: w.project.id, title: 'Brand new' })
+    expect(await W.createIssue(w.deps, t.id, w.repoName)).toMatchObject({ kind: 'saved', issue: { number: 2 } })
+    const link = (await find('task-links', { task: { equals: t.id } }))[0]
+    expect((await get('remote-items', Number(link.remoteItem))).number).toBe(2)
+    expect((await get('task-connections', w.conn.id)).pendingCreates).toEqual([])
+  })
+
+  it('a lost answer keeps the marker: the next Create warns "may already exist" until Create anyway', async () => {
+    const w = await world()
+    const t = await create('tasks', { project: w.project.id, title: 'Maybe made' })
+    w.writer.forced.push('lost-landed')
+    const lost = await W.createIssue(w.deps, t.id, w.repoName)
+    expect(lost).toEqual({ kind: 'unknown', create: { issuesUrl: `https://github.com/${w.repoName}/issues` } })
+    expect(await W.createIssue(w.deps, t.id, w.repoName)).toEqual(lost)
+    expect(w.writer.log).toHaveLength(1)
+    expect(await W.createIssue(w.deps, t.id, w.repoName, { anyway: true })).toMatchObject({ kind: 'saved' })
+    expect(w.writer.log).toHaveLength(2)
+  })
+})
+
+describe('turning edits on and off', () => {
+  it('on: only main’s grant turns it on; off: revoked repo by repo, except one another connection still uses', async () => {
+    const w = await world({}, { mode: 'read' })
+    w.writer.granted.clear()
+    w.writer.decide = 'cancel'
+    expect(await W.setEdits(w.deps, w.conn.id, true)).toEqual({ on: false, granted: false })
+    expect((await get('task-connections', w.conn.id)).mode).toBe('read')
+    w.writer.decide = 'send'
+    expect(await W.setEdits(w.deps, w.conn.id, true)).toEqual({ on: true, granted: true })
+    expect((await get('task-connections', w.conn.id)).mode).toBe('two-way')
+    // Another project's connection, same account, edits on, using the same repo.
+    const other = await create('projects', { name: `writes-other-${w.k}-${Date.now()}` })
+    await create('task-connections', { project: other.id, provider: 'github', accountId: 'github-app:default', mode: 'two-way', repos: [{ fullName: w.repoName, repoId: w.repoId }] })
+    expect(await W.setEdits(w.deps, w.conn.id, false)).toEqual({ on: false })
+    expect(w.writer.granted.has(w.repoId)).toBe(true) // still used: kept
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'no-grant' }) // refused here anyway
+  })
+})
