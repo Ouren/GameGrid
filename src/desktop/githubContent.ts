@@ -11,24 +11,13 @@
  */
 import type { MdNode } from '../tasks/markdown'
 import { parseMarkdown } from '../tasks/markdownParse'
+import { hidesCharacters as hides } from './invisibleText'
 import type { WriteRequest } from '../github/writeOps'
 
 export type ContentResult = { ok: true; warnings: string[] } | { ok: false }
 
 /** Warnings of one kind that are listed one by one. */
 const MAX_PER_KIND = 100
-
-// ------------------------------------------------------------------ invisible characters
-
-/** The three subdivision flags in use: a black flag, five tag letters and a cancel tag. */
-const FLAGS = /\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}/gu
-/** A variation selector where emoji use one: after a pictograph, or inside a keycap. */
-const EMOJI_SELECTOR = /(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]|(?<=[#*0-9])\uFE0F(?=\u20E3)/gu
-/** Controls (but tab and line ends), bidi controls, zero-width and other characters that show nothing. */
-const INVISIBLE =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]|\p{Surrogate}/u
-
-const hides = (s: string) => INVISIBLE.test(s.replace(FLAGS, '').replace(EMOJI_SELECTOR, ''))
 
 // ------------------------------------------------------------------ warnings
 

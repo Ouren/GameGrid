@@ -1,0 +1,167 @@
+/**
+ * What main's two GitHub windows show (docs/integrations/github-two-way-sync.md, revision 7, \u00A75),
+ * as plain data for a page that only ever sets text. Pure.
+ *
+ *  - The repo, issue number and operation are GameGrid's own words around main's reads.
+ *  - The new text is shown in full, exactly as it will be sent.
+ *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
+ *    characters written out. The page shows each isolated (dir=auto).
+ */
+import type { FieldValue, WriteOp } from '../github/writeOps'
+import type { GrantView, RepoShown, WriteView } from './githubWrites'
+import { showInvisible } from './invisibleText'
+
+export const FOOTNOTE = "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it."
+const NEW_ISSUE_NOTE = 'This issue is new to GameGrid: it has not written to it before. Check the number and title.'
+/** Past this many line pairs, no diff is made; the current and new texts are still shown in full. */
+const MAX_DIFF_CELLS = 4_000_000
+
+export interface DiffLine {
+  sign: ' ' | '+' | '-'
+  text: string
+}
+
+export interface Block {
+  label: string
+  /** Exactly what will be sent. */
+  text: string
+  lines: number
+  characters: number
+  /** What GitHub holds now, hidden characters written out. */
+  current?: string
+  diff?: DiffLine[]
+}
+
+export interface WriteModel {
+  kind: 'write'
+  title: string
+  repo: string
+  visibility: string
+  sendsAs: string
+  operation: string
+  target: string
+  /** The issue's title as GitHub holds it. */
+  githubTitle: string | undefined
+  notes: string[]
+  warnings: string[]
+  blocks: Block[]
+  footnote: string
+  confirmLabel: 'Send'
+}
+
+export interface GrantModel {
+  kind: 'grant'
+  title: string
+  sendsAs: string
+  repos: { name: string; visibility: string; owner: string }[]
+  confirmLabel: 'Allow'
+}
+
+export type ConfirmModel = WriteModel | GrantModel
+
+const inWords = (visibility: RepoShown['visibility']) => (visibility === 'private' ? 'private' : visibility.toUpperCase())
+
+const OPERATIONS: Record<Exclude<WriteOp, 'issue.setState'>, string> = {
+  'issue.create': 'Create an issue',
+  'issue.setTitle': 'Change the title',
+  'issue.setBody': 'Change the description',
+  'issue.labels.add': 'Add a label',
+  'issue.labels.remove': 'Remove a label',
+  'issue.assignees.add': 'Assign someone',
+  'issue.assignees.remove': 'Unassign someone',
+}
+
+function operationOf(op: WriteOp, args: Record<string, unknown>): string {
+  if (op !== 'issue.setState') return OPERATIONS[op]
+  if (args.state === 'open') return 'Reopen the issue'
+  return args.stateReason === 'not_planned' ? 'Close the issue as not planned' : 'Close the issue as completed'
+}
+
+const stateWords = (state: unknown, reason: unknown) => (state === 'open' ? 'Open' : `Closed as ${reason === 'not_planned' ? 'not planned' : String(reason ?? 'completed')}`)
+
+function currentText(current: FieldValue | null): string | undefined {
+  if (!current) return undefined
+  if ('title' in current) return showInvisible(current.title)
+  if ('body' in current) return showInvisible(current.body)
+  if ('state' in current) return stateWords(current.state, current.stateReason)
+  return ('labels' in current ? current.labels : current.assignees).map(showInvisible).join('\n')
+}
+
+/** A line diff by longest common subsequence; undefined for texts too long to compare line by line. */
+function diffLines(before: string, after: string): DiffLine[] | undefined {
+  const a = before.split('\n')
+  const b = after.split('\n')
+  const width = b.length + 1
+  if ((a.length + 1) * width > MAX_DIFF_CELLS) return undefined
+  const common = new Uint32Array((a.length + 1) * width)
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--) common[i * width + j] = a[i] === b[j] ? common[(i + 1) * width + j + 1]! + 1 : Math.max(common[(i + 1) * width + j]!, common[i * width + j + 1]!)
+  const out: DiffLine[] = []
+  let i = 0
+  let j = 0
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      out.push({ sign: ' ', text: a[i]! })
+      i++
+      j++
+    } else if (i < a.length && (j >= b.length || common[(i + 1) * width + j]! >= common[i * width + j + 1]!)) out.push({ sign: '-', text: a[i++]! })
+    else out.push({ sign: '+', text: b[j++]! })
+  }
+  return out
+}
+
+const block = (label: string, text: string, current?: string): Block => ({ label, text, lines: text === '' ? 0 : text.split('\n').length, characters: text.length, ...(current === undefined ? {} : { current }) })
+
+function blocksOf({ op, args, current }: WriteView): Block[] {
+  const a = args as { title?: string; body?: string; label?: string; login?: string; labels?: string[]; assignees?: string[]; state?: string; stateReason?: string | null }
+  const now = currentText(current)
+  switch (op) {
+    case 'issue.create':
+      return [block('Title', a.title!), block('Description', a.body!), block('Labels', a.labels!.join('\n')), block('Assignees', a.assignees!.join('\n'))]
+    case 'issue.setTitle':
+      return [block('New title', a.title!, now)]
+    case 'issue.setBody': {
+      const made = block('New description', a.body!, now)
+      const diff = now === undefined ? undefined : diffLines(now, a.body!)
+      return [diff ? { ...made, diff } : made]
+    }
+    case 'issue.setState':
+      return [block('New state', stateWords(a.state, a.stateReason), now)]
+    case 'issue.labels.add':
+      return [block('Label to add', a.label!, now)]
+    case 'issue.labels.remove':
+      return [block('Label to remove', a.label!, now)]
+    case 'issue.assignees.add':
+      return [block('Person to assign', a.login!, now)]
+    case 'issue.assignees.remove':
+      return [block('Person to unassign', a.login!, now)]
+  }
+}
+
+export function writeModel(view: WriteView): WriteModel {
+  return {
+    kind: 'write',
+    title: 'Confirm sending to GitHub',
+    repo: view.repo.fullName,
+    visibility: inWords(view.repo.visibility),
+    sendsAs: `Sends as @${showInvisible(view.login)}`,
+    operation: operationOf(view.op, view.args),
+    target: view.issue ? `Issue #${view.issue.number} (${view.issue.state})` : 'New issue',
+    githubTitle: view.issue ? showInvisible(view.issue.title) : undefined,
+    notes: view.newToGameGrid ? [NEW_ISSUE_NOTE] : [],
+    warnings: view.warnings.map(showInvisible),
+    blocks: blocksOf(view),
+    footnote: FOOTNOTE,
+    confirmLabel: 'Send',
+  }
+}
+
+export function grantModel(view: GrantView): GrantModel {
+  return {
+    kind: 'grant',
+    title: 'Allow GameGrid to write',
+    sendsAs: `Sends as @${showInvisible(view.login)}`,
+    repos: view.repos.map((r) => ({ name: r.fullName, visibility: inWords(r.visibility), owner: r.ownerType === 'User' ? 'Personal account' : showInvisible(r.ownerType) })),
+    confirmLabel: 'Allow',
+  }
+}
