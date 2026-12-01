@@ -30,10 +30,6 @@ interface Props {
   onChange: (assigned: string[]) => void
   /** Why assignees can't be changed (no push access): they are then only shown. */
   readOnly?: string | null
-  /** Logins GitHub did not add, though the send went through. */
-  notApplied?: readonly string[]
-  onRetry?: (login: string) => void
-  onRemoveHere?: (login: string) => void
   /** Assigned in GameGrid only: profiles with no GitHub login. */
   onlyHere?: readonly string[]
   /** How many profiles have no GitHub match at all. */
@@ -43,7 +39,7 @@ interface Props {
   time?: (iso: string) => string
 }
 
-export function PeoplePicker({ assigned, answer, failed, onChange, readOnly, notApplied = [], onRetry, onRemoveHere, onlyHere = [], unmatchedProfiles = 0, settingsHref, onRefresh, time }: Props) {
+export function PeoplePicker({ assigned, answer, failed, onChange, readOnly, onlyHere = [], unmatchedProfiles = 0, settingsHref, onRefresh, time }: Props) {
   const id = useId()
   const [search, setSearch] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -149,42 +145,6 @@ export function PeoplePicker({ assigned, answer, failed, onChange, readOnly, not
         </Text>
       )}
 
-      {notApplied.map((login) => (
-        <Group key={login} gap="xs" data-testid="tw-not-added">
-          <Text size="sm" id={`${id}-na-${login}`}>
-            GitHub did not add @{login}. They may no longer have access.
-          </Text>
-          {onRetry && !readOnly ? (
-            <Button
-              size="compact-xs"
-              variant="default"
-              aria-describedby={`${id}-na-${login}`}
-              aria-label={`Retry: @${login}`}
-              onClick={() => {
-                keepFocus()
-                onRetry(login)
-              }}
-            >
-              Retry
-            </Button>
-          ) : null}
-          {onRemoveHere ? (
-            <Button
-              size="compact-xs"
-              variant="default"
-              aria-describedby={`${id}-na-${login}`}
-              aria-label={`Remove here: @${login}`}
-              onClick={() => {
-                keepFocus()
-                onRemoveHere(login)
-              }}
-            >
-              Remove here
-            </Button>
-          ) : null}
-        </Group>
-      ))}
-
       {readOnly ? (
         <Text size="sm" data-testid="tw-people-readonly">
           {readOnly}
@@ -233,7 +193,7 @@ export function PeoplePicker({ assigned, answer, failed, onChange, readOnly, not
       {/* For screen readers: what happens elsewhere in the picker, where it wouldn't be announced. */}
       <VisuallyHidden>
         <span role="status" data-testid="tw-people-said">
-          {[did, nobody, ...notApplied.map((l) => `GitHub did not add @${l}.`)].filter(Boolean).join(' ')}
+          {[did, nobody].filter(Boolean).join(' ')}
         </span>
       </VisuallyHidden>
       {/* Mounted from the start, so a change in it is announced. */}
