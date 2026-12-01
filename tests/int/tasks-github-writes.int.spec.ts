@@ -286,6 +286,98 @@ describe('turning edits on and off', () => {
   })
 })
 
+describe('the review of 5cfa0b9', () => {
+  const engine = () => import('@/tasks/sync/engine')
+  const syncDeps = (w: Awaited<ReturnType<typeof world>>) => ({ payload, provider: w.deps.provider, accounts: w.deps.accounts })
+
+  it('a create whose read afterwards fails keeps a marker with its number; the next sync links it, and Create never sends twice', async () => {
+    const w = await world()
+    const t = await create('tasks', { project: w.project.id, title: 'Made, then offline' })
+    w.writer.afterMainRead = () => {
+      w.broker.forced.push({ throw: 'network' }, { throw: 'network' }, { throw: 'network' })
+    }
+    expect(await W.createIssue(w.deps, t.id, w.repoName)).toMatchObject({ kind: 'saved', issue: { number: 2 } })
+    w.writer.afterMainRead = undefined
+    w.broker.forced = []
+    expect(await find('task-links', { task: { equals: t.id } })).toEqual([])
+    expect((await get('task-connections', w.conn.id)).pendingCreates).toMatchObject([{ task: t.id, repo: w.repoName, number: 2 }])
+    // Create again: links what exists, and sends nothing.
+    const again = await create('tasks', { project: w.project.id, title: 'Made, then offline 2' })
+    w.writer.afterMainRead = () => {
+      w.broker.forced.push({ throw: 'network' }, { throw: 'network' }, { throw: 'network' })
+    }
+    await W.createIssue(w.deps, again.id, w.repoName)
+    w.writer.afterMainRead = undefined
+    w.broker.forced = []
+    const writes = w.writer.log.length
+    expect(await W.createIssue(w.deps, again.id, w.repoName)).toMatchObject({ kind: 'saved', issue: { number: 3 } })
+    expect(w.writer.log).toHaveLength(writes)
+    expect(await find('task-links', { task: { equals: again.id } })).toHaveLength(1)
+    // The sync finishes the first.
+    const E = await engine()
+    await E.syncConnection(syncDeps(w), w.conn.id)
+    const link = (await find('task-links', { task: { equals: t.id } }))[0]
+    expect((await get('remote-items', Number(link!.remoteItem))).number).toBe(2)
+    expect((await get('task-connections', w.conn.id)).pendingCreates).toEqual([])
+  })
+
+  it('a description GitHub now holds past what GameGrid reads in full is never overwritten (Send mine after a conflict)', async () => {
+    const w = await world()
+    const long = 'x'.repeat(70_000)
+    w.repo.issues[0]!.body = long
+    w.repo.issues[0]!.updated_at = '2026-11-02T00:00:00Z'
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }] }
+    // Edited from what the conflict prompt showed: the description as GameGrid read it, cut.
+    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash(long.slice(0, 65_536)) })).toEqual({ kind: 'not-sent', reason: 'invalid' })
+    expect(w.writer.windows).toBe(0)
+    expect(w.repo.issues[0]!.body).toBe(long)
+    expect(W.bodyEditable(await get('remote-items', w.item.id))).toMatchObject({ ok: false })
+  })
+
+  it('a repo added while edits are on is never written until main grants it', async () => {
+    const w = await world()
+    await payload.update({ collection: 'task-connections', id: w.conn.id, data: { repos: [{ fullName: w.repoName, repoId: w.repoId, noGrant: true }] }, depth: 0, overrideAccess: true } as never)
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'no-grant' })
+    const t = await create('tasks', { project: w.project.id, title: 'New here' })
+    expect(await W.createIssue(w.deps, t.id, w.repoName)).toEqual({ kind: 'not-sent', reason: 'no-grant' })
+    expect(w.writer.windows).toBe(0)
+    w.writer.decide = 'cancel'
+    expect(await W.grantAdded(w.deps, w.conn.id, [w.repoId])).toEqual({ granted: false })
+    expect((await get('task-connections', w.conn.id)).repos).toEqual([{ fullName: w.repoName, repoId: w.repoId, noGrant: true }])
+    w.writer.decide = 'send'
+    expect(await W.grantAdded(w.deps, w.conn.id, [w.repoId])).toEqual({ granted: true })
+    expect((await get('task-connections', w.conn.id)).repos).toEqual([{ fullName: w.repoName, repoId: w.repoId }])
+    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toMatchObject({ kind: 'saved' })
+  })
+
+  it('a linked description stored before 1.1 (flagged) is read again in full; one over the limit is asked for once a day, not every pass', async () => {
+    const w = await world()
+    await payload.update({ collection: 'remote-items', id: w.item.id, data: { bodyTruncated: true, remoteId: `I_${w.repoId}_1` }, depth: 0, overrideAccess: true } as never)
+    expect(W.bodyEditable(await get('remote-items', w.item.id))).toEqual({ ok: false, why: 'not-read-yet' })
+    const E = await engine()
+    await E.rereadIfNeeded(syncDeps(w), w.conn.id)
+    expect((await get('remote-items', w.item.id)).bodyTruncated).toBe(false)
+    expect(W.bodyEditable(await get('remote-items', w.item.id))).toEqual({ ok: true })
+
+    const big = await world()
+    big.repo.issues[0]!.body = 'y'.repeat(70_000)
+    await payload.update({ collection: 'remote-items', id: big.item.id, data: { bodyTruncated: true, remoteId: `I_${big.repoId}_1` }, depth: 0, overrideAccess: true } as never)
+    await E.rereadIfNeeded(syncDeps(big), big.conn.id)
+    expect((await get('remote-items', big.item.id)).bodyTruncated).toBe(true)
+    const calls = big.broker.calls.length
+    await E.rereadIfNeeded(syncDeps(big), big.conn.id)
+    expect(big.broker.calls).toHaveLength(calls)
+  })
+
+  it('edits off: the next sync reads nothing again', async () => {
+    const w = await world({}, { mode: 'read' })
+    await payload.update({ collection: 'remote-items', id: w.item.id, data: { bodyTruncated: true, remoteId: `I_${w.repoId}_1` }, depth: 0, overrideAccess: true } as never)
+    const E = await engine()
+    await E.rereadIfNeeded(syncDeps(w), w.conn.id)
+    expect((await get('remote-items', w.item.id)).bodyTruncated).toBe(true)
+  })
+})
+
 describe('the shared layer names no tracker (docs/integrations/adding-a-tracker.md)', () => {
   it('writes.ts and the screens’ types import no GitHub module: only the TaskWriter and TaskProvider interfaces', async () => {
     const fs = await import('node:fs')

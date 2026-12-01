@@ -22,12 +22,11 @@ import { createHash } from 'node:crypto'
 
 import type { Payload } from 'payload'
 
-import { inTransaction } from '../../model/tx'
 import type { NoteDoc } from '../../model/noteBody'
 import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
 import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
 import { idOf } from '../validate'
-import { bodyIsComplete, COLLECTIONS, refreshItem, reposOf, rereadBodies } from './engine'
+import { bodyIsComplete, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
 import type { SaveAnswer, SideValue } from './screenTypes'
 
 export interface WriteDeps {
@@ -173,7 +172,7 @@ export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit
   const { conn, item } = where
   if (conn.mode !== 'two-way') return notSent('no-grant')
   if (!writer) return notSent('stopped')
-  if (!where.repo) return notSent('no-grant')
+  if (!where.repo || where.repo.noGrant) return notSent('no-grant')
   if (edit.field === 'body' && !bodyEditable(item).ok) return notSent('invalid')
 
   // GameGrid's read: has GitHub changed since the edit began?
@@ -186,6 +185,11 @@ export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit
     return readFailure(e)
   }
   if (!fresh.raw) return notSent('offline')
+  // GitHub's description has grown past what GameGrid reads in full: sending ours would replace text it never showed.
+  if (edit.field === 'body' && fresh.item.bodyTruncated !== false) {
+    await refresh(deps, conn.id, String(item.repo), Number(item.number))
+    return notSent('invalid')
+  }
   const now = shownValue(edit, fresh.item)
   const element = 'element' in edit ? { element: edit.element } : {}
   if (JSON.stringify(now) !== JSON.stringify(beganValue(edit))) {
@@ -242,17 +246,6 @@ async function refresh(deps: WriteDeps, connectionId: number, repo: string, numb
 
 // ---- creating an issue from a task ------------------------------------------------------------------
 
-type Pending = { task: number; repo: string; at: string }
-const pendingOf = (conn: Doc): Pending[] => (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as Pending[]) : [])
-
-async function setPending(payload: Payload, connectionId: number, change: (list: Pending[]) => Pending[]): Promise<void> {
-  await inTransaction(payload, async (req) => {
-    const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { id: { equals: connectionId } } as never, limit: 1, depth: 0, req })).docs[0] as unknown as Doc | undefined
-    if (!conn) return
-    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { pendingCreates: change(pendingOf(conn)).slice(-200) } as never, req, depth: 0 })
-  })
-}
-
 /**
  * Creates the task's issue in `repo` through main's window, then links it (§1, §3.4). A create started
  * and never answered (the app stopped mid-create) leaves a marker: the next Create warns "This issue may
@@ -269,19 +262,22 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   if (!conn || conn.mode !== 'two-way') return notSent('no-grant')
   if (!writer) return notSent('stopped')
   const target = reposOf(conn).find((r) => r.fullName.toLowerCase() === repo.toLowerCase())
-  if (!target) return notSent('no-grant')
-  const same = (p: Pending) => p.task === taskId && fold(p.repo) === fold(target.fullName)
+  if (!target || target.noGrant) return notSent('no-grant')
+  const same = (p: PendingCreate) => p.task === taskId && fold(p.repo) === fold(target.fullName)
   const issuesUrl = writer.issueUrl(target.fullName)
-  if (pendingOf(conn).some(same) && !opts.anyway) return { kind: 'unknown', create: { issuesUrl } }
+  const pending = pendingCreatesOf(conn).find(same)
+  // Created before, and only the link is left: link it now, never create again.
+  if (pending?.number !== undefined) return finishCreate(deps, taskId, conn.id, target.fullName, pending.number)
+  if (pending && !opts.anyway) return { kind: 'unknown', create: { issuesUrl } }
 
   // Assignees the tracker can take: the logins mapped to the task's profiles.
   const loginMap = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
   const profiles = new Set((Array.isArray(task.assignees) ? task.assignees : []).map((p) => idOf(p)))
   const assignees = loginMap.filter((e) => profiles.has(Number(e.profile))).map((e) => e.login).slice(0, 10)
 
-  await setPending(payload, conn.id, (list) => [...list.filter((p) => !same(p)), { task: taskId, repo: target.fullName, at: new Date().toISOString() }])
+  await setPendingCreates(payload, conn.id, (list) => [...list.filter((p) => !same(p)), { task: taskId, repo: target.fullName, at: new Date().toISOString() }])
   const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees })
-  const clear = () => setPending(payload, conn.id, (list) => list.filter((p) => !same(p)))
+  const clear = () => setPendingCreates(payload, conn.id, (list) => list.filter((p) => !same(p)))
 
   if (outcome.kind === 'not_sent') {
     await clear()
@@ -290,25 +286,22 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   const number = outcome.kind === 'saved' ? outcome.number : undefined
   // May exist: the marker stays, and the next Create of this task warns (never sent again by itself).
   if (!number) return { kind: 'unknown', create: { issuesUrl } }
-  await clear()
-  const url = writer.issueUrl(target.fullName, number)
-  await logSent(payload, taskId, 'remote-created', null, { repo: target.fullName, number, url }, opts.profileId ?? null)
-  const row = await refresh(deps, conn.id, target.fullName, number)
-  if (row) await linkIfStillHere(payload, taskId, conn.id, row.id)
-  return { kind: 'saved', github: {}, issue: { number, url } }
+  // The issue exists: the marker now names it, and goes only once it is linked (here, or by the next sync).
+  await setPendingCreates(payload, conn.id, (list) => list.map((p) => (same(p) ? { ...p, number } : p)))
+  await logSent(payload, taskId, 'remote-created', null, { repo: target.fullName, number, url: writer.issueUrl(target.fullName, number) }, opts.profileId ?? null)
+  return finishCreate(deps, taskId, conn.id, target.fullName, number)
 }
 
-/** Links the created issue to its task if the task is still here, still in the connection's project, and unlinked. */
-async function linkIfStillHere(payload: Payload, taskId: number, connectionId: number, itemId: number): Promise<boolean> {
-  return inTransaction(payload, async (req) => {
-    const find = async (collection: string, where: Record<string, unknown>) => (await payload.find({ collection: collection as never, where: where as never, limit: 1, depth: 0, req })).docs[0] as unknown as Doc | undefined
-    const task = await find('tasks', { id: { equals: taskId } })
-    const conn = await find(COLLECTIONS.connections, { id: { equals: connectionId } })
-    if (!task || !conn || idOf(task.project) !== idOf(conn.project)) return false
-    if (await find(COLLECTIONS.links, { or: [{ task: { equals: taskId } }, { remoteItem: { equals: itemId } }] })) return false
-    await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })
-    return true
-  })
+/** Reads the created issue into the mirror and links it. If the read fails, the marker stays for the next sync. */
+async function finishCreate(deps: WriteDeps, taskId: number, connectionId: number, repo: string, number: number): Promise<SaveAnswer> {
+  const url = deps.writer!.issueUrl(repo, number)
+  const row = await refresh(deps, connectionId, repo, number)
+  if (row) {
+    // Linked, or the task was deleted or linked meanwhile (the issue stays in the mirror, for Import).
+    await linkCreated(deps.payload, taskId, connectionId, row.id)
+    await setPendingCreates(deps.payload, connectionId, (list) => list.filter((p) => !(p.task === taskId && fold(p.repo) === fold(repo))))
+  }
+  return { kind: 'saved', github: {}, issue: { number, url } }
 }
 
 // ---- turning edits on and off -----------------------------------------------------------------------
@@ -335,10 +328,36 @@ export async function setEdits(deps: WriteDeps, connectionId: number, on: boolea
     granted = false
   }
   if (!granted) return { on: false, granted: false }
-  await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { mode: 'two-way' } as never, depth: 0, overrideAccess: true } as never)
+  // The grant covers every repo of the connection, those added since edits were first on too.
+  const repos = reposOf(conn).map(({ fullName, repoId }) => ({ fullName, repoId }))
+  await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { mode: 'two-way', repos } as never, depth: 0, overrideAccess: true } as never)
   // Descriptions stored by T2 may be cut: read again in full before any is editable (a failure leaves them read-only).
   await rereadBodies({ payload, provider: deps.provider, accounts: deps.accounts, now: deps.now }, conn.id).catch(() => undefined)
   return { on: true, granted: true }
+}
+
+/**
+ * Repos added to a connection with edits on (§2): main's grant window for them. Until it is granted they
+ * stay marked `noGrant`: read like the others, never written. Never throws.
+ */
+export async function grantAdded(deps: WriteDeps, connectionId: number, added: number[]): Promise<{ granted: boolean }> {
+  const { payload, writer } = deps
+  if (!writer || !added.length) return { granted: false }
+  const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!conn || conn.mode !== 'two-way') return { granted: false }
+  let granted = false
+  try {
+    granted = (await writer.requestGrant(String(conn.accountId), added)).granted
+  } catch {
+    granted = false
+  }
+  if (!granted) return { granted }
+  // Read again: the repos may have changed while the window was open.
+  const now = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!now) return { granted }
+  const repos = reposOf(now).map((r) => (added.includes(r.repoId) ? { fullName: r.fullName, repoId: r.repoId } : r))
+  await payload.update({ collection: COLLECTIONS.connections as never, id: now.id, data: { repos } as never, depth: 0, overrideAccess: true } as never)
+  return { granted }
 }
 
 /**

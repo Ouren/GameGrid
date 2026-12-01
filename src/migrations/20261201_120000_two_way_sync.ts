@@ -16,6 +16,9 @@ export async function up({ db }: MigrateUpArgs): Promise<void> {
 }
 
 export async function down({ db }: MigrateDownArgs): Promise<void> {
+  // Back to values 1.0's schema accepts: edits off, and a write's change-log rows as the person's own.
+  await db.run(sql`UPDATE \`task_connections\` SET \`mode\` = 'read' WHERE \`mode\` = 'two-way';`)
+  await db.run(sql`UPDATE \`task_events\` SET \`source\` = 'local' WHERE \`source\` = 'sent';`)
   await db.run(sql`ALTER TABLE \`task_connections\` DROP COLUMN \`pending_creates\`;`)
   await db.run(sql`ALTER TABLE \`remote_items\` DROP COLUMN \`body_truncated\`;`)
 }

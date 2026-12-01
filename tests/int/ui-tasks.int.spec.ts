@@ -73,6 +73,10 @@ describe('task helpers', () => {
     expect(changeText({ id: 5, at: '', who: null, field: 'github:state:mine-kept', from: null, to: { value: { kind: 'state', state: 'closed', stateReason: 'not_planned' } } }, options)).toBe('Used GitHub’s open or closed state. Yours, not sent, was: closed as won’t do')
     expect(changeText({ id: 6, at: '', who: null, field: 'github:body:unsure', from: null, to: { value: { kind: 'text', text: '' } } }, options)).toBe('Sent the description to GitHub and got no answer. Yours was: (empty)')
     expect(changeText({ id: 7, at: '', who: null, field: 'github-created', from: null, to: { repo: 'studio/game', number: 3 } }, options)).toBe('Created issue studio/game#3 on GitHub')
+    // What the server writes now: the tracker-neutral names.
+    expect(changeText({ id: 8, at: '', who: null, field: 'remote:title', from: { value: { title: 'Old' } }, to: { value: { kind: 'text', text: 'New' } } }, options)).toBe('Saved the title to GitHub: New (it replaced: Old)')
+    expect(changeText({ id: 9, at: '', who: null, field: 'remote:assignees:e2e-user:mine-kept', from: null, to: { value: { kind: 'present', present: true } } }, options)).toMatch(/^Used GitHub’s /)
+    expect(changeText({ id: 10, at: '', who: null, field: 'remote-created', from: null, to: { repo: 'studio/game', number: 4 } }, options)).toBe('Created issue studio/game#4 on GitHub')
     expect(readError({ errors: [{ message: 'Invalid', data: { errors: [{ path: 'title', message: 'Too long.' }] } }] }, 'x')).toEqual({ error: 'Too long.', fieldErrors: { title: 'Too long.' } })
     expect(safeColor('red;background:url(x)')).toBeNull()
   })

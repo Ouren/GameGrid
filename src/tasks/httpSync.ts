@@ -18,7 +18,7 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importIte
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { bodyEditable, bodyHash, createIssue, revokeFor, saveField, setEdits, useRemote, type FieldEdit, type WriteDeps } from './sync/writes'
+import { bodyEditable, bodyHash, createIssue, grantAdded, revokeFor, saveField, setEdits, useRemote, type FieldEdit, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer, SideValue } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -171,13 +171,20 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     }
     if (body.loginMap !== undefined) data.loginMap = await parseLoginMap(payload, body.loginMap)
     let unlinked = 0
+    let grants: { granted: boolean } | undefined
     if (body.repos !== undefined) {
       const before = await connection(payload, id)
-      const next = parseRepos(body.repos)
+      const had = new Map(reposOf(before).map((r) => [r.repoId, r]))
+      const twoWay = before.mode === 'two-way'
+      // A repo added while edits are on has no grant yet: it is marked so until main grants it.
+      const next = parseRepos(body.repos).map((r) => (!had.has(r.repoId) ? (twoWay ? { ...r, noGrant: true as const } : r) : had.get(r.repoId)!.noGrant ? { ...r, noGrant: true as const } : r))
       unlinked = (await setRepos(payload, id, next, await profileId(payload, req))).unlinked
       // Repos removed: main's grant for them goes too, unless another connection with edits on uses them.
       const kept = new Set(next.map((r) => r.repoId))
       if (getTaskSyncRuntime()?.writer) await revokeFor(writeDeps(payload), before, reposOf(before).map((r) => r.repoId).filter((r) => !kept.has(r)))
+      // Then main's grant window for the added ones (it waits for the person).
+      const added = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
+      if (twoWay && added.length && getTaskSyncRuntime()?.writer) grants = await grantAdded(writeDeps(payload), id, added)
     }
     let edits: { on: boolean; granted?: boolean } | undefined
     if (body.edits !== undefined) {
@@ -186,7 +193,7 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       edits = await setEdits(writeDeps(payload), id, body.edits)
     }
     if (Object.keys(data).length) await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0 })
-    return json({ connection: connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}) })
+    return json({ connection: connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}), ...(grants ? { addedGranted: grants.granted } : {}) })
   })
 }
 
@@ -396,7 +403,8 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
         missing: Boolean(item.missing),
         body: mirrorBodyDoc(item),
       },
-      writes: item && (await writesView(payload, link, item)),
+      // A pull request is read, never written: no edit section.
+      writes: item && item.kind !== 'pull' ? await writesView(payload, link, item) : null,
       pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
       commits,
       willClose: [...commits.filter((c) => c.closes).map((c) => `commit ${c.oid.slice(0, 7)}`), ...pulls.filter((p) => p.closes).map((p) => `${p.repo}#${p.number}`)],
@@ -416,7 +424,9 @@ function writeDeps(payload: Payload): WriteDeps {
 async function writesView(payload: Payload, link: Doc, item: Doc) {
   const conn = await connection(payload, Number(link.connection)).catch(() => null)
   const rt = getTaskSyncRuntime()
-  const why = !conn || conn.mode !== 'two-way' ? 'no-grant' : !rt?.writer ? 'stopped' : null
+  const repo = conn ? reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase()) : undefined
+  // A repo added since edits were on waits for its grant.
+  const why = !conn || conn.mode !== 'two-way' || !repo || repo.noGrant ? 'no-grant' : !rt?.writer ? 'stopped' : null
   const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x)) : [])
   return {
     canWrite: why ? { ok: false, why } : { ok: true },
@@ -436,12 +446,13 @@ async function writesView(payload: Payload, link: Doc, item: Doc) {
 async function createView(payload: Payload, task: Doc) {
   const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
   if (!conn) return null
-  const pending = (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as { task: number; repo: string; at: string }[]) : []).find((p) => p.task === task.id)
+  const pending = (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as { task: number; repo: string; at: string; number?: number }[]) : []).find((p) => p.task === task.id)
   const rt = getTaskSyncRuntime()
   return {
     canWrite: conn.mode !== 'two-way' ? { ok: false, why: 'no-grant' } : !rt?.writer ? { ok: false, why: 'stopped' } : { ok: true },
-    repos: reposOf(conn).map((r) => r.fullName),
-    createPending: pending ? { repo: pending.repo, at: pending.at, issuesUrl: `https://github.com/${pending.repo}/issues` } : null,
+    repos: reposOf(conn).filter((r) => !r.noGrant).map((r) => r.fullName),
+    // With a number the issue exists and only its link is left (Create links it); without, it may exist.
+    createPending: pending && rt?.writer ? { repo: pending.repo, at: pending.at, issuesUrl: rt.writer.issueUrl(pending.repo, pending.number) } : null,
   }
 }
 

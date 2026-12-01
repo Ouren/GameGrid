@@ -18,7 +18,13 @@ Both live in `src/tasks/providers/types.ts`. The sync engine (`src/tasks/sync/en
 - `not_sent`: nothing written, with one reason from a closed list (offline, signed out, cancelled, expired, no permission, …).
 - `unknown`: the answer was lost; it may or may not have been written.
 
-It has `save(target, edit, raw)` for one field (title, description, state, one label, one assignee), `create(container, fields)`, and `requestGrant` / `revoke` / `state` for the person's permission to write. The tracker's own rules (how a value is compared, its state names and reasons, its Markdown, its label case rules) live inside its implementation, never in the shared code. GitHub's is `src/tasks/providers/githubWriter.ts`, over the contract in `src/github/writeOps.ts`.
+Its methods:
+- `save(target, edit, raw)`: one field (title, description, state, one label, one assignee).
+- `create(target, fields)`: a new item from a task (title, description, assignees). A create answers `saved` with the new item's number.
+- `requestGrant(accountId, containerIds)` and `revoke(accountId, containerId?)`: the person's permission to write, given in main's window.
+- `issueUrl(container, number?)`: a link to an item, or to the container's list of items (shown when a create may already exist).
+
+Whether a write can go now (signed in, online, granted) is not a method: each call answers it, as `not_sent` with its reason. The tracker's own rules (how a value is compared, its state names and reasons, its Markdown, its label case rules) live inside its implementation, never in the shared code. GitHub's is `src/tasks/providers/githubWriter.ts`, over the contract in `src/github/writeOps.ts`.
 
 ## Where the trust boundary is (Electron main, per tracker)
 
@@ -45,3 +51,4 @@ The server and the page never hold a token and never call the tracker directly. 
 2. Main's side: the named operations, grants, confirmation window and content checks for that tracker, with a security review.
 3. A `TaskWriter` over main's operations, and its tests against a fake writer.
 4. The provider id on the connection (`task-connections.provider`), and the setup screens.
+5. The change log needs nothing new: a write's entries use the tracker-neutral names `remote:<field>[:element][:unsure|:mine-kept]` and `remote-created` (source `sent`).

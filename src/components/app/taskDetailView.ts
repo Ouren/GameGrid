@@ -82,13 +82,18 @@ function writtenValue(logged: unknown): string {
   return JSON.stringify(v).slice(0, 200)
 }
 
-/** "github:<field>[:element][:unsure|:mine-kept]" and "github-created": the entries a write to an issue leaves. */
+/**
+ * "remote:<field>[:element][:unsure|:mine-kept]" and "remote-created": the entries a write to a linked
+ * issue leaves (tracker-neutral names). "github:" and "github-created" are the same entries as early 1.1
+ * builds named them.
+ */
+const WRITE_PREFIXES = ['remote:', 'github:']
 function writeEntryText(e: ChangeEntry): string | null {
-  if (e.field === 'github-created') {
+  if (e.field === 'remote-created' || e.field === 'github-created') {
     const made = e.to as { repo?: string; number?: number } | null
     return `Created issue ${made?.repo ?? ''}#${made?.number ?? '?'} on GitHub`
   }
-  if (!e.field.startsWith('github:')) return null
+  if (!WRITE_PREFIXES.some((p) => e.field.startsWith(p))) return null
   const parts = e.field.split(':').slice(1)
   const last = parts[parts.length - 1]
   const how = last === 'unsure' || last === 'mine-kept' ? parts.pop() : undefined

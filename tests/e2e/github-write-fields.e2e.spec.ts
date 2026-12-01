@@ -48,6 +48,8 @@ let mockBase: string
 const writes: { method: string; path: string; body: string }[] = []
 /** The next write answers nothing: the connection drops after GitHub has applied it. */
 let dropNext = false
+/** GitHub can't be reached: every connection to the mock drops. */
+let offline = false
 let userData: string
 let app: ElectronApplication
 let page: Page
@@ -106,6 +108,10 @@ test.beforeAll(async () => {
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
     req.on('end', () => {
+      if (offline) {
+        req.socket.destroy()
+        return
+      }
       const sent = Buffer.concat(chunks).toString('utf8')
       const send = (code: number, body: unknown) => {
         if (req.method !== 'GET' && dropNext) {
@@ -259,6 +265,13 @@ test('the people picker lists who GitHub lets be assigned; picking and unassigni
   await win.getByRole('button', { name: 'Send' }).click()
   await expect(people).toContainText('No one is assigned.', { timeout: 30_000 })
   expect(issues[0]!.assignees).toEqual([])
+
+  // The change log reads each write in words, never as raw values.
+  await page.reload()
+  const log = page.getByTestId('task-log-row')
+  await expect(log.and(page.locator('[data-field="remote:assignees:e2e-user"]')).first()).toContainText('Saved to GitHub: assignee “e2e-user”')
+  await expect(log.and(page.locator('[data-field="remote:body"]'))).toContainText('Saved the description to GitHub')
+  for (const row of await log.and(page.locator('[data-field^="remote"]')).all()) await expect(row).not.toContainText('{"')
 })
 
 test('a conflict at GameGrid’s own read: both values, no window, nothing sent', async () => {
@@ -290,6 +303,23 @@ test('Use GitHub’s keeps the person’s value in the change log, and the task 
   expect(r.body).toMatchObject({ kind: 'saved' })
   const task = (await getJson(`/api/tasks/${taskId}?depth=0`)) as { title: string }
   expect(task.title).toBe('Changed while the window was open')
+})
+
+test('offline: a save is refused at once, with no window and nothing sent; online again, it saves', async () => {
+  const b = await began()
+  const before = changing().length
+  const windows = app.windows().length
+  offline = true
+  try {
+    await clickThenStart('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value: 'Jump feels heavy', began: b.title })
+    expect((await answer()).body).toEqual({ kind: 'not-sent', reason: 'offline' })
+  } finally {
+    offline = false
+  }
+  expect(app.windows()).toHaveLength(windows)
+  expect(changing()).toHaveLength(before)
+  expect(await save({ field: 'title', value: 'Jump feels heavy', began: b.title })).toMatchObject({ kind: 'saved' })
+  expect(issues[0]!.title).toBe('Jump feels heavy')
 })
 
 test('a task is created on GitHub and linked; a create whose answer is lost warns before it can be made again', async () => {

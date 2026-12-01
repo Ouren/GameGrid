@@ -27,7 +27,9 @@ Per connection, in Settings → Tasks → GitHub: **Allow edits to GitHub**.
 
 1. **Permissions.** The GitHub App must have Issues: read and write. GameGrid checks it with a read, and if not, says so and links the App's settings. (The owner changes the App; T2 needs only read.)
 2. **Grant, in main's window.** Main shows, from its own reads by repo id: the account, and each repo's full name, owner type and visibility (**PUBLIC** and **INTERNAL** marked). The person grants all of the connection's repos in one window, or none. The server can ask for a grant, never create one. The repo grant is the whole limit: there is no per-issue list.
-3. **Full re-read of descriptions.** Bodies stored by T2 may be cut; each linked issue's body is read again in full (`rereadBodies`), and a description is editable only once it is complete and round-trips (`bodyIsComplete`, §3.3). Until then the description shows "Editable once GitHub has been read in full".
+3. **Full re-read of descriptions.** Bodies stored by T2 may be cut; each linked issue's body is read again in full (`rereadBodies`), and a description is editable only once it is complete and round-trips (`bodyIsComplete`, §3.3). Until then the description shows "Editable once GitHub has been read in full". A sync of a connection with edits on reads again the linked descriptions still flagged (one linked later, or a read that failed); the same set at most once a day, since a description over the size limit stays cut (`rereadIfNeeded`).
+
+A repo added to a connection while edits are on is marked `noGrant` and main's grant window opens for it; until the person grants it, it is read but never written, and its tasks show "no grant". Turning edits on again grants every repo of the connection.
 
 Turning it off is how a person stops GameGrid writing: there is no separate "Stop all writing" (lead's ruling). The server may ask main to revoke, which only takes permission away; it can never grant, and a new grant needs main's window. Turning it off, signing out or in again, or a repo id that changed revokes the grant. A repo whose visibility main reads as changed needs a new grant.
 
@@ -64,7 +66,7 @@ GameGrid edits a description as its own document and sends Markdown written by i
 
 ### 3.4 When it doesn't work
 
-**A create in flight is marked.** Before the server calls `write` for a create, it stores "create pending" (repo and time) on the task, in its own transaction; it clears it on `sent`, `not_sent` or `conflict`. If the app stops or crashes mid-create, nobody receives `unknown`: the marker remains, and the next Create on that task shows "This issue may already exist", with a link to the repo's issues, and needs **Create anyway**.
+**A create in flight is marked.** Before the server calls `write` for a create, it stores "create pending" (repo and time) on the task, in its own transaction; it clears it on `sent`, `not_sent` or `conflict`. If the app stops or crashes mid-create, nobody receives `unknown`: the marker remains, and the next Create on that task shows "This issue may already exist", with a link to the repo's issues, and needs **Create anyway**. When `sent` carries the new issue's number, the marker keeps that number until the issue is linked: if the read after the create fails, the next sync (or the next Create, which then sends nothing) links it.
 
 
 | What happened | What the person sees | The task |

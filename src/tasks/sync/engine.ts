@@ -52,6 +52,8 @@ export interface LoginMapEntry {
 export interface ConnectionRepo {
   fullName: string
   repoId: number
+  /** Added while edits were on, and main has not granted writes to it (yet): it is read, never written. */
+  noGrant?: true
 }
 
 /** The synced fields (§4.1). */
@@ -568,6 +570,10 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
       await saveRepoCursor(payload, conn.id, repo.fullName, { ...before, error: kind, errorAt: now().toISOString() })
     }
   }
+  // A create whose link was never made (the read after it failed): its issue is in the mirror now.
+  await completePendingCreates(payload, conn.id).catch(() => 0)
+  // With edits on: descriptions still cut or unread become editable once read in full (§2.3).
+  await rereadIfNeeded(deps, conn.id)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -968,3 +974,87 @@ export async function refreshItem(deps: EngineDeps, connectionId: number, repo: 
 
 /** Connections of a project. */
 export const connectionsOf = (payload: Payload, project: number) => find(payload, COLLECTIONS.connections, { project: { equals: project } })
+
+// ---- creates and bodies that a write left to finish ---------------------------------------------------
+
+/**
+ * A create started from a task (writes.ts createIssue): kept on the connection until its issue is linked.
+ * Without `number` the tracker's answer never came ("this issue may already exist"); with it, the issue
+ * exists and only the link is left, which the next sync (or the next Create) completes.
+ */
+export type PendingCreate = { task: number; repo: string; at: string; number?: number }
+export const pendingCreatesOf = (conn: Record<string, unknown>): PendingCreate[] => (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as PendingCreate[]) : [])
+
+export async function setPendingCreates(payload: Payload, connectionId: number, change: (list: PendingCreate[]) => PendingCreate[]): Promise<void> {
+  await inTransaction(payload, async (req) => {
+    const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
+    if (!conn) return
+    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { pendingCreates: change(pendingCreatesOf(conn)).slice(-200) } as never, req, depth: 0 })
+  })
+}
+
+/** Links a created issue to its task if the task is still here, still in the connection's project, and unlinked. */
+export async function linkCreated(payload: Payload, taskId: number, connectionId: number, itemId: number): Promise<boolean> {
+  return inTransaction(payload, async (req) => {
+    const task = await one(payload, 'tasks', { id: { equals: taskId } }, req)
+    const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
+    if (!task || !conn || idOf(task.project) !== idOf(conn.project)) return false
+    if (await one(payload, COLLECTIONS.links, { or: [{ task: { equals: taskId } }, { remoteItem: { equals: itemId } }] }, req)) return false
+    await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })
+    return true
+  })
+}
+
+/**
+ * Finishes the creates whose issue exists but whose link was never made (the read after the create
+ * failed). A marker goes once its issue is in the mirror: linked, or left for Import when the task was
+ * deleted or linked meanwhile. One whose issue the mirror doesn't hold yet waits for a later pass.
+ */
+export async function completePendingCreates(payload: Payload, connectionId: number): Promise<number> {
+  const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!conn) return 0
+  const done: PendingCreate[] = []
+  let linked = 0
+  for (const p of pendingCreatesOf(conn)) {
+    if (p.number === undefined) continue
+    const row = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: p.repo } }, { number: { equals: p.number } }] })
+    if (!row) continue
+    if (await linkCreated(payload, p.task, conn.id, row.id)) linked++
+    done.push(p)
+  }
+  if (done.length) await setPendingCreates(payload, conn.id, (list) => list.filter((p) => !done.some((d) => d.task === p.task && d.repo === p.repo && d.number === p.number)))
+  return linked
+}
+
+/** Per connection: the flagged linked rows last asked for, and when. In memory: an app start asks again. */
+const rereadAsked = new Map<number, { key: string; at: number }>()
+const REREAD_AGAIN_MS = 24 * 3_600_000
+
+/**
+ * For a connection with edits on: reads again in full the linked descriptions the mirror holds cut or
+ * unread (1.0's rows, or an issue linked after edits were turned on), so they become editable (§2.3).
+ * The same set is asked for at most once a day: a description over the size limit stays cut.
+ * Never throws: what isn't read stays read-only, and a later pass tries again.
+ */
+export async function rereadIfNeeded(deps: EngineDeps, connectionId: number): Promise<void> {
+  const { payload } = deps
+  const now = (deps.now ?? (() => new Date()))().getTime()
+  try {
+    const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+    if (!conn || conn.mode !== 'two-way') return
+    const flagged = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { bodyTruncated: { not_equals: false } }] })
+    const ids: number[] = []
+    for (const part of chunked(flagged.map((i) => i.id), 400)) {
+      for (const l of await find(payload, COLLECTIONS.links, { remoteItem: { in: part } })) ids.push(idOf(l.remoteItem) as number)
+    }
+    if (!ids.length) return
+    const key = ids.sort((a, b) => a - b).join(',')
+    const last = rereadAsked.get(conn.id)
+    if (last && last.key === key && now - last.at < REREAD_AGAIN_MS) return
+    rereadAsked.set(conn.id, { key, at: now })
+    await rereadBodies(deps, conn.id)
+  } catch {
+    // Signed out, rate limited, offline: the next pass asks again.
+    rereadAsked.delete(connectionId)
+  }
+}

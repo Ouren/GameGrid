@@ -203,7 +203,8 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
   )
 }
 
-const stateKey = (s: StateValue) => (s.state === 'open' ? 'open' : s.stateReason === 'not_planned' ? 'not_planned' : 'completed')
+/** 'duplicate' is shown as it is on GitHub, but not offered: GitHub needs the original issue to close one so. */
+const stateKey = (s: StateValue) => (s.state === 'open' ? 'open' : s.stateReason === 'not_planned' ? 'not_planned' : s.stateReason === 'duplicate' ? 'duplicate' : 'completed')
 
 interface EditProps {
   taskId: number
@@ -299,6 +300,7 @@ export function IssueEdit({ taskId, connection, repo, writes, body, issueUrl, on
             { value: 'open', label: 'Open' },
             { value: 'completed', label: 'Closed as done' },
             { value: 'not_planned', label: 'Closed as won’t do' },
+            ...(stateKey(began.state) === 'duplicate' ? [{ value: 'duplicate', label: 'Closed as a duplicate', disabled: true }] : []),
           ]}
         />
         {state && state.value !== stateKey(state.began) ? (

@@ -61,6 +61,17 @@ describe('the two_way_sync migration', () => {
     expect(fresh.item.bodyTruncated).toBe(false)
   })
 
+  it('down() leaves only values 1.0 accepts: edits off, and no "sent" change-log rows', async () => {
+    const { conn, task } = await linkedTask()
+    await db().run(sql`UPDATE task_connections SET mode = 'two-way' WHERE id = ${conn.id}`)
+    await payload.create({ collection: 'task-events', data: { task: task.id, at: new Date().toISOString(), field: 'remote:title', source: 'sent' }, depth: 0, overrideAccess: true } as never)
+    await migrate(down)
+    const [c] = await db().all<{ mode: string }>(sql`SELECT mode FROM task_connections WHERE id = ${conn.id}`)
+    expect(c.mode).toBe('read')
+    expect(await db().all(sql`SELECT id FROM task_events WHERE source = 'sent'`)).toEqual([])
+    await migrate(up)
+  })
+
   it('a connection may now be two-way', async () => {
     const { conn } = await linkedTask()
     const two = (await payload.update({ collection: 'task-connections', id: conn.id, data: { mode: 'two-way' }, depth: 0, overrideAccess: true } as never)) as unknown as Doc
