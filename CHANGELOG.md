@@ -15,6 +15,13 @@ All notable changes to GameGrid. Dates are release dates.
 - A description is editable only when GameGrid can write it back without losing formatting. A very long one is edited on GitHub instead.
 - A people picker shows who can be assigned in the repository, with your matched profiles first.
 
+### A refreshed look
+- New colours, surfaces and type in light and dark, plain icons, and a sidebar grouped by area.
+- Bigger thumbnails, with a preview column on Assets and Versions and grid cards on their own surface. Transparent images sit on a checkerboard that suits dark mode.
+- Clearer empty states and table headers, plain tag chips, shortened source paths, and due dates that stand out.
+- Overview shows task counts as number tiles. Settings keeps its section list in view as you scroll, and no longer shows an internal profile number.
+- A page that doesn't exist now shows GameGrid's own Not found page.
+
 ## 1.0.0 (unreleased)
 
 The first release. GameGrid is a local production tracker for game projects: it indexes the folders you already have, understands game file formats, and tracks versions, reviews and tasks, all on your own machine. It reads your project folders and never writes into them.
