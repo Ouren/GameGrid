@@ -15,6 +15,8 @@ export interface LoginMapEntry {
 
 /** A connection as GET /runtime/task-connections answers it. */
 export interface TaskConnection {
+  /** 'two-way': edits to GitHub are allowed. */
+  mode?: string
   id: number
   project: number
   accountId: string
@@ -40,6 +42,23 @@ export interface RemoteItemView {
   body: Record<string, unknown> | null
 }
 
+export type StateValue = { state: 'open' | 'closed'; stateReason: string | null }
+
+/** For a linked task: whether its issue can be edited here, and the values an edit begins from. */
+export interface LinkedWrites {
+  canWrite: { ok: true } | { ok: false; why: import('@/tasks/sync/screenTypes').NotSentReason }
+  bodyEditable: { ok: true } | { ok: false; why: 'does-not-round-trip' | 'cut' | 'not-read-yet' }
+  /** `body` is a hash of the description, never its text. */
+  began: { title: string; body: string; state: StateValue; labels: string[]; assignees: string[] }
+}
+
+/** For an unlinked task of a connected project: whether an issue can be created from it. */
+export interface CreateWrites {
+  canWrite: { ok: true } | { ok: false; why: import('@/tasks/sync/screenTypes').NotSentReason }
+  repos: string[]
+  createPending: { repo: string; at: string; issuesUrl: string } | null
+}
+
 /** GET /runtime/tasks/:id/github */
 export interface TaskGithubData {
   link: { syncState: string; linkedAt: string | null; lastSyncedAt: string | null; lastError: string | null; connection: number } | null
@@ -47,6 +66,8 @@ export interface TaskGithubData {
   pulls: { repo: string; number: number; title: string; state: string; url: string; closes: boolean }[]
   commits: { oid: string; subject: string; authorName: string; authoredAt: string; closes: boolean }[]
   willClose: string[]
+  /** LinkedWrites when there is a link, CreateWrites when there is none. */
+  writes?: LinkedWrites | CreateWrites | null
 }
 
 /** One field a link would replace (POST /runtime/tasks/:id/link with dryRun). */

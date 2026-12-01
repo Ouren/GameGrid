@@ -14,8 +14,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
 
+import { IssueCreate, IssueEdit } from './IssueWrites'
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
-import { changeLine, commitLine, issueRef, syncStateText, type LinkPreview, type TaskConnection, type TaskGithubData } from './githubTasksView'
+import { changeLine, commitLine, issueRef, syncStateText, type CreateWrites, type LinkedWrites, type LinkPreview, type TaskConnection, type TaskGithubData } from './githubTasksView'
 
 type Named = { id: number; name: string }
 
@@ -93,6 +94,7 @@ function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: num
         </Group>
       ) : null}
       <Hint>The title, description, open or closed state and matched assignees come from GitHub. Priority, due date, labels, milestone and linked files stay yours.</Hint>
+      {data.writes && 'began' in data.writes && item && !item.missing ? <IssueEdit taskId={taskId} writes={data.writes as LinkedWrites} body={item.body} issueUrl={item.url} onChanged={onChanged} /> : null}
       {data.willClose.length ? (
         <Text size="sm" data-testid="tgh-will-close">
           Will close: {data.willClose.join(', ')}
@@ -284,6 +286,7 @@ export function TaskGithubPanel({ taskId, projectId, profiles }: { taskId: numbe
         <Linked data={data} taskId={taskId} onChanged={changed} />
       ) : (
         <>
+          {data.writes && 'repos' in data.writes ? <IssueCreate taskId={taskId} writes={data.writes as CreateWrites} onChanged={changed} /> : null}
           <LinkForm taskId={taskId} connections={connections} profiles={profiles} onChanged={changed} />
           <Hint>
             Linked issues keep this task up to date. Connections are in{' '}
