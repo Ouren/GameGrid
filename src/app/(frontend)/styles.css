@@ -261,6 +261,15 @@ main .mantine-Table-th {
   margin-top: 4px;
 }
 
+/* The checkerboard behind pictures that may be transparent: pale in the light theme, dark in the dark one. */
+.gg-checker {
+  background: repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 16px 16px;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-checker {
+  background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
+}
+
 /* A destructive action reads as red text, set apart from the buttons beside it. */
 .gg-danger {
   color: var(--mantine-color-red-text);

@@ -18,7 +18,6 @@ const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.Sprite
 const QuakeMapViewer = dynamic(() => import('./quake/QuakeMapViewer').then((m) => m.QuakeMapViewer), { ssr: false })
 const QuakeWadViewer = dynamic(() => import('./quake/QuakeWadViewer').then((m) => m.QuakeWadViewer), { ssr: false })
 
-const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 16px 16px'
 
 /**
  * Switches on the source kind. The root carries the test hooks Bug Fixing's screenshot gate uses:
@@ -61,10 +60,10 @@ function ImagePreview({ url, onRendered }: { url: string; onRendered: () => void
   }, [onRendered])
   if (failed) return <p role="alert">This image could not be loaded.</p>
   return (
-    <div style={{ background: CHECKER, display: 'flex', justifyContent: 'center', padding: 8 }}>
+    <div className="gg-checker" style={{ display: 'flex', justifyContent: 'center', padding: 8 }}>
       {/* Raw bytes route; never an inline SVG. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img ref={ref} src={url} alt="Image preview" style={{ maxWidth: '100%', maxHeight: 480, imageRendering: 'pixelated' }} onLoad={onRendered} onError={() => setFailed(true)} />
+      <img ref={ref} src={url} alt="Image preview" style={{ maxWidth: '100%', maxHeight: 'min(72vh, 900px)', minWidth: 192, minHeight: 192, objectFit: 'contain', imageRendering: 'pixelated' }} onLoad={onRendered} onError={() => setFailed(true)} />
     </div>
   )
 }

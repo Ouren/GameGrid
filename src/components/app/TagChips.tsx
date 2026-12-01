@@ -15,9 +15,6 @@ function Chip({ t, shrink }: { t: TagChipData; shrink?: boolean }) {
   return (
     <Badge role="listitem" variant={t.source === 'derived' && !t.overridden ? 'outline' : 'filled'} style={shrink ? { flex: '0 1 auto', minWidth: 0 } : undefined} aria-label={label(t)} title={label(t)}>
       {t.name}
-      <span aria-hidden="true" style={{ opacity: 0.8, marginLeft: 4 }}>
-        {t.source === 'derived' ? (t.overridden ? '· kept' : '· auto') : '· you'}
-      </span>
     </Badge>
   )
 }

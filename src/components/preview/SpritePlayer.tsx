@@ -7,7 +7,6 @@ import type { PreviewSource } from '@/preview/types'
 
 type SpriteSource = Extract<PreviewSource, { kind: 'sprite' }>
 
-const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 16px 16px'
 const MAX_W = 640
 const MAX_H = 400
 
@@ -95,7 +94,7 @@ export function SpritePlayer({ source, onRendered, onFrame }: { source: SpriteSo
   if (error) return <p role="alert">{error}</p>
   return (
     <div>
-      <div ref={host} style={{ background: CHECKER, display: 'flex', justifyContent: 'center', padding: 8, minHeight: 64 }} aria-label="Sprite animation" />
+      <div ref={host} className="gg-checker" style={{ display: 'flex', justifyContent: 'center', padding: 8, minHeight: 64 }} aria-label="Sprite animation" />
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 8 }}>
         <button type="button" onClick={toggle} aria-label={playing ? 'Pause animation' : 'Play animation'}>
           {playing ? 'Pause' : 'Play'}

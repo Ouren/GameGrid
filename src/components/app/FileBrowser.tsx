@@ -34,7 +34,7 @@ type Row = BrowserPage['rows'][number]
 const PAGE = 60
 const SORT_LABELS: Record<(typeof SORT_KEYS)[number], string> = { name: 'Name', relPath: 'Path', size: 'Size', assetType: 'Type', mtimeMs: 'Modified' }
 const ROW_H = { compact: 28, comfortable: 36, spacious: 44 } as const
-const LIST_COLS = '24px 28px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(160px,3fr)'
+const LIST_COLS = '24px 36px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(240px,3fr)'
 /** Space at both sides of the header and every row, so checkboxes and group arrows do not touch the list's edge. */
 const EDGE = { paddingInline: 10, boxSizing: 'border-box' } as const
 const CHECK_STYLE: React.CSSProperties = { width: 20, height: 20, margin: 2, cursor: 'pointer' }
@@ -383,7 +383,7 @@ export function FileBrowser() {
           <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
         </span>
         <span role="gridcell">
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(24, rowH - 4)} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(32, rowH - 4)} />
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1}>

@@ -23,7 +23,6 @@ export interface CompareViewProps {
   onViewportChange?: (next: ViewportPrefs) => void
 }
 
-const CHECKER = 'repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 16px 16px'
 
 /** Wheel to zoom, drag to pan (images and sprites). Synced panes share `bus`. */
 function PanZoom({ bus, children }: { bus?: SyncBus<PanZoomState>; children: ReactNode }) {
@@ -161,7 +160,8 @@ function SplitSlider({ a, b, width, height }: { a: { url: string; label: string 
   return (
     <div data-testid="compare-split" data-split={Math.round(split)} style={{ maxWidth: `min(100%, ${Math.max(width, 320)}px, ${(560 * width) / height}px)`, margin: '0 auto' }}>
       <div
-        style={{ position: 'relative', aspectRatio: `${width} / ${height}`, background: CHECKER, cursor: 'ew-resize', touchAction: 'none', userSelect: 'none' }}
+        className="gg-checker"
+        style={{ position: 'relative', aspectRatio: `${width} / ${height}`, cursor: 'ew-resize', touchAction: 'none', userSelect: 'none' }}
         onPointerDown={(e) => {
           e.preventDefault()
           dragging.current = true
