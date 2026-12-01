@@ -157,10 +157,10 @@ describe('what a save says', () => {
   })
 
   it('warns that a lost create may exist, with a link only to GitHub, and no send of its own', async () => {
-    const answer: SaveAnswer = { kind: 'unknown', create: { issuesUrl: 'https://github.com/studio/game/issues' } }
+    const answer: SaveAnswer = { kind: 'unknown', create: { issuesUrl: 'https://github.com/example-owner/game/issues' } }
     await draw(React.createElement(SaveResult, { answer, field: 'title' }))
     expect(text()).toContain('This issue may already exist')
-    expect(host.querySelector('a')!.getAttribute('href')).toBe('https://github.com/studio/game/issues')
+    expect(host.querySelector('a')!.getAttribute('href')).toBe('https://github.com/example-owner/game/issues')
     expect(host.querySelector('button')).toBeNull()
     await draw(React.createElement(MayExist, { issuesUrl: 'javascript:alert(1)', onCreateAnyway: vi.fn() }))
     expect(host.querySelector('a')).toBeNull()
@@ -329,8 +329,8 @@ describe('the task’s GitHub section writing', () => {
   })
 
   it('creates again only with “Create anyway” when a create was left unanswered', async () => {
-    const posted = routes({ kind: 'saved', github: {}, issue: { number: 3, url: 'https://github.com/studio/game/issues/3' } })
-    const createPending = { repo: 'studio/game', at: '2026-01-02T03:04:00.000Z', issuesUrl: 'https://github.com/studio/game/issues' }
+    const posted = routes({ kind: 'saved', github: {}, issue: { number: 3, url: 'https://github.com/example-owner/game/issues/3' } })
+    const createPending = { repo: 'studio/game', at: '2026-01-02T03:04:00.000Z', issuesUrl: 'https://github.com/example-owner/game/issues' }
     await draw(React.createElement(IssueCreate, { taskId: 7, writes: { canWrite: { ok: true }, repos: ['studio/game'], createPending }, onChanged: vi.fn() }))
     expect(button('Continue to confirm…')).toBeUndefined()
     await click(button('Create anyway: continue to confirm…'))
@@ -339,13 +339,13 @@ describe('the task’s GitHub section writing', () => {
   })
 
   it('an issue known to exist, not linked yet: “Issue #N was created on GitHub” and “Link it”, never “may already exist”', async () => {
-    const posted = routes({ kind: 'saved', github: {}, issue: { number: 4, url: 'https://github.com/studio/game/issues/4' } })
-    const createPending = { repo: 'studio/game', at: '2026-01-02T03:04:00.000Z', issuesUrl: 'https://github.com/studio/game/issues', number: 4, issueUrl: 'https://github.com/studio/game/issues/4' }
+    const posted = routes({ kind: 'saved', github: {}, issue: { number: 4, url: 'https://github.com/example-owner/game/issues/4' } })
+    const createPending = { repo: 'studio/game', at: '2026-01-02T03:04:00.000Z', issuesUrl: 'https://github.com/example-owner/game/issues', number: 4, issueUrl: 'https://github.com/example-owner/game/issues/4' }
     await draw(React.createElement(IssueCreate, { taskId: 7, writes: { canWrite: { ok: true }, repos: ['studio/game'], createPending }, onChanged: vi.fn() }))
     expect(text()).toContain('Issue #4 was created on GitHub')
     expect(text()).not.toContain('may already exist')
     expect(button('Create anyway: continue to confirm…')).toBeUndefined()
-    expect(host.querySelector('a[href="https://github.com/studio/game/issues/4"]')).not.toBeNull()
+    expect(host.querySelector('a[href="https://github.com/example-owner/game/issues/4"]')).not.toBeNull()
     await click(button('Link it'))
     await settle()
     expect(posted).toEqual([{ url: '/runtime/tasks/7/github/create', body: { repo: 'studio/game', anyway: false } }])
