@@ -14,6 +14,7 @@ import { TaskSettings } from './TaskSettings'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
+import { readSettingsImport } from '@/prefs/importSettings'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { LENGTH_UNITS } from '@/prefs/schema'
 import type { PrefsSection } from '@/prefs/schema'
@@ -46,6 +47,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
   const { prefs, set, reset, replaceAll, saveError, ready, profileId } = usePrefs()
   const [importText, setImportText] = useState('')
   const [note, setNote] = useState<string | null>(null)
+  const [refused, setRefused] = useState<string | null>(null)
+  const [confirmingReset, setConfirmingReset] = useState(false)
   const v = prefs.viewport
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const skipPicker = useSyncExternalStore(() => () => undefined, getSkipPicker, () => false)
@@ -291,31 +294,68 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Title>
         <Stack gap="sm" maw={560}>
           <Textarea label="Settings as JSON" description="Your current preferences. Copy this text to keep it or move it to another profile." readOnly autosize minRows={3} maxRows={8} value={JSON.stringify(prefs, null, 2)} />
-          <Textarea label="Paste settings to import" description="Importing replaces your current preferences." autosize minRows={3} maxRows={8} value={importText} onChange={(e) => setImportText(e.currentTarget.value)} />
+          <Textarea label="Paste settings to import" description="Importing replaces your current preferences." autosize minRows={3} maxRows={8} value={importText} onChange={(e) => {
+            setImportText(e.currentTarget.value)
+            setRefused(null)
+          }} />
+          {refused ? (
+            <Alert color="red" role="alert" title="Not imported" data-testid="import-refused">
+              {refused} Nothing was changed.
+            </Alert>
+          ) : null}
           <Group>
             <Button
               disabled={!importText.trim()}
               onClick={() => {
-                replaceAll(importText.length > 200_000 ? {} : importText)
+                const read = readSettingsImport(importText)
+                setNote(null)
+                if (!read.ok) {
+                  setRefused(read.reason)
+                  return
+                }
+                replaceAll(read.prefs)
                 setImportText('')
                 setNote('Imported. Anything invalid was replaced by its default.')
               }}
             >
               Import
             </Button>
-            <Tip label="Puts all your preferences back to their defaults, without asking first">
+            <Tip label="Puts all your preferences back to their defaults, after asking you to confirm">
               <Button
                 variant="default"
                 color="red"
                 onClick={() => {
-                  replaceAll({})
-                  setNote('All settings reset to defaults.')
+                  setNote(null)
+                  setConfirmingReset(true)
                 }}
               >
                 Reset everything
               </Button>
             </Tip>
           </Group>
+          {confirmingReset ? (
+            <Alert color="red" role="alertdialog" aria-label="Confirm reset of all settings" title="Reset all your settings?" data-testid="reset-confirm">
+              <Text size="sm" mb="xs">
+                All preferences of this profile go back to their defaults, including saved views, naming presets and highlights. This cannot be undone. To keep a copy, first copy the text in &ldquo;Settings as JSON&rdquo;.
+              </Text>
+              <Group>
+                <Button
+                  size="compact-sm"
+                  color="red"
+                  onClick={() => {
+                    replaceAll({})
+                    setConfirmingReset(false)
+                    setNote('All settings reset to defaults.')
+                  }}
+                >
+                  Yes, reset everything
+                </Button>
+                <Button size="compact-sm" variant="default" onClick={() => setConfirmingReset(false)}>
+                  Cancel
+                </Button>
+              </Group>
+            </Alert>
+          ) : null}
           {note ? (
             <Text size="sm" role="status">
               {note}
