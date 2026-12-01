@@ -1,5 +1,7 @@
 # Area: Connections / Online
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/git-and-github.md](../architecture/git-and-github.md), [docs/architecture/task-sync.md](../architecture/task-sync.md). Where they differ, the code and the architecture page win.
+
 Owner area for everything that reaches outside the local database: local git repositories, the GitHub adapter, the local Next server's network surface, and the adapter interfaces that keep a later cloud, sync or relay possible.
 
 Sources: `gamegrid-context-package.md` (sections 2, 3, 5, 6, 7, 8) and `.claude/plans/v1-loop-runbook.md` (step 8). Where this doc says "verify", the fact must be checked against the library's or GitHub's docs before code depends on it.

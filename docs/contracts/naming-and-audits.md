@@ -1,5 +1,7 @@
 # Contract: naming schemas (N1) and audit framework (N2)
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/naming-and-audits.md](../architecture/naming-and-audits.md). Where they differ, the code and the architecture page win.
+
 The lead owns this file; propose changes to the lead, don't edit it. Branch: `v1/naming-audits` (cut from `main` after the integrations top 5). The full plan is in `.claude/plans/naming-and-audits-plan.md`, and this contract is its N1 and N2. Owner decisions (2026-11-25):
 - the schema lives in GameGrid **and** in a committed `.gamegrid/naming.json` (read-only; the repo file wins);
 - presets are **user defined** (no built-in engine presets);

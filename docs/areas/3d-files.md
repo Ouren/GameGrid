@@ -1,5 +1,7 @@
 # Area: 3D Files
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/analysis.md](../architecture/analysis.md), [docs/architecture/engine.md](../architecture/engine.md), [docs/architecture/preview.md](../architecture/preview.md). Where they differ, the code and the architecture page win.
+
 Owner area for 3D model ingestion, derived previews and derived tags in GameGrid v1.
 Sources: `gamegrid-context-package.md` (sections 2 "3D formats", 3, 5 "Auto-derived 3D tags (T6)", 6, 9) and `.claude/plans/v1-loop-runbook.md`.
 Anything marked **UNVERIFIED** must be checked against primary docs or by a spike before code relies on it.

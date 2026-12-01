@@ -1,5 +1,7 @@
 # Area: Bug Fixing (quality system)
 
+> **Status (2026-11-30): original plan, written before the code.** How testing works today is in [docs/ci.md](../ci.md) and the "How it is tested" section of each page in [docs/architecture/](../architecture/README.md).
+
 Owner area: Bug Fixing. Status: draft, 2026-11-23. Sources: `docs/context.md` (copy of `gamegrid-context-package.md`) and `.claude/plans/v1-loop-runbook.md`.
 
 No code exists yet. This doc defines how GameGrid finds, records, fixes and keeps fixed its bugs, and how the loop's gates enforce that.

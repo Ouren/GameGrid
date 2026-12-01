@@ -1,5 +1,7 @@
 # Area: UX/UI
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/frontend.md](../architecture/frontend.md). Where they differ, the code and the architecture page win.
+
 Owner area: UX/UI. Source of truth: `gamegrid-context-package.md` (2026-11-23) and `.claude/plans/v1-loop-runbook.md`. This is a design doc: no code, nothing installed. Anything marked **proposed** is this area's recommendation, not an owner decision.
 
 ## 1. Principles
