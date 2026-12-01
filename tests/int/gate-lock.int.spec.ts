@@ -1,10 +1,10 @@
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { acquireLock, commandLine, insideLock, skipsLock } from '../../scripts/gate-lock.mjs'
+import { acquireLock, commandLine, insideLock, queueFolder, readQueue, skipsLock, TICKET_EXPIRES_MS } from '../../scripts/gate-lock.mjs'
 
 let dir: string
 let file: string
@@ -16,6 +16,7 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
 const info = (pid: number) => ({ pid, worktree: `wt-${pid}`, branch: `branch-${pid}` })
 const holder = () => JSON.parse(fs.readFileSync(file, 'utf8'))
+const tickets = () => fs.readdirSync(queueFolder(file))
 
 /** A clock that only moves when the lock sleeps. onSleep sees the time passed since the start. */
 function fake(alive: number[] = [], onSleep: (elapsed: number) => void = () => undefined) {
@@ -50,7 +51,8 @@ describe('the gate lock', () => {
     expect(holder()).toMatchObject({ pid: 1, worktree: 'wt-1', branch: 'branch-1', startedAt: '2026-11-25T12:00:00.000Z' })
     expect(f.lines).toEqual([])
     release()
-    expect(fs.readdirSync(dir)).toEqual([])
+    expect(fs.readdirSync(dir)).toEqual(['gate.lock.queue'])
+    expect(tickets()).toEqual([])
     release() // a second call, from an exit handler, does nothing
   })
 
@@ -73,7 +75,8 @@ describe('the gate lock', () => {
     expect(f.lines.join('\n')).toMatch(/stale gate lock.*wt-1 \(branch-1\).*process 1 is gone/)
     expect(f.stamps).toEqual([0])
     release()
-    expect(fs.readdirSync(dir)).toEqual([])
+    expect(fs.readdirSync(dir)).toEqual(['gate.lock.queue'])
+    expect(tickets()).toEqual([])
   })
 
   it('takes over a lock file that cannot be read as one', async () => {
@@ -128,14 +131,212 @@ describe('the gate lock', () => {
     const body = (from: string, to: string) => gate.slice(gate.indexOf(from), gate.indexOf(to))
     const outer = body('async function localGate', 'async function runGate')
     expect(outer.indexOf('dry run: nothing was run')).toBeLessThan(outer.indexOf('withGateLock('))
-    expect(outer).toContain('withGateLock(noLock, () => runGate({ full }))')
+    expect(outer).toContain('withGateLock(noLock, () => runGate({ full, suites }))')
     // Nothing that reads the files or HEAD happens before the lock.
     expect(outer).not.toMatch(/rev-parse|dirtyReason|check:secrets|RESULT_FILE/)
     const inner = body('async function runGate', 'async function main')
-    const order = ['plan({ full })', "'rev-parse', 'HEAD'", 'dirtyReason()', "npm('check:secrets')", "npm('typecheck')"].map((t) => inner.indexOf(t))
+    const order = ['plan({ full, suites })', "'rev-parse', 'HEAD'", 'dirtyReason()', "npm('check:secrets')", "npm('typecheck')"].map((t) => inner.indexOf(t))
     expect(order.every((at) => at > 0)).toBe(true)
     expect([...order].sort((x, y) => x - y)).toEqual(order)
   })
+})
+
+describe('the gate queue', () => {
+  const START = Date.UTC(2026, 10, 25, 12, 0, 0)
+
+  /** Jobs that share one clock. Each poll waits for step(), so the test decides who looks at the lock, and when. */
+  function machine(alive = new Set<number>()) {
+    let time = START
+    const got: number[] = []
+    const releases = new Map<number, () => void>()
+    const waiting = new Map<number, () => void>()
+    const lines = new Map<number, string[]>()
+    const tick = () => new Promise<void>((r) => setImmediate(r))
+    const join = async (pid: number, worktree = `wt-${pid}`) => {
+      time += 1
+      alive.add(pid)
+      lines.set(pid, [])
+      let stopped = false
+      const done = acquireLock({
+        file,
+        info: { ...info(pid), worktree },
+        now: () => time,
+        alive: (p) => alive.has(p),
+        log: (line) => void lines.get(pid)!.push(line),
+        stop: () => stopped,
+        sleep: () => new Promise<void>((r) => void waiting.set(pid, r)),
+      }).then((release) => {
+        got.push(pid)
+        releases.set(pid, release)
+      })
+      done.catch(() => undefined)
+      await tick()
+      return { done, stop: () => void (stopped = true) }
+    }
+    /** Lets one waiting job take one more look. */
+    const step = async (pid: number) => {
+      time += 2000
+      const wake = waiting.get(pid)
+      waiting.delete(pid)
+      wake?.()
+      await tick()
+    }
+    const said = (pid: number) => lines.get(pid)!.join('\n')
+    const last = (pid: number) => lines.get(pid)!.at(-1)
+    return { got, releases, lines, said, last, join, step, release: (pid: number) => releases.get(pid)!(), advance: (ms: number) => void (time += ms) }
+  }
+
+  it('gives the lock in order of arrival, however often a later job looks first', async () => {
+    const m = machine()
+    await m.join(1)
+    await m.join(2)
+    await m.join(3)
+    expect(m.got).toEqual([1])
+    m.release(1)
+    // The lock is free, and the later job looks first, twice.
+    await m.step(3)
+    await m.step(3)
+    expect(m.got).toEqual([1])
+    await m.step(2)
+    expect(m.got).toEqual([1, 2])
+    // A newcomer that finds the lock free for a moment still goes to the back.
+    m.release(2)
+    await m.join(4)
+    expect(m.got).toEqual([1, 2])
+    expect(m.last(4)).toMatch(/next is wt-3 .*position 2 of 2 in the queue/)
+    await m.step(3)
+    m.release(3)
+    await m.step(4)
+    expect(m.got).toEqual([1, 2, 3, 4])
+    m.release(4)
+    expect(tickets()).toEqual([])
+  })
+
+  it('says the position, and says it again when it changes', async () => {
+    const m = machine()
+    await m.join(1)
+    await m.join(2)
+    await m.join(3)
+    expect(m.lines.get(1)).toEqual([])
+    expect(m.last(2)).toMatch(/held by wt-1 .*position 1 of 1 in the queue/)
+    expect(m.last(3)).toMatch(/position 2 of 2 in the queue/)
+    await m.step(2)
+    expect(m.last(2)).toMatch(/position 1 of 2/)
+    const before = m.lines.get(3)!.length
+    await m.step(3)
+    expect(m.lines.get(3)).toHaveLength(before) // nothing changed, and 30 s have not passed
+    m.release(1)
+    await m.step(2)
+    await m.step(3)
+    expect(m.last(3)).toMatch(/held by wt-2 .*position 1 of 1/)
+  })
+
+  it('passes over a waiting job whose process is gone, and says so', async () => {
+    const alive = new Set<number>()
+    const m = machine(alive)
+    await m.join(1)
+    await m.join(2)
+    await m.join(3)
+    alive.delete(2) // killed: its ticket stays behind
+    m.release(1)
+    await m.step(3)
+    expect(m.got).toEqual([1, 3])
+    expect(m.said(3)).toMatch(/dropped a stale place in the gate queue: wt-2 .*process 2 is gone/)
+    expect(tickets()).toEqual([])
+  })
+
+  it('drops a ticket no longer marked though its process id is in use, and a held-up owner takes its old place back', async () => {
+    const m = machine()
+    await m.join(1)
+    await m.join(2) // from here 2 is held up
+    await m.join(3)
+    m.advance(TICKET_EXPIRES_MS + 1)
+    await m.step(3)
+    expect(m.said(3)).toMatch(/dropped a stale place.*wt-2.*no longer waiting/)
+    expect(tickets()).toHaveLength(1)
+    await m.step(2) // awake again: ahead of 3, as before
+    m.release(1)
+    await m.step(3)
+    expect(m.got).toEqual([1])
+    await m.step(2)
+    expect(m.got).toEqual([1, 2])
+  })
+
+  it('leaves no ticket when a job gives up waiting, and the next one moves up', async () => {
+    const m = machine()
+    await m.join(1)
+    const second = await m.join(2)
+    await m.join(3)
+    second.stop()
+    await m.step(2)
+    await expect(second.done).rejects.toThrow(/interrupted/)
+    expect(tickets()).toHaveLength(1)
+    m.release(1)
+    await m.step(3)
+    expect(m.got).toEqual([1, 3])
+  })
+
+  it('removes only what is stale: a fresh draft stays until it is old', () => {
+    const folder = queueFolder(file)
+    fs.mkdirSync(folder)
+    const put = (name: string, text: string, at: number) => {
+      fs.writeFileSync(path.join(folder, name), text)
+      fs.utimesSync(path.join(folder, name), new Date(at), new Date(at))
+    }
+    const ticket = (pid: number) => JSON.stringify({ ...info(pid), queuedAt: START, token: `t${pid}` })
+    put('2-live.json', ticket(2), START)
+    put('1-live.json', ticket(1), START)
+    put('3-dead.json', ticket(3), START)
+    put('4-new.json.draft', 'half', START)
+    put('5-old.json.draft', 'half', START - TICKET_EXPIRES_MS - 1)
+    put('6-old-junk.json', 'not json', START - TICKET_EXPIRES_MS - 1)
+    const live = readQueue(folder, { alive: (p) => p !== 3, at: START + 1000 })
+    expect(live.map((t) => t.pid)).toEqual([1, 2])
+    expect(tickets().sort()).toEqual(['1-live.json', '2-live.json', '4-new.json.draft'])
+    expect(readQueue(path.join(dir, 'no-such-folder'))).toEqual([])
+  })
+
+  it('warns a worktree that already has a job waiting, and still queues it', async () => {
+    const m = machine()
+    await m.join(1)
+    await m.join(2, 'wt-same')
+    await m.join(3, 'wt-same')
+    expect(m.said(3)).toMatch(/warning: wt-same already has a job waiting/)
+    expect(m.said(2)).not.toMatch(/warning/)
+    expect(tickets()).toHaveLength(2)
+  })
+
+  it('keeps arrival order between real processes', async () => {
+    const release = await acquireLock({ file, info: info(process.pid) })
+    const order = path.join(dir, 'order.txt')
+    const script = path.join(dir, 'note.js')
+    fs.writeFileSync(script, `require('fs').appendFileSync(process.argv[2], process.argv[3] + ' ')`)
+    const env = { ...process.env, CI: '', GG_E2E_CI: '', GG_GATE_LOCK_HELD: '', GG_GATE_LOCK_FILE: file }
+    const queued = async (count: number) => {
+      for (let i = 0; i < 600; i++) {
+        if (tickets().filter((n) => n.endsWith('.json')).length === count) return
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      throw new Error(`never saw ${count} waiting`)
+    }
+    const children: ReturnType<typeof spawn>[] = []
+    const jobs: Promise<number | null>[] = []
+    try {
+      for (const [i, name] of ['first', 'second', 'third'].entries()) {
+        const child = spawn(process.execPath, ['scripts/gate-lock.mjs', 'run', '--', 'node', script, order, name], { env, stdio: 'ignore' })
+        children.push(child)
+        jobs.push(new Promise((resolve) => child.on('close', resolve)))
+        await queued(i + 1)
+      }
+      release()
+      expect(await Promise.all(jobs)).toEqual([0, 0, 0])
+    } finally {
+      release()
+      for (const c of children) if (c.exitCode === null) c.kill()
+    }
+    expect(fs.readFileSync(order, 'utf8').trim()).toBe('first second third')
+    expect(tickets()).toEqual([])
+  }, 90_000)
 })
 
 describe('gate-lock run -- <command>', () => {

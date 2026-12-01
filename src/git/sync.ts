@@ -206,7 +206,8 @@ export async function syncRepo(
   const shown = {
     sourceId,
     rootRelPath: loc.rootRelPath,
-    defaultBranch: refs.defaultBranch,
+    // A name read from the repository's own files: one too long to be real is not stored.
+    defaultBranch: refs.defaultBranch !== null && refs.defaultBranch.length <= 1024 ? refs.defaultBranch : null,
     headOid: refs.headOid,
     branches: refs.branches,
     tags: refs.tags,
@@ -277,7 +278,8 @@ export function parseGithubRemote(url: string): string | null {
     /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(
       url.trim(),
     )
-  return m ? `${m[1]}/${m[2]}` : null
+  // GitHub's names are far shorter: a longer one is not a GitHub repo (and would not fit its field).
+  return m && m[1].length <= 100 && m[2].length <= 100 ? `${m[1]}/${m[2]}` : null
 }
 
 /** Records the user's confirmed GitHub repo for a local repo. Pass null to unlink. */

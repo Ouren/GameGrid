@@ -61,7 +61,7 @@ describe('progress in /runtime/status', () => {
     expect(s.filesTotal).toBeNull() // a first scan has no earlier count to compare with
     const j = await (await statusGET()).json()
     expect(Object.keys(j.sources[0]).sort()).toEqual(
-      ['analysisDone', 'analysisTotal', 'filesSeen', 'filesTotal', 'git', 'id', 'lastReconcile', 'pendingAnalysis', 'phase', 'state'].sort(),
+      ['analysisDone', 'analysisTotal', 'filesSeen', 'filesTotal', 'git', 'id', 'lastReconcile', 'pendingAnalysis', 'phase', 'revision', 'state'].sort(),
     )
     expect(JSON.stringify(j)).not.toContain(tmp)
   })
@@ -181,6 +181,23 @@ describe('POST /runtime/sources/:id/rescan', () => {
   it('a rescan that changes nothing queues no analysis', async () => {
     expect(await analysisQueuedByARescan()).toEqual([])
   })
+
+  it('the revision moves for a scan that changed the index, and not for one that changed nothing', async () => {
+    const rescan = async () => {
+      const before = status().lastReconcile
+      await post(sourceId)
+      await waitFor(() => idle() && status().lastReconcile !== before, 'the rescan to finish')
+      return status().revision
+    }
+    const start = await rescan()
+    expect(await rescan()).toBe(start)
+    fs.writeFileSync(path.join(root, 'revision.dat'), 'new')
+    await waitFor(() => status().revision > start, 'the new file to move the revision')
+    const added = status().revision
+    expect(await rescan()).toBe(added)
+    fs.rmSync(path.join(root, 'revision.dat'))
+    await waitFor(() => status().revision > added, 'the removal to move the revision')
+  }, 120_000)
 
   it('after a failed analysis, the next scan tries again even when nothing changed', async () => {
     const broken = path.join(root, 'broken.png')
