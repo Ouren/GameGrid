@@ -13,11 +13,14 @@ import path from 'node:path'
 
 import { createAccountStore } from '../src/desktop/githubAccountStore'
 import { createGithubBroker, type MainGithubBroker } from '../src/desktop/githubBroker'
+import type { GithubWriter } from '../src/desktop/githubWrites'
+import { createInputRecency } from '../src/desktop/inputRecency'
 import { createClientIdSetting } from '../src/desktop/githubClientId'
 import { decideMockBase } from '../src/desktop/githubMockBase'
 import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
 import { SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
+import { createGithubWriting } from './githubWriting'
 import { isOpenable } from './openable'
 import { isAppOrigin } from './origin'
 import { plainText } from './plainLog'
@@ -68,13 +71,28 @@ function githubBroker(): MainGithubBroker {
   }
   const mock = decideMockBase({ env: process.env, userDataDir: real(userData), tempDir: real(app.getPath('temp')) })
   if (mock.refused) console.warn(`[github] mock base refused: ${mock.refused}`)
-  return (github = createGithubBroker({
+  github = createGithubBroker({
     mockBase: mock.base,
     fetch: (url, init) => fetch(url, init),
     store: createAccountStore(userData, safeStorage, fs),
     clientId: createClientIdSetting(userData, fs),
-  }))
+  })
+  // Made with the broker, so it hears of every sign-out and re-sign-in from the start.
+  githubWriter = createGithubWriting({
+    broker: github,
+    userData,
+    e2e: process.env.GG_E2E === '1',
+    appWindow: () => appWindow,
+    inputRecently: input.recent,
+    icon: APP_ICON,
+    devTools: !app.isPackaged,
+  })
+  return github
 }
+let githubWriter: GithubWriter | undefined
+/** The GameGrid window: GitHub's confirmation windows belong to it, and only input in it counts. */
+let appWindow: BrowserWindow | undefined
+const input = createInputRecency()
 
 function serverDir(): string {
   // Packaged: resources/server (extraResources). Unpackaged dev run: .next/standalone.
@@ -160,15 +178,20 @@ async function startServer(): Promise<string> {
   // under the exit line written below).
   server.stdout?.pipe(plainText()).pipe(log, { end: false })
   server.stderr?.pipe(plainText()).pipe(log, { end: false })
+  // This server's calls that wait for the person, so it can give one up.
+  const waiting = new Map<number, AbortController>()
   server.on('message', (msg: unknown) => {
     if (!isBrokerMessage(msg)) return
-    void handleBrokerMessage(githubBroker(), msg).then((reply) => server?.postMessage(reply))
+    const broker = githubBroker()
+    void handleBrokerMessage(broker, msg, githubWriter, waiting).then((reply) => server?.postMessage(reply))
   })
   const child = server
   serverExited = new Promise((resolve) => child.once('exit', resolve))
   server.on('exit', (code) => {
     log.write(`[main] server exited with code ${code}\n`)
     server = null
+    // Nothing it asked for that isn't being sent yet is sent.
+    githubWriter?.abandonPending()
   })
   serverBase = `http://${HOST}:${port}`
   return serverBase
@@ -436,6 +459,8 @@ function createWindow(base: string): void {
     },
   })
   if (app.isPackaged) addWindowKeys(win)
+  appWindow = win
+  win.webContents.on('input-event', (_event, e) => input.saw(e.type))
   // Closing this window quits. "window-all-closed" alone never fires while the hidden poster window is open.
   win.on('closed', () => app.quit())
   // Keep the window on the local server; open anything else in the user's browser.
@@ -565,12 +590,14 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     if (quitting) return
     quitting = true
+    // A GitHub write being sent gets its answer logged; anything not yet sending is dropped.
+    const written = Promise.resolve(githubWriter?.drain())
     const running = server
     const stopped = running
       ? stopServer(running, serverExited).then((r) => noteInServerLog(`[main] quit: server ${r.how === 'killed' ? 'killed after the time limit' : `exited with code ${r.code}`}`))
       : Promise.resolve()
     const flushed = Promise.race([Promise.resolve(github?.flush()), new Promise((r) => setTimeout(r, SERVER_STOP_MS))])
-    void Promise.allSettled([stopped, flushed]).then(() => {
+    void Promise.allSettled([written, stopped, flushed]).then(() => {
       readyToQuit = true
       app.exit(0)
     })
