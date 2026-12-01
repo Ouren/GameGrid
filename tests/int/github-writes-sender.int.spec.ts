@@ -3,7 +3,7 @@
  * faked twice, for the server's reads and for main's writes, holding the same issue. No network.
  */
 import type { Payload } from 'payload'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { GitHubWriterLike } from '@/github/writeOps'
 
@@ -61,13 +61,20 @@ describe('a title sent just before the server stopped', () => {
           return new Promise<never>(() => undefined)
         },
       }
-      void S.sendNext({ payload, provider, writer: stopping }, conn.id)
-      await gone
+      // If the sender stops before writing, say what it answered instead of waiting for ever.
+      const early = S.sendNext({ payload, provider, writer: stopping }, conn.id).then((step) => {
+        throw new Error(`the sender never wrote: ${JSON.stringify(step)}`)
+      })
+      await Promise.race([gone, early])
 
-      const steps = await S.settleInFlight({ payload, provider, writer: h.makeWriter() }, conn.id)
+      // A restarted server: a fresh copy of the sender. The old one still holds its in-memory
+      // per-connection lock, which a real restart drops.
+      vi.resetModules()
+      const restarted = await import('@/tasks/sync/sender')
+      const steps = await restarted.settleInFlight({ payload, provider, writer: h.makeWriter() }, conn.id)
       expect(steps).toEqual([{ kind: 'settled', row: row.id, state: 'sent' }])
       const copies = await find('task-events', { and: [{ source: { equals: 'sent' } }, { field: { equals: 'github:title' } }] })
-      expect(copies.at(-1)).toMatchObject({ from: { value: 'Issue 1' }, to: { value: 'Run' } })
+      expect(copies.at(-1)).toMatchObject({ from: { value: { title: 'Issue 1' } }, to: { value: 'Run' } })
     } finally {
       h.cleanup()
     }
