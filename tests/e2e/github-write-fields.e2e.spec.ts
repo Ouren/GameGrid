@@ -235,11 +235,29 @@ test('a label is added and removed', async () => {
   expect(issues[0]!.labels).toEqual(['bug'])
 })
 
-test('the owner’s own account is assigned and unassigned; the people list comes from GitHub', async () => {
-  expect(await getJson(`/runtime/task-connections/${connectionId}/assignable?repo=${REPO}`)).toMatchObject({ people: [{ login: 'e2e-user' }] })
-  expect(await save({ field: 'assignees', element: 'e2e-user', present: true, began: false })).toMatchObject({ kind: 'saved' })
+test('the people picker lists who GitHub lets be assigned; picking and unassigning each go through main’s window', async () => {
+  expect(await getJson(`/runtime/task-connections/${connectionId}/assignable?repo=${REPO}`)).toMatchObject({ people: [{ login: 'e2e-user' }], capped: false })
+  await page.goto(`${base}/tasks/${taskId}`)
+  const people = page.getByTestId('tw-people')
+  await people.scrollIntoViewIfNeeded()
+  await expect(people).toContainText('No one is assigned.')
+
+  await people.getByLabel('Add someone').click()
+  const option = people.getByTestId('tw-person-option').filter({ hasText: 'e2e-user' })
+  await expect(option).toBeVisible()
+  let opened = app.waitForEvent('window', { timeout: 60_000 })
+  await option.click()
+  let win = await opened
+  await win.getByRole('button', { name: 'Send' }).click()
+  await expect(people.getByTestId('tw-assignee')).toContainText('e2e-user', { timeout: 30_000 })
   expect(issues[0]!.assignees).toEqual(['e2e-user'])
-  expect(await save({ field: 'assignees', element: 'e2e-user', present: false, began: true })).toMatchObject({ kind: 'saved' })
+  expect(changing().at(-1)).toMatchObject({ method: 'POST', path: `/repos/${REPO}/issues/1/assignees` })
+
+  opened = app.waitForEvent('window', { timeout: 60_000 })
+  await people.getByRole('button', { name: 'Unassign @e2e-user' }).click()
+  win = await opened
+  await win.getByRole('button', { name: 'Send' }).click()
+  await expect(people).toContainText('No one is assigned.', { timeout: 30_000 })
   expect(issues[0]!.assignees).toEqual([])
 })
 
@@ -256,9 +274,10 @@ test('a conflict at GameGrid’s own read: both values, no window, nothing sent'
 })
 
 test('a conflict while main’s window is open: main’s last read refuses it, nothing sent', async () => {
-  const b = await began()
+  // Edited from GitHub's value the last prompt showed (as Send mine does), so GameGrid's own read agrees.
+  const seen = issues[0]!.title
   const before = changing().length
-  const win = await openWindow('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value: 'Jump feels heavy', began: b.title })
+  const win = await openWindow('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value: 'Jump feels heavy', began: seen })
   issues[0]!.title = 'Changed while the window was open'
   issues[0]!.updated_at = new Date().toISOString()
   await win.getByRole('button', { name: 'Send' }).click()

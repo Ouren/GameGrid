@@ -122,6 +122,8 @@ test.beforeAll(async () => {
       if (route === '/user/installations') return send(200, { total_count: 1, installations: [{ id: 7, account: { login: 'e2e-org' }, permissions: { issues: 'write' } }] })
       if (route === '/user/installations/7/repositories') return send(200, { total_count: 1, repositories: [{ id: REPO_ID, full_name: REPO }] })
       if (route === `/repositories/${REPO_ID}` || route === `/repos/${REPO}`) return send(200, repoJson)
+      // The people picker on the task page reads who can be assigned.
+      if (route === `/repos/${REPO}/assignees`) return send(200, [{ login: 'e2e-user' }])
       if (route === `/repos/${REPO}/issues`) return send(200, [issueJson()])
       if (route === `/repos/${REPO}/issues/1`) {
         if (req.method === 'PATCH') Object.assign(issue, JSON.parse(sent) as { title?: string }, { updated_at: new Date().toISOString() })
