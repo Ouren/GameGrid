@@ -6,7 +6,7 @@ import fs from 'node:fs'
 
 import { createWriteAudit, type AuditFs } from '../../src/desktop/githubWriteAudit'
 import { createWriteStore, type WriteFs } from '../../src/desktop/githubWriteStore'
-import { createGithubWriter, type GithubWriter, type GithubWriterDeps } from '../../src/desktop/githubWrites'
+import { createGithubWriter, type GithubWriter, type GithubWriterDeps, type GrantView, type WriteView, type WriteWindows } from '../../src/desktop/githubWrites'
 import { writerPortOf } from '../../src/desktop/githubBroker'
 import { DEFAULT_ACCOUNT_ID } from '../../src/github/broker'
 import { fieldOf, normalState, type FieldValue, type WriteOp, type WriteRequest } from '../../src/github/writeOps'
@@ -197,10 +197,37 @@ export interface HarnessOptions extends TestBrokerOptions {
   auditMaxBytes?: number
 }
 
+/** What a fake main window does: click Send or Cancel at once, or stay open until the test decides. */
+export type Click = 'send' | 'cancel' | 'wait'
+
+export function createFakeWindows() {
+  const writes: WriteView[] = []
+  const grants: GrantView[] = []
+  const open: { signal: AbortSignal; click(c: 'send' | 'cancel'): void }[] = []
+  const state = { click: 'send' as Click, grant: true, beforeClick: undefined as undefined | (() => void | Promise<void>) }
+  const windows: WriteWindows = {
+    async confirmWrite(view, signal) {
+      writes.push(view)
+      await state.beforeClick?.()
+      if (state.click !== 'wait') return state.click
+      return new Promise((click) => open.push({ signal, click }))
+    },
+    async confirmGrant(view) {
+      grants.push(view)
+      await state.beforeClick?.()
+      return state.grant
+    },
+  }
+  return { windows, writes, grants, open, state }
+}
+
 export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: HarnessOptions = {}) {
   const t = createTestBroker(gh.fetch, opts)
   const store = createWriteStore(t.dir, testCipher, opts.writeFs ?? fs)
   const audit = createWriteAudit(t.dir, opts.auditFs ?? fs, { maxBytes: opts.auditMaxBytes })
+  const ui = createFakeWindows()
+  const input = { recent: true }
+  const mono = { t: 1_000 }
   /** A second call is a restart over the same files. */
   const makeWriter = (extra: Partial<GithubWriterDeps> = {}) =>
     createGithubWriter({
@@ -208,17 +235,17 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
       port: writerPortOf(t.broker),
       store,
       audit,
+      windows: ui.windows,
+      inputRecently: () => input.recent,
       e2e: false,
       now: () => t.clock.t,
-      sleep: async (ms) => void (t.clock.t += ms),
-      ...(opts.allowText === false ? {} : { contentCheck: async () => ({ ok: true as const }) }),
+      monotonic: () => mono.t,
+      ...(opts.allowText === false ? {} : { contentCheck: async () => ({ ok: true as const, warnings: [] }) }),
       ...opts.writer,
       ...extra,
     })
   const writer = makeWriter()
-  let n = 0
-  const key = () => `key-${String(++n).padStart(8, '0')}`
-  /** GameGrid's read just before sending: the op's field as the mock holds it now. */
+  /** GameGrid's read when the edit began: the op's field as the mock holds it now. */
   const expectedFor = (op: WriteOp, number: unknown): FieldValue | null => {
     const field = fieldOf(op)
     if (field === null) return null
@@ -226,45 +253,21 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
     if (field === 'state') return normalState(i.state, i.state_reason)
     return structuredClone({ [field]: i[field] }) as FieldValue
   }
-  const req = (op: WriteOp, args: Record<string, unknown>, k = key()): WriteRequest =>
-    ({ accountId: ID, key: k, op, args: { repoId: REPO_ID, ...args }, expected: expectedFor(op, args.number) }) as WriteRequest
-  /** The same change under a new key, as the sender retries it: read again just before sending. */
-  const again = (r: WriteRequest): WriteRequest => ({ ...r, key: key(), expected: expectedFor(r.op, (r.args as { number?: number }).number) })
-  /** As main's standing-approval window would: shown, then confirmed. */
-  async function standing(op: WriteOp, w: GithubWriter = writer) {
-    await w.confirmStanding((await w.prepareStanding(ID, REPO_ID, op)).preparedId)
+  const req = (op: WriteOp, args: Record<string, unknown>): WriteRequest =>
+    ({ accountId: ID, op, args: { repoId: REPO_ID, ...args }, expected: expectedFor(op, args.number) }) as WriteRequest
+  const setup = async (w: GithubWriter = writer) => {
+    const out = await w.requestGrant(ID, [REPO_ID])
+    if (!out.granted) throw new Error('grant refused')
   }
-
-  /** As main's grant and Link windows would: shown, then confirmed. */
-  async function grant(w: GithubWriter = writer) {
-    return w.confirmGrant((await w.prepareGrant(ID, REPO_ID)).preparedId)
-  }
-  async function link(numbers: number[], w: GithubWriter = writer) {
-    await w.confirmLinkedIssues((await w.prepareLinkedIssues(ID, REPO_ID, numbers)).preparedId)
-  }
-  async function setup(linked = [1, 2]) {
-    await grant()
-    await link(linked)
-  }
-  /** prepare + approve, as main's window would; throws if either refuses. */
-  async function approve(r: WriteRequest, flags: { confirmDuplicate?: boolean } = {}) {
-    const [p] = await writer.prepare([r])
-    if (!p!.ok) throw new Error(`prepare refused: ${p!.reason}`)
-    const a = writer.approve(p!.preparedId, flags)
-    if (!a.ok) throw new Error(`approve refused: ${a.reason}`)
-    return r
-  }
-  const auditLines = () => {
-    const file = audit.file
-    return fs.existsSync(file)
+  const auditLines = () =>
+    fs.existsSync(audit.file)
       ? fs
-          .readFileSync(file, 'utf8')
+          .readFileSync(audit.file, 'utf8')
           .split('\n')
           .filter(Boolean)
           .map((l) => JSON.parse(l) as Record<string, unknown>)
       : []
-  }
-  return { ...t, gh, writer, makeWriter, writeStore: store, audit, auditLines, req, again, standing, key, grant, link, setup, approve }
+  return { ...t, gh, ui, input, mono, writer, makeWriter, writeStore: store, audit, auditLines, req, setup }
 }
 
 export type WriteHarness = ReturnType<typeof createWriteHarness>

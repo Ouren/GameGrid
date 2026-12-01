@@ -1,5 +1,5 @@
 /**
- * Main's log of GitHub writes (docs/integrations/github-two-way-sync.md §7.4): JSON lines in
+ * Main's log of GitHub writes (docs/integrations/github-two-way-sync.md §5): JSON lines in
  * userData, an intent before each send and a result after it, flushed, capped and rotated once.
  * A line has only the fields below, so no token, title or body can reach it. `append` throws when
  * the line can't be written; the writer then refuses to send. Append-only is a convention (§7.0).
@@ -27,11 +27,9 @@ export interface AuditLine {
   number: number | null
   accountUserId: number
   argsHash: string
-  approvalId: string
-  key: string
   status: string
-  /** Non-text results: ids and structured values. */
-  applied?: { number?: number; state?: string; milestone?: number | null; labels?: string[]; assignees?: string[]; unverified?: boolean }
+  /** Only these of the result: no text, no names. */
+  applied?: { number?: number; state?: string; unverified?: boolean }
 }
 
 export function createWriteAudit(dir: string, io: AuditFs, opts: { maxBytes?: number } = {}) {
@@ -41,10 +39,10 @@ export function createWriteAudit(dir: string, io: AuditFs, opts: { maxBytes?: nu
     file,
     append(line: AuditLine): void {
       // Picked by name, so nothing else a caller holds can be written.
-      const { phase, time, op, repoId, number, accountUserId, argsHash, approvalId, key, status } = line
+      const { phase, time, op, repoId, number, accountUserId, argsHash, status } = line
       const a = line.applied
-      const applied = a && { number: a.number, state: a.state, milestone: a.milestone, labels: a.labels, assignees: a.assignees, unverified: a.unverified }
-      const text = `${JSON.stringify({ phase, time, op, repoId, number, accountUserId, argsHash, approvalId, key, status, applied })}\n`
+      const applied = a && { number: a.number, state: a.state, unverified: a.unverified }
+      const text = `${JSON.stringify({ phase, time, op, repoId, number, accountUserId, argsHash, status, applied })}\n`
       const size = io.existsSync(file) ? io.readFileSync(file).length : 0
       if (size > 0 && size + Buffer.byteLength(text) > maxBytes) {
         io.rmSync(`${file}.1`, { force: true })
