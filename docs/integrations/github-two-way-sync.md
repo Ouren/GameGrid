@@ -145,6 +145,8 @@ Main (Electron) holds the tokens and is the only place that writes; the server a
 - **E2E (mock only):** edit, confirm, see GitHub's value; the conflict prompt; offline save refused.
 - **One review at the end** (security and correctness), not per round.
 
+**By hand, during the real-GitHub test** (the automated test's input is simulated): Send and Allow with a physical mouse and a physical keyboard (Tab to the button, then Enter, and again with Space); Tab and Space typed straight away do nothing; with Narrator on, the window is read, Tab to Send then Enter works, and note whether Narrator's own activate presses Send (if it can't, add a clearly labelled keyboard route); the window matches GameGrid's light or dark setting.
+
 **Real GitHub,** only after that review and with the owner confirming in person, on Ouren/GameGrid (public): test titles only, a handful of writes covering create, a title and body edit, a label add and remove, an assign and unassign of the owner's own account only, and a close; each test issue closed afterwards with a note that it was a test, and everything created written down for clean-up.
 
 ---

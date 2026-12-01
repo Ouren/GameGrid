@@ -71,6 +71,14 @@
     if (event.key === 'Escape') answer('cancel')
   })
 
+  // Colours only, and on its own: nothing waits for it. Without it the system theme stays.
+  Promise.resolve()
+    .then(() => api.theme())
+    .then((theme) => {
+      if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme)
+    })
+    .catch(() => undefined)
+
   api.model().then((model) => {
     document.title = model.title
     const main = document.getElementById('content')

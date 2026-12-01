@@ -88,7 +88,7 @@ async function shoot(win: Page, name: string): Promise<void> {
   if (!SHOTS) return
   fs.mkdirSync(SHOTS, { recursive: true })
   // Playwright holds a page at one colour scheme, so each is asked for by name. This shows the
-  // window's two looks; which one a person gets follows the system setting.
+  // window's two looks; a person gets GameGrid's setting, or the system's without one.
   for (const theme of ['light', 'dark'] as const) {
     await win.emulateMedia({ colorScheme: theme })
     await win.waitForTimeout(300)
@@ -172,7 +172,10 @@ test.afterAll(async () => {
 })
 
 test('turning edits on opens main’s grant window, and a mouse click on Allow grants', async () => {
+  // GameGrid set to dark: main's window takes that one word from the app page.
+  await page.evaluate(() => document.documentElement.setAttribute('data-mantine-color-scheme', 'dark'))
   const win = await openWindow('PATCH', `/runtime/task-connections/${connectionId}`, { edits: true })
+  await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(win.locator('body')).toContainText(REPO)
   await expect(win.locator('body')).toContainText('PUBLIC')
   await expect(win.locator('body')).toContainText('Sends as @e2e-user')
@@ -184,7 +187,10 @@ test('turning edits on opens main’s grant window, and a mouse click on Allow g
 })
 
 test('Tab to Send and then Enter sends exactly what the window showed', async () => {
+  // Anything but light or dark from the page leaves the system theme.
+  await page.evaluate(() => document.documentElement.setAttribute('data-mantine-color-scheme', 'dark; x'))
   const win = await saveTitle('Walk cycle stutters on frame 12')
+  await expect(win.locator('html')).not.toHaveAttribute('data-theme', /.*/)
   await expect(win.locator('body')).toContainText('Issue #1 (open)')
   await expect(win.locator('pre').first()).toHaveText('Walk cycle stutters on frame 12')
   await expect(win.locator('body')).toContainText('This issue is new to GameGrid')

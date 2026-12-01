@@ -6,5 +6,6 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 contextBridge.exposeInMainWorld('confirmApi', {
   model: (): Promise<unknown> => ipcRenderer.invoke('confirm:model'),
+  theme: (): Promise<unknown> => ipcRenderer.invoke('confirm:theme'),
   answer: (what: 'confirm' | 'cancel'): Promise<boolean> => ipcRenderer.invoke('confirm:answer', what),
 })

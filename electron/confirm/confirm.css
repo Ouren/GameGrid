@@ -2,6 +2,9 @@
 @media (prefers-color-scheme: dark) {
   :root { --bg: #1e1f22; --fg: #ececec; --soft: #2a2c30; --line: #4a4d53; --warn: #ffbf66; --add: #1f3a26; --remove: #432526; }
 }
+/* GameGrid's own setting, over the system's: colours only. */
+:root[data-theme='light'] { color-scheme: light; --bg: #fff; --fg: #1a1a1a; --soft: #f3f4f6; --line: #c9ccd1; --warn: #8a4b00; --add: #e3f5e6; --remove: #fbe5e5; }
+:root[data-theme='dark'] { color-scheme: dark; --bg: #1e1f22; --fg: #ececec; --soft: #2a2c30; --line: #4a4d53; --warn: #ffbf66; --add: #1f3a26; --remove: #432526; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
@@ -13,7 +16,7 @@ h3 { font-size: 14px; margin: 14px 0 2px; }
 p { margin: 4px 0; }
 .outside { unicode-bidi: isolate; overflow-wrap: anywhere; }
 .visibility { display: inline-block; font-weight: 600; margin-right: 8px; }
-.visibility.public::before, .visibility.internal::before { content: '\26A0\FE0E '; }
+.visibility.public::before, .visibility.internal::before { content: '\26A0\FE0E\00A0'; }
 .warnings { border-left: 4px solid var(--warn); padding: 4px 0 4px 24px; color: var(--warn); }
 .note { font-weight: 600; }
 .size, .reason, #footnote { font-size: 12px; opacity: 0.85; }
