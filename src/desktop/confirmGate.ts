@@ -29,16 +29,20 @@ export function createConfirmGate(deps: { monotonic?: () => number } = {}) {
       focusedAt = typedAt = actedAt = keyDown = undefined
       mouseDown = false
     },
-    /** Electron's before-input-event: type is 'keyDown' or 'keyUp'. */
+    /**
+     * A key from Electron's input-event. A press is 'rawKeyDown' or 'keyDown'; 'char' is neither.
+     * (before-input-event doesn't fire for every key press that reaches the page.)
+     */
     key(type: string, key: string, isAutoRepeat: boolean): void {
+      const down = type === 'keyDown' || type === 'rawKeyDown'
       if (!CONFIRM_KEYS.has(key)) {
-        if (type === 'keyDown') {
+        if (down) {
           typedAt = monotonic()
           keyDown = actedAt = undefined
         }
         return
       }
-      if (type === 'keyDown') keyDown = !isAutoRepeat && settled() && (typedAt === undefined || since(typedAt)) ? key : undefined
+      if (down) keyDown = !isAutoRepeat && settled() && (typedAt === undefined || since(typedAt)) ? key : undefined
       else if (type === 'keyUp') {
         if (keyDown === key) actedAt = monotonic()
         keyDown = undefined
