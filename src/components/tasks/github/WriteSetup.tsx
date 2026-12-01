@@ -13,7 +13,8 @@ import { VISIBILITY_TEXT, type Visibility } from './writeText'
 
 interface Props {
   /** Whether the GitHub App may write issues, as the last check read it. null: not checked yet. */
-  permission: 'ok' | 'missing' | null
+  /** 'unknown': GitHub didn't say; main's window and the first save then do. */
+  permission: 'ok' | 'missing' | 'unknown' | null
   /** The App's settings page on GitHub, for adding the permission. */
   appSettingsUrl?: string
   /** Who can read each repo is said where it is known; GameGrid's window always says it. */
@@ -69,6 +70,7 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped
       <div role="status">
         {busy === 'check' ? <Text size="sm">Checking with GitHub…</Text> : null}
         {permission === 'ok' && busy !== 'check' ? <Text size="sm">The GitHub App may read and write issues.</Text> : null}
+        {permission === 'unknown' && busy !== 'check' ? <Text size="sm">GameGrid couldn’t read whether the GitHub App may write issues. It needs “Issues: read and write”.</Text> : null}
         {permission === 'missing' && busy !== 'check' ? <Text size="sm">The GitHub App can’t write issues. Give it “Issues: read and write” on GitHub, then check again.</Text> : null}
         {reread && reread.done < reread.total ? (
           <Text size="sm">
@@ -95,7 +97,7 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped
           <Button variant="default" {...off} onClick={quiet(onTurnOff)}>
             Stop allowing edits
           </Button>
-        ) : (permission === 'ok' || !onCheck) && repos.length ? (
+        ) : (permission === 'ok' || permission === 'unknown' || !onCheck) && repos.length ? (
           <ConfirmButton waiting={busy === 'grant'} why={busy && busy !== 'grant' ? 'Wait for the other step to finish.' : null} onConfirm={onAllow} />
         ) : null}
       </Group>

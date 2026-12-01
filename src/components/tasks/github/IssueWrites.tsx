@@ -11,10 +11,11 @@ import React, { useEffect, useRef, useState } from 'react'
 
 import { RichTextEditor } from '@/components/app/RichTextEditor'
 import { apiSend } from '@/components/app/taskApi'
-import type { ConflictChoice, SaveAnswer, SideValue, SyncedField } from '@/tasks/sync/screenTypes'
+import type { AssignableAnswer, ConflictChoice, SaveAnswer, SideValue, SyncedField } from '@/tasks/sync/screenTypes'
 
 import { ConflictPrompt, type Conflict } from './ConflictPrompt'
 import type { CreateWrites, LinkedWrites, StateValue } from './githubTasksView'
+import { PeoplePicker } from './PeoplePicker'
 import { ConfirmButton, MayExist, SaveResult } from './writeParts'
 import { BODY_READ_ONLY, cannotWriteText, WAITING_TEXT } from './writeText'
 
@@ -45,10 +46,12 @@ interface Shown {
   /** The edit behind it, for "Send mine". */
   edit?: FieldEdit
   answer: SaveAnswer
+  /** The answer to "Use GitHub's": nothing was sent. */
+  tookGithub?: boolean
 }
 
 /** One write at a time: what is waiting, what the last one answered, and a refusal from our own server. */
-function useWrite(taskId: number, onDone: (edit: FieldEdit | undefined, answer: SaveAnswer) => void) {
+function useWrite(taskId: number, onDone: (field: SyncedField | undefined, answer: SaveAnswer) => void) {
   const [waiting, setWaiting] = useState(false)
   const [shown, setShown] = useState<Shown | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,8 +69,8 @@ function useWrite(taskId: number, onDone: (edit: FieldEdit | undefined, answer: 
       setError(r.error)
       return onDone(undefined, { kind: 'not-sent', reason: 'cancelled' })
     }
-    setShown({ ...about, answer: r.doc })
-    onDone(about.edit, r.doc)
+    setShown({ ...about, answer: r.doc, tookGithub: path === 'use-github' })
+    onDone(about.field, r.doc)
   }
   const save = (edit: FieldEdit) => post('save', edit, { field: edit.field, element: 'element' in edit ? edit.element : undefined, edit })
   return { waiting, shown, error, post, save, clear: () => setShown(null) }
@@ -82,7 +85,7 @@ function Outcome({ write, onSendMine }: { write: ReturnType<typeof useWrite>; on
   }, [shown, error])
   return (
     <div ref={box} tabIndex={-1}>
-      <SaveResult answer={shown?.answer ?? null} field={shown?.field ?? 'title'} element={shown?.element} waiting={write.waiting} onSendMine={onSendMine} />
+      <SaveResult savedText={shown?.tookGithub ? 'The task now has GitHub’s value. Yours is kept in the change log.' : undefined} answer={shown?.answer ?? null} field={shown?.field ?? 'title'} element={shown?.element} waiting={write.waiting} onSendMine={onSendMine} />
       <div role="alert">
         {error ? (
           <Text size="sm" c="red">
@@ -96,12 +99,50 @@ function Outcome({ write, onSendMine }: { write: ReturnType<typeof useWrite>; on
 
 const BUSY = 'Finish the other GitHub change first.'
 
-/** Add one label or person, and remove those on the issue: each its own confirmed change. */
-function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { field: 'labels' | 'assignees'; title: string; present: string[]; disabled: boolean; waitingFor: string | null; onEdit: (key: string, edit: FieldEdit) => void }) {
+/** The people GitHub lets be assigned, for one repo of a connection. */
+function Assignees({ connection, repo, assigned, onEdit }: { connection: number; repo: string; assigned: string[]; onEdit: (key: string, edit: FieldEdit) => void }) {
+  const [answer, setAnswer] = useState<AssignableAnswer | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [asked, setAsked] = useState(0)
+  useEffect(() => {
+    let live = true
+    const url = `/runtime/task-connections/${connection}/assignable?repo=${encodeURIComponent(repo)}${asked ? '&refresh=1' : ''}`
+    void fetch(url, { cache: 'no-store' })
+      .then(async (r) => {
+        const body = (await r.json().catch(() => null)) as (AssignableAnswer & { error?: unknown }) | null
+        if (!live) return
+        if (r.ok && body?.people) {
+          setAnswer(body)
+          setFailed(null)
+        } else setFailed(typeof body?.error === 'string' ? body.error : 'GameGrid could not read who can be assigned.')
+      })
+      .catch(() => {
+        if (live) setFailed('GameGrid could not read who can be assigned.')
+      })
+    return () => {
+      live = false
+    }
+  }, [connection, repo, asked])
+  /** The picker changes one person at a time: that one change is what gets confirmed. */
+  const change = (next: string[]) => {
+    const added = next.find((n) => !assigned.includes(n))
+    const removed = assigned.find((a) => !next.includes(a))
+    if (added) onEdit(`assignees:${added}`, { field: 'assignees', element: added, present: true, began: false })
+    else if (removed) onEdit(`assignees:${removed}`, { field: 'assignees', element: removed, present: false, began: true })
+  }
+  return (
+    <Stack gap={4} data-testid="tw-edit-assignees">
+      <Text size="xs">Choosing or unassigning someone opens GameGrid’s confirmation window.</Text>
+      <PeoplePicker assigned={assigned} answer={answer} failed={failed} onChange={change} onRefresh={() => setAsked((n) => n + 1)} time={(iso) => new Date(iso).toLocaleString()} settingsHref="/settings#h-tasks" />
+    </Stack>
+  )
+}
+
+/** Add one label, and remove those on the issue: each its own confirmed change. */
+function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { field: 'labels'; title: string; present: string[]; disabled: boolean; waitingFor: string | null; onEdit: (key: string, edit: FieldEdit) => void }) {
   const [text, setText] = useState('')
   const [asked, setAsked] = useState<string | null>(null)
-  const noun = field === 'labels' ? 'label' : 'person'
-  const element = field === 'assignees' ? text.trim().replace(/^@/, '') : text.trim()
+  const element = text.trim()
   const on = (name: string) => present.some((p) => p.toLowerCase() === name.toLowerCase())
   const has = on(element)
   const add = () => {
@@ -124,12 +165,12 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
             <li key={p}>
               <Group gap="xs" align="center">
                 <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-                  {field === 'assignees' ? `@${p}` : p}
+                  {p}
                 </Text>
                 <ConfirmButton
                   waiting={waitingFor === `${field}:${p}`}
                   why={disabled && waitingFor !== `${field}:${p}` ? BUSY : null}
-                  label={`Remove ${field === 'assignees' ? `@${p}` : `“${p}”`}: continue to confirm…`}
+                  label={`Remove “${p}”: continue to confirm…`}
                   onConfirm={() => onEdit(`${field}:${p}`, { field, element: p, present: false, began: true })}
                 />
               </Group>
@@ -144,9 +185,9 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
       <Group gap="xs" align="flex-end">
         <TextInput
           size="xs"
-          label={field === 'labels' ? 'Add a label from the repository' : 'Assign a GitHub login'}
+          label="Add a label from the repository"
           value={text}
-          maxLength={field === 'labels' ? 50 : 40}
+          maxLength={50}
           onChange={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter') return
@@ -154,7 +195,7 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
             if (element && !has && !disabled) add()
           }}
         />
-        <ConfirmButton waiting={waitingFor === `${field}:add`} why={waitingFor === `${field}:add` ? null : disabled ? BUSY : !element ? `Type a ${noun} first.` : has ? 'Already on the issue.' : null} label={`Add ${noun}: continue to confirm…`} onConfirm={add} />
+        <ConfirmButton waiting={waitingFor === `${field}:add`} why={waitingFor === `${field}:add` ? null : disabled ? BUSY : !element ? 'Type a label first.' : has ? 'Already on the issue.' : null} label="Add label: continue to confirm…" onConfirm={add} />
       </Group>
     </Stack>
   )
@@ -164,6 +205,9 @@ const stateKey = (s: StateValue) => (s.state === 'open' ? 'open' : s.stateReason
 
 interface EditProps {
   taskId: number
+  /** The link's connection and the issue's repo, for the people list. */
+  connection: number
+  repo: string
   writes: LinkedWrites
   /** The description as GameGrid's own document of GitHub's text. */
   body: Record<string, unknown> | null
@@ -173,7 +217,7 @@ interface EditProps {
 }
 
 /** "Edit the issue": title, open or closed, labels, assignees and the description. */
-export function IssueEdit({ taskId, writes, body, issueUrl, onChanged }: EditProps) {
+export function IssueEdit({ taskId, connection, repo, writes, body, issueUrl, onChanged }: EditProps) {
   /** A field being edited holds what was typed and what it began from; untouched, it follows GitHub. */
   const [title, setTitle] = useState<{ value: string; began: string } | null>(null)
   const [state, setState] = useState<{ value: string; began: StateValue } | null>(null)
@@ -185,10 +229,10 @@ export function IssueEdit({ taskId, writes, body, issueUrl, onChanged }: EditPro
     if (field === 'state') setState(null)
     if (field === 'body') setDescribing(null)
   }
-  const write = useWrite(taskId, (edit, answer) => {
+  const write = useWrite(taskId, (field, answer) => {
     setKey(null)
     setChoosing(null)
-    if (answer.kind === 'saved' && edit) forget(edit.field)
+    if (answer.kind === 'saved' && field) forget(field)
     if (answer.kind === 'saved' || answer.kind === 'unknown') onChanged()
   })
   const shown = write.shown
@@ -209,8 +253,7 @@ export function IssueEdit({ taskId, writes, body, issueUrl, onChanged }: EditPro
     if (choice.choice === 'cancel') return write.clear()
     setChoosing(choice.choice)
     if (choice.choice === 'send-mine') return void sendAgain(choice.seenGithub)
-    forget(choice.field)
-    void write.post('use-github', {}, { field: choice.field, element: choice.element })
+    void write.post('use-github', { field: choice.field, element: choice.element, mine: conflict?.mine }, { field: choice.field, element: choice.element })
   }
 
   if (!writes.canWrite.ok)
@@ -266,7 +309,7 @@ export function IssueEdit({ taskId, writes, body, issueUrl, onChanged }: EditPro
       </Group>
 
       <SetEdit field="labels" title="Labels on the issue" present={began.labels} disabled={disabled} waitingFor={write.waiting ? key : null} onEdit={run} />
-      <SetEdit field="assignees" title="Assignees on the issue" present={began.assignees} disabled={disabled} waitingFor={write.waiting ? key : null} onEdit={run} />
+      <Assignees connection={connection} repo={repo} assigned={began.assignees} onEdit={run} />
 
       {!writes.bodyEditable.ok ? (
         <Text size="sm" data-testid="tw-body-read-only">
