@@ -452,6 +452,12 @@ describe('narrowed rules', () => {
     expect(missing).toEqual([])
   })
 
+  it('runs the lock tests, which read the gate as text, for a change to the gate or the lock', () => {
+    for (const file of ['scripts/gate.mjs', 'scripts/gate-lock.mjs']) {
+      expect(run(file).unit.files, file).toContain('tests/int/gate-lock.int.spec.ts')
+    }
+  })
+
   it('names only unit tests that exist', () => {
     for (const rule of map.unitAlways) for (const t of rule.tests) expect(fs.existsSync(t), t).toBe(true)
   })

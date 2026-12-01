@@ -78,7 +78,7 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 - `npm run ci:local -- --suite=tasks` (several with commas): the usual checks and unit tests, a package, and the e2e of
   those suites **in place of** the selected specs. Use it to try one part of the product. It may leave out what your
   changes need, so it records no pass and keeps no result for `post-local-status`. It does not go with `--full`.
-- **One gate at a time per machine:** a run (not a dry run) first takes the lock, then chooses its tests. It holds `gg-gate.lock` in the temp folder, and others wait for it. A lock whose process is gone is taken over. `-- --no-lock` skips it; CI ignores it. Run any other heavy job (a packaging run, one Playwright spec) as `node scripts/gate-lock.mjs run -- <command>`. The command runs in the system shell, **cmd on Windows**, so a `bash -c ...` command fails there: give a program and its arguments (`node`, `npm`, `npx`), or one line in cmd's syntax.
+- **One gate at a time per machine:** a run (not a dry run) first takes the lock, then chooses its tests. It holds `gg-gate.lock` in the temp folder, and others queue for it. A lock whose process is gone is taken over. `-- --no-lock` skips it; CI ignores it. Run any other heavy job (a packaging run, one Playwright spec) as `node scripts/gate-lock.mjs run -- <command>`. The command runs in the system shell, **cmd on Windows**, so a `bash -c ...` command fails there: give a program and its arguments (`node`, `npm`, `npx`), or one line in cmd's syntax.
 - **Untracked files** count as changes, so one the map does not know runs everything. Files git ignores do not count; crash dumps (`*.stackdump`) and `graphify-out/` are ignored.
 - **The baseline** is kept in the git folder (never committed). It is written only after a pass where the tree was
   clean (no uncommitted or untracked files; the message names what blocked it) at the start and at the end, and HEAD
@@ -95,8 +95,21 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 
 ## One gate at a time, and how long it takes
 
-Run one gate at a time on a machine, and don't line up more than one behind the lock: many waiting runs have used up
-the machine's resources. Other heavy jobs (packaging, one spec) go through the same lock.
+Run one gate at a time on a machine. Other heavy jobs (packaging, one spec) go through the same lock.
+
+**Each session may have one job running and one waiting.** Many waiting runs have used up the machine's resources. A
+second waiting job from the same worktree gets a warning (the script cannot tell sessions apart, and does not refuse
+it). Start the job itself and let it queue: a script that waits for the lock to look free first holds no place.
+
+**The queue is first come, first served.** Each waiting job has a ticket (process, worktree, branch, time) in
+`gg-gate.lock.queue/`, beside the lock, and only the oldest live ticket may take a free lock. A waiting job prints
+`position N of M in the queue` (among the jobs waiting) when its place changes and every 30 s. A ticket is dropped when
+its process is gone, or when it has not been marked for 2 minutes (a waiting job marks it every 2 s, so a reused
+process id cannot block the queue). A job that was only held up, say while the PC slept, puts its ticket back in its
+old place. Stopping a waiting job gives up its place.
+
+The order holds only between copies of the script that queue. A worktree on an older copy takes a free lock whenever it
+sees one, so bring each worktree up to date.
 
 A full local gate on commit `91b4624` took **858 s (about 14 minutes)** on the development PC (16 threads):
 

@@ -20,6 +20,7 @@
   "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
+    { "when": ["scripts/gate.mjs", "scripts/gate-lock.mjs"], "tests": ["tests/int/gate-lock.int.spec.ts"] },
     { "when": [".github/**"], "tests": ["tests/int/release.int.spec.ts", "tests/int/test-select.int.spec.ts", "tests/int/third-party-notices.int.spec.ts"] },
     { "when": ["tests/e2e/areas.json"], "tests": ["tests/int/test-select.int.spec.ts"] },
     { "when": ["src/**", "electron/**"], "tests": ["tests/int/third-party-notices.int.spec.ts"] },
