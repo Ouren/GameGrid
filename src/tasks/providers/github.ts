@@ -6,13 +6,14 @@
 import { z } from 'zod'
 
 import { REPO_PART, isRepoName } from '../refs'
-import { capUtf8, cleanOneLine } from '../remoteText'
+import { capUtf8, cleanOneLine, sliceWhole } from '../remoteText'
 import { ProviderError } from './types'
 import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider } from './types'
 
 const API = 'https://api.github.com'
 export const MAX_PAGES_PER_PASS = 10
-export const BODY_MAX = 64 * 1024
+/** GitHub's own limit for an issue body, in characters (two-way design §2.4). Longer bodies are stored cut, and flagged. */
+export const BODY_MAX = 65_536
 export const TITLE_MAX = 256
 
 const issueSchema = z.object({
@@ -31,8 +32,15 @@ const issueSchema = z.object({
   pull_request: z.unknown().optional(),
 })
 const reposSchema = z.object({ repositories: z.array(z.object({ id: z.number().int(), full_name: z.string() })) })
-const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number().int() })) })
-const repoSchema = z.object({ id: z.number().int(), full_name: z.string() })
+const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number().int(), permissions: z.record(z.string(), z.string()).optional() })) })
+const repoSchema = z.object({
+  id: z.number().int(),
+  full_name: z.string(),
+  private: z.boolean().optional(),
+  visibility: z.enum(['public', 'internal', 'private']).optional(),
+  permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
+})
+const assigneesSchema = z.array(z.object({ login: z.string() }))
 
 /** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
 function repoOfUrl(url: string): string | null {
@@ -50,9 +58,13 @@ function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData 
     state: raw.state,
     stateReason: raw.state_reason ? cleanOneLine(raw.state_reason, 40) : null,
     // One-line remote text is cleaned on the way into the mirror (contract §6): no control or bidi
-    // characters, capped without splitting a character. The body is capped at 64 KB of UTF-8.
+    // characters, capped without splitting a character. The body is capped at GitHub's own 65,536
+    // characters (T2 cut at 64 KB of UTF-8, with no flag); a cut body is flagged, so two-way sync never
+    // edits it (design §2.4).
     title: cleanOneLine(raw.title, TITLE_MAX),
-    bodyMarkdown: capUtf8(raw.body ?? '', BODY_MAX),
+    bodyMarkdown: capUtf8(sliceWhole(raw.body ?? '', BODY_MAX), 4 * BODY_MAX),
+    // With no body field at all, nothing was read: the row stays flagged. (An empty issue says null.)
+    bodyTruncated: raw.body === undefined || (raw.body ?? '').length > BODY_MAX,
     labels: labels.slice(0, 100).map((l) => cleanOneLine(l, 50)).filter(Boolean),
     assignees: (raw.assignees ?? []).slice(0, 50).map((a) => cleanOneLine(a.login, 39)).filter(Boolean),
     milestone: raw.milestone?.title ? cleanOneLine(raw.milestone.title, 120) || null : null,
@@ -182,7 +194,21 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       checkRepo(repo)
       if (!Number.isInteger(number) || number < 1) return { missing: true, reason: 'not_found' }
       const res = await get(accountId, `/repos/${repo}/issues/${number}`)
-      if (res.status === 200) return { item: toItem(parse(issueSchema, res.json), repo) }
+      if (res.status === 200) {
+        const raw = parse(issueSchema, res.json)
+        return {
+          item: toItem(raw, repo),
+          // As GitHub has them, for a write's `expected` (main compares raw values, design §4).
+          raw: {
+            title: raw.title,
+            body: raw.body ?? '',
+            state: raw.state,
+            stateReason: raw.state_reason ?? null,
+            labels: (raw.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+            assignees: (raw.assignees ?? []).map((a) => a.login),
+          },
+        }
+      }
       // A moved or transferred issue counts as missing (lead decision, contract §2).
       if (res.status === 301 || res.status === 302 || res.status === 307) return { missing: true, reason: 'moved' }
       if (res.status === 404) return { missing: true, reason: 'not_found' }
@@ -227,6 +253,40 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       }
       if (res.status === 404 || res.status === 410) return { missing: true }
       throw failFor(res, now())
+    },
+
+    async repoInfo(accountId, fullName) {
+      checkRepo(fullName)
+      const res = await get(accountId, `/repos/${fullName}`)
+      if (res.status === 404 || res.status === 410 || res.status === 301 || res.status === 302 || res.status === 307) return null
+      if (res.status !== 200) throw failFor(res, now())
+      const r = parse(repoSchema, res.json)
+      return { visibility: r.visibility ?? (r.private === false ? 'public' : 'private'), push: r.permissions?.push === true }
+    },
+
+    async assignees(accountId, fullName, max) {
+      checkRepo(fullName)
+      const logins: string[] = []
+      let path: string | null = `/repos/${fullName}/assignees?per_page=100`
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path)
+        if (res.status !== 200) throw failFor(res, now())
+        for (const a of parse(assigneesSchema, res.json)) {
+          const login = cleanOneLine(a.login, 39)
+          if (login) logins.push(login)
+        }
+        path = nextPath(res)
+        if (logins.length >= max) return { logins: logins.slice(0, max), capped: true }
+      }
+      return { logins, capped: Boolean(path) }
+    },
+
+    async appCanWriteIssues(accountId) {
+      const res = await get(accountId, '/user/installations?per_page=100')
+      if (res.status !== 200) return null
+      const list = parse(installationsSchema, res.json).installations
+      if (!list.some((i) => i.permissions)) return null
+      return list.some((i) => i.permissions?.issues === 'write')
     },
   }
 }

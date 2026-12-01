@@ -24,7 +24,7 @@ On GitHub: **Organisation settings → Developer settings → GitHub Apps → Ne
 |---|---|---|
 | Repository → Metadata | Read | Required by GitHub for every App |
 | Repository → Contents | Read | Commit history, already used for linking commits to versions |
-| Repository → Issues | **Read** | Reading and linking issues |
+| Repository → Issues | **Read and write** | Reading and linking issues, and the issue edits each person confirms ([what GameGrid writes](github-sign-in.md#what-gamegrid-writes)). **Read** is enough if nobody should change issues from GameGrid. |
 | Repository → Pull requests | **Read** | Showing which pull requests mention a task's issue |
 
 **Leave everything else at "No access"**, including all write permissions. In this version GameGrid only reads: it can't create, edit, close or delete anything on GitHub.

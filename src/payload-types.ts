@@ -657,7 +657,7 @@ export interface TaskEvent {
     | number
     | boolean
     | null;
-  source?: ('local' | 'github') | null;
+  source?: ('local' | 'github' | 'sent') | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -680,9 +680,18 @@ export interface TaskConnection {
     | number
     | boolean
     | null;
-  mode: 'read';
+  mode: 'read' | 'two-way';
   pollSec: number;
   loginMap?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  pendingCreates?:
     | {
         [k: string]: unknown;
       }
@@ -730,6 +739,7 @@ export interface RemoteItem {
     | number
     | boolean
     | null;
+  bodyTruncated?: boolean | null;
   labels?:
     | {
         [k: string]: unknown;
@@ -1437,6 +1447,7 @@ export interface TaskConnectionsSelect<T extends boolean = true> {
   mode?: T;
   pollSec?: T;
   loginMap?: T;
+  pendingCreates?: T;
   cursor?: T;
   state?: T;
   lastPolledAt?: T;
@@ -1459,6 +1470,7 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   title?: T;
   bodyMarkdown?: T;
   bodyDoc?: T;
+  bodyTruncated?: T;
   labels?: T;
   assignees?: T;
   milestone?: T;

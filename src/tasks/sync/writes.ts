@@ -1,0 +1,415 @@
+/**
+ * Issue writes from the server (docs/integrations/github-two-way-sync.md, revision 7, §2–§4), through the
+ * tracker-neutral TaskWriter (src/tasks/providers/types.ts; GitHub's is providers/githubWriter.ts, and
+ * docs/integrations/adding-a-tracker.md says what another tracker provides). Online only, one write at a
+ * time, each confirmed by the person in main's window: nothing is queued or resent. Server only.
+ *
+ * One save:
+ *  1. Checks with no network: the task is linked, edits are on for its connection, this copy can write,
+ *     and a description is editable.
+ *  2. GameGrid reads the issue (the provider, outside any transaction). If the field no longer holds
+ *     the value the person edited from (as shown, so the mirror's cleaned value), that is a conflict:
+ *     both values go back to the page and nothing is sent.
+ *  3. Main's write, with `expected` from GitHub's raw read (main compares raw values). The call waits
+ *     for the person, up to 10 minutes (main's window).
+ *  4. Main's answer. Sent: GitHub's replaced value goes to the change log (source 'sent', restorable),
+ *     and the issue is read again into the mirror and onto the task, which follows GitHub. A task
+ *     deleted, moved or unlinked while the window was open gets nothing (refreshItem finds no link).
+ *     Lost (unknown): the same read shows what GitHub holds now; the person's value stays in the form
+ *     and in the change log. Never resent by itself.
+ */
+import { createHash } from 'node:crypto'
+
+import type { Payload } from 'payload'
+
+import type { NoteDoc } from '../../model/noteBody'
+import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
+import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
+import { idOf } from '../validate'
+import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
+import type { SaveAnswer, SideValue } from './screenTypes'
+
+export interface WriteDeps {
+  payload: Payload
+  provider: TaskProvider
+  /** The tracker's writer, over main's; absent where this copy can't write. */
+  writer?: TaskWriter
+  accounts?: () => Promise<BrokerAccount[]>
+  now?: () => Date
+}
+
+/**
+ * One edit of a linked task's issue, with the value the person edited from (as the page showed it).
+ * For a description that is bodyHash() of the mirror's Markdown: GitHub's raw text never goes to the page.
+ */
+export type FieldEdit =
+  | { field: 'title'; value: string; began: string }
+  | { field: 'body'; value: NoteDoc | null; began: string }
+  | { field: 'state'; value: 'open' | 'closed'; reason?: 'completed' | 'not_planned'; began: { state: 'open' | 'closed'; stateReason: string | null } }
+  | { field: 'labels' | 'assignees'; element: string; present: boolean; began: boolean }
+
+type Doc = Record<string, unknown> & { id: number }
+
+async function one(payload: Payload, collection: string, where: Record<string, unknown>): Promise<Doc | undefined> {
+  return (await payload.find({ collection: collection as never, where: where as never, limit: 1, depth: 0, overrideAccess: true } as never)).docs[0] as unknown as Doc | undefined
+}
+
+const fold = (s: string) => s.toLowerCase()
+const notSent = (reason: TrackerNotSentReason, retryAt?: string): SaveAnswer => ({ kind: 'not-sent', reason, ...(retryAt ? { retryAt } : {}) })
+
+/** A provider failure as the reason a save couldn't go. */
+function readFailure(e: unknown): SaveAnswer {
+  if (e instanceof ProviderError) {
+    if (e.kind === 'unauthorized' || e.kind === 'not_configured') return notSent('signed-out')
+    if (e.kind === 'rate_limited') return notSent('rate-limited', e.retryAt?.toISOString())
+    if (e.kind === 'not_found') return notSent('not-found')
+    if (e.kind === 'forbidden') return notSent('no-permission')
+  }
+  return notSent('offline')
+}
+
+/** What a page holds for a description it edits from: a hash of the mirror's Markdown, never the text. */
+export const bodyHash = (markdown: string): string => createHash('sha256').update(String(markdown ?? '')).digest('hex')
+
+/** The field as the mirror shows it (cleaned): what the page's `began` is compared with. */
+function shownValue(edit: FieldEdit, item: RemoteItemData): unknown {
+  switch (edit.field) {
+    case 'title':
+      return item.title
+    case 'body':
+      return bodyHash(item.bodyMarkdown)
+    case 'state':
+      return { state: item.state, stateReason: item.state === 'closed' ? (item.stateReason ?? 'completed') : null }
+    default: {
+      const list = edit.field === 'labels' ? item.labels : item.assignees
+      return list.some((x) => fold(x) === fold(edit.element))
+    }
+  }
+}
+
+const beganValue = (edit: FieldEdit): unknown => (edit.field === 'state' ? { state: edit.began.state, stateReason: edit.began.state === 'closed' ? (edit.began.stateReason ?? 'completed') : null } : edit.began)
+
+function sideOf(edit: FieldEdit, v: unknown): SideValue {
+  if (edit.field === 'labels' || edit.field === 'assignees') return { kind: 'present', present: Boolean(v) }
+  if (edit.field === 'state') {
+    const s = v as { state: 'open' | 'closed'; stateReason: string | null }
+    return { kind: 'state', state: s.state, stateReason: (s.stateReason ?? null) as 'completed' | 'not_planned' | 'duplicate' | null }
+  }
+  return { kind: 'text', text: String(v ?? '') }
+}
+
+function mineOf(edit: FieldEdit): SideValue {
+  switch (edit.field) {
+    case 'title':
+      return { kind: 'text', text: edit.value }
+    case 'body':
+      return { kind: 'text', text: docToMarkdown(edit.value) }
+    case 'state':
+      return { kind: 'state', state: edit.value, stateReason: edit.value === 'closed' ? (edit.reason ?? 'completed') : null }
+    default:
+      return { kind: 'present', present: edit.present }
+  }
+}
+
+/**
+ * Whether a description can be edited here (§3.3): read in full, and GameGrid's own document of it
+ * writes the same Markdown back (it round-trips). The document was made by the sync, in the Markdown
+ * worker, so nothing is parsed here.
+ */
+export function bodyEditable(item: Record<string, unknown>): { ok: true } | { ok: false; why: 'cut' | 'not-read-yet' | 'does-not-round-trip' } {
+  if (bodyOverLimit(item)) return { ok: false, why: 'cut' }
+  if (item.bodyTruncated === true) return { ok: false, why: 'not-read-yet' }
+  if (!bodyIsComplete(item)) return { ok: false, why: 'cut' }
+  const doc = (item.bodyDoc ?? null) as NoteDoc | null
+  const md = String(item.bodyMarkdown ?? '')
+  if (!md.trim()) return { ok: true }
+  if (!doc || normaliseMarkdown(docToMarkdown(doc)) !== normaliseMarkdown(md)) return { ok: false, why: 'does-not-round-trip' }
+  return { ok: true }
+}
+
+/** A copy of GitHub's replaced value in the task's change log (§3.1, step 6; source 'sent', restorable). */
+async function logSent(payload: Payload, taskId: number, field: string, from: unknown, to: unknown, profileId: number | null): Promise<void> {
+  const task = await one(payload, 'tasks', { id: { equals: taskId } })
+  if (!task) return
+  await payload.create({
+    collection: 'task-events' as never,
+    data: { task: idOf(task.ref) ?? task.id, taskTitle: String(task.title ?? ''), at: new Date().toISOString(), source: 'sent', field, from, to, ...(profileId !== null ? { profile: profileId } : {}) } as never,
+    depth: 0,
+    overrideAccess: true,
+  } as never)
+}
+
+/** Where a task's issue is, and whether its connection may write. */
+async function linkedIssue(deps: WriteDeps, taskId: number) {
+  const { payload } = deps
+  const link = await one(payload, COLLECTIONS.links, { task: { equals: taskId } })
+  if (!link) return null
+  const item = await one(payload, COLLECTIONS.items, { id: { equals: idOf(link.remoteItem) } })
+  const conn = await one(payload, COLLECTIONS.connections, { id: { equals: idOf(link.connection) } })
+  if (!item || !conn) return null
+  const repo = reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
+  return { link, item, conn, repo }
+}
+
+/** The edit as the tracker writes it: without the value it was edited from (the writer takes that from the raw read). */
+function trackerEdit(edit: FieldEdit): TrackerEdit {
+  switch (edit.field) {
+    case 'title':
+      return { field: 'title', value: edit.value }
+    case 'body':
+      return { field: 'body', value: edit.value }
+    case 'state':
+      return { field: 'state', value: edit.value, ...(edit.reason ? { reason: edit.reason } : {}) }
+    default:
+      return { field: edit.field, element: edit.element, present: edit.present }
+  }
+}
+
+/** Saves one edit of a linked task's issue through main's window. Never throws for the tracker's or main's answers. */
+export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit, profileId: number | null = null): Promise<SaveAnswer> {
+  const { payload, provider, writer } = deps
+  const where = await linkedIssue(deps, taskId)
+  if (!where) return notSent('not-found')
+  const { conn, item } = where
+  if (conn.mode !== 'two-way') return notSent('no-grant')
+  if (!writer) return notSent('stopped')
+  if (!where.repo || where.repo.noGrant) return notSent('no-grant')
+  if (edit.field === 'body' && !bodyEditable(item).ok) return notSent('invalid')
+
+  // GameGrid's read: has GitHub changed since the edit began?
+  let fresh: { item: RemoteItemData; raw?: RawIssueFields }
+  try {
+    const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
+    if ('missing' in got) return notSent(got.reason === 'moved' ? 'moved' : 'not-found')
+    fresh = got
+  } catch (e) {
+    return readFailure(e)
+  }
+  if (!fresh.raw) return notSent('offline')
+  // GitHub's description has grown past what GameGrid reads in full: sending ours would replace text it never showed.
+  if (edit.field === 'body' && fresh.item.bodyTruncated !== false) {
+    await refresh(deps, conn.id, String(item.repo), Number(item.number))
+    return notSent('too-long')
+  }
+  const now = shownValue(edit, fresh.item)
+  const element = 'element' in edit ? { element: edit.element } : {}
+  if (JSON.stringify(now) !== JSON.stringify(beganValue(edit))) {
+    return { kind: 'conflict', field: edit.field, ...element, mine: mineOf(edit), github: sideOf(edit, edit.field === 'body' ? fresh.item.bodyMarkdown : now) }
+  }
+
+  const outcome = await writer.save({ accountId: String(conn.accountId), repo: where.repo.fullName, repoId: where.repo.repoId, number: Number(item.number) }, trackerEdit(edit), fresh.raw)
+  const target = `remote:${edit.field}${'element' in edit ? `:${fold(edit.element)}` : ''}`
+
+  switch (outcome.kind) {
+    case 'conflict':
+      return { kind: 'conflict', field: edit.field, ...element, mine: mineOf(edit), github: sideOf(edit, outcome.current) }
+    case 'not_sent':
+      return notSent(outcome.reason, outcome.retryAt)
+    case 'saved': {
+      await logSent(payload, taskId, target, outcome.before === null || outcome.before === undefined ? { unknown: true } : { value: outcome.before }, { value: mineOf(edit) }, profileId)
+      const after = await refresh(deps, conn.id, String(item.repo), Number(item.number))
+      const github = after ? sideOf(edit, edit.field === 'body' ? itemData(after).bodyMarkdown : shownValue(edit, itemData(after))) : mineOf(edit)
+      // GitHub dropped part of it (no push access drops labels and assignees). A description is compared by
+      // its text as sent, which GitHub keeps; formatting differences are not a partial apply.
+      const partly = after && edit.field !== 'body' && JSON.stringify(github) !== JSON.stringify(mineOf(edit)) ? [edit.field] : undefined
+      return { kind: 'saved', github: { [edit.field]: github }, ...(partly ? { partly } : {}) }
+    }
+    case 'unknown': {
+      // The person's value is kept, restorable; the task shows what GitHub holds now.
+      await logSent(payload, taskId, `${target}:unsure`, null, { value: mineOf(edit) }, profileId)
+      const after = await refresh(deps, conn.id, String(item.repo), Number(item.number))
+      return { kind: 'unknown', ...(after ? { github: sideOf(edit, edit.field === 'body' ? itemData(after).bodyMarkdown : shownValue(edit, itemData(after))) } : {}) }
+    }
+  }
+}
+
+/** The mirror row as RemoteItemData-shaped values (the fields shownValue reads). */
+function itemData(row: Doc): RemoteItemData {
+  return {
+    title: String(row.title ?? ''),
+    bodyMarkdown: String(row.bodyMarkdown ?? ''),
+    state: row.state === 'closed' ? 'closed' : 'open',
+    stateReason: (row.stateReason as string | null) ?? null,
+    labels: Array.isArray(row.labels) ? (row.labels as string[]) : [],
+    assignees: Array.isArray(row.assignees) ? (row.assignees as string[]) : [],
+  } as RemoteItemData
+}
+
+/** The issue read again after a write; null when it couldn't be read or stored (the next sync brings it). */
+async function refresh(deps: WriteDeps, connectionId: number, repo: string, number: number): Promise<Doc | null> {
+  try {
+    const r = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, connectionId, repo, number)
+    return r && 'item' in r ? r.item : null
+  } catch {
+    return null
+  }
+}
+
+// ---- creating an issue from a task ------------------------------------------------------------------
+
+/**
+ * Creates the task's issue in `repo` through main's window, then links it (§1, §3.4). A create started
+ * and never answered (the app stopped mid-create) leaves a marker: the next Create warns "This issue may
+ * already exist" and needs `anyway`. A created issue is never lost: linked if the task is still here and
+ * unlinked, otherwise named in the answer and the task's change log, and in the mirror (Import) while
+ * the connection and repo last.
+ */
+export async function createIssue(deps: WriteDeps, taskId: number, repo: string, opts: { anyway?: boolean; profileId?: number | null } = {}): Promise<SaveAnswer> {
+  const { payload, writer } = deps
+  const task = await one(payload, 'tasks', { id: { equals: taskId } })
+  if (!task) return notSent('not-found')
+  if (await one(payload, COLLECTIONS.links, { task: { equals: taskId } })) return notSent('invalid')
+  const conn = await one(payload, COLLECTIONS.connections, { project: { equals: idOf(task.project) } })
+  if (!conn || conn.mode !== 'two-way') return notSent('no-grant')
+  if (!writer) return notSent('stopped')
+  const target = reposOf(conn).find((r) => r.fullName.toLowerCase() === repo.toLowerCase())
+  if (!target || target.noGrant) return notSent('no-grant')
+  const same = (p: PendingCreate) => p.task === taskId && fold(p.repo) === fold(target.fullName)
+  const issuesUrl = writer.issueUrl(target.fullName)
+  const pending = pendingCreatesOf(conn).find(same)
+  // Created before, and only the link is left: link it now, never create again.
+  if (pending?.number !== undefined) return finishCreate(deps, taskId, conn.id, target.fullName, pending.number)
+  if (pending && !opts.anyway) return { kind: 'unknown', create: { issuesUrl } }
+
+  // Assignees the tracker can take: the logins mapped to the task's profiles.
+  const loginMap = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
+  const profiles = new Set((Array.isArray(task.assignees) ? task.assignees : []).map((p) => idOf(p)))
+  const assignees = loginMap.filter((e) => profiles.has(Number(e.profile))).map((e) => e.login).slice(0, 10)
+
+  await setPendingCreates(payload, conn.id, (list) => [...list.filter((p) => !same(p)), { task: taskId, repo: target.fullName, at: new Date().toISOString() }])
+  const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees })
+  const clear = () => setPendingCreates(payload, conn.id, (list) => list.filter((p) => !same(p)))
+
+  if (outcome.kind === 'not_sent') {
+    await clear()
+    return notSent(outcome.reason, outcome.retryAt)
+  }
+  const number = outcome.kind === 'saved' ? outcome.number : undefined
+  // May exist: the marker stays, and the next Create of this task warns (never sent again by itself).
+  if (!number) return { kind: 'unknown', create: { issuesUrl } }
+  // The issue exists: the marker now names it, and goes only once it is linked (here, or by the next sync).
+  await setPendingCreates(payload, conn.id, (list) => list.map((p) => (same(p) ? { ...p, number } : p)))
+  await logSent(payload, taskId, 'remote-created', null, { repo: target.fullName, number, url: writer.issueUrl(target.fullName, number) }, opts.profileId ?? null)
+  return finishCreate(deps, taskId, conn.id, target.fullName, number)
+}
+
+/**
+ * Reads the created issue into the mirror and links it. If the read fails, the marker stays for the next
+ * sync. If the tracker says the issue is missing or moved, there is nothing to link: the marker goes,
+ * and the task may be created again.
+ */
+async function finishCreate(deps: WriteDeps, taskId: number, connectionId: number, repo: string, number: number): Promise<SaveAnswer> {
+  const url = deps.writer!.issueUrl(repo, number)
+  const unmark = () => setPendingCreates(deps.payload, connectionId, (list) => list.filter((p) => !(p.task === taskId && fold(p.repo) === fold(repo))))
+  let read: Awaited<ReturnType<typeof refreshItem>> = null
+  try {
+    read = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, connectionId, repo, number)
+  } catch {
+    read = null
+  }
+  if (read && 'missing' in read) {
+    await unmark()
+    return notSent(read.missing === 'moved' ? 'moved' : 'not-found')
+  }
+  if (read && 'item' in read) {
+    // Linked, or the task was deleted or linked meanwhile (the issue stays in the mirror, for Import).
+    await linkCreated(deps.payload, taskId, connectionId, Number(read.item.id))
+    await unmark()
+  }
+  return { kind: 'saved', github: {}, issue: { number, url } }
+}
+
+// ---- turning edits on and off -----------------------------------------------------------------------
+
+/**
+ * Turns "Allow edits" on or off for a connection (§2; "Allow edits to GitHub"). On: main's grant window for all its
+ * repos; only a grant turns it on, and the descriptions are then read again in full. Off: revoked repo
+ * by repo (revokeFor). The server refuses writes from a connection with edits off whatever main holds.
+ */
+export async function setEdits(deps: WriteDeps, connectionId: number, on: boolean): Promise<{ on: boolean; granted?: boolean }> {
+  const { payload, writer } = deps
+  const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!conn) return { on: false }
+  if (!on) {
+    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { mode: 'read' } as never, depth: 0, overrideAccess: true } as never)
+    await revokeFor(deps, conn, reposOf(conn).map((r) => r.repoId))
+    return { on: false }
+  }
+  if (!writer) return { on: false, granted: false }
+  let granted = false
+  try {
+    granted = (await writer.requestGrant(String(conn.accountId), reposOf(conn).map((r) => r.repoId))).granted
+  } catch {
+    granted = false
+  }
+  if (!granted) return { on: false, granted: false }
+  // Read again: repos may have been added or renamed while the window was open. Only the repos asked
+  // for lose their noGrant mark; one added meanwhile keeps it.
+  const asked = new Set(reposOf(conn).map((r) => r.repoId))
+  const now = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!now) return { on: false, granted: true }
+  const repos = reposOf(now).map((r) => (asked.has(r.repoId) ? { fullName: r.fullName, repoId: r.repoId } : r))
+  await payload.update({ collection: COLLECTIONS.connections as never, id: now.id, data: { mode: 'two-way', repos } as never, depth: 0, overrideAccess: true } as never)
+  // Descriptions stored by T2 may be cut: read again in full before any is editable (a failure leaves them read-only).
+  await rereadBodies({ payload, provider: deps.provider, accounts: deps.accounts, now: deps.now }, conn.id).catch(() => undefined)
+  return { on: true, granted: true }
+}
+
+/**
+ * Repos added to a connection with edits on (§2): main's grant window for them. Until it is granted they
+ * stay marked `noGrant`: read like the others, never written. Never throws.
+ */
+export async function grantAdded(deps: WriteDeps, connectionId: number, added: number[]): Promise<{ granted: boolean }> {
+  const { payload, writer } = deps
+  if (!writer || !added.length) return { granted: false }
+  const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!conn || conn.mode !== 'two-way') return { granted: false }
+  let granted = false
+  try {
+    granted = (await writer.requestGrant(String(conn.accountId), added)).granted
+  } catch {
+    granted = false
+  }
+  if (!granted) return { granted }
+  // Read again: the repos may have changed while the window was open.
+  const now = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!now) return { granted }
+  const repos = reposOf(now).map((r) => (added.includes(r.repoId) ? { fullName: r.fullName, repoId: r.repoId } : r))
+  await payload.update({ collection: COLLECTIONS.connections as never, id: now.id, data: { repos } as never, depth: 0, overrideAccess: true } as never)
+  return { granted }
+}
+
+/**
+ * Revokes main's grant for `repoIds` of a connection whose edits are going off (turned off, disconnected,
+ * or the repos removed), skipping a repo another connection of the same account still has edits on for:
+ * main keeps one grant per account and repo (the Czar). Never throws: a revoke that fails leaves the
+ * server's own refusal (edits off) in place.
+ */
+export async function revokeFor(deps: WriteDeps, conn: Doc, repoIds: number[]): Promise<void> {
+  const { payload, writer } = deps
+  if (!writer || !repoIds.length) return
+  const others = (await payload.find({ collection: COLLECTIONS.connections as never, where: { and: [{ id: { not_equals: conn.id } }, { accountId: { equals: conn.accountId } }, { mode: { equals: 'two-way' } }] } as never, limit: 0, depth: 0, overrideAccess: true } as never)).docs as unknown as Doc[]
+  const stillUsed = new Set(others.flatMap((o) => reposOf(o).map((r) => r.repoId)))
+  for (const repoId of repoIds) {
+    if (stillUsed.has(repoId)) continue
+    await writer.revoke(String(conn.accountId), repoId).catch(() => undefined)
+  }
+}
+
+/**
+ * The conflict prompt's "use theirs" (§3.2; Use GitHub's): the person's value is kept in the change log,
+ * restorable, and the task takes what the tracker holds now.
+ */
+export async function useRemote(deps: WriteDeps, taskId: number, field: string, element: string | undefined, mine: SideValue, profileId: number | null = null): Promise<SaveAnswer> {
+  const where = await linkedIssue(deps, taskId)
+  if (!where) return notSent('not-found')
+  await logSent(deps.payload, taskId, `remote:${field}${element ? `:${fold(element)}` : ''}:mine-kept`, null, { value: mine }, profileId)
+  let result: Awaited<ReturnType<typeof refreshItem>>
+  try {
+    result = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, where.conn.id, String(where.item.repo), Number(where.item.number))
+  } catch (e) {
+    return readFailure(e)
+  }
+  if (result && 'item' in result) return { kind: 'saved', github: {} }
+  return notSent(result && 'missing' in result ? 'not-found' : 'offline')
+}

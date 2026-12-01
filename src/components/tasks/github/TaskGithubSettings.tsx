@@ -16,6 +16,7 @@ import { useGithubStatus } from '@/components/app/useGithubStatus'
 import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
+import { WriteSetup } from './WriteSetup'
 import { REPO_MAX, connectionStateText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
@@ -315,6 +316,44 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   const disconnectButton = useReturnFocus(confirming)
   const state = connectionStateText(conn)
 
+  const [allowing, setAllowing] = useState<'grant' | 'off' | null>(null)
+  const [allowingRepo, setAllowingRepo] = useState<number | null>(null)
+  const [allowProblem, setAllowProblem] = useState<string | null>(null)
+  const [check, setCheck] = useState<{ permission: 'ok' | 'missing' | 'unknown'; repos: { fullName: string; visibility?: 'public' | 'internal' | 'private' }[] } | null>(null)
+  const [checking, setChecking] = useState(false)
+  const checkPermissions = async () => {
+    setChecking(true)
+    setAllowProblem(null)
+    const r = await getJson<{ issuesWrite: boolean | null; repos: { fullName: string; visibility: 'public' | 'internal' | 'private' | null; push: boolean | null }[]; canWrite: boolean }>(`/runtime/task-connections/${conn.id}/check`)
+    setChecking(false)
+    if (!r.ok) return setAllowProblem(r.error)
+    setCheck({ permission: r.body.issuesWrite === null ? 'unknown' : r.body.issuesWrite ? 'ok' : 'missing', repos: r.body.repos.map((x) => ({ fullName: x.fullName, visibility: x.visibility ?? undefined })) })
+    const noPush = r.body.repos.filter((x) => x.push === false).map((x) => x.fullName)
+    if (!r.body.canWrite) setAllowProblem('This copy of GameGrid can’t write to GitHub.')
+    else if (noPush.length) setAllowProblem(`You don’t have push access to ${noPush.join(', ')}: GitHub won’t apply label or assignee changes there.`)
+  }
+  /** Turning on opens GameGrid's own window and waits for the person there. */
+  const setEdits = async (on: boolean) => {
+    setAllowing(on ? 'grant' : 'off')
+    setAllowProblem(null)
+    const r = await apiSend<{ connection: TaskConnection; edits?: { on: boolean; granted?: boolean } }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { edits: on }, 'GameGrid could not change this. Try again.')
+    setAllowing(null)
+    if (!r.ok) return setAllowProblem(r.error)
+    if (on && !r.doc.edits?.on) setAllowProblem('Edits are not allowed. Nothing changed.')
+    onChange(r.doc.connection)
+  }
+
+  /** A repo added while edits were on: GameGrid's own window asks for it alone. */
+  const allowRepo = async (repoId: number) => {
+    setAllowingRepo(repoId)
+    setAllowProblem(null)
+    const r = await apiSend<{ connection: TaskConnection; addedGranted?: boolean }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { allowRepo: repoId }, 'GameGrid could not change this. Try again.')
+    setAllowingRepo(null)
+    if (!r.ok) return setAllowProblem(r.error)
+    if (!r.doc.addedGranted) setAllowProblem('Edits to that repo are not allowed. Nothing changed.')
+    onChange(r.doc.connection)
+  }
+
   const syncNow = async () => {
     setSyncing(true)
     setMsg(null)
@@ -366,11 +405,23 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
         <Group gap="xs" align="center">
           <Text size="sm">Repos:</Text>
           {conn.repos.length ? (
-            conn.repos.map((r) => (
-              <Text key={r.repoId} size="sm" ff="monospace" data-testid="tgh-connected-repo">
-                {r.fullName}
-              </Text>
-            ))
+            conn.repos.map((r) =>
+              r.noGrant && conn.mode === 'two-way' ? (
+                <Group key={r.repoId} gap={6} data-testid="tgh-repo-no-grant">
+                  <Text size="sm" ff="monospace" data-testid="tgh-connected-repo">
+                    {r.fullName}
+                  </Text>
+                  <Text size="xs">(edits not allowed yet)</Text>
+                  <Button type="button" size="compact-xs" variant="default" loading={allowingRepo === r.repoId} data-testid="tgh-allow-repo" onClick={() => void allowRepo(r.repoId)}>
+                    Allow edits for this repo
+                  </Button>
+                </Group>
+              ) : (
+                <Text key={r.repoId} size="sm" ff="monospace" data-testid="tgh-connected-repo">
+                  {r.fullName}
+                </Text>
+              ),
+            )
           ) : (
             <Text size="sm">none yet</Text>
           )}
@@ -379,6 +430,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
           </Button>
         </Group>
       )}
+      <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} busy={checking ? 'check' : allowing} problem={allowProblem} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
       <Group gap="xs">
         <Button type="button" size="compact-md" loading={syncing} disabled={!conn.repos.length} data-testid="tgh-sync-now" onClick={() => void syncNow()}>
           Sync now
@@ -439,7 +491,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
       <Title ref={heading} tabIndex={-1} order={3} size="h4" id="tgh-h" mb="xs" data-testid="tgh-heading">
         GitHub issues for {projectName}
       </Title>
-      <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It never writes to GitHub.</Hint>
+      <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It changes an issue only if you allow edits, and only after you confirm each change.</Hint>
       {error ? (
         <Group gap="xs" align="center">
           <Text size="sm" c="red" role="alert" data-testid="tgh-load-error">

@@ -1,0 +1,32 @@
+:root { color-scheme: light dark; --bg: #fff; --fg: #1a1a1a; --soft: #f3f4f6; --line: #c9ccd1; --warn: #8a4b00; --add: #e3f5e6; --remove: #fbe5e5; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1e1f22; --fg: #ececec; --soft: #2a2c30; --line: #4a4d53; --warn: #ffbf66; --add: #1f3a26; --remove: #432526; }
+}
+/* GameGrid's own setting, over the system's: colours only. */
+:root[data-theme='light'] { color-scheme: light; --bg: #fff; --fg: #1a1a1a; --soft: #f3f4f6; --line: #c9ccd1; --warn: #8a4b00; --add: #e3f5e6; --remove: #fbe5e5; }
+:root[data-theme='dark'] { color-scheme: dark; --bg: #1e1f22; --fg: #ececec; --soft: #2a2c30; --line: #4a4d53; --warn: #ffbf66; --add: #1f3a26; --remove: #432526; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+main { flex: 1; overflow: auto; padding: 16px 20px; }
+footer { border-top: 1px solid var(--line); padding: 10px 20px 14px; }
+h1 { font-size: 17px; margin: 0 0 4px; overflow-wrap: anywhere; }
+h2 { font-size: 15px; margin: 14px 0 4px; }
+h3 { font-size: 14px; margin: 14px 0 2px; }
+p { margin: 4px 0; }
+.outside { unicode-bidi: isolate; overflow-wrap: anywhere; }
+.visibility { display: inline-block; font-weight: 600; margin-right: 8px; }
+.visibility.public, .visibility.internal { border: 1px solid var(--warn); border-radius: 999px; padding: 0 10px; color: var(--warn); }
+.visibility.public::before, .visibility.internal::before { content: '\26A0\FE0E\00A0'; }
+.warnings { border-left: 4px solid var(--warn); padding: 4px 0 4px 24px; color: var(--warn); }
+.note { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
+.size, .reason, #footnote { font-size: 12px; opacity: 0.85; }
+pre { background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 8px; margin: 4px 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.4 ui-monospace, Consolas, monospace; }
+pre .added { background: var(--add); }
+pre .removed { background: var(--remove); }
+.repos { padding: 0; list-style: none; }
+.repos li { border-bottom: 1px solid var(--line); padding: 8px 0; display: flex; gap: 12px; flex-wrap: wrap; }
+#buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+button { font: inherit; padding: 6px 18px; border: 1px solid var(--line); border-radius: 4px; background: var(--soft); color: var(--fg); }
+button[aria-disabled='true'] { opacity: 0.45; }
+:focus-visible { outline: 2px solid #2f6fd6; outline-offset: 2px; }

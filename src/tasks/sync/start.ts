@@ -8,8 +8,10 @@
 import type { Payload } from 'payload'
 
 import { getGithubBroker } from '../../github'
+import type { GitHubWriterLike } from '../../github/writeOps'
 import { getGithubBudget } from '../../github/budget'
 import { createGithubProvider } from '../providers/github'
+import { createGithubTaskWriter } from '../providers/githubWriter'
 import { createTaskSyncScheduler } from './scheduler'
 import { setTaskSyncRuntime } from './runtime'
 
@@ -20,7 +22,9 @@ export function startTaskSync(payload: Payload): boolean {
   const provider = createGithubProvider({ broker, budget })
   const accounts = () => broker.accounts()
   const scheduler = createTaskSyncScheduler({ payload, provider, accounts, budget })
-  setTaskSyncRuntime({ provider, accounts, scheduler })
+  // In the desktop app the broker is main's IPC client, which also carries the writer (design revision 7).
+  const writer = typeof (broker as Partial<GitHubWriterLike>).write === 'function' ? createGithubTaskWriter(broker as unknown as GitHubWriterLike) : undefined
+  setTaskSyncRuntime({ provider, accounts, scheduler, writer })
   void scheduler.start().catch((e) => payload.logger.error({ err: e }, 'task sync could not start'))
   return true
 }

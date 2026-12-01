@@ -24,6 +24,27 @@ Ground rules carried into every phase:
 | D4 | **Local-only tasks stay**; agents read tasks read-only; "needs changes" offers a task, ticked, never silent | §2.3, T5 |
 | D5 | **Task refs must not break `GG-123`**, which means a version today | `GGT-<n>` for tasks (§5.5) |
 | D6 | **Main-process broker: yes, in T2** (lead, G2, 2026-11-24), before the second token kind arrives | The server asks main to make GitHub calls, and tokens never leave main (§7.1). The other G2 items (repos, App install, expiry) stay with the owner. |
+| D8 | **Two-way sync** (owner, 2026-11-27, through the lead): issues, comments, assignees and Projects, offline, "when the user sets up syncing" | Designed in `docs/integrations/github-two-way-sync.md` (ADR below). For outbound work it replaces §3.3, §4 and §5.1–§5.2 here. (D7, the owner's App answer for T2, is recorded in `docs/contracts/tasks-t2.md`.) |
+
+### ADR D8: GitHub two-way sync (2026-11-27, status: proposed, for the lead's review)
+
+**Context.**
+- The owner now wants writes, comments, assignees and Projects, offline. Under D1 those were to come after T2.
+- GitHub offers no conditional writes and no idempotency keys, and a GitHub App user token can't reach user-owned Projects v2 (design §6).
+
+**Decision.**
+- **Opt-in per connection** through an explicit setup step. Main holds its own write grants, created only through a native dialog that names public repos.
+- **Writes are a closed set of narrow named operations** in a new main module owned by the GitHub Czar. There are no delete, comment-edit or label-creation operations. Sets go as adds and removes.
+- **An outbox in SQLite** sends one write at a time. A write whose outcome is unknown is never resent by itself.
+- **Conflicts are narrow:** the same field changed on both sides since the last successful sync. They're never resolved automatically (lead). Everything else merges field by field, and every replaced value is kept in full for Restore.
+- **Projects:** organisation-owned through the App. User-owned only through a separate `project`-scope sign-in (T4b), if the owner asks for it.
+
+**Consequences.**
+- The owner changes the App's permissions to Issues: read and write (T3) and organisation Projects: read and write (T4), and each installation owner approves the change.
+- D2's "both personal and org boards" needs either moving boards into an organisation or T4b.
+- Writes add a publishing risk, which is limited by consent and scope in main, not by argument checks.
+- About 8–10 weeks of work in five steps (design §9, revision 2: main approves each write itself).
+- **Recommendation:** 1.0 ships read-only, and writes come in 1.1.
 
 Open owner decisions are in §8, each listed against the gate that needs it.
 

@@ -25,10 +25,18 @@ export const TaskConnections: CollectionConfig = {
     { name: 'accountUserId', type: 'number' },
     /** [{ fullName: 'owner/name', repoId }], picked by the user. */
     { name: 'repos', type: 'json', defaultValue: [] },
-    { name: 'mode', type: 'select', options: ['read'], defaultValue: 'read', required: true },
+    /** 'two-way' only after Set up two-way sync, and main's own grant (two-way design §1.2). Display state: main decides what may be written. */
+    { name: 'mode', type: 'select', options: ['read', 'two-way'], defaultValue: 'read', required: true },
     { name: 'pollSec', type: 'number', defaultValue: 300, min: 60, required: true },
     /** [{ login, profile }]. Logins only, never emails. */
     { name: 'loginMap', type: 'json', defaultValue: [] },
+    /**
+     * Creates on GitHub started from this connection and not answered yet: [{ task, repo, at }]. Set
+     * before main's window opens and cleared on its answer, so an app stopped mid-create leaves it, and
+     * the next Create of that task warns "This issue may already exist" (design §3.4). On the
+     * connection, not the task: it outlives the task being deleted or moved while the window is open.
+     */
+    { name: 'pendingCreates', type: 'json', defaultValue: [] },
     /** Per repo { etag, since, commentsEtag? }, owned by the provider. */
     { name: 'cursor', type: 'json', defaultValue: {} },
     { name: 'state', type: 'select', options: ['idle', 'polling', 'paused', 'needs-signin', 'error'], defaultValue: 'idle', required: true },
@@ -59,13 +67,19 @@ export const RemoteItems: CollectionConfig = {
     { name: 'title', type: 'text' },
     /** UNTRUSTED text from GitHub, kept raw and capped by the writer. Never render it as it is. */
     // Payload's own limit for a textarea is 40,000 characters: a longer description failed the whole
-    // page's save. The provider never keeps more than BODY_MAX.
+    // page's save. The provider cuts at GitHub's limit and flags the row.
     { name: 'bodyMarkdown', type: 'textarea', maxLength: BODY_MAX },
     /**
      * bodyMarkdown as a safe note document (contract §6), made ONCE when the mirror row is written,
      * so views, links and retries never parse remote Markdown again (lead S2 review, blocker 8).
      */
     { name: 'bodyDoc', type: 'json' },
+    /**
+     * The body was longer than GitHub's 65,536 characters and is stored cut, or was stored by T2,
+     * which cut at 64 KB of UTF-8 with no flag (the migration sets this on every T2 row). Two-way
+     * sync never edits a body with this set; a full re-read clears it (two-way design §2.4).
+     */
+    { name: 'bodyTruncated', type: 'checkbox', defaultValue: false },
     { name: 'labels', type: 'json' },
     { name: 'assignees', type: 'json' },
     { name: 'milestone', type: 'text' },

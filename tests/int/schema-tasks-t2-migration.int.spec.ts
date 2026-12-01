@@ -14,6 +14,7 @@ import { down as refsDown, up as refsUp } from '@/migrations/20261126_012300_com
 import { down as uniqueDown, up as uniqueUp } from '@/migrations/20261126_025651_task_links_item_unique'
 import { down as errorKindDown, up as errorKindUp } from '@/migrations/20261126_053213_task_links_error_kind'
 import { down as bodyDocDown, up as bodyDocUp } from '@/migrations/20261126_065515_remote_items_body_doc'
+import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -193,6 +194,7 @@ describe('the tasks_t2 migration', () => {
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
     // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(twoWayDown)
     await migrate(bodyDocDown)
     await migrate(errorKindDown)
     await migrate(uniqueDown)
@@ -228,7 +230,7 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    for (const [steps, check] of [[[up, uniqueUp, errorKindUp, bodyDocUp], atT2], [[bodyDocDown, errorKindDown, uniqueDown, down], atT1], [[up, uniqueUp, errorKindUp, bodyDocUp], atT2]] as const) {
+    for (const [steps, check] of [[[up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp], atT2], [[twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down], atT1], [[up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp], atT2]] as const) {
       for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)
       await check()
