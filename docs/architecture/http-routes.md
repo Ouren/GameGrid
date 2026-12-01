@@ -139,7 +139,7 @@ The app's pages also write through Next.js server actions (`'use server'` files 
 - GET routes have no origin check; they rely on the Host allowlist and on the browser's same-origin policy to stop another site from reading the answer. A cross-site page can still make the browser send a GET (it cannot read the result). Only `/runtime/task-connections/repos` guards its GET, because it spends GitHub budget. Whether any other GET has a cost worth guarding (for example `/runtime/events` taking one of 16 stream slots) is **(unverified)**.
 - `/runtime/posters/pending` accepts requests without `Origin` by design (see above).
 - The `src/proxy.ts` header comment still names GraphQL (stale comment, no effect).
-- `docs/agents/api.md` 1.4 says "Every POST route runs `assertSameOrigin`". That holds, and PUT, PATCH and DELETE routes are guarded too. Its route table lists only some routes; this page has the full list. `docs/agents/security.md` §6 items 1 and 2 still describe the proxy fix as uncommitted on another branch; the code is on this commit.
+- `docs/agents/api.md` 1.4 says "Every POST route runs `assertSameOrigin`". That holds, and PUT, PATCH and DELETE routes are guarded too. Its route table lists only some routes; this page has the full list.
 
 ## Related docs
 

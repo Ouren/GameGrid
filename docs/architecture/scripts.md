@@ -45,7 +45,7 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 | `third-party-notices.mjs` | Writes `.next/standalone/THIRD_PARTY_NOTICES.txt` (served at `/runtime/third-party-notices`): every non-dev installed package plus what the Next tracer or esbuild pulled in. Exports `bundlesDir()` and the checks `after-pack.mjs` uses | Last step of `build` |
 | `lgpl-sources.mjs` | Downloads the source archives of the copyleft libraries in the shipped libvips (from `.github/lgpl-sources.json`) and checks each SHA-256. `--record` reports missing checksums | CI `windows-installer`; `.github/workflows/verify-lgpl-sources.yml` (manual) |
 | `license-texts/` | Standard license texts (Apache-2.0, CC0-1.0, GPL-3.0, LGPL-3.0, MIT, MPL-1.1, WTFPL) used when a package ships no license file | `third-party-notices.mjs` (`TEXTS`) |
-| `license-exceptions.json` | Nine owner-decided exceptions for `check-licenses.mjs` (package pattern, license, reason, decision), e.g. sharp's bundled libvips | `check-licenses.mjs`, `third-party-notices.mjs` |
+| `license-exceptions.json` | The owner-decided exceptions for `check-licenses.mjs` (package pattern, license, reason, decision), e.g. sharp's bundled libvips | `check-licenses.mjs`, `third-party-notices.mjs` |
 
 ### Brand and bench
 

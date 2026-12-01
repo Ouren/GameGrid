@@ -99,7 +99,6 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 
 ## Where the design docs differ from the code
 
-- [Step 5 contract](../contracts/step-5-analysis.md) §5 expects glTF-Transform; `gltf.ts` reads the JSON itself and does not use glTF-Transform.
 - Step 5 §3 lists `defaultAnalyzers` as `[imageAnalyzer, gltfAnalyzer]`; there are 12. `AnalysisResult` gained `thumbnailFailed` and `notApplicable`, `analyze()` gained `previousError`, `RunReport` gained `removed`.
 - Step 5 §3: `analyzePending` "runs files lacking a current row". The code lists every present non-code file and relies on the cache-hit check in `runAnalysis()`.
 - [Step 6 contract](../contracts/step-6-engine.md) §2: `res://` resolves by looking up `project.godot` in `files`. `godot.ts` `projectDepth()` climbs with `resolveSibling` and `../` prefixes, up to 32 folders.

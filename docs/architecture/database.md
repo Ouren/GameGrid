@@ -29,7 +29,7 @@ The fix:
 - The client's own `transaction()` is never used. `singleWriter()` replaces it. A second connection, the writer, is kept open for the life of the process and runs `BEGIN IMMEDIATE` (or `BEGIN DEFERRED` for read mode), `COMMIT` and `ROLLBACK` as plain statements.
 - A FIFO lock (`acquire()`) lets one transaction use the writer at a time. SQLite allows one writer anyway.
 - By default the writer lives in a worker thread (`writerWorker.mjs`), so a slow COMMIT does not freeze the server. `GG_WRITER_THREAD=off`, or an in-memory URL, uses `localBackend()` on the server thread instead (`singleWriter()`).
-- Because other JavaScript runs while the worker holds SQLite's write lock, a write on the main client would block the server thread on that lock. So the main client's `execute`, `batch`, `executeMultiple` and `migrate` are gated: anything `mayWrite()` does not call a plain read (`SELECT`, `PRAGMA`, `EXPLAIN`, `VALUES`, or a `WITH` without a write) takes the same queue. Reads never wait (WAL).
+- Because other JavaScript runs while the worker holds SQLite's write lock, a write on the main client would block the server thread on that lock. So the main client's `execute`, `batch`, `executeMultiple` and `migrate` are gated and take the same queue. Only `execute` is exempt for a plain read: a statement `mayWrite()` does not count as a write (`SELECT`, `PRAGMA`, `EXPLAIN`, `VALUES`, or a `WITH` without a write) runs at once and never waits (WAL). `batch`, `executeMultiple` and `migrate` always take a writer turn, even when they only read.
 - `GG_SINGLE_WRITER=off` turns all of this off, for development and tests only. In production `writerMode.ts` `singleWriterEnabled()` throws `WriterModeError` and start-up stops.
 
 ## How data flows

@@ -95,6 +95,6 @@ Every handler checks that the sender is a GameGrid window and that `event.sender
 ## Related docs
 
 - [Windows installer](../installer.md)
-- [Security model for agent access](../agents/security.md). Its §2 row on GitHub tokens is out of date: it names `userData/github-token.bin`, `handleTokenMessage` and `src/desktop/ipcTokenStore.ts`. The code now uses `github-accounts.bin`, `src/desktop/githubBroker.ts` and `src/desktop/ipcBroker.ts`; `github-token.bin` is only the legacy file that is migrated.
+- [Security model for agent access](../agents/security.md)
 - [GitHub sign-in](../integrations/github-sign-in.md), [GitHub App setup](../integrations/github-app-setup.md)
 - [CI](../ci.md)
