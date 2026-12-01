@@ -54,7 +54,7 @@ const never = () => () => undefined
  * rendered into it once (a portal), and the node is moved between the panel and the drawer, so drafts and
  * form input survive collapsing, closing the drawer and crossing the breakpoint.
  */
-function useContentHost() {
+function useContentHost(fill: boolean) {
   const isClient = useSyncExternalStore(
     never,
     () => true,
@@ -64,8 +64,13 @@ function useContentHost() {
     if (!isClient) return null
     const el = document.createElement('div')
     el.style.minHeight = '100%'
+    // The sidebar's content can then reach the bottom, where its last block sits.
+    if (fill) {
+      el.style.display = 'flex'
+      el.style.flexDirection = 'column'
+    }
     return el
-  }, [isClient])
+  }, [isClient, fill])
   const slot = useCallback(
     (el: HTMLDivElement | null) => {
       if (el && host && host.parentNode !== el) el.appendChild(host)
@@ -106,7 +111,7 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   const osReduce = useReducedMotion()
   const reduce = prefs.motion === 'reduce' || (prefs.motion === 'system' && osReduce)
   const pathname = usePathname()
-  const { host, slot } = useContentHost()
+  const { host, slot } = useContentHost(region === 'sidebar')
 
   const [drawer, setDrawer] = useState(false)
   // A drawer exists only in a narrow window. Widening closes it, so it neither stays "open" nor holds the pause.
@@ -255,15 +260,16 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   )
 
   const sideBody = collapsed ? (
-    <div className="gg-rail" data-testid={`rail-${region}`}>
+    <div className="gg-rail gg-side" data-testid={`rail-${region}`}>
       {toggleButton(false)}
       {railMark}
       <span className="gg-railtext">{label}</span>
     </div>
   ) : (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '2px 4px 2px 10px' }}>
-        <Text size="xs" fw={600}>
+    <div className="gg-side" style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      <div style={{ display: 'flex', justifyContent: region === 'sidebar' ? 'flex-end' : 'space-between', alignItems: 'center', padding: '2px 4px 2px 10px' }}>
+        {/* The sidebar is plain to see: only its collapse button is drawn, which names it. */}
+        <Text size="xs" fw={600} className={region === 'sidebar' ? 'gg-sr' : undefined}>
           {label}
         </Text>
         {toggleButton(true)}

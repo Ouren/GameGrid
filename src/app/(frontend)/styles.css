@@ -77,7 +77,9 @@ body {
   width: 6px;
   min-width: 6px;
   align-self: stretch;
-  background: var(--mantine-color-default-border);
+  /* Drawn as a hairline; the whole 6px can be grabbed. */
+  /* At least 3:1 against the panel and the page beside it. */
+  background: linear-gradient(to right, transparent 2px, var(--gg-handle) 2px 3px, transparent 3px);
   position: relative;
 }
 
@@ -149,16 +151,121 @@ body {
   outline-offset: 2px;
 }
 
+/* ---- Surfaces ------------------------------------------------------------------------------- */
+/* Three levels: the page, the side panels, and raised cards (tables, boxes, dialogs). The doubled :root
+   wins over the variables Mantine writes at run time. Text colours here are at least 4.5:1 on all three. */
+:root:root[data-mantine-color-scheme='light'] {
+  --mantine-color-body: #f4f5f8;
+  --mantine-color-dimmed: #545c6b;
+  --mantine-color-default-border: #d7dbe3;
+  --gg-panel: #ffffff;
+  --gg-card: #ffffff;
+  --gg-handle: #7c8391;
+}
+
+:root:root[data-mantine-color-scheme='dark'] {
+  --mantine-color-body: var(--mantine-color-dark-7);
+  --mantine-color-dimmed: #a6afbf;
+  --mantine-color-default-border: var(--mantine-color-dark-4);
+  --gg-panel: var(--mantine-color-dark-8);
+  --gg-card: #1e2330;
+  --gg-handle: #6b7488;
+}
+
+/* In a narrow window the row with the sidebar's button stands above the page; full-height pages take the
+   rest of the window. */
+@media (max-width: 1279.98px) {
+  :root {
+    --gg-drawer-row: 34px;
+  }
+}
+
+.gg-side {
+  background: var(--gg-panel);
+}
+
+main .mantine-Table-table,
+:where(main) :where(table:not([class])),
+main .mantine-Paper-root,
+.mantine-Modal-content,
+.mantine-Modal-header,
+.mantine-Drawer-content,
+.mantine-Drawer-header {
+  background-color: var(--gg-card);
+}
+
+main .mantine-Table-table,
+:where(main) :where(table:not([class])) {
+  box-shadow: 0 0 0 1px var(--mantine-color-default-border);
+  /* Sizes, counts and dates line up in their columns. */
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- Shared look (UX pass) ------------------------------------------------------------------ */
 .gg-icon {
   display: inline-block;
   vertical-align: middle;
+}
+
+/* Each icon file is a white shape on a black square. Blending drops the square without changing or
+   inlining the file: on dark, "screen" makes black disappear; on light, the inverted picture's white does
+   under "multiply". */
+:root[data-mantine-color-scheme='light'] .gg-icon {
+  filter: invert(1);
+  mix-blend-mode: multiply;
+  opacity: 0.72;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-icon {
+  mix-blend-mode: screen;
+  opacity: 0.72;
+}
+
+:root[data-mantine-color-scheme] [aria-current='page'] .gg-icon {
+  opacity: 1;
+}
+
+/* The 3D viewport's controls sit on a dark overlay in both themes: their icons are drawn as the files are. */
+:root[data-mantine-color-scheme] [class*='gg-vp'] .gg-icon {
+  filter: none;
+  mix-blend-mode: normal;
+  opacity: 1;
   border-radius: 4px;
+}
+
+/* Windows contrast themes choose the backgrounds, so blending can make an icon vanish: draw the files as
+   they are, white on black, which shows on any background. */
+@media (forced-colors: active) {
+  :root:root[data-mantine-color-scheme] .gg-icon {
+    filter: none;
+    mix-blend-mode: normal;
+    opacity: 1;
+  }
+}
+
+/* ---- Sidebar -------------------------------------------------------------------------------- */
+.gg-navgroup {
+  margin-top: 12px;
+}
+
+.gg-navlabel {
+  padding: 0 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-navlink {
+  border-radius: 6px;
+  min-height: 32px;
+  padding-block: 5px;
 }
 
 .gg-page-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
@@ -173,15 +280,16 @@ body {
 
 .gg-page-header h1 {
   margin: 0;
-  font-size: 1.6rem;
+  font-size: 22px;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
 .gg-page-hint {
-  margin: 4px 0 0;
-  max-width: 75ch;
-  line-height: 1.5;
+  margin: 2px 0 0;
+  max-width: 90ch;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--mantine-color-dimmed);
 }
 
@@ -214,7 +322,7 @@ body {
   min-height: 30px;
   padding: 4px 10px;
   color: var(--mantine-color-text);
-  background: var(--mantine-color-body);
+  background: var(--mantine-color-default);
   border: 1px solid var(--mantine-color-default-border);
   border-radius: 6px;
 }

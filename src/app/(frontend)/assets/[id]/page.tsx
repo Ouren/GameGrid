@@ -42,7 +42,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
       region="aside"
       side="right"
       label="Notes and tasks"
-      height="calc(100vh - 110px)"
+      height="calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))"
       sideChildren={
         <Stack gap="lg">
       <section aria-labelledby="an-h">
