@@ -150,7 +150,8 @@
     // Main sizes the window to this before showing it, so nothing moves once it is on screen.
     if (api.size) {
       const last = main.lastElementChild
-      const padding = parseFloat(getComputedStyle(main).paddingBottom) || 0
+      // The last line's own margin counts too, or the window comes out a few pixels short and scrolls.
+      const padding = (parseFloat(getComputedStyle(main).paddingBottom) || 0) + (last ? parseFloat(getComputedStyle(last).marginBottom) || 0 : 0)
       const content = last ? last.getBoundingClientRect().bottom - main.getBoundingClientRect().top + main.scrollTop + padding : 0
       const height = Math.ceil(content + document.querySelector('footer').getBoundingClientRect().height)
       Promise.resolve(api.size(height)).catch(() => undefined)

@@ -183,6 +183,8 @@ test('turning edits on opens main’s grant window, and a mouse click on Allow g
   // Sized to its content: no large empty area above the buttons.
   const gap = () => win.evaluate(() => document.querySelector('footer')!.getBoundingClientRect().top - document.querySelector('main')!.lastElementChild!.getBoundingClientRect().bottom)
   await expect.poll(gap, { timeout: 10_000 }).toBeLessThan(120)
+  // ...and not cut short either: nothing to scroll.
+  expect(await win.evaluate(() => { const m = document.querySelector('main')!; return m.scrollHeight - m.clientHeight })).toBe(0)
   await shoot(win, 'grant-window')
   await win.getByRole('button', { name: 'Allow' }).click()
   expect((await answer()).body).toMatchObject({ edits: { on: true, granted: true } })
