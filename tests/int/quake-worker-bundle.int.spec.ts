@@ -24,6 +24,11 @@ const EXTRA: Record<string, RegExp> = {
   // The git worker reads repositories itself, through the read-only, root-confined fs of
   // src/storage/gitFs.ts, with isomorphic-git. It takes no database, network or other storage code.
   'git.worker.ts': /^(src\/git\/(scan|refs|repo|handle|types|task)\.ts|src\/storage\/(gitFs|paths|types|processWatchdog)\.ts|src\/lib\/codeFiles\.ts|node_modules\/(isomorphic-git|async-lock|clean-git-ref|crc-32|pako|pify|diff3)\/)/,
+  // Main's content check on a GitHub write (bundled by scripts/build-electron.mjs, inlined, so no package
+  // ships beside it; its licences come from that bundle's metafile): the check, the invisible-text rule,
+  // and the same micromark GFM parser as the Markdown worker, with nothing else.
+  'githubContent.worker.ts':
+    /^(src\/desktop\/githubContent\.ts|src\/github\/invisibleText\.ts|src\/tasks\/markdownParse\.ts|node_modules\/(micromark|micromark-[^/]+|mdast-util-[^/]+|unist-util-[^/]+|character-entities|decode-named-character-reference|ccount|devlop|markdown-table|zwitch|longest-streak)\/)/,
   'markdown.worker.ts':
     /^(src\/tasks\/(markdown|markdownParse|markdownGuard|remoteText|constants)\.ts|src\/model\/noteBody\.ts|node_modules\/(zod|micromark|micromark-[^/]+|mdast-util-[^/]+|unist-util-[^/]+|character-entities|decode-named-character-reference|ccount|devlop|markdown-table|zwitch|longest-streak)\/)/,
 }
@@ -36,6 +41,7 @@ const EXTRA: Record<string, RegExp> = {
 const BUILTINS: Record<string, readonly string[]> = {
   'fbxScan.worker.ts': ['node:worker_threads', 'node:zlib'],
   'markdown.worker.ts': ['node:worker_threads'],
+  'githubContent.worker.ts': ['node:worker_threads'],
   // `crypto` without the prefix is isomorphic-git's own import.
   'git.worker.ts': ['node:worker_threads', 'node:fs', 'node:path', 'node:crypto', 'node:zlib', 'crypto'],
   'quakeMap.worker.ts': ['node:worker_threads'],

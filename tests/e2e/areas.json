@@ -66,6 +66,7 @@
     { "paths": ["electron/plainLog.ts"], "specs": ["top5"], "why": "how server.log is written; top5 reads the log view, and the packaged smoke checks the file" },
     { "paths": ["electron/preload.ts"],"specs": ["browse-extras", "github-signin", "github-write", "github-write-fields", "tasks-github", "top5", "v1-complete"], "why": "what pages may ask the main process for" },
     { "paths": ["electron/openable.ts"], "specs": ["browse-extras"], "why": "which files may be opened" },
+    { "paths": ["electron/githubWriting.ts", "electron/writeWindows.ts", "electron/confirm-preload.ts", "electron/confirm", "electron/confirm/**"], "specs": ["github-write", "github-write-fields"], "why": "main's GitHub write path: real input in the app window, the confirmation and grant windows, and their page" },
     { "paths": ["electron/origin.ts"], "specs": ["browse-extras", "github-signin", "github-write", "github-write-fields", "tasks-github", "top5", "v1-complete"], "why": "which pages the main process trusts, and navigation" },
     { "paths": ["src/storage/appLog.ts"], "specs": ["top5"], "why": "the log view" },
     { "paths": ["src/storage/appNotices.ts"], "specs": ["third-party-notices"], "why": "reads the notices file" },
