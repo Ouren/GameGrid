@@ -1,6 +1,6 @@
 # Status
 
-Current health, blockers, and what was removed on purpose. Last updated 2026-11-30. Lasting decisions and their reasons are in [decisions.md](decisions.md); user-facing changes are in [CHANGELOG.md](../CHANGELOG.md).
+Current health, blockers, and what was removed on purpose. Last updated 2026-12-01. Lasting decisions and their reasons are in [decisions.md](decisions.md); user-facing changes are in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Releases
 
@@ -8,12 +8,12 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-11-
 |---|---|
 | **1.0.0** | Published 2026-11-30 (tag `v1.0.0`). Windows only, GitHub read-only. |
 | **1.0.1** | Fixes on `main`: a GitHub issue body over 40,000 characters no longer stops a repo's task sync; a dragged panel no longer snaps back on a busy machine; the Overview no longer misses a change between two identical scans; GraphQL is turned off. Not released yet: the release workflow builds installers only for `vN.0.0` tags. |
-| **1.1** | In progress: GitHub issue writes, online only, each confirmed in the app's window (title, body, state, labels, assignees). Git reads in a separate child process are done. |
+| **1.1** | GitHub issue writes are built and on `main`: online only, each confirmed in the app's own window (create, title, description, open or closed, labels, assignees), with the conflict prompt. Reviewed, and tested against a mock GitHub (unit tests and the packaged app). **Waiting on the owner's real-GitHub test** ([github-writes-real-test.md](integrations/github-writes-real-test.md)). Git reads in a separate child process are done. |
 | **1.1.1** | Audio files (analysis, waveform and player), in progress. |
 
 ## Blockers and gates
 
-- **No real writes to GitHub** until the main-process write side has passed its security review and the sync sender has passed its review. The first real-write test goes through the app only, and the person confirms each write in the app's own window.
+- **1.1 is not released until the owner's real-GitHub test passes** ([github-writes-real-test.md](integrations/github-writes-real-test.md)). No real write to GitHub has been made yet. The test goes through the app only, the owner confirms each write in the app's own window, and it writes test titles only to a public repository.
 - A release tag runs the full test suite on GitHub before it builds the installer. Day-to-day merges run only the tests a change can affect.
 
 ## Delete-zone: removed on purpose (don't bring back without a new decision)

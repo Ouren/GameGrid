@@ -2,6 +2,19 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.1 (unreleased)
+
+### Edit GitHub issues from GameGrid
+- Change a linked issue's title, description, open or closed state (done or won't do), labels and assignees from its task.
+- Create a GitHub issue from a task: its title, description and matched assignees are sent, and the task is linked to the new issue.
+- Every change is shown in full in GameGrid's own window first, and nothing is sent until you press **Send** there. **Cancel** is the default, and the window closes by itself after 10 minutes.
+- Turn this on per project with **Allow edits to GitHub** in Settings. GameGrid asks once for the project's repositories, and marks public ones. Turning it off takes that permission back. Your GitHub App needs **Issues: Read and write**.
+- If someone changed the issue on GitHub since you started editing, GameGrid shows both versions and lets you choose: send yours, or keep GitHub's. It never overwrites a change without asking.
+- Changes are sent online only, one at a time. When you're offline nothing is queued: the change stays in the form for you to send later. If the answer from GitHub is lost, GameGrid shows what GitHub has now and never sends it again by itself.
+- The task's change log keeps the value each change replaced, so you can see what was there before.
+- A description is editable only when GameGrid can write it back without losing formatting. A very long one is edited on GitHub instead.
+- A people picker shows who can be assigned in the repository, with your matched profiles first.
+
 ## 1.0.0 (unreleased)
 
 The first release. GameGrid is a local production tracker for game projects: it indexes the folders you already have, understands game file formats, and tracks versions, reviews and tasks, all on your own machine. It reads your project folders and never writes into them.
