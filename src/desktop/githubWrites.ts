@@ -688,6 +688,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     }
   }
 
+  /** A Cancel in either window. Too many in a row and no window opens for a minute. */
+  function countCancel(): void {
+    if (++cancels >= MAX_CANCELS_IN_A_ROW) {
+      cancels = 0
+      cancelBlockedUntil = monotonic() + CANCEL_BLOCK_MS
+    }
+  }
+
   async function confirmAndSend(job: Active, req: WriteRequest): Promise<WriteOutcome> {
     const { accountId, op } = req
     const a = argsOf(req)
@@ -718,10 +726,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     wanted(job)
     const clicked = await windowAnswer(job, (signal) => windows.confirmWrite(structuredClone(view), signal))
     if (clicked !== 'send') {
-      if (++cancels >= MAX_CANCELS_IN_A_ROW) {
-        cancels = 0
-        cancelBlockedUntil = monotonic() + CANCEL_BLOCK_MS
-      }
+      countCancel()
       return notSent('cancelled')
     }
     cancels = 0
@@ -777,7 +782,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       const refused = { granted: false }
       const ids = z.array(z.number().int().positive()).min(1).max(MAX_GRANT_REPOS).safeParse(repoIds)
       if (!ids.success || typeof accountId !== 'string' || !accountId) return refused
-      if (disabled || draining || !readable() || active || !deps.inputRecently()) return refused
+      if (disabled || draining || !readable() || active || monotonic() < cancelBlockedUntil || !deps.inputRecently()) return refused
       const unique = [...new Set(ids.data)]
       return alone(accountId, unique, caller, async (job) => {
         try {
@@ -785,7 +790,11 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           const read = (auth: Auth) => readGrant(accountId, unique, auth)
           const shown = await signedIn(job, read)
           wanted(job)
-          if (!(await windowAnswer(job, (signal) => windows.confirmGrant(structuredClone(shown.view), signal)))) return refused
+          if (!(await windowAnswer(job, (signal) => windows.confirmGrant(structuredClone(shown.view), signal)))) {
+            countCancel()
+            return refused
+          }
+          cancels = 0
           const again = await signedIn(job, read)
           // Saved only if nothing the person saw has changed, and nothing was revoked meanwhile.
           wanted(job)

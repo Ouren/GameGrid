@@ -3,13 +3,14 @@
  * as plain data for a page that only ever sets text. Pure.
  *
  *  - The repo, issue number and operation are GameGrid's own words around main's reads.
- *  - The new text is shown in full, exactly as it will be sent.
+ *  - The new text is shown in full, exactly as it will be sent (hidden characters, which the checks
+ *    refuse, would be written out too).
  *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
  *    characters written out. The page shows each isolated (dir=auto).
  */
 import type { FieldValue, WriteOp } from '../github/writeOps'
 import type { GrantView, RepoShown, WriteView } from './githubWrites'
-import { showInvisible } from './invisibleText'
+import { showInvisible } from '../github/invisibleText'
 
 export const FOOTNOTE = "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it."
 const NEW_ISSUE_NOTE = 'This issue is new to GameGrid: it has not written to it before. Check the number and title.'
@@ -110,7 +111,8 @@ function diffLines(before: string, after: string): DiffLine[] | undefined {
   return out
 }
 
-const block = (label: string, text: string, current?: string): Block => ({ label, text, lines: text === '' ? 0 : text.split('\n').length, characters: text.length, ...(current === undefined ? {} : { current }) })
+/** The new text passed the checks, so writing out hidden characters changes nothing: a second layer. */
+const block = (label: string, text: string, current?: string): Block => ({ label, text: showInvisible(text), lines: text === '' ? 0 : text.split('\n').length, characters: text.length, ...(current === undefined ? {} : { current }) })
 
 function blocksOf({ op, args, current }: WriteView): Block[] {
   const a = args as { title?: string; body?: string; label?: string; login?: string; labels?: string[]; assignees?: string[]; state?: string; stateReason?: string | null }

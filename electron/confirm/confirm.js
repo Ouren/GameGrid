@@ -84,8 +84,11 @@
     // aria-disabled, not disabled: it stays in the tab order and its reason can be read.
     const confirm = el('button', model.confirmLabel, { type: 'button', 'aria-disabled': 'true', 'aria-describedby': 'send-reason' })
     let timer
+    /** The key now held on Send, if it was pressed after the delay. */
+    let pressed = null
     const off = () => {
       clearTimeout(timer)
+      pressed = null
       confirm.setAttribute('aria-disabled', 'true')
       reason.hidden = false
     }
@@ -100,8 +103,38 @@
     window.addEventListener('blur', off)
     if (document.hasFocus()) arm()
     cancel.addEventListener('click', () => answer('cancel'))
-    confirm.addEventListener('click', () => {
-      if (confirm.getAttribute('aria-disabled') === 'false') answer('confirm')
+    const ready = () => confirm.getAttribute('aria-disabled') === 'false'
+    const send = () => {
+      if (ready()) answer('confirm')
+    }
+    // Focus moved here by the keyboard starts the second again: someone may still be typing.
+    let byMouse = false
+    confirm.addEventListener('mousedown', () => (byMouse = true))
+    confirm.addEventListener('mouseup', () => (byMouse = false))
+    confirm.addEventListener('blur', () => {
+      byMouse = false
+      pressed = null
+    })
+    confirm.addEventListener('focus', () => {
+      if (!byMouse) arm()
+    })
+    // Enter and Space count only pressed and released here, after the delay.
+    const confirms = (event) => event.key === 'Enter' || event.key === ' '
+    confirm.addEventListener('keydown', (event) => {
+      if (!confirms(event)) return
+      event.preventDefault()
+      pressed = !event.repeat && ready() ? event.key : null
+    })
+    confirm.addEventListener('keyup', (event) => {
+      if (!confirms(event)) return
+      event.preventDefault()
+      const held = pressed
+      pressed = null
+      if (held === event.key) send()
+    })
+    // A mouse click carries a click count; one made up from a key does not.
+    confirm.addEventListener('click', (event) => {
+      if (event.detail > 0) send()
     })
     document.getElementById('buttons').append(cancel, confirm)
     cancel.focus()

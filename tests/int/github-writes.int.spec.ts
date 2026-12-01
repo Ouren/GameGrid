@@ -424,6 +424,32 @@ describe('grants', () => {
     expect(await h.writer.state(ID)).toEqual({ stopped: false, repoIds: [REPO_ID] })
   })
 
+  it('counts a cancelled grant window like a cancelled write, in the one throttle', async () => {
+    const h = harness()
+    h.ui.state.grant = false
+    for (let i = 0; i < MAX_CANCELS_IN_A_ROW; i++) expect(await h.writer.requestGrant(ID, [REPO_ID])).toEqual({ granted: false })
+    expect(h.ui.grants).toHaveLength(MAX_CANCELS_IN_A_ROW)
+    h.ui.state.grant = true
+    expect(await h.writer.requestGrant(ID, [REPO_ID])).toEqual({ granted: false })
+    expect(h.ui.grants).toHaveLength(MAX_CANCELS_IN_A_ROW)
+    expect(await h.writer.write(title(h))).toEqual(no('busy'))
+    h.mono.t += 60_001
+    expect(await h.writer.requestGrant(ID, [REPO_ID])).toEqual({ granted: true })
+  })
+
+  it('writes and grants count together, and an Allow or a Send starts the count again', async () => {
+    const h = await ready()
+    h.ui.state.click = 'cancel'
+    await h.writer.write(title(h))
+    await h.writer.write(title(h))
+    await h.writer.requestGrant(ID, [REPO_ID])
+    await h.writer.write(title(h))
+    await h.writer.write(title(h))
+    h.ui.state.grant = false
+    await h.writer.requestGrant(ID, [REPO_ID])
+    expect(await h.writer.write(title(h))).toEqual(no('busy'))
+  })
+
   it('refuses without Issues write on the installation', async () => {
     const h = harness()
     h.gh.intercepts.push((r) => (r.path === '/user/installations' ? json({ installations: [{ account: { login: FULL.split('/')[0] }, permissions: { issues: 'read' } }] }) : undefined))

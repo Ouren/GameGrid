@@ -12,14 +12,16 @@ import { createHash } from 'node:crypto'
 
 import { z } from 'zod'
 
-/** Text GameGrid may send: no control characters except tab and newline, and no bidi controls or zero-width characters. */
-const BANNED = /[\u0000-\u0008\u000b-\u001f\u007f؜​-‏‪-‮⁠⁦-⁩﻿]/
+import { hidesCharacters } from './invisibleText'
+
+/** Text GameGrid may send: nothing that hides (./invisibleText.ts; emoji stay whole) and no carriage return. */
+const sendable = (s: string) => !hidesCharacters(s) && !s.includes('\r')
 const text = (max: number, min = 0) =>
   z
     .string()
     .min(min)
     .max(max)
-    .refine((s) => !BANNED.test(s), 'contains a character GameGrid never sends')
+    .refine(sendable, 'contains a character GameGrid never sends')
 const oneLine = (max: number) => text(max, 1).refine((s) => !/[\r\n]/.test(s), 'must be one line')
 
 /** GitHub's login rule: letters, digits and single hyphens, not at either end, 1–39 characters. */

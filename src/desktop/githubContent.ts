@@ -11,7 +11,7 @@
  */
 import type { MdNode } from '../tasks/markdown'
 import { parseMarkdown } from '../tasks/markdownParse'
-import { hidesCharacters as hides } from './invisibleText'
+import { hidesCharacters as hides } from '../github/invisibleText'
 import type { WriteRequest } from '../github/writeOps'
 
 export type ContentResult = { ok: true; warnings: string[] } | { ok: false }

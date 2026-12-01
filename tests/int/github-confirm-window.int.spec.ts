@@ -11,39 +11,104 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SEND_DELAY_MS, createConfirmGate } from '@/desktop/confirmGate'
 import { grantModel, writeModel } from '@/desktop/confirmModel'
 
-describe('when a click on Send counts', () => {
+describe('when Send counts', () => {
   function gate() {
-    const clock = { t: 100 }
-    return { clock, g: createConfirmGate({ monotonic: () => clock.t }) }
+    const clock = { t: 10_000 }
+    const g = createConfirmGate({ monotonic: () => clock.t })
+    const wait = (ms = SEND_DELAY_MS) => void (clock.t += ms)
+    const click = () => (g.mouse('mouseDown', 'left'), g.mouse('mouseUp', 'left'))
+    const press = (key: string) => (g.key('keyDown', key, false), g.key('keyUp', key, false))
+    return { clock, g, wait, click, press }
+  }
+  const shown = () => {
+    const t = gate()
+    t.g.focused()
+    t.wait()
+    return t
   }
 
-  it('only a second after the window got focus', () => {
-    const { clock, g } = gate()
-    expect(g.mayConfirm(true)).toBe(false)
-    g.focused()
-    clock.t += SEND_DELAY_MS - 1
-    expect(g.mayConfirm(true)).toBe(false)
-    clock.t += 1
-    expect(g.mayConfirm(true)).toBe(true)
+  it('after a mouse click, once the window has had focus for a second', () => {
+    const t = gate()
+    t.g.focused()
+    t.wait(SEND_DELAY_MS - 1)
+    t.click()
+    expect(t.g.mayConfirm(true)).toBe(false)
+    t.wait(1)
+    t.click()
+    expect(t.g.mayConfirm(true)).toBe(true)
   })
 
-  it('starts the second again after the window loses focus', () => {
-    const { clock, g } = gate()
-    g.focused()
-    clock.t += 5000
-    g.blurred()
-    expect(g.mayConfirm(true)).toBe(false)
-    g.focused()
-    expect(g.mayConfirm(true)).toBe(false)
-    clock.t += SEND_DELAY_MS
-    expect(g.mayConfirm(true)).toBe(true)
+  it('once per click or key, and never with neither', () => {
+    const t = shown()
+    expect(t.g.mayConfirm(true)).toBe(false)
+    t.click()
+    expect(t.g.mayConfirm(true)).toBe(true)
+    expect(t.g.mayConfirm(true)).toBe(false)
+  })
+
+  it.each(['Enter', ' '])('after %j is pressed and released', (key) => {
+    const t = shown()
+    t.press(key)
+    expect(t.g.mayConfirm(true)).toBe(true)
+  })
+
+  it('not while the key is still down, nor for a held key repeating', () => {
+    const t = shown()
+    t.g.key('keyDown', 'Enter', false)
+    expect(t.g.mayConfirm(true)).toBe(false)
+    const held = shown()
+    held.g.key('keyDown', 'Enter', true)
+    held.g.key('keyUp', 'Enter', false)
+    expect(held.g.mayConfirm(true)).toBe(false)
+  })
+
+  it('not for a release whose press came before the window was ready', () => {
+    const t = gate()
+    t.g.focused()
+    t.g.key('keyDown', ' ', false)
+    t.wait()
+    t.g.key('keyUp', ' ', false)
+    expect(t.g.mayConfirm(true)).toBe(false)
+  })
+
+  it.each(['Tab', 'a', 'ArrowDown', 'Backspace'])('someone still typing waits again: %s starts the second over', (key) => {
+    const t = shown()
+    t.press(key)
+    t.press(' ')
+    expect(t.g.mayConfirm(true)).toBe(false)
+    t.wait()
+    t.press('Enter')
+    expect(t.g.mayConfirm(true)).toBe(true)
+  })
+
+  it('Shift for Shift+Tab, or a right click, confirms nothing', () => {
+    const t = shown()
+    t.g.mouse('mouseDown', 'right')
+    t.g.mouse('mouseUp', 'right')
+    t.press('Shift')
+    expect(t.g.mayConfirm(true)).toBe(false)
+  })
+
+  it('a click or key from before the window lost focus is forgotten', () => {
+    const t = shown()
+    t.click()
+    t.g.blurred()
+    t.g.focused()
+    t.wait()
+    expect(t.g.mayConfirm(true)).toBe(false)
+  })
+
+  it('an old click is not kept for later', () => {
+    const t = shown()
+    t.click()
+    t.wait(5000)
+    expect(t.g.mayConfirm(true)).toBe(false)
   })
 
   it('never from anything but the window’s own main frame', () => {
-    const { clock, g } = gate()
-    g.focused()
-    clock.t += 5000
-    expect(g.mayConfirm(false)).toBe(false)
+    const t = shown()
+    t.click()
+    expect(t.g.mayConfirm(false)).toBe(false)
   })
 })
 
@@ -118,8 +183,58 @@ describe('the page', () => {
     window.dispatchEvent(new Event('focus'))
     await vi.advanceTimersByTimeAsync(1100)
     expect(send.getAttribute('aria-disabled')).toBe('false')
-    send.click()
+    send.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
     expect(answers).toEqual(['confirm'])
+  })
+
+  const key = (target: Element, type: 'keydown' | 'keyup', k: string, repeat = false) => {
+    const event = new KeyboardEvent(type, { key: k, repeat, bubbles: true, cancelable: true })
+    target.dispatchEvent(event)
+    return event
+  }
+  const armed = async () => {
+    const page = await show(write)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(1100)
+    return page
+  }
+
+  it('moving focus onto Send starts the second again', async () => {
+    const { named } = await armed()
+    named('Send').focus()
+    expect(named('Send').getAttribute('aria-disabled')).toBe('true')
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('focus from a mouse press does not restart it', async () => {
+    const { named } = await armed()
+    named('Send').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    named('Send').focus()
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it.each(['Enter', ' '])('Send takes %j only when pressed and released on it after the delay', async (k) => {
+    const { answers, named } = await armed()
+    const send = named('Send')
+    send.focus()
+    expect(key(send, 'keydown', k).defaultPrevented).toBe(true)
+    await vi.advanceTimersByTimeAsync(1100)
+    key(send, 'keyup', k)
+    expect(answers).toEqual([])
+    key(send, 'keydown', k, true)
+    key(send, 'keyup', k)
+    expect(answers).toEqual([])
+    key(send, 'keydown', k)
+    expect(answers).toEqual([])
+    key(send, 'keyup', k)
+    expect(answers).toEqual(['confirm'])
+  })
+
+  it('a click made by a key, which carries no mouse count, does nothing', async () => {
+    const { answers, named } = await armed()
+    named('Send').click()
+    expect(answers).toEqual([])
   })
 
   it('turns Send off again when the window loses focus', async () => {

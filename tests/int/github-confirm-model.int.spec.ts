@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { grantModel, writeModel } from '@/desktop/confirmModel'
-import { showInvisible } from '@/desktop/invisibleText'
+import { showInvisible } from '@/github/invisibleText'
 import type { GrantView, WriteView } from '@/desktop/githubWrites'
 
 const cp = (...codes: number[]) => String.fromCodePoint(...codes)
