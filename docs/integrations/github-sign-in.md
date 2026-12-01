@@ -25,14 +25,16 @@ Decide who owns the App. If your repositories belong to an organisation, create 
 
 ## 3. Choose the permissions
 
-Under **Permissions**, set these four repository permissions to **Read-only**. Leave everything else at **No access**.
+Under **Permissions**, set these four repository permissions as shown. Leave everything else at **No access**.
 
 | Repository permission | Access | Why |
 |---|---|---|
 | **Metadata** | Read-only | GitHub requires it |
 | **Contents** | Read-only | Used only for commit history from GitHub on private repositories. Branches, tags and history from folders on your computer don't need it. |
-| **Issues** | Read-only | Reading, linking and importing issues |
+| **Issues** | Read and write | Reading, linking and importing issues, and the issue edits you confirm (see [What GameGrid writes](#what-gamegrid-writes)). Choose **Read-only** if you never want GameGrid to change an issue. |
 | **Pull requests** | Read-only | Showing pull requests that mention a task's issue |
+
+If you change a permission on an App that is already installed, GitHub asks whoever installed it to approve the new permission before it applies.
 
 GitHub's Contents permission would also allow reading files. GameGrid refuses every request for file contents, file trees or archives.
 
@@ -82,11 +84,30 @@ Once signed in:
 - GameGrid looks for new commits on linked repositories while it is open. **Check now** in **Settings → GitHub** asks at once. It checks commits, not issues.
 - To link tasks to issues, connect repositories to a project: [github-app-setup.md](github-app-setup.md), step 3.
 
+## What GameGrid writes
+
+GameGrid changes GitHub only when you ask for a change in the app and then confirm it in the desktop app's own window. It works only while you're online. Nothing is queued, sent in the background or sent again by itself.
+
+**What it can change:** an issue's title, description, open or closed state, labels and assignees, and it can create an issue. It can't delete, lock or transfer anything, comment, or create labels or milestones.
+
+**First, you allow repositories.** In a GameGrid window you see each repository, whether it's public, and its owner type, and choose **Allow**. The App must have Issues read and write on it. Signing out, signing in again (even as yourself) or changing the Client ID removes this permission. So does a repository changing between public, internal and private.
+
+**Then you confirm every change.** The window shows the repository, whether it's public, the issue, the account that sends it, and the whole new text exactly as it will be sent. It says when GameGrid hasn't written to that issue before.
+
+- **Cancel** is selected when the window opens. **Send** works once the window has been in front for a second. A window left open for 10 minutes closes, and nothing is sent.
+- Only one window or change can be open at a time. After three cancels in a row, GameGrid waits a minute before it shows another.
+- GameGrid reads the issue again just before sending. If what you edited has changed on GitHub, it sends nothing and shows you both versions. GitHub has no way to make an edit only if nothing changed, so a change made in the moment between that read and the send can be replaced. GitHub's history keeps it.
+- If GitHub's answer is lost, GameGrid says it can't tell whether the change was saved, shows what it can read, and doesn't send it again. Before creating an issue again, check that it doesn't already exist.
+
+**Text checks.** GameGrid won't send text with hidden characters, HTML (comments too, such as those in some issue templates), images, link reference definitions, footnotes, or links other than web and email links. It warns you, and still lets you send, about text that looks like a path on your computer, links to sites other than github.com, every mention (the person is notified, and that can't be undone), and every issue or commit reference.
+
+GameGrid keeps a log of what it sent in `github-write-audit.jsonl` in its data folder. It holds the time, the kind of change, the repository and issue numbers and the result, with no titles, text or tokens.
+
 ## Where your sign-in is kept
 
 - Tokens are encrypted with your operating system's secure storage and saved in `github-accounts.bin` in GameGrid's data folder. If your system can't encrypt, nothing is saved.
 - Only the desktop app's main process reads them. The rest of GameGrid asks it for data and never receives a token.
-- GameGrid can only **read** from GitHub. It refuses anything that would change something there.
+- GameGrid reads from GitHub. The only things it can change are the issue edits under [What GameGrid writes](#what-gamegrid-writes), each after you confirm it.
 - Changing the Client ID in **Settings → GitHub** asks you to confirm, then signs you out.
 - If you change the Client ID in `github-config.json` or `GG_GITHUB_CLIENT_ID`, GameGrid deletes the saved tokens without asking, the next time it uses your sign-in. Changing it back doesn't restore them, so you sign in again.
 
