@@ -44,7 +44,7 @@ const seg = (values: readonly string[], labels?: Record<string, string>) =>
   values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
 
 export function SettingsForm({ debugForced = false, project }: { debugForced?: boolean; project?: { id: number; name: string; hasFolders?: boolean } }) {
-  const { prefs, set, reset, replaceAll, saveError, ready, profileId } = usePrefs()
+  const { prefs, set, reset, replaceAll, saveError, ready } = usePrefs()
   const [importText, setImportText] = useState('')
   const [note, setNote] = useState<string | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
@@ -90,7 +90,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Group>
       </nav>
       <Text size="sm" c="dimmed">
-        Saved for profile &ldquo;{profileId}&rdquo;. Changes apply immediately.
+        Saved for the profile you are using. Changes apply immediately.
       </Text>
       {!ready ? <Text role="status">Loading your settings&hellip;</Text> : null}
       {saveError ? (
