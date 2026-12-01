@@ -3,7 +3,8 @@ import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
 
-import { Hint, PageHeader } from '@/components/app/PageHeader'
+import { EmptyState } from '@/components/app/EmptyState'
+import { PageHeader } from '@/components/app/PageHeader'
 import { currentProjectId } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
 
@@ -19,7 +20,7 @@ export default async function AssetsPage() {
     <>
       <PageHeader icon="asset" title="Assets" hint="The assets of the current project. An asset collects files into numbered versions that can be reviewed." />
       {res.docs.length === 0 ? (
-        <Hint>No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</Hint>
+        <EmptyState icon="asset">No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</EmptyState>
       ) : (
         <Table aria-label="Assets" data-testid="assets-table">
           <TableThead>

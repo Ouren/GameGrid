@@ -201,6 +201,71 @@ main .mantine-Table-table,
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- Shared building blocks (visual plan, phase 3) ------------------------------------------ */
+
+/* Data table: a quiet caption-style header that stays in view while the page scrolls, and numbers
+   that line up on the right. A cell or heading with class gg-num holds a number, size or date. */
+main .mantine-Table-thead .mantine-Table-th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--gg-panel);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
+}
+
+main .mantine-Table-td,
+main .mantine-Table-th {
+  padding-block: 8px;
+}
+
+.gg-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Status chip: one quiet style for review, publish, task, source and tag states. The word and glyph
+   carry the meaning, the tint only supports it. */
+.mantine-Badge-root {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Empty state: an icon, one sentence, at most one action, centred in a quiet card. */
+.gg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 520px;
+  margin: 24px auto;
+  padding: 24px 20px;
+  text-align: center;
+  background: var(--gg-card);
+  border: 1px dashed var(--mantine-color-default-border);
+  border-radius: 8px;
+}
+
+.gg-empty-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.gg-empty-action {
+  margin-top: 4px;
+}
+
+/* A destructive action reads as red text, set apart from the buttons beside it. */
+.gg-danger {
+  color: var(--mantine-color-red-text);
+}
+
 /* ---- Shared look (UX pass) ------------------------------------------------------------------ */
 .gg-icon {
   display: inline-block;

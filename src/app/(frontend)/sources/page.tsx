@@ -1,8 +1,9 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Title } from '@mantine/core'
 import { getPayload } from 'payload'
 import React from 'react'
 
 import { AddSourceForm } from '@/components/app/AddSourceForm'
+import { EmptyState } from '@/components/app/EmptyState'
 import { GithubSignInState } from '@/components/app/GithubSignInState'
 import { GitRepos } from '@/components/app/GitRepos'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
@@ -30,7 +31,7 @@ export default async function SourcesPage() {
       <PageHeader icon="source" title="Sources" hint="The folders on this computer that GameGrid watches and indexes, and the Git repositories it knows about." />
       {sources.docs.length === 0 ? (
         <div style={{ marginBottom: 24 }}>
-          <Text>No folders yet.</Text>
+          <EmptyState icon="source">No folders yet.</EmptyState>
           <Hint>Use the Add folder form below. Its files are then indexed and shown on the Files page.</Hint>
         </div>
       ) : (

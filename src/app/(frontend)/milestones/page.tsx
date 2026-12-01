@@ -1,8 +1,9 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
 import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { EmptyState } from '@/components/app/EmptyState'
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { loadMilestones } from '@/components/app/loadMilestones'
@@ -65,9 +66,9 @@ export default async function MilestonesPage() {
         </Table>
       ) : (
         <>
-          <Text size="sm" data-testid="milestones-empty">
+          <EmptyState icon="milestone" testId="milestones-empty">
             No milestones yet.
-          </Text>
+          </EmptyState>
           <Hint>Add one in Settings, Tasks (linked above), then choose it on a task to track progress here.</Hint>
         </>
       )}

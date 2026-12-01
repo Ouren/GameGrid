@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 import type { Where } from 'payload'
 import React from 'react'
 
+import { EmptyState } from '@/components/app/EmptyState'
 import { ExportSummary } from '@/components/app/ExportSummary'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
@@ -48,7 +49,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
       </Text>
       {res.docs.length === 0 ? (
         <>
-          <Text>No versions yet. A version groups the files of one revision of an asset.</Text>
+          <EmptyState icon="version">No versions yet. A version groups the files of one revision of an asset.</EmptyState>
           <Hint>
             {q || review
               ? 'A filter is on. To see everything, clear the asset name, choose Any review status and press Filter.'
