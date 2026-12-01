@@ -81,6 +81,8 @@ async function openWindow(method: string, url: string, body: unknown): Promise<P
   await clickThenStart(method, url, body)
   const win = await opened
   await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  // Windows may not give a new window the system's focus, and Send stays inactive without it: ask for it.
+  await win.bringToFront()
   return win
 }
 
