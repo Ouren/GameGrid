@@ -20,8 +20,18 @@ async function isDir(fs: Fs, p: string): Promise<boolean> {
   }
 }
 
+/** HEAD, `.git` and `commondir` are one short line. They are read on the server thread, so a longer file is not read. */
+const MAX_POINTER_BYTES = 4096
+
+/** The rest of the first line starting with `label`, trimmed. No pattern that can backtrack on a hostile line. */
+function afterLabel(text: string, label: string): string | null {
+  for (const line of text.split('\n')) if (line.startsWith(label)) return line.slice(label.length).trim() || null
+  return null
+}
+
 async function readText(fs: Fs, p: string): Promise<string | null> {
   try {
+    if ((await fs.stat(p)).size > MAX_POINTER_BYTES) return null
     return String(await fs.readFile(p, 'utf8'))
   } catch {
     return null
@@ -43,9 +53,9 @@ export async function locateGit(h: GitFsHandle, workDir: string, rootRelPath: st
     return { rootRelPath, workDir, gitdir: dotGit, commondir: dotGit, linkedWorktree: false }
   }
   const text = await readText(fs, dotGit)
-  const m = text && /^gitdir:\s*(.+?)\s*$/m.exec(text)
-  if (!m) return null
-  const gitdir = path.resolve(workDir, m[1])
+  const pointer = text ? afterLabel(text, 'gitdir:') : null
+  if (pointer === null) return null
+  const gitdir = path.resolve(workDir, pointer)
   if ((await readText(fs, path.join(gitdir, 'HEAD'))) === null) return null
   const common = await readText(fs, path.join(gitdir, 'commondir'))
   const commondir = common && common.trim() ? path.resolve(gitdir, common.trim()) : gitdir
@@ -94,8 +104,8 @@ export async function detectRepos(h: GitFsHandle): Promise<RepoLocation[]> {
 export async function readHead(h: GitFsHandle, loc: RepoLocation): Promise<{ branch: string | null; oid: string | null }> {
   const text = await readText(pfs(h), path.join(loc.gitdir, 'HEAD'))
   if (!text) return { branch: null, oid: null }
-  const ref = /^ref:\s*refs\/heads\/(.+?)\s*$/m.exec(text)
-  if (ref) return { branch: ref[1], oid: null }
+  const ref = afterLabel(text, 'ref:')
+  if (ref?.startsWith('refs/heads/') && ref.length > 11) return { branch: ref.slice(11), oid: null }
   const oid = /^([0-9a-f]{40,64})\s*$/m.exec(text)
   return { branch: null, oid: oid ? oid[1] : null }
 }

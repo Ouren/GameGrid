@@ -5,9 +5,10 @@
  */
 import type { Payload } from 'payload'
 
+import { GIT_WORKER_LIMITS, GitWorkerStopped, readRefsOffThread, readRepoOffThread, refsFingerprint, usesGitWorker } from './offload'
+import type { GitStopReason, GitWorkerLimits } from './offload'
 import { detectRepos } from './repo'
-import { readRefs, readRepo } from './scan'
-import { explicitRefs } from './scan'
+import { explicitRefs, GitReadError } from './scan'
 import { GIT_JOB_TIMEOUT_MS } from './types'
 import type { GitFsHandle, GitLimits, RepoLocation, ScannedCommit } from './types'
 
@@ -50,8 +51,8 @@ export interface SyncResult {
   scanned: boolean
   newCommits: number
   truncated: boolean
-  /** The repo could not be read; the rest of the source is unaffected. */
-  error?: 'corrupt'
+  /** The repo could not be read ('corrupt'), or its read was stopped; the rest of the source is unaffected. */
+  error?: 'corrupt' | GitStopReason
   /** The job's time limit passed: the history read so far is kept. */
   timedOut?: boolean
 }
@@ -104,14 +105,61 @@ async function knownOids(payload: Payload, repoId: string): Promise<Set<string>>
   return new Set(res.docs.map((d) => String(d.oid)))
 }
 
+/** What git-repos.scanFailure holds. */
+export interface ScanFailure {
+  reason: 'corrupt' | GitStopReason
+  /** refsFingerprint of what was being read: '' without the worker. */
+  key: string
+  failures: number
+}
+
+/**
+ * A read stopped this many times on the same refs is not tried again until they change (or a forced
+ * sync). Once proves nothing: a computer that slept runs timers out too. A 'corrupt' answer costs
+ * little and can be a repack caught halfway, so it is always tried again.
+ */
+const GIVE_UP_AFTER = 2
+
+/** Records why a repo could not be read, listing it if it isn't yet. */
+async function recordFailure(
+  payload: Payload,
+  existing: Record<string, any> | undefined,
+  where: { sourceId: string; rootRelPath: string },
+  reason: ScanFailure['reason'],
+  key: string,
+): Promise<string> {
+  const before = existing?.scanFailure as ScanFailure | null | undefined
+  const again = before && before.key === key && before.reason !== 'corrupt'
+  const scanFailure: ScanFailure = { reason, key, failures: again ? before.failures + 1 : 1 }
+  const doc = existing
+    ? await loose(payload).update({ collection: 'git-repos', id: existing.id, data: { scanFailure } })
+    : await loose(payload).create({ collection: 'git-repos', data: { ...where, scanFailure } })
+  return String(doc.id)
+}
+
+const clearFailure = async (payload: Payload, row: Record<string, any>): Promise<void> => {
+  if (row.scanFailure) await loose(payload).update({ collection: 'git-repos', id: row.id, data: { scanFailure: null } })
+}
+
 /** Scans one repo if its refs moved (or `force`). A corrupt repo is reported, not thrown. */
 export async function syncRepo(
   payload: Payload,
   h: GitFsHandle,
   sourceId: string,
   loc: RepoLocation,
-  opts: { force?: boolean; limits?: Partial<GitLimits>; outOfTime?: () => boolean; keepOnTimeout?: boolean } = {},
+  opts: {
+    force?: boolean
+    limits?: Partial<GitLimits>
+    outOfTime?: () => boolean
+    keepOnTimeout?: boolean
+    /** How long the history read may take before it returns what it has. */
+    softTimeMs?: () => number
+    /** The whole job's time limit, which the reader process's hard limit is set from. */
+    jobTimeMs?: number
+    worker?: Partial<GitWorkerLimits>
+  } = {},
 ): Promise<SyncResult> {
+  const worker = { ...GIT_WORKER_LIMITS, ...opts.worker }
   const found = await loose(payload).find({
     collection: 'git-repos',
     where: { and: [{ sourceId: { equals: sourceId } }, { rootRelPath: { equals: loc.rootRelPath } }] },
@@ -120,13 +168,36 @@ export async function syncRepo(
   })
   const existing = found.docs[0]
   const base = { rootRelPath: loc.rootRelPath }
+  const unread = { ...base, scanned: false, newCommits: 0, truncated: false }
+  let key = ''
+  if (usesGitWorker(h)) {
+    try {
+      key = await refsFingerprint(h, loc)
+    } catch {
+      // The ref files themselves can't be read (an oversized packed-refs, say): listed, with that said.
+      const repoId = await recordFailure(payload, existing, { sourceId, rootRelPath: loc.rootRelPath }, 'corrupt', '')
+      return { ...unread, repoId, error: 'corrupt' }
+    }
+    const failed = existing?.scanFailure as ScanFailure | null | undefined
+    if (!opts.force && failed && failed.key === key && failed.reason !== 'corrupt' && failed.failures >= GIVE_UP_AFTER) {
+      return { ...unread, repoId: String(existing!.id), error: failed.reason }
+    }
+  }
+  /** A stopped or unreadable repo is recorded; anything else (a broken worker, the database) is not its fault. */
+  const failure = async (e: unknown, row: Record<string, any> | undefined): Promise<SyncResult> => {
+    const reason = e instanceof GitWorkerStopped ? e.reason : e instanceof GitReadError ? 'corrupt' : null
+    if (reason === null) throw e
+    const repoId = await recordFailure(payload, row, { sourceId, rootRelPath: loc.rootRelPath }, reason, key)
+    return { ...unread, repoId, error: reason }
+  }
   let refs
   try {
-    refs = await readRefs(h, loc)
-  } catch {
-    return { ...base, repoId: existing ? String(existing.id) : '', scanned: false, newCommits: 0, truncated: false, error: 'corrupt' }
+    refs = await readRefsOffThread(h, loc, worker)
+  } catch (e) {
+    return failure(e, existing)
   }
   if (existing && !opts.force && existing.refsHash === refs.refsHash) {
+    await clearFailure(payload, existing)
     return { ...base, repoId: String(existing.id), scanned: false, newCommits: 0, truncated: Boolean(existing.truncated) }
   }
   // The repo is stored as soon as its refs are read, so it is listed while its history, which can
@@ -149,13 +220,15 @@ export async function syncRepo(
   let snap
   try {
     const known = existing ? await knownOids(payload, String(existing.id)) : new Set<string>()
-    snap = await readRepo(h, loc, { known, limits: opts.limits, outOfTime: opts.outOfTime, refs })
-  } catch {
-    return { ...base, repoId, scanned: false, newCommits: 0, truncated: false, error: 'corrupt' }
+    const softTimeMs = opts.softTimeMs?.() ?? GIT_JOB_TIMEOUT_MS
+    snap = await readRepoOffThread(h, loc, { refs, known, limits: opts.limits, outOfTime: opts.outOfTime, softTimeMs, jobTimeMs: opts.jobTimeMs ?? GIT_JOB_TIMEOUT_MS }, worker)
+  } catch (e) {
+    return failure(e, doc)
   }
   const newCommits = await storeCommits(payload, repoId, sourceId, loc.rootRelPath, snap.commits, 'local')
   // A repo that only got what was left of the job is not marked as read: the next job gives it a full one.
   if (snap.timedOut && opts.keepOnTimeout === false) {
+    await clearFailure(payload, doc)
     return { ...base, repoId, scanned: true, newCommits, truncated: true, timedOut: true }
   }
   await loose(payload).update({
@@ -163,7 +236,7 @@ export async function syncRepo(
     id: doc.id,
     // What the history was read from: if refs moved meanwhile, the next check sees a difference.
     // Stored after a time-out too, so a repo too big for one job isn't read again until its refs move.
-    data: { headOid: snap.headOid, branches: snap.branches, tags: snap.tags, refsHash: snap.refsHash, truncated: snap.truncated, lastScanAt: now() },
+    data: { headOid: snap.headOid, branches: snap.branches, tags: snap.tags, refsHash: snap.refsHash, truncated: snap.truncated, lastScanAt: now(), scanFailure: null },
   })
   return { ...base, repoId, scanned: true, newCommits, truncated: snap.truncated, ...(snap.timedOut ? { timedOut: true } : {}) }
 }
@@ -176,19 +249,22 @@ export async function syncSource(
   payload: Payload,
   h: GitFsHandle,
   sourceId: string,
-  opts: { force?: boolean; limits?: Partial<GitLimits>; timeoutMs?: number; now?: () => number } = {},
+  opts: { force?: boolean; limits?: Partial<GitLimits>; timeoutMs?: number; now?: () => number; worker?: Partial<GitWorkerLimits> } = {},
 ): Promise<SyncResult[]> {
   const now = opts.now ?? Date.now
-  const deadline = now() + (opts.timeoutMs ?? GIT_JOB_TIMEOUT_MS)
+  const jobTimeMs = opts.timeoutMs ?? GIT_JOB_TIMEOUT_MS
+  const deadline = now() + jobTimeMs
   const outOfTime = () => now() >= deadline
   const results: SyncResult[] = []
   for (const loc of await detectRepos(h)) {
     // A repo not started in time is left as it is (nothing recorded), so a later job reads it. The
     // first one always starts; one already read costs a refs read, so later jobs get further.
     if (results.length && outOfTime()) break
-    // Only a repo that had (nearly) the whole job to itself is given up on when time runs out.
-    const keepOnTimeout = !results.some((r) => r.scanned)
-    results.push(await syncRepo(payload, h, sourceId, loc, { force: opts.force, limits: opts.limits, outOfTime, keepOnTimeout }))
+    // Only a repo that had (nearly) the whole job to itself is given up on when time runs out: the
+    // first one, or one that starts with most of the time left (those before it cost little).
+    const keepOnTimeout = results.length === 0 || deadline - now() >= 0.8 * jobTimeMs
+    const softTimeMs = () => deadline - now()
+    results.push(await syncRepo(payload, h, sourceId, loc, { force: opts.force, limits: opts.limits, outOfTime, keepOnTimeout, softTimeMs, jobTimeMs: opts.timeoutMs, worker: opts.worker }))
   }
   return results
 }
