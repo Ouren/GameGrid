@@ -941,5 +941,30 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
   return { checked, missing, failed }
 }
 
+/**
+ * One issue read again from GitHub into the mirror, and onto its linked task if one is still linked
+ * (as a reconcile does for one item). Used after a write: the task follows what GitHub holds. A
+ * connection or repo removed meanwhile stores nothing, and a task unlinked, moved or deleted meanwhile
+ * gets nothing (applyToLinked finds no link). Returns the stored mirror row, `missing` with GitHub's
+ * reason, or null when nothing was stored. Provider errors are thrown to the caller.
+ */
+export async function refreshItem(deps: EngineDeps, connectionId: number, repo: string, number: number): Promise<{ item: Doc } | { missing: string } | null> {
+  const { payload, provider } = deps
+  const at = (deps.now ?? (() => new Date()))().toISOString()
+  const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
+  if (!conn) return null
+  const got = await provider.get(String(conn.accountId), repo, number)
+  if ('missing' in got) return { missing: got.reason }
+  const [ready] = await prepareBodies(payload, conn.id, [got.item], 'user')
+  const stored = await inTransaction(payload, async (req) => {
+    const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
+    if (!current || !reposOf(current).some((r) => r.fullName.toLowerCase() === repo.toLowerCase())) return null
+    return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
+  })
+  if (!stored) return null
+  await applyToLinked(payload, stored.current, stored.docs, at)
+  return stored.docs[0] ? { item: stored.docs[0] } : null
+}
+
 /** Connections of a project. */
 export const connectionsOf = (payload: Payload, project: number) => find(payload, COLLECTIONS.connections, { project: { equals: project } })

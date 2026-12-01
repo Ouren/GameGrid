@@ -14,10 +14,11 @@ import { mirrorBodyDoc } from './markdownBody'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importItems, linkTask, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importItems, linkTask, refreshItem, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
+import { bodyEditable, bodyHash, createIssue, revokeFor, saveField, setEdits, type FieldEdit, type WriteDeps } from './sync/writes'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -161,7 +162,7 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     const id = idParam(rawId, 'connection')
     await connection(payload, id)
     const body = await readBody(req)
-    if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap? }')
+    if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap?, edits? }')
     const data: Record<string, unknown> = {}
     if (body.pollSec !== undefined) {
       if (!Number.isInteger(body.pollSec) || (body.pollSec as number) < 60 || (body.pollSec as number) > 86_400) throw new HttpError('pollSec must be 60 to 86400 seconds')
@@ -169,9 +170,22 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     }
     if (body.loginMap !== undefined) data.loginMap = await parseLoginMap(payload, body.loginMap)
     let unlinked = 0
-    if (body.repos !== undefined) unlinked = (await setRepos(payload, id, parseRepos(body.repos), await profileId(payload, req))).unlinked
+    if (body.repos !== undefined) {
+      const before = await connection(payload, id)
+      const next = parseRepos(body.repos)
+      unlinked = (await setRepos(payload, id, next, await profileId(payload, req))).unlinked
+      // Repos removed: main's grant for them goes too, unless another connection with edits on uses them.
+      const kept = new Set(next.map((r) => r.repoId))
+      if (getTaskSyncRuntime()?.writer) await revokeFor(writeDeps(payload), before, reposOf(before).map((r) => r.repoId).filter((r) => !kept.has(r)))
+    }
+    let edits: { on: boolean; granted?: boolean } | undefined
+    if (body.edits !== undefined) {
+      if (typeof body.edits !== 'boolean') throw new HttpError('edits must be true or false')
+      // Turning on opens main's grant window and waits for the person.
+      edits = await setEdits(writeDeps(payload), id, body.edits)
+    }
     if (Object.keys(data).length) await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0 })
-    return json({ connection: connectionOut(await connection(payload, id)), unlinked })
+    return json({ connection: connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}) })
   })
 }
 
@@ -181,6 +195,9 @@ export function handleDeleteConnection(payload: Payload, rawId: string, req: Req
     const refused = assertSameOrigin(req)
     if (refused) return refused
     const id = idParam(rawId, 'connection')
+    const conn = await connection(payload, id)
+    // Disconnecting takes main's grant for its repos too, unless another connection with edits on uses them.
+    if (getTaskSyncRuntime()?.writer) await revokeFor(writeDeps(payload), conn, reposOf(conn).map((r) => r.repoId))
     return json(await disconnect(payload, id, await profileId(payload, req)))
   })
 }
@@ -359,7 +376,7 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
     if (!task) throw new HttpError('no such task', 404)
     const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
     const commits = await commitsForTask(payload, taskId)
-    if (!link) return json({ link: null, item: null, pulls: [], commits, willClose: [] })
+    if (!link) return json({ link: null, item: null, pulls: [], commits, willClose: [], writes: await createView(payload, task as unknown as Doc) })
     const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
     const pulls = await pullsForTask(payload, taskId)
     const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map((x) => cleanOneLine(String(x), max)).filter(Boolean) : [])
@@ -378,9 +395,115 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
         missing: Boolean(item.missing),
         body: mirrorBodyDoc(item),
       },
+      writes: item && (await writesView(payload, link, item)),
       pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
       commits,
       willClose: [...commits.filter((c) => c.closes).map((c) => `commit ${c.oid.slice(0, 7)}`), ...pulls.filter((p) => p.closes).map((p) => `${p.repo}#${p.number}`)],
     })
+  })
+}
+
+// ---- GitHub issue writes (design revision 7) ------------------------------------------------------------
+
+/** The write pieces: the sync runtime's provider and main's writer. */
+function writeDeps(payload: Payload): WriteDeps {
+  const rt = runtime()
+  return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
+}
+
+/** What the task page needs to edit a linked issue: whether it can, and the values it edits from. */
+async function writesView(payload: Payload, link: Doc, item: Doc) {
+  const conn = await connection(payload, Number(link.connection)).catch(() => null)
+  const rt = getTaskSyncRuntime()
+  const why = !conn || conn.mode !== 'two-way' ? 'no-grant' : !rt?.writer ? 'stopped' : null
+  const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x)) : [])
+  return {
+    canWrite: why ? { ok: false, why } : { ok: true },
+    bodyEditable: bodyEditable(item),
+    // The values an edit starts from: as shown, and for a description a hash of it (never its text).
+    began: {
+      title: cleanOneLine(String(item.title ?? ''), 256),
+      body: bodyHash(String(item.bodyMarkdown ?? '')),
+      state: { state: item.state === 'closed' ? 'closed' : 'open', stateReason: item.state === 'closed' ? cleanOneLine(String(item.stateReason ?? ''), 40) || 'completed' : null },
+      labels: list(item.labels).map((x) => cleanOneLine(x, 50)),
+      assignees: list(item.assignees).map((x) => cleanOneLine(x, 39)),
+    },
+  }
+}
+
+/** For an unlinked task: whether it can be created on GitHub, and a create left unanswered (§3.4). */
+async function createView(payload: Payload, task: Doc) {
+  const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+  if (!conn) return null
+  const pending = (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as { task: number; repo: string; at: string }[]) : []).find((p) => p.task === task.id)
+  const rt = getTaskSyncRuntime()
+  return {
+    canWrite: conn.mode !== 'two-way' ? { ok: false, why: 'no-grant' } : !rt?.writer ? { ok: false, why: 'stopped' } : { ok: true },
+    repos: reposOf(conn).map((r) => r.fullName),
+    createPending: pending ? { repo: pending.repo, at: pending.at, issuesUrl: `https://github.com/${pending.repo}/issues` } : null,
+  }
+}
+
+const FIELDS = new Set(['title', 'body', 'state', 'labels', 'assignees'])
+
+/** A page's edit, checked strictly: the contract checks the values again before main sees them. */
+function parseEdit(v: unknown): FieldEdit {
+  if (!isObj(v) || typeof v.field !== 'string' || !FIELDS.has(v.field)) throw new HttpError('expected { field, value, began }')
+  switch (v.field) {
+    case 'title':
+      if (typeof v.value !== 'string' || typeof v.began !== 'string') throw new HttpError('a title is text')
+      return { field: 'title', value: v.value, began: v.began }
+    case 'body':
+      if ((v.value !== null && !isObj(v.value)) || typeof v.began !== 'string') throw new HttpError('a description is a document')
+      return { field: 'body', value: v.value as never, began: v.began }
+    case 'state': {
+      const b = v.began
+      if ((v.value !== 'open' && v.value !== 'closed') || !isObj(b) || (b.state !== 'open' && b.state !== 'closed')) throw new HttpError('a state is open or closed')
+      if (v.reason !== undefined && v.reason !== 'completed' && v.reason !== 'not_planned') throw new HttpError('a close is completed or not planned')
+      return { field: 'state', value: v.value, reason: v.reason === 'not_planned' ? 'not_planned' : 'completed', began: { state: b.state, stateReason: typeof b.stateReason === 'string' ? b.stateReason : null } }
+    }
+    default:
+      if (typeof v.element !== 'string' || typeof v.present !== 'boolean' || typeof v.began !== 'boolean') throw new HttpError('expected { element, present, began }')
+      if (v.field === 'assignees' && !LOGIN.test(v.element)) throw new HttpError('not a GitHub login')
+      return { field: v.field as 'labels' | 'assignees', element: v.element, present: v.present, began: v.began }
+  }
+}
+
+/** POST /runtime/tasks/:id/github/save — one edit of the linked issue, confirmed in main's window (waits up to 10 minutes). */
+export function handleGithubSave(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const edit = parseEdit(await readBody(req))
+    return json(await saveField(writeDeps(payload), taskId, edit, await profileId(payload, req)))
+  })
+}
+
+/** POST /runtime/tasks/:id/github/create — { repo, anyway? }: creates the task's issue, confirmed in main's window. */
+export function handleGithubCreate(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const body = await readBody(req)
+    if (!isObj(body) || typeof body.repo !== 'string' || !isRepoName(body.repo)) throw new HttpError('expected { repo, anyway? }')
+    return json(await createIssue(writeDeps(payload), taskId, body.repo, { anyway: body.anyway === true, profileId: await profileId(payload, req) }))
+  })
+}
+
+/** POST /runtime/tasks/:id/github/use-github — the conflict prompt's Use GitHub's: the task takes what GitHub holds now. */
+export function handleGithubUseGithub(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+    if (!link) throw new HttpError('This task is not linked to an issue.', 404)
+    const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 })) as unknown as Doc
+    const rt = runtime()
+    const result = await refreshItem({ payload, provider: rt.provider, accounts: rt.accounts }, Number(link.connection), String(item.repo), Number(item.number))
+    if (result && 'item' in result) return json({ kind: 'saved', github: {} })
+    return json({ kind: 'not-sent', reason: result && 'missing' in result ? 'not-found' : 'offline' })
   })
 }
