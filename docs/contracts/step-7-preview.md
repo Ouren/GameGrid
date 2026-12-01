@@ -1,5 +1,7 @@
 # Step 7 contract: previews in the app (GLB with Three.js, sprites with PixiJS)
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/preview.md](../architecture/preview.md), [docs/architecture/runtime.md](../architecture/runtime.md). Where they differ, the code and the architecture page win.
+
 The lead owns this file; propose changes to the lead, don't edit it. Branch: `v1/step-7-preview`. Installed: @mantine/core and hooks 9.8.2, three 0.187.0, @react-three/fiber 9.8.2, @react-three/drei 10.7.9, pixi.js 8.23.0, @playwright/test 1.65.1 (dev), @types/three. No other installs; ask the lead.
 
 Read first: `docs/areas/rendering.md`, `docs/areas/ux-ui.md`, `docs/contracts/step-5-analysis.md` (FileAccess, file-metadata), `docs/contracts/step-6-engine.md` (Godot/GameMaker metadata), `electron/main.ts`.

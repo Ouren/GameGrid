@@ -1,5 +1,7 @@
 # UX/UI theme and colour system (design spec)
 
+> **Status (2026-11-30): partly built.** The shipped theme is `src/prefs/theme.ts` ([docs/architecture/prefs-and-profiles.md](../architecture/prefs-and-profiles.md)). Treat the values here as the original proposal; the code wins.
+
 Status: **proposal** for the UX/UI area. Nothing here is implemented; the lead decides when. Companion to `docs/areas/ux-ui.md` (sections 1, 5.7, 8). Targets Mantine 9, WCAG 2.2 AA (text 4.5:1, UI parts and graphics 3:1). No new packages. Colour is never the only signal.
 
 All contrast ratios below were computed with the WCAG relative-luminance formula, not estimated.

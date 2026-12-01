@@ -2,6 +2,8 @@
 
 This describes what GameGrid 1.0 ships. The planning text of 2026-11-23 that stood here, with its research notes, is in the git history of this file.
 
+How the code is built, segment by segment (files, data flow, limits, tests), is in the architecture map: [architecture/README.md](architecture/README.md).
+
 ## 1. What GameGrid is
 
 An MIT-licensed production tracker for game teams: a **Windows desktop app** for **one person per computer**, local-first, that indexes and shows the user's own folders. It has no hosted server, no GameGrid account and no cloud service, and it doesn't sync between computers.

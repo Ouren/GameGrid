@@ -8,7 +8,7 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-11-
 |---|---|
 | **1.0.0** | Published 2026-11-30 (tag `v1.0.0`). Windows only, GitHub read-only. |
 | **1.0.1** | Fixes on `main`: a GitHub issue body over 40,000 characters no longer stops a repo's task sync; a dragged panel no longer snaps back on a busy machine; the Overview no longer misses a change between two identical scans; GraphQL is turned off. Not released yet: the release workflow builds installers only for `vN.0.0` tags. |
-| **1.1** | In progress: two-way GitHub issue sync (issue writes and assignees; comments if ready) and git reads in a separate child process. |
+| **1.1** | In progress: GitHub issue writes, online only, each confirmed in the app's window (title, body, state, labels, assignees). Git reads in a separate child process are done. |
 | **1.1.1** | Audio files (analysis, waveform and player), in progress. |
 
 ## Blockers and gates
@@ -25,6 +25,7 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-11-
 | The **default application menu** in the packaged app | Ctrl+W closed the app while flying the camera; reload and DevTools shouldn't be reachable. | Copy, paste, undo, zoom and F11 still work | Never for reload and DevTools |
 | **GitHub Projects** in 1.1 | Owner decision: focus on issues first. | Issues only | After 1.1 |
 | **Projects owned by a personal account** | GitHub Apps can't reach them; only organisation-owned Projects are possible. | Move the board to an organisation | GitHub changes its App permissions |
+| An **offline outbox for GitHub writes** (queued changes, crash-safe exactly-once sending, standing approvals, held and barred lists) | Owner decision for 1.1: too much work and risk for the benefit. | Online only, one confirmed write at a time | A real need for offline editing of linked issues |
 | **Automatic conflict resolution** ("GitHub wins" or "GameGrid wins") | It would overwrite someone's change silently. | The app asks the person | Never |
 | **`npx` in the packaging script** | It lost arguments and downloaded its own copy of electron-builder. | `node` runs the installed electron-builder directly | Never |
 | A **single Payload transaction per GitHub sync page** | One oversized issue failed the whole page, every pass. | Items save one by one when a page is refused | Never |

@@ -1,5 +1,7 @@
 # Area: Rendering (in-app preview runtime)
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/preview.md](../architecture/preview.md). Where they differ, the code and the architecture page win.
+
 Owner session: Rendering. Status: design only, no code. Source of truth: `docs/context.md` (copy of `gamegrid-context-package.md`, 2026-11-23) and `.claude/plans/v1-loop-runbook.md`.
 
 Rendering draws what other areas have already decoded. It never reads files from disk, never parses source formats, and never touches code files. It gets ready-to-draw data from the 3D Files and 2D Files areas through the interfaces in section 3.

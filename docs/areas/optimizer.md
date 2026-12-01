@@ -1,5 +1,7 @@
 # Area: Optimizer (asset optimization and app performance)
 
+> **Status (2026-11-30): not built in 1.0.** These are design notes only.
+
 Status: design notes, written before the scaffold exists. No code yet. Where a license or behavior is marked **unverified**, check it before the step that depends on it.
 
 ## 1. Scope

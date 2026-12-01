@@ -1,5 +1,7 @@
 # Step 8 contract: local git and the GitHub adapter (polling)
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/git-and-github.md](../architecture/git-and-github.md). Where they differ, the code and the architecture page win.
+
 The lead owns this file. Branch: `v1/step-8-and-ux` (shared with the UX backlog wave; see `.claude/plans/v1-ux-backlog.md`). Installed: isomorphic-git 1.44.19 (MIT). No other installs. Brief: `docs/areas/connections-online.md`.
 
 ## Ownership in this wave (all sessions share one checkout)

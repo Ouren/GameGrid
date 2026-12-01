@@ -1,5 +1,7 @@
 # Area: Engine-specific File Types
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/engine.md](../architecture/engine.md), [docs/architecture/analysis.md](../architecture/analysis.md). Where they differ, the code and the architecture page win.
+
 Status: design note, nothing built yet.
 Sources: `gamegrid-context-package.md` (sections 2, 3, 5 T7, 6, 9) and `.claude/plans/v1-loop-runbook.md` (steps 6 and 7).
 Anything marked **(unverified)** must be checked before code depends on it.
