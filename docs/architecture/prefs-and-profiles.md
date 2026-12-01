@@ -60,7 +60,7 @@ Per-profile preferences (theme, density, motion, file browser, saved views, high
 - **Motion.** Values are `system`/`reduce`/`allow` and the attribute is `data-motion`, not `reduce: system|on|off` and `data-reduce-motion`.
 - **Saving.** No 250 ms debounce: each change is sent at once through the save queue. Only panel sizes (400 ms in `SplitPane.tsx`) and fly speed delay their own save.
 - **Versioning.** `PREFS_VERSION` is 1 and there are no migrations, backups or `.corrupt` files; bad values silently fall back to defaults with no load report.
-- **Export and import.** Proposed: a file through a save dialog, a 256 KB limit, a preview with Replace or Merge, and a backup first. Built (`src/components/app/SettingsForm.tsx`, section "Export and import"): the current document shown as JSON text to copy, and a text box to paste one; Import calls `replaceAll()`, which replaces everything and resets invalid values to their defaults. Pasted text over 200,000 characters is imported as `{}`, so it resets every preference to its default. "Reset everything" also calls `replaceAll({})`, with no confirmation (its tooltip says so).
+- **Export and import.** Proposed: a file through a save dialog, a 256 KB limit, a preview with Replace or Merge, and a backup first. Built (`src/components/app/SettingsForm.tsx`, section "Export and import"): the current document shown as JSON text to copy, and a text box to paste one; Import reads the text with `readSettingsImport()` (`src/prefs/importSettings.ts`). It refuses text over 200,000 characters, text that is not a settings document and a result over the 64 KB profile limit, and then changes nothing. Otherwise `replaceAll()` replaces everything and resets invalid values to their defaults. "Reset everything" asks for confirmation before it calls `replaceAll({})`.
 - Section 13 of that doc (profile switch can drop a delayed change) still matches the code: `ggFlushPrefs` runs only on window close.
 
 ## Known gaps
@@ -68,7 +68,6 @@ Per-profile preferences (theme, density, motion, file browser, saved views, high
 - A switch or new profile reloads the page without flushing delayed writers (see above).
 - An OS sign-out or shutdown may lose a change made just before (ux-ui-settings.md §13).
 - `PATCH` replaces the whole document, so if two windows save at once, the last one wins **(unverified whether more than one window can exist)**.
-- Importing more than 200,000 characters silently becomes a reset to defaults, not a refusal (`SettingsForm.tsx`).
 
 ## Related docs
 

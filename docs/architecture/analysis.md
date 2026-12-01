@@ -38,7 +38,7 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 | `stl` | stl | `format`, `triangles`, `vertices`, `bounds` | `stl`, `high-poly` | No |
 | `ply` | ply | `format`, `elements`, `vertices`, `faces`, `triangles`, `bounds`, `hasColors`, `hasNormals`, `hasUVs` | `ply`, `high-poly` | No |
 | `godot` (2) | tscn, tres | `kind`, `nodeCount`, `rootType`, `nodeTypes`, `extResources`, `subResourceTypes`, `embeddedCodeSkipped`; optional `format`, `uid`, `resourceType`, `scriptClass`, `mapNodes`, `funcGodot`, `truncated` | `godot`, `godot-scene` or `godot-resource`, `has-mesh`, `has-sprite`, `animated`, `material` | No |
-| `gamemaker` | yy, yyp | `name`, `resourceType`; sprite: `frames`, `frameFiles`, `width`, `height`, `playbackSpeed`, origin fields; room: `layers`, `instances`; object: `sprite`, `parent`, `events`; project: `resources` | `gamemaker`, `gm-sprite`, `gm-room`, `gm-object`, `gm-project`, `animated` | No |
+| `gamemaker` (2) | yy (`notApplicable` unless it starts like JSON), yyp | `name`, `resourceType`; sprite: `frames`, `frameFiles`, `width`, `height`, `playbackSpeed`, origin fields; room: `layers`, `instances`; object: `sprite`, `parent`, `events`; project: `resources` | `gamemaker`, `gm-sprite`, `gm-room`, `gm-object`, `gm-project`, `animated` | No |
 | `unreal` | uasset (not umap) | `supported`, versions, `packageName`, `packageFlags`, `names`, `imports`, `exports`, `assetClass`, `importClasses`, `textureRefs` | `unreal`, one `ue-*` class tag from `unrealClassTag()`, or `unreal-unsupported-version` | No |
 | `video` | mp4, m4v, mov, webm | `container`, `durationS`, `width`, `height`, `fps`, `codec`, `hasAudio` | `video`, `has-audio` | No |
 | `quake-map` (3) | map | `kind: 'quake-map'`, `format`, `variant`, entity/brush/face counts, `textures` and more (`QuakeMapMetadata` in `src/engine/quake/analyze.ts`); or `tooLarge` / `tooComplex` | `quake`, `quake-map`, `quake-standard`, `valve220`, `<variant>-map`, `has-player-start`, `has-brush-entities`, `has-patches`, `has-linked-groups`, `uses-wad` | Yes: drawn at 512 px in the worker, scaled to 256 px |
@@ -90,7 +90,6 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 
 ## Known gaps
 
-- A `.yy` that is not JSON (a Bison grammar, say) is not `notApplicable`: `gamemaker.ts` stores a row with `metadata.skipped` and no tags.
 - `gltf.ts` checks only that images exist; it never reads pixels. A missing image goes into `missingImages`; a missing buffer is an error.
 - glTF and FBX `bounds` are mesh-local: node transforms, skinning and unit scale are not applied (comments in `gltf.ts`, `fbx.ts`).
 - `.umap` files have no analyzer.
