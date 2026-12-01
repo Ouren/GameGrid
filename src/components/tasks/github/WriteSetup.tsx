@@ -16,7 +16,8 @@ interface Props {
   permission: 'ok' | 'missing' | null
   /** The App's settings page on GitHub, for adding the permission. */
   appSettingsUrl?: string
-  repos: readonly { fullName: string; visibility: Visibility }[]
+  /** Who can read each repo is said where it is known; GameGrid's window always says it. */
+  repos: readonly { fullName: string; visibility?: Visibility }[]
   allowed: boolean
   /** "Stop all writing" is on: nothing can be sent, whatever was allowed. */
   stopped?: boolean
@@ -26,15 +27,16 @@ interface Props {
   busy?: 'check' | 'grant' | 'off' | null
   /** Why the last step didn't work, in our words. */
   problem?: string | null
-  onCheck: () => void
+  /** Left out where there is no check of its own: GameGrid's window and the first save say what is missing. */
+  onCheck?: () => void
   onAllow: () => void
   onTurnOff: () => void
 }
 
 export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped, reread, busy, problem, onCheck, onAllow, onTurnOff }: Props) {
   const id = useId()
-  const quiet = (what: () => void) => () => {
-    if (!busy) what()
+  const quiet = (what?: () => void) => () => {
+    if (!busy) what?.()
   }
   const off = { 'aria-disabled': !!busy || undefined, 'data-disabled': !!busy || undefined }
   const state = stopped ? 'All writing to GitHub is stopped.' : allowed ? 'Edits to GitHub are allowed for this connection.' : 'GameGrid only reads from GitHub.'
@@ -45,6 +47,7 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped
         Allow edits to GitHub
       </Title>
       <Text size="sm">Each change is saved to GitHub while you’re online, after you confirm it in GameGrid’s own window. Nothing is queued or sent later.</Text>
+      {onCheck ? null : <Text size="sm">Your GitHub App needs “Issues: read and write”.</Text>}
       <Text size="sm" fw={600}>
         {state}
       </Text>
@@ -53,7 +56,8 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped
           {repos.map((r) => (
             <li key={r.fullName}>
               <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-                {r.fullName}. {VISIBILITY_TEXT[r.visibility]}
+                {r.fullName}
+                {r.visibility ? `. ${VISIBILITY_TEXT[r.visibility]}` : ''}
               </Text>
             </li>
           ))}
@@ -82,14 +86,16 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped
       ) : null}
 
       <Group gap="xs" align="flex-start">
-        <Button variant="default" {...off} onClick={quiet(onCheck)}>
-          {permission ? 'Check again' : 'Check permissions'}
-        </Button>
+        {onCheck ? (
+          <Button variant="default" {...off} onClick={quiet(onCheck)}>
+            {permission ? 'Check again' : 'Check permissions'}
+          </Button>
+        ) : null}
         {allowed ? (
           <Button variant="default" {...off} onClick={quiet(onTurnOff)}>
             Stop allowing edits
           </Button>
-        ) : permission === 'ok' && repos.length ? (
+        ) : (permission === 'ok' || !onCheck) && repos.length ? (
           <ConfirmButton waiting={busy === 'grant'} why={busy && busy !== 'grant' ? 'Wait for the other step to finish.' : null} onConfirm={onAllow} />
         ) : null}
       </Group>

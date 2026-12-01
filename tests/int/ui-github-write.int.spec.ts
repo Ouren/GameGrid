@@ -8,6 +8,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { MAX_ASSIGNEES, PeoplePicker } from '@/components/tasks/github/PeoplePicker'
 import { ConflictPrompt, type Conflict } from '@/components/tasks/github/ConflictPrompt'
+import { IssueCreate, IssueEdit, rebased, textHash } from '@/components/tasks/github/IssueWrites'
+import { bodyHash } from '@/tasks/sync/writes'
 import { ConfirmButton, MayExist, SaveResult } from '@/components/tasks/github/writeParts'
 import { notSentText } from '@/components/tasks/github/writeText'
 import { WriteSetup } from '@/components/tasks/github/WriteSetup'
@@ -244,5 +246,79 @@ describe('WriteSetup', () => {
     expect(status()).toContain('3 of 40')
     await click(button('Stop allowing edits'))
     expect(onTurnOff).not.toHaveBeenCalled()
+  })
+})
+
+const linked = { canWrite: { ok: true as const }, bodyEditable: { ok: false as const, why: 'cut' as const }, began: { title: 'Old', body: 'h', state: { state: 'open' as const, stateReason: null }, labels: ['bug'], assignees: [] } }
+
+/** Our routes, answering in turn; every posted body is kept. */
+function routes(...answers: SaveAnswer[]) {
+  const posted: { url: string; body: unknown }[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    posted.push({ url, body: JSON.parse(String(init.body)) })
+    return new Response(JSON.stringify(answers.shift()), { status: 200 })
+  })
+  return posted
+}
+const type = (input: HTMLInputElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+const settle = () => act(() => new Promise((r) => setTimeout(r, 20)))
+const labelled = (label: string) => [...host.querySelectorAll('label')].find((l) => l.textContent === label)!.control as HTMLInputElement
+
+describe('the task’s GitHub section writing', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('hashes a description the way the server does', async () => {
+    expect(await textHash('Héllo\n- one')).toBe(bodyHash('Héllo\n- one'))
+    expect(await rebased({ field: 'body', value: {}, began: 'x' }, { kind: 'text', text: 'new' })).toEqual({ field: 'body', value: {}, began: bodyHash('new') })
+    expect(await rebased({ field: 'title', value: 'a', began: 'b' }, { kind: 'present', present: true })).toBeNull()
+  })
+
+  it('saves one field from the value it began at, and after a conflict sends mine from the value shown', async () => {
+    const posted = routes({ kind: 'conflict', field: 'title', mine: { kind: 'text', text: 'Mine' }, github: { kind: 'text', text: 'Theirs' } }, { kind: 'saved', github: {} })
+    const onChanged = vi.fn()
+    await draw(React.createElement(IssueEdit, { taskId: 7, writes: linked, body: null, issueUrl: null, onChanged }))
+    await type(labelled('Issue title'), 'Mine')
+    // A sync while typing moves the shown value, not what the edit began from.
+    await draw(React.createElement(IssueEdit, { taskId: 7, writes: { ...linked, began: { ...linked.began, title: 'Moved' } }, body: null, issueUrl: null, onChanged }))
+    await click(button('Continue to confirm…'))
+    await settle()
+    expect(posted[0]).toEqual({ url: '/runtime/tasks/7/github/save', body: { field: 'title', value: 'Mine', began: 'Old' } })
+    expect(onChanged).not.toHaveBeenCalled()
+    await click(named('Send mine'))
+    await settle()
+    expect(posted[1]!.body).toEqual({ field: 'title', value: 'Mine', began: 'Theirs' })
+    expect(onChanged).toHaveBeenCalled()
+    expect(all('tw-conflict')).toHaveLength(0)
+  })
+
+  it('keeps what was typed when nothing was sent', async () => {
+    routes({ kind: 'not-sent', reason: 'offline' })
+    await draw(React.createElement(IssueEdit, { taskId: 7, writes: linked, body: null, issueUrl: null, onChanged: vi.fn() }))
+    await type(labelled('Issue title'), 'Mine')
+    await click(button('Continue to confirm…'))
+    await settle()
+    expect(labelled('Issue title').value).toBe('Mine')
+    expect(status()).toContain('Not saved: you’re offline.')
+  })
+
+  it('does not clear a typed label that is already on the issue, and says why it can’t be added', async () => {
+    await draw(React.createElement(IssueEdit, { taskId: 7, writes: linked, body: null, issueUrl: null, onChanged: vi.fn() }))
+    await type(labelled('Add a label from the repository'), 'bug')
+    expect(labelled('Add a label from the repository').value).toBe('bug')
+    expect(text()).toContain('Already on the issue.')
+  })
+
+  it('creates again only with “Create anyway” when a create was left unanswered', async () => {
+    const posted = routes({ kind: 'saved', github: {}, issue: { number: 3, url: 'https://github.com/studio/game/issues/3' } })
+    const createPending = { repo: 'studio/game', at: '2026-01-02T03:04:00.000Z', issuesUrl: 'https://github.com/studio/game/issues' }
+    await draw(React.createElement(IssueCreate, { taskId: 7, writes: { canWrite: { ok: true }, repos: ['studio/game'], createPending }, onChanged: vi.fn() }))
+    expect(button('Continue to confirm…')).toBeUndefined()
+    await click(button('Create anyway: continue to confirm…'))
+    await settle()
+    expect(posted).toEqual([{ url: '/runtime/tasks/7/github/create', body: { repo: 'studio/game', anyway: true } }])
   })
 })

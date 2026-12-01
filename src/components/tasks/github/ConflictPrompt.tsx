@@ -109,7 +109,7 @@ export function ConflictPrompt({ conflict, onChoose, busy, time }: Props) {
       <Text size="xs">{RACE_NOTE}</Text>
       <Group gap="xs">
         {button('send-mine', 'Send mine: continue to confirm…', 'Replaces GitHub’s value, which is kept in the change log.', 'filled')}
-        {button('use-github', 'Use GitHub’s', 'The task takes GitHub’s value. Yours is kept in the change log.', 'default')}
+        {button('use-github', 'Use GitHub’s', 'The task takes GitHub’s value, and yours is dropped.', 'default')}
         {button('cancel', 'Cancel', 'Nothing changes. Your change stays in the form.', 'subtle')}
       </Group>
       <div role="status">{busy ? <Text size="sm">{busy === 'send-mine' ? WAITING_TEXT : 'Working…'}</Text> : null}</div>

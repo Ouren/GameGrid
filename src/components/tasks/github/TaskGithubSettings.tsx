@@ -16,6 +16,7 @@ import { useGithubStatus } from '@/components/app/useGithubStatus'
 import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
+import { WriteSetup } from './WriteSetup'
 import { REPO_MAX, connectionStateText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
@@ -315,6 +316,19 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   const disconnectButton = useReturnFocus(confirming)
   const state = connectionStateText(conn)
 
+  const [allowing, setAllowing] = useState<'grant' | 'off' | null>(null)
+  const [allowProblem, setAllowProblem] = useState<string | null>(null)
+  /** Turning on opens GameGrid's own window and waits for the person there. */
+  const setEdits = async (on: boolean) => {
+    setAllowing(on ? 'grant' : 'off')
+    setAllowProblem(null)
+    const r = await apiSend<{ connection: TaskConnection; edits?: { on: boolean; granted?: boolean } }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { edits: on }, 'GameGrid could not change this. Try again.')
+    setAllowing(null)
+    if (!r.ok) return setAllowProblem(r.error)
+    if (on && !r.doc.edits?.on) setAllowProblem('Edits are not allowed. Nothing changed.')
+    onChange(r.doc.connection)
+  }
+
   const syncNow = async () => {
     setSyncing(true)
     setMsg(null)
@@ -379,6 +393,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
           </Button>
         </Group>
       )}
+      <WriteSetup permission={null} repos={conn.repos} allowed={conn.mode === 'two-way'} busy={allowing} problem={allowProblem} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
       <Group gap="xs">
         <Button type="button" size="compact-md" loading={syncing} disabled={!conn.repos.length} data-testid="tgh-sync-now" onClick={() => void syncNow()}>
           Sync now
