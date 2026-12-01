@@ -9,6 +9,7 @@ import { GitRepos } from '@/components/app/GitRepos'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { currentProject } from '@/components/app/serverHelpers'
+import { ShortPath } from '@/components/app/ShortPath'
 import { SourceProject } from '@/components/app/SourceProject'
 import config from '@/payload.config'
 import { currentOs } from '@/storage/paths'
@@ -51,7 +52,7 @@ export default async function SourcesPage() {
               return (
                 <TableTr key={s.id} data-testid="source-row">
                   <TableTd>{s.name}</TableTd>
-                  <TableTd>{maps[os] ?? 'not set for this OS'}</TableTd>
+                  <TableTd>{maps[os] ? <ShortPath path={maps[os]} /> : 'not set for this OS'}</TableTd>
                   <TableTd>
                     <SourceProject sourceId={String(s.id)} sourceName={s.name} projectId={projectOf(s.project)} projects={projects} />
                   </TableTd>

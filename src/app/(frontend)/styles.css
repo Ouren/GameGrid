@@ -270,6 +270,26 @@ main .mantine-Table-th {
   background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
 }
 
+/* A long path is cut in the middle: its start shrinks with an ellipsis, its last two parts stay. */
+.gg-path {
+  display: flex;
+  max-width: 460px;
+  min-width: 0;
+}
+
+.gg-path-head {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gg-path-tail {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 /* A destructive action reads as red text, set apart from the buttons beside it. */
 .gg-danger {
   color: var(--mantine-color-red-text);
