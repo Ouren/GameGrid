@@ -67,6 +67,12 @@ describe('task helpers', () => {
   it('words the change log and server errors, and refuses a colour that is not #rrggbb', () => {
     expect(changeText({ id: 1, at: '', who: null, field: 'assignees', from: [], to: [2, 9] }, options)).toBe('Changed assignees from nothing to Bo, #9')
     expect(changeText({ id: 2, at: '', who: null, field: 'description', from: null, to: null }, options)).toBe('Edited the description')
+    // Writes to a linked issue read as sentences, never as stored JSON.
+    expect(changeText({ id: 3, at: '', who: null, field: 'github:title', from: { value: { title: 'Old' } }, to: { value: { kind: 'text', text: 'New' } } }, options)).toBe('Saved the title to GitHub: New (it replaced: Old)')
+    expect(changeText({ id: 4, at: '', who: null, field: 'github:labels:a:b', from: { value: { labels: [] } }, to: { value: { kind: 'present', present: true } } }, options)).toBe('Saved to GitHub: label “a:b” added')
+    expect(changeText({ id: 5, at: '', who: null, field: 'github:state:mine-kept', from: null, to: { value: { kind: 'state', state: 'closed', stateReason: 'not_planned' } } }, options)).toBe('Used GitHub’s open or closed state. Yours, not sent, was: closed as won’t do')
+    expect(changeText({ id: 6, at: '', who: null, field: 'github:body:unsure', from: null, to: { value: { kind: 'text', text: '' } } }, options)).toBe('Sent the description to GitHub and got no answer. Yours was: (empty)')
+    expect(changeText({ id: 7, at: '', who: null, field: 'github-created', from: null, to: { repo: 'studio/game', number: 3 } }, options)).toBe('Created issue studio/game#3 on GitHub')
     expect(readError({ errors: [{ message: 'Invalid', data: { errors: [{ path: 'title', message: 'Too long.' }] } }] }, 'x')).toEqual({ error: 'Too long.', fieldErrors: { title: 'Too long.' } })
     expect(safeColor('red;background:url(x)')).toBeNull()
   })

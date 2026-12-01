@@ -467,7 +467,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
       <Title ref={heading} tabIndex={-1} order={3} size="h4" id="tgh-h" mb="xs" data-testid="tgh-heading">
         GitHub issues for {projectName}
       </Title>
-      <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It never writes to GitHub.</Hint>
+      <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It changes an issue only if you allow edits, and only after you confirm each change.</Hint>
       {error ? (
         <Group gap="xs" align="center">
           <Text size="sm" c="red" role="alert" data-testid="tgh-load-error">

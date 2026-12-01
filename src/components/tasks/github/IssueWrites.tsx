@@ -168,6 +168,8 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
                   {p}
                 </Text>
                 <ConfirmButton
+                  variant="default"
+                  quiet
                   waiting={waitingFor === `${field}:${p}`}
                   why={disabled && waitingFor !== `${field}:${p}` ? BUSY : null}
                   label={`Remove “${p}”: continue to confirm…`}
@@ -195,7 +197,7 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
             if (element && !has && !disabled) add()
           }}
         />
-        <ConfirmButton waiting={waitingFor === `${field}:add`} why={waitingFor === `${field}:add` ? null : disabled ? BUSY : !element ? 'Type a label first.' : has ? 'Already on the issue.' : null} label="Add label: continue to confirm…" onConfirm={add} />
+        <ConfirmButton variant="default" quiet={disabled} waiting={waitingFor === `${field}:add`} why={waitingFor === `${field}:add` ? null : disabled ? BUSY : !element ? 'Type a label first.' : has ? 'Already on the issue.' : null} label="Add label: continue to confirm…" onConfirm={add} />
       </Group>
     </Stack>
   )
@@ -285,7 +287,7 @@ export function IssueEdit({ taskId, connection, repo, writes, body, issueUrl, on
             if (e.key === 'Enter') e.preventDefault()
           }}
         />
-        {title && title.value !== title.began ? <ConfirmButton waiting={key === 'title' && write.waiting} why={key !== 'title' && disabled ? BUSY : !title.value.trim() ? 'A title can’t be empty.' : null} onConfirm={() => run('title', { field: 'title', value: title.value, began: title.began })} /> : null}
+        {title && title.value !== title.began ? <ConfirmButton quiet={key !== 'title' && disabled} waiting={key === 'title' && write.waiting} why={key !== 'title' && disabled ? BUSY : !title.value.trim() ? 'A title can’t be empty.' : null} onConfirm={() => run('title', { field: 'title', value: title.value, began: title.began })} /> : null}
       </Group>
 
       <Group gap="xs" align="flex-end">

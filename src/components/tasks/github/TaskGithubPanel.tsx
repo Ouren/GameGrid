@@ -93,7 +93,7 @@ function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: num
           ) : null}
         </Group>
       ) : null}
-      <Hint>The title, description, open or closed state and matched assignees come from GitHub. Priority, due date, labels, milestone and linked files stay yours.</Hint>
+      <Hint>The title, description, open or closed state and matched assignees come from GitHub. Priority, due date, GameGrid’s own labels, milestone and linked files stay yours.</Hint>
       {data.writes && 'began' in data.writes && item && !item.missing ? <IssueEdit taskId={taskId} connection={link.connection} repo={item.repo} writes={data.writes as LinkedWrites} body={item.body} issueUrl={item.url} onChanged={onChanged} /> : null}
       {data.willClose.length ? (
         <Text size="sm" data-testid="tgh-will-close">
