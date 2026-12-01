@@ -270,6 +270,44 @@ main .mantine-Table-th {
   background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
 }
 
+/* Number tiles (Overview): the count above its label. The label stays first in the page's text, so a screen
+   reader says "Overdue: 1". */
+.gg-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.gg-tile {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 6px;
+  background: var(--gg-panel);
+}
+
+.gg-tile-label {
+  font-size: 12px;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-tile-count {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-mantine-color-scheme='light'] .gg-tile-alert .gg-tile-count {
+  color: #b42318;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-tile-alert .gg-tile-count {
+  color: #ff9b91;
+}
+
 /* Due dates: overdue and due-soon stand out. The words "Overdue" and "Due soon" are always in the text. */
 .gg-due-overdue,
 .gg-due-soon {

@@ -30,17 +30,22 @@ export function MyTasksCard({ buckets }: { buckets: MyBuckets }) {
           My tasks
         </Title>
       </Group>
-      <Group gap="lg">
+      <div className="gg-tiles">
         {BUCKETS.map((b) => (
-          <Text key={b.key} size="sm" data-testid={`my-tasks-count-${b.key}`}>
-            <span aria-hidden="true">{b.glyph} </span>
-            {b.title}: <strong>{buckets[b.key].count}</strong>
-          </Text>
+          <div key={b.key} className={`gg-tile${b.key === 'overdue' && buckets[b.key].count > 0 ? ' gg-tile-alert' : ''}`} data-testid={`my-tasks-count-${b.key}`}>
+            <span className="gg-tile-label">
+              <span aria-hidden="true">{b.glyph} </span>
+              {b.title}:
+            </span>{' '}
+            <strong className="gg-tile-count">{buckets[b.key].count}</strong>
+          </div>
         ))}
+      </div>
+      <Text size="sm" mt="xs">
         <Link className="gg-link" href="/tasks/mine">
           Open My tasks
         </Link>
-      </Group>
+      </Text>
     </section>
   )
 }
