@@ -52,6 +52,23 @@ describe('when Send counts', () => {
     expect(t.g.mayConfirm(true)).toBe(true)
   })
 
+  // Electron's input-event names a press rawKeyDown or keyDown (seen in the packaged app).
+  it.each(['Enter', ' '])('after %j pressed as a rawKeyDown and released', (key) => {
+    const t = shown()
+    t.g.key('rawKeyDown', key, false)
+    t.g.key('char', key, false)
+    t.g.key('keyUp', key, false)
+    expect(t.g.mayConfirm(true)).toBe(true)
+  })
+
+  it('a rawKeyDown Tab starts the second over', () => {
+    const t = shown()
+    t.g.key('rawKeyDown', 'Tab', false)
+    t.g.key('keyUp', 'Tab', false)
+    t.press('Enter')
+    expect(t.g.mayConfirm(true)).toBe(false)
+  })
+
   it('not while the key is still down, nor for a held key repeating', () => {
     const t = shown()
     t.g.key('keyDown', 'Enter', false)

@@ -8,7 +8,9 @@
 const FLAGS = String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`
 /** A variation selector where emoji use one: after a pictograph, or inside a keycap. */
 const EMOJI_SELECTOR = String.raw`(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]|(?<=[#*0-9])\uFE0F(?=\u20E3)`
-const ALLOWED = new RegExp(`${FLAGS}|${EMOJI_SELECTOR}`, 'gu')
+/** A zero-width joiner where emoji use one: between two pictographs, the first with its selector or skin tone. */
+const EMOJI_JOINER = String.raw`(?<=\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)\u200D(?=\p{Extended_Pictographic})`
+const ALLOWED = new RegExp(`${FLAGS}|${EMOJI_SELECTOR}|${EMOJI_JOINER}`, 'gu')
 /**
  * Every default-ignorable and format character (they show nothing or reorder what is shown), with
  * controls but tab and line ends, line and paragraph separators, specials and lone surrogates.

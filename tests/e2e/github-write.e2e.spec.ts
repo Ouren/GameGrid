@@ -1,0 +1,231 @@
+/**
+ * One GitHub issue write end to end in the PACKAGED app, against a mock GitHub on loopback (never
+ * the real one): Task Tracking's routes, the IPC, main's writer, the content check in its packaged
+ * worker, and main's own two windows. It shows that Electron reports the input main relies on: the
+ * click or key in the app window that a write must follow, and the click or Enter on Send.
+ *
+ * Input here comes from Playwright (Chromium's input protocol), not from a person's mouse,
+ * keyboard or screen reader.
+ */
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import fs from 'fs'
+import http from 'http'
+import os from 'os'
+import path from 'path'
+
+import { decideMockBase } from '../../src/desktop/githubMockBase'
+import { launchApp } from '../helpers/e2eApp'
+import { postJson } from '../helpers/reviewApi'
+
+test.describe.configure({ mode: 'serial' })
+
+const ACCESS = 'e2e-write-access-9b3d'
+const REPO = 'e2e-org/game'
+const REPO_ID = 901
+const WEB = ['https://github', 'com'].join('.')
+const SHOTS = process.env.GG_SHOTS
+
+const issue = { number: 1, title: 'Walk cycle stutters', body: 'The left foot slips.', state: 'open' as 'open' | 'closed', labels: ['anim'], assignees: [] as string[], updated_at: '2026-11-20T10:00:00Z' }
+const issueJson = () => ({
+  node_id: `I_${REPO_ID}_1`,
+  number: 1,
+  title: issue.title,
+  body: issue.body,
+  state: issue.state,
+  state_reason: null,
+  locked: false,
+  labels: issue.labels.map((name) => ({ name })),
+  assignees: issue.assignees.map((login) => ({ login })),
+  milestone: null,
+  html_url: `${WEB}/${REPO}/issues/1`,
+  updated_at: issue.updated_at,
+})
+const repoJson = { id: REPO_ID, full_name: REPO, visibility: 'public', owner: { type: 'Organization' } }
+
+let server: http.Server
+let mockBase: string
+/** Every request that could change something. */
+const writes: { method: string; path: string; body: string }[] = []
+let userData: string
+let app: ElectronApplication
+let page: Page
+let base: string
+let taskId: number
+let connectionId: number
+
+const env = () => ({ GG_E2E: '1', GG_GITHUB_MOCK_BASE: mockBase, GG_GITHUB_CLIENT_ID: '' })
+const post = (action: string) => page.evaluate(async (a) => (await (await fetch(`/git/github/${a}`, { method: 'POST' })).json()) as Record<string, unknown>, action)
+const getJson = (url: string) => page.evaluate(async (u) => (await (await fetch(u, { cache: 'no-store' })).json()) as Record<string, unknown>, url)
+
+/** Starts a request from the page without waiting for it: it waits for the person in main's window. */
+async function start(method: string, url: string, body: unknown): Promise<void> {
+  await page.evaluate(
+    ({ method, url, body }) => {
+      ;(window as unknown as { __gg: Promise<unknown> }).__gg = fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }))
+    },
+    { method, url, body },
+  )
+}
+const answer = () => page.evaluate(() => (window as unknown as { __gg: Promise<{ status: number; body: Record<string, unknown> }> }).__gg)
+
+/** A real click on the app window (an empty corner of its heading bar), then the request it asks for. */
+async function clickThenStart(method: string, url: string, body: unknown): Promise<void> {
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await start(method, url, body)
+}
+
+/** The same, resolving with main's window once its buttons are there. */
+async function openWindow(method: string, url: string, body: unknown): Promise<Page> {
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await clickThenStart(method, url, body)
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  return win
+}
+
+async function shoot(win: Page, name: string): Promise<void> {
+  if (!SHOTS) return
+  fs.mkdirSync(SHOTS, { recursive: true })
+  // Playwright holds a page at one colour scheme, so each is asked for by name. This shows the
+  // window's two looks; which one a person gets follows the system setting.
+  for (const theme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: theme })
+    await win.waitForTimeout(300)
+    await win.screenshot({ path: path.join(SHOTS, `${name}-${theme}.png`) })
+  }
+  await win.emulateMedia({ colorScheme: null })
+}
+
+async function saveTitle(value: string): Promise<Page> {
+  const view = (await getJson(`/runtime/tasks/${taskId}/github`)) as { writes: { began: { title: string } } }
+  return openWindow('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value, began: view.writes.began.title })
+}
+
+const patches = () => writes.filter((w) => w.method === 'PATCH')
+
+test.beforeAll(async () => {
+  test.setTimeout(600_000)
+  server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const route = url.pathname
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      const sent = Buffer.concat(chunks).toString('utf8')
+      const send = (code: number, body: unknown) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      if (route === '/login/device/code') return send(200, { device_code: 'e2e-device-w1', user_code: 'TEST-0000', verification_uri: `${WEB}/login/device`, expires_in: 900, interval: 1 })
+      if (route === '/login/oauth/access_token') return send(200, { access_token: ACCESS, refresh_token: 'e2e-refresh-w1', expires_in: 28800 })
+      if (req.method !== 'GET') writes.push({ method: req.method ?? '', path: route, body: sent })
+      if (req.headers.authorization !== `Bearer ${ACCESS}`) return send(401, {})
+      if (route === '/user') return send(200, { login: 'e2e-user', id: 42 })
+      if (route === '/user/installations') return send(200, { total_count: 1, installations: [{ id: 7, account: { login: 'e2e-org' }, permissions: { issues: 'write' } }] })
+      if (route === '/user/installations/7/repositories') return send(200, { total_count: 1, repositories: [{ id: REPO_ID, full_name: REPO }] })
+      if (route === `/repositories/${REPO_ID}` || route === `/repos/${REPO}`) return send(200, repoJson)
+      if (route === `/repos/${REPO}/issues`) return send(200, [issueJson()])
+      if (route === `/repos/${REPO}/issues/1`) {
+        if (req.method === 'PATCH') Object.assign(issue, JSON.parse(sent) as { title?: string }, { updated_at: new Date().toISOString() })
+        return send(200, issueJson())
+      }
+      return send(404, {})
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  mockBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-github-write-e2e-'))
+  fs.writeFileSync(path.join(userData, 'github-config.json'), JSON.stringify({ clientId: 'e2e-client-id' }))
+  ;({ app, page, base } = await launchApp(userData, env()))
+  // Refuses to go on unless the app will really use the mock.
+  const dirs = await app.evaluate(({ app: a }) => ({ userData: a.getPath('userData'), temp: a.getPath('temp') }))
+  const decision = decideMockBase({ env: { ...env(), GG_USER_DATA: userData }, userDataDir: fs.realpathSync.native(dirs.userData), tempDir: fs.realpathSync.native(dirs.temp) })
+  expect(decision, 'the mock must be accepted before any GitHub call').toEqual({ base: mockBase })
+
+  await expect.poll(async () => getJson('/git/github/status'), { timeout: 60_000 }).toMatchObject({ available: true, configured: true })
+  expect(await post('sign-in')).toMatchObject({ userCode: 'TEST-0000' })
+  await expect.poll(async () => (await post('sign-in-poll')).status, { timeout: 30_000, intervals: [1200] }).toBe('authorized')
+  const projects = (await getJson('/api/projects?limit=1&depth=0&sort=id')) as { docs: { id: number }[] }
+  const projectId = projects.docs[0]!.id
+
+  await page.goto(`${base}/settings`)
+  const section = page.getByTestId('tgh-settings')
+  await section.scrollIntoViewIfNeeded()
+  await section.getByTestId('tgh-connect').click()
+  await section.getByRole('checkbox', { name: REPO }).check()
+  await section.getByTestId('tgh-repos-save').click()
+  await expect(section.getByTestId('tgh-connected-repo')).toHaveText(REPO)
+  await section.getByTestId('tgh-sync-now').click()
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced:')
+  const conns = (await getJson(`/runtime/task-connections?project=${projectId}`)) as { connections: { id: number }[] }
+  connectionId = conns.connections[0]!.id
+
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Local walk cycle' })
+  taskId = Number((made.body.doc as { id: number }).id)
+  const linked = await postJson(page, `/runtime/tasks/${taskId}/link`, { connection: connectionId, ref: '#1', dryRun: false })
+  expect(linked.status).toBe(200)
+  expect(writes, 'nothing but reads so far').toEqual([])
+})
+
+test.afterAll(async () => {
+  await app?.close().catch(() => undefined)
+  server?.close()
+  fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+})
+
+test('turning edits on opens main’s grant window, and a mouse click on Allow grants', async () => {
+  const win = await openWindow('PATCH', `/runtime/task-connections/${connectionId}`, { edits: true })
+  await expect(win.locator('body')).toContainText(REPO)
+  await expect(win.locator('body')).toContainText('PUBLIC')
+  await expect(win.locator('body')).toContainText('Sends as @e2e-user')
+  await expect(win.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await shoot(win, 'grant-window')
+  await win.getByRole('button', { name: 'Allow' }).click()
+  expect((await answer()).body).toMatchObject({ edits: { on: true, granted: true } })
+  expect(writes).toEqual([])
+})
+
+test('Tab to Send and then Enter sends exactly what the window showed', async () => {
+  const win = await saveTitle('Walk cycle stutters on frame 12')
+  await expect(win.locator('body')).toContainText('Issue #1 (open)')
+  await expect(win.locator('pre').first()).toHaveText('Walk cycle stutters on frame 12')
+  await expect(win.locator('body')).toContainText('This issue is new to GameGrid')
+  await shoot(win, 'write-window')
+  await win.bringToFront()
+  await win.waitForTimeout(1300)
+  await win.keyboard.press('Tab')
+  await expect(win.getByRole('button', { name: 'Send' })).toBeFocused()
+  await win.waitForTimeout(1300)
+  await win.keyboard.press('Enter')
+  expect((await answer()).body).toMatchObject({ kind: 'saved' })
+  expect(patches()).toEqual([{ method: 'PATCH', path: `/repos/${REPO}/issues/1`, body: '{"title":"Walk cycle stutters on frame 12"}' }])
+})
+
+test('a mouse click on Send sends', async () => {
+  const win = await saveTitle('Walk cycle fixed')
+  await win.getByRole('button', { name: 'Send' }).click()
+  expect((await answer()).body).toMatchObject({ kind: 'saved' })
+  expect(patches()).toHaveLength(2)
+  expect(issue.title).toBe('Walk cycle fixed')
+})
+
+test('Tab and Space typed straight away send nothing, and Escape cancels', async () => {
+  const win = await saveTitle('Typed past the window')
+  await win.waitForTimeout(1300)
+  await win.keyboard.press('Tab')
+  await win.keyboard.press('Space')
+  await win.waitForTimeout(500)
+  expect(patches()).toHaveLength(2)
+  expect(win.isClosed()).toBe(false)
+  await win.keyboard.press('Escape').catch(() => undefined)
+  expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'cancelled' })
+  expect(patches()).toHaveLength(2)
+})
+
+test('without a click or key in the app just before, no window opens', async () => {
+  const view = (await getJson(`/runtime/tasks/${taskId}/github`)) as { writes: { began: { title: string } } }
+  await page.waitForTimeout(2500)
+  const windows = app.windows().length
+  await start('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value: 'From a timer', began: view.writes.began.title })
+  expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'busy' })
+  expect(app.windows()).toHaveLength(windows)
+  expect(patches()).toHaveLength(2)
+})

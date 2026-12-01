@@ -62,3 +62,28 @@ describe('every default-ignorable and format character', () => {
     expect(model.blocks[0]!.characters).toBe(body.length)
   })
 })
+
+describe('a zero-width joiner', () => {
+  const cp = (...c: number[]) => String.fromCodePoint(...c)
+  it.each([
+    ['a family', cp(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)],
+    ['a rainbow flag', cp(0x1f3f3, 0xfe0f, 0x200d, 0x1f308)],
+    ['a person with a skin tone and a job', cp(0x1f469, 0x1f3fd, 0x200d, 0x1f4bb)],
+    ['a heart on fire', cp(0x2764, 0xfe0f, 0x200d, 0x1f525)],
+  ])('stays in %s', (_name, emoji) => {
+    expect(hidesCharacters(emoji)).toBe(false)
+    expect(showInvisible(emoji)).toBe(emoji)
+    expect(parses(emoji)).toBe(true)
+  })
+
+  it.each([
+    ['between letters', cp(0x61, 0x200d, 0x62)],
+    ['after a pictograph only', cp(0x1f468, 0x200d, 0x62)],
+    ['before a pictograph only', cp(0x61, 0x200d, 0x1f468)],
+    ['doubled', cp(0x1f468, 0x200d, 0x200d, 0x1f469)],
+    ['at the end', cp(0x1f468, 0x200d)],
+  ])('is still refused %s', (_name, text) => {
+    expect(hidesCharacters(text)).toBe(true)
+    expect(parses(text)).toBe(false)
+  })
+})

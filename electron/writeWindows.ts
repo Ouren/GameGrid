@@ -75,8 +75,12 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
       return true
     })
     // The keys and clicks as main receives them: what a click on Send is judged by.
-    win.webContents.on('before-input-event', (_event, input) => gate.key(input.type, input.key, input.isAutoRepeat))
-    win.webContents.on('input-event', (_event, input) => gate.mouse(input.type, (input as Electron.MouseInputEvent).button))
+    win.webContents.on('input-event', (_event, input) => {
+      if (input.type === 'rawKeyDown' || input.type === 'keyDown' || input.type === 'keyUp') {
+        const { key, isAutoRepeat } = input as Electron.InputEvent & { key: string; isAutoRepeat?: boolean }
+        gate.key(input.type, key, isAutoRepeat === true || (input.modifiers ?? []).includes('isautorepeat'))
+      } else gate.mouse(input.type, (input as Electron.MouseInputEvent).button)
+    })
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('render-process-gone', () => finish(false))
