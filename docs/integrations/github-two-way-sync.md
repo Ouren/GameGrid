@@ -1,6 +1,6 @@
 # GitHub issue writes (1.1): design
 
-> **Status: DESIGN, revision 7, approved by the lead (two notes applied); for the GitHub Czar before code.** The owner chose the simpler design on 2026-12-01 ("Yes, simplify"; `docs/decisions.md`, `docs/status.md`, main 3c29ad6). Revision 6, with its offline outbox, exactly-once delivery, settlement by value and model checker, is in git history (v1/github-two-way up to 8d6d260) and is **not** built. Written by Task Tracking & Integrations, with the Czar (main) and UX/UI (screens).
+> **Status: DESIGN, revision 7, approved by the lead (two notes applied) and agreed with the GitHub Czar (seven points applied).** The owner chose the simpler design on 2026-12-01 ("Yes, simplify"; `docs/decisions.md`, `docs/status.md`, main 3c29ad6). Revision 6, with its offline outbox, exactly-once delivery, settlement by value and model checker, is in git history (v1/github-two-way up to 8d6d260) and is **not** built. Written by Task Tracking & Integrations, with the Czar (main) and UX/UI (screens).
 
 **Related.** T2 (read and link): `docs/contracts/tasks-t2.md`, `docs/integrations/github-app-setup.md`. Screens: UX/UI's `ux-github-two-way-screens.md` (shared notes), to be trimmed to this revision.
 
@@ -38,9 +38,8 @@ Turning it off, signing out, a different GitHub user, a repo id that changed, or
 ### 3.1 The flow
 
 1. **Edit.** The person edits a synced field of a linked task. The field remembers the GitHub value it showed when the edit began (`began`).
-2. **Save.** The page asks the server for a review: the op, the new value and `began`. The server builds the request (§4) and the page opens **main's confirmation window** ("Continue to confirm…"), directly in the person's click.
-3. **Main reads and shows.** Main reads the issue itself and shows the target (number, current title, state), the account, the visibility, and the change: main's current value beside the new one, with a diff for a body.
-   - If main's current value differs from `began`, the window doesn't offer Send: it closes, and the page shows **the conflict prompt** (§3.2).
+2. **Save.** The person clicks "Continue to confirm…". The server builds the request (§4: the op, the new value, and `began` as `expected`) and calls main's `write`, which arrives at main directly from that click.
+3. **Main reads, then shows.** Main reads the issue itself first. If its value already differs from `expected`, it answers `conflict` at once, **without opening a window**, and the page shows **the conflict prompt** (§3.2). Otherwise main opens its confirmation window: the target (repo, number, op, as trusted text), the account, the visibility, current title and state, and the change: main's current value beside **the full new text, shown exactly**, with a diff for a body. The call waits for the person, at most 10 minutes (§5); the server route and the page wait with it.
 4. **Send.** The person clicks **Send** (Cancel is the default; Send works about 1 second after the window has focus). Main reads the field once more just before sending; if it changed, the write is refused as a conflict and nothing is sent.
 5. **Write and read back.** Main writes, then reads the issue and returns what GitHub holds now (`applied`), with the value it replaced (`before`).
 6. **Save locally.** The server sets the task's fields to `applied` and writes the change log in one transaction: the person's change, and a copy of GitHub's replaced value (`source: 'sent'`, restorable).
@@ -65,10 +64,15 @@ GameGrid edits a description as its own document and sends Markdown written by i
 
 ### 3.4 When it doesn't work
 
+**A create in flight is marked.** Before the server calls `write` for a create, it stores "create pending" (repo and time) on the task, in its own transaction; it clears it on `sent`, `not_sent` or `conflict`. If the app stops or crashes mid-create, nobody receives `unknown`: the marker remains, and the next Create on that task shows "This issue may already exist", with a link to the repo's issues, and needs **Create anyway**.
+
+
 | What happened | What the person sees | The task |
 |---|---|---|
 | Offline, signed out, sending stopped, no grant | "Not saved: {reason}. Your change is still in the form." | unchanged |
-| The person cancels main's window | nothing more | unchanged |
+| The person cancels main's window, or it closes itself after 10 minutes (`expired`: "Confirm again") | nothing more, or "Confirm again" | unchanged |
+| Another write window is open (`busy`) | "Finish or cancel the other GitHub change first." | unchanged |
+| GitHub asked to wait (`rate-limited`, with a time) | "GitHub asked GameGrid to wait until {time}." | unchanged |
 | GitHub changed the field (main's read) | the conflict prompt | unchanged |
 | GitHub refused it (4xx: no permission, not found, label gone, invalid) | "GitHub didn't accept this: {reason}" | unchanged |
 | GitHub accepted only part (no push access drops labels and assignees) | "GitHub didn't apply: {what}", with what it holds now | set to what GitHub holds |
@@ -92,7 +96,13 @@ GameGrid edits a description as its own document and sends Markdown written by i
 | `issue.assignees.add` / `.remove` | `POST …/issues/{n}/assignees`, `DELETE …/assignees` |
 
 - **Request:** `{ accountId, op, args, expected }`. `args` are validated strictly (closed keys; title 256, body 65,536, label 50 and at most 100, assignees at most 10; no control, bidi or zero-width characters; one-line titles; label names never `.` or `..`). `expected` is the field as the person edited from (`began`), as GitHub's raw value: null for a create.
-- **Outcome:** `sent { applied, before }` · `conflict { current }` · `not_sent { reason }` (offline, signed out, stopped, no grant, no permission, not found, label gone, invalid, cancelled) · `unknown { current? }` (the answer was lost; main's read after it, if it could make one).
+- **Outcome,** a closed set:
+  - `sent { applied, before }`. `applied` is what main read back after the write: the issue number (a create) and the written field's value, or `{ unverified: true }` when GitHub answered 2xx but the read-back failed (still sent, never retried). `before` is main's read just before the write (null for a create): GitHub's value the write replaced, for the change log.
+  - `conflict { current }`: main's read differs from `expected` (before the window, or at the last read before the fetch). Nothing sent.
+  - `not_sent { reason, retryAt? }`, one closed list: `offline`, `signed-out`, `stopped` (Stop all writing), `no-grant`, `not-linked` (the issue isn't in main's record, below), `no-permission`, `not-found`, `moved`, `locked`, `label-gone`, `invalid`, `cancelled`, `expired` (the window closed itself after 10 minutes), `busy` (a window or write is already open, or the Cancel limit), `rate-limited` (with `retryAt`, at most 1 hour ahead). Nothing sent.
+  - `unknown { current? }`: the answer was lost; `current` is main's read after it, if it could make one.
+- **Other calls, server → main:** `requestGrant(accountId, repoIds, issueNumbers)` (opens main's grant window, §2), `revoke(accountId, repoId?)`, and a read of the grant and Stop state (for the page to say why it can't send). None of them writes to GitHub.
+- **Main's record of linked issues.** Main writes only to issues in its own record for the grant, which it fills only through its windows: the linked issues listed in the grant window, an issue main itself created, and each later Link or Import, which the server asks for and main shows ("Allow edits to these issues?"). The server can remove entries (unlink, task delete, disconnect), never add them. Persisted in main with the grants and the Stop flag: small, encrypted, and every write is refused if they can't be read (fails closed).
 - **What is compared:** title and state whole; the body as raw text; a label or assignee op only its own element's presence. GitHub's own values are checked by type and size only, never cleaned: a null body is `''`; an open issue's state reason is null (`reopened` included) and a closed one with none is `completed`.
 - **Removed from revision 6:** the outbox key, `status(key)`, `ack(key)`, `approval-expired` (no approval is stored: an unanswered window cancels itself, §5), standing approvals, comment and Project ops, `setMilestone`.
 
@@ -105,7 +115,9 @@ Main (Electron) holds the tokens and is the only place that writes; the server a
 - **What it stops.** A bug, an injected request or a hijacked page can't reach tokens, can't choose its own GitHub call (only the ops of §4, each with a fixed method and route), and **can't write without the person's click in main's own window**. There is no standing approval, so nothing writes in bulk.
 - **What it doesn't stop: code running as the same OS user.** On Windows, `safeStorage` (DPAPI) protects tokens and grants from other users and copied files, not from other code running as the person. This design claims nothing more.
 - **The new risk is publishing.** A write can carry local data out, even to a private repo, and a public repo is readable by anyone. Main's checks:
-  - **Main's window** is a page bundled with the app (never served by the local server), sandboxed, strict CSP, all text set as text, no navigation; Send is accepted only from its own main frame, only within 2 seconds of real input in the app, never from a timer or the background; Cancel is the default; Send works about 1 second after focus. Main sends **exactly the bytes it displayed**. Nothing approved is stored: **the window cancels itself after 10 minutes without Send** (main's monotonic clock; the owner's 10-minute rule), which answers `not_sent` `cancelled`.
+  - **Main's window** is a page bundled with the app (never served by the local server), sandboxed, strict CSP, all text set as text, no navigation; Send is accepted only from its own main frame; Cancel is the default; Send works about 1 second after focus. Main sends **exactly the bytes it displayed**, and shows the **full new text exactly** (with a diff for a body), never only a diff. GitHub's own text in the window (titles, bodies, labels) is isolated (`dir=auto`), with bidi and zero-width characters shown as escapes; the repo, issue number and op are fixed, trusted text.
+  - **Limits on windows:** one write window at a time and no queue (another call answers `busy`); `write` must arrive at main within 2 seconds of real input in the app, measured on arrival before main's reads (to be proven in Electron); after 3 Cancels in a row, write windows are blocked for 1 minute.
+  - **Nothing approved is stored.** The window lives at most **10 minutes** on main's monotonic clock (the owner's 10-minute rule), then closes as `not_sent` `expired` ("Confirm again"); main checks this again immediately before the fetch. The write call's timeout is longer than 10 minutes plus main's send time, so the server never reads a waiting window as `unknown`. A server exit or app quit with the window open sends nothing.
   - **The envelope.** The window is drawn from one canonical envelope (op, API base, account id, repo id, issue number or `new`, every argument), and main sends that envelope, so an approved title can't run as a body, or an add as a remove.
   - **Content checks**, on the parsed Markdown, in every repo. Refused: HTML, images, link reference definitions, links that aren't `http:`, `https:` or `mailto:`, bidi and zero-width characters, tag characters outside emoji. Warned about, with Send still allowed: text that looks like a local path; links to hosts other than github.com; every @mention (mentions notify people and can't be recalled) and every issue or commit reference, with where it points.
   - **Main's own reads,** never the caller's: the repo by numeric id (owner/name must still resolve to the granted id), its visibility, the issue (pull requests refused), the repo's labels before a label add (no add can create a label), the assignable list before an assign.
@@ -120,7 +132,7 @@ Main (Electron) holds the tokens and is the only place that writes; the server a
 
 - **Kept:** `writeOps.ts` (trimmed to §4), the fake writer (trimmed), the provider's raw reads, `removal.ts` and the unlink, move and delete rules, the conflict view and screen state (trimmed), `rereadBodies` and `bodyIsComplete`, the Markdown serializer, the assignable-users read.
 - **Deleted:** `outbox.ts`, `outboxPlan.ts`, `sender.ts`, `fieldSync.ts`'s state machine, the model checker and their specs; the `task-outbox` and `task-sync-targets` collections; the outbox parts of the screen types.
-- **Migration** shrinks to `remote_items.body_truncated` (and its backfill), re-dated after main's newest when it lands.
+- **Migration** shrinks to `remote_items.body_truncated` (and its backfill) and the task's "create pending" marker, re-dated after main's newest when it lands.
 - **Server:** one route per action: review (builds the request and returns what main's window will show), and the save after main's answer (applies `applied`, writes the change log). Both run their database work in one transaction, never across a network wait.
 
 ---
