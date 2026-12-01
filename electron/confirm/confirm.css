@@ -16,9 +16,10 @@ h3 { font-size: 14px; margin: 14px 0 2px; }
 p { margin: 4px 0; }
 .outside { unicode-bidi: isolate; overflow-wrap: anywhere; }
 .visibility { display: inline-block; font-weight: 600; margin-right: 8px; }
+.visibility.public, .visibility.internal { border: 1px solid var(--warn); border-radius: 999px; padding: 0 10px; color: var(--warn); }
 .visibility.public::before, .visibility.internal::before { content: '\26A0\FE0E\00A0'; }
 .warnings { border-left: 4px solid var(--warn); padding: 4px 0 4px 24px; color: var(--warn); }
-.note { font-weight: 600; }
+.note { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
 .size, .reason, #footnote { font-size: 12px; opacity: 0.85; }
 pre { background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 8px; margin: 4px 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.4 ui-monospace, Consolas, monospace; }
 pre .added { background: var(--add); }

@@ -146,5 +146,14 @@
     })
     document.getElementById('buttons').append(cancel, confirm)
     cancel.focus()
+
+    // Main sizes the window to this before showing it, so nothing moves once it is on screen.
+    if (api.size) {
+      const last = main.lastElementChild
+      const padding = parseFloat(getComputedStyle(main).paddingBottom) || 0
+      const content = last ? last.getBoundingClientRect().bottom - main.getBoundingClientRect().top + main.scrollTop + padding : 0
+      const height = Math.ceil(content + document.querySelector('footer').getBoundingClientRect().height)
+      Promise.resolve(api.size(height)).catch(() => undefined)
+    }
   })
 })()

@@ -60,6 +60,16 @@ export interface GrantModel {
 
 export type ConfirmModel = WriteModel | GrantModel
 
+export const MIN_WINDOW_HEIGHT = 260
+
+/** The window's height for what its page needs: never tiny, never past its usual size or the screen. */
+export function windowHeight(needed: unknown, kind: ConfirmModel['kind'], screenHeight: number): number {
+  const usual = kind === 'write' ? 720 : 480
+  const most = Math.max(MIN_WINDOW_HEIGHT, Math.min(usual, Math.floor(screenHeight) - 80))
+  if (typeof needed !== 'number' || !Number.isFinite(needed)) return most
+  return Math.min(most, Math.max(MIN_WINDOW_HEIGHT, Math.ceil(needed)))
+}
+
 const inWords = (visibility: RepoShown['visibility']) => (visibility === 'private' ? 'private' : visibility.toUpperCase())
 
 const OPERATIONS: Record<Exclude<WriteOp, 'issue.setState'>, string> = {

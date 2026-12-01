@@ -87,14 +87,14 @@ async function openWindow(method: string, url: string, body: unknown): Promise<P
 async function shoot(win: Page, name: string): Promise<void> {
   if (!SHOTS) return
   fs.mkdirSync(SHOTS, { recursive: true })
-  // Playwright holds a page at one colour scheme, so each is asked for by name. This shows the
-  // window's two looks; a person gets GameGrid's setting, or the system's without one.
+  // Each look is asked for by name, through the attribute main's theme sets.
+  const set = await win.locator('html').getAttribute('data-theme')
   for (const theme of ['light', 'dark'] as const) {
-    await win.emulateMedia({ colorScheme: theme })
+    await win.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
     await win.waitForTimeout(300)
     await win.screenshot({ path: path.join(SHOTS, `${name}-${theme}.png`) })
   }
-  await win.emulateMedia({ colorScheme: null })
+  await win.evaluate((t) => (t === null ? document.documentElement.removeAttribute('data-theme') : document.documentElement.setAttribute('data-theme', t)), set)
 }
 
 async function saveTitle(value: string): Promise<Page> {
@@ -180,6 +180,9 @@ test('turning edits on opens main’s grant window, and a mouse click on Allow g
   await expect(win.locator('body')).toContainText('PUBLIC')
   await expect(win.locator('body')).toContainText('Sends as @e2e-user')
   await expect(win.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  // Sized to its content: no large empty area above the buttons.
+  const gap = () => win.evaluate(() => document.querySelector('footer')!.getBoundingClientRect().top - document.querySelector('main')!.lastElementChild!.getBoundingClientRect().bottom)
+  await expect.poll(gap, { timeout: 10_000 }).toBeLessThan(120)
   await shoot(win, 'grant-window')
   await win.getByRole('button', { name: 'Allow' }).click()
   expect((await answer()).body).toMatchObject({ edits: { on: true, granted: true } })

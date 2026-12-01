@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { grantModel, writeModel } from '@/desktop/confirmModel'
+import { MIN_WINDOW_HEIGHT, grantModel, windowHeight, writeModel } from '@/desktop/confirmModel'
 import { showInvisible } from '@/github/invisibleText'
 import type { GrantView, WriteView } from '@/desktop/githubWrites'
 
@@ -117,6 +117,22 @@ describe('the write window', () => {
     const m = writeModel(view({ newToGameGrid: true, warnings: [`Links to ex${cp(0x200b)}ample.test.`] }))
     expect(m.notes).toEqual(['This issue is new to GameGrid: it has not written to it before. Check the number and title.'])
     expect(m.warnings).toEqual([`Links to ex${mark('200B')}ample.test.`])
+  })
+})
+
+describe('the window height', () => {
+  it.each([
+    [400, 'write', 1040, 400],
+    [399.2, 'grant', 1040, 400],
+    [50, 'write', 1040, MIN_WINDOW_HEIGHT],
+    [5000, 'write', 1040, 720],
+    [5000, 'grant', 1040, 480],
+    [5000, 'write', 700, 620],
+    [5000, 'write', 100, MIN_WINDOW_HEIGHT],
+    [Number.NaN, 'write', 1040, 720],
+    ['900', 'grant', 1040, 480],
+  ] as const)('%s for a %s window on a %i screen is %i', (needed, kind, screenHeight, height) => {
+    expect(windowHeight(needed, kind, screenHeight)).toBe(height)
   })
 })
 
