@@ -94,17 +94,42 @@ export interface RepoCursor {
   /** The last error kind for this repo alone (one failing repo never stops the others). */
   error?: string
   errorAt?: string
+  /** Issues of this repo that could not be read or stored, each by itself; the rest carried on. */
+  itemErrors?: ItemError[]
+}
+
+export interface ItemError {
+  /** The issue number; 0 when even that could not be read. */
+  number: number
+  error: string
+  at: string
 }
 
 export interface RepoPage {
   notModified: boolean
   items: RemoteItemData[]
+  /** Issue numbers (0: unknown) the page held in a shape that could not be read. */
+  unreadable?: number[]
   cursor: RepoCursor
   /** The page cap was hit: the next pass carries on from `cursor`. */
   more: boolean
 }
 
-export type GetResult = { item: RemoteItemData } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
+/**
+ * An issue's fields exactly as GitHub returned them: not cleaned or cut (a null body is ''). Only
+ * for the two-way sender's `expected`, which main compares with its own raw read (§7.6 B2). Never
+ * stored and never shown.
+ */
+export interface RawIssueFields {
+  title: string
+  body: string
+  state: 'open' | 'closed'
+  stateReason: string | null
+  labels: string[]
+  assignees: string[]
+}
+
+export type GetResult = { item: RemoteItemData; raw?: RawIssueFields } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
 
 export interface RemoteRepo {
   fullName: string

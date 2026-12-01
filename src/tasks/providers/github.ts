@@ -49,19 +49,20 @@ function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData 
     number: raw.number,
     kind: raw.pull_request !== undefined && raw.pull_request !== null ? 'pull' : 'issue',
     state: raw.state,
-    stateReason: raw.state_reason ?? null,
+    stateReason: raw.state_reason ? cleanOneLine(raw.state_reason, 40) : null,
     // One-line remote text is cleaned on the way into the mirror (contract §6): no control or bidi
     // characters, capped without splitting a character. The body is capped at GitHub's own 65,536
     // characters (T2 cut at 64 KB of UTF-8, with no flag); a cut body is flagged, so two-way sync never
     // edits it (design §2.4).
     title: cleanOneLine(raw.title, TITLE_MAX),
     bodyMarkdown: capUtf8(sliceWhole(raw.body ?? '', BODY_MAX), 4 * BODY_MAX),
-    bodyTruncated: (raw.body ?? '').length > BODY_MAX,
+    // With no body field at all, nothing was read: the row stays flagged. (An empty issue says null.)
+    bodyTruncated: raw.body === undefined || (raw.body ?? '').length > BODY_MAX,
     labels: labels.slice(0, 100).map((l) => cleanOneLine(l, 50)).filter(Boolean),
     assignees: (raw.assignees ?? []).slice(0, 50).map((a) => cleanOneLine(a.login, 39)).filter(Boolean),
     milestone: raw.milestone?.title ? cleanOneLine(raw.milestone.title, 120) || null : null,
     // Only github.com issue and PR URLs are kept; anything else becomes the canonical form.
-    url: repoOfUrl(raw.html_url) ? raw.html_url : `https://github.com/${repo}/issues/${raw.number}`,
+    url: raw.html_url.length <= 300 && repoOfUrl(raw.html_url) ? raw.html_url : `https://github.com/${repo}/issues/${raw.number}`,
     remoteUpdatedAt: new Date(raw.updated_at).toISOString(),
   }
 }
@@ -145,6 +146,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       if (cursor.since) q.set('since', cursor.since)
       let path: string | null = `/repos/${repo}/issues?${q.toString()}`
       const items: RemoteItemData[] = []
+      const unreadable: number[] = []
       let etag: string | undefined
       for (let page = 1; path; page++) {
         const res = await get(accountId, path, page === 1 ? cursor.etag : undefined)
@@ -153,25 +155,53 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         if (res.status === 301 || res.status === 302 || res.status === 307) throw new ProviderError('not_found')
         if (res.status !== 200) throw failFor(res, now())
         if (page === 1) etag = res.headers.etag
-        for (const raw of parse(z.array(issueSchema), res.json)) items.push(toItem(raw, repo))
+        // Each issue is read by itself: one in a shape that cannot be read is left out and reported,
+        // never the whole page. A page in which none can be read is a wrong answer.
+        const list = parse(z.array(z.unknown()), res.json)
+        let read = 0
+        for (const raw of list) {
+          const issue = issueSchema.safeParse(raw)
+          if (issue.success) {
+            items.push(toItem(issue.data, repo))
+            read++
+          } else {
+            const number = (raw as { number?: unknown } | null)?.number
+            unreadable.push(typeof number === 'number' && Number.isSafeInteger(number) && number > 0 ? number : 0)
+          }
+        }
+        if (list.length && !read) throw new ProviderError('corrupt')
         path = nextPath(res)
         if (path && page >= MAX_PAGES_PER_PASS) {
           // Carry on next pass from the newest item seen (since is inclusive: re-reading it is harmless).
           const last = items[items.length - 1]
-          return { notModified: false, items, cursor: { since: last?.remoteUpdatedAt ?? cursor.since }, more: true }
+          return { notModified: false, items, unreadable, cursor: { since: last?.remoteUpdatedAt ?? cursor.since }, more: true }
         }
       }
       const newest = items.reduce<string | undefined>((m, i) => (!m || i.remoteUpdatedAt > m ? i.remoteUpdatedAt : m), cursor.since)
       // The ETag belongs to the URL with the old `since`; once `since` moves it no longer applies.
       const nextCursor: RepoCursor = newest && newest !== cursor.since ? { since: newest } : { since: cursor.since, etag }
-      return { notModified: false, items, cursor: nextCursor, more: false }
+      return { notModified: false, items, unreadable, cursor: nextCursor, more: false }
     },
 
     async get(accountId, repo, number): Promise<GetResult> {
       checkRepo(repo)
       if (!Number.isInteger(number) || number < 1) return { missing: true, reason: 'not_found' }
       const res = await get(accountId, `/repos/${repo}/issues/${number}`)
-      if (res.status === 200) return { item: toItem(parse(issueSchema, res.json), repo) }
+      if (res.status === 200) {
+        const raw = parse(issueSchema, res.json)
+        return {
+          item: toItem(raw, repo),
+          // As GitHub has them, for the sender's `expected` (main compares raw values, §7.6 B2).
+          raw: {
+            title: raw.title,
+            body: raw.body ?? '',
+            state: raw.state,
+            stateReason: raw.state_reason ?? null,
+            labels: (raw.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+            assignees: (raw.assignees ?? []).map((a) => a.login),
+          },
+        }
+      }
       // A moved or transferred issue counts as missing (lead decision, contract §2).
       if (res.status === 301 || res.status === 302 || res.status === 307) return { missing: true, reason: 'moved' }
       if (res.status === 404) return { missing: true, reason: 'not_found' }

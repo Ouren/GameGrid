@@ -2,8 +2,8 @@
 export interface ScanStatus {
   id: string | number
   state: string
-  /** What the last finished scan found. It is replaced by every scan that is announced. */
-  lastReconcile?: object | null
+  /** A new number after each scan that changed the index (src/runtime/state.ts). */
+  revision?: number
 }
 
 /** The parts of the audit list that decide the Overview's health summary. */
@@ -19,16 +19,23 @@ export const auditSignature = (audits: AuditStatus[]): string =>
 export const auditsMayChange = (audits: (AuditStatus & { afterScan?: boolean })[]): boolean =>
   audits.some((a) => a.afterScan || a.lastRun?.status === 'queued' || a.lastRun?.status === 'running')
 
-/**
- * One refresh for each new state: not while the page already shows it, and not again while the refresh asked for it
- * has not brought new numbers. So a server that keeps answering differently cannot make the page refresh in a loop.
- */
-export const wantsRefresh = (current: string, seen: string, asked: string | null): boolean => current !== seen && current !== asked
+/** How long a refresh that brought nothing is waited for before it is asked again. */
+export const ASK_AGAIN_MS = 15_000
 
-/** Equal while no scan has finished and no folder changed state. Progress is left out on purpose. */
+/**
+ * One refresh for each new state, and none while the page already shows it. If the new numbers do not arrive (a
+ * request can be lost), it is asked again, but only after ASK_AGAIN_MS: never in a tight loop.
+ */
+export const wantsRefresh = (current: string, seen: string, asked: { state: string; at: number } | null, now: number): boolean =>
+  current !== seen && (asked?.state !== current || now - asked.at >= ASK_AGAIN_MS)
+
+/**
+ * Equal while no scan changed the index and no folder changed state. Progress is left out on purpose, and so is the
+ * last scan's report: an empty scan can report exactly what an earlier empty one did, which hid the scan between them.
+ */
 export const scanSignature = (sources: ScanStatus[]): string =>
   JSON.stringify(
     sources
-      .map((s) => [String(s.id), s.state, s.lastReconcile ?? null] as const)
+      .map((s) => [String(s.id), s.state, s.revision ?? 0] as const)
       .sort((a, b) => a[0].localeCompare(b[0])),
   )

@@ -15,6 +15,11 @@ export interface SourceStatus {
   id: string
   state: SourceState
   lastReconcile?: ReconcileReport
+  /**
+   * Moves to a new, higher number after each scan that changed the index, and never otherwise; 0 until one has.
+   * To ask "has anything changed since I looked?", compare this: two reports can be equal in every field.
+   */
+  revision: number
   /** Files still waiting to be analyzed after the last scan; 0 when idle. */
   pendingAnalysis: number
   phase: SourcePhase

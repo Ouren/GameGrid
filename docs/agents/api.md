@@ -31,14 +31,14 @@ Access per collection, as set in `src/collections/*.ts`:
 | `projects`, `folder-sources`, `assets`, `versions`, `tasks`, `notes`, `field-definitions`, `tags`, `tag-overrides`, `profiles` | yes | yes by collection access, but **only with a same-origin `Origin`** (see below) |
 | `versions.reviewStatus` (field) | yes | no (use the review route) |
 
-> **Guard on `/api` (`src/proxy.ts`):** every request needs a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`). Every `/api` POST/PATCH/PUT/DELETE, REST and GraphQL alike, needs an `Origin` equal to the `Host`, or it gets 403. This is fixed on `v1/completion` (uncommitted, v1 gate), pending the packaged-app check; see [security.md §6](security.md#6-known-gaps). **Agents must not write through `/api`**, and must never fake an `Origin` to get past the guard. Agent writes come through the planned `/agent/v1` with its own token.
+> **Guard on `/api` (`src/proxy.ts`):** every request needs a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`). Every `/api` POST/PATCH/PUT/DELETE, needs an `Origin` equal to the `Host`, or it gets 403. This is fixed on `v1/completion` (uncommitted, v1 gate), pending the packaged-app check; see [security.md §6](security.md#6-known-gaps). **Agents must not write through `/api`**, and must never fake an `Origin` to get past the guard. Agent writes come through the planned `/agent/v1` with its own token.
 
 Tips that hold today:
 - Use `depth=0` to get ids and not nested documents. It is faster and returns less untrusted text.
 - `folder-sources` documents include **absolute OS paths** in `mappings`. Don't read that collection, or strip `mappings` if you must.
 
-### 1.3 Payload GraphQL: `/api/graphql`
-`POST /api/graphql` (`src/app/(payload)/api/graphql/route.ts`), plus a playground at `GET /api/graphql-playground`. It has the same collections and the same access rules as REST. It is not recommended for agents, for the same reasons.
+### 1.3 Payload GraphQL: off
+GraphQL is switched off (`graphQL: { disable: true }` in `src/payload.config.ts`) and has no routes: `/api/graphql` is not found. Nothing in the app used it.
 
 ### 1.4 GameGrid's own routes
 

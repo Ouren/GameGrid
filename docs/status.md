@@ -1,0 +1,38 @@
+# Status
+
+Current health, blockers, and what was removed on purpose. Last updated 2026-11-30. Lasting decisions and their reasons are in [decisions.md](decisions.md); user-facing changes are in [CHANGELOG.md](../CHANGELOG.md).
+
+## Releases
+
+| Release | State |
+|---|---|
+| **1.0.0** | Published 2026-11-30 (tag `v1.0.0`). Windows only, GitHub read-only. |
+| **1.0.1** | Fixes on `main`: a GitHub issue body over 40,000 characters no longer stops a repo's task sync; a dragged panel no longer snaps back on a busy machine; the Overview no longer misses a change between two identical scans; GraphQL is turned off. Not released yet: the release workflow builds installers only for `vN.0.0` tags. |
+| **1.1** | In progress: two-way GitHub issue sync (issue writes and assignees; comments if ready) and git reads in a separate child process. |
+| **1.1.1** | Audio files (analysis, waveform and player), in progress. |
+
+## Blockers and gates
+
+- **No real writes to GitHub** until the main-process write side has passed its security review and the sync sender has passed its review. The first real-write test goes through the app only, and the person confirms each write in the app's own window.
+- A release tag runs the full test suite on GitHub before it builds the installer. Day-to-day merges run only the tests a change can affect.
+
+## Delete-zone: removed on purpose (don't bring back without a new decision)
+
+| What | Why | Instead | Revisit when |
+|---|---|---|---|
+| Payload **GraphQL** (`/api/graphql`, playground) | Never worked in 1.0.0 (its schema failed to build), and nothing uses it. Off means one less open API. | Payload REST and the app's own routes | A real need appears, with the same origin and loopback guards as REST |
+| The **`@vercel/og`** package | Unused, and its MPL-2.0 code would need source attached. Removed in `prepare-standalone`, and a check fails on any `next/og` import. | Nothing | A feature needs generated images |
+| The **default application menu** in the packaged app | Ctrl+W closed the app while flying the camera; reload and DevTools shouldn't be reachable. | Copy, paste, undo, zoom and F11 still work | Never for reload and DevTools |
+| **GitHub Projects** in 1.1 | Owner decision: focus on issues first. | Issues only | After 1.1 |
+| **Projects owned by a personal account** | GitHub Apps can't reach them; only organisation-owned Projects are possible. | Move the board to an organisation | GitHub changes its App permissions |
+| **Automatic conflict resolution** ("GitHub wins" or "GameGrid wins") | It would overwrite someone's change silently. | The app asks the person | Never |
+| **`npx` in the packaging script** | It lost arguments and downloaded its own copy of electron-builder. | `node` runs the installed electron-builder directly | Never |
+| A **single Payload transaction per GitHub sync page** | One oversized issue failed the whole page, every pass. | Items save one by one when a page is refused | Never |
+
+## Known limits
+
+- Windows only. It's tested on Windows 11; Windows 10 isn't tested.
+- The installer isn't code-signed, so SmartScreen warns on first run.
+- Maps saved in TrenchBroom's older Standard format show approximate texture alignment.
+- For a git repo with more than 2,000 branches or 2,000 tags, GameGrid reads the first 2,000 of each.
+- Electron's bundled FFmpeg (with H.264 and AAC, for video playback) has no source archive attached to releases yet. That's an open licensing decision.

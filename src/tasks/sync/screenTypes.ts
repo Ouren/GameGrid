@@ -86,7 +86,11 @@ export interface FieldSync {
   /** The server's screenStateOf for this target, so lists, filters and the panel agree. */
   screen: ScreenState
   rows: RowView[]
-  /** For the conflict and choice prompts. */
+  /**
+   * For the conflict and choice prompts. `mine` and `github` are always filled for conflict,
+   * choice-pending (not-applied included) and kept targets: nothing is replaced or sent unless both
+   * are on screen. `before` is filled when known.
+   */
   before?: SideValue
   mine?: SideValue
   github?: SideValue
@@ -125,11 +129,20 @@ export interface ChooseBody {
   seenGithub: SideValue | null
 }
 
-/** POST /runtime/tasks/:id/sync/rows/:key. 'cancel' may answer "too late" (the row already went). */
+/**
+ * POST /runtime/tasks/:id/sync/rows/:key. 'cancel' may answer "too late" (the row already went).
+ *  - 'link-match': an unknown create is one of its matches (`match`).
+ *  - 'keep-local': an issue-not-created create: the task stays in GameGrid only; the create and its
+ *    dependants are discarded.
+ *  - 'link-issue': an issue-not-created create: link the task to an existing issue in the same repo
+ *    (`issue`) instead, through the usual Link compare; the dependants then target it.
+ */
 export interface RowActionBody {
-  action: 'cancel' | 'retry' | 'discard-keep' | 'discard-revert' | 'review' | 'look' | 'send-again' | 'stop-tracking' | 'link-match'
+  action: 'cancel' | 'retry' | 'discard-keep' | 'discard-revert' | 'review' | 'look' | 'send-again' | 'stop-tracking' | 'link-match' | 'keep-local' | 'link-issue'
   /** For 'link-match': the candidate's issue number. */
   match?: number
+  /** For 'link-issue': the issue number in the task's repo. */
+  issue?: number
 }
 
 /**
