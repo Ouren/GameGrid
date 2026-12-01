@@ -32,8 +32,15 @@ const issueSchema = z.object({
   pull_request: z.unknown().optional(),
 })
 const reposSchema = z.object({ repositories: z.array(z.object({ id: z.number().int(), full_name: z.string() })) })
-const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number().int() })) })
-const repoSchema = z.object({ id: z.number().int(), full_name: z.string() })
+const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number().int(), permissions: z.record(z.string(), z.string()).optional() })) })
+const repoSchema = z.object({
+  id: z.number().int(),
+  full_name: z.string(),
+  private: z.boolean().optional(),
+  visibility: z.enum(['public', 'internal', 'private']).optional(),
+  permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
+})
+const assigneesSchema = z.array(z.object({ login: z.string() }))
 
 /** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
 function repoOfUrl(url: string): string | null {
@@ -246,6 +253,40 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       }
       if (res.status === 404 || res.status === 410) return { missing: true }
       throw failFor(res, now())
+    },
+
+    async repoInfo(accountId, fullName) {
+      checkRepo(fullName)
+      const res = await get(accountId, `/repos/${fullName}`)
+      if (res.status === 404 || res.status === 410 || res.status === 301 || res.status === 302 || res.status === 307) return null
+      if (res.status !== 200) throw failFor(res, now())
+      const r = parse(repoSchema, res.json)
+      return { visibility: r.visibility ?? (r.private === false ? 'public' : 'private'), push: r.permissions?.push === true }
+    },
+
+    async assignees(accountId, fullName, max) {
+      checkRepo(fullName)
+      const logins: string[] = []
+      let path: string | null = `/repos/${fullName}/assignees?per_page=100`
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path)
+        if (res.status !== 200) throw failFor(res, now())
+        for (const a of parse(assigneesSchema, res.json)) {
+          const login = cleanOneLine(a.login, 39)
+          if (login) logins.push(login)
+        }
+        path = nextPath(res)
+        if (logins.length >= max) return { logins: logins.slice(0, max), capped: true }
+      }
+      return { logins, capped: Boolean(path) }
+    },
+
+    async appCanWriteIssues(accountId) {
+      const res = await get(accountId, '/user/installations?per_page=100')
+      if (res.status !== 200) return null
+      const list = parse(installationsSchema, res.json).installations
+      if (!list.some((i) => i.permissions)) return null
+      return list.some((i) => i.permissions?.issues === 'write')
     },
   }
 }

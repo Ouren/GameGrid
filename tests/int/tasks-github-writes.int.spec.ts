@@ -224,6 +224,47 @@ describe('creating an issue from a task', () => {
   })
 })
 
+describe('Use GitHub’s, the people picker and the setup check (UX/UI’s gaps)', () => {
+  it('Use GitHub’s keeps the person’s value in the change log and the task takes GitHub’s', async () => {
+    const w = await world()
+    w.repo.issues[0]!.title = 'Sprint'
+    expect(await W.useGithub(w.deps, w.task.id, 'title', undefined, { kind: 'text', text: 'Run' })).toEqual({ kind: 'saved', github: {} })
+    expect((await get('tasks', w.task.id)).title).toBe('Sprint')
+    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'github:title:mine-kept', to: { value: { kind: 'text', text: 'Run' } } })
+  })
+
+  it('the provider reads visibility and push access, the assignable people (capped), and the App’s Issues permission', async () => {
+    const w = await world()
+    w.repo.visibility = 'public'
+    w.repo.assignable = ['ada', 'bo', 'cy']
+    const p = w.deps.provider
+    expect(await p.repoInfo!('github-app:default', w.repoName)).toEqual({ visibility: 'public', push: true })
+    w.repo.noPush = true
+    expect(await p.repoInfo!('github-app:default', w.repoName)).toEqual({ visibility: 'public', push: false })
+    expect(await p.assignees!('github-app:default', w.repoName, 500)).toEqual({ logins: ['ada', 'bo', 'cy'], capped: false })
+    expect(await p.assignees!('github-app:default', w.repoName, 2)).toEqual({ logins: ['ada', 'bo'], capped: true })
+    expect(await p.appCanWriteIssues!('github-app:default')).toBe(true)
+    w.broker.issuesPermission = 'read'
+    expect(await p.appCanWriteIssues!('github-app:default')).toBe(false)
+  })
+
+  it('the people list puts matched profiles first', async () => {
+    const H = await import('@/tasks/httpSync')
+    const R = await import('@/tasks/sync/runtime')
+    const w = await world()
+    w.repo.assignable = ['zed', 'ada']
+    const profile = await create('profiles', { name: `Ada ${w.k}` })
+    await payload.update({ collection: 'task-connections', id: w.conn.id, data: { loginMap: [{ login: 'zed', profile: profile.id }] }, depth: 0, overrideAccess: true } as never)
+    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: w.writer })
+    try {
+      const res = await H.handleAssignable(payload, String(w.conn.id), new Request(`http://127.0.0.1:3000/runtime/task-connections/${w.conn.id}/assignable?repo=${w.repoName}`, { headers: { 'sec-fetch-site': 'same-origin' } }))
+      expect(await res.json()).toMatchObject({ people: [{ login: 'zed', profile: { id: profile.id, name: `Ada ${w.k}` } }, { login: 'ada' }], capped: false })
+    } finally {
+      R.setTaskSyncRuntime(undefined)
+    }
+  })
+})
+
 describe('turning edits on and off', () => {
   it('on: only main’s grant turns it on; off: revoked repo by repo, except one another connection still uses', async () => {
     const w = await world({}, { mode: 'read' })

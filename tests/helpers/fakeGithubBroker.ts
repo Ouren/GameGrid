@@ -36,6 +36,8 @@ export interface MockRepo {
   noPush?: boolean
   /** For the fake writer: logins that can be assigned (default: any). */
   assignable?: string[]
+  /** Who can see the repo (default private). */
+  visibility?: 'public' | 'internal' | 'private'
   /** For the fake writer: issue numbers whose conversation is locked. */
   locked?: number[]
 }
@@ -52,6 +54,8 @@ export class FakeGithubBroker implements GithubBrokerLike {
   /** The next responses to force, consumed first: a status with headers, or a thrown error kind. */
   forced: ((Partial<BrokerResponse> & { status: number }) | { throw: string })[] = []
   installations = [{ id: 7, repos: [] as string[] }]
+  /** The App's Issues permission, as GET /user/installations reports it. */
+  issuesPermission: 'read' | 'write' = 'write'
   /** Runs before each request is answered, e.g. to change things in the middle of a sync pass. */
   onRequest?: (path: string) => Promise<void> | void
   /** Optional delay per request, to make passes overlap in tests. */
@@ -131,7 +135,7 @@ export class FakeGithubBroker implements GithubBrokerLike {
   private route(r: BrokerRequest): BrokerResponse {
     const url = new URL(API + r.path)
     const p = url.pathname
-    if (p === '/user/installations') return this.ok({ total_count: this.installations.length, installations: this.installations.map((i) => ({ id: i.id })) })
+    if (p === '/user/installations') return this.ok({ total_count: this.installations.length, installations: this.installations.map((i) => ({ id: i.id, permissions: { issues: this.issuesPermission, metadata: 'read' } })) })
     let m = /^\/user\/installations\/(\d+)\/repositories$/.exec(p)
     if (m) {
       const id = Number(m[1])
@@ -147,7 +151,11 @@ export class FakeGithubBroker implements GithubBrokerLike {
     // As GitHub does: a renamed repo redirects to /repositories/{id}/..., not to its new name.
     if (repo.renamedTo) return this.status(301, { movedTo: `/repositories/${repo.id}${m[2] ?? ''}` })
     const rest = m[2] ?? ''
-    if (rest === '') return this.ok({ id: repo.id, full_name: repo.fullName })
+    if (rest === '') {
+      const visibility = repo.visibility ?? 'private'
+      return this.ok({ id: repo.id, full_name: repo.fullName, private: visibility !== 'public', visibility, permissions: { push: !repo.noPush } })
+    }
+    if (rest === '/assignees') return this.page(r.path, (repo.assignable ?? []).map((login) => ({ login })))
     if (rest === '/issues') {
       const since = url.searchParams.get('since')
       const list = repo.issues

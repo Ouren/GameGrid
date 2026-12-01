@@ -150,4 +150,10 @@ export interface TaskProvider {
   listRepos(accountId: string): Promise<RemoteRepo[]>
   /** A repo by name: detects renames (a 301/307 points elsewhere). */
   resolveRepo(accountId: string, fullName: string): Promise<RepoResolution>
+  /** Issue writes (design revision 7, §2): who can see the repo, and whether the signed-in person can push. */
+  repoInfo?(accountId: string, fullName: string): Promise<{ visibility: 'public' | 'internal' | 'private'; push: boolean } | null>
+  /** The people GitHub lets be assigned in a repo (§1, T3c): logins only, at most `max`. */
+  assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
+  /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */
+  appCanWriteIssues?(accountId: string): Promise<boolean | null>
 }

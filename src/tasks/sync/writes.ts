@@ -395,3 +395,21 @@ export async function revokeFor(deps: WriteDeps, conn: Doc, repoIds: number[]): 
     await writer.revoke(String(conn.accountId), repoId).catch(() => undefined)
   }
 }
+
+/**
+ * The conflict prompt's Use GitHub's (§3.2): the person's value is kept in the change log, restorable,
+ * and the task takes what GitHub holds now.
+ */
+export async function useGithub(deps: WriteDeps, taskId: number, field: string, element: string | undefined, mine: SideValue, profileId: number | null = null): Promise<SaveAnswer> {
+  const where = await linkedIssue(deps, taskId)
+  if (!where) return notSent('not-found')
+  await logSent(deps.payload, taskId, `github:${field}${element ? `:${fold(element)}` : ''}:mine-kept`, null, { value: mine }, profileId)
+  let result: Awaited<ReturnType<typeof refreshItem>>
+  try {
+    result = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, where.conn.id, String(where.item.repo), Number(where.item.number))
+  } catch (e) {
+    return readFailure(e)
+  }
+  if (result && 'item' in result) return { kind: 'saved', github: {} }
+  return notSent(result && 'missing' in result ? 'not-found' : 'offline')
+}

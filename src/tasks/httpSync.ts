@@ -18,7 +18,8 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importIte
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { bodyEditable, bodyHash, createIssue, revokeFor, saveField, setEdits, type FieldEdit, type WriteDeps } from './sync/writes'
+import { bodyEditable, bodyHash, createIssue, revokeFor, saveField, setEdits, useGithub, type FieldEdit, type WriteDeps } from './sync/writes'
+import type { AssignableAnswer, SideValue } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -492,18 +493,80 @@ export function handleGithubCreate(payload: Payload, rawId: string, req: Request
   })
 }
 
-/** POST /runtime/tasks/:id/github/use-github — the conflict prompt's Use GitHub's: the task takes what GitHub holds now. */
+/** The person's value as the conflict prompt showed it: plain values only. */
+function parseSide(v: unknown): SideValue {
+  if (!isObj(v)) throw new HttpError('expected mine: { kind, ... }')
+  if (v.kind === 'text' && typeof v.text === 'string' && v.text.length <= 70_000) return { kind: 'text', text: v.text }
+  if (v.kind === 'present' && typeof v.present === 'boolean') return { kind: 'present', present: v.present }
+  if (v.kind === 'state' && (v.state === 'open' || v.state === 'closed')) {
+    const r = v.stateReason
+    return { kind: 'state', state: v.state, stateReason: r === 'completed' || r === 'not_planned' || r === 'duplicate' ? r : null }
+  }
+  throw new HttpError('expected mine: { kind, ... }')
+}
+
+/** POST /runtime/tasks/:id/github/use-github — { field, element?, mine }: the conflict prompt's Use GitHub's. The person's value is kept in the change log. */
 export function handleGithubUseGithub(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
     const refused = assertSameOrigin(req)
     if (refused) return refused
     const taskId = idParam(rawId, 'task')
-    const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
-    if (!link) throw new HttpError('This task is not linked to an issue.', 404)
-    const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 })) as unknown as Doc
+    const body = await readBody(req)
+    if (!isObj(body) || typeof body.field !== 'string' || !FIELDS.has(body.field)) throw new HttpError('expected { field, element?, mine }')
+    if (body.element !== undefined && (typeof body.element !== 'string' || body.element.length > 50)) throw new HttpError('element is a label name or login')
+    return json(await useGithub(writeDeps(payload), taskId, body.field, body.element as string | undefined, parseSide(body.mine), await profileId(payload, req)))
+  })
+}
+
+/** Assignable people per repo, kept a day (§1, T3c); "Refresh list" asks again. */
+const ASSIGNABLE_MAX = 500
+const assignableCache = new Map<string, { at: number; logins: string[]; capped: boolean }>()
+
+/** GET /runtime/task-connections/:id/assignable?repo=&refresh=1 — the people picker's list. */
+export function handleAssignable(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertOwnPage(req)
+    if (refused) return refused
+    const conn = await connection(payload, idParam(rawId, 'connection'))
+    const repo = query(req).get('repo') ?? ''
+    if (!reposOf(conn).some((r) => r.fullName.toLowerCase() === repo.toLowerCase())) throw new HttpError('That repo is not in this connection.', 404)
     const rt = runtime()
-    const result = await refreshItem({ payload, provider: rt.provider, accounts: rt.accounts }, Number(link.connection), String(item.repo), Number(item.number))
-    if (result && 'item' in result) return json({ kind: 'saved', github: {} })
-    return json({ kind: 'not-sent', reason: result && 'missing' in result ? 'not-found' : 'offline' })
+    if (!rt.provider.assignees) throw new HttpError('GitHub is not set up in this copy of GameGrid.', 503)
+    const key = `${conn.id}:${repo.toLowerCase()}`
+    let hit = assignableCache.get(key)
+    if (!hit || query(req).get('refresh') === '1' || Date.now() - hit.at > 86_400_000) {
+      const got = await rt.provider.assignees(String(conn.accountId), repo, ASSIGNABLE_MAX)
+      hit = { at: Date.now(), ...got }
+      assignableCache.set(key, hit)
+    }
+    const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
+    const profiles = new Map((await payload.find({ collection: 'profiles', where: { id: { in: map.map((e) => e.profile) } }, limit: 0, depth: 0 })).docs.map((p) => [Number(p.id), String((p as { name?: unknown }).name ?? '')]))
+    const byLogin = new Map(map.map((e) => [e.login.toLowerCase(), e.profile]))
+    const people = hit.logins.map((login) => {
+      const id = byLogin.get(login.toLowerCase())
+      return id !== undefined && profiles.has(id) ? { login, profile: { id, name: profiles.get(id)! } } : { login }
+    })
+    // Matched profiles first, then the others (UX §2).
+    people.sort((a, b) => Number(!('profile' in a)) - Number(!('profile' in b)) || a.login.localeCompare(b.login))
+    const answer: AssignableAnswer = { people, fetchedAt: new Date(hit.at).toISOString(), capped: hit.capped }
+    return json(answer)
+  })
+}
+
+/** GET /runtime/task-connections/:id/check — setup's permission check (§2): the App's Issues permission, each repo's visibility and push access. */
+export function handleWriteCheck(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertOwnPage(req)
+    if (refused) return refused
+    const conn = await connection(payload, idParam(rawId, 'connection'))
+    const rt = runtime()
+    const p = rt.provider
+    const issuesWrite = p.appCanWriteIssues ? await p.appCanWriteIssues(String(conn.accountId)) : null
+    const repos = []
+    for (const r of reposOf(conn)) {
+      const info = p.repoInfo ? await p.repoInfo(String(conn.accountId), r.fullName) : null
+      repos.push({ fullName: r.fullName, visibility: info?.visibility ?? null, push: info?.push ?? null })
+    }
+    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer) })
   })
 }
