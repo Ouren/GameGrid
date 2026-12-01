@@ -9,7 +9,7 @@ import { createWriteStore, type WriteFs } from '../../src/desktop/githubWriteSto
 import { createGithubWriter, type GithubWriter, type GithubWriterDeps } from '../../src/desktop/githubWrites'
 import { writerPortOf } from '../../src/desktop/githubBroker'
 import { DEFAULT_ACCOUNT_ID } from '../../src/github/broker'
-import type { WriteOp, WriteRequest } from '../../src/github/writeOps'
+import { fieldOf, normalState, type FieldValue, type WriteOp, type WriteRequest } from '../../src/github/writeOps'
 import { createTestBroker, testCipher, type TestBrokerOptions } from './githubBroker'
 import { FAKE_OWNER, FAKE_REPO, json } from './fixturesGit'
 
@@ -218,7 +218,22 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
   const writer = makeWriter()
   let n = 0
   const key = () => `key-${String(++n).padStart(8, '0')}`
-  const req = (op: WriteOp, args: Record<string, unknown>, k = key()): WriteRequest => ({ accountId: ID, key: k, op, args: { repoId: REPO_ID, ...args } }) as WriteRequest
+  /** GameGrid's read just before sending: the op's field as the mock holds it now. */
+  const expectedFor = (op: WriteOp, number: unknown): FieldValue | null => {
+    const field = fieldOf(op)
+    if (field === null) return null
+    const i = gh.repo.issues.find((x) => x.number === number) ?? gh.repo.issues[0]!
+    if (field === 'state') return normalState(i.state, i.state_reason)
+    return structuredClone({ [field]: i[field] }) as FieldValue
+  }
+  const req = (op: WriteOp, args: Record<string, unknown>, k = key()): WriteRequest =>
+    ({ accountId: ID, key: k, op, args: { repoId: REPO_ID, ...args }, expected: expectedFor(op, args.number) }) as WriteRequest
+  /** The same change under a new key, as the sender retries it: read again just before sending. */
+  const again = (r: WriteRequest): WriteRequest => ({ ...r, key: key(), expected: expectedFor(r.op, (r.args as { number?: number }).number) })
+  /** As main's standing-approval window would: shown, then confirmed. */
+  async function standing(op: WriteOp, w: GithubWriter = writer) {
+    await w.confirmStanding((await w.prepareStanding(ID, REPO_ID, op)).preparedId)
+  }
 
   /** As main's grant and Link windows would: shown, then confirmed. */
   async function grant(w: GithubWriter = writer) {
@@ -249,7 +264,7 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
           .map((l) => JSON.parse(l) as Record<string, unknown>)
       : []
   }
-  return { ...t, gh, writer, makeWriter, writeStore: store, audit, auditLines, req, key, grant, link, setup, approve }
+  return { ...t, gh, writer, makeWriter, writeStore: store, audit, auditLines, req, again, standing, key, grant, link, setup, approve }
 }
 
 export type WriteHarness = ReturnType<typeof createWriteHarness>

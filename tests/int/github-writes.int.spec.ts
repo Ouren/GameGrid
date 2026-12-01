@@ -26,6 +26,8 @@ async function ready(opts: HarnessOptions = {}): Promise<WriteHarness> {
 const title = (h: WriteHarness, t = 'New title', n = 1) => h.req('issue.setTitle', { number: n, title: t })
 const addLabel = (h: WriteHarness, label = 'art', n = 1) => h.req('issue.labels.add', { number: n, label })
 const refused = (reason: string) => ({ kind: 'refused', reason })
+/** A label of its own, so each add is another change. */
+const newLabel = (h: WriteHarness, i: number) => (h.gh.repo.labels.push(`l${i}`), addLabel(h, `l${i}`))
 
 describe('approvals (8.3)', () => {
   it('a write without an approval or a standing approval is refused, and nothing is sent', async () => {
@@ -71,26 +73,26 @@ describe('approvals (8.3)', () => {
   it.each([
     ['a payload changed after approval', (r: WriteRequest) => ({ ...r, args: { ...r.args, title: 'Swapped' } })],
     ['another issue', (r: WriteRequest) => ({ ...r, args: { ...r.args, number: 2 } })],
-    ['title swapped for body', (r: WriteRequest) => ({ ...r, op: 'issue.setBody', args: { repoId: REPO_ID, number: 1, body: 'New title' } })],
+    ['title swapped for body', (r: WriteRequest) => ({ ...r, op: 'issue.setBody', args: { repoId: REPO_ID, number: 1, body: 'New title' }, expected: { body: 'old body' } })],
   ])('%s is refused', async (_name, change) => {
     const h = await ready()
     const r = await h.approve(title(h))
-    expect(await h.writer.write(change(r) as WriteRequest)).toEqual(refused('changed-since-approval'))
+    expect(await h.writer.write(change(r) as WriteRequest)).toEqual(refused('no-approval'))
     expect(h.gh.writes()).toHaveLength(0)
   })
 
   it('an approved add cannot run as a remove', async () => {
     const h = await ready()
     const r = await h.approve(addLabel(h))
-    expect(await h.writer.write({ ...r, op: 'issue.labels.remove' })).toEqual(refused('changed-since-approval'))
+    expect(await h.writer.write({ ...r, op: 'issue.labels.remove' })).toEqual(refused('no-approval'))
     expect(h.gh.writes()).toHaveLength(0)
   })
 
   it('a comment swapped for setBody, and every Project op, are refused as invalid with no route', async () => {
     const h = await ready()
     const r = await h.approve(h.req('issue.setBody', { number: 1, body: 'agreed' }))
-    expect(await h.writer.write({ ...r, op: 'issue.comment.create' })).toEqual(refused('invalid'))
-    const move = { accountId: ID, key: 'key-project-1', op: 'project.item.move', args: { projectId: 'PVT_abcd', itemId: 'PVTI_abcd', afterId: null } } as WriteRequest
+    expect(await h.writer.write({ ...r, op: 'issue.comment.create', expected: null })).toEqual(refused('invalid'))
+    const move = { accountId: ID, key: 'key-project-1', op: 'project.item.move', args: { projectId: 'PVT_abcd', itemId: 'PVTI_abcd', afterId: null }, expected: null } as unknown as WriteRequest
     expect(await h.writer.write(move)).toEqual(refused('invalid'))
     expect((await h.writer.prepare([move]))[0]).toMatchObject({ ok: false, reason: 'invalid' })
     expect(h.gh.writes()).toHaveLength(0)
@@ -112,7 +114,7 @@ describe('approvals (8.3)', () => {
     expect(p).toMatchObject({
       ok: true,
       target: { number: 1, title: 'Issue 1', state: 'open' },
-      current: 'Issue 1',
+      current: { title: 'Issue 1' },
       repo: { id: REPO_ID, fullName: FULL, visibility: 'private' },
       accountUserId: 1,
       envelopeHash: envelopeHash(r, { apiBase: 'https://api.github.com', accountUserId: 1 }),
@@ -127,7 +129,7 @@ describe('approvals (8.3)', () => {
     const h = await ready()
     const r = await h.approve(title(h))
     h.gh.issue(1).title = 'A teammate changed it'
-    expect(await h.writer.write(r)).toEqual(refused('changed-since-approval'))
+    expect(await h.writer.write(r)).toEqual({ ...refused('changed-since-approval'), current: { title: 'A teammate changed it' } })
     expect(h.gh.writes()).toHaveLength(0)
     expect(h.writer.held(ID).map((x) => x.key)).toEqual([r.key])
   })
@@ -183,7 +185,7 @@ describe('approvals (8.3)', () => {
     const early = await h.approve(h.req('issue.create', args))
     await h.writer.write(first)
     // Approved before the first was sent, without having seen it: held.
-    expect(await h.writer.write(early)).toEqual(refused('changed-since-approval'))
+    expect(await h.writer.write(early)).toEqual(refused('no-approval'))
     const [p] = await h.writer.prepare([second])
     expect(p).toMatchObject({ ok: true, duplicate: { number: 10, at: expect.any(String) } })
     if (!p!.ok) return
@@ -197,9 +199,7 @@ describe('approvals (8.3)', () => {
 describe('standing approvals and caps', () => {
   async function standing(opts: HarnessOptions = {}) {
     const h = await ready(opts)
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
-    await h.writer.addStanding(ID, REPO_ID, 'issue.assignees.add')
-    await h.writer.addStanding(ID, REPO_ID, 'issue.setMilestone')
+    for (const op of ['issue.labels.add', 'issue.assignees.add', 'issue.setMilestone'] as const) await h.standing(op)
     return h
   }
 
@@ -225,14 +225,14 @@ describe('standing approvals and caps', () => {
     ])
       expect(await h.writer.write(r), r.op).toEqual(refused('no-approval'))
     for (const op of ['issue.labels.remove', 'issue.setTitle', 'issue.create', 'project.item.setField'] as const)
-      await expect(h.writer.addStanding(ID, REPO_ID, op)).rejects.toThrow()
+      await expect(h.writer.prepareStanding(ID, REPO_ID, op as WriteRequest['op'])).rejects.toThrow()
   })
 
   it('is only for private repos', async () => {
     const h = harness()
     h.gh.repo.visibility = 'public'
     await h.setup()
-    await expect(h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')).rejects.toThrow()
+    await expect(h.standing('issue.labels.add')).rejects.toThrow()
   })
 
   it('needs the linked record', async () => {
@@ -249,23 +249,23 @@ describe('standing approvals and caps', () => {
 
   it('a parallel burst is capped at 10 a minute; the rest are Held, each exempt once', async () => {
     const h = await standing({ writer: { maxWaitMs: 60_000 } })
-    const burst = Array.from({ length: 14 }, () => addLabel(h))
+    const burst = Array.from({ length: 14 }, (_, i) => newLabel(h, i))
     const out = await Promise.all(burst.map((r) => h.writer.write(r)))
     expect(out.filter((o) => o.kind === 'sent')).toHaveLength(10)
     expect(out.slice(10)).toEqual(Array(4).fill(refused('no-approval')))
     expect(h.gh.writes()).toHaveLength(10)
     expect(h.writer.held(ID).map((x) => x.key)).toEqual(burst.slice(10).map((r) => r.key))
-    expect(h.writer.takeHeld(burst[10]!.key)).toBe(true)
-    expect(h.writer.takeHeld(burst[10]!.key)).toBe(false)
+    expect(h.writer.takeHeld(h.again(burst[10]!))).toBe(true)
+    expect(h.writer.takeHeld(h.again(burst[10]!))).toBe(false)
     // The cap survives a restart.
-    expect(await h.makeWriter().write(addLabel(h))).toEqual(refused('no-approval'))
+    expect(await h.makeWriter().write(newLabel(h, 99))).toEqual(refused('no-approval'))
   })
 
   it('caps at 60 an hour', async () => {
     const h = await standing()
     let sent = 0
     for (let i = 0; i < 62; i++) {
-      if ((await h.writer.write(addLabel(h))).kind === 'sent') sent++
+      if ((await h.writer.write(newLabel(h, i))).kind === 'sent') sent++
       h.advance(7000)
     }
     expect(sent).toBe(60)
@@ -279,7 +279,7 @@ describe('pacing (5.7)', () => {
     const writer = h.makeWriter({ sleep: async (ms) => (waits.push(ms), void h.advance(ms)) })
     await h.grant(writer)
     await h.link([1], writer)
-    await writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add', writer)
     await writer.write(addLabel(h))
     await writer.write(addLabel(h))
     expect(waits).toEqual([1000])
@@ -295,10 +295,10 @@ describe('pacing (5.7)', () => {
     const r = await h.approve(title(h))
     expect(await h.makeWriter().write(r)).toEqual({ kind: 'rate_limited', retryAt: new Date(now - 10_000 + windowMs).toISOString() })
     expect(h.gh.writes()).toHaveLength(0)
-    // Not sent: the claim is released, and the same approval works once the window has passed.
+    // Not sent, and the key is spent: once the window has passed it goes under a new one.
     expect(await h.writer.status(r.key)).toEqual({ kind: 'not_sent' })
     h.advance(windowMs)
-    expect((await h.writer.write(r)).kind).toBe('sent')
+    expect((await h.writer.write(await h.approve(h.again(r)))).kind).toBe('sent')
   })
 
   it.each([
@@ -391,7 +391,7 @@ describe('grants (8.3)', () => {
 
   it('revoking a grant clears its linked record, standing approvals and approvals', async () => {
     const h = await ready()
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add')
     const r = await h.approve(title(h))
     h.writer.revoke(ID, REPO_ID)
     expect(h.writer.linkedIssues(ID, REPO_ID)).toEqual([])
@@ -405,10 +405,10 @@ describe('grants (8.3)', () => {
     const r = await h.approve(title(h))
     h.writer.stopAll()
     expect(await h.writer.write(r)).toEqual(refused('stopped'))
-    expect(await h.makeWriter().write(r)).toEqual(refused('stopped'))
+    expect(await h.makeWriter().write(h.again(r))).toEqual(refused('stopped'))
     expect(h.writer.grants(ID)).toEqual([])
     h.writer.resume()
-    expect(await h.writer.write(r)).toEqual(refused('no-grant'))
+    expect(await h.writer.write(h.again(r))).toEqual(refused('no-grant'))
   })
 })
 
@@ -432,10 +432,10 @@ describe('binding checks (8.3)', () => {
 
   it('changed visibility holds writes until the repo is granted again', async () => {
     const h = await ready()
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add')
     const r = await h.approve(title(h))
     h.gh.repo.visibility = 'public'
-    expect(await h.writer.write(r)).toEqual(refused('changed-since-approval'))
+    expect(await h.writer.write(r)).toEqual(refused('no-approval'))
     // It stays held even if the repo turns private again, until it is granted again.
     h.gh.repo.visibility = 'private'
     expect(await h.writer.write(addLabel(h))).toEqual(refused('no-grant'))
@@ -447,7 +447,7 @@ describe('binding checks (8.3)', () => {
 
   it('a standing approval does not send to a repo that is no longer private', async () => {
     const h = await ready()
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add')
     h.gh.repo.visibility = 'internal'
     expect(await h.writer.write(addLabel(h))).toEqual(refused('no-grant'))
     expect(h.gh.writes()).toHaveLength(0)
@@ -510,7 +510,7 @@ describe('content checks default (milestone 2 not built)', () => {
     ]) {
       expect((await h.writer.prepare([r]))[0], r.op).toMatchObject({ ok: false, reason: 'invalid' })
     }
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add')
     expect(await h.writer.write(addLabel(h))).toEqual(refused('invalid'))
     const ok = await h.approve(h.req('issue.setMilestone', { number: 1, milestone: 3 }))
     expect((await h.writer.write(ok)).kind).toBe('sent')

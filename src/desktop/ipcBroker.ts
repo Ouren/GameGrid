@@ -20,18 +20,19 @@ const OPS = {
   'github.signIn.cancel': (b: GitHubBroker, arg: unknown) => b.cancelSignIn(arg as string),
   'github.signOut': (b: GitHubBroker, arg: unknown) => b.signOut(arg as string),
   'github.request': (b: GitHubBroker, arg: unknown) => b.request(arg as BrokerRequest),
-  // Writes: these two only. Approvals, grants and the rest are main's own (./githubWrites.ts).
+  // Writes: these three only. Approvals, grants and the rest are main's own (./githubWrites.ts).
   'github.write': async (_b: GitHubBroker, arg: unknown, w?: GitHubWriterLike): Promise<WriteOutcome> =>
     w ? w.write(arg as WriteRequest) : { kind: 'refused', reason: 'stopped' },
   'github.write.status': async (_b: GitHubBroker, arg: unknown, w?: GitHubWriterLike): Promise<WriteStatus> =>
     w ? w.status(arg as string) : { kind: 'unknown' },
+  'github.write.ack': async (_b: GitHubBroker, arg: unknown, w?: GitHubWriterLike): Promise<void> => w?.ack(arg as string),
 }
 type Op = keyof typeof OPS
 
 /** Main gives each fetch 30 s; one request can be refresh, GET, refresh, GET. */
 const NETWORK_TIMEOUT_MS = 150_000
 const LOCAL_TIMEOUT_MS = 10_000
-const LOCAL: Op[] = ['github.isConfigured', 'github.signIn.cancel', 'github.signOut']
+const LOCAL: Op[] = ['github.isConfigured', 'github.signIn.cancel', 'github.signOut', 'github.write.ack']
 
 export interface BrokerMessage {
   channel: typeof CHANNEL
@@ -111,5 +112,6 @@ export function createIpcBroker(port: ParentPort | undefined = parentPort()): Gi
     // which would be retried.
     write: (r) => call<WriteOutcome>('github.write', r).catch((): WriteOutcome => ({ kind: 'unknown_outcome' })),
     status: (key) => call('github.write.status', key),
+    ack: (key) => call('github.write.ack', key),
   }
 }

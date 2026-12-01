@@ -15,6 +15,7 @@ import path from 'node:path'
 import { z } from 'zod'
 
 import { GitHubError } from '../github/types'
+import { FIELD_VALUE } from '../github/writeOps'
 import type { Cipher, StoreFs } from './githubAccountStore'
 
 export const WRITE_STORE_FILE = 'github-writes.bin'
@@ -27,7 +28,15 @@ export interface WriteFs extends StoreFs {
 const visibility = z.enum(['public', 'private', 'internal'])
 const id = z.number().int()
 
+/**
+ * One change, whatever key or `expected` carries it (§7.2): `change` is the hash of the account, the
+ * repo id, the op and the canonical arguments.
+ */
+const changeRef = { accountId: z.string(), repoId: id, op: z.string(), change: z.string() }
+
 const grantSchema = z.object({
+  /** A new one for every grant made, so a window opened under an earlier grant can't confirm. */
+  grantId: z.string(),
   accountId: z.string(),
   apiBase: z.string(),
   accountUserId: id,
@@ -45,14 +54,16 @@ const grantSchema = z.object({
 })
 
 const approvalSchema = z.object({
+  ...changeRef,
   approvalId: z.string(),
-  accountId: z.string(),
   key: z.string(),
   envelopeHash: z.string(),
+  /** The value the window showed: for a label or assignee op, that one element's presence. */
   currentHash: z.string(),
   accountUserId: id,
-  repoId: id,
   visibility,
+  /** When the person approved, on main's clock. An approval without it has expired. */
+  approvedAt: z.number().optional(),
   /** The broker's account generation when the window was opened. */
   accountGeneration: id,
   /** Keys of the matching create intents the person was shown and confirmed. */
@@ -70,15 +81,14 @@ const appliedSchema = z.object({
   unverified: z.boolean().optional(),
 })
 
+/** Every key main has answered. It is spent for good, whatever the answer, and never pruned. */
 const keySchema = z.object({
-  accountId: z.string(),
+  ...changeRef,
   envelopeHash: z.string(),
   /** 'queued': claimed, and no fetch has started. 'in_flight': an intent with no result yet. */
   status: z.enum(['queued', 'in_flight', 'sent', 'not_sent', 'unknown']),
   /** The writer instance that claimed it. A 'queued' claim of an earlier one never reached its fetch. */
   run: z.string(),
-  /** The claim was given back after a proven not_sent: the same envelope may claim the key again. */
-  released: z.boolean(),
   approval: approvalSchema.optional(),
   /** The title, which is text, is never kept. */
   applied: appliedSchema.optional(),
@@ -116,14 +126,20 @@ const stateSchema = z.object({
   blockedUntil: z.record(z.string(), z.number()),
   /** Standing-approval cap slots by account; the last hour. */
   standingUses: z.record(z.string(), z.array(z.object({ at: z.number(), key: z.string() }))),
-  /** Keys main Held or the person cancelled: a standing approval never sends them (§7.2). */
-  barred: z.array(z.string()),
+  /**
+   * Changes main Held or the person cancelled, by repo: a standing approval never sends one (§7.2).
+   * `full`: one did not fit, so no standing approval sends anything to that repo. Nothing is pushed
+   * out. Revoking a standing approval clears that op's changes (and a full list, once the repo has
+   * no standing approval left); revoking the grant clears all of it.
+   */
+  barred: z.array(z.object({ accountId: z.string(), repoId: id, full: z.boolean(), changes: z.array(z.object({ op: z.string(), change: z.string() })) })),
   /** Accounts whose grants wait for GitHub to say who replaced the sign-in (§7.6 B10). */
   unproven: z.array(z.string()),
   /** Rows Held by main: each is exempt from the window rate limit once (§7.2), then `used`. */
-  held: z.array(z.object({ accountId: z.string(), key: z.string(), envelopeHash: z.string(), reason: z.enum(['cap', 'changed-since-approval']), at: z.string(), used: z.boolean() })),
-  /** Main's own pre-write values, until the engine acknowledges them (§7.6 B2). */
-  recovery: z.record(z.string(), z.object({ op: z.string(), repoId: id, number: id, before: z.unknown(), at: z.string() })),
+  held: z.array(z.object({ ...changeRef, key: z.string(), envelopeHash: z.string(), reason: z.enum(['cap', 'changed-since-approval']), at: z.string(), used: z.boolean() })),
+  /** Main's own pre-write values: kept 7 days after the engine's ack, 30 days without one (§7.6 B2). */
+  /** `appliedTitle`: the title a sent setTitle left on GitHub, for status(); kept no longer than the copy. */
+  recovery: z.record(z.string(), z.object({ op: z.string(), repoId: id, number: id, before: FIELD_VALUE, appliedTitle: z.string().optional(), at: z.string(), ackedAt: z.string().optional() })),
 })
 
 export type WriteState = z.infer<typeof stateSchema>

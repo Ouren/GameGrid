@@ -11,7 +11,6 @@ import { writerPortOf } from '@/desktop/githubBroker'
 import { createWriteAudit } from '@/desktop/githubWriteAudit'
 import { createWriteStore, WRITE_STORE_FILE, type WriteFs } from '@/desktop/githubWriteStore'
 import { createIpcBroker, handleBrokerMessage, isBrokerMessage, type ParentPort } from '@/desktop/ipcBroker'
-import type { WriteRequest } from '@/github/writeOps'
 
 import { createWriteGithub, createWriteHarness, FULL, ID, REPO_ID, type HarnessOptions, type WriteHarness } from '../helpers/githubWriteMock'
 import { signedInAccount, testCipher } from '../helpers/githubBroker'
@@ -52,25 +51,14 @@ function onRefresh(h: WriteHarness, reply: () => Response | Promise<Response>) {
 }
 
 describe('the write exchange (B7)', () => {
-  it.each(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'])('%s is proven not sent, and the same approval can be used again', async (code) => {
+  it.each(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'])('%s is proven not sent; the key is spent', async (code) => {
     const h = await ready()
     const r = await approvedTitle(h)
     h.gh.onWrite(fail(code))
     expect(await h.writer.write(r)).toEqual({ kind: 'not_sent', error: 'network' })
     expect(await h.writer.status(r.key)).toEqual({ kind: 'not_sent' })
-    // The released claim takes only the same envelope.
-    expect(await h.writer.write({ ...r, args: { ...r.args, title: 'Other' } } as WriteRequest)).toEqual(refused('key-seen'))
-    expect((await h.writer.write(r)).kind).toBe('sent')
     expect(await h.writer.write(r)).toEqual(refused('key-seen'))
-  })
-
-  it('a released claim is taken once by two simultaneous calls', async () => {
-    const h = await ready()
-    const r = await approvedTitle(h)
-    h.gh.onWrite(fail('ECONNREFUSED'))
-    await h.writer.write(r)
-    const out = await Promise.all([h.writer.write(r), h.writer.write(r)])
-    expect(out.map((o) => o.kind).sort()).toEqual(['refused', 'sent'])
+    expect((await h.writer.write(await h.approve(h.again(r)))).kind).toBe('sent')
   })
 
   it.each([
@@ -85,7 +73,7 @@ describe('the write exchange (B7)', () => {
     const r = await approvedTitle(h)
     h.gh.onWrite(reply)
     expect(await h.writer.write(r)).toEqual({ kind: 'unknown_outcome' })
-    expect(await h.writer.status(r.key)).toEqual({ kind: 'unknown' })
+    expect(await h.writer.status(r.key)).toEqual({ kind: 'unknown', before: { title: 'Issue 1' } })
     expect(await h.writer.write(r)).toEqual(refused('key-seen'))
     expect(h.gh.writes()).toHaveLength(1)
   })
@@ -107,8 +95,8 @@ describe('the write exchange (B7)', () => {
     const h = await ready({ writer: { timeoutMs: 60, maxBytes: 4000 } })
     const r = await h.approve(h.req('issue.create', { title: 'Made', body: '', labels: [], assignees: [], milestone: null }))
     h.gh.onWrite(reply)
-    expect(await h.writer.write(r)).toEqual({ kind: 'sent', applied: { unverified: true } })
-    expect(await h.writer.status(r.key)).toEqual({ kind: 'sent', applied: { unverified: true } })
+    expect(await h.writer.write(r)).toEqual({ kind: 'sent', applied: { unverified: true }, before: null })
+    expect(await h.writer.status(r.key)).toEqual({ kind: 'sent', applied: { unverified: true }, before: null })
     expect(await h.writer.write(r)).toEqual(refused('key-seen'))
   })
 
@@ -504,14 +492,12 @@ describe('the audit log (7.4)', () => {
 })
 
 describe('recovery copies (B2, 5.5)', () => {
-  it('keeps main\'s own pre-write value until it is acknowledged, through an unknown outcome and a restart', async () => {
+  it("keeps main's own pre-write value through an unknown outcome and a restart", async () => {
     const h = await ready()
     const r = await h.approve(h.req('issue.setBody', { number: 1, body: 'new' }))
     h.gh.onWrite(() => json({}, { status: 500 }))
     await h.writer.write(r)
-    expect(h.makeWriter().recovery(r.key)).toMatchObject({ op: 'issue.setBody', number: 1, before: 'old body' })
-    h.writer.acknowledgeRecovery(r.key)
-    expect(h.writer.recovery(r.key)).toBeUndefined()
+    expect(h.makeWriter().recovery(r.key)).toMatchObject({ op: 'issue.setBody', number: 1, before: { body: 'old body' } })
   })
 
   it('keeps whole lists, and none for a write that was not sent', async () => {
@@ -520,8 +506,9 @@ describe('recovery copies (B2, 5.5)', () => {
     h.gh.onWrite(fail('ECONNREFUSED'))
     await h.writer.write(r)
     expect(h.writer.recovery(r.key)).toBeUndefined()
-    await h.writer.write(r)
-    expect(h.writer.recovery(r.key)).toMatchObject({ before: ['bug'] })
+    const retry = await h.approve(h.again(r))
+    await h.writer.write(retry)
+    expect(h.writer.recovery(retry.key)).toMatchObject({ before: { labels: ['bug'] } })
   })
 })
 
@@ -544,7 +531,7 @@ describe('status and quit (B11)', () => {
     await started.promise
     expect(await h.writer.status(r.key)).toEqual({ kind: 'in_flight' })
     const restarted = h.makeWriter()
-    expect(await restarted.status(r.key)).toEqual({ kind: 'unknown' })
+    expect(await restarted.status(r.key)).toEqual({ kind: 'unknown', before: { title: 'Issue 1' } })
     expect(await restarted.write(r)).toEqual(refused('key-seen'))
     expect(await h.writer.status(r.key)).toEqual({ kind: 'in_flight' })
     never.resolve(json({}))
@@ -604,7 +591,7 @@ describe('status and quit (B11)', () => {
     void h.writer.write(r)
     await started.promise
     expect(await h.writer.drain()).toBe(false)
-    expect(await h.makeWriter().status(r.key)).toEqual({ kind: 'unknown' })
+    expect(await h.makeWriter().status(r.key)).toEqual({ kind: 'unknown', before: { title: 'Issue 1' } })
   })
 })
 

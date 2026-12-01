@@ -1,7 +1,7 @@
 /**
  * GitHub writes, in the Electron main process only (docs/integrations/github-two-way-sync.md §7).
- * The server can call write() and status(), nothing else. Everything else here is for main's own
- * confirmation and grant windows and is never an IPC op.
+ * The server can call write(), status() and ack(), nothing else. Everything else here is for main's
+ * own confirmation and grant windows and is never an IPC op.
  *
  * A write goes in two steps:
  *  - claim, synchronously inside write(): the outbox key, the approval and the cap slot are taken
@@ -10,7 +10,10 @@
  *    fetch, with only synchronous local work between the last check and the fetch. After a 401 the
  *    whole attempt runs once more.
  *
- * Milestone 1: the issue operations except comments. Comments and Projects have no route here.
+ * A key main has answered is spent: the caller retries under a new one. So what a cancel or a Held
+ * row forbids is the change (account, repo, op, arguments), never only the key.
+ *
+ * Milestone 1: the issue operations except comments. Comments have no route here.
  * Content checks (§7.2) are injected; without one, every write with text or a label is refused.
  * Nothing here logs, and no GitHub error text is returned.
  */
@@ -18,8 +21,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
 import { GitHubError } from '../github/types'
-import { envelopeHash, parseWriteRequest, STANDING_KINDS } from '../github/writeOps'
-import type { Applied, GitHubWriterLike, WriteOp, WriteOutcome, WriteRequest, WriteStatus } from '../github/writeOps'
+import { b2Matches, envelopeHash, fieldOf, normalState, parseWriteRequest, STANDING_KINDS } from '../github/writeOps'
+import type { Applied, FieldValue, GitHubWriterLike, WriteOp, WriteOutcome, WriteRequest, WriteStatus } from '../github/writeOps'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type RevocationReason, type WriterSession } from './githubBroker'
 import type { WriteAudit } from './githubWriteAudit'
 import { API, exchange, fillRoute, parseJson } from './githubWriteExchange'
@@ -42,8 +45,18 @@ const STANDING_CAP = [
   { max: 60, windowMs: HOUR },
 ]
 const MAX_HELD = 200
-/** Past this many barred keys, no standing approval sends anything: a bar is never pushed out. */
-const MAX_BARRED = 10_000
+/**
+ * How long a single-use approval lasts from the person's click: long enough for a batch paced one
+ * a second and a short wait, too short for a caller to keep one and send it when it likes.
+ */
+export const APPROVAL_TTL_MS = 10 * 60_000
+/** Barred changes kept per repo. Past it, no standing approval sends anything to that repo. */
+export const MAX_BARRED_PER_REPO = 500
+const DAY = 24 * HOUR
+/** How long main keeps its pre-write copy: at least this after ack(key) … */
+const KEEP_AFTER_ACK_MS = 7 * DAY
+/** … and no longer than this without one. */
+const KEEP_UNACKED_MS = 30 * DAY
 const MAX_LIST_PAGES = 10
 
 /** The check on the exact content of a write (§7.2, §7.6 A2). Anything but { ok: true } refuses. */
@@ -57,8 +70,9 @@ export const refuseAllContent: ContentCheck = async ({ args }) => {
 
 // ------------------------------------------------------------------ the operations
 
-type SupportedOp = Exclude<WriteOp, 'issue.comment.create' | 'project.item.add' | 'project.item.setField' | 'project.item.move'>
+type SupportedOp = Exclude<WriteOp, 'issue.comment.create'>
 type Args = Record<string, unknown>
+type ChangeRef = Pick<WriteState['held'][number], 'accountId' | 'repoId' | 'op' | 'change'>
 
 interface Route {
   method: 'POST' | 'PATCH' | 'DELETE'
@@ -127,35 +141,32 @@ const appliedFrom = (i: Issue): Applied => ({
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-/** The value a write replaces, as GitHub has it now: what an approval binds (§7.6 B2). For sets, the one element. */
-function currentValue(req: WriteRequest, issue: Issue | null): unknown {
-  if (!issue) return null
-  const a = argsOf(req)
-  switch (req.op as SupportedOp) {
-    case 'issue.setTitle':
-      return issue.title
-    case 'issue.setBody':
-      return issue.body ?? ''
-    case 'issue.setState':
-      return { state: issue.state, stateReason: issue.state_reason ?? null }
-    case 'issue.setMilestone':
-      return issue.milestone?.number ?? null
-    case 'issue.labels.add':
-    case 'issue.labels.remove':
-      return issue.labels.some((l) => same(l.name, a.label as string))
-    case 'issue.assignees.add':
-    case 'issue.assignees.remove':
-      return issue.assignees.some((x) => same(x.login, a.login as string))
-    default:
-      return null
+/** The op's field as GitHub holds it now, raw (§7.6 B2); null for an op that writes no existing field. */
+function fieldFrom(op: WriteOp, issue: Issue | null): FieldValue | null {
+  const field = fieldOf(op)
+  if (!field || !issue) return null
+  switch (field) {
+    case 'title':
+      return { title: issue.title }
+    case 'body':
+      return { body: issue.body ?? '' }
+    case 'state':
+      return normalState(issue.state, issue.state_reason)
+    case 'milestone':
+      return { milestone: issue.milestone?.number ?? null }
+    case 'labels':
+      return { labels: issue.labels.map((l) => l.name) }
+    case 'assignees':
+      return { assignees: issue.assignees.map((a) => a.login) }
   }
 }
 
-/** The recovery copy (§5.5): the whole value or list that was there before. */
-function replacedValue(req: WriteRequest, issue: Issue): unknown {
-  if (req.op.startsWith('issue.labels.')) return issue.labels.map((l) => l.name)
-  if (req.op.startsWith('issue.assignees.')) return issue.assignees.map((a) => a.login)
-  return currentValue(req, issue)
+/** What a single-use approval binds of that field: for a label or assignee op, only its own element's presence. */
+function boundValue(req: WriteRequest, value: FieldValue | null): unknown {
+  if (!value || !('labels' in value || 'assignees' in value)) return value
+  const a = argsOf(req)
+  const element = String(a.label ?? a.login)
+  return ('labels' in value ? value.labels : value.assignees).some((x) => same(x, element))
 }
 
 const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
@@ -166,6 +177,26 @@ const contentHash = (req: WriteRequest) => {
   const a = argsOf(req)
   return sha([normalised(String(a.title ?? '')), normalised(String(a.body ?? ''))])
 }
+
+/**
+ * The change a request makes, whatever its key and `expected`: the account, the repo id, the op and
+ * the arguments (the issue number among them), with label names and logins case-folded and lists in
+ * any order.
+ */
+function changeOf(req: WriteRequest): ChangeRef {
+  const a = argsOf(req)
+  const fold = (name: string, v: unknown): unknown => {
+    if ((name === 'label' || name === 'login') && typeof v === 'string') return v.toLowerCase()
+    if ((name === 'labels' || name === 'assignees') && Array.isArray(v)) return [...new Set(v.map((x) => String(x).toLowerCase()))].sort()
+    return v
+  }
+  const args = Object.keys(a)
+    .sort()
+    .map((name) => [name, fold(name, a[name])])
+  return { accountId: req.accountId, repoId: a.repoId, op: req.op, change: sha([req.accountId, a.repoId, req.op, args]) }
+}
+/** Only the four fields, whatever else the object holds. */
+const refOf = ({ accountId, repoId, op, change }: ChangeRef): ChangeRef => ({ accountId, repoId, op, change })
 
 // ------------------------------------------------------------------ the stored state
 
@@ -192,17 +223,71 @@ function revokeIn(s: WriteState, accountId: string, repoId?: number): void {
   s.linked = s.linked.filter((x) => !gone(x))
   s.standing = s.standing.filter((x) => !gone(x))
   s.approvals = s.approvals.filter((x) => !gone(x))
+  s.barred = s.barred.filter((x) => !gone(x))
+  s.held = s.held.filter((x) => !gone(x))
   for (const rec of Object.values(s.keys)) if (rec.approval && gone(rec.approval)) delete rec.approval
   if (repoId === undefined) {
-    s.held = s.held.filter((h) => h.accountId !== accountId)
     s.unproven = s.unproven.filter((id) => id !== accountId)
   }
 }
 
-function bar(s: WriteState, key: string): void {
-  if (!s.barred.includes(key) && s.barred.length < MAX_BARRED) s.barred.push(key)
+/** Only an op a standing approval may cover takes a place: no other could ever be sent by one. */
+function bar(s: WriteState, ref: ChangeRef): void {
+  if (!STANDING_KINDS.has(ref.op as WriteOp)) return
+  let list = s.barred.find(sameRepo(ref.accountId, ref.repoId))
+  if (!list) s.barred.push((list = { accountId: ref.accountId, repoId: ref.repoId, full: false, changes: [] }))
+  if (list.changes.some((c) => c.change === ref.change)) return
+  if (list.changes.length >= MAX_BARRED_PER_REPO) list.full = true
+  else list.changes.push({ op: ref.op, change: ref.change })
 }
-const isBarred = (s: WriteState, key: string) => s.barred.length >= MAX_BARRED || s.barred.includes(key)
+const isBarred = (s: WriteState, ref: ChangeRef) => s.barred.some((l) => sameRepo(ref.accountId, ref.repoId)(l) && (l.full || l.changes.some((c) => c.change === ref.change)))
+/** Only once the person's own approval of this change has been sent. A full list stays full. */
+function liftBar(s: WriteState, ref: ChangeRef): void {
+  for (const list of s.barred) if (sameRepo(ref.accountId, ref.repoId)(list)) list.changes = list.changes.filter((c) => c.change !== ref.change)
+}
+
+/** Every change main's own records tie to a key. */
+function changesOfKey(s: WriteState, key: string): ChangeRef[] {
+  const rec = Object.hasOwn(s.keys, key) ? s.keys[key] : undefined
+  return [...s.approvals.filter((a) => a.key === key), ...s.held.filter((h) => h.key === key), ...(rec ? [rec] : [])].map(refOf)
+}
+
+/** Cancel: bars the changes, and takes back every approval and Held exemption for them or the key. */
+function cancelIn(s: WriteState, key: string, known: ChangeRef[]): void {
+  const refs = [...known, ...changesOfKey(s, key)]
+  for (const ref of refs) bar(s, ref)
+  const changes = new Set(refs.map((r) => r.change))
+  s.approvals = s.approvals.filter((a) => a.key !== key && !changes.has(a.change))
+  for (const [k, rec] of Object.entries(s.keys)) if (k === key || changes.has(rec.change)) delete rec.approval
+  for (const h of s.held) if (h.key === key || changes.has(h.change)) h.used = true
+}
+
+function unlinkIn(s: WriteState, accountId: string, repoId: number, number: number): void {
+  s.linked = s.linked.filter((l) => !(sameRepo(accountId, repoId)(l) && l.number === number))
+}
+
+/**
+ * Takes back one standing approval, and its op's bars. Other ops' bars stay: a later standing
+ * approval of theirs must still meet them. A full list forgot a change, so only dropping it whole
+ * opens it again, and only once the repo has no standing approval left.
+ */
+function unstandIn(s: WriteState, accountId: string, repoId: number, op: WriteOp): void {
+  const here = sameRepo(accountId, repoId)
+  if (!s.standing.some((x) => here(x) && x.op === op)) return
+  s.standing = s.standing.filter((x) => !(here(x) && x.op === op))
+  const none = !s.standing.some(here)
+  for (const list of s.barred) {
+    if (!here(list)) continue
+    if (none && list.full) Object.assign(list, { full: false, changes: [] })
+    else list.changes = list.changes.filter((c) => c.op !== op)
+  }
+  s.barred = s.barred.filter((l) => l.full || l.changes.length > 0)
+}
+
+/** Whether main still keeps its pre-write copy. */
+function retained(copy: WriteState['recovery'][string], at: number): boolean {
+  return copy.ackedAt === undefined ? at < Date.parse(copy.at) + KEEP_UNACKED_MS : at < Date.parse(copy.ackedAt) + KEEP_AFTER_ACK_MS
+}
 
 /** GitHub said who is signed in: unproven grants stay only if every one is that person's. */
 function proveIn(s: WriteState, accountId: string, userId: number): void {
@@ -217,8 +302,9 @@ function dropApprovalsIn(s: WriteState, accountId: string): void {
 }
 
 function addHeld(s: WriteState, entry: Omit<WriteState['held'][number], 'used'>): void {
-  bar(s, entry.key) // whether or not the list has room
-  if (s.held.some((h) => h.key === entry.key)) return
+  bar(s, entry) // whether or not the list has room
+  // One entry, and so one exemption, per change: a retry under a new key earns no other.
+  if (s.held.some((h) => h.change === entry.change)) return
   // Full: the oldest used entry makes room. Unused ones are never pushed out, and past the cap nothing is added.
   const spent = s.held.length >= MAX_HELD ? s.held.findIndex((h) => h.used) : -1
   if (spent >= 0) s.held.splice(spent, 1)
@@ -260,8 +346,8 @@ export type Prepared =
       accountGeneration: number
       repo: { id: number; fullName: string; visibility: Grant['visibility'] }
       target: { number: number; title: string; state: 'open' | 'closed' } | null
-      /** main's own current value, to show beside the new one. */
-      current: unknown
+      /** main's own current value, to show beside the new one; null for a create. */
+      current: FieldValue | null
       duplicate?: { at: string; number?: number }
     }
 
@@ -271,6 +357,15 @@ export type ApproveResult = { ok: true; approvalId: string } | { ok: false; reas
 export interface PreparedGrant {
   preparedId: string
   repo: { id: number; fullName: string; visibility: Grant['visibility']; ownerType: string }
+  accountUserId: number
+  accountGeneration: number
+}
+
+/** What the standing-approval window shows, from main's own reads. Only its id confirms it. */
+export interface PreparedStanding {
+  preparedId: string
+  op: WriteOp
+  repo: { id: number; fullName: string; visibility: Grant['visibility'] }
   accountUserId: number
   accountGeneration: number
 }
@@ -286,7 +381,14 @@ export interface PreparedLinkedIssues {
 export interface GithubWriter extends GitHubWriterLike {
   prepare(requests: WriteRequest[]): Promise<Prepared[]>
   approve(preparedId: string, flags?: { confirmDuplicate?: boolean }): ApproveResult
-  cancel(key: string): void
+  /**
+   * The person cancelled: bars the change from standing approvals, whatever key it comes back under.
+   * Main knows the change of any key it was given to prepare() or write() in this run, and of any key
+   * it has claimed, approved or Held (after a restart too). A window that may be closed before main
+   * was given the request passes the request itself. false: main knows no change for this key, so
+   * nothing was barred.
+   */
+  cancel(target: string | WriteRequest): boolean
   prepareGrant(accountId: string, repoId: number): Promise<PreparedGrant>
   /** Reads again, and refuses on any difference from what was prepared. */
   confirmGrant(preparedId: string): Promise<Grant>
@@ -297,16 +399,17 @@ export interface GithubWriter extends GitHubWriterLike {
   confirmLinkedIssues(preparedId: string): Promise<void>
   removeLinkedIssue(accountId: string, repoId: number, number: number): void
   linkedIssues(accountId: string, repoId: number): number[]
-  addStanding(accountId: string, repoId: number, op: WriteOp): Promise<void>
+  prepareStanding(accountId: string, repoId: number, op: WriteOp): Promise<PreparedStanding>
+  /** Reads again, and refuses on any difference from what was prepared, the grant included. */
+  confirmStanding(preparedId: string): Promise<void>
   revokeStanding(accountId: string, repoId: number, op: WriteOp): void
   /** Stop all writing: sets the flag and revokes every grant. */
   stopAll(): void
   resume(): void
-  held(accountId: string): { key: string; envelopeHash: string; reason: string; at: string }[]
-  /** Uses a Held row's one exemption from the window rate limit. */
-  takeHeld(key: string): boolean
-  recovery(key: string): { op: string; repoId: number; number: number; before?: unknown; at: string } | undefined
-  acknowledgeRecovery(key: string): void
+  held(accountId: string): { key: string; envelopeHash: string; change: string; reason: string; at: string }[]
+  /** Uses a Held change's one exemption from the window rate limit; the request may have a new key. */
+  takeHeld(request: WriteRequest): boolean
+  recovery(key: string): WriteState['recovery'][string] | undefined
   /** For the server's exit: ends every write not yet at its fetch; none of them is sent later. */
   abandonPending(): void
   /** For quit: refuses new writes, ends queued ones, waits for the one in flight. false: it gave up. */
@@ -322,12 +425,18 @@ class Unauthorized {
   constructor(readonly token: string) {}
 }
 
-const refused = (reason: Extract<WriteOutcome, { kind: 'refused' }>['reason']) => new Stop({ kind: 'refused', reason })
+/** 'changed-since-approval' carries main's own read, so it is only made where there is one. */
+type Refusal = Exclude<Extract<WriteOutcome, { kind: 'refused' }>['reason'], 'changed-since-approval'>
+const refused = (reason: Refusal) => new Stop({ kind: 'refused', reason })
+const changed = (current: FieldValue): WriteOutcome => ({ kind: 'refused', reason: 'changed-since-approval', current })
 const notSent = (error: Extract<WriteOutcome, { kind: 'not_sent' }>['error']): WriteOutcome => ({ kind: 'not_sent', error })
 const SIGNED_OUT: WriteOutcome = { kind: 'signed_out' }
 
 interface Job {
   req: WriteRequest
+  change: ChangeRef
+  /** The field as main read it just before the fetch. */
+  before: FieldValue | null
   envelopeHash: string
   standing: boolean
   approvalId: string
@@ -335,11 +444,11 @@ interface Job {
   deadline: number
   startedAt: number
   state: 'queued' | 'running' | 'done'
-  /** Quit or the server's exit: the claim is never given back. */
+  /** The change was cancelled, Held or barred again after this claim: sending it leaves the bar. */
+  keepBar?: boolean
+  /** Quit or the server's exit: no second attempt. */
   abandoned?: boolean
-  /** Held before any fetch: the row can be reviewed again, so the claim is given back. */
-  held?: boolean
-  /** True from the moment a fetch of the write itself starts. */
+  /** True from the moment a fetch of the write itself starts; false again once proven never to have left. */
   fetched: boolean
   timer?: ReturnType<typeof setTimeout>
   result: Promise<WriteOutcome>
@@ -363,6 +472,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   const live = new Map<string, Job>()
   /** What status() says when a result could not be saved. */
   const unsaved = new Map<string, WriteStatus>()
+  /** Keys answered without a claim: should that not be saved, status() still never says 'none' in this run. */
+  const refusedKeys = new Set<string>()
+  /** The changes main was given under each key, so a cancel knows them though nothing was claimed. */
+  const offered = new Map<string, ChangeRef[]>()
+  function offer(key: string, ref: ChangeRef): void {
+    const known = offered.get(key) ?? []
+    if (!known.some((r) => r.change === ref.change)) offered.set(key, [...known, ref])
+  }
   const prepared = new Map<string, Extract<Prepared, { ok: true }> & { session: WriterSession; shownDuplicates: string[]; revocation: number }>()
   /** What a grant or Link window is showing. */
   interface Shown {
@@ -373,17 +490,25 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
   const preparedGrants = new Map<string, Shown & PreparedGrant>()
   const preparedLinks = new Map<string, Shown & PreparedLinkedIssues>()
+  const preparedStandings = new Map<string, Shown & PreparedStanding & { grantId: string }>()
   /** Drops what any window is showing: all of it, one account's, or one repo's. */
   function forget(accountId?: string, repoId?: number): void {
     const hit = (account: string, repo: number) => accountId === undefined || (account === accountId && (repoId === undefined || repo === repoId))
     for (const [id, p] of prepared) if (hit(p.request.accountId, argsOf(p.request).repoId)) prepared.delete(id)
-    for (const map of [preparedGrants, preparedLinks]) for (const [id, p] of map) if (hit(p.accountId, p.repoId)) map.delete(id)
+    for (const map of [preparedGrants, preparedLinks, preparedStandings]) for (const [id, p] of map) if (hit(p.accountId, p.repoId)) map.delete(id)
   }
   const revocationOf = (s: WriteState, accountId: string) => s.revocations[accountId] ?? 0
   /** Revocations that may not be on disk yet: applied to every read until a write holds them. */
   const owedRevoke = new Set<string>()
   const owedSuspend = new Set<string>()
   const owedRepos = new Map<string, { accountId: string; repoId: number }>()
+  /** Removals and cancels, owed in the same way: one asked for is never lost. */
+  const owedUnlinks = new Map<string, { accountId: string; repoId: number; number: number }>()
+  const owedUnstands = new Map<string, { accountId: string; repoId: number; op: WriteOp }>()
+  const owedCancels = new Map<string, ChangeRef[]>()
+  /** Held rows and the bars they bring, owed too: a Held change is never sent because a save failed. */
+  const owedHeld = new Map<string, Parameters<typeof addHeld>[1]>()
+  const owedBars = new Map<string, ChangeRef>()
   /** A marker on disk: an earlier run couldn't save a stop or a revocation, so everything stops. */
   let marked = store.hasStopMarker()
   let owedStop = marked
@@ -391,12 +516,18 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   let draining = false
 
   function applyOwed(s: WriteState): void {
+    // First, so that anything taken back below also clears what these add.
+    for (const entry of owedHeld.values()) addHeld(s, entry)
+    for (const ref of owedBars.values()) bar(s, ref)
     if (owedStop) {
       s.stopped = true
       for (const id of new Set([...s.grants, ...s.approvals, ...s.linked, ...s.standing].map((x) => x.accountId))) revokeIn(s, id)
     }
     for (const id of owedRevoke) revokeIn(s, id)
     for (const { accountId, repoId } of owedRepos.values()) revokeIn(s, accountId, repoId)
+    for (const { accountId, repoId, number } of owedUnlinks.values()) unlinkIn(s, accountId, repoId, number)
+    for (const { accountId, repoId, op } of owedUnstands.values()) unstandIn(s, accountId, repoId, op)
+    for (const [key, refs] of owedCancels) cancelIn(s, key, refs)
     for (const id of owedSuspend) {
       dropApprovalsIn(s, id)
       if (s.grants.some((g) => g.accountId === id) && !s.unproven.includes(id)) s.unproven.push(id)
@@ -410,12 +541,19 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   function update<T>(change: (s: WriteState) => T): T {
     const result = store.update((s) => {
       applyOwed(s)
-      return change(s)
+      const out = change(s)
+      for (const [key, copy] of Object.entries(s.recovery)) if (!retained(copy, now())) delete s.recovery[key]
+      return out
     })
     owedStop = false
     owedRevoke.clear()
     owedRepos.clear()
     owedSuspend.clear()
+    owedUnlinks.clear()
+    owedUnstands.clear()
+    owedCancels.clear()
+    owedHeld.clear()
+    owedBars.clear()
     if (marked) {
       try {
         store.clearStopMarker()
@@ -426,7 +564,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     }
     return result
   }
-  const owing = () => owedStop || owedRevoke.size > 0 || owedRepos.size > 0 || owedSuspend.size > 0
+  const owing = () => owedStop || [owedRevoke, owedRepos, owedSuspend, owedUnlinks, owedUnstands, owedCancels, owedHeld, owedBars].some((o) => o.size > 0)
 
   /** Saves what is owed. If it can't, a marker makes a restart fail closed, and this throws. */
   function saveOwed(): void {
@@ -448,6 +586,12 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     forget(accountId, repoId)
     if (repoId === undefined) owedRevoke.add(accountId)
     else owedRepos.set(JSON.stringify([accountId, repoId]), { accountId, repoId })
+    saveOwed()
+  }
+
+  /** Takes one issue out of the linked record. It holds even if it can't be saved yet. */
+  function unlink(accountId: string, repoId: number, number: number): void {
+    owedUnlinks.set(JSON.stringify([accountId, repoId, number]), { accountId, repoId, number })
     saveOwed()
   }
 
@@ -556,7 +700,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   async function readIssue(accountId: string, token: string, repoId: number, fullName: string, number: number): Promise<Issue> {
     const res = await get(accountId, token, ISSUE, { ...repoValues(fullName), number })
     if ([301, 404, 410].includes(res.status)) {
-      update((s) => void (s.linked = s.linked.filter((l) => !(sameRepo(accountId, repoId)(l) && l.number === number))))
+      unlink(accountId, repoId, number)
       throw new Stop(res.status === 301 ? { kind: 'moved' } : notSent('gone'))
     }
     const issue = issueSchema.safeParse(res.json)
@@ -632,6 +776,17 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     return false
   }
 
+  /** A clock set back by more than a minute counts as expired too. */
+  function expired({ approvedAt }: Approval): boolean {
+    const age = now() - (approvedAt ?? -Infinity)
+    return !(age >= -MINUTE && age <= APPROVAL_TTL_MS)
+  }
+
+  /** A bar asked for from here on outlasts any approved send of the same change already claimed. */
+  function keepBars(...changes: string[]): void {
+    for (const job of live.values()) if (changes.includes(job.change.change)) job.keepBar = true
+  }
+
   /** Every check that needs no network. It runs before the reads and again, last, before the fetch. */
   function authority(job: Job, auth: Auth): { state: WriteState; grant: Grant; approval?: Approval } {
     if (draining || job.state === 'done') throw new Stop(notSent('network'))
@@ -644,21 +799,25 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     const grant = grantFor(state, accountId, repoId, auth)
     if (number !== undefined && !isLinked(state, accountId, repoId, number)) throw refused('not-linked')
     if (job.standing) {
-      if (isBarred(state, key)) throw refused('no-approval')
+      if (isBarred(state, job.change)) throw refused('no-approval')
       if (!state.standing.some((x) => sameRepo(accountId, repoId)(x) && x.op === job.req.op)) throw refused('no-approval')
       return { state, grant }
     }
     const approval = state.keys[key]?.approval
     if (!approval || approval.approvalId !== job.approvalId) throw refused('no-approval')
-    if (approval.accountUserId !== auth.userId || approval.accountGeneration !== auth.generation || approval.repoId !== repoId) throw holdChanged(job)
+    if (expired(approval) || approval.accountUserId !== auth.userId || approval.accountGeneration !== auth.generation || approval.repoId !== repoId) throw holdChanged(job)
     return { state, grant, approval }
   }
 
-  /** The person saw this row in a window and it can't go as they saw it: Held (§7.2). */
-  function holdChanged(job: Job): Stop {
-    update((s) => addHeld(s, { accountId: job.req.accountId, key: job.req.key, envelopeHash: job.envelopeHash, reason: 'changed-since-approval', at: iso() }))
-    job.held = true
-    return refused('changed-since-approval')
+  /**
+   * The person saw this change in a window and it can't go as they saw it: Held (§7.2). The answer is
+   * changed-since-approval only with main's own read of the field; without one, no approval covers it.
+   */
+  function holdChanged(job: Job, current: FieldValue | null = null): Stop {
+    keepBars(job.change.change)
+    owedHeld.set(job.change.change, { ...job.change, key: job.req.key, envelopeHash: job.envelopeHash, reason: 'changed-since-approval', at: iso() })
+    saveOwed()
+    return current ? new Stop(changed(current)) : refused('no-approval')
   }
 
   // ---------------------------------------------------------------- sending
@@ -744,7 +903,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   /** The status decides once headers are in (§7.6 B7). */
   async function answer(job: Job, auth: Auth, fullName: string, res: { status: number; headers: Headers; text: string | undefined }): Promise<WriteOutcome> {
     const { status } = res
-    if (status >= 200 && status < 300) return { kind: 'sent', applied: await readApplied(job, auth, fullName, res.text) }
+    if (status >= 200 && status < 300) return { kind: 'sent', applied: await readApplied(job, auth, fullName, res.text), before: job.before }
     if (status >= 300 && status < 400) return { kind: 'moved' }
     const until = limitedUntil(status, res.headers, res.text)
     if (until !== undefined) return block(job.req.accountId, until)
@@ -753,7 +912,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       try {
         const { repoId, number } = argsOf(job.req)
         const issue = await readIssue(job.req.accountId, auth.session.accessToken, repoId, fullName, number!)
-        if (currentValue(job.req, issue) === false) return { kind: 'sent', applied: appliedFrom(issue) }
+        if (boundValue(job.req, fieldFrom(job.req.op, issue)) === false) return { kind: 'sent', applied: appliedFrom(issue), before: job.before }
       } catch {
         // classified below
       }
@@ -798,8 +957,11 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     const { state, approval } = authority(job, auth)
     const blocked = state.blockedUntil[accountId] ?? 0
     if (blocked > now()) throw new Stop({ kind: 'rate_limited', retryAt: iso(blocked) })
-    if (approval && approval.currentHash !== sha(currentValue(req, issue))) throw holdChanged(job)
-    if (envelopeHash(req, { apiBase, accountUserId: auth.userId }) !== (approval?.envelopeHash ?? job.envelopeHash)) throw refused('changed-since-approval')
+    // B2: main's read must match what GameGrid read just before sending, and what the window showed.
+    const field = fieldFrom(op, issue)
+    if (field && !b2Matches(req, field)) throw approval ? holdChanged(job, field) : new Stop(changed(field))
+    if (approval && approval.currentHash !== sha(boundValue(req, field))) throw holdChanged(job, field)
+    if (envelopeHash(req, { apiBase, accountUserId: auth.userId }) !== (approval?.envelopeHash ?? job.envelopeHash)) throw refused('no-approval')
     if (approval && duplicatesOf(state, req, auth.userId).some((d) => !approval.acknowledgedDuplicates.includes(d.key))) throw holdChanged(job)
     if (now() - job.startedAt > MAX_PRE_SEND_MS) throw new Stop({ kind: 'rate_limited', retryAt: iso(now() + GAP_MS) })
     const route = ROUTES[op as SupportedOp]
@@ -818,7 +980,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         if (!rec) throw new GitHubError('store_unavailable')
         rec.status = 'in_flight'
         s.sends[accountId] = [...(s.sends[accountId] ?? []).filter((t) => t > now() - HOUR), now()]
-        if (issue) s.recovery[key] = { op, repoId: a.repoId, number: issue.number, before: replacedValue(req, issue), at: iso() }
+        if (issue && field) s.recovery[key] = { op, repoId: a.repoId, number: issue.number, before: field, at: iso() }
         if (op === 'issue.create') {
           s.intents = s.intents.filter((i) => i.key !== key)
           s.intents.push({ key, accountUserId: auth.userId, repoId: a.repoId, issue: 'new', hash: contentHash(req), outcome: 'pending', at: iso() })
@@ -828,6 +990,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       auditResult(job, auth.userId, notSent('rejected'))
       throw refused('stopped')
     }
+    job.before = field
     job.fetched = true
     const sending = exchange(exchangeDeps, url.href, {
       method: route.method,
@@ -842,6 +1005,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         auditResult(job, auth.userId, 'unauthorized')
         throw new Unauthorized(token)
       }
+      if (res.phase === 'not_sent') job.fetched = false // the request never left
       outcome = res.phase === 'not_sent' ? notSent('network') : res.phase === 'unknown' ? { kind: 'unknown_outcome' } : await answer(job, auth, repo.full_name, res)
     } catch (e) {
       if (e instanceof Unauthorized) throw e
@@ -877,7 +1041,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     } catch (e) {
       if (!(e instanceof Unauthorized)) throw e
       job.fetched = false
-      await port.reject(accountId, e.token)
+      await port.reject(accountId, e.token).catch(() => undefined)
       return SIGNED_OUT
     }
   }
@@ -885,24 +1049,21 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   // ---------------------------------------------------------------- claiming and settling
 
   /**
-   * Records the result. A claim is given back only after a proven not_sent that is worth trying
-   * again (network, rate_limited): the key may then be claimed once more by the same envelope, a
-   * single-use approval is restored as it was (unless it was revoked or cancelled meanwhile) and
-   * the standing cap slot is freed. A row Held before any fetch gives its claim back too, without
-   * the approval, so it can be reviewed again. Every other answer leaves the key seen and the
-   * approval spent, and so does any answer once quit or the server's exit has ended the job.
+   * Records the result. The key stays spent and the approval used, whatever the answer. A standing
+   * cap slot is freed when nothing was fetched.
    */
-  function finish(job: Job, outcome: WriteOutcome, mayRelease = true): void {
+  function finish(job: Job, outcome: WriteOutcome): void {
     if (job.state === 'done') return
     job.state = 'done'
     clearTimeout(job.timer)
     const { key, accountId } = job.req
-    const retry = mayRelease && !draining && !job.abandoned && (outcome.kind === 'rate_limited' || (outcome.kind === 'not_sent' && outcome.error === 'network'))
-    const review = job.held === true && outcome.kind === 'refused' && outcome.reason === 'changed-since-approval'
     let stored: KeyRecord['applied']
+    /** What a setTitle left on GitHub, as main read it back: without it a restart can't settle one. */
+    let title: string | undefined
     if (outcome.kind === 'sent') {
-      const { title: _title, ...nonText } = outcome.applied
+      const { title: applied, ...nonText } = outcome.applied
       stored = nonText
+      if (job.req.op === 'issue.setTitle' && !outcome.applied.unverified) title = applied
     }
     const status: KeyRecord['status'] = outcome.kind === 'sent' ? 'sent' : outcome.kind === 'unknown_outcome' ? 'unknown' : 'not_sent'
     try {
@@ -910,11 +1071,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         const rec = s.keys[key]
         if (!rec || rec.run !== run) return
         rec.status = status
-        const approval = rec.approval
         delete rec.approval
         const intent = s.intents.find((i) => i.key === key)
         if (outcome.kind === 'sent') {
           rec.applied = stored
+          const copy = s.recovery[key]
+          if (copy && title !== undefined) copy.appliedTitle = title
+          // The person's approval of this change has now been used for it, and only now.
+          if (!job.standing && !job.keepBar) liftBar(s, job.change)
           const number = outcome.applied.number
           if (intent) Object.assign(intent, { outcome: 'sent', createdNumber: number })
           // An issue main created is one it may write to.
@@ -925,41 +1089,92 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         } else {
           delete s.recovery[key]
           s.intents = s.intents.filter((i) => i.key !== key)
-          if (retry || review) {
-            rec.released = true
-            if (retry && approval) s.approvals.push(approval)
-            s.standingUses[accountId] = (s.standingUses[accountId] ?? []).filter((u) => u.key !== key)
-          }
+          if (!job.fetched) s.standingUses[accountId] = (s.standingUses[accountId] ?? []).filter((u) => u.key !== key)
         }
       })
     } catch {
-      unsaved.set(key, outcome.kind === 'sent' ? { kind: 'sent', applied: stored! } : { kind: status === 'unknown' ? 'unknown' : 'not_sent' })
+      unsaved.set(
+        key,
+        outcome.kind === 'sent' ? { kind: 'sent', applied: { ...stored!, ...(title === undefined ? {} : { title }) }, before: outcome.before } : status === 'unknown' ? { kind: 'unknown', ...(job.before ? { before: job.before } : {}) } : { kind: 'not_sent' },
+      )
     }
     live.delete(key)
     job.resolve(outcome)
   }
 
-  /** The first step of a write: synchronous, so two calls can't both take a key, approval or slot. */
+  const keyRecord = (ref: ChangeRef, envelope: string, status: KeyRecord['status'], approval?: Approval): KeyRecord => ({ ...ref, envelopeHash: envelope, status, run, approval })
+
+  /** A key main answers without claiming it is spent too: status() must never call it 'none'. */
+  function spend(req: WriteRequest): void {
+    refusedKeys.add(req.key)
+    try {
+      update((s) => {
+        s.approvals = s.approvals.filter((a) => a.key !== req.key)
+        if (!Object.hasOwn(s.keys, req.key)) s.keys[req.key] = keyRecord(changeOf(req), '', 'not_sent')
+      })
+    } catch {
+      // held in memory for this run; after a restart nothing says main saw it, and nothing was sent
+      offer(req.key, changeOf(req))
+    }
+  }
+
+  /** Held inside an update: owed until that update is on disk. */
+  function hold(s: WriteState, entry: Parameters<typeof addHeld>[1]): void {
+    keepBars(entry.change)
+    owedHeld.set(entry.change, entry)
+    addHeld(s, entry)
+  }
+
+  /** Whether main already has this key: from this run's memory, or its records if they can be read. */
+  function hasSeen(key: string): boolean {
+    if (refusedKeys.has(key) || live.has(key) || unsaved.has(key)) return true
+    try {
+      return Object.hasOwn(read().keys, key)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * The first step of a write: synchronous, so two calls can't both take a key, approval or slot.
+   * Every answer from here spends the key.
+   */
   function claim(req: WriteRequest): Job | WriteOutcome {
     const { accountId, key, op } = req
     const { repoId, number, milestone } = argsOf(req)
+    const ref = changeOf(req)
     const taken = update((s): { hash: string; standing: boolean; approvalId: string } | WriteOutcome => {
-      const no = (reason: Extract<WriteOutcome, { kind: 'refused' }>['reason']): WriteOutcome => ({ kind: 'refused', reason })
-      if (isStopped(s)) return no('stopped')
-      const seen = s.keys[key]
-      if (seen && !seen.released) return no('key-seen')
-      const grant = validGrant(s, accountId, repoId)
-      if (!grant) return no(seen ? 'key-seen' : 'no-grant')
+      if (Object.hasOwn(s.keys, key) || refusedKeys.has(key)) {
+        // An answer that couldn't be saved still spent the key: nothing is ever sent under it.
+        s.approvals = s.approvals.filter((x) => x.key !== key)
+        if (!Object.hasOwn(s.keys, key)) s.keys[key] = keyRecord(ref, '', 'not_sent')
+        return { kind: 'refused', reason: 'key-seen' }
+      }
       const approval = s.approvals.find((x) => x.accountId === accountId && x.key === key)
+      s.approvals = s.approvals.filter((x) => x.key !== key)
+      const no = (reason: Refusal, hash = ''): WriteOutcome => {
+        s.keys[key] = keyRecord(ref, hash, 'not_sent')
+        return { kind: 'refused', reason }
+      }
+      if (isStopped(s)) return no('stopped')
+      const grant = validGrant(s, accountId, repoId)
+      if (!grant) return no('no-grant')
       const hash = envelopeHash(req, { apiBase, accountUserId: approval?.accountUserId ?? grant.accountUserId })
-      if (seen && seen.envelopeHash !== hash) return no('key-seen')
-      if (number !== undefined && !isLinked(s, accountId, repoId, number)) return no('not-linked')
+      if (number !== undefined && !isLinked(s, accountId, repoId, number)) return no('not-linked', hash)
       if (approval) {
-        s.approvals = s.approvals.filter((x) => x !== approval)
         if (approval.envelopeHash !== hash || approval.repoId !== repoId) {
-          addHeld(s, { accountId, key, envelopeHash: approval.envelopeHash, reason: 'changed-since-approval', at: iso() })
-          return no('changed-since-approval')
+          // Neither what was approved nor what came instead goes by a standing approval.
+          keepBars(ref.change)
+          owedBars.set(ref.change, ref)
+          bar(s, ref)
+          hold(s, { ...refOf(approval), key, envelopeHash: approval.envelopeHash, reason: 'changed-since-approval', at: iso() })
+          return no('no-approval', hash)
         }
+        if (expired(approval)) {
+          hold(s, { ...ref, key, envelopeHash: hash, reason: 'changed-since-approval', at: iso() })
+          return no('no-approval', hash)
+        }
+        // A bar on the change stays until this is sent: authority() looks at bars for standing jobs only.
       } else {
         // Standing approvals: structured adds and sets in private repos only; never a removal (§7.2).
         const covered =
@@ -967,23 +1182,24 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           !(op === 'issue.setMilestone' && milestone === null) &&
           grant.visibility === 'private' &&
           s.standing.some((x) => sameRepo(accountId, repoId)(x) && x.op === op)
-        if (!covered || isBarred(s, key)) return no('no-approval')
+        if (!covered || isBarred(s, ref)) return no('no-approval', hash)
         const uses = (s.standingUses[accountId] ?? []).filter((u) => u.at > now() - HOUR)
         if (STANDING_CAP.some(({ max, windowMs }) => uses.filter((u) => u.at > now() - windowMs).length >= max)) {
-          addHeld(s, { accountId, key, envelopeHash: hash, reason: 'cap', at: iso() })
-          return no('no-approval')
+          hold(s, { ...ref, key, envelopeHash: hash, reason: 'cap', at: iso() })
+          return no('no-approval', hash)
         }
         s.standingUses[accountId] = [...uses, { at: now(), key }]
       }
-      s.keys[key] = { accountId, envelopeHash: hash, status: 'queued', run, released: false, approval }
+      s.keys[key] = keyRecord(ref, hash, 'queued', approval)
       return { hash, standing: !approval, approvalId: approval?.approvalId ?? `standing:${op}` }
     })
     if ('kind' in taken) return taken
     let resolve!: (o: WriteOutcome) => void
     const result = new Promise<WriteOutcome>((r) => (resolve = r))
-    unsaved.delete(key)
     return {
       req,
+      change: ref,
+      before: null,
       envelopeHash: taken.hash,
       standing: taken.standing,
       approvalId: taken.approvalId,
@@ -1032,6 +1248,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     } catch {
       return no('invalid')
     }
+    offer(req.key, changeOf(req)) // from here on, a cancel of this key knows the change
     if (!isSupported(req.op)) return no('invalid')
     if (disabled || draining) return no('stopped')
     const { accountId, key } = req
@@ -1045,8 +1262,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       // Anything revoked from here on, and this preparation can't be approved.
       const revocation = revocationOf(read(), accountId)
       const hash = envelopeHash(req, { apiBase, accountUserId: auth.userId })
-      const seen = read().keys[key]
-      if (seen && !(seen.released && seen.envelopeHash === hash)) return no('key-seen')
+      if (Object.hasOwn(read().keys, key) || refusedKeys.has(key)) return no('key-seen')
       if (a.number !== undefined && !isLinked(read(), accountId, a.repoId, a.number)) return no('not-linked')
       const repo = await readRepoById(accountId, token, a.repoId)
       if (!sameVisibility(grant, repo.visibility)) return no('no-grant')
@@ -1058,14 +1274,16 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       if (!auth.session.sameSignIn()) return no('signed_out')
       const duplicates = duplicatesOf(read(), req, auth.userId)
       const latest = duplicates.at(-1)
-      const current = currentValue(req, issue)
+      const current = fieldFrom(req.op, issue)
+      // What the window shows must be what the request was made against (B2).
+      if (current && !b2Matches(req, current)) return no('changed-since-approval')
       const shown: Extract<Prepared, { ok: true }> = {
         ok: true,
         key,
         preparedId: randomUUID(),
         request: req,
         envelopeHash: hash,
-        currentHash: sha(current),
+        currentHash: sha(boundValue(req, current)),
         accountUserId: auth.userId,
         accountGeneration: auth.generation,
         repo: { id: a.repoId, fullName: repo.full_name, visibility: repo.visibility },
@@ -1123,7 +1341,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   function abandon(): void {
     for (const job of [...live.values()]) {
       job.abandoned = true
-      if (!job.fetched) finish(job, notSent('network'), false)
+      if (!job.fetched) finish(job, notSent('network'))
     }
   }
 
@@ -1133,17 +1351,40 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       try {
         req = parseWriteRequest(raw)
       } catch {
+        // Not a request: nothing is claimed or read, and the same one is refused every time.
         return { kind: 'refused', reason: 'invalid' }
       }
-      // A key naming an object internal could not be recorded as seen.
-      if (!isSupported(req.op) || req.key in Object.prototype) return { kind: 'refused', reason: 'invalid' }
-      if (draining) return notSent('network')
-      if (disabled || stopRequested) return { kind: 'refused', reason: 'stopped' }
+      // A key naming an object internal can't be recorded; it is refused every time, so nothing is ever sent under it.
+      if (req.key in Object.prototype) return { kind: 'refused', reason: 'invalid' }
+      const early: WriteOutcome | undefined = !isSupported(req.op)
+        ? { kind: 'refused', reason: 'invalid' }
+        : draining
+          ? notSent('network')
+          : disabled || stopRequested
+            ? { kind: 'refused', reason: 'stopped' }
+            : undefined
+      if (early) {
+        // Never "not sent" or "stopped" for a key that may have been sent: status() says what became of it.
+        const seen = hasSeen(req.key)
+        spend(req)
+        return seen ? { kind: 'refused', reason: 'key-seen' } : early
+      }
       let job: Job | WriteOutcome
       try {
         job = claim(req)
       } catch {
-        return { kind: 'refused', reason: 'stopped' } // the store can't be read or written (A4)
+        // The store can't be read or written (A4).
+        const seen = hasSeen(req.key)
+        refusedKeys.add(req.key)
+        offer(req.key, changeOf(req))
+        if (owing()) {
+          try {
+            saveOwed()
+          } catch {
+            // the marker, if it could be made, stops the next run
+          }
+        }
+        return { kind: 'refused', reason: seen ? 'key-seen' : 'stopped' }
       }
       if ('kind' in job) return job
       enqueue(job)
@@ -1153,19 +1394,40 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     async status(key) {
       const kept = unsaved.get(key)
       if (kept) return kept
-      let rec: KeyRecord | undefined
+      let state: WriteState
       try {
-        const keys = read().keys
-        rec = Object.hasOwn(keys, key) ? keys[key] : undefined
+        state = read()
       } catch {
         return { kind: 'unknown' }
       }
-      if (!rec) return { kind: 'none' }
-      if (rec.status === 'sent') return { kind: 'sent', applied: rec.applied ?? {} }
+      const rec = Object.hasOwn(state.keys, key) ? state.keys[key] : undefined
+      if (!rec) return { kind: refusedKeys.has(key) ? 'not_sent' : 'none' }
+      const copy = Object.hasOwn(state.recovery, key) ? state.recovery[key] : undefined
+      const mine = copy && retained(copy, now()) ? copy : undefined
+      const before = mine ? { before: mine.before } : {}
+      if (rec.status === 'sent') {
+        const applied = { ...rec.applied, ...(mine?.appliedTitle === undefined ? {} : { title: mine.appliedTitle }) }
+        return { kind: 'sent', applied, ...(fieldOf(rec.op as WriteOp) === null ? { before: null } : before) }
+      }
       // Another run's claim: without an intent it never reached a fetch; with one, nobody knows.
       if (rec.status === 'queued') return { kind: rec.run === run && live.has(key) ? 'queued' : 'not_sent' }
-      if (rec.status === 'in_flight') return { kind: rec.run === run && live.has(key) ? 'in_flight' : 'unknown' }
-      return { kind: rec.status }
+      if (rec.status === 'in_flight') return rec.run === run && live.has(key) ? { kind: 'in_flight' } : { kind: 'unknown', ...before }
+      return rec.status === 'unknown' ? { kind: 'unknown', ...before } : { kind: rec.status }
+    },
+
+    async ack(key) {
+      try {
+        const copies = read().recovery
+        const held = Object.hasOwn(copies, key) ? copies[key] : undefined
+        // Past its time the copy is gone: a late ack never brings it back.
+        if (!held || held.ackedAt !== undefined || !retained(held, now())) return
+        update((s) => {
+          const copy = s.recovery[key]
+          if (copy) copy.ackedAt ??= iso()
+        })
+      } catch {
+        // unsaved, the copy is simply kept as one never acknowledged
+      }
     },
 
     async prepare(requests) {
@@ -1183,8 +1445,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       const { repoId, number } = argsOf(p.request)
       const result = update((s): ApproveResult => {
         if (isStopped(s)) return { ok: false, reason: 'stopped' }
-        const seen = s.keys[key]
-        if (seen && !(seen.released && seen.envelopeHash === p.envelopeHash)) return { ok: false, reason: 'key-seen' }
+        if (Object.hasOwn(s.keys, key) || refusedKeys.has(key)) return { ok: false, reason: 'key-seen' }
         const grant = validGrant(s, accountId, repoId)
         if (!grant || grant.accountUserId !== p.accountUserId) return { ok: false, reason: 'no-grant' }
         if (revocationOf(s, accountId) !== p.revocation) return { ok: false, reason: 'changed-since-approval' }
@@ -1193,34 +1454,50 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         // Only what the person was shown can be confirmed.
         if (duplicates.length && (!flags.confirmDuplicate || duplicates.some((d) => !p.shownDuplicates.includes(d)))) return { ok: false, reason: 'duplicate' }
         const approvalId = randomUUID()
-        s.approvals = s.approvals.filter((x) => !(x.accountId === accountId && x.key === key))
+        const ref = changeOf(p.request)
+        // One live approval per change: an older one under another key must not outlast this one, nor
+        // lift a later bar. Two creates may rightly be alike (the duplicate warning covers them).
+        s.approvals = s.approvals.filter((x) => !((x.accountId === accountId && x.key === key) || (p.request.op !== 'issue.create' && x.change === ref.change)))
         s.approvals.push({
+          ...ref,
           approvalId,
-          accountId,
+          approvedAt: now(),
           key,
           envelopeHash: p.envelopeHash,
           currentHash: p.currentHash,
           accountUserId: p.accountUserId,
-          repoId,
           visibility: p.repo.visibility,
           accountGeneration: p.accountGeneration,
           acknowledgedDuplicates: duplicates,
         })
-        s.held = s.held.filter((h) => h.key !== key)
+        // The bar on the change is lifted when this approval's write is sent, not before.
+        s.held = s.held.filter((h) => h.key !== key && h.change !== ref.change)
         return { ok: true, approvalId }
       })
       if (result.ok) prepared.delete(preparedId)
       return result
     },
 
-    cancel(key) {
-      for (const [id, p] of prepared) if (p.key === key) prepared.delete(id)
-      update((s) => {
-        bar(s, key)
-        s.approvals = s.approvals.filter((a) => a.key !== key)
-        const rec = Object.hasOwn(s.keys, key) ? s.keys[key] : undefined
-        if (rec) delete rec.approval
-      })
+    cancel(target) {
+      const key = typeof target === 'string' ? target : target.key
+      const given = typeof target === 'string' ? [] : [changeOf(parseWriteRequest(target))]
+      const refs = [...(offered.get(key) ?? []), ...given]
+      let known = refs.length > 0
+      let stored: ChangeRef[] = []
+      try {
+        stored = changesOfKey(read(), key)
+        known ||= stored.length > 0
+        if (!known) return false
+      } catch {
+        // unreadable: owed below, and the records are looked at when it can be read
+      }
+      refs.push(...stored)
+      const changes = new Set(refs.map((r) => r.change))
+      keepBars(...changes, ...[...live.values()].filter((j) => j.req.key === key).map((j) => j.change.change))
+      for (const [id, p] of prepared) if (p.key === key || changes.has(changeOf(p.request).change)) prepared.delete(id)
+      owedCancels.set(key, [...(owedCancels.get(key) ?? []), ...refs])
+      saveOwed()
+      return known
     },
 
     async prepareGrant(accountId, repoId) {
@@ -1255,6 +1532,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           s.approvals = s.approvals.filter((x) => !sameRepo(accountId, repoId)(x))
           if (repo.visibility !== 'private') s.standing = s.standing.filter((x) => !sameRepo(accountId, repoId)(x))
           const made: Grant = {
+            grantId: randomUUID(),
             accountId,
             apiBase,
             accountUserId: auth.userId,
@@ -1269,7 +1547,8 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           s.grants = [...s.grants.filter((g) => !sameRepo(accountId, repoId)(g)), made]
           return made
         })
-        // A write shown under the grant this one replaces is shown again.
+        // Whatever was shown under the grant this one replaces is shown again.
+        for (const [id, w] of preparedStandings) if (w.accountId === accountId && w.repoId === repoId) preparedStandings.delete(id)
         for (const [id, w] of prepared) if (w.request.accountId === accountId && argsOf(w.request).repoId === repoId) prepared.delete(id)
         return grant
       })
@@ -1315,7 +1594,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     },
 
     removeLinkedIssue(accountId, repoId, number) {
-      update((s) => void (s.linked = s.linked.filter((l) => !(sameRepo(accountId, repoId)(l) && l.number === number))))
+      unlink(accountId, repoId, number)
     },
 
     linkedIssues: (accountId, repoId) =>
@@ -1323,21 +1602,47 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         .linked.filter(sameRepo(accountId, repoId))
         .map((l) => l.number),
 
-    async addStanding(accountId, repoId, op) {
+    async prepareStanding(accountId, repoId, op) {
       if (!isSupported(op) || !STANDING_KINDS.has(op)) throw new GitHubError('refused')
+      return readForWindow(accountId, async (auth) => {
+        const grant = grantFor(read(), accountId, repoId, auth)
+        const revocation = revocationOf(read(), accountId)
+        const repo = await readGrantTarget(accountId, auth, repoId)
+        if (!sameVisibility(grant, repo.visibility) || repo.visibility !== 'private' || repo.full_name !== grant.fullName) throw new GitHubError('refused')
+        const shown: PreparedStanding = {
+          preparedId: randomUUID(),
+          op,
+          repo: { id: repoId, fullName: repo.full_name, visibility: repo.visibility },
+          accountUserId: auth.userId,
+          accountGeneration: auth.generation,
+        }
+        preparedStandings.set(shown.preparedId, { ...structuredClone(shown), accountId, repoId, revocation, session: auth.session, grantId: grant.grantId })
+        return shown
+      })
+    },
+
+    async confirmStanding(preparedId) {
+      const p = preparedStandings.get(preparedId)
+      preparedStandings.delete(preparedId) // one click, one use
+      if (!p) throw new GitHubError('refused')
+      const { accountId, repoId, op } = p
       await readForWindow(accountId, async (auth) => {
         const granted = grantFor(read(), accountId, repoId, auth)
-        const repo = await readRepoById(accountId, auth.session.accessToken, repoId)
-        sameVisibility(granted, repo.visibility)
+        const repo = await readGrantTarget(accountId, auth, repoId)
+        const differs = !sameVisibility(granted, repo.visibility) || repo.visibility !== p.repo.visibility || repo.full_name !== p.repo.fullName
+        if (differs || auth.userId !== p.accountUserId || auth.generation !== p.accountGeneration) throw new GitHubError('refused')
         update((s) => {
-          if (stillGranted(s, accountId, repoId).visibility !== 'private' || repo.visibility !== 'private') throw new GitHubError('refused')
+          const grant = stillGranted(s, accountId, repoId)
+          if (grant.visibility !== 'private' || grant.fullName !== p.repo.fullName || grant.grantId !== p.grantId) throw new GitHubError('refused')
+          if (!p.session.sameSignIn() || revocationOf(s, accountId) !== p.revocation) throw new GitHubError('refused')
           if (!s.standing.some((x) => sameRepo(accountId, repoId)(x) && x.op === op)) s.standing.push({ accountId, repoId, op })
         })
       })
     },
 
     revokeStanding(accountId, repoId, op) {
-      update((s) => void (s.standing = s.standing.filter((x) => !(sameRepo(accountId, repoId)(x) && x.op === op))))
+      owedUnstands.set(JSON.stringify([accountId, repoId, op]), { accountId, repoId, op })
+      saveOwed()
     },
 
     stopAll() {
@@ -1358,11 +1663,12 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     held: (accountId) =>
       read()
         .held.filter((h) => h.accountId === accountId && !h.used)
-        .map(({ key, envelopeHash: hash, reason, at }) => ({ key, envelopeHash: hash, reason, at })),
+        .map(({ key, envelopeHash: hash, change, reason, at }) => ({ key, envelopeHash: hash, change, reason, at })),
 
-    takeHeld(key) {
+    takeHeld(request) {
+      const { change } = changeOf(parseWriteRequest(request))
       return update((s) => {
-        const entry = s.held.find((h) => h.key === key && !h.used)
+        const entry = s.held.find((h) => h.change === change && !h.used)
         if (entry) entry.used = true
         return entry !== undefined
       })
@@ -1370,11 +1676,8 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
     recovery: (key) => {
       const all = read().recovery
-      return Object.hasOwn(all, key) ? all[key] : undefined
-    },
-
-    acknowledgeRecovery(key) {
-      update((s) => void delete s.recovery[key])
+      const copy = Object.hasOwn(all, key) ? all[key] : undefined
+      return copy && retained(copy, now()) ? copy : undefined
     },
 
     async drain() {

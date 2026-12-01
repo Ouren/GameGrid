@@ -38,7 +38,7 @@ function duringIssueRead(h: WriteHarness, act: () => void) {
 
 async function capped() {
   const h = await ready({ writer: { maxWaitMs: 60_000 } })
-  await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+  await h.standing('issue.labels.add')
   for (let i = 0; i < 10; i++) expect((await h.writer.write(addLabel(h))).kind).toBe('sent')
   const held = addLabel(h)
   return { h, held }
@@ -49,43 +49,43 @@ describe('a Held or cancelled key is never sent by a standing approval (7.2)', (
     const { h, held } = await capped()
     expect(await h.writer.write(held)).toEqual(refused('no-approval'))
     h.advance(61_000)
-    expect(await h.writer.write(held)).toEqual(refused('no-approval'))
-    expect(await h.makeWriter().write(held)).toEqual(refused('no-approval'))
+    expect(await h.writer.write(h.again(held))).toEqual(refused('no-approval'))
+    expect(await h.makeWriter().write(h.again(held))).toEqual(refused('no-approval'))
     expect(h.gh.writes()).toHaveLength(10)
     // The batch window's Send is what sends it.
-    await h.approve(held)
-    expect((await h.writer.write(held)).kind).toBe('sent')
+    expect((await h.writer.write(await h.approve(h.again(held)))).kind).toBe('sent')
   })
 
   it('Cancel in the batch window lasts', async () => {
     const { h, held } = await capped()
     await h.writer.write(held)
-    expect(h.writer.takeHeld(held.key)).toBe(true)
+    expect(h.writer.takeHeld(held)).toBe(true)
     h.writer.cancel(held.key)
     h.advance(61_000)
-    expect(await h.writer.write(held)).toEqual(refused('no-approval'))
+    expect(await h.writer.write(h.again(held))).toEqual(refused('no-approval'))
     expect(h.gh.writes()).toHaveLength(10)
   })
 
   it('holds even when the Held list is full', async () => {
     const { h, held } = await capped()
     h.writeStore.update((s) => {
-      for (let i = 0; i < 200; i++) s.held.push({ accountId: ID, key: `filler-${i}`, envelopeHash: 'h', reason: 'cap', at: 't', used: false })
+      for (let i = 0; i < 200; i++) s.held.push({ accountId: ID, repoId: REPO_ID, op: 'issue.labels.add', change: `c${i}`, key: `filler-${i}`, envelopeHash: 'h', reason: 'cap', at: 't', used: false })
     })
     await h.writer.write(held)
     h.advance(61_000)
-    expect(await h.writer.write(held)).toEqual(refused('no-approval'))
+    expect(await h.writer.write(h.again(held))).toEqual(refused('no-approval'))
     expect(h.gh.writes()).toHaveLength(10)
   })
 
   it('a cancelled window blocks a key that was never claimed, and a standing job already running', async () => {
     const h = await ready()
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add')
     const shown = addLabel(h)
     await h.writer.prepare([shown])
     h.writer.cancel(shown.key)
     expect(await h.writer.write(shown)).toEqual(refused('no-approval'))
-    const running = addLabel(h)
+    h.gh.issue(1).labels = []
+    const running = addLabel(h, 'bug')
     duringIssueRead(h, () => h.writer.cancel(running.key))
     expect(await h.writer.write(running)).toEqual(refused('no-approval'))
     expect(h.gh.writes()).toHaveLength(0)
@@ -94,37 +94,29 @@ describe('a Held or cancelled key is never sent by a standing approval (7.2)', (
   it('a request that differs from its approval is Held, and the standing approval does not take it next', async () => {
     const h = await ready()
     h.gh.issue(1).labels = []
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add')
     const r = await h.approve(addLabel(h, 'art'))
     const swapped = { ...r, args: { ...r.args, label: 'bug' } }
-    expect(await h.writer.write(swapped)).toEqual(refused('changed-since-approval'))
-    expect(h.writer.held(ID)).toMatchObject([{ key: r.key, reason: 'changed-since-approval' }])
     expect(await h.writer.write(swapped)).toEqual(refused('no-approval'))
-    expect(await h.writer.write(r)).toEqual(refused('no-approval'))
+    expect(h.writer.held(ID)).toMatchObject([{ key: r.key, reason: 'changed-since-approval' }])
+    expect(await h.writer.write(h.again(swapped))).toEqual(refused('no-approval'))
+    expect(await h.writer.write(h.again(r))).toEqual(refused('no-approval'))
     expect(h.gh.writes()).toHaveLength(0)
   })
 })
 
 describe('a row held as changed-since-approval can be reviewed again (7.2, B2)', () => {
-  it('can be prepared, approved and sent; the old approval is gone', async () => {
+  it('can be prepared, approved and sent under a new key; the old key and approval are gone', async () => {
     const h = await ready()
     const r = await h.approve(title(h))
     h.gh.issue(1).title = 'A teammate changed it'
-    expect(await h.writer.write(r)).toEqual(refused('changed-since-approval'))
+    expect(await h.writer.write(r)).toEqual({ ...refused('changed-since-approval'), current: { title: 'A teammate changed it' } })
     expect(await h.writer.status(r.key)).toEqual({ kind: 'not_sent' })
-    expect(await h.writer.write(r)).toEqual(refused('no-approval'))
-    expect(h.writer.takeHeld(r.key)).toBe(true)
-    await h.approve(r)
-    expect((await h.writer.write(r)).kind).toBe('sent')
+    expect(await h.writer.write(r)).toEqual(refused('key-seen'))
+    const retry = h.again(r)
+    expect(h.writer.takeHeld(retry)).toBe(true)
+    expect((await h.writer.write(await h.approve(retry))).kind).toBe('sent')
     expect(h.gh.writes()).toHaveLength(1)
-  })
-
-  it('takes only the same envelope', async () => {
-    const h = await ready()
-    const r = await h.approve(title(h))
-    h.gh.issue(1).title = 'A teammate changed it'
-    await h.writer.write(r)
-    expect((await h.writer.prepare([{ ...r, args: { ...r.args, title: 'Other' } } as typeof r]))[0]).toMatchObject({ ok: false, reason: 'key-seen' })
   })
 })
 
@@ -183,7 +175,7 @@ describe('consent covers what was displayed (7.2, 7.3)', () => {
 
   it('a revocation while a write is being prepared keeps it from being approved', async () => {
     const h = await ready()
-    await h.writer.addStanding(ID, REPO_ID, 'issue.labels.add')
+    await h.standing('issue.labels.add')
     duringIssueRead(h, () => h.writer.revoke(ID, REPO_ID + 1))
     const [p] = await h.writer.prepare([title(h)])
     expect(p!.ok && h.writer.approve(p!.preparedId).ok).toBe(false)
@@ -330,7 +322,7 @@ describe('revocations that cannot be saved (A4)', () => {
     // Once the person resumes, the marker is gone for good, and nothing old comes back.
     next.resume()
     expect(h.makeWriter().grants(ID)).toEqual([])
-    expect(await h.makeWriter().write(r)).toEqual(refused('no-grant'))
+    expect(await h.makeWriter().write(h.again(r))).toEqual(refused('no-grant'))
   })
 
   it.each([
@@ -357,7 +349,7 @@ describe('revocations that cannot be saved (A4)', () => {
     state.broken = 'all'
     expect(() => act(h)).toThrow()
     state.broken = undefined
-    h.writer.acknowledgeRecovery('key-nothing')
+    h.writer.removeLinkedIssue(ID, REPO_ID, 12_345)
     expect(h.writeStore.read().grants).toEqual([])
   })
 })
@@ -371,6 +363,6 @@ describe('a wait GitHub asks for during the checks (5.7)', () => {
     expect(await h.writer.write(r)).toEqual({ kind: 'rate_limited', retryAt: new Date(until).toISOString() })
     expect(h.gh.writes()).toHaveLength(0)
     h.advance(600_000)
-    expect((await h.writer.write(r)).kind).toBe('sent')
+    expect((await h.writer.write(await h.approve(h.again(r)))).kind).toBe('sent')
   })
 })
