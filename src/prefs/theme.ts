@@ -33,5 +33,7 @@ export const theme = createTheme({
     Badge: { defaultProps: { radius: 'sm', tt: 'none' } },
     Tooltip: { defaultProps: { withArrow: true, openDelay: 300 } },
     Table: { defaultProps: { highlightOnHover: true } },
+    // No dot inside the thumb: with it, a switch looks like a radio button.
+    Switch: { defaultProps: { withThumbIndicator: false } },
   },
 })

@@ -18,7 +18,7 @@ import type { TaskOptions } from './taskDetailView'
 import { countText, groupLabel, groupRows, loadedText, queryUrl, rowKeys } from './taskQueryView'
 import type { GroupCount, QueryPage, QueryRow } from './taskQueryView'
 import { Tip } from './Tip'
-import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueText, safeColor, statusWord } from './tasksView'
+import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueState, dueText, safeColor, statusWord } from './tasksView'
 
 type SortKey = (typeof TASK_SORT_KEYS)[number]
 const GROUP_WORD: Record<string, string> = { status: 'Status', assignee: 'Assignee', milestone: 'Milestone', label: 'Label', priority: 'Priority' }
@@ -204,7 +204,9 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
           </>
         )}
       </TableTd>
-      <TableTd style={{ whiteSpace: 'nowrap' }}>{dueText(r.dueDate, r.status)}</TableTd>
+      <TableTd style={{ whiteSpace: 'nowrap' }}>
+        <span className={`gg-due-${dueState(r.dueDate, r.status)}`}>{dueText(r.dueDate, r.status)}</span>
+      </TableTd>
       <TableTd>{r.milestone === null ? '' : name(options.milestones, r.milestone)}</TableTd>
       <TableTd>
         {r.labels.map((id) => (

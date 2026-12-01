@@ -270,6 +270,28 @@ main .mantine-Table-th {
   background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
 }
 
+/* Due dates: overdue and due-soon stand out. The words "Overdue" and "Due soon" are always in the text. */
+.gg-due-overdue,
+.gg-due-soon {
+  font-weight: 600;
+}
+
+:root[data-mantine-color-scheme='light'] .gg-due-overdue {
+  color: #b42318;
+}
+
+:root[data-mantine-color-scheme='light'] .gg-due-soon {
+  color: #9a3412;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-due-overdue {
+  color: #ff9b91;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-due-soon {
+  color: #fdba74;
+}
+
 /* A long path is cut in the middle: its start shrinks with an ellipsis, its last two parts stay. */
 .gg-path {
   display: flex;

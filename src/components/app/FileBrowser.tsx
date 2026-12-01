@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Group, NativeSelect, SegmentedControl, Stack, Switch, Text, TextInput } from '@mantine/core'
+import { Button, Group, NativeSelect, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { useDebouncedValue, useElementSize } from '@mantine/hooks'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import Link from 'next/link'
@@ -521,7 +521,11 @@ export function FileBrowser() {
             </Button>
           </>
         ) : null}
-        <Switch label="Folders" checked={fb.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
+        <Tip label={fb.showTree ? 'Hide the folder tree' : 'Show the folder tree'}>
+          <Button variant={fb.showTree ? 'light' : 'default'} aria-pressed={fb.showTree} data-testid="files-folders-toggle" onClick={() => set('fileBrowser', { showTree: !fb.showTree })}>
+            Folders
+          </Button>
+        </Tip>
         <SavedViews
           views={fileViews(fb.savedViews)}
           otherCount={taskViews(fb.savedViews).length}
