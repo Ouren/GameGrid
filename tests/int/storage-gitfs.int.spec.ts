@@ -127,7 +127,7 @@ describe('gitFs', () => {
       const g = gitFs(source)
       await expect(g.fs.promises.readFile(path.join(wtGit(), 'HEAD'))).rejects.toMatchObject({ code: 'EACCES' })
       const linked = await g.linkWorktree('wt' as never)
-      expect(linked).toEqual({ ok: true, gitdir: wtGit(), commondir: path.join(mainRepo(), '.git') })
+      expect(linked).toEqual({ ok: true, gitdir: wtGit(), commondir: path.join(mainRepo(), '.git'), repoKey: expect.stringMatching(/^[0-9a-f]{64}$/) })
       expect(String(await g.fs.promises.readFile(path.join(wtGit(), 'HEAD'), 'utf8')).trim()).toBe('ref: refs/heads/feature')
       expect(String(await g.fs.promises.readFile(path.join(mainRepo(), '.git', 'HEAD'), 'utf8')).trim()).toBe('ref: refs/heads/main')
       // still read-only, still nothing else outside
@@ -142,7 +142,8 @@ describe('gitFs', () => {
       fs.mkdirSync(bad)
       for (const target of [outside, path.join(base, 'does-not-exist', '.git', 'worktrees', 'x'), path.parse(base).root, '../../outside']) {
         fs.writeFileSync(path.join(bad, '.git'), `gitdir: ${target}\n`)
-        expect(await g.linkWorktree('bad' as never), target).toMatchObject({ ok: false })
+        // Only the target that names a worktree folder is refused; the rest are not worktrees at all.
+        expect(await g.linkWorktree('bad' as never), target).toEqual(target.includes('worktrees') ? { ok: false, refused: 'missing' } : null)
       }
       fs.writeFileSync(path.join(bad, '.git'), 'not a pointer\n')
       expect(await g.linkWorktree('bad' as never)).toBeNull()

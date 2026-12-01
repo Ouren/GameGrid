@@ -3,6 +3,7 @@
  * `.git` file names a `<repo>/.git/worktrees/<name>` folder on this computer that names the same
  * `.git` file back. Anything else is listed with the reason and nothing behind it is read.
  */
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -135,11 +136,12 @@ async function expectRefused(added: string, reason: string) {
 }
 
 describe('a link that is not this folder’s own worktree', () => {
-  it('a .git file naming another repository', async () => {
+  it('a .git file naming another repository is not a repository at all', async () => {
     const mine = await pair('forge-repo')
     const victim = await pair('victim-repo', 'SECRET')
     mine.pointAt(path.join(victim.main, '.git'))
-    await expectRefused(mine.added, 'shape')
+    const { results, repos, commits } = await sync(mine.added, true)
+    expect([results, repos, commits]).toEqual([[], [], []])
   })
 
   it('a .git file naming another repository’s real worktree', async () => {
@@ -212,7 +214,7 @@ describe('a link that is not this folder’s own worktree', () => {
     write(path.join(p.added, 'zz', '.git'), `gitdir: ${slashes(path.join(p.main, '.git'))}\n`)
     const handle = gitHandle(sourceFor(p.added))
     const locs = await detectRepos(handle)
-    expect(locs.find((l) => l.rootRelPath === 'zz')).toMatchObject({ linkRefused: 'shape', gitdir: '' })
+    expect(locs.find((l) => l.rootRelPath === 'zz')).toBeUndefined()
     const fsp = (handle.fs as ReturnType<typeof gitFs>['fs']).promises
     await expect(fsp.readFile(path.join(p.main, '.git', 'HEAD'))).rejects.toMatchObject({ code: 'EACCES' })
   })
@@ -297,6 +299,217 @@ describe('where a pointer is judged to lead', () => {
     const local = String.raw`C:\proj`
     expect(leavesRoot(path.win32, local, path.win32.resolve(local, String.raw`\\?\C:\proj\x`))).toBe(true)
     expect(leavesRoot(path.win32, local, String.raw`C:\proj\..data`)).toBe(false)
+  })
+})
+
+describe('the worktree’s own admin files', () => {
+  it.each(['gitdir', 'commondir'])('a %s that is a link is refused before anything behind it is read', async (file) => {
+    const p = await pair(`admin-link-${file}`)
+    const elsewhere = path.join(p.base, 'private')
+    write(path.join(elsewhere, 'note.txt'), 'PRIVATE')
+    fs.rmSync(path.join(p.admin, file))
+    // A junction needs no special rights; reading "through" it is what must not happen.
+    fs.symlinkSync(elsewhere, path.join(p.admin, file), process.platform === 'win32' ? 'junction' : 'dir')
+    const spies = (['stat', 'readFile', 'realpath', 'open'] as const).map((m) => vi.spyOn(fs.promises, m))
+    try {
+      expect(await gitFs(sourceFor(p.added)).linkWorktree('wt' as never)).toMatchObject({ ok: false, refused: 'shape' })
+      const paths = spies.flatMap((s) => s.mock.calls.map((c) => String(c[0])))
+      expect(paths.filter((x) => x.includes('private') || x === path.join(p.admin, file))).toEqual([])
+    } finally {
+      for (const s of spies) s.mockRestore()
+    }
+  })
+
+  it('a link anywhere on the way to the worktree folder is refused', async () => {
+    const p = await pair('admin-on-the-way')
+    const alias = path.join(p.base, 'alias')
+    fs.symlinkSync(p.main, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    p.pointAt(slashes(path.join(alias, '.git', 'worktrees', 'wt')))
+    expect(await gitFs(sourceFor(p.added)).linkWorktree('wt' as never)).toMatchObject({ ok: false, refused: 'shape' })
+  })
+
+  it.runIf(process.platform === 'win32')('trailing dots and spaces do not make a folder inside look outside', async () => {
+    const p = await pair('dots')
+    // Windows reads "added." as "added", so this stays in the added folder.
+    write(path.join(p.added, 'evil', '.git', 'worktrees', 'x', 'HEAD'), 'ref: refs/heads/main\n')
+    write(path.join(p.wt, '.git'), 'gitdir: ../../added. /evil./.git/worktrees/x\n')
+    const loc = (await detectRepos(gitHandle(sourceFor(p.added)))).find((l) => l.rootRelPath === 'wt')
+    expect(loc).toMatchObject({ gitdir: path.join(p.added, 'evil', '.git', 'worktrees', 'x') })
+    expect(loc?.outsideRoot ?? false).toBe(false)
+  })
+})
+
+describe('drives', () => {
+  it.runIf(process.platform === 'win32')('a drive that is neither the folder’s nor the system’s is refused before any file call names it', async () => {
+    const used = [os.tmpdir(), process.env.SystemDrive ?? 'C:'].map((d) => d[0].toLowerCase())
+    const other = 'qxyzw'.split('').find((d) => !used.includes(d))!
+    for (const where of ['pointer', 'gitdir', 'commondir']) {
+      const p = await pair(`drive-${where}`)
+      const target = `${other}:/r/.git/worktrees/x`
+      if (where === 'pointer') p.pointAt(target)
+      else write(path.join(p.admin, where), target + '\n')
+      const spies = (['stat', 'lstat', 'realpath', 'readFile', 'readdir', 'readlink', 'open'] as const).map((m) => vi.spyOn(fs.promises, m))
+      try {
+        expect(await gitFs(sourceFor(p.added)).linkWorktree('wt' as never), where).toMatchObject({ ok: false, refused: 'not-local' })
+        const paths = spies.flatMap((s) => s.mock.calls.map((c) => String(c[0]).toLowerCase()))
+        expect(paths.filter((x) => x.startsWith(`${other}:`))).toEqual([])
+      } finally {
+        for (const s of spies) s.mockRestore()
+      }
+    }
+  })
+
+  it('a link check that does not come back is given up on, and counts as missing', async () => {
+    const p = await pair('hang')
+    const real = fs.promises.lstat.bind(fs.promises)
+    const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation(((x: fs.PathLike) => (String(x).includes('worktrees') ? new Promise(() => {}) : real(x))) as never)
+    try {
+      const { linkedHandle } = await import('@/git/handle')
+      const started = performance.now()
+      expect((await linkedHandle(sourceFor(p.added), 'wt', 200)).link).toEqual({ ok: false, refused: 'missing' })
+      expect(performance.now() - started).toBeLessThan(3000)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
+describe('a pointer that does not name a worktree', () => {
+  it('a submodule of a repository outside the added folder is not a repository, and no error', async () => {
+    const p = await pair('submodule')
+    write(path.join(p.main, '.git', 'modules', 'wt', 'HEAD'), 'ref: refs/heads/main\n')
+    p.pointAt('../../main/.git/modules/wt')
+    const { results, repos } = await sync(p.added, true)
+    expect(results).toEqual([])
+    expect(repos).toEqual([])
+  })
+})
+
+describe('a pointer that moves to another repository', () => {
+  it.each([
+    ['read before this column existed', true],
+    ['read with it', false],
+  ])('takes nothing along after a refusal in between (an in-folder repository %s)', async (_what, legacy) => {
+    const b = await pair(`refused-between-${legacy}`, 'from B')
+    const a = path.join(b.added, 'wt')
+    fs.rmSync(path.join(a, '.git'))
+    await git.init({ fs, dir: a, defaultBranch: 'main' })
+    await git.commit({ fs, dir: a, message: 'from A', author, tree: await git.writeTree({ fs, dir: a, tree: [] }) })
+    const sourceId = legacy ? '904' : '905'
+    const h = () => gitHandle(sourceFor(b.added))
+    await syncSource(payload, h(), sourceId)
+    const find = async () => (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs[0] as unknown as Record<string, any>
+    const id = (await find()).id
+    await payload.update({ collection: 'git-repos', id, data: { githubRepo: 'owner/a', githubLastSha: 'x', ...(legacy ? { linkedRepoKey: null } : {}) } as never })
+    // First a pointer to nothing, which is refused as missing; then B.
+    fs.rmSync(path.join(a, '.git'), { recursive: true })
+    write(path.join(a, '.git'), `gitdir: ${slashes(path.join(b.base, 'gone', '.git', 'worktrees', 'x'))}
+`)
+    expect(await syncSource(payload, h(), sourceId)).toMatchObject([{ error: 'link-refused' }])
+    b.pointAt(slashes(b.admin))
+    await syncSource(payload, h(), sourceId)
+    const after = await find()
+    expect([after.githubRepo ?? null, after.githubLastSha ?? null]).toEqual([null, null])
+    const commits = (await payload.find({ collection: 'git-commits', where: { repo: { equals: after.id } }, depth: 0 })).docs as unknown as { oid: string }[]
+    expect(commits.map((c) => c.oid)).toEqual([b.oid])
+  })
+
+  it('takes nothing of the first one with it', async () => {
+    const a = await pair('switch-a', 'from A')
+    const b = await pair('switch-b', 'from B')
+    // B's worktree names this same folder back, as `git worktree repair` would leave it.
+    write(path.join(b.admin, 'gitdir'), slashes(path.join(a.wt, '.git')) + '\n')
+    const sourceId = '903'
+    const h = () => gitHandle(sourceFor(a.added))
+    await syncSource(payload, h(), sourceId)
+    const find = async () => (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs[0] as unknown as Record<string, any>
+    const id = (await find()).id
+    await payload.update({ collection: 'git-repos', id, data: { githubRepo: 'owner/a', githubEtag: 'e', githubLastSha: a.oid } as never })
+    a.pointAt(slashes(b.admin))
+    await syncSource(payload, h(), sourceId)
+    const after = await find()
+    expect([after.githubRepo ?? null, after.githubEtag ?? null, after.githubLastSha ?? null]).toEqual([null, null, null])
+    expect(after.headOid).toBe(b.oid)
+    const commits = (await payload.find({ collection: 'git-commits', where: { repo: { equals: after.id } }, depth: 0 })).docs as unknown as { oid: string }[]
+    expect(commits.map((c) => c.oid)).toEqual([b.oid])
+    // Nothing that names a folder on this computer is stored.
+    expect(JSON.stringify(after)).not.toContain('switch-b')
+  })
+})
+
+const hasGit = spawnSync('git', ['--version']).status === 0
+
+describe.runIf(hasGit)('a worktree made by `git worktree add`', () => {
+  const env = () => ({ ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(root, 'no-gitconfig'), GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email })
+  const run = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: env(), encoding: 'utf8' }).trim()
+
+  async function made(name: string) {
+    const base = path.join(root, name)
+    const main = path.join(base, 'main')
+    const added = path.join(base, 'added')
+    const wt = path.join(added, 'wt')
+    fs.mkdirSync(main, { recursive: true })
+    fs.mkdirSync(added)
+    run(main, 'init', '-q', '-b', 'main')
+    write(path.join(main, 'hero.png'), 'PNG')
+    run(main, 'add', 'hero.png')
+    run(main, 'commit', '-q', '-m', 'real worktree')
+    run(main, 'worktree', 'add', '-q', '-b', 'feature', wt)
+    return { base, main, added, wt, admin: path.join(main, '.git', 'worktrees', 'wt'), oid: run(main, 'rev-parse', 'HEAD') }
+  }
+
+  /** Git for Windows hides a worktree's .git file, and Windows won't overwrite a hidden file in place. */
+  const rewrite = (file: string, text: string) => {
+    fs.rmSync(file)
+    write(file, text)
+  }
+
+  async function reads(p: { added: string; oid: string; base: string }) {
+    const before = snapshot(p.base)
+    const { results, commits, repos } = await sync(p.added, true)
+    expect(results).toMatchObject([{ rootRelPath: 'wt', scanned: true }])
+    expect(repos[0]).toMatchObject({ defaultBranch: 'feature', headOid: p.oid })
+    expect(commits.map((c) => c.oid)).toEqual([p.oid])
+    expect(snapshot(p.base)).toEqual(before)
+  }
+
+  it('is read as git wrote it', async () => {
+    await reads(await made('real'))
+  }, 60_000)
+
+  it('is read with an absolute commondir', async () => {
+    const p = await made('real-absolute')
+    write(path.join(p.admin, 'commondir'), slashes(path.join(p.main, '.git')) + '\n')
+    await reads(p)
+  }, 60_000)
+
+  it('is read with CRLF endings and the platform’s separators', async () => {
+    const p = await made('real-spelling')
+    rewrite(path.join(p.wt, '.git'), `gitdir: ${p.admin}\r\n`)
+    write(path.join(p.admin, 'gitdir'), path.join(p.wt, '.git') + '\r\n')
+    await reads(p)
+  }, 60_000)
+
+  it.runIf(process.platform === 'win32')('is read when the letter case differs', async () => {
+    const p = await made('real-case')
+    rewrite(path.join(p.wt, '.git'), `gitdir: ${slashes(p.admin).toUpperCase().replace('/.GIT/WORKTREES/', '/.git/worktrees/')}\n`)
+    write(path.join(p.admin, 'gitdir'), slashes(path.join(p.wt, '.git')).toUpperCase() + '\n')
+    await reads(p)
+  }, 60_000)
+})
+
+describe('the reader’s own check of the link', () => {
+  it('says the link changed, not that the repository is damaged', async () => {
+    const p = await pair('reader-check')
+    process.env.GG_WORKER_DIR = workers
+    try {
+      const { readRefsOffThread, GIT_WORKER_LIMITS } = await import('@/git/offload')
+      const handle = gitHandle(sourceFor(p.added))
+      const [loc] = await detectRepos(handle)
+      await expect(readRefsOffThread(handle, { ...loc, repoKey: 'other' }, GIT_WORKER_LIMITS)).rejects.toMatchObject({ name: 'GitLinkChanged' })
+    } finally {
+      delete process.env.GG_WORKER_DIR
+    }
   })
 })
 

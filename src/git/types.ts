@@ -22,6 +22,8 @@ export interface RepoLocation {
   linkedWorktree: boolean
   /** The git data is outside the root: reading needs a handle of its own, with the link checked. */
   outsideRoot?: boolean
+  /** With outsideRoot: a hash naming which repository the link leads to. */
+  repoKey?: string
   /** The pointer leads outside the root and was not accepted. gitdir and commondir are then empty. */
   linkRefused?: WorktreeRefusal
 }

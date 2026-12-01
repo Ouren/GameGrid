@@ -101,4 +101,4 @@ export interface StorageAdapter {
 /** Why a linked worktree's pointer was not followed (gitFs.linkWorktree). */
 export type WorktreeRefusal = 'not-local' | 'missing' | 'shape' | 'back-pointer' | 'commondir'
 
-export type WorktreeLink = { ok: true; gitdir: string; commondir: string } | { ok: false; refused: WorktreeRefusal }
+export type WorktreeLink = { ok: true; gitdir: string; commondir: string; repoKey: string } | { ok: false; refused: WorktreeRefusal }

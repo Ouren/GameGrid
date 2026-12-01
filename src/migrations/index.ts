@@ -23,6 +23,7 @@ import * as migration_20261126_025651_task_links_item_unique from './20261126_02
 import * as migration_20261126_053213_task_links_error_kind from './20261126_053213_task_links_error_kind';
 import * as migration_20261126_065515_remote_items_body_doc from './20261126_065515_remote_items_body_doc';
 import * as migration_20261130_183439_git_scan_failure from './20261130_183439_git_scan_failure';
+import * as migration_20261201_065907_git_linked_repo_key from './20261201_065907_git_linked_repo_key';
 
 export const migrations = [
   {
@@ -148,6 +149,11 @@ export const migrations = [
   {
     up: migration_20261130_183439_git_scan_failure.up,
     down: migration_20261130_183439_git_scan_failure.down,
-    name: '20261130_183439_git_scan_failure'
+    name: '20261130_183439_git_scan_failure',
+  },
+  {
+    up: migration_20261201_065907_git_linked_repo_key.up,
+    down: migration_20261201_065907_git_linked_repo_key.down,
+    name: '20261201_065907_git_linked_repo_key'
   },
 ];

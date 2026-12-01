@@ -10,6 +10,7 @@
  * isomorphic-git is handed absolute paths, so `dirFor` returns one. Those strings are for
  * isomorphic-git only: never store them, log them or send them to a client.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -43,33 +44,79 @@ class Refused extends Error {
 }
 
 /**
- * Where an absolute path really leads, found one part at a time, so a link on the way that leads to
- * the network is refused before anything follows it. On Windows a mapped network drive is refused
- * too: the real path of its root is a network path.
+ * A path as Windows will read it: dots and spaces at the end of a name are dropped there, so
+ * "root./x" is "root\x" on disk. Done before any path is judged. null: a name that is nothing but
+ * dots and spaces.
  */
-async function localRealPath(target: string): Promise<string> {
+function asWindowsReads(p: string): string | null {
+  if (process.platform !== 'win32') return p
+  const parts = p.split(/([\\/])/)
+  for (let i = 0; i < parts.length; i += 2) {
+    if (parts[i] === '' || parts[i] === '.' || parts[i] === '..' || parts[i] === '?') continue
+    let end = parts[i].length
+    while (end > 0 && (parts[i][end - 1] === '.' || parts[i][end - 1] === ' ')) end--
+    if (end === 0) return null
+    parts[i] = parts[i].slice(0, end)
+  }
+  return parts.join('')
+}
+
+/** What a .git file points at, as written: its one "gitdir: <path>" line. Both detection and linking use this. */
+export function gitdirPointer(text: string): string | null {
+  const line = text.trim()
+  if (!line.startsWith('gitdir:') || line.includes('\n')) return null
+  return asWindowsReads(line.slice('gitdir:'.length).trim()) || null
+}
+
+/** Whether a path names a <repo>/.git/worktrees/<name> folder, judged from the text alone. */
+export function namesWorktree(gitdir: string): boolean {
+  const parent = path.dirname(/* turbopackIgnore: true */ gitdir)
+  return samePath(path.basename(/* turbopackIgnore: true */ parent), 'worktrees') && samePath(path.basename(path.dirname(/* turbopackIgnore: true */ parent)), '.git')
+}
+
+const driveOf = (p: string): string | null => (/^[a-z]:/i.test(p) ? p.slice(0, 2).toLowerCase() : null)
+
+/**
+ * Refuses a path that may not be on this computer, from its text, before any file call is given it.
+ * On Windows only the drives in "drives" are let through (the added folder's own and the system's):
+ * a drive letter can be a network drive, and asking about one can reconnect it with stored
+ * credentials, or hang.
+ */
+function assertLocal(p: string, drives: ReadonlySet<string>): void {
+  if (!localSpelling(p)) throw new Refused('not-local')
+  if (process.platform === 'win32' && !(/^[a-z]:\\/i.test(p) && drives.has(driveOf(p) ?? ''))) throw new Refused('not-local')
+}
+
+/**
+ * Walks an absolute path one part at a time and returns the first link on it (with its folder and
+ * what follows), or null when there is none. Throws as lstat does for a missing part.
+ */
+async function firstLink(target: string): Promise<{ link: string; folder: string; rest: string[] } | null> {
+  const top = path.parse(/* turbopackIgnore: true */ target).root
+  const parts = target.slice(top.length).split(path.sep).filter(Boolean)
+  let at = top
+  for (let i = 0; i < parts.length; i++) {
+    const step = path.join(/* turbopackIgnore: true */ at, parts[i])
+    if ((await fs.promises.lstat(/* turbopackIgnore: true */ step)).isSymbolicLink()) return { link: step, folder: at, rest: parts.slice(i + 1) }
+    at = step
+  }
+  return null
+}
+
+/** Where a local path really leads. A link on the way that leads off this computer is refused before anything follows it. */
+async function localRealPath(target: string, drives: ReadonlySet<string>): Promise<string> {
   let todo = target
   for (let hop = 0; hop <= MAX_LINK_HOPS; hop++) {
-    if (!localSpelling(todo) || (process.platform === 'win32' && !/^[a-z]:\\/i.test(todo))) throw new Refused('not-local')
-    const top = path.parse(/* turbopackIgnore: true */ todo).root
-    if (process.platform === 'win32' && !localSpelling(await fs.promises.realpath(/* turbopackIgnore: true */ top))) throw new Refused('not-local')
-    const parts = todo.slice(top.length).split(path.sep).filter(Boolean)
-    let at = top
-    let next: string | null = null
-    for (let i = 0; i < parts.length && next === null; i++) {
-      const step = path.join(/* turbopackIgnore: true */ at, parts[i])
-      if ((await fs.promises.lstat(/* turbopackIgnore: true */ step)).isSymbolicLink()) {
-        const to = linkText(await fs.promises.readlink(/* turbopackIgnore: true */ step))
-        if (!localSpelling(to)) throw new Refused('not-local')
-        next = path.resolve(/* turbopackIgnore: true */ at, to, ...parts.slice(i + 1))
-      } else at = step
-    }
-    if (next === null) {
-      const real = await fs.promises.realpath(/* turbopackIgnore: true */ at)
-      if (!localSpelling(real)) throw new Refused('not-local')
+    assertLocal(todo, drives)
+    const found = await firstLink(todo)
+    if (!found) {
+      const real = await fs.promises.realpath(/* turbopackIgnore: true */ todo)
+      assertLocal(real, drives)
       return real
     }
-    todo = next
+    const to = linkText(await fs.promises.readlink(/* turbopackIgnore: true */ found.link))
+    if (!localSpelling(to)) throw new Refused('not-local')
+    todo = path.resolve(/* turbopackIgnore: true */ found.folder, to, ...found.rest)
   }
   throw new Refused('missing')
 }
@@ -98,12 +145,12 @@ export interface GitFs {
   dirFor(rel: RelPath | ''): string
   /**
    * For a linked worktree whose repository may be outside the root: `<rel>/.git` is a file saying
-   * `gitdir: <path>`. Read-only access to that folder and to its repository's `.git` is allowed,
+   * `gitdir: <path>`, with no link on the way to what it names. Read-only access to that folder and to its repository's `.git` is allowed,
    * on this handle only, when all of this holds: every path is on this computer; the target really
    * is a `<repo>/.git/worktrees/<name>` folder; its `gitdir` file names the same `.git` file back,
    * which a folder cannot arrange for a repository it can't write to; and its `commondir` is that
    * repository's `.git`. Otherwise nothing is allowed and the reason is returned. null: there is no
-   * `.git` pointer file here. Use one handle per link, so one folder's access is never another's.
+   * `.git` file here that names a worktree folder. Use one handle per link, so one folder's access is never another's.
    */
   linkWorktree(rel: RelPath | ''): Promise<WorktreeLink | null>
 }
@@ -226,6 +273,10 @@ export function gitFs(source: FolderSource): GitFs {
 
   const dirFor = (rel: RelPath | '') => toAbs(source, assertRelPath(rel))
 
+  /** The drives a link may be on: the added folder's own (as spelled and as it really is) and the system's. */
+  const linkDrives = async (): Promise<ReadonlySet<string>> =>
+    new Set([driveOf(root), driveOf(await realRoot()), driveOf(process.env.SystemDrive ?? '')].filter((d): d is string => d !== null))
+
   /** The text of a small regular file, or null. The caller has decided the path may be read. */
   const shortText = async (p: string): Promise<string | null> => {
     const st = await fs.promises.stat(/* turbopackIgnore: true */ p)
@@ -233,49 +284,67 @@ export function gitFs(source: FolderSource): GitFs {
     return (await fs.promises.readFile(/* turbopackIgnore: true */ p, 'utf8')).trim()
   }
 
-  /** localRealPath, where anything but a network path is refused as the given reason. */
-  const reach = async (p: string, refusal: WorktreeRefusal): Promise<string> => {
+  /** An absent file fails the given check. Any other trouble looking proves nothing: 'missing'. */
+  const refusedAs = (e: unknown, absent: WorktreeRefusal): Refused => {
+    if (e instanceof Refused) return e
+    const code = (e as NodeJS.ErrnoException).code
+    return new Refused(code === 'ENOENT' || code === 'ENOTDIR' ? absent : 'missing')
+  }
+
+  /** localRealPath, with its errors turned into refusals. */
+  const reach = async (p: string, drives: ReadonlySet<string>, absent: WorktreeRefusal): Promise<string> => {
     try {
-      return await localRealPath(p)
+      return await localRealPath(p, drives)
     } catch (e) {
-      if (e instanceof Refused && e.reason === 'not-local') throw e
-      const code = (e as NodeJS.ErrnoException).code
-      throw new Refused(code === 'ENOENT' || code === 'ENOTDIR' ? refusal : 'missing')
+      throw refusedAs(e, absent)
     }
   }
 
-  /** The path a file in a worktree's own folder names, as written and checked to be local. */
-  const namedIn = async (folder: string, file: string, refusal: WorktreeRefusal): Promise<string> => {
-    // The file itself may be a link: where it leads is checked before it is read.
-    const real = await reach(path.join(/* turbopackIgnore: true */ folder, file), refusal)
-    const value = await shortText(real)
-    if (!value || value.includes('\n')) throw new Refused(refusal)
+  /** Requires a local path with no link anywhere on it, which is what git itself makes. */
+  const plain = async (p: string, drives: ReadonlySet<string>, absent: WorktreeRefusal): Promise<void> => {
+    assertLocal(p, drives)
+    let found
+    try {
+      found = await firstLink(p)
+    } catch (e) {
+      throw refusedAs(e, absent)
+    }
+    if (found) throw new Refused('shape')
+  }
+
+  /** The path a file in a worktree's own folder names. The file is not read through any link. */
+  const namedIn = async (folder: string, file: string, drives: ReadonlySet<string>, refusal: WorktreeRefusal): Promise<string> => {
+    const p = path.join(/* turbopackIgnore: true */ folder, file)
+    await plain(p, drives, refusal)
+    const text = await shortText(p).catch((e) => {
+      throw refusedAs(e, refusal)
+    })
+    const value = text && !text.includes('\n') ? asWindowsReads(text) : null
+    if (!value) throw new Refused(refusal)
     if (!localSpelling(value)) throw new Refused('not-local')
     return value
   }
 
-  async function checkLink(dotGit: string, written: string): Promise<WorktreeLink> {
-    if (!localSpelling(written)) throw new Refused('not-local')
-    const gitdir = path.resolve(/* turbopackIgnore: true */ path.dirname(/* turbopackIgnore: true */ dotGit), written)
-    const realGitdir = await localRealPath(gitdir)
-    const parent = path.dirname(/* turbopackIgnore: true */ realGitdir)
-    const mainGit = path.dirname(/* turbopackIgnore: true */ parent)
-    // Judged on where it really is: the shape "git worktree add" makes.
-    if (path.basename(/* turbopackIgnore: true */ parent) !== 'worktrees' || path.basename(/* turbopackIgnore: true */ mainGit) !== '.git') throw new Refused('shape')
-    if (!(await fs.promises.stat(/* turbopackIgnore: true */ realGitdir)).isDirectory()) throw new Refused('shape')
+  async function checkLink(dotGit: string, gitdir: string): Promise<WorktreeLink> {
+    const drives = await linkDrives()
+    // Nothing is read from the worktree folder until the whole way to it is known to hold no link.
+    await plain(gitdir, drives, 'missing')
+    if (!(await fs.promises.stat(/* turbopackIgnore: true */ gitdir)).isDirectory()) throw new Refused('shape')
+    const realGitdir = await reach(gitdir, drives, 'missing')
+    if (!namesWorktree(realGitdir)) throw new Refused('shape')
+    const mainGit = path.dirname(path.dirname(/* turbopackIgnore: true */ realGitdir))
 
-    const back = path.resolve(/* turbopackIgnore: true */ realGitdir, await namedIn(realGitdir, 'gitdir', 'back-pointer'))
-    if (!samePath(await reach(back, 'back-pointer'), await localRealPath(dotGit))) throw new Refused('back-pointer')
+    const back = path.resolve(/* turbopackIgnore: true */ gitdir, await namedIn(gitdir, 'gitdir', drives, 'back-pointer'))
+    if (!samePath(await reach(back, drives, 'back-pointer'), await reach(dotGit, drives, 'back-pointer'))) throw new Refused('back-pointer')
 
-    const commonText = await namedIn(realGitdir, 'commondir', 'commondir')
-    // Reads use the spelling under gitdir; both it and the one under the real folder must be mainGit.
-    const commondir = path.resolve(/* turbopackIgnore: true */ gitdir, commonText)
-    for (const spelled of [path.resolve(/* turbopackIgnore: true */ realGitdir, commonText), commondir]) {
-      if (!samePath(await reach(spelled, 'commondir'), mainGit)) throw new Refused('commondir')
-    }
+    const commondir = path.resolve(/* turbopackIgnore: true */ gitdir, await namedIn(gitdir, 'commondir', drives, 'commondir'))
+    await plain(commondir, drives, 'commondir')
+    if (!samePath(await reach(commondir, drives, 'commondir'), mainGit)) throw new Refused('commondir')
 
     extraRoots.push({ abs: gitdir, real: realGitdir }, { abs: commondir, real: mainGit })
-    return { ok: true, gitdir, commondir }
+    // Which repository this is, without saying where it is.
+    const repoKey = createHash('sha256').update(process.platform === 'win32' ? mainGit.toLowerCase() : mainGit).digest('hex')
+    return { ok: true, gitdir, commondir, repoKey }
   }
 
   return {
@@ -293,9 +362,14 @@ export function gitFs(source: FolderSource): GitFs {
       } catch {
         return null
       }
-      if (!pointer?.startsWith('gitdir:') || pointer.includes('\n')) return null
+      const written = pointer === null ? null : gitdirPointer(pointer)
+      if (written === null) return null
+      const gitdir = path.resolve(/* turbopackIgnore: true */ path.dirname(/* turbopackIgnore: true */ dotGit), written)
+      // Anything else (a submodule's git data, say) is not a worktree: nothing to link, nothing refused.
+      if (!namesWorktree(gitdir)) return null
       try {
-        return await checkLink(dotGit, pointer.slice('gitdir:'.length).trim())
+        if (!localSpelling(written)) throw new Refused('not-local')
+        return await checkLink(dotGit, gitdir)
       } catch (e) {
         // Anything that can't be looked at counts as not there.
         return { ok: false, refused: e instanceof Refused ? e.reason : 'missing' }

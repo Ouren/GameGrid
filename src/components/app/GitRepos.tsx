@@ -43,9 +43,9 @@ const FAILURE_TEXT: Record<string, string> = {
 }
 /** Why a worktree's `.git` file was not followed out of the added folder. */
 const LINK_TEXT: Record<string, string> = {
-  'not-local': 'it leads to a network or device path',
+  'not-local': 'it leads to a network or device path, or to another drive',
   missing: 'what it points to is not there',
-  shape: 'it does not point to a git worktree',
+  shape: 'it does not lead straight to a git worktree folder',
   'back-pointer': 'that worktree does not point back to this folder',
   commondir: 'that worktree does not belong to its repository',
 }
