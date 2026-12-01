@@ -58,6 +58,8 @@ export default buildConfig({
     meta: { defaultOGImageType: 'off' },
   },
   collections: [Users, Projects, Files, FileEvents, FileMetadata, Profiles, GitRepos, GitCommits, ...reviewCollections, ...auditCollections, ...taskCollections, ...modelCollections.map(withRuntimeHooks)],
+  // Nothing in the app uses GraphQL, and it would be a second, open way to every collection.
+  graphQL: { disable: true },
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },

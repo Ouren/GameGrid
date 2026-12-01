@@ -16,7 +16,7 @@ GameGrid v1 has **no login**. It is single-user, and **the machine's OS account 
 |---|---|
 | The server listens on **127.0.0.1 only**, on a random port each launch | `electron/main.ts` (`HOST`, `freePort`) |
 | A **Host allowlist** runs in front of every route: a request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` gets 403. This blocks DNS rebinding | `src/proxy.ts` (Next 16 request proxy; tests `tests/int/proxy-guard.int.spec.ts`) |
-| **Payload `/api` writes** (REST and GraphQL: POST/PATCH/PUT/DELETE) need an `Origin` equal to the `Host`. A missing Origin is refused | `src/proxy.ts` |
+| **Payload `/api` writes** (POST/PATCH/PUT/DELETE; GraphQL is switched off) need an `Origin` equal to the `Host`. A missing Origin is refused | `src/proxy.ts` |
 | Every GameGrid **POST** route requires a same-origin `Origin` header. A missing Origin is refused too | `src/runtime/http.ts` (`assertSameOrigin`), used in each `src/app/(frontend)/**/route.ts` POST |
 | **OS paths** leave the server only through `/files/:id/os-path`, only with the per-launch `GG_MAIN_TOKEN` that Electron main holds (constant-time compare; 404 otherwise), only for a present regular file inside its root. Paths are never logged | `src/runtime/osPath.ts`, `electron/main.ts` |
 | **Open** is an allowlist of asset and document extensions. Code files can be revealed but never opened | `electron/openable.ts`, `src/runtime/osPath.ts` |
@@ -33,7 +33,7 @@ GameGrid v1 has **no login**. It is single-user, and **the machine's OS account 
 ## 3. What an agent can reach today (as of `v1/completion`)
 
 There is no agent surface yet. A local program that knows the port can, today:
-- **read** every collection over `/api/*` REST and GraphQL reads. That includes `folder-sources.mappings`, which holds absolute paths.
+- **read** every collection over `/api/*` REST reads. That includes `folder-sources.mappings`, which holds absolute paths.
 - **read** non-code file bytes via `/files/:id/raw`.
 
 It **cannot**: write anything without sending an `Origin` that matches the `Host` (`src/proxy.ts` and `assertSameOrigin`), get OS paths, open or reveal files, read code files, or read GitHub tokens. A web page in the user's browser cannot reach the server under its own hostname (Host allowlist), and cannot forge a same-origin write.
