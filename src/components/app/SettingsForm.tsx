@@ -58,8 +58,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
 
   return (
     <Stack gap="xl">
-      <nav aria-label="On this page" data-testid="settings-jump">
-        <Group gap="md">
+      <nav aria-label="On this page" data-testid="settings-jump" className="gg-jump">
+        <Group gap="xs">
           <Text size="sm" fw={600}>
             Jump to:
           </Text>
@@ -83,7 +83,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
               ['h-credits', 'Credits'],
             ] as const
           ).map(([id, label]) => (
-            <a key={id} className="gg-link" href={`#${id}`}>
+            <a key={id} className="gg-link gg-jump-link" href={`#${id}`}>
               {label}
             </a>
           ))}

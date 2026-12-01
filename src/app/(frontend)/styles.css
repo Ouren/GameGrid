@@ -270,6 +270,35 @@ main .mantine-Table-th {
   background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
 }
 
+/* Settings: the list of sections stays in view while the page scrolls, as a row of quiet pills. */
+.gg-jump {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 0;
+  background: var(--mantine-color-body);
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+
+.gg-jump-link {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 999px;
+  background: var(--gg-card);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+/* A section reached from the list is not hidden under the sticky bar. */
+:where(main) [id^='h-'] {
+  scroll-margin-top: 64px;
+}
+
+.gg-jump-link:hover {
+  background: var(--mantine-color-default-hover);
+}
+
 /* A small file preview on a quiet tile (Assets and Versions). */
 .gg-thumb {
   display: inline-grid;
