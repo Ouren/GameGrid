@@ -1,8 +1,7 @@
 /**
- * The two-way sync schema (docs/integrations/github-two-way-sync.md §2.3, §2.4, §5.2): the
- * task-sync-targets and task-outbox collections, their cascades, the remote-items bodyTruncated
- * flag set on every T2 row by the migration (lead's re-review (b)), and the provider's body cap at
- * GitHub's 65,536 characters. No network.
+ * The schema for GitHub issue writes (docs/integrations/github-two-way-sync.md revision 7): the
+ * remote-items bodyTruncated flag set on every T2 row by the migration, a connection's two-way mode,
+ * and the provider's body cap at GitHub's 65,536 characters. No network.
  */
 import { sql } from '@payloadcms/db-sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -17,12 +16,10 @@ tempDb('gg-tasks-two-way-schema-')
 let payload: Payload
 let P: typeof import('@/tasks/providers/github')
 let E: typeof import('@/tasks/sync/engine')
-let O: typeof import('@/tasks/sync/outbox')
 beforeAll(async () => {
   payload = await boot()
   P = await import('@/tasks/providers/github')
   E = await import('@/tasks/sync/engine')
-  O = await import('@/tasks/sync/outbox')
 }, 120_000)
 afterAll(async () => {
   await payload?.destroy?.()
@@ -64,38 +61,6 @@ describe('the two_way_sync migration', () => {
     expect(fresh.item.bodyTruncated).toBe(false)
   })
 
-  it('has one sync target per link and target', async () => {
-    const { link } = await linkedTask()
-    await create('task-sync-targets', { link: link.id, target: 'title', state: 'clean', base: { value: 'x' }, mirror: { value: 'x' } })
-    await expect(create('task-sync-targets', { link: link.id, target: 'title', state: 'clean' })).rejects.toThrow()
-    await create('task-sync-targets', { link: link.id, target: 'labels:bug', state: 'local-pending', editSeq: 3, base: { value: false }, mirror: { value: false } })
-    const of = async (index: string) => (await db().all<{ name: string }>(sql`SELECT name FROM pragma_index_info(${index}) ORDER BY seqno`)).map((c) => c.name)
-    expect(await of('link_target_idx')).toEqual(['link_id', 'target'])
-  })
-
-  it('an outbox key is unique', async () => {
-    const { conn, task } = await linkedTask()
-    await create('task-outbox', { connection: conn.id, task: task.id, target: 'title', op: 'issue.setTitle', args: {}, key: `k-unique-${n}` })
-    await expect(create('task-outbox', { connection: conn.id, task: task.id, target: 'title', op: 'issue.setTitle', args: {}, key: `k-unique-${n}` })).rejects.toThrow()
-  })
-
-  it('cascades: a link takes its sync targets; outbox rows outlive their task, link and connection', async () => {
-    const a = await linkedTask()
-    await create('task-sync-targets', { link: a.link.id, target: 'title', state: 'clean' })
-    await payload.delete({ collection: 'task-links', id: a.link.id, overrideAccess: true } as never)
-    expect(await find('task-sync-targets', { link: { equals: a.link.id } })).toHaveLength(0)
-
-    const b = await linkedTask()
-    const row = await create('task-outbox', { connection: b.conn.id, task: b.task.id, target: 'title', op: 'issue.setTitle', args: {}, key: `k-task-${n}` })
-    await db().run(sql`DELETE FROM task_links WHERE task_id = ${b.task.id}`)
-    await db().run(sql`DELETE FROM tasks WHERE id = ${b.task.id}`)
-    const [kept] = await db().all<{ task_id: number | null }>(sql`SELECT task_id FROM task_outbox WHERE id = ${row.id}`)
-    expect(kept.task_id).toBeNull() // the finished row stays for the activity view
-    await payload.delete({ collection: 'task-connections', id: b.conn.id, overrideAccess: true } as never)
-    const [still] = await db().all<{ connection_id: number | null }>(sql`SELECT connection_id FROM task_outbox WHERE id = ${row.id}`)
-    expect(still.connection_id).toBeNull() // kept for the activity view (File IO's review)
-  })
-
   it('a connection may now be two-way', async () => {
     const { conn } = await linkedTask()
     const two = (await payload.update({ collection: 'task-connections', id: conn.id, data: { mode: 'two-way' }, depth: 0, overrideAccess: true } as never)) as unknown as Doc
@@ -125,67 +90,5 @@ describe("the provider's body cap: GitHub's 65,536 characters, never bytes (lead
     const item = await changes('a'.repeat(65_535) + '😀' + 'b')
     expect(item.bodyMarkdown).toBe('a'.repeat(65_535))
     expect(item.bodyTruncated).toBe(true)
-  })
-})
-
-describe("File IO's review: ids never reused, disconnect refused mid-send, the order index used", () => {
-  const outboxRow = async (conn: number, state: string, k: string) => create('task-outbox', { connection: conn, target: 'title', op: 'issue.setTitle', args: {}, key: k, state })
-  it('pruning removes old finished rows but always keeps the newest, so a new id is above every id used', async () => {
-    const { conn } = await linkedTask()
-    const rows = [await outboxRow(conn.id, 'sent', `k-prune-a-${n}`), await outboxRow(conn.id, 'superseded', `k-prune-b-${n}`), await outboxRow(conn.id, 'sent', `k-prune-c-${n}`)]
-    const waiting = await outboxRow(conn.id, 'waiting', `k-prune-d-${n}`)
-    const newest = await outboxRow(conn.id, 'sent', `k-prune-e-${n}`)
-    await db().run(sql`UPDATE task_outbox SET updated_at = '2026-01-01T00:00:00.000Z'`)
-    const maxBefore = newest.id
-    const pruned = await O.pruneOutbox(payload, new Date('2026-11-27T00:00:00Z'))
-    expect(pruned).toBeGreaterThanOrEqual(3)
-    const left = (await db().all<{ id: number }>(sql`SELECT id FROM task_outbox`)).map((r) => r.id)
-    expect(left).toContain(newest.id) // old and finished, but the newest: kept
-    expect(left).toContain(waiting.id) // not finished: kept
-    for (const r of rows) expect(left).not.toContain(r.id)
-    const next = await outboxRow(conn.id, 'waiting', `k-prune-f-${n}`)
-    expect(next.id).toBeGreaterThan(maxBefore)
-  })
-  it("pruning keeps an old finished row an unfinished row depends on, so the dependant's dependsOn never turns null (File IO's review)", async () => {
-    const { conn } = await linkedTask()
-    const deps: Record<string, Doc> = {}
-    const dependants: Record<string, Doc> = {}
-    for (const state of ['waiting', 'held', 'sending', 'unknown', 'failed']) {
-      deps[state] = await outboxRow(conn.id, 'discarded', `k-dep-${state}-${n}`)
-      dependants[state] = await create('task-outbox', { connection: conn.id, target: null, op: 'issue.comment.create', args: {}, key: `k-dependant-${state}-${n}`, state, dependsOn: deps[state].id })
-    }
-    const freeDep = await outboxRow(conn.id, 'discarded', `k-dep-free-${n}`)
-    const finishedDependant = await create('task-outbox', { connection: conn.id, target: null, op: 'issue.comment.create', args: {}, key: `k-dependant-done-${n}`, state: 'sent', dependsOn: freeDep.id })
-    await outboxRow(conn.id, 'waiting', `k-dep-newest-${n}`)
-    await db().run(sql`UPDATE task_outbox SET updated_at = '2026-01-01T00:00:00.000Z'`)
-    const before = (await db().all<{ c: number }>(sql`SELECT count(*) AS c FROM task_outbox`))[0].c
-    const pruned = await O.pruneOutbox(payload, new Date('2026-11-27T00:00:00Z'))
-    const after = (await db().all<{ c: number }>(sql`SELECT count(*) AS c FROM task_outbox`))[0].c
-    expect(pruned).toBe(before - after) // what was really deleted
-    const left = new Set((await db().all<{ id: number }>(sql`SELECT id FROM task_outbox`)).map((r) => r.id))
-    for (const state of Object.keys(deps)) {
-      expect(left.has(deps[state].id)).toBe(true)
-      const [row] = await db().all<{ depends_on_id: number | null }>(sql`SELECT depends_on_id FROM task_outbox WHERE id = ${dependants[state].id}`)
-      expect(row.depends_on_id).toBe(deps[state].id)
-    }
-    // A finished dependant doesn't hold its dependency back: both go.
-    expect(left.has(freeDep.id)).toBe(false)
-    expect(left.has(finishedDependant.id)).toBe(false)
-  })
-  it('a disconnect is refused while a row is sending or unknown, and allowed once rows are finished', async () => {
-    for (const state of ['sending', 'unknown']) {
-      const { conn } = await linkedTask()
-      const row = await outboxRow(conn.id, state, `k-disc-${state}-${n}`)
-      await expect(E.disconnect(payload, conn.id)).rejects.toMatchObject({ status: 409 })
-      expect((await find('task-connections', { id: { equals: conn.id } })).length).toBe(1) // nothing was dropped
-      await db().run(sql`UPDATE task_outbox SET state = 'sent' WHERE id = ${row.id}`)
-      await E.disconnect(payload, conn.id)
-      const [kept] = await db().all<{ connection_id: number | null; state: string }>(sql`SELECT connection_id, state FROM task_outbox WHERE id = ${row.id}`)
-      expect(kept).toEqual({ connection_id: null, state: 'sent' })
-    }
-  })
-  it('the sender query by link, target and state uses its index', async () => {
-    const plan = await db().all<{ detail: string }>(sql`EXPLAIN QUERY PLAN SELECT id FROM task_outbox WHERE link_id = 1 AND target = 'title' AND state = 'waiting'`)
-    expect(plan.map((p) => p.detail).join(' ')).toContain('link_target_state_idx')
   })
 })

@@ -86,8 +86,6 @@ export interface Config {
     'task-connections': TaskConnection;
     'remote-items': RemoteItem;
     'task-links': TaskLink;
-    'task-sync-targets': TaskSyncTarget;
-    'task-outbox': TaskOutbox;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -123,8 +121,6 @@ export interface Config {
     'task-connections': TaskConnectionsSelect<false> | TaskConnectionsSelect<true>;
     'remote-items': RemoteItemsSelect<false> | RemoteItemsSelect<true>;
     'task-links': TaskLinksSelect<false> | TaskLinksSelect<true>;
-    'task-sync-targets': TaskSyncTargetsSelect<false> | TaskSyncTargetsSelect<true>;
-    'task-outbox': TaskOutboxSelect<false> | TaskOutboxSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -831,148 +827,6 @@ export interface Task {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "task-sync-targets".
- */
-export interface TaskSyncTarget {
-  id: number;
-  link: number | TaskLink;
-  target: string;
-  state: 'clean' | 'local-pending' | 'conflict' | 'choice-pending' | 'kept';
-  reason?: ('setup-differs' | 'setup-fill' | 'not-applied' | 'kept-different' | 'kept-local') | null;
-  editSeq?: number | null;
-  base?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  mirror?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  since?: string | null;
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "task-outbox".
- */
-export interface TaskOutbox {
-  id: number;
-  connection?: (number | null) | TaskConnection;
-  task?: (number | null) | Task;
-  link?: (number | null) | TaskLink;
-  target?: string | null;
-  op:
-    | 'issue.create'
-    | 'issue.setTitle'
-    | 'issue.setBody'
-    | 'issue.setState'
-    | 'issue.setMilestone'
-    | 'issue.labels.add'
-    | 'issue.labels.remove'
-    | 'issue.assignees.add'
-    | 'issue.assignees.remove'
-    | 'issue.comment.create';
-  args:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  approval?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  base?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  key: string;
-  state:
-    | 'waiting'
-    | 'held'
-    | 'sending'
-    | 'sent'
-    | 'not-applied'
-    | 'failed'
-    | 'unknown'
-    | 'superseded'
-    | 'discarded'
-    | 'untracked';
-  holdReason?:
-    | (
-        | 'not-approved'
-        | 'changed-since-approval'
-        | 'needs-confirmation'
-        | 'confirmation-cancelled'
-        | 'paused'
-        | 'account-changed'
-        | 'signed-out'
-        | 'missing'
-        | 'moved'
-        | 'project-fields-changed'
-        | 'label-gone'
-        | 'bulk-review'
-        | 'waits-for-issue'
-        | 'issue-not-created'
-        | 'review-to-send'
-        | 'approval-expired'
-      )
-    | null;
-  attempts?: number | null;
-  nextAttemptAt?: string | null;
-  error?:
-    | (
-        | 'no-permission'
-        | 'not-approved-yet'
-        | 'locked'
-        | 'gone'
-        | 'rejected'
-        | 'rate-limited'
-        | 'network'
-        | 'moved'
-        | 'signed-out'
-      )
-    | null;
-  result?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  dependsOn?: (number | null) | TaskOutbox;
-  sentAt?: string | null;
-  updatedAt: string;
-  createdAt: string;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "folder-sources".
  */
 export interface FolderSource {
@@ -1224,14 +1078,6 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'task-links';
         value: number | TaskLink;
-      } | null)
-    | ({
-        relationTo: 'task-sync-targets';
-        value: number | TaskSyncTarget;
-      } | null)
-    | ({
-        relationTo: 'task-outbox';
-        value: number | TaskOutbox;
       } | null)
     | ({
         relationTo: 'folder-sources';
@@ -1639,47 +1485,6 @@ export interface TaskLinksSelect<T extends boolean = true> {
   errorKind?: T;
   lastErrorAt?: T;
   errorCount?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "task-sync-targets_select".
- */
-export interface TaskSyncTargetsSelect<T extends boolean = true> {
-  link?: T;
-  target?: T;
-  state?: T;
-  reason?: T;
-  editSeq?: T;
-  base?: T;
-  mirror?: T;
-  since?: T;
-  updatedAt?: T;
-  createdAt?: T;
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "task-outbox_select".
- */
-export interface TaskOutboxSelect<T extends boolean = true> {
-  connection?: T;
-  task?: T;
-  link?: T;
-  target?: T;
-  op?: T;
-  args?: T;
-  approval?: T;
-  base?: T;
-  key?: T;
-  state?: T;
-  holdReason?: T;
-  attempts?: T;
-  nextAttemptAt?: T;
-  error?: T;
-  result?: T;
-  dependsOn?: T;
-  sentAt?: T;
   updatedAt?: T;
   createdAt?: T;
 }

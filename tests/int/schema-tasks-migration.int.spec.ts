@@ -72,7 +72,7 @@ describe('the tasks_t1 migration', () => {
     expect(before.targets).toHaveLength(2)
 
     // Newest first, as a real rollback goes: the later indexes sit on columns this one drops.
-    await migrate(twoWayDown) // its tables point at tasks, task_links and task_connections
+    await migrate(twoWayDown) // the newest first: it adds remote_items.body_truncated
     await migrate(t2Down)
     await migrate(searchDown)
     await migrate(down)

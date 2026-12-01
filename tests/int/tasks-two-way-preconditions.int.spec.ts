@@ -1,16 +1,10 @@
 /**
- * What must hold before any code creates outbox rows (docs/integrations/github-two-way-sync.md
- * §2.4, §2.7, §5.2): every way of removing a link refuses while a change may be on its way and
- * discards the unsent ones; a row with nowhere to go is never sent; keys are random; and a body
- * stored by T2 is not editable until it has been read in full. A fake GitHub, no network.
+ * What must hold before a description is editable from GameGrid (docs/integrations/github-two-way-sync.md
+ * revision 7, §2, §3.3): the mirror holds a body up to GitHub's 65,536 characters, and a body stored
+ * by T2 is not editable until it has been read in full. A fake GitHub, no network.
  */
-import { sql } from '@payloadcms/db-sqlite'
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
-import { parseWriteRequest } from '@/github/writeOps'
-import { down, up } from '@/migrations/20261201_120000_two_way_sync'
-import { sendRefusal } from '@/tasks/sync/removal'
 
 import { FakeGithubBroker, type MockIssue } from '../helpers/fakeGithubBroker'
 import { boot, tempDb } from '../helpers/reviewFixtures'
@@ -18,30 +12,20 @@ import { boot, tempDb } from '../helpers/reviewFixtures'
 tempDb('gg-tasks-two-way-pre-')
 let payload: Payload
 let E: typeof import('@/tasks/sync/engine')
-let O: typeof import('@/tasks/sync/outbox')
 let P: typeof import('@/tasks/providers/github')
 beforeAll(async () => {
   payload = await boot()
   E = await import('@/tasks/sync/engine')
-  O = await import('@/tasks/sync/outbox')
   P = await import('@/tasks/providers/github')
 }, 120_000)
 afterAll(async () => {
   await payload?.destroy?.()
 })
 
-type Db = { run(q: unknown): Promise<unknown>; all<T = Record<string, unknown>>(q: unknown): Promise<T[]> }
-const db = () => (payload.db as unknown as { drizzle: Db }).drizzle
 type Doc = { id: number } & Record<string, unknown>
 const create = async (collection: string, data: Record<string, unknown>) => (await payload.create({ collection, data, depth: 0 } as never)) as unknown as Doc
 const find = async (collection: string, where: Record<string, unknown> = {}) =>
   (await payload.find({ collection, where, limit: 0, pagination: false, depth: 0, sort: 'id' } as never)).docs as unknown as Doc[]
-const exists = async (collection: string, id: number) => (await find(collection, { id: { equals: id } })).length === 1
-const states = async (rows: Doc[]) => {
-  const out: Record<number, string> = {}
-  for (const r of await find('task-outbox', { id: { in: rows.map((x) => x.id) } })) out[r.id] = String(r.state)
-  return rows.map((r) => out[r.id])
-}
 let n = 0
 
 const REPO_ID = 7001
@@ -58,152 +42,6 @@ async function world() {
   }
   return { k, project, conn, repo: `fake-org/pre${k}`, repoId: REPO_ID + k, linked }
 }
-const row = (data: Record<string, unknown>) => create('task-outbox', { target: 'title', op: 'issue.setTitle', args: {}, key: O.newOutboxKey(), ...data })
-
-type World = Awaited<ReturnType<typeof world>>
-type Linked = Awaited<ReturnType<World['linked']>>
-const REMOVALS: [string, (w: World, a: Linked) => Promise<unknown>][] = [
-  ['unlink', (_w, a) => E.unlinkTask(payload, a.task.id)],
-  ['removing the repo', (w) => E.setRepos(payload, w.conn.id, [])],
-  ['disconnect', (w) => E.disconnect(payload, w.conn.id)],
-  ['deleting the task', (_w, a) => payload.delete({ collection: 'tasks', id: a.task.id })],
-]
-
-describe.each(REMOVALS)('%s (design §2.7)', (_name, remove) => {
-  it.each(['sending', 'unknown'])('is refused while a change is %s, and changes nothing', async (state) => {
-    const w = await world()
-    const a = await w.linked()
-    const blocker = await row({ connection: w.conn.id, task: a.task.id, link: a.link.id, args: { repoId: w.repoId }, state })
-    const waiting = await row({ connection: w.conn.id, task: a.task.id, link: a.link.id, args: { repoId: w.repoId }, target: 'body' })
-    await expect(remove(w, a)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/may have reached it|being sent/) })
-    expect(await exists('task-links', a.link.id)).toBe(true)
-    expect(await exists('tasks', a.task.id)).toBe(true)
-    expect(await exists('task-connections', w.conn.id)).toBe(true)
-    expect((await find('task-connections', { id: { equals: w.conn.id } }))[0].repos).toHaveLength(1)
-    expect(await states([blocker, waiting])).toEqual([state, 'waiting'])
-  })
-
-  it('discards every unsent change, leaves finished ones and other tasks alone', async () => {
-    const w = await world()
-    const a = await w.linked()
-    const mine = { connection: w.conn.id, task: a.task.id, link: a.link.id, args: { repoId: w.repoId } }
-    const unsent = [await row({ ...mine, state: 'waiting' }), await row({ ...mine, state: 'held' }), await row({ ...mine, state: 'failed' })]
-    const sent = await row({ ...mine, state: 'sent' })
-    const elsewhere = await world()
-    const b = await elsewhere.linked()
-    const other = await row({ connection: elsewhere.conn.id, task: b.task.id, link: b.link.id, args: { repoId: elsewhere.repoId } })
-    await remove(w, a)
-    expect(await states(unsent)).toEqual(['discarded', 'discarded', 'discarded'])
-    expect(await states([sent, other])).toEqual(['sent', 'waiting'])
-    expect(await find('task-links', { id: { equals: a.link.id } })).toHaveLength(0)
-  })
-})
-
-describe('changes for an issue not yet created (no link yet)', () => {
-  const pendingCreate = async (w: World, state = 'waiting') => {
-    const task = await create('tasks', { project: w.project.id, title: `new ${++n}` })
-    return { task, create: await row({ connection: w.conn.id, task: task.id, target: 'create', op: 'issue.create', args: { repoId: w.repoId }, state }) }
-  }
-  it.each([
-    ['removing its repo', (w: World) => E.setRepos(payload, w.conn.id, [])],
-    ['disconnect', (w: World) => E.disconnect(payload, w.conn.id)],
-  ])('%s discards it, and is refused while it is sending', async (_name, remove) => {
-    const w = await world()
-    const waiting = await pendingCreate(w)
-    const sending = await pendingCreate(w, 'sending')
-    await expect(remove(w)).rejects.toMatchObject({ status: 409 })
-    expect(await states([waiting.create, sending.create])).toEqual(['waiting', 'sending'])
-    await db().run(sql`UPDATE task_outbox SET state = 'sent' WHERE id = ${sending.create.id}`)
-    await remove(w)
-    expect(await states([waiting.create, sending.create])).toEqual(['discarded', 'sent'])
-  })
-  it('removing another repo leaves it waiting', async () => {
-    const w = await world()
-    await payload.update({ collection: 'task-connections' as never, id: w.conn.id, data: { repos: [{ fullName: w.repo, repoId: w.repoId }, { fullName: `${w.repo}-b`, repoId: w.repoId + 500 }] } as never })
-    const waiting = await pendingCreate(w)
-    await E.setRepos(payload, w.conn.id, [{ fullName: w.repo, repoId: w.repoId }])
-    expect(await states([waiting.create])).toEqual(['waiting'])
-  })
-  it('deleting its task discards it', async () => {
-    const w = await world()
-    const pending = await pendingCreate(w)
-    await payload.delete({ collection: 'tasks', id: pending.task.id })
-    expect(await states([pending.create])).toEqual(['discarded'])
-  })
-})
-
-describe('a row with nowhere to go is never sent', () => {
-  const repos = [{ repoId: 5 }]
-  const ok = { op: 'issue.setTitle', connection: 1, task: 3, link: 2, args: { repoId: 5 } }
-  it('needs a connection, a task, a link and a connected repo; only a create goes without a link', () => {
-    expect(sendRefusal(ok, repos)).toBeNull()
-    expect(sendRefusal({ ...ok, op: 'issue.create', link: null }, repos)).toBeNull()
-    for (const link of [null, undefined]) expect(sendRefusal({ ...ok, link }, repos)).toBe('no-link')
-    expect(sendRefusal({ ...ok, op: 'issue.comment.create', link: null }, repos)).toBe('no-link')
-    for (const op of ['issue.setTitle', 'issue.create']) {
-      expect(sendRefusal({ ...ok, op, connection: null }, repos), op).toBe('no-connection')
-      expect(sendRefusal({ ...ok, op, task: null }, repos), op).toBe('task-deleted')
-      expect(sendRefusal({ ...ok, op, args: { repoId: 6 } }, repos), op).toBe('repo-removed')
-      expect(sendRefusal({ ...ok, op, args: null }, repos), op).toBe('repo-removed')
-      expect(sendRefusal({ ...ok, op }, []), op).toBe('repo-removed')
-    }
-  })
-  it('a Project op names no repo, and needs its link like any other', () => {
-    const project = { ...ok, op: 'project.item.setField', args: { projectId: 'P_1' } }
-    expect(sendRefusal(project, repos)).toBeNull()
-    expect(sendRefusal({ ...project, link: null }, repos)).toBe('no-link')
-  })
-  it('a removed link or dependency really leaves null behind', async () => {
-    const w = await world()
-    const a = await w.linked()
-    const first = await row({ connection: w.conn.id, task: a.task.id, link: a.link.id, state: 'sent' })
-    const second = await row({ connection: w.conn.id, task: a.task.id, link: a.link.id, dependsOn: first.id, state: 'sent' })
-    await payload.delete({ collection: 'task-links' as never, id: a.link.id, overrideAccess: true })
-    await db().run(sql`DELETE FROM task_outbox WHERE id = ${first.id}`)
-    const [left] = await db().all<{ link_id: number | null; depends_on_id: number | null }>(sql`SELECT link_id, depends_on_id FROM task_outbox WHERE id = ${second.id}`)
-    expect(left).toEqual({ link_id: null, depends_on_id: null })
-  })
-})
-
-describe('outbox keys', () => {
-  it('are random, accepted by main, and not made from anything about the row', () => {
-    const keys = Array.from({ length: 2000 }, () => O.newOutboxKey())
-    expect(new Set(keys).size).toBe(keys.length)
-    for (const key of keys.slice(0, 20)) {
-      expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-      expect(() => parseWriteRequest({ accountId: 'a', key, op: 'issue.setTitle', args: { repoId: 1, number: 1, title: 't' }, expected: { title: 'x' } })).not.toThrow()
-    }
-    expect(O.newOutboxKey.length).toBe(0)
-  })
-})
-
-describe('the migration rolled back with rows in the new tables', () => {
-  it('down drops them, keeps what was there before, and up works again', async () => {
-    const w = await world()
-    const a = await w.linked()
-    await create('task-sync-targets', { link: a.link.id, target: 'title', state: 'local-pending', base: { value: 'x' } })
-    const first = await row({ connection: w.conn.id, task: a.task.id, link: a.link.id })
-    const second = await row({ connection: w.conn.id, task: a.task.id, link: a.link.id, dependsOn: first.id })
-    await row({ connection: w.conn.id, task: a.task.id, link: a.link.id, dependsOn: second.id })
-    const migrate = async (step: (args: never) => Promise<void>) => {
-      const txId = (await payload.db.beginTransaction())!
-      const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
-      await step({ db: session.db, payload, req: {} } as never)
-      await payload.db.commitTransaction(txId)
-    }
-    await migrate(down)
-    expect(await db().all(sql`SELECT name FROM sqlite_master WHERE name IN ('task_outbox', 'task_sync_targets')`)).toEqual([])
-    const count = async (q: unknown) => (await db().all(q)).length
-    expect(await count(sql`SELECT id FROM tasks WHERE id = ${a.task.id}`)).toBe(1)
-    expect(await count(sql`SELECT id FROM task_links WHERE id = ${a.link.id}`)).toBe(1)
-    expect(await count(sql`SELECT id FROM remote_items WHERE id = ${a.item.id}`)).toBe(1)
-    expect(await db().all(sql`PRAGMA foreign_key_check`)).toEqual([])
-    await migrate(up)
-    expect(await find('task-outbox')).toEqual([])
-    expect(await find('task-sync-targets')).toEqual([])
-    await row({ connection: w.conn.id, task: a.task.id, link: a.link.id })
-  })
-})
 
 describe("the mirror holds a description up to GitHub's limit", () => {
   it('65,536 characters are stored, past the 40,000 Payload allows by itself; one more is refused', async () => {

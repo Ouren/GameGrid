@@ -22,7 +22,7 @@
  */
 import type { NoteDoc, NoteNode } from '../model/noteBody'
 import { mdastToDoc, type MdNode } from './markdown'
-import { sameValue } from './sync/fieldSync'
+import { sameValue } from './sameValue'
 
 type Mark = NonNullable<NoteNode['marks']>[number]
 
