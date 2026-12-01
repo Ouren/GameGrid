@@ -4,6 +4,7 @@ Lasting decisions, newest first. One line each, with the date and where it's arg
 
 | Date | Decision | Why | Where |
 |---|---|---|---|
+| 2026-11-30 | An unused GitHub write approval expires after 10 minutes, measured on a monotonic clock in main. An expired approval is refused before any network call and asks the person to confirm again; it never touches the key's claim, status or `before`. | Narrows the window in which a leftover approval could be used. | Two-way design §7 (on `v1/github-writes`) |
 | 2026-11-30 | Licence exceptions for `clean-git-ref` (Apache-2.0) and `diff3` (MIT): isomorphic-git dependencies with no licence file anywhere upstream; the notices carry the standard texts. | Owner approved; needed by the git reader child process. | `scripts/license-exceptions.json` |
 | 2026-11-30 | GitHub Projects are out of 1.1; issues come first. | Owner priority. | [status.md](status.md) |
 | 2026-11-30 | Payload GraphQL is turned off. | Broken in 1.0.0, unused, and a smaller attack surface. | [status.md](status.md) (delete-zone) |
