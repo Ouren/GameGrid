@@ -1,5 +1,7 @@
 # FBX contract: analysis (own scanner) and preview (Three.js FBXLoader)
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/engine.md](../architecture/engine.md), [docs/architecture/analysis.md](../architecture/analysis.md), [docs/architecture/preview.md](../architecture/preview.md). Where they differ, the code and the architecture page win.
+
 The lead owns this file; propose changes to the lead, don't edit it. Branch: `v1/fbx`. No new dependencies: the scanner uses Node's `zlib`; the preview uses `three/examples/jsm/loaders/FBXLoader.js` (MIT; inflates with the bundled `fflate`, MIT). **Never** the Autodesk FBX SDK or its converter.
 
 Source plan: `docs/areas/fbx-plan.md`. Owner decisions (2026-11-24, taking the plan's recommendations):

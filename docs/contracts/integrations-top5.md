@@ -1,5 +1,7 @@
 # Contract: integrations top 5 (logs, video, compare, export links, change history)
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/runtime.md](../architecture/runtime.md), [docs/architecture/preview.md](../architecture/preview.md), [docs/architecture/indexer.md](../architecture/indexer.md). Where they differ, the code and the architecture page win.
+
 The lead owns this file; propose changes to the lead, don't edit it. Branch: `v1/integrations-top5` (cut from `main` after the v1 merge). Source: `docs/research/shotgrid-gaps.md` Part 2b, rows 48, 51, 43, 60, 38, 67. Owner approved 2026-11-24. Clean-room: describe and build in our own words and UI. No ShotGrid/Flow code, layout, icons or text.
 
 Standing rules (unchanged): GameGrid never writes into user folders, never parses or previews code files, keeps storage access behind `src/storage` (`check:fs-boundary`), and treats parsed input as untrusted. Every mutating route calls `assertSameOrigin`, and `src/proxy.ts` stays in front of every route. No new dependencies without the lead's OK: MIT/ISC/BSD/Apache only, and `check:licenses` must pass. No commits, no branch switching, no `npm install`. Before reporting, run `typecheck`, `lint`, `test`, `check:fs-boundary` and `check:no-code-parsing`.

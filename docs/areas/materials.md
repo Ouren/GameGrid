@@ -1,5 +1,7 @@
 # Area: Materials
 
+> **Status (2026-11-30): mostly not built in 1.0.** What shipped is OBJ/MTL texture references and the missing-textures tag ([docs/architecture/engine.md](../architecture/engine.md), [docs/architecture/analysis.md](../architecture/analysis.md)). The material data model, tags and preview sphere below are not built.
+
 Owner session: Materials. Status: draft plan, no code yet.
 Sources: `gamegrid-context-package.md` (sections 2, 4, 5, 9), `.claude/plans/v1-loop-runbook.md`, and the sibling docs `shader-files.md`, `engine-file-types.md` and `rendering.md` in this folder.
 

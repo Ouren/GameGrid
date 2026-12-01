@@ -1,5 +1,7 @@
 # Step 6 contract: engine parsers (Godot, GameMaker, Unreal metadata)
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/engine.md](../architecture/engine.md). Where they differ, the code and the architecture page win.
+
 The lead owns this file; propose changes to the lead, don't edit it. Branch: `v1/step-6-engine`. No new dependencies (decision A1: our own TypeScript readers; no Python, no .NET, no json5).
 
 Read first: `docs/areas/engine-file-types.md` (§2 parser choices, §4 hardening), `docs/contracts/step-5-analysis.md` (the `Analyzer`, `FileAccess` and runner contract these plug into), `src/analysis/types.ts`, `src/storage/fileAccess.ts`.
