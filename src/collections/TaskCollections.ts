@@ -140,7 +140,7 @@ export const TaskEvents: CollectionConfig = {
     { name: 'to', type: 'json', validate: () => true },
     /**
      * Where the change came from. A synced change ('github') has no profile. 'sent': a recovery copy
-     * of the GitHub value a send replaced (two-way design §5.5), field 'github:<target>'.
+     * of the tracker's value a write replaced (design revision 7 §3.1), field 'remote:<field>'.
      */
     { name: 'source', type: 'select', options: ['local', 'github', 'sent'], defaultValue: 'local' },
   ],

@@ -139,6 +139,67 @@ export interface RemoteRepo {
 /** movedToId: GitHub's redirect for a renamed repo names its id (/repositories/{id}), not its new name. */
 export type RepoResolution = { repo: RemoteRepo } | { movedTo: string } | { movedToId: number } | { missing: true }
 
+// ---- writes: tracker-neutral (docs/integrations/adding-a-tracker.md) -------------------------------------
+
+/** What a write targets: the account, the container (a repo) and, for an update, the item. */
+export interface WriteTarget {
+  accountId: string
+  repo: string
+  repoId: number
+  number?: number
+}
+
+/** One edit in tracker-neutral terms. A tracker's own rules (state reasons, Markdown, case) are its writer's. */
+export type TrackerEdit =
+  | { field: 'title'; value: string }
+  | { field: 'body'; value: import('../../model/noteBody').NoteDoc | null }
+  | { field: 'state'; value: 'open' | 'closed'; reason?: 'completed' | 'not_planned' }
+  | { field: 'labels' | 'assignees'; element: string; present: boolean }
+
+/** Why a write was not sent: one closed list, the same for every tracker. */
+export const TRACKER_NOT_SENT = [
+  'offline',
+  'signed-out',
+  'stopped',
+  'no-grant',
+  'no-permission',
+  'not-found',
+  'moved',
+  'locked',
+  'label-gone',
+  'invalid',
+  'cancelled',
+  'expired',
+  'busy',
+  'rate-limited',
+] as const
+export type TrackerNotSentReason = (typeof TRACKER_NOT_SENT)[number]
+
+/**
+ * A write's outcome. `current` is the tracker's value in the edit's own terms: text for a title or
+ * description, { state, stateReason } for a state, present or not for one label or assignee. `before`
+ * is the tracker's replaced value as it gave it, kept opaque for the change log.
+ */
+export type TrackerOutcome =
+  | { kind: 'saved'; before: unknown; number?: number }
+  | { kind: 'conflict'; current: unknown }
+  | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
+  | { kind: 'unknown'; current?: unknown }
+
+/**
+ * Writes to a tracker. Each call waits for the person's confirmation in Electron main's window, and is
+ * never resent by itself. `raw` is the item as the tracker returned it just before (TaskProvider.get):
+ * the write carries the edited field's value from it, so a change since is refused as a conflict.
+ */
+export interface TaskWriter {
+  save(target: WriteTarget, edit: TrackerEdit, raw: RawIssueFields): Promise<TrackerOutcome>
+  create(target: WriteTarget, fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[] }): Promise<TrackerOutcome>
+  requestGrant(accountId: string, repoIds: number[]): Promise<{ granted: boolean }>
+  revoke(accountId: string, repoId?: number): Promise<void>
+  /** A link to an item, or to the container's list of items (for "this may already exist"). */
+  issueUrl(repo: string, number?: number): string
+}
+
 /** A read-mode task provider (contract §3). Writes arrive in T3. */
 export interface TaskProvider {
   readonly id: 'github'

@@ -3,9 +3,10 @@
  * revision 7). Shared by the /runtime routes (Task Tracking) and the components (UX/UI): types only,
  * importing no server code, so client components can use them. Nothing GitHub wrote is ever HTML here.
  */
-import type { NotSentReason } from '../../github/writeOps'
+import type { TrackerNotSentReason } from '../providers/types'
 
-export type { NotSentReason }
+/** Why a write was not sent: one closed list, the same for every tracker. */
+export type NotSentReason = TrackerNotSentReason
 
 /** The fields a linked task writes to its issue. */
 export type SyncedField = 'title' | 'body' | 'state' | 'labels' | 'assignees'

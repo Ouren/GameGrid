@@ -3,16 +3,15 @@
  * sees one set. Step S4 installs the real ones (the Czar's broker, the shared budget, a started
  * scheduler); tests install fakes. Until then the GitHub-facing routes answer 503. Server only.
  */
-import type { GitHubWriterLike } from '../../github/writeOps'
-import type { BrokerAccount, TaskProvider } from '../providers/types'
+import type { BrokerAccount, TaskProvider, TaskWriter } from '../providers/types'
 import type { TaskSyncScheduler } from './scheduler'
 
 export interface TaskSyncRuntime {
   provider: TaskProvider
   accounts: () => Promise<BrokerAccount[]>
   scheduler?: TaskSyncScheduler
-  /** Main's writer (design revision 7): absent where this copy can't write to GitHub. */
-  writer?: GitHubWriterLike
+  /** The tracker's writer, over main's (design revision 7): absent where this copy can't write. */
+  writer?: TaskWriter
 }
 
 const G = globalThis as unknown as { __ggTaskSync?: TaskSyncRuntime }

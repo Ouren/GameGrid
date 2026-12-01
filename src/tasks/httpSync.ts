@@ -18,7 +18,7 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importIte
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { bodyEditable, bodyHash, createIssue, revokeFor, saveField, setEdits, useGithub, type FieldEdit, type WriteDeps } from './sync/writes'
+import { bodyEditable, bodyHash, createIssue, revokeFor, saveField, setEdits, useRemote, type FieldEdit, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer, SideValue } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -514,7 +514,7 @@ export function handleGithubUseGithub(payload: Payload, rawId: string, req: Requ
     const body = await readBody(req)
     if (!isObj(body) || typeof body.field !== 'string' || !FIELDS.has(body.field)) throw new HttpError('expected { field, element?, mine }')
     if (body.element !== undefined && (typeof body.element !== 'string' || body.element.length > 50)) throw new HttpError('element is a label name or login')
-    return json(await useGithub(writeDeps(payload), taskId, body.field, body.element as string | undefined, parseSide(body.mine), await profileId(payload, req)))
+    return json(await useRemote(writeDeps(payload), taskId, body.field, body.element as string | undefined, parseSide(body.mine), await profileId(payload, req)))
   })
 }
 

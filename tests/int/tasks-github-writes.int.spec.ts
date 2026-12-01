@@ -13,10 +13,12 @@ tempDb('gg-tasks-github-writes-')
 let payload: Payload
 let W: typeof import('@/tasks/sync/writes')
 let P: typeof import('@/tasks/providers/github')
+let GW: typeof import('@/tasks/providers/githubWriter')
 beforeAll(async () => {
   payload = await boot()
   W = await import('@/tasks/sync/writes')
   P = await import('@/tasks/providers/github')
+  GW = await import('@/tasks/providers/githubWriter')
 }, 120_000)
 afterAll(async () => {
   await payload?.destroy?.()
@@ -57,7 +59,7 @@ async function world(issue: Partial<MockIssue> = {}, opts: { mode?: 'two-way' | 
   })
   const task = await create('tasks', { project: project.id, title: i.title })
   const link = await create('task-links', { task: task.id, connection: conn.id, remoteItem: item.id })
-  const deps = { payload, provider: P.createGithubProvider({ broker }), ...(opts.writer === false ? {} : { writer }), accounts: () => broker.accounts() }
+  const deps = { payload, provider: P.createGithubProvider({ broker }), ...(opts.writer === false ? {} : { writer: GW.createGithubTaskWriter(writer) }), accounts: () => broker.accounts() }
   return { k, broker, repo, repoName, repoId, writer, project, conn, item, task, link, deps }
 }
 const sentEvents = async (taskRef: unknown) => find('task-events', { and: [{ task: { equals: taskRef } }, { source: { equals: 'sent' } }] })
@@ -69,7 +71,7 @@ describe('saving one field of a linked issue', () => {
     expect(w.repo.issues[0]!.title).toBe('Run')
     expect((await get('tasks', w.task.id)).title).toBe('Run')
     expect((await get('remote-items', w.item.id)).title).toBe('Run')
-    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'github:title', from: { value: { title: 'Walk' } } })
+    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'remote:title', from: { value: { title: 'Walk' } } })
   })
 
   it('GitHub changed since the edit began: a conflict with both values, no window, nothing sent', async () => {
@@ -143,7 +145,7 @@ describe('saving one field of a linked issue', () => {
     w.writer.forced.push('lost-landed')
     expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'unknown', github: { kind: 'text', text: 'Run' } })
     expect((await get('tasks', w.task.id)).title).toBe('Run')
-    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'github:title:unsure', to: { value: { kind: 'text', text: 'Run' } } })
+    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'remote:title:unsure', to: { value: { kind: 'text', text: 'Run' } } })
     expect(w.writer.log).toHaveLength(1)
   })
 })
@@ -197,7 +199,7 @@ describe('while main’s window is open, the task can change', () => {
     const answer = await W.createIssue(w.deps, fresh.id, w.repoName)
     await gone
     expect(answer).toMatchObject({ kind: 'saved', issue: { number: 2, url: `https://github.com/${w.repoName}/issues/2` } })
-    expect((await sentEvents(fresh.ref)).at(-1)).toMatchObject({ field: 'github-created', to: { repo: w.repoName, number: 2 } })
+    expect((await sentEvents(fresh.ref)).at(-1)).toMatchObject({ field: 'remote-created', to: { repo: w.repoName, number: 2 } })
   })
 })
 
@@ -228,9 +230,9 @@ describe('Use GitHub’s, the people picker and the setup check (UX/UI’s gaps)
   it('Use GitHub’s keeps the person’s value in the change log and the task takes GitHub’s', async () => {
     const w = await world()
     w.repo.issues[0]!.title = 'Sprint'
-    expect(await W.useGithub(w.deps, w.task.id, 'title', undefined, { kind: 'text', text: 'Run' })).toEqual({ kind: 'saved', github: {} })
+    expect(await W.useRemote(w.deps, w.task.id, 'title', undefined, { kind: 'text', text: 'Run' })).toEqual({ kind: 'saved', github: {} })
     expect((await get('tasks', w.task.id)).title).toBe('Sprint')
-    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'github:title:mine-kept', to: { value: { kind: 'text', text: 'Run' } } })
+    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'remote:title:mine-kept', to: { value: { kind: 'text', text: 'Run' } } })
   })
 
   it('the provider reads visibility and push access, the assignable people (capped), and the App’s Issues permission', async () => {
@@ -255,7 +257,7 @@ describe('Use GitHub’s, the people picker and the setup check (UX/UI’s gaps)
     w.repo.assignable = ['zed', 'ada']
     const profile = await create('profiles', { name: `Ada ${w.k}` })
     await payload.update({ collection: 'task-connections', id: w.conn.id, data: { loginMap: [{ login: 'zed', profile: profile.id }] }, depth: 0, overrideAccess: true } as never)
-    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: w.writer })
+    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: GW.createGithubTaskWriter(w.writer) })
     try {
       const res = await H.handleAssignable(payload, String(w.conn.id), new Request(`http://127.0.0.1:3000/runtime/task-connections/${w.conn.id}/assignable?repo=${w.repoName}`, { headers: { 'sec-fetch-site': 'same-origin' } }))
       expect(await res.json()).toMatchObject({ people: [{ login: 'zed', profile: { id: profile.id, name: `Ada ${w.k}` } }, { login: 'ada' }], capped: false })
@@ -281,5 +283,17 @@ describe('turning edits on and off', () => {
     expect(await W.setEdits(w.deps, w.conn.id, false)).toEqual({ on: false })
     expect(w.writer.granted.has(w.repoId)).toBe(true) // still used: kept
     expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'no-grant' }) // refused here anyway
+  })
+})
+
+describe('the shared layer names no tracker (docs/integrations/adding-a-tracker.md)', () => {
+  it('writes.ts and the screens’ types import no GitHub module: only the TaskWriter and TaskProvider interfaces', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    for (const f of ['src/tasks/sync/writes.ts', 'src/tasks/sync/screenTypes.ts']) {
+      const src = fs.readFileSync(path.join(process.cwd(), f), 'utf8')
+      const imports = [...src.matchAll(/^import[^'\n]*'([^']+)'/gm)].map((m) => m[1])
+      expect(imports.filter((i) => /github/i.test(i)), f).toEqual([])
+    }
   })
 })

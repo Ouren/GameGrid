@@ -130,6 +130,7 @@ Main (Electron) holds the tokens and is the only place that writes; the server a
 
 ## 6. What changes in the code (v1/github-two-way)
 
+- **Tracker-neutral seam** (the owner, via the lead): the shared write flow (`src/tasks/sync/writes.ts`) talks to a `TaskWriter` beside `TaskProvider` (`src/tasks/providers/types.ts`); GitHub's is `src/tasks/providers/githubWriter.ts`, over `writeOps.ts` and main's writer. What another tracker would provide, and the rules: `docs/integrations/adding-a-tracker.md`.
 - **Kept:** `writeOps.ts` (trimmed to §4), the fake writer (trimmed), the provider's raw reads, `removal.ts` and the unlink, move and delete rules, the conflict view and screen state (trimmed), `rereadBodies` and `bodyIsComplete`, the Markdown serializer, the assignable-users read.
 - **Deleted:** `outbox.ts`, `outboxPlan.ts`, `sender.ts`, `fieldSync.ts`'s state machine, the model checker and their specs; the `task-outbox` and `task-sync-targets` collections; the outbox parts of the screen types.
 - **Migration** shrinks to `remote_items.body_truncated` (and its backfill) and the task's "create pending" marker, re-dated after main's newest when it lands.

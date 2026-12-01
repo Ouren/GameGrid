@@ -1,7 +1,8 @@
 /**
- * GitHub issue writes from the server (docs/integrations/github-two-way-sync.md, revision 7, §2–§4).
- * Online only, one write at a time, each confirmed by the person in main's window: nothing is queued
- * or resent. Server only; main does the writing (src/github/writeOps.ts is the contract).
+ * Issue writes from the server (docs/integrations/github-two-way-sync.md, revision 7, §2–§4), through the
+ * tracker-neutral TaskWriter (src/tasks/providers/types.ts; GitHub's is providers/githubWriter.ts, and
+ * docs/integrations/adding-a-tracker.md says what another tracker provides). Online only, one write at a
+ * time, each confirmed by the person in main's window: nothing is queued or resent. Server only.
  *
  * One save:
  *  1. Checks with no network: the task is linked, edits are on for its connection, this copy can write,
@@ -21,12 +22,10 @@ import { createHash } from 'node:crypto'
 
 import type { Payload } from 'payload'
 
-import type { FieldValue, GitHubWriterLike, NotSentReason, WriteOp, WriteOutcome, WriteRequest } from '../../github/writeOps'
-import { normalState } from '../../github/writeOps'
 import { inTransaction } from '../../model/tx'
 import type { NoteDoc } from '../../model/noteBody'
 import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
-import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider } from '../providers/types'
+import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
 import { idOf } from '../validate'
 import { bodyIsComplete, COLLECTIONS, refreshItem, reposOf, rereadBodies } from './engine'
 import type { SaveAnswer, SideValue } from './screenTypes'
@@ -34,8 +33,8 @@ import type { SaveAnswer, SideValue } from './screenTypes'
 export interface WriteDeps {
   payload: Payload
   provider: TaskProvider
-  /** Main's writer; absent where this copy can't write to GitHub. */
-  writer?: GitHubWriterLike
+  /** The tracker's writer, over main's; absent where this copy can't write. */
+  writer?: TaskWriter
   accounts?: () => Promise<BrokerAccount[]>
   now?: () => Date
 }
@@ -57,7 +56,7 @@ async function one(payload: Payload, collection: string, where: Record<string, u
 }
 
 const fold = (s: string) => s.toLowerCase()
-const notSent = (reason: NotSentReason, retryAt?: string): SaveAnswer => ({ kind: 'not-sent', reason, ...(retryAt ? { retryAt } : {}) })
+const notSent = (reason: TrackerNotSentReason, retryAt?: string): SaveAnswer => ({ kind: 'not-sent', reason, ...(retryAt ? { retryAt } : {}) })
 
 /** A provider failure as the reason a save couldn't go. */
 function readFailure(e: unknown): SaveAnswer {
@@ -113,39 +112,6 @@ function mineOf(edit: FieldEdit): SideValue {
   }
 }
 
-/** The op and its arguments for an edit. */
-function opOf(edit: FieldEdit, repoId: number, number: number): { op: WriteOp; args: Record<string, unknown> } {
-  switch (edit.field) {
-    case 'title':
-      return { op: 'issue.setTitle', args: { repoId, number, title: edit.value } }
-    case 'body':
-      // GameGrid's own Markdown, with `\n` endings: outbound text never holds a carriage return.
-      return { op: 'issue.setBody', args: { repoId, number, body: docToMarkdown(edit.value) } }
-    case 'state':
-      return { op: 'issue.setState', args: { repoId, number, state: edit.value, stateReason: edit.value === 'closed' ? (edit.reason ?? 'completed') : null } }
-    case 'labels':
-      return { op: edit.present ? 'issue.labels.add' : 'issue.labels.remove', args: { repoId, number, label: edit.element } }
-    case 'assignees':
-      return { op: edit.present ? 'issue.assignees.add' : 'issue.assignees.remove', args: { repoId, number, login: edit.element } }
-  }
-}
-
-/** The op's field as GitHub holds it, raw: main compares its own raw read with this. */
-function expectedOf(edit: FieldEdit, raw: RawIssueFields): FieldValue {
-  switch (edit.field) {
-    case 'title':
-      return { title: raw.title }
-    case 'body':
-      return { body: raw.body }
-    case 'state':
-      return normalState(raw.state, raw.stateReason)
-    case 'labels':
-      return { labels: [...raw.labels] }
-    case 'assignees':
-      return { assignees: [...raw.assignees] }
-  }
-}
-
 /**
  * Whether a description can be edited here (§3.3): read in full, and GameGrid's own document of it
  * writes the same Markdown back (it round-trips). The document was made by the sync, in the Markdown
@@ -185,16 +151,21 @@ async function linkedIssue(deps: WriteDeps, taskId: number) {
   return { link, item, conn, repo }
 }
 
-async function callMain(writer: GitHubWriterLike, req: WriteRequest): Promise<WriteOutcome> {
-  try {
-    return await writer.write(req)
-  } catch {
-    // The call may have reached main: never resent by itself; the page shows what GitHub holds.
-    return { kind: 'unknown' }
+/** The edit as the tracker writes it: without the value it was edited from (the writer takes that from the raw read). */
+function trackerEdit(edit: FieldEdit): TrackerEdit {
+  switch (edit.field) {
+    case 'title':
+      return { field: 'title', value: edit.value }
+    case 'body':
+      return { field: 'body', value: edit.value }
+    case 'state':
+      return { field: 'state', value: edit.value, ...(edit.reason ? { reason: edit.reason } : {}) }
+    default:
+      return { field: edit.field, element: edit.element, present: edit.present }
   }
 }
 
-/** Saves one edit of a linked task's issue through main's window. Never throws for GitHub's or main's answers. */
+/** Saves one edit of a linked task's issue through main's window. Never throws for the tracker's or main's answers. */
 export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit, profileId: number | null = null): Promise<SaveAnswer> {
   const { payload, provider, writer } = deps
   const where = await linkedIssue(deps, taskId)
@@ -221,17 +192,16 @@ export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit
     return { kind: 'conflict', field: edit.field, ...element, mine: mineOf(edit), github: sideOf(edit, edit.field === 'body' ? fresh.item.bodyMarkdown : now) }
   }
 
-  const { op, args } = opOf(edit, where.repo.repoId, Number(item.number))
-  const outcome = await callMain(writer, { accountId: String(conn.accountId), op, args: args as never, expected: expectedOf(edit, fresh.raw) })
-  const target = `github:${edit.field}${'element' in edit ? `:${fold(edit.element)}` : ''}`
+  const outcome = await writer.save({ accountId: String(conn.accountId), repo: where.repo.fullName, repoId: where.repo.repoId, number: Number(item.number) }, trackerEdit(edit), fresh.raw)
+  const target = `remote:${edit.field}${'element' in edit ? `:${fold(edit.element)}` : ''}`
 
   switch (outcome.kind) {
     case 'conflict':
-      return { kind: 'conflict', field: edit.field, ...element, mine: mineOf(edit), github: sideOf(edit, currentValue(edit, outcome.current)) }
+      return { kind: 'conflict', field: edit.field, ...element, mine: mineOf(edit), github: sideOf(edit, outcome.current) }
     case 'not_sent':
       return notSent(outcome.reason, outcome.retryAt)
-    case 'sent': {
-      await logSent(payload, taskId, target, outcome.before === null ? { unknown: true } : { value: outcome.before }, { value: mineOf(edit) }, profileId)
+    case 'saved': {
+      await logSent(payload, taskId, target, outcome.before === null || outcome.before === undefined ? { unknown: true } : { value: outcome.before }, { value: mineOf(edit) }, profileId)
       const after = await refresh(deps, conn.id, String(item.repo), Number(item.number))
       const github = after ? sideOf(edit, edit.field === 'body' ? itemData(after).bodyMarkdown : shownValue(edit, itemData(after))) : mineOf(edit)
       // GitHub dropped part of it (no push access drops labels and assignees). A description is compared by
@@ -246,13 +216,6 @@ export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit
       return { kind: 'unknown', ...(after ? { github: sideOf(edit, edit.field === 'body' ? itemData(after).bodyMarkdown : shownValue(edit, itemData(after))) } : {}) }
     }
   }
-}
-
-function currentValue(edit: FieldEdit, current: FieldValue): unknown {
-  const c = current as Record<string, unknown>
-  if (edit.field === 'labels' || edit.field === 'assignees') return ((c[edit.field] as string[]) ?? []).some((x) => fold(x) === fold(edit.element))
-  if (edit.field === 'state') return { state: c.state, stateReason: c.stateReason ?? null }
-  return c[edit.field]
 }
 
 /** The mirror row as RemoteItemData-shaped values (the fields shownValue reads). */
@@ -281,7 +244,6 @@ async function refresh(deps: WriteDeps, connectionId: number, repo: string, numb
 
 type Pending = { task: number; repo: string; at: string }
 const pendingOf = (conn: Doc): Pending[] => (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as Pending[]) : [])
-const issuesUrl = (repo: string) => `https://github.com/${repo}/issues`
 
 async function setPending(payload: Payload, connectionId: number, change: (list: Pending[]) => Pending[]): Promise<void> {
   await inTransaction(payload, async (req) => {
@@ -309,28 +271,28 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   const target = reposOf(conn).find((r) => r.fullName.toLowerCase() === repo.toLowerCase())
   if (!target) return notSent('no-grant')
   const same = (p: Pending) => p.task === taskId && fold(p.repo) === fold(target.fullName)
-  if (pendingOf(conn).some(same) && !opts.anyway) return { kind: 'unknown', create: { issuesUrl: issuesUrl(target.fullName) } }
+  const issuesUrl = writer.issueUrl(target.fullName)
+  if (pendingOf(conn).some(same) && !opts.anyway) return { kind: 'unknown', create: { issuesUrl } }
 
-  // Assignees GitHub can take: the logins mapped to the task's profiles.
+  // Assignees the tracker can take: the logins mapped to the task's profiles.
   const loginMap = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
   const profiles = new Set((Array.isArray(task.assignees) ? task.assignees : []).map((p) => idOf(p)))
   const assignees = loginMap.filter((e) => profiles.has(Number(e.profile))).map((e) => e.login).slice(0, 10)
-  const args = { repoId: target.repoId, title: String(task.title ?? '').slice(0, 256), body: docToMarkdown((task.description ?? null) as NoteDoc | null), labels: [], assignees }
 
   await setPending(payload, conn.id, (list) => [...list.filter((p) => !same(p)), { task: taskId, repo: target.fullName, at: new Date().toISOString() }])
-  const outcome = await callMain(writer, { accountId: String(conn.accountId), op: 'issue.create', args: args as never, expected: null })
+  const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees })
   const clear = () => setPending(payload, conn.id, (list) => list.filter((p) => !same(p)))
 
   if (outcome.kind === 'not_sent') {
     await clear()
     return notSent(outcome.reason, outcome.retryAt)
   }
-  const number = outcome.kind === 'sent' ? outcome.applied.number : undefined
+  const number = outcome.kind === 'saved' ? outcome.number : undefined
   // May exist: the marker stays, and the next Create of this task warns (never sent again by itself).
-  if (!number) return { kind: 'unknown', create: { issuesUrl: issuesUrl(target.fullName) } }
+  if (!number) return { kind: 'unknown', create: { issuesUrl } }
   await clear()
-  const url = `https://github.com/${target.fullName}/issues/${number}`
-  await logSent(payload, taskId, 'github-created', null, { repo: target.fullName, number, url }, opts.profileId ?? null)
+  const url = writer.issueUrl(target.fullName, number)
+  await logSent(payload, taskId, 'remote-created', null, { repo: target.fullName, number, url }, opts.profileId ?? null)
   const row = await refresh(deps, conn.id, target.fullName, number)
   if (row) await linkIfStillHere(payload, taskId, conn.id, row.id)
   return { kind: 'saved', github: {}, issue: { number, url } }
@@ -352,7 +314,7 @@ async function linkIfStillHere(payload: Payload, taskId: number, connectionId: n
 // ---- turning edits on and off -----------------------------------------------------------------------
 
 /**
- * Turns "Allow edits to GitHub" on or off for a connection (§2). On: main's grant window for all its
+ * Turns "Allow edits" on or off for a connection (§2; "Allow edits to GitHub"). On: main's grant window for all its
  * repos; only a grant turns it on, and the descriptions are then read again in full. Off: revoked repo
  * by repo (revokeFor). The server refuses writes from a connection with edits off whatever main holds.
  */
@@ -397,13 +359,13 @@ export async function revokeFor(deps: WriteDeps, conn: Doc, repoIds: number[]): 
 }
 
 /**
- * The conflict prompt's Use GitHub's (§3.2): the person's value is kept in the change log, restorable,
- * and the task takes what GitHub holds now.
+ * The conflict prompt's "use theirs" (§3.2; Use GitHub's): the person's value is kept in the change log,
+ * restorable, and the task takes what the tracker holds now.
  */
-export async function useGithub(deps: WriteDeps, taskId: number, field: string, element: string | undefined, mine: SideValue, profileId: number | null = null): Promise<SaveAnswer> {
+export async function useRemote(deps: WriteDeps, taskId: number, field: string, element: string | undefined, mine: SideValue, profileId: number | null = null): Promise<SaveAnswer> {
   const where = await linkedIssue(deps, taskId)
   if (!where) return notSent('not-found')
-  await logSent(deps.payload, taskId, `github:${field}${element ? `:${fold(element)}` : ''}:mine-kept`, null, { value: mine }, profileId)
+  await logSent(deps.payload, taskId, `remote:${field}${element ? `:${fold(element)}` : ''}:mine-kept`, null, { value: mine }, profileId)
   let result: Awaited<ReturnType<typeof refreshItem>>
   try {
     result = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, where.conn.id, String(where.item.repo), Number(where.item.number))
