@@ -15,7 +15,7 @@
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
     "vitest.setup.ts", "src/payload.config.ts", "src/migrations/**", "src/proxy.ts"
   ],
-  "twoWorkers": ["browse-extras", "git", "git-root", "github-signin", "github-write", "github-write-fields", "naming-audits", "quake-analyzers", "quake-palette", "review", "tasks-github", "tasks-t1", "third-party-notices", "top5", "v1-complete"],
+  "twoWorkers": ["browse-extras", "git", "git-root", "github-signin", "naming-audits", "quake-analyzers", "quake-palette", "review", "tasks-github", "tasks-t1", "third-party-notices", "top5", "v1-complete"],
   "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
   "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],

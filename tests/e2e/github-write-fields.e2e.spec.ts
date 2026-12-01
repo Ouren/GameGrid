@@ -46,6 +46,8 @@ let server: http.Server
 let mockBase: string
 /** Every request that could change something. */
 const writes: { method: string; path: string; body: string }[] = []
+/** Every request to the mock, timed: printed when a test fails. */
+const seen: string[] = []
 /** The next write answers nothing: the connection drops after GitHub has applied it. */
 let dropNext = false
 /** GitHub can't be reached: every connection to the mock drops. */
@@ -88,11 +90,27 @@ async function openWindow(method: string, url: string, body: unknown): Promise<P
   return win
 }
 
+/**
+ * Clicks Send (or Allow) in main's window. Main takes it only while that window has the system's focus
+ * and has had it for a moment, as for a person. (So this spec never runs beside another app: areas.json
+ * keeps it out of twoWorkers.) A window that hasn't got the focus fails here, by name, never as a hang.
+ */
+async function press(win: Page, name: 'Send' | 'Allow'): Promise<void> {
+  const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getParentWindow())?.isFocused() ?? false)
+  await expect.poll(focused, { message: `main's ${name} window has the system's focus`, timeout: 15_000 }).toBe(true)
+  const button = win.getByRole('button', { name, exact: true })
+  await expect(button).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 })
+  await button.click()
+}
+
 /** Opens main's window for one edit, clicks Send, and returns the route's answer. */
 async function send(url: string, body: unknown): Promise<Record<string, unknown>> {
   const win = await openWindow('POST', url, body)
-  await win.getByRole('button', { name: 'Send' }).click()
-  return (await answer()).body
+  await press(win, 'Send')
+  const got = (await answer()).body
+  // What a failure needs to say: the reason, not only that it wasn't saved.
+  if (got.kind !== 'saved') console.log(`[github-write-fields] ${url}: ${JSON.stringify(got)}`)
+  return got
 }
 
 type Began = { title: string; body: string; state: { state: 'open' | 'closed'; stateReason: string | null }; labels: string[]; assignees: string[] }
@@ -113,6 +131,7 @@ test.beforeAll(async () => {
         return
       }
       const sent = Buffer.concat(chunks).toString('utf8')
+      seen.push(`${new Date().toISOString()} ${req.method} ${route}${offline ? ' (offline)' : ''}${dropNext && req.method !== 'GET' ? ' (drop)' : ''}`)
       const send = (code: number, body: unknown) => {
         if (req.method !== 'GET' && dropNext) {
           // GitHub applied it, then the answer was lost.
@@ -172,6 +191,10 @@ test.beforeAll(async () => {
       return send(404, {})
     })
   })
+  // Idle connections stay open well past the client's own keep-alive, as GitHub's do: with Node's 5 s
+  // default the mock could close a socket just as main reuses it, and a write then fails or hangs.
+  server.keepAliveTimeout = 120_000
+  server.headersTimeout = 125_000
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   mockBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-github-fields-e2e-'))
@@ -205,9 +228,20 @@ test.beforeAll(async () => {
 
   // Edits on: main's grant window, Allow.
   const grant = await openWindow('PATCH', `/runtime/task-connections/${connectionId}`, { edits: true })
-  await grant.getByRole('button', { name: 'Allow' }).click()
+  await press(grant, 'Allow')
   expect((await answer()).body).toMatchObject({ edits: { on: true, granted: true } })
   expect(changing(), 'nothing but reads so far').toEqual([])
+})
+
+test.afterEach(async ({}, info) => {
+  if (info.status === info.expectedStatus) return
+  // What GitHub was asked, and what main and the server logged, before the temporary folder goes.
+  const NL = String.fromCharCode(10)
+  console.log(['[github-write-fields] mock requests:', ...seen.slice(-40)].join(NL))
+  const logs = path.join(userData, 'logs')
+  for (const f of fs.existsSync(logs) ? fs.readdirSync(logs) : []) {
+    console.log([`[github-write-fields] ${f}:`, ...fs.readFileSync(path.join(logs, f), 'utf8').split(NL).slice(-60)].join(NL))
+  }
 })
 
 test.afterAll(async () => {
@@ -254,7 +288,7 @@ test('the people picker lists who GitHub lets be assigned; picking and unassigni
   let opened = app.waitForEvent('window', { timeout: 60_000 })
   await option.click()
   let win = await opened
-  await win.getByRole('button', { name: 'Send' }).click()
+  await press(win, 'Send')
   await expect(people.getByTestId('tw-assignee')).toContainText('e2e-user', { timeout: 30_000 })
   expect(issues[0]!.assignees).toEqual(['e2e-user'])
   expect(changing().at(-1)).toMatchObject({ method: 'POST', path: `/repos/${REPO}/issues/1/assignees` })
@@ -262,7 +296,7 @@ test('the people picker lists who GitHub lets be assigned; picking and unassigni
   opened = app.waitForEvent('window', { timeout: 60_000 })
   await people.getByRole('button', { name: 'Unassign @e2e-user' }).click()
   win = await opened
-  await win.getByRole('button', { name: 'Send' }).click()
+  await press(win, 'Send')
   await expect(people).toContainText('No one is assigned.', { timeout: 30_000 })
   expect(issues[0]!.assignees).toEqual([])
 
@@ -293,7 +327,7 @@ test('a conflict while main’s window is open: main’s last read refuses it, n
   const win = await openWindow('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value: 'Jump feels heavy', began: seen })
   issues[0]!.title = 'Changed while the window was open'
   issues[0]!.updated_at = new Date().toISOString()
-  await win.getByRole('button', { name: 'Send' }).click()
+  await press(win, 'Send')
   expect((await answer()).body).toMatchObject({ kind: 'conflict', github: { kind: 'text', text: 'Changed while the window was open' } })
   expect(changing()).toHaveLength(before)
 })

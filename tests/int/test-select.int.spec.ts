@@ -690,7 +690,8 @@ describe('sharing a pass between worktrees', () => {
 })
 
 describe('two e2e workers', () => {
-  const alone = ['render-idle', 'viewport', 'shell-keys', 'quake-viewer', 'layout', 'ux', 'preview', 'samples']
+  // The GitHub write specs: main accepts Send only while its window has the system's focus.
+  const alone = ['render-idle', 'viewport', 'shell-keys', 'quake-viewer', 'layout', 'ux', 'preview', 'samples', 'github-write', 'github-write-fields']
 
   it('never runs a spec that shares focus, the window, the clipboard, held keys or drawing times with another', () => {
     const named = listSpecs().map((f) => f.split('/').pop())
