@@ -287,14 +287,10 @@ describe('review cases: GameMaker', () => {
     expect(JSON.stringify(row).length).toBeLessThan(64 * 1024)
   })
 
-  it('a .yy that is a Bison grammar is never parsed as JSON: no GameMaker tags, no data', async () => {
+  it('a .yy that is a Bison grammar is not a GameMaker file: no row and no tags', async () => {
     const id = await fileId(fixtures.gmBison!.main)
-    const rows = (await rowsFor(id)).filter((r) => r.analyzer === 'gamemaker')
-    for (const r of rows) {
-      // Either an error row or an empty result is fine; what matters is that no JSON-derived data exists.
-      // The analyzer may note that it skipped the file, but must store nothing derived from content.
-      expect(Object.keys(r.data ?? {}).filter((k) => k !== 'skipped')).toEqual([])
-    }
+    // The extension matched but the file is something else (`notApplicable`, as for the Quake analyzers).
+    expect((await rowsFor(id)).filter((r) => r.analyzer === 'gamemaker')).toEqual([])
     expect(await tagsOf(id)).toEqual([])
   })
 })

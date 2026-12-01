@@ -11,6 +11,7 @@ import { windowsNameIssues } from '@/storage/paths'
 
 import type { FileAccess } from '@/storage/fileAccess'
 
+import { notApplicable } from './quakeRead'
 import type { Analyzer, FileDoc } from './types'
 
 const EXTS = new Set(['yy', 'yyp'])
@@ -48,12 +49,13 @@ const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop()
 
 export const gamemakerAnalyzer: Analyzer = {
   id: 'gamemaker',
-  version: 1,
+  // 2: a .yy that is not GameMaker JSON stores nothing. The new version removes the rows version 1 stored.
+  version: 2,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
     if (extOf(file) === 'yy' && !startsLikeJson(await readHead(access, file.id, 64))) {
-      return { tags: [], metadata: { skipped: 'not a GameMaker JSON file' } }
+      return notApplicable()
     }
     const bytes = await access.readBytes(file.id, LIMITS.textBytes + 1)
     if (bytes.byteLength > LIMITS.textBytes) throw new EngineParseError('gamemaker', 'file is too large')
