@@ -74,15 +74,17 @@ interface ResultProps {
   onSendMine?: () => void
   waiting?: boolean
   time?: (iso: string) => string
+  /** Said in place of "Saved to GitHub." where nothing was sent. */
+  savedText?: string
 }
 
-function resultText({ answer, field, element, time }: ResultProps): string {
+function resultText({ answer, field, element, time, savedText }: ResultProps): string {
   if (!answer) return ''
   switch (answer.kind) {
     case 'saved':
       return answer.partly?.length
         ? `GitHub didn’t apply: ${answer.partly.map((f) => fieldName(f).toLowerCase()).join(', ')}. You may not have push access. The task shows what GitHub has now.`
-        : 'Saved to GitHub.'
+        : (savedText ?? 'Saved to GitHub.')
     case 'not-sent':
       return notSentText(answer.reason, answer.retryAt, time) ?? ''
     case 'unknown':

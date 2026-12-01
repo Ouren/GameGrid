@@ -254,7 +254,9 @@ const linked = { canWrite: { ok: true as const }, bodyEditable: { ok: false as c
 /** Our routes, answering in turn; every posted body is kept. */
 function routes(...answers: SaveAnswer[]) {
   const posted: { url: string; body: unknown }[] = []
-  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    // The people list is a GET: answered with nobody, and not counted as a post.
+    if (!init?.body) return new Response(JSON.stringify({ people: [], fetchedAt: '2026-01-02T03:04:00.000Z', capped: false }), { status: 200 })
     posted.push({ url, body: JSON.parse(String(init.body)) })
     return new Response(JSON.stringify(answers.shift()), { status: 200 })
   })
@@ -280,10 +282,10 @@ describe('the task’s GitHub section writing', () => {
   it('saves one field from the value it began at, and after a conflict sends mine from the value shown', async () => {
     const posted = routes({ kind: 'conflict', field: 'title', mine: { kind: 'text', text: 'Mine' }, github: { kind: 'text', text: 'Theirs' } }, { kind: 'saved', github: {} })
     const onChanged = vi.fn()
-    await draw(React.createElement(IssueEdit, { taskId: 7, writes: linked, body: null, issueUrl: null, onChanged }))
+    await draw(React.createElement(IssueEdit, { taskId: 7, connection: 3, repo: 'studio/game', writes: linked, body: null, issueUrl: null, onChanged }))
     await type(labelled('Issue title'), 'Mine')
     // A sync while typing moves the shown value, not what the edit began from.
-    await draw(React.createElement(IssueEdit, { taskId: 7, writes: { ...linked, began: { ...linked.began, title: 'Moved' } }, body: null, issueUrl: null, onChanged }))
+    await draw(React.createElement(IssueEdit, { taskId: 7, connection: 3, repo: 'studio/game', writes: { ...linked, began: { ...linked.began, title: 'Moved' } }, body: null, issueUrl: null, onChanged }))
     await click(button('Continue to confirm…'))
     await settle()
     expect(posted[0]).toEqual({ url: '/runtime/tasks/7/github/save', body: { field: 'title', value: 'Mine', began: 'Old' } })
@@ -295,9 +297,23 @@ describe('the task’s GitHub section writing', () => {
     expect(all('tw-conflict')).toHaveLength(0)
   })
 
+  it('on “Use GitHub’s”, sends the person’s value to be kept, and says nothing was sent', async () => {
+    const posted = routes({ kind: 'conflict', field: 'title', mine: { kind: 'text', text: 'Mine' }, github: { kind: 'text', text: 'Theirs' } }, { kind: 'saved', github: {} })
+    await draw(React.createElement(IssueEdit, { taskId: 7, connection: 3, repo: 'studio/game', writes: linked, body: null, issueUrl: null, onChanged: vi.fn() }))
+    await type(labelled('Issue title'), 'Mine')
+    await click(button('Continue to confirm…'))
+    await settle()
+    await click(named('Use GitHub'))
+    await settle()
+    expect(posted[1]).toEqual({ url: '/runtime/tasks/7/github/use-github', body: { field: 'title', mine: { kind: 'text', text: 'Mine' } } })
+    expect(status()).toContain('Yours is kept in the change log.')
+    expect(status()).not.toContain('Saved to GitHub')
+    expect(labelled('Issue title').value).toBe('Old')
+  })
+
   it('keeps what was typed when nothing was sent', async () => {
     routes({ kind: 'not-sent', reason: 'offline' })
-    await draw(React.createElement(IssueEdit, { taskId: 7, writes: linked, body: null, issueUrl: null, onChanged: vi.fn() }))
+    await draw(React.createElement(IssueEdit, { taskId: 7, connection: 3, repo: 'studio/game', writes: linked, body: null, issueUrl: null, onChanged: vi.fn() }))
     await type(labelled('Issue title'), 'Mine')
     await click(button('Continue to confirm…'))
     await settle()
@@ -306,7 +322,7 @@ describe('the task’s GitHub section writing', () => {
   })
 
   it('does not clear a typed label that is already on the issue, and says why it can’t be added', async () => {
-    await draw(React.createElement(IssueEdit, { taskId: 7, writes: linked, body: null, issueUrl: null, onChanged: vi.fn() }))
+    await draw(React.createElement(IssueEdit, { taskId: 7, connection: 3, repo: 'studio/game', writes: linked, body: null, issueUrl: null, onChanged: vi.fn() }))
     await type(labelled('Add a label from the repository'), 'bug')
     expect(labelled('Add a label from the repository').value).toBe('bug')
     expect(text()).toContain('Already on the issue.')
