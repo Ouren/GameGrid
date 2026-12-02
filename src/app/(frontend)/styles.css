@@ -402,6 +402,248 @@ main .mantine-Table-th {
   object-fit: contain;
 }
 
+/* ---- Task page: sync state of fields and the floating Send button ---------------------------- */
+:root[data-mantine-color-scheme='light'] {
+  --gg-warn: #9a3412;
+  --gg-warn-bg: #fff1e6;
+  --gg-warn-bd: #f4b183;
+  --gg-bad: #b42318;
+  --gg-bad-bg: #fdecea;
+  --gg-bad-bd: #f1a49c;
+  --gg-ok: #17663a;
+  --gg-ok-bg: #e6f5ec;
+  --gg-tint: #e7edff;
+}
+
+:root[data-mantine-color-scheme='dark'] {
+  --gg-warn: #fdba74;
+  --gg-warn-bg: #3a2a1c;
+  --gg-warn-bd: #6b4a2a;
+  --gg-bad: #ff9b91;
+  --gg-bad-bg: #3a1f22;
+  --gg-bad-bd: #7a3a3f;
+  --gg-ok: #7ddba3;
+  --gg-ok-bg: #1c3326;
+  --gg-tint: #26304d;
+}
+
+.gg-linkbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mantine-color-anchor);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.gg-fnote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-fnote-changed {
+  color: var(--gg-warn);
+  font-weight: 600;
+}
+
+.gg-fdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gg-warn);
+}
+
+/* A field edited here and not sent yet: its control is tinted. */
+.gg-field-changed :is(input, textarea, select, .mantine-Input-input) {
+  border-color: var(--gg-warn-bd);
+  background: var(--gg-warn-bg);
+}
+
+.gg-fconflict {
+  margin-top: 6px;
+}
+
+.gg-fboth {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.gg-fboth > div {
+  padding: 6px 8px;
+  border: 1px solid var(--gg-bad-bd);
+  border-radius: 6px;
+  background: var(--gg-bad-bg);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.gg-fboth b {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gg-bad);
+}
+
+.gg-fbtns {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.gg-minibtn {
+  padding: 3px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 6px;
+  background: var(--gg-card);
+  color: var(--mantine-color-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gg-minibtn-primary {
+  border-color: transparent;
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-contrast);
+}
+
+/* The floating Send button: sticky at the bottom of the scrolling pane, so it is always in view and stays
+   the last tab stop of the page. */
+.gg-send-dock {
+  position: sticky;
+  bottom: 16px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  margin: 16px 0 0 auto;
+}
+
+.gg-send-summary {
+  max-width: 340px;
+  padding: 8px 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+  background: var(--gg-card);
+  box-shadow: 0 6px 24px rgba(20, 30, 60, 0.18);
+  font-size: 12px;
+}
+
+.gg-send-summary b {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.gg-send-summary-bad {
+  border-color: var(--gg-bad-bd);
+}
+
+.gg-send-summary-bad b {
+  color: var(--gg-bad);
+}
+
+.gg-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-contrast);
+  box-shadow: 0 6px 24px rgba(20, 30, 60, 0.18);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gg-send-n {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  font-size: 12px;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-send-n {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.gg-send[aria-disabled='true'] {
+  cursor: default;
+}
+
+.gg-send-idle {
+  border-color: var(--mantine-color-default-border);
+  background: var(--gg-card);
+  color: var(--mantine-color-dimmed);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.gg-send-offline {
+  border-color: var(--gg-warn-bd);
+  background: var(--gg-warn-bg);
+  color: var(--gg-warn);
+}
+
+.gg-send-sending {
+  border-color: var(--mantine-color-default-border);
+  background: var(--gg-tint);
+  color: var(--mantine-color-text);
+}
+
+.gg-send-failed {
+  border-color: var(--gg-bad-bd);
+  background: var(--gg-card);
+  color: var(--gg-bad);
+}
+
+.gg-send-sent {
+  background: var(--gg-ok-bg);
+  color: var(--gg-ok);
+}
+
+.gg-send-spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gg-send-spin {
+    animation: gg-spin 0.9s linear infinite;
+  }
+}
+
+@keyframes gg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .gg-send,
+  .gg-send-summary,
+  .gg-minibtn {
+    border-color: ButtonText;
+  }
+}
+
 /* Number tiles (Overview): the count above its label. The label stays first in the page's text, so a screen
    reader says "Overdue: 1". */
 .gg-tiles {
