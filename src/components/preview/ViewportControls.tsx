@@ -1,8 +1,8 @@
 'use client'
 
-import type { KeyboardEvent } from 'react'
+import { useState, type KeyboardEvent, type MouseEvent } from 'react'
 
-import { LIGHTING_PRESETS, PRESET_LABELS, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES, type ViewportPrefs } from '@/preview/viewport'
+import { LIGHTING_PRESETS, panelIsDefault, PRESET_LABELS, resetPanelControls, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES, type ViewportPrefs } from '@/preview/viewport'
 
 import { GameIcon, type GameIconName } from '../app/GameIcon'
 import { Tip } from '../app/Tip'
@@ -38,9 +38,22 @@ const Value = ({ children }: { children: string }) => <span aria-hidden="true"> 
  * The overlays carry `gg-vp-` classes so a canvas screenshot can hide them.
  */
 export function ViewportControls({ prefs, onChange, onResetView, animation }: { prefs: ViewportPrefs; onChange: (next: ViewportPrefs) => void; onResetView: () => void; animation?: ViewportAnimation }) {
-  const set = (patch: Partial<ViewportPrefs>) => onChange({ ...prefs, ...patch })
-  const setLight = (patch: Partial<ViewportPrefs['lighting']>) => onChange({ ...prefs, lighting: { ...prefs.lighting, ...patch } })
+  /** Said to screen readers after a reset; cleared by the next change so the same words can be said again. */
+  const [note, setNote] = useState('')
+  const emit = (next: ViewportPrefs) => {
+    setNote('')
+    onChange(next)
+  }
+  const set = (patch: Partial<ViewportPrefs>) => emit({ ...prefs, ...patch })
+  const setLight = (patch: Partial<ViewportPrefs['lighting']>) => emit({ ...prefs, lighting: { ...prefs.lighting, ...patch } })
   const L = prefs.lighting
+  /** Back to the defaults a new profile gets, for exactly this panel's controls. Saves like any other change. */
+  const resetPanel = (e: MouseEvent<HTMLButtonElement>) => {
+    // The button turns disabled and would drop focus, so focus moves to the panel's first control.
+    e.currentTarget.closest('.gg-vp-panel-body')?.querySelector<HTMLElement>('select')?.focus()
+    onChange(resetPanelControls(prefs))
+    setNote('Lighting, camera and tone reset to defaults.')
+  }
   /** Escape closes the panel and leaves focus on its button. */
   const onKeyDown = (e: KeyboardEvent<HTMLDetailsElement>) => {
     if (e.key !== 'Escape' || !e.currentTarget.open) return
@@ -133,6 +146,12 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
               </select>
             </label>
           </fieldset>
+          <button type="button" className="gg-vp-reset" disabled={panelIsDefault(prefs)} onClick={resetPanel} title="Put Lighting, Camera and tone back to their defaults. Reset view moves the camera.">
+            Reset to defaults
+          </button>
+          <span className="gg-sr" role="status">
+            {note}
+          </span>
         </div>
       </details>
 

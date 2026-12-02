@@ -1170,6 +1170,35 @@ main .mantine-Table-th {
   font-weight: 700;
 }
 
+/* The panel is always a dark overlay, so this reads the same in the light and dark colour themes. */
+.gg-vp-reset {
+  width: 100%;
+  min-height: 32px;
+  font: inherit;
+  color: #f1f3f5;
+  cursor: pointer;
+  background: #1c1f26;
+  border: 1px solid #5c6370;
+  border-radius: 6px;
+}
+
+.gg-vp-reset:hover:not(:disabled) {
+  background: #343a46;
+}
+
+.gg-vp-reset:focus-visible {
+  outline: 2px solid #ffd43b;
+  outline-offset: 1px;
+}
+
+/* Quiet when there is nothing to reset, but still readable (#9aa1ad on the dark panel is about 6:1). */
+.gg-vp-reset:disabled {
+  color: #9aa1ad;
+  cursor: default;
+  background: transparent;
+  border-color: #3b404b;
+}
+
 .gg-vp-field {
   display: grid;
   grid-template-columns: 92px 1fr;
