@@ -338,7 +338,10 @@ describe('UX/UI’s findings', () => {
     await update('tasks', w.task.id, { title: 'Run', priority: 'high' })
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'], held: [{ field: 'status', why: 'not-yet' }, { field: 'priority', why: 'not-yet' }] })
     expect(w.issue1().fields ?? {}).toEqual({})
-    expect((await w.view()).pending).toEqual(['status', 'priority'])
+    const v = await w.view()
+    expect(v.pending).toEqual(['status', 'priority'])
+    // Send's count: pending minus what it holds back, for the reason it holds it.
+    expect(v.held).toEqual([{ field: 'status', why: 'not-yet' }, { field: 'priority', why: 'not-yet' }])
   })
 })
 
@@ -352,5 +355,88 @@ describe('reading Issue Fields leniently (GitHub documents the personal list onl
         : inner(r)
     const defs = await P.createGithubProvider({ broker }).issueFieldDefs!('github-app:default')
     expect(defs).toEqual([{ id: 1, name: 'Stage', type: 'single_select', options: ['Todo'] }])
+  })
+})
+
+describe('review fixes (6faf1b8..5030ba9)', () => {
+  it('a Done task created on GitHub stays Done: its status is pending after the link, and the next Send closes the issue', async () => {
+    const w = await world({}, { fields: FIELDS })
+    const t = await create('tasks', { project: w.project.id, title: 'Shipped', status: 'done' })
+    expect(await W.sendTask(w.deps, t.id, { repo: w.repoName })).toMatchObject({ kind: 'sent', issue: { number: 2 } })
+    expect((await get('tasks', t.id)).status).toBe('done')
+    const link = (await find('task-links', { task: { equals: t.id } }))[0]!
+    const view = async () => W.syncView(payload, w.deps.writer, (await find('task-links', { task: { equals: t.id } }))[0]!, await get('remote-items', Number(link.remoteItem)))
+    expect((await view()).pending).toContain('status')
+    expect(await W.sendTask(w.deps, t.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.repo.issues.find((i) => i.number === 2)).toMatchObject({ state: 'closed', state_reason: 'completed' })
+    expect((await get('tasks', t.id)).status).toBe('done')
+  })
+
+  it('a reopen whose stage can’t go: the issue reopens, the task keeps its status, and the stage stays pending', async () => {
+    const w = await world({ state: 'closed', state_reason: 'completed', fields: { '12': 'Todo' } }, { fields: FIELDS, customFields: false })
+    expect((await get('tasks', w.task.id)).status).toBe('done')
+    await update('tasks', w.task.id, { status: 'in-progress' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'], held: [{ field: 'status', why: 'not-yet' }] })
+    expect(w.issue1().state).toBe('open')
+    expect((await get('tasks', w.task.id)).status).toBe('in-progress')
+    expect((await w.view()).fields.status).toMatchObject({ state: 'changed', note: 'not-yet' })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).status).toBe('in-progress')
+  })
+
+  it('labels past the task’s 30 stay on GitHub when the task drops one of its own', async () => {
+    const names = Array.from({ length: 35 }, (_, i) => `l${String(i).padStart(2, '0')}`)
+    const w = await world({ labels: names })
+    w.repo.labels = names
+    const task = await get('tasks', w.task.id)
+    expect((task.labels as number[]).length).toBe(30)
+    await update('tasks', w.task.id, { labels: (task.labels as number[]).slice(1) })
+    await W.sendTask(w.deps, w.task.id)
+    expect(w.issue1().labels).toEqual(names.slice(1))
+  })
+
+  it('a failed re-read of Issue Field values after a good Send doesn’t revert the field', async () => {
+    const w = await world({}, { fields: FIELDS })
+    await update('tasks', w.task.id, { priority: 'high' })
+    const inner = w.broker.request.bind(w.broker)
+    let reads = 0
+    w.broker.request = async (r) => {
+      if (/\/issue-field-values$/.test(r.path) && ++reads === 2) throw Object.assign(new Error('network'), { kind: 'network' })
+      return inner(r)
+    }
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent' })
+    expect(reads).toBeGreaterThanOrEqual(2)
+    expect(w.issue1().fields?.['13']).toBe('High')
+    expect((await get('tasks', w.task.id)).priority).toBe('high')
+  })
+
+  it('an unlinked task: nothing shows as changed (no Undo), and pending is only what Create sends', async () => {
+    const H = await import('@/tasks/httpSync')
+    const R = await import('@/tasks/sync/runtime')
+    const w = await world({}, { fields: FIELDS, customFields: false })
+    const t = await create('tasks', { project: w.project.id, title: 'Wall jump', status: 'done', priority: 'high' })
+    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: w.deps.writer })
+    try {
+      const body = (await (await H.handleTaskGithub(payload, String(t.id))).json()) as { sync: { pending: string[]; fields: Record<string, { state: string; note?: string }> } }
+      expect(body.sync.pending).toEqual(['title'])
+      expect(Object.values(body.sync.fields).filter((f) => f.state === 'changed')).toEqual([])
+      expect(body.sync.fields.priority).toMatchObject({ state: 'same', note: 'not-yet' })
+    } finally {
+      R.setTaskSyncRuntime(undefined)
+    }
+  })
+
+  it('“Use GitHub’s” on an asset or priority GameGrid has nothing for: refused, and the field stays as it was', async () => {
+    const fields = FIELDS.map((f) => (f.id === 13 ? { ...f, options: [...f.options!, { id: 9, name: 'Whenever' }] } : f)) as typeof FIELDS
+    const w = await world({}, { fields })
+    const asset = await create('assets', { project: w.project.id, name: 'Hero rig' })
+    await update('tasks', w.task.id, { asset: asset.id, priority: 'high' })
+    changeOnGithub(w.issue1(), { fields: { '11': 'Ghost rig', '13': 'Whenever' } })
+    await w.sync()
+    for (const f of ['asset', 'priority'] as const) {
+      expect(await W.resolveConflict(w.deps, w.task.id, f, 'theirs'), f).toEqual({ ok: false, why: 'no-match' })
+      expect((await w.view()).fields[f]?.state, f).not.toBe('same')
+    }
+    expect(await get('tasks', w.task.id)).toMatchObject({ asset: asset.id, priority: 'high' })
   })
 })

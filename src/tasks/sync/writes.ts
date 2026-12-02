@@ -16,6 +16,7 @@ import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
 import { ProviderError, type BrokerAccount, type RawIssueFields, type TaskProvider, type TaskWriter, type TrackerChanges, type TrackerNotSentReason } from '../providers/types'
 import { inTransaction } from '../../model/tx'
 import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, type SyncField } from './hybrid'
+import { TASK_LIMITS } from '../constants'
 import { idOf, idsOf } from '../validate'
 import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
 import type { HeldWhy, SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
@@ -173,7 +174,8 @@ async function finishCreate(deps: WriteDeps, taskId: number, connectionId: numbe
   const unmark = () => setPendingCreates(deps.payload, connectionId, (list) => list.filter((p) => !(p.task === taskId && fold(p.repo) === fold(repo))))
   let read: Awaited<ReturnType<typeof refreshItem>> = null
   try {
-    read = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, connectionId, repo, number)
+    // With its Issue Field values: the link's first base must hold the same keys the next read gives.
+    read = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, connectionId, repo, number, { values: true })
   } catch {
     read = null
   }
@@ -270,19 +272,38 @@ export async function revokeFor(deps: WriteDeps, conn: Doc, repoIds: number[]): 
 
 type Held = { field: SyncField; why: HeldWhy }
 
+const valuesRead = (item: Doc) => !!item.fieldValues && typeof item.fieldValues === 'object'
+
+/**
+ * Why Send would hold a changed field back, without a network call (a milestone the repository lacks
+ * is only known on Send): custom field values while the writer can't send them, or with no option.
+ */
+function heldBySend(f: SyncField, task: Doc, item: Doc, ctx: Awaited<ReturnType<typeof contextFor>>, writer: TaskWriter | undefined): HeldWhy | undefined {
+  if (f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset') {
+    const v = customToSend(f, task, ctx)
+    return 'none' in v ? v.none : writer?.customFields ? undefined : 'not-yet'
+  }
+  if (f === 'status' && item.state !== 'closed' && task.status !== 'done' && task.status !== 'cancelled' && ctx.defs.stage && valuesRead(item)) {
+    // Only the stage differs: it goes only as a custom field value.
+    const option = stageOption(ctx.defs.stage, task.status)
+    return !option ? 'no-option' : writer?.customFields ? undefined : 'not-yet'
+  }
+  return undefined
+}
+
 /** The page's view of a task's fields against its issue, and whether Send can go. */
 export async function syncView(payload: Payload, writer: TaskWriter | undefined, link: Doc, item: Doc): Promise<TaskSyncView> {
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: idOf(link.connection) } })
   const task = await one(payload, 'tasks', { id: { equals: idOf(link.task) } })
   const tracker = { kind: 'github' as const, label: `${String(item.repo)}#${Number(item.number)}`, repo: String(item.repo), number: Number(item.number), url: String(item.url ?? '') }
-  if (!conn || !task) return { tracker, lastRead: null, reachable: null, fields: {}, pending: [], conflicts: [], canSend: { ok: false, why: 'not-found' } }
+  if (!conn || !task) return { tracker, lastRead: null, reachable: null, fields: {}, pending: [], held: [], conflicts: [], canSend: { ok: false, why: 'not-found' } }
   const ctx = await contextFor(payload, undefined, conn, task)
   const states = assess(baseOf(link), task, item, ctx)
   const editable = bodyEditable(item)
   const fields: TaskSyncView['fields'] = {}
   for (const f of SYNC_FIELDS) {
     const s = states[f]
-    const note = availability(f, item, ctx) ?? (f === 'description' && !editable.ok ? editable.why : undefined)
+    const note = availability(f, item, ctx) ?? (f === 'description' && !editable.ok ? editable.why : undefined) ?? (s === 'unsent' ? heldBySend(f, task, item, ctx, writer) : undefined)
     const options = optionsOf(f, ctx)
     fields[f] = {
       local: shownLocal(f, task, ctx),
@@ -301,6 +322,8 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
     reachable: lastError === 'network' || /network/.test(lastError) ? false : conn.lastPolledAt ? true : null,
     fields,
     pending: SYNC_FIELDS.filter((f) => fields[f]?.state === 'changed'),
+    // A changed field with a note is one Send holds back (sendTask holds it for the same reason).
+    held: SYNC_FIELDS.flatMap((f) => (fields[f]?.state === 'changed' && fields[f]?.note ? [{ field: f, why: fields[f]!.note! }] : [])),
     conflicts: SYNC_FIELDS.filter((f) => fields[f]?.state === 'conflict'),
     canSend: why ? { ok: false, why } : { ok: true },
   }
@@ -365,6 +388,8 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
   const changes: TrackerChanges = { labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }
   const custom: { fieldId: number; value: string | number | null }[] = []
   const sending: SyncField[] = []
+  /** Sent in part (a status whose stage didn't go): kept unsent afterwards, never settled. */
+  const partly: SyncField[] = []
   const has = (list: string[], x: string) => list.some((y) => foldName(y) === foldName(x))
   const lists = sendLists(task, ctx)
   for (const f of SYNC_FIELDS) {
@@ -387,12 +412,15 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
         const closed = task.status === 'done' ? 'completed' : task.status === 'cancelled' ? 'not_planned' : null
         const remoteClosed = raw.state === 'closed' ? (raw.stateReason === 'not_planned' ? 'not_planned' : 'completed') : null
         if (closed !== remoteClosed) changes.state = closed ? { value: 'closed', reason: closed } : { value: 'open' }
-        if (!closed && ctx.defs.stage) {
+        if (!closed && ctx.defs.stage && valuesRead(fresh)) {
           const option = stageOption(ctx.defs.stage, task.status)
           if (option && writer.customFields) custom.push({ fieldId: ctx.defs.stage.id, value: option })
-          else if (!changes.state) {
+          else {
             held.push({ field: f, why: option ? 'not-yet' : 'no-option' })
-            continue
+            if (!changes.state) continue
+            // The reopen goes; the stage doesn't. Afterwards the status stays unsent: GitHub's old stage
+            // must never be taken over the task's.
+            partly.push(f)
           }
         }
         break
@@ -404,7 +432,9 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
         break
       case 'labels':
         changes.labelsAdd = lists.labels.filter((l) => !has(raw.labels, l))
-        changes.labelsRemove = raw.labels.filter((l) => !has(lists.labels, l))
+        // Only labels the task could hold: a task keeps the first TASK_LIMITS.labels, and those past them
+        // were never the task's to remove.
+        changes.labelsRemove = raw.labels.slice(0, TASK_LIMITS.labels).filter((l) => !has(lists.labels, l))
         break
       case 'milestone': {
         if (!ctx.milestoneTitle) {
@@ -441,7 +471,7 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
     case 'saved':
       for (const f of sending) await logSent(payload, taskId, `remote:${f}`, { value: shownRemote(f, fresh, ctx) }, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)
       // The task follows what the tracker holds now.
-      await refresh(deps, conn.id, repo, number, { settle: sending })
+      await refresh(deps, conn.id, repo, number, { settle: sending.filter((f) => !partly.includes(f)), keepUnsent: partly })
       return { kind: 'sent', sent: sending, held }
     case 'conflict':
       await refresh(deps, conn.id, repo, number)
@@ -450,13 +480,13 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
       return { kind: 'not-sent', reason: outcome.reason, ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}), held }
     case 'unknown':
       for (const f of sending) await logSent(payload, taskId, `remote:${f}:unsure`, null, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)
-      await refresh(deps, conn.id, repo, number)
+      await refresh(deps, conn.id, repo, number, { keepUnsent: partly })
       return { kind: 'unknown', held }
   }
 }
 
 /** The person's choice in a conflict: keep mine (sent by the next Send) or take the tracker's. No network. */
-export async function resolveConflict(deps: WriteDeps, taskId: number, field: SyncField, choice: 'mine' | 'theirs', profileId: number | null = null): Promise<{ ok: boolean }> {
+export async function resolveConflict(deps: WriteDeps, taskId: number, field: SyncField, choice: 'mine' | 'theirs', profileId: number | null = null): Promise<{ ok: boolean; why?: 'no-match' }> {
   const { payload } = deps
   if (!(await one(payload, COLLECTIONS.links, { task: { equals: taskId } }))) return { ok: false }
   // Before the transaction: the change log is written on its own (one writer at a time).
@@ -468,7 +498,6 @@ export async function resolveConflict(deps: WriteDeps, taskId: number, field: Sy
     const [conn, task, item] = [await find1(COLLECTIONS.connections, link.connection), await find1('tasks', link.task), await find1(COLLECTIONS.items, link.remoteItem)]
     if (!conn || !task || !item) return { ok: false }
     const context = { ggSync: true, ggSource: 'github', ...(profileId != null ? { ggProfileId: profileId } : {}) }
-    await resolveField(payload, req, conn, link, task, item, field, choice, context)
-    return { ok: true }
+    return (await resolveField(payload, req, conn, link, task, item, field, choice, context)) === 'ok' ? { ok: true } : { ok: false, why: 'no-match' as const }
   })
 }

@@ -399,12 +399,29 @@ export async function reconcile(
   link: Doc,
   task: Doc,
   item: Doc,
-  opts: { context: Record<string, unknown>; settle?: SyncField[] },
+  opts: {
+    context: Record<string, unknown>
+    /**
+     * Fields just sent and answered as sent: where the tracker now holds something else than the task
+     * (it normalised the value), the task follows. Only if the tracker's side really changed since the
+     * last agreement: a read that is stale (the values couldn't be read again) never reverts the task.
+     */
+    settle?: SyncField[]
+    /** Fields a Send left partly unsent (a status whose stage wasn't sent): still unsent, never taken. */
+    keepUnsent?: SyncField[]
+    /** A link just made from the task (a create): where both sides differ on first sight, the task's value is unsent. */
+    preferLocal?: boolean
+  },
 ): Promise<{ changed: boolean; states: Record<SyncField, FieldState>; base: SyncBase }> {
   const base = baseOf(link)
   let ctx = await contextFor(payload, req, conn, task)
   const states = assess(base, task, item, ctx)
-  for (const f of opts.settle ?? []) if (states[f] !== 'local-only' && !agree(f, task, item, ctx)) states[f] = 'take'
+  for (const f of opts.settle ?? []) {
+    if (states[f] === 'local-only' || agree(f, task, item, ctx)) continue
+    if (base.remote[f] !== undefined && remoteKey(f, item, ctx) !== base.remote[f]) states[f] = 'take'
+  }
+  for (const f of opts.keepUnsent ?? []) if (states[f] !== 'local-only') states[f] = 'unsent'
+  if (opts.preferLocal) for (const f of SYNC_FIELDS) if (states[f] === 'conflict' && (base.local[f] === undefined || base.remote[f] === undefined)) states[f] = 'unsent'
   const taking = SYNC_FIELDS.filter((f) => states[f] === 'take')
   let now = task
   const changed = taking.length ? await take(payload, req, task, item, taking, ctx, opts.context) : false
@@ -420,7 +437,12 @@ export async function reconcile(
       delete base.local[f]
       delete base.remote[f]
       out[f] = s
-    } else if (s === 'take' || s === 'same' || opts.settle?.includes(f)) {
+    } else if (opts.keepUnsent?.includes(f)) {
+      // Sent in part: the tracker's side as it now is, and the task's still to send.
+      base.remote[f] = remoteKey(f, item, ctx)
+      base.local[f] = UNSEEN
+      out[f] = 'unsent'
+    } else if (s === 'take' || s === 'same') {
       base.local[f] = localKey(f, now, ctx, item)
       base.remote[f] = remoteKey(f, item, ctx)
       out[f] = 'same'
@@ -441,13 +463,26 @@ export async function reconcile(
  * The person's choice in a conflict: `theirs` takes the tracker's value now; `mine` keeps the task's,
  * which then counts as unsent (sent by the next Send).
  */
-export async function resolveField(payload: Payload, req: PayloadRequest, conn: Record<string, unknown>, link: Doc, task: Doc, item: Doc, field: SyncField, choice: 'mine' | 'theirs', context: Record<string, unknown>): Promise<void> {
+export async function resolveField(
+  payload: Payload,
+  req: PayloadRequest,
+  conn: Record<string, unknown>,
+  link: Doc,
+  task: Doc,
+  item: Doc,
+  field: SyncField,
+  choice: 'mine' | 'theirs',
+  context: Record<string, unknown>,
+): Promise<'ok' | 'no-match'> {
   const base = baseOf(link)
   const ctx = await contextFor(payload, req, conn, task)
   if (choice === 'theirs') {
     await take(payload, req, task, item, [field], ctx, context)
     const now = (await loadTask(payload, req, task.id)) ?? task
     const after = await contextFor(payload, req, conn, now)
+    // GameGrid has nothing matching the tracker's value (an asset of that name, a priority it knows):
+    // the task keeps its own, and nothing is marked in step that isn't.
+    if (!agree(field, now, item, after)) return 'no-match'
     base.local[field] = localKey(field, now, after, item)
     base.remote[field] = remoteKey(field, item, after)
   } else {
@@ -456,6 +491,7 @@ export async function resolveField(payload: Payload, req: PayloadRequest, conn: 
   }
   delete base.legacy
   await payload.update({ collection: 'task-links' as never, id: link.id, data: { base } as never, req, depth: 0 })
+  return 'ok'
 }
 
 // ---- the page's values, and what Send writes -----------------------------------------------------------
