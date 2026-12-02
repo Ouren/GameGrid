@@ -162,13 +162,13 @@ interface ModelPlayback {
   /** A request to jump to a time; `n` makes the same time asked twice count twice. */
   seek: { t: number; n: number } | null
   /** Written every frame with where the clip is, for the time slider. */
-  time: { current: number }
+  setTime: (seconds: number) => void
   /** A clip that does not loop reached its end. */
   onEnded: () => void
 }
 
 function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; playback: ModelPlayback; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
-  const { clip, playing, loop, speed, seek, time, onEnded } = playback
+  const { clip, playing, loop, speed, seek, setTime, onEnded } = playback
   const { camera, gl, scene, clock, invalidate } = useThree()
   const settle = useRef(0)
   const visible = useRef(true)
@@ -212,7 +212,7 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
     mixer.current?.stopAllAction()
     mixer.current = null
     action.current = null
-    time.current = 0
+    setTime(0)
     const c = loaded.clips[clip]
     if (!c) return
     const restore = snapshotPose(loaded.content) // the model as the file has it, before this clip moves it
@@ -227,7 +227,7 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
       m.uncacheRoot(loaded.content)
       restore()
     }
-  }, [loaded, clip, time])
+  }, [loaded, clip, setTime])
 
   // Loop and speed: they change how the clip goes on, not what is on screen now.
   useEffect(() => {
@@ -247,10 +247,10 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
     a.paused = false
     a.time = Math.min(Math.max(seek.t, 0), a.getClip().duration)
     mixer.current?.update(0)
-    time.current = a.time
+    setTime(a.time)
     settle.current = SETTLE_FRAMES
     invalidate()
-  }, [seek, time, invalidate])
+  }, [seek, setTime, invalidate])
 
   /** Something changed: draw it. After idle time the next animation step must not jump ahead. */
   const redraw = useCallback(
@@ -287,7 +287,7 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
     if (playing) mixer.current?.update(dt)
     const a = action.current
     if (a) {
-      time.current = a.time
+      setTime(a.time)
       if (playing && !loop && a.paused) onEnded()
     }
     if (!drawn.current) {
@@ -393,7 +393,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
     setPlaying(!still)
     if (still) setSeek((s) => ({ t: 0, n: (s?.n ?? 0) + 1 }))
   }
-  const playback: ModelPlayback = { clip, playing, loop, speed, seek, time, onEnded: () => setPlaying(false) }
+  const playback: ModelPlayback = { clip, playing, loop, speed, seek, setTime: (t) => { time.current = t }, onEnded: () => setPlaying(false) }
 
   if (loaded?.empty) return <p role="status">This file has no geometry to preview (for example a skeleton or animation only).</p>
   if (error) return <p role="alert">{error}</p>
