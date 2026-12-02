@@ -296,7 +296,7 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: idOf(link.connection) } })
   const task = await one(payload, 'tasks', { id: { equals: idOf(link.task) } })
   const tracker = { kind: 'github' as const, label: `${String(item.repo)}#${Number(item.number)}`, repo: String(item.repo), number: Number(item.number), url: String(item.url ?? '') }
-  if (!conn || !task) return { tracker, lastRead: null, reachable: null, fields: {}, pending: [], conflicts: [], canSend: { ok: false, why: 'not-found' } }
+  if (!conn || !task) return { tracker, lastRead: null, reachable: null, fields: {}, pending: [], held: [], conflicts: [], canSend: { ok: false, why: 'not-found' } }
   const ctx = await contextFor(payload, undefined, conn, task)
   const states = assess(baseOf(link), task, item, ctx)
   const editable = bodyEditable(item)
@@ -322,6 +322,8 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
     reachable: lastError === 'network' || /network/.test(lastError) ? false : conn.lastPolledAt ? true : null,
     fields,
     pending: SYNC_FIELDS.filter((f) => fields[f]?.state === 'changed'),
+    // A changed field with a note is one Send holds back (sendTask holds it for the same reason).
+    held: SYNC_FIELDS.flatMap((f) => (fields[f]?.state === 'changed' && fields[f]?.note ? [{ field: f, why: fields[f]!.note! }] : [])),
     conflicts: SYNC_FIELDS.filter((f) => fields[f]?.state === 'conflict'),
     canSend: why ? { ok: false, why } : { ok: true },
   }

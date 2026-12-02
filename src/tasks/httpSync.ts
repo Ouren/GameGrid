@@ -470,6 +470,7 @@ async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<A
     reachable: null,
     fields,
     pending,
+    held: [],
     conflicts: [],
     canSend: writes.canWrite as TaskSyncView['canSend'],
     create: { repos: writes.repos, pending: writes.createPending },

@@ -102,6 +102,12 @@ export interface TaskSyncView {
   fields: Partial<Record<HybridField, HybridFieldView>>
   /** Fields changed here and not sent yet (state 'changed'). */
   pending: HybridField[]
+  /**
+   * Of `pending`, those a Send would hold back now, with why (the field's own note): what Send sends is
+   * `pending` minus these. A milestone the repository lacks is only known on Send (its answer's `held`).
+   * Empty for a task not linked yet, whose `pending` is already what Create sends.
+   */
+  held: { field: HybridField; why: HeldWhy }[]
   /** Fields changed on both sides (state 'conflict'). */
   conflicts: HybridField[]
   canSend: { ok: true } | { ok: false; why: NotSentReason }

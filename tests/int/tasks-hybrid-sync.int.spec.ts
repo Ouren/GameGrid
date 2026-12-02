@@ -338,7 +338,10 @@ describe('UX/UI’s findings', () => {
     await update('tasks', w.task.id, { title: 'Run', priority: 'high' })
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'], held: [{ field: 'status', why: 'not-yet' }, { field: 'priority', why: 'not-yet' }] })
     expect(w.issue1().fields ?? {}).toEqual({})
-    expect((await w.view()).pending).toEqual(['status', 'priority'])
+    const v = await w.view()
+    expect(v.pending).toEqual(['status', 'priority'])
+    // Send's count: pending minus what it holds back, for the reason it holds it.
+    expect(v.held).toEqual([{ field: 'status', why: 'not-yet' }, { field: 'priority', why: 'not-yet' }])
   })
 })
 
