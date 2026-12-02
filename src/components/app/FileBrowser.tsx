@@ -19,6 +19,8 @@ import { FilterBar } from './FilterBar'
 import { HighlightBadge } from './HighlightBadge'
 import { PublishBadge, ReviewBadge } from './ReviewBadge'
 import { SavedViews } from './SavedViews'
+import { useListMemory } from './BackLink'
+import { consumeRestore, rememberList } from './listMemory'
 import { SelectionBar } from './SelectionBar'
 import { SplitPane } from './SplitPane'
 import { TypeIcon } from './TypeIcon'
@@ -126,6 +128,28 @@ export function FileBrowser() {
   }
   const setGroup = (g: FilterGroup) => urlWith((p) => { writeFilter(p, g); p.delete('view') })
   const [dq] = useDebouncedValue(q, 250)
+  // What the list showed last is remembered for this window: Back to files and the sidebar's link return to it.
+  const { scope } = useListMemory('/files')
+  // The search text is part of the URL too (replace, not a new history entry), so a reload, a link and the memory keep it.
+  const lastUrlQ = useRef(sp.get('q') ?? '')
+  useEffect(() => {
+    const inUrl = sp.get('q') ?? ''
+    if (inUrl !== lastUrlQ.current) {
+      // Changed by the URL itself (Back, a link): the box follows it.
+      lastUrlQ.current = inUrl
+      setQ(inUrl)
+      return
+    }
+    if (dq === inUrl) return
+    lastUrlQ.current = dq
+    urlWith((p) => {
+      if (dq) p.set('q', dq)
+      else p.delete('q')
+      p.delete('view')
+    })
+    // urlWith changes with the URL; this runs when the typed text settles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dq, sp])
 
   const [total, setTotal] = useState<number | null>(null)
   const [selected, setSelected] = useState<number[]>([])
@@ -262,6 +286,29 @@ export function FileBrowser() {
   }
   const toggleGroup = (key: string) => setCollapsed((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
 
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current || total === null) return
+    restored.current = true
+    const mem = consumeRestore('/files', scope)
+    if (!mem) return
+    const area = scroller.current
+    if (area && mem.scroll) area.scrollTop = mem.scroll
+    // The row is found among the pages loaded once the list has drawn at that place; keyboard focus goes to it.
+    const focusRow = () => {
+      if (mem.openedId === undefined) return
+      for (const [page, rows] of pages.current) {
+        const at = rows.findIndex((r) => r.id === mem.openedId)
+        if (at >= 0) {
+          setActive(page * PAGE + at)
+          area?.focus({ preventScroll: true })
+          return
+        }
+      }
+    }
+    for (const ms of [150, 500, 1200]) setTimeout(focusRow, ms)
+  }, [total, scope])
+
   const rowAt = (i: number): Row | undefined => pages.current.get(Math.floor(i / PAGE))?.[i % PAGE]
 
   const visibleIds =
@@ -272,6 +319,9 @@ export function FileBrowser() {
           return 'h' in e ? [] : Array.from({ length: e.n }, (_, c) => rowAt(e.f + c)?.id).filter((x): x is number => x !== undefined)
         })
   useVisibleFiles(visibleIds)
+
+  /** A file is opened from the list: where the list was, and which row, for Back to files. */
+  const opened = (id: number) => rememberList('/files', scope, { search: sp.toString() ? `?${sp.toString()}` : '', openedId: id, scroll: scroller.current?.scrollTop ?? 0 })
 
   const toggle = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
 
@@ -323,7 +373,10 @@ export function FileBrowser() {
       }
       case 'Enter': {
         const r = rowAt(active)
-        if (r) router.push(`/files/${r.id}`)
+        if (r) {
+          opened(r.id)
+          router.push(`/files/${r.id}`)
+        }
         break
       }
       default:
@@ -354,7 +407,7 @@ export function FileBrowser() {
             <span className="gg-sr">Select</span>
           </label>
           <Thumb id={r.id} ext={r.ext} type={r.assetType} size={thumb} />
-          <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.name}
           </Link>
           <Text size="xs" c="dimmed">
@@ -386,7 +439,7 @@ export function FileBrowser() {
           <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(32, rowH - 4)} />
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1}>
+          <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1}>
             {r.name}
           </Link>
           {r.status !== 'present' ? <Text span size="xs"> ({r.status})</Text> : null}

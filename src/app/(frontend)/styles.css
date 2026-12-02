@@ -1308,3 +1308,27 @@ main .mantine-Table-th {
 .gg-filter-form > :where(.gg-hint, p) {
   flex-basis: 100%;
 }
+
+/* "Back to <list>": a quiet real link with an arrow, a focus ring and room to hit. */
+.gg-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 10px 2px 4px;
+  border-radius: 6px;
+  color: var(--mantine-color-dimmed);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.gg-back:hover {
+  background: var(--mantine-color-default-hover);
+  color: inherit;
+}
+
+.gg-back:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}

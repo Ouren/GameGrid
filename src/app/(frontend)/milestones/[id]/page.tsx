@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { BackLink } from '@/components/app/BackLink'
 import { GameIcon } from '@/components/app/GameIcon'
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
 import { Hint } from '@/components/app/PageHeader'
@@ -27,9 +28,7 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
 
   return (
     <>
-      <Link className="gg-link" href="/milestones">
-        Back to milestones
-      </Link>
+      <BackLink list="/milestones" label="Back to milestones" />
       <Group gap="sm" mt="xs" mb="xs" wrap="nowrap">
         <GameIcon name="milestone" size={32} />
         <Title order={1} data-testid="milestone-heading" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
