@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 import type { Where } from 'payload'
 import React from 'react'
 
+import { RememberList } from '@/components/app/BackLink'
 import { EmptyState } from '@/components/app/EmptyState'
 import { ExportSummary } from '@/components/app/ExportSummary'
 import { FileThumb, firstFileId } from '@/components/app/FileThumb'
@@ -34,6 +35,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
 
   return (
     <>
+      <RememberList list="/versions" />
       <PageHeader icon="version" title="Versions" hint="Each version groups the files of one revision of an asset. Open one to review, compare or publish it." />
       <form method="get" action="/versions" role="search" aria-label="Filter versions">
         <Group align="flex-end" gap="sm" mb="sm">

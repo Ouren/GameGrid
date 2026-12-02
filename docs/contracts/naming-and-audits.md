@@ -53,6 +53,7 @@ Standing rules:
 - Everything else is literal. `\{` and `\}` escape a brace.
 - The compiler produces a deterministic left-to-right matcher with no backtracking. It may use an internal generated regex **only if** every quantifier is possessive-equivalent, meaning adjacent tokens can't match the same characters ambiguously. If two adjacent tokens could overlap, for example `{a:any}{b:any}`, the compiler rejects the pattern with a clear message. Errors are `NamingError` with a column position.
 - Matching is case-sensitive, except extensions, which match case-insensitively. Names are matched in NFC.
+- **Token names GameGrid reads:** `asset` is the asset's name, `version` a version marker and `type` the asset's type (one of its eight types). Create asset in Files fills its name and type from them (src/naming/assetFromFiles.ts); any other token name is just a name.
 
 ### 3. Evaluation
 
