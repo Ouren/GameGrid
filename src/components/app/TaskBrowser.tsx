@@ -9,6 +9,7 @@ import { TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, fileViews, readTaskFilt
 import type { TaskFilterGroup, TaskView } from '@/prefs/filterState'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
+import { useListMemory } from './BackLink'
 import { Hint } from './PageHeader'
 import { SavedViews } from './SavedViews'
 import { TaskBoard } from './TaskBoard'
@@ -99,6 +100,7 @@ interface Loaded {
 export function TaskBrowser({ projectId, options }: { projectId: number; options: TaskOptions }) {
   const pathname = usePathname()
   const search = useSearchParams()
+  useListMemory('/tasks')
   const { prefs, set } = usePrefs()
   const state = readTaskState(new URLSearchParams(search.toString()))
   const go = (patch: Partial<TaskUrlState>) => {

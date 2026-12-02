@@ -9,6 +9,7 @@ import os from 'os'
 import path from 'path'
 
 import { ensureProfile, launchApp } from '../helpers/e2eApp'
+import { POLL_MS, scanSignature, type ScanStatus } from '../../src/components/app/overviewSignature'
 import { pngBytes } from '../helpers/fixtures2d'
 import { postJson } from '../helpers/reviewApi'
 
@@ -23,6 +24,29 @@ let base: string
 const put = async (name: string, width: number) => fs.writeFileSync(path.join(projectRoot, name), await pngBytes(width, 2))
 /** The Assets cell of the only folder: Source, Status, then Assets. */
 const assets = () => page.getByTestId('overview-table').locator('tbody tr').first().locator('td').nth(2)
+
+/** The folders' status as the page reads it, and what the Overview compares of it. */
+const readScan = async () => {
+  const sources = await page.evaluate(async () => ((await (await fetch('/runtime/status', { cache: 'no-store' })).json()) as { sources?: unknown[] }).sources ?? [])
+  const list = sources as (ScanStatus & { phase?: string })[]
+  return { signature: scanSignature(list), idle: list.every((s) => s.phase === 'idle') }
+}
+
+/** Waits until the scan signature has stopped moving: unchanged, every folder idle, for two polls of the page and a second more. */
+const settledSignature = async (): Promise<string> => {
+  const deadline = Date.now() + 60_000
+  let signature = ''
+  let since = Date.now()
+  while (Date.now() < deadline) {
+    const now = await readScan()
+    if (now.signature !== signature || !now.idle) {
+      signature = now.signature
+      since = Date.now()
+    } else if (Date.now() - since >= 2 * POLL_MS + 1000) return signature
+    await page.waitForTimeout(500)
+  }
+  throw new Error('the scan signature never settled')
+}
 
 test.beforeAll(async () => {
   test.setTimeout(600_000)
@@ -83,16 +107,23 @@ test('the open Overview follows files added and removed, without a reload', asyn
 })
 
 test('an Overview with nothing new does not keep asking the server to count again', async () => {
-  await expect(page.getByTestId('runtime-status')).toHaveAttribute('data-phase', 'idle', { timeout: 60_000 })
+  // Not a fixed wait: the scans that the removal causes may take as long as the machine needs. Once the signature has
+  // been still for two polls, the page has had every chance to ask for what it shows.
+  let signature = await settledSignature()
   let refreshes = 0
+  let moved = 0
   const count = (r: { headers(): Record<string, string>; url(): string }) => {
     if (r.headers()['rsc'] === '1' && new URL(r.url()).pathname === '/') refreshes += 1
   }
-  // A quiet window is the thing under test, so this one waits for time. First the follow-up scan after the removal
-  // may still owe one refresh (three status checks); then three more checks must ask for none.
-  await page.waitForTimeout(10_000)
   page.on('request', count)
-  await page.waitForTimeout(10_000)
+  // A quiet window is the thing under test, so this one waits for time: three more checks of the page.
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(1000)
+    const now = (await readScan()).signature
+    if (now !== signature) moved += 1
+    signature = now
+  }
   page.off('request', count)
-  expect(refreshes).toBe(0)
+  // A refresh is owed only to a new state; with none, the page must not have asked.
+  expect(refreshes, `refreshes in a quiet window; the scan signature moved ${moved} time(s)`).toBeLessThanOrEqual(moved)
 })

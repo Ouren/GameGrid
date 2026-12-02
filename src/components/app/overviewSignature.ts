@@ -1,3 +1,6 @@
+/** How often an open Overview reads the scan status (it also reads on every status event). */
+export const POLL_MS = 3000
+
 /** The parts of File IO's source status that decide the Overview's file counts. A plain module: server and client. */
 export interface ScanStatus {
   id: string | number
