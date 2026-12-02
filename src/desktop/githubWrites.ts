@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { GitHubError } from '../github/types'
 import { cleanOneLine } from '../tasks/remoteText'
 import { envelope, envelopeHash, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
-import type { Applied, GitHubWriterLike, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
+import type { Applied, GitHubWriterLike, Held, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
 import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValuesDetailed, planFields } from '../github/issueFields'
 import type { FieldChange, FieldDef, FieldPlan, FieldScalar, FieldSet } from '../github/issueFields'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type WriterSession } from './githubBroker'
@@ -80,6 +80,8 @@ export interface WriteView {
   milestoneTitle?: string
   /** The Issue Field values the write sets: the field's name, what it holds now, and the new value. */
   fieldChanges?: FieldChange[]
+  /** What this Send leaves out, from the request: the window says so in its own fixed words. */
+  held?: Held[]
   warnings: string[]
   envelope: string
 }
@@ -987,6 +989,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         newLabels,
         ...(milestoneTitle !== undefined ? { milestoneTitle } : {}),
         ...(plan ? { fieldChanges: plan.changes } : {}),
+        ...(req.held?.length ? { held: structuredClone(req.held) } : {}),
         newToGameGrid: issue !== null && !seen.some((x) => x.accountId === accountId && x.repoId === a.repoId && x.number === issue.number),
         warnings: checked.warnings,
         envelope: envelope(req, { apiBase, accountUserId: auth.userId }),
