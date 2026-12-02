@@ -14,6 +14,8 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-12-
 ## Blockers and gates
 
 - **1.1 waits on the owner's real-GitHub test of one task, one issue** ([github-writes-real-test.md](integrations/github-writes-real-test.md)), then the release check and the owner's OK to tag `v1.1.0`. The earlier per-field writes passed their real test on 2026-12-02. Whether Issue Field values are switched on for 1.1 is decided after that test.
+- **1.1 also needs GitHub's built-in status in place of Stage** (owner, 2026-12-02; built on `v1.1/native-status`, not tried on real GitHub: [integrations/github-status.md](integrations/github-status.md)).
+- **1.2, design only:** comments both ways and the issue history ([integrations/comments-sync.md](integrations/comments-sync.md)): the owner agreed the main points on 2026-12-02; not built until 1.1 is out.
 - A release tag runs the full test suite on GitHub before it builds the installer. Day-to-day merges run only the tests a change can affect.
 
 ## Delete-zone: removed on purpose (don't bring back without a new decision)

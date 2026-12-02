@@ -174,7 +174,7 @@ export const Tasks: CollectionConfig = {
     // Free text from before assignees existed. Read-only from now on.
     { name: 'owner', type: 'text', label: 'Owner (text)', admin: { readOnly: true }, access: { create: () => false, update: () => false } },
     // 'cancelled': closed without being done (a linked issue closed as not planned).
-    { name: 'status', type: 'select', options: ['todo', 'in-progress', 'blocked', 'done', 'cancelled'], defaultValue: 'todo', required: true },
+    { name: 'status', type: 'select', options: ['backlog', 'todo', 'in-progress', 'in-review', 'blocked', 'done', 'cancelled'], defaultValue: 'todo', required: true },
     { name: 'priority', type: 'select', options: ['none', 'low', 'medium', 'high', 'urgent'], defaultValue: 'none', required: true },
     /** A calendar day, YYYY-MM-DD. */
     { name: 'dueDate', type: 'text', validate: optionalDay },

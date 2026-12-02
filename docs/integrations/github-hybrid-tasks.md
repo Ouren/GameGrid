@@ -2,6 +2,8 @@
 
 > **Status: built, on `main` (2026-12-02).** The owner's answers: only on Send; labels created, milestones local; Issue Fields found by configurable name (defaults Stage, Priority, Start date, Due date, Effort, Asset). Issue Field values are sent only once the owner's real test confirms GitHub's API ([github-writes-real-test.md](github-writes-real-test.md)). It replaces the 1.1 decision "online only, no offline outbox, nothing stored to send later" ([github-two-way-sync.md](github-two-way-sync.md), revision 7). Written by Task Tracking & Integrations. The task page and the floating Send button are UX/UI's; main's window and its checks are the GitHub Czar's.
 
+> **Decided since:** GitHub's built-in status replaces the Stage field in 1.1 ([github-status.md](github-status.md)). Comments are designed for 1.2 ([comments-sync.md](comments-sync.md)).
+
 The owner's direction (2026-12-02): no data entered twice; edits stored offline and synced online; fields with the same job merged; GitHub Issue Fields for GameGrid data that issues lack; one pinned **Send to GitHub** button on the task.
 
 ## 1. Fields: one set per task
@@ -12,7 +14,7 @@ A linked task has one set of fields. Each is saved locally the moment it is edit
 |---|---|---|---|
 | Title | Issue title | One field | `title` |
 | Description | Issue body | One field. Editable when GameGrid writes the same Markdown back; otherwise read-only, with "Edit on GitHub" | `body` (GameGrid's Markdown) |
-| Status: To do, In progress, Blocked, Done, Cancelled | Open or closed, its reason, and the **Stage** Issue Field | **Done** = closed as completed; **Cancelled** = closed as not planned; To do, In progress and Blocked = open, with Stage set to the option of that name | `state`, `state_reason`, Stage |
+| Status: Backlog, To do, In progress, In review, Blocked, Done, Cancelled | Open or closed, its reason, and GitHub's built-in **status** | **Done** = closed as completed; **Cancelled** = closed as not planned; the others = open, with that status ([github-status.md](github-status.md)) | `state`, `state_reason`, `status` |
 | Assignees (profiles) | Assignees (logins) | One field, through the profile ↔ login matches in Settings. A profile with no match stays local and is marked | `assignees` |
 | Labels | Labels | One field, by name. A label the repository lacks is created by GitHub at Send, shown in the confirmation | `labels` |
 | Milestone | Milestone | One field, by title. Only a milestone the repository has is sent; any other stays local and is marked | `milestone` (number) |

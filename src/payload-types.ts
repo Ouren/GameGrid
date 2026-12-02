@@ -777,6 +777,8 @@ export interface RemoteItem {
     | number
     | boolean
     | null;
+  statusName?: string | null;
+  statusCategory?: string | null;
   url?: string | null;
   remoteUpdatedAt?: string | null;
   missing?: boolean | null;
@@ -832,7 +834,7 @@ export interface Task {
     | null;
   descriptionText?: string | null;
   owner?: string | null;
-  status: 'todo' | 'in-progress' | 'blocked' | 'done' | 'cancelled';
+  status: 'backlog' | 'todo' | 'in-progress' | 'in-review' | 'blocked' | 'done' | 'cancelled';
   priority: 'none' | 'low' | 'medium' | 'high' | 'urgent';
   dueDate?: string | null;
   startDate?: string | null;
@@ -1496,6 +1498,8 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   assignees?: T;
   milestone?: T;
   fieldValues?: T;
+  statusName?: T;
+  statusCategory?: T;
   url?: T;
   remoteUpdatedAt?: T;
   missing?: T;

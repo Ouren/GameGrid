@@ -43,6 +43,9 @@ const ROUTES = [
 /** The two Issue Field routes (the ones in ROUTES above): the only ones whose 403 carries the permissions header. */
 const ISSUE_FIELD_ROUTES = [new RegExp('^/user/issue-fields$'), new RegExp(`^${REPO}/issues/\\d+/issue-field-values$`)]
 
+/** An issue, and a repository's issue list: read on the newer API version, which carries the built-in status. */
+const ISSUE_READ = new RegExp(`^${REPO}/issues(?:/\\d+)?$`)
+
 const deviceCodeSchema = z.object({
   device_code: z.string().min(1),
   user_code: z.string().min(1).max(32),
@@ -392,7 +395,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     const send = async (accessToken: string) => {
       const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': /\/issue-field/.test(url.pathname) ? ISSUE_FIELDS_API_VERSION : '2022-11-28',
+        'X-GitHub-Api-Version': /\/issue-field/.test(url.pathname) || ISSUE_READ.test(url.pathname) ? ISSUE_FIELDS_API_VERSION : '2022-11-28',
         'User-Agent': 'GameGrid',
         Authorization: `Bearer ${accessToken}`,
       }
