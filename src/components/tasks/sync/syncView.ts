@@ -43,6 +43,8 @@ export interface FieldSync {
   theirs?: string
   /** For local: why this field is not sent, when it matters. */
   note?: HeldWhy
+  /** For the note 'wrong-type': the tracker's field, the type it is and the type GameGrid needs. */
+  fieldType?: HybridFieldView['fieldType']
 }
 
 export type SendPhase = 'idle' | 'sending' | 'failed' | 'sent'
@@ -122,6 +124,7 @@ const HELD_WHY: Record<HeldWhy, string> = {
   'only-here': 'only in GameGrid: the repository has no such milestone',
   'no-field': 'GitHub has no field of this name yet',
   'fields-not-read': 'GameGrid could not read your GitHub fields',
+  'wrong-type': 'GitHub’s field has a type GameGrid can’t use',
   'not-read': 'its values on GitHub have not been read yet',
   'no-option': 'GitHub’s field has no option for this value',
   'not-yet': 'GameGrid will send this once Issue Fields are switched on',
@@ -130,11 +133,14 @@ const HELD_WHY: Record<HeldWhy, string> = {
   'not-read-yet': 'GitHub has not been read in full yet',
 }
 
+const TYPE_WORDS: Record<string, string> = { text: 'a text field', date: 'a date', single_select: 'a single select', multi_select: 'a multi-select', number: 'a number' }
+
 /** What the line under a field says about a field that stays in GameGrid. */
-export function localNoteText(label: string, note: HeldWhy | undefined): string {
+export function localNoteText(label: string, note: HeldWhy | undefined, fieldType?: FieldSync['fieldType']): string {
   if (!note) return 'Stays in GameGrid.'
   if (note === 'no-field') return `Stays in GameGrid: GitHub has no “${label}” field yet.`
   if (note === 'fields-not-read') return 'Stays in GameGrid: GameGrid couldn’t read your GitHub fields. See Settings > Connections > GitHub.'
+  if (note === 'wrong-type') return fieldType ? `Stays in GameGrid: GitHub’s ${fieldType.name} field is ${TYPE_WORDS[fieldType.is] ?? 'of another type'}; GameGrid needs ${TYPE_WORDS[fieldType.needs] ?? 'another type'}.` : `Stays in GameGrid: ${HELD_WHY[note]}.`
   if (note === 'no-option') return `Stays in GameGrid: GitHub’s “${label}” field has no option for this value.`
   if (note === 'only-here') return 'Only in GameGrid: the repository has no such milestone.'
   if (note === 'not-read') return 'Not sent yet: GitHub’s values for this field have not been read.'
@@ -148,7 +154,7 @@ export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>
   for (const [key, f] of Object.entries(fields) as [HybridField, HybridFieldView][]) {
     if (f.state === 'conflict') out[key] = { state: 'conflict', mine: valueText(key, f.local), theirs: valueText(key, f.remote) }
     else if (f.state === 'changed') out[key] = { state: 'changed', was: valueText(key, f.remote), ...(f.note ? { note: f.note } : {}) }
-    else if (f.state === 'local-only') out[key] = { state: 'local', ...(f.note ? { note: f.note } : {}) }
+    else if (f.state === 'local-only') out[key] = { state: 'local', ...(f.note ? { note: f.note } : {}), ...(f.fieldType ? { fieldType: f.fieldType } : {}) }
   }
   return out
 }

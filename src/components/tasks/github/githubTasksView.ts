@@ -18,8 +18,10 @@ export interface LoginMapEntry {
 
 /** A connection as GET /runtime/task-connections answers it. */
 export interface TaskConnection {
-  /** 'two-way': edits to GitHub are allowed. */
+  /** 'two-way': edits to GitHub were turned on. Whether they are allowed now is `edits` and each repo's noGrant. */
   mode?: string
+  /** What main says now; 'unknown' when it could not be asked. */
+  edits?: 'off' | 'on' | 'stopped' | 'unknown'
   id: number
   project: number
   accountId: string
@@ -110,6 +112,17 @@ export function connectionStateText(c: TaskConnection): { text: string; attentio
     default:
       return { text: c.lastError ? `Synced, with a problem: ${c.lastError}.${polled}` : `Syncing every ${Math.round(c.pollSec / 60)} minutes while GameGrid is open.${polled}`, attention: Boolean(c.lastError) }
   }
+}
+
+/** The line that says whether edits to GitHub are allowed now, as main has it: never more than main grants. */
+export function editsText(c: TaskConnection): string {
+  if (c.mode !== 'two-way') return 'GameGrid only reads from GitHub.'
+  if (c.edits === 'stopped') return 'All writing to GitHub is stopped.'
+  if (c.edits === 'unknown') return 'GameGrid couldn’t check whether edits to GitHub are allowed. Reload the page to try again.'
+  const lost = c.repos.filter((r) => r.noGrant).length
+  if (!lost) return 'Edits to GitHub are allowed for this connection.'
+  if (lost < c.repos.length) return 'Edits to GitHub are allowed for some of these repositories. Allow the others above.'
+  return 'Edits to GitHub are on, but not allowed for any repository now. Signing out of GitHub ends the permission: allow them again above.'
 }
 
 /** What Settings says when the Issue Fields couldn't be read, and what to do about it. null: nothing to say. */

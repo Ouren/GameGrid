@@ -32,6 +32,7 @@ const STOPPED: Partial<Record<NotSentReason, string>> = {
   'signed-out': 'you’re signed out of GitHub',
   stopped: 'all writing to GitHub is stopped',
   'no-grant': 'GameGrid isn’t allowed to write to this repository. You can allow it in Settings',
+  'grant-unknown': 'GameGrid couldn’t check whether it may write to this repository. Try again',
   'too-long': 'the description on GitHub is too long to edit here. Edit it on GitHub',
 }
 
