@@ -172,6 +172,25 @@ export function normalState(state: 'open' | 'closed', reason: string | null | un
 
 const fold = (s: string) => s.toLowerCase()
 
+/**
+ * The fields a Send leaves out this time, so main's window can say so. Names from a fixed list, each with one of two
+ * fixed reasons: never a value, never text from GitHub or the server. Main shows them in its own words and they do
+ * not enable, block or change anything that is sent (they are outside the envelope hash).
+ */
+export const HELD_FIELDS = ['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset'] as const
+export type HeldField = (typeof HELD_FIELDS)[number]
+/** 'conflict': changed on GitHub too. 'cannot-send': GameGrid can't send this field (not read, no such field or option, and the like). */
+export const HELD_WHY = ['conflict', 'cannot-send'] as const
+export type HeldWhy = (typeof HELD_WHY)[number]
+export interface Held {
+  field: HeldField
+  why: HeldWhy
+}
+const HELD = z
+  .array(z.object({ field: z.enum(HELD_FIELDS), why: z.enum(HELD_WHY) }).strict())
+  .max(HELD_FIELDS.length)
+  .refine((xs) => new Set(xs.map((x) => x.field)).size === xs.length, 'each field once')
+
 export interface WriteRequest<O extends WriteOp = WriteOp> {
   accountId: string
   op: O
@@ -182,12 +201,14 @@ export interface WriteRequest<O extends WriteOp = WriteOp> {
    * stricter.
    */
   expected: { snapshot: IssueSnapshot } | null
+  /** What this Send leaves out, for the window's one line. Never enables or blocks anything; outside the envelope hash. */
+  held?: Held[]
 }
 
 /** Validates a request from the server; throws on anything outside the closed set. */
 export function parseWriteRequest(raw: unknown): WriteRequest {
   const r = z
-    .object({ accountId: z.string().min(1).max(100), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown(), expected: ISSUE_SNAPSHOT.nullable() })
+    .object({ accountId: z.string().min(1).max(100), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown(), expected: ISSUE_SNAPSHOT.nullable(), held: HELD.optional() })
     .strict()
     .parse(raw)
   if (r.op === 'issue.update') {

@@ -5,6 +5,7 @@
  * The broker types mirror the Github Czar's src/github/broker.ts (agreed 2026-11-26, contract §2).
  * They are kept here until that module lands (step S4), then re-exported from it.
  */
+import type { HeldWhy, HybridField } from '../sync/screenTypes'
 
 /** A signed-in account as main reports it. Never a token. */
 export interface BrokerAccount {
@@ -240,8 +241,11 @@ export interface TaskWriter {
    * are proven: those fields are then held, never sent by surprise.
    */
   readonly customFields: boolean
-  /** Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked out from. */
-  send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields): Promise<TrackerOutcome>
+  /**
+   * Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked
+   * out from. `held`: the changed fields that stay behind, for the confirmation to say so; never sent.
+   */
+  send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields, held?: readonly { field: HybridField; why: HeldWhy }[]): Promise<TrackerOutcome>
   create(
     target: WriteTarget,
     fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[]; custom?: { fieldId: number; value: string | number | null }[] },
