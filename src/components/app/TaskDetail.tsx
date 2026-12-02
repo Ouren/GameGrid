@@ -236,11 +236,13 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const set = (patch: Partial<Draft>) => {
     setD((x) => ({ ...x, ...patch }))
     setMsg(null)
+    sync.clearNotice()
   }
   /** Ticks a label on the draft as it is now: a tick or untick made while a label was being added is kept. */
   const tickLabel = (id: number) => {
     setD((x) => (x.labels.includes(id) ? x : { ...x, labels: [...x.labels, id] }))
     setMsg(null)
+    sync.clearNotice()
   }
   const failedFor = useRef('')
 

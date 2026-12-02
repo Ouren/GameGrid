@@ -22,6 +22,9 @@ import { SendButton } from './SendButton'
 import { fieldSyncs, heldText } from './syncView'
 import type { FieldKey, FieldSync, SendPhase, SendView } from './syncView'
 
+/** How long a Send's notice stays up. */
+export const NOTICE_MS = 20_000
+
 type CreatePending = NonNullable<NonNullable<TaskSyncView['create']>['pending']>
 
 interface TaskSyncValue {
@@ -35,6 +38,8 @@ interface TaskSyncValue {
   /** The floating button's view, or null when the task has no tracker to send to. */
   view: SendView | null
   notice: string | null
+  /** Takes the last Send's notice down: the person edited something, so it is about an older state. */
+  clearNotice: () => void
   repo: string
   setRepo: (v: string) => void
   repos: string[]
@@ -85,6 +90,13 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
   const [error, setError] = useState<string | undefined>(undefined)
   const [sentCount, setSentCount] = useState<number | undefined>(undefined)
   const [notice, setNotice] = useState<string | null>(null)
+  const clearNotice = useCallback(() => setNotice((n) => (n === null ? n : null)), [])
+  // A notice about a Send is about that moment: it does not stay up for good beside what is true now.
+  useEffect(() => {
+    if (notice === null) return
+    const t = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(t)
+  }, [notice])
   const [online, setOnline] = useState(true)
   const [learnedOffline, setLearnedOffline] = useState(false)
   const [repo, setRepo] = useState('')
@@ -251,6 +263,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     notes,
     view,
     notice,
+    clearNotice,
     repo: chosen,
     setRepo,
     repos,
@@ -270,6 +283,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
 export function SendDock() {
   const t = useTaskSync()
   const view = t.view
+  useScrollClearOfDock(Boolean(view))
   if (!view) return null
   const pending = t.createPending
   const unlinkedExtra =
@@ -303,4 +317,32 @@ export function SendDock() {
       }
     />
   )
+}
+
+/**
+ * The floating stack (summary, notice, button) covers the bottom of the pane. A field that takes the focus, or is
+ * scrolled to, must end up above it, not under it (WCAG 2.2, focus not obscured): the pane's scroll padding is the
+ * stack's height, kept up to date as it grows and shrinks.
+ */
+function useScrollClearOfDock(on: boolean) {
+  useEffect(() => {
+    if (!on) return
+    const dock = document.querySelector<HTMLElement>('.gg-send-dock')
+    if (!dock) return
+    let pane: HTMLElement | null = dock.parentElement
+    while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement
+    if (!pane) return
+    const el = pane
+    const before = el.style.scrollPaddingBottom
+    const apply = () => {
+      el.style.scrollPaddingBottom = `${Math.ceil(dock.getBoundingClientRect().height) + 32}px`
+    }
+    apply()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(apply)
+    ro?.observe(dock)
+    return () => {
+      ro?.disconnect()
+      el.style.scrollPaddingBottom = before
+    }
+  }, [on])
 }
