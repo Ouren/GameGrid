@@ -8,6 +8,7 @@
  */
 import { Alert, Button, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import React, { useRef, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
@@ -202,7 +203,13 @@ function LinkForm({ taskId, connections, profiles, onChanged }: { taskId: number
 
 export function TaskGithubPanel({ taskId, profiles }: { taskId: number; profiles: Named[] }) {
   const t = useTaskSync()
+  const router = useRouter()
   const data = t.data
+  // A link or an unlink changes the task itself (its title, its fields), so the page is read again too.
+  const changed = () => {
+    void t.reload()
+    router.refresh()
+  }
   // Nothing to say for a project that never connected GitHub and a task with no link.
   if (data === undefined || (data && !data.link && !t.connections.length)) return null
   return (
@@ -218,10 +225,10 @@ export function TaskGithubPanel({ taskId, profiles }: { taskId: number; profiles
           </Button>
         </Alert>
       ) : data.link ? (
-        <Linked data={data} taskId={taskId} onChanged={() => void t.reload()} />
+        <Linked data={data} taskId={taskId} onChanged={changed} />
       ) : (
         <>
-          <LinkForm taskId={taskId} connections={t.connections} profiles={profiles} onChanged={() => void t.reload()} />
+          <LinkForm taskId={taskId} connections={t.connections} profiles={profiles} onChanged={changed} />
           <Hint>
             To create a new issue from this task, use the button at the bottom right. Connections are in{' '}
             <Link className="gg-link" href="/settings#h-tasks">
