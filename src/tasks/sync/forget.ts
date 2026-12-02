@@ -1,4 +1,5 @@
-/** What a link last agreed on, when a login stops being matched to a profile (a deleted profile). Server only. */
+/** What a link last agreed on, when a login stops being matched to a profile, or is matched to
+ * another (a deleted profile, or the matches in Settings). Server only. */
 import type { Payload, PayloadRequest } from 'payload'
 
 type Doc = Record<string, unknown> & { id: number }

@@ -163,6 +163,35 @@ describe('a profile matched to a GitHub user', () => {
     expect(w.issue.assignees).toEqual(['ada-gh'])
   })
 
+  it('matched to someone else in Settings, in one step or two, it comes in as assigned, never as a removal to send', async () => {
+    const H = await import('@/tasks/httpSync')
+    const BASE = 'http://127.0.0.1:3000'
+    for (const steps of [[true], [false, true]]) {
+      const w = await linked()
+      const bea = await person()
+      for (const matched of steps) {
+        const loginMap = matched ? [{ login: 'ada-gh', profile: bea.id }] : []
+        const res = await H.handleUpdateConnection(payload, String(w.conn.id), new Request(`${BASE}/x`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify({ loginMap }) }))
+        expect(res.status).toBe(200)
+        expect((await w.view()).pending).toEqual([])
+      }
+      await update('tasks', w.task.id, { title: 'Run' })
+      expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'] })
+      expect(w.issue.assignees).toEqual(['ada-gh'])
+      expect([...((await one('tasks', w.task.id)).assignees as number[])].sort()).toEqual([w.ada.id, bea.id].sort())
+    }
+  })
+
+  it('saving the same matches again, in another spelling, forgets nothing', async () => {
+    const H = await import('@/tasks/httpSync')
+    const BASE = 'http://127.0.0.1:3000'
+    const w = await linked()
+    await update('tasks', w.task.id, { assignees: [] })
+    expect((await w.view()).pending).toEqual(['assignees'])
+    await H.handleUpdateConnection(payload, String(w.conn.id), new Request(`${BASE}/x`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify({ loginMap: [{ login: 'ada-gh', profile: w.ada.id }] }) }))
+    expect((await w.view()).pending).toEqual(['assignees'])
+  })
+
   it('a match with a deleted profile is refused', async () => {
     const w = await linked()
     await R.removeProfile(payload, w.ada.id)
