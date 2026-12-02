@@ -274,7 +274,7 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
         </Text>
         {toggleButton(true)}
       </div>
-      <div ref={slot} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '0 10px 10px' }} />
+      <div ref={slot} style={{ flex: 1, minHeight: 0, overflow: 'auto', position: 'relative', padding: '0 10px 10px' }} />
     </div>
   )
 
@@ -318,7 +318,7 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
           {left ? sidePanel : null}
           {left ? separator : null}
           <Panel id={mainId} minSize="30%">
-            <div style={{ height: '100%', overflow: 'auto', minWidth: 0 }}>{children}</div>
+            <div style={{ height: '100%', overflow: 'auto', minWidth: 0, position: 'relative' }}>{children}</div>
           </Panel>
           {right ? separator : null}
           {right ? sidePanel : null}
