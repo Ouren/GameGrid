@@ -41,31 +41,38 @@ const repoSchema = z.object({
   permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
 })
 const fieldTypes = ['text', 'date', 'single_select', 'multi_select', 'number'] as const
-const issueFieldsSchema = z
-  .array(
-    z
-      .object({
-        id: z.number().int().positive(),
-        name: z.string().max(256),
-        data_type: z.enum(fieldTypes),
-        options: z.array(z.object({ name: z.string().max(256) }).passthrough()).max(100).nullable().optional(),
-      })
-      .passthrough(),
-  )
-  .max(100)
-const fieldValuesSchema = z
-  .array(
-    z
-      .object({
-        issue_field_id: z.number().int().positive(),
-        issue_field_name: z.string().max(256).optional(),
-        data_type: z.enum(fieldTypes),
-        value: z.union([z.string().max(1_024), z.number()]).nullable().optional(),
-        single_select_option: z.object({ name: z.string().max(256) }).passthrough().nullable().optional(),
-      })
-      .passthrough(),
-  )
-  .max(100)
+/**
+ * Issue Fields: GitHub documents the organisation's list and the values, not the personal account's
+ * list, so both are read leniently. A list may come bare or wrapped in an object; an item that doesn't
+ * read (a type GameGrid doesn't know, say) is skipped, never failing the rest.
+ */
+const fieldDefItem = z
+  .object({
+    id: z.number().int().positive(),
+    name: z.string().max(256),
+    data_type: z.enum(fieldTypes),
+    options: z.array(z.object({ name: z.string().max(256) }).passthrough()).max(100).nullable().optional(),
+  })
+  .passthrough()
+const fieldValueItem = z
+  .object({
+    issue_field_id: z.number().int().positive(),
+    issue_field_name: z.string().max(256).optional(),
+    data_type: z.enum(fieldTypes),
+    value: z.union([z.string().max(1_024), z.number()]).nullable().optional(),
+    single_select_option: z.object({ name: z.string().max(256) }).passthrough().nullable().optional(),
+  })
+  .passthrough()
+/** The items of a list GitHub returned bare, or under one of `keys`; at most 100. */
+function itemsOf<T>(item: z.ZodType<T>, json: unknown, keys: string[]): T[] {
+  const wrapped = json && typeof json === 'object' && !Array.isArray(json) ? keys.map((k) => (json as Record<string, unknown>)[k]).find(Array.isArray) : undefined
+  const list = Array.isArray(json) ? json : Array.isArray(wrapped) ? wrapped : null
+  if (!list) throw new ProviderError('corrupt')
+  return list.slice(0, 100).flatMap((x) => {
+    const r = item.safeParse(x)
+    return r.success ? [r.data] : []
+  })
+}
 const milestonesSchema = z.array(z.object({ number: z.number().int().positive(), title: z.string().max(1_024) }).passthrough()).max(100)
 const assigneesSchema = z.array(z.object({ login: z.string() }))
 
@@ -333,7 +340,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       }
       if (res.status === 403 || res.status === 404) return null
       if (res.status !== 200) throw failFor(res, now())
-      return parse(issueFieldsSchema, res.json).map((f) => ({
+      return itemsOf(fieldDefItem, res.json, ['issue_fields', 'fields']).map((f) => ({
         id: f.id,
         name: cleanOneLine(f.name, 100),
         type: f.data_type,
@@ -346,7 +353,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       const res = await get(accountId, `/repos/${fullName}/issues/${number}/issue-field-values`)
       if (res.status !== 200) throw failFor(res, now())
       const out: Record<string, { name: string; type: (typeof fieldTypes)[number]; value: string | number | null }> = {}
-      for (const v of parse(fieldValuesSchema, res.json)) {
+      for (const v of itemsOf(fieldValueItem, res.json, ['issue_field_values', 'values'])) {
         // A select's value is its option's name; a date is YYYY-MM-DD; text is one cleaned line.
         const raw = v.data_type === 'single_select' ? (v.single_select_option?.name ?? v.value ?? null) : (v.value ?? null)
         const value = typeof raw === 'number' ? raw : raw === null ? null : v.data_type === 'date' ? String(raw).slice(0, 10) : cleanOneLine(String(raw), 256)

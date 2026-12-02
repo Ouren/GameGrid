@@ -341,3 +341,16 @@ describe('UX/UI’s findings', () => {
     expect((await w.view()).pending).toEqual(['status', 'priority'])
   })
 })
+
+describe('reading Issue Fields leniently (GitHub documents the personal list only loosely)', () => {
+  it('a wrapped list is read, and an item of an unknown type is skipped, not fatal', async () => {
+    const broker = new FakeGithubBroker()
+    const inner = broker.request.bind(broker)
+    broker.request = async (r) =>
+      r.path.startsWith('/user/issue-fields')
+        ? { status: 200, headers: {}, json: { issue_fields: [{ id: 1, name: 'Stage', data_type: 'single_select', options: [{ id: 9, name: 'Todo' }] }, { id: 2, name: 'Sprint', data_type: 'iteration' }] } }
+        : inner(r)
+    const defs = await P.createGithubProvider({ broker }).issueFieldDefs!('github-app:default')
+    expect(defs).toEqual([{ id: 1, name: 'Stage', type: 'single_select', options: ['Todo'] }])
+  })
+})
