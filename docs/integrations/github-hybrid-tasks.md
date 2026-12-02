@@ -1,6 +1,6 @@
 # One task, one issue: hybrid GitHub tasks (1.1)
 
-> **Status: DESIGN, draft 1, for the lead and the owner. Nothing is built.** It replaces the 1.1 decision "online only, no offline outbox, nothing stored to send later" ([github-two-way-sync.md](github-two-way-sync.md), revision 7). Written by Task Tracking & Integrations. The task page and the floating Send button are UX/UI's; main's window and its checks are the GitHub Czar's.
+> **Status: building on `v1.1/hybrid-tasks`** (the owner's answers: only on Send; labels created, milestones local; Issue Fields named Stage, Priority and Due date by default, never hard-coded). It replaces the 1.1 decision "online only, no offline outbox, nothing stored to send later" ([github-two-way-sync.md](github-two-way-sync.md), revision 7). Written by Task Tracking & Integrations. The task page and the floating Send button are UX/UI's; main's window and its checks are the GitHub Czar's.
 
 The owner's direction (2026-12-02): no data entered twice; edits stored offline and synced online; fields with the same job merged; GitHub Issue Fields for GameGrid data that issues lack; one pinned **Send to GitHub** button on the task.
 
@@ -72,7 +72,7 @@ Nothing is a queue of operations: what is not sent is just the difference betwee
 
 | Name | Type | Values |
 |---|---|---|
-| Status | Single select | Todo, In progress, Blocked |
+| Stage (GitHub reserves "Status") | Single select | Todo, In progress, Blocked |
 | Priority | Single select | Low, Medium, High, Urgent (None = no value) |
 | Due date | Date | `YYYY-MM-DD` |
 
