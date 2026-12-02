@@ -13,7 +13,7 @@
  *
  * A description is editable only if BOTH checks pass:
  *  - the text check: Markdown → document → Markdown gives back the same text, after normalising
- *    line endings and spaces on blank lines;
+ *    line endings and spaces that mean nothing (normaliseMarkdown);
  *  - the meaning check: parsing that output gives the same document again.
  * Anything else (another Markdown style, tables, images, HTML, a lossy mapping) makes it read-only.
  * GameGrid never sends a body it can't reproduce.
@@ -114,13 +114,14 @@ function inline(nodes: readonly NoteNode[] | undefined): string {
     } else {
       out += text
         .split('\n')
-        .map((line, i) => escapeText(line, lineStart || i > 0))
+        .map((line, i, all) => escapeText(i < all.length - 1 ? line.replace(/[ \t]+$/, '') : line, lineStart || i > 0))
         .join('\n')
     }
     lineStart = false
   }
   close(0)
-  return out
+  // Spaces at the end of a block mean nothing, and no parser gives them back.
+  return out.replace(/[ \t]+$/, '')
 }
 
 const indent = (s: string, by: string, first: string) =>
@@ -134,7 +135,7 @@ function block(n: NoteNode): string {
     case 'paragraph':
       return inline(n.content)
     case 'heading':
-      return `${'#'.repeat(Number(n.attrs?.level ?? 1))} ${inline(n.content)}`
+      return `${'#'.repeat(Number(n.attrs?.level ?? 1))} ${inline(n.content)}`.trimEnd()
     case 'horizontalRule':
       return '---'
     case 'codeBlock': {
@@ -178,15 +179,66 @@ export function docToMarkdown(doc: NoteDoc | null, lineEnding: '\n' | '\r\n' = '
   return lineEnding === '\n' ? md : md.replace(/\n/g, '\r\n')
 }
 
+const QUOTE = /^(?: {0,3}> ?)*/
+const depthOf = (quote: string) => quote.replace(/[^>]/g, '').length
+const ORDERED = /^ {0,3}\d{1,9}[.)][ \t]+\S/
+/** What ends a paragraph when a line starts with it. */
+const STARTS_BLOCK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|[-+*][ \t]+\S|1[.)][ \t]+\S|(?:=+|-+)[ \t]*$)/
+const HEADING = /^ {0,3}#{1,6}[ \t]/
+/** A line that is, or may be, indented code (also as a list item's own content). */
+const MAY_BE_CODE = /^(?: {4}| {0,3}\t| {0,3}(?:[-+*]|\d{1,9}[.)])(?: {5,}| *\t))/
+const FENCE = /^([ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?=[^`]*$)|~{3,})/
+
+/** Whether the block that `rest` is in ends with that line. When it can't be told, it doesn't. */
+function endsBlock(rest: string, depth: number, next: string | undefined): boolean {
+  if (next === undefined || HEADING.test(rest)) return true
+  const q = QUOTE.exec(next)![0]
+  const after = next.slice(q.length)
+  if (!after.trim()) return true
+  if (depthOf(q) !== depth) return depthOf(q) > depth
+  return STARTS_BLOCK.test(after) || (ORDERED.test(rest) && ORDERED.test(after))
+}
+
 /**
- * The normalisation both checks use: line endings become `\n`, spaces on blank lines go, and
- * trailing newlines go. Nothing else changes: two-space hard breaks are kept.
+ * The normalisation both checks use: line endings become `\n`, trailing newlines go, and so do spaces
+ * and tabs at the end of a line that mean nothing: on a blank line, at the end of a block, and a single
+ * space (or a run with a tab) before a line ending. Two or more spaces before a line ending inside a
+ * paragraph are a hard break and stay, and code keeps every space. It reads lines, not a parse: where
+ * it can't tell, nothing is dropped.
  */
 export function normaliseMarkdown(s: string): string {
-  return s
-    .replace(/\r\n?/g, '\n')
-    .replace(/^[ \t]+$/gm, '')
-    .replace(/\n+$/, '')
+  const lines = s.replace(/\r\n?/g, '\n').split('\n')
+  let fence: { mark: string; depth: number; indent: number } | null = null
+  const out = lines.map((line, i) => {
+    const q = QUOTE.exec(line)![0]
+    const rest = line.slice(q.length)
+    const depth = depthOf(q)
+    if (fence && depth < fence.depth) fence = null
+    if (fence) {
+      const end = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(rest)?.[1]
+      if (end && end[0] === fence.mark[0] && end.length >= fence.mark.length) {
+        fence = null
+        return line.trimEnd()
+      }
+      // A blank line of code: only what indents the whole block goes.
+      if (!rest.trim()) return rest.slice(fence.indent) ? line : q.trimEnd()
+      return line
+    }
+    if (!rest.trim()) return q.trimEnd()
+    if (MAY_BE_CODE.test(rest)) return line
+    const opened = FENCE.exec(rest)
+    if (opened) {
+      fence = { mark: opened[2]!, depth, indent: opened[1]!.length }
+      return line
+    }
+    const trail = /[ \t]+$/.exec(rest)?.[0]
+    if (!trail) return line
+    const kept = line.slice(0, line.length - trail.length)
+    // A code span may go on over the line ending, and a backslash there would become a hard break.
+    if ((rest.match(/`+/g) ?? []).length % 2 || kept.endsWith('\\')) return line
+    return trail.length === 1 || trail.includes('\t') || endsBlock(rest, depth, lines[i + 1]) ? kept : line
+  })
+  return out.join('\n').replace(/\n+$/, '')
 }
 
 /** The line ending a body mostly uses, so a sent edit leaves unchanged lines byte-for-byte. */

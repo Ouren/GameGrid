@@ -695,3 +695,49 @@ describe('whether edits are allowed is what main grants now', () => {
     }
   })
 })
+
+describe('a description that differs only by spaces that mean nothing', () => {
+  const MD = 'test \n\ntest \n\ntest '
+  const docs = (texts: string[]) => ({ type: 'doc', content: texts.map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })) })
+  /** The mirror row with its document, as the sync's Markdown worker makes it. */
+  async function linked() {
+    const { mdastToDoc } = await import('@/tasks/markdown')
+    const { parseMarkdown } = await import('@/tasks/markdownParse')
+    const w = await world({ body: MD })
+    const link = async () => (await find('task-links', { task: { equals: w.task.id } }))[0]!
+    const parsed = async (md: string) => update('remote-items', Number((await link()).remoteItem), { bodyMarkdown: md, bodyDoc: mdastToDoc(parseMarkdown(md), md) })
+    await parsed(MD)
+    return { w, link, parsed, item: async () => get('remote-items', Number((await link()).remoteItem)) }
+  }
+
+  it('is the same on both sides, and can be edited and sent', async () => {
+    const { w, item } = await linked()
+    await update('tasks', w.task.id, { description: docs(['test ', 'test ', 'test ']) })
+    expect((await w.view()).fields.description?.state).toBe('same')
+    await update('tasks', w.task.id, { description: docs(['test', 'test', 'test']) })
+    expect((await w.view()).fields.description?.state).toBe('same')
+    expect(W.bodyEditable(await item())).toEqual({ ok: true })
+    await update('tasks', w.task.id, { title: 'Run', description: docs(['test', 'changed']) })
+    expect((await w.view()).fields.description).toMatchObject({ state: 'changed' })
+    expect((await w.view()).held).toEqual([])
+  })
+
+  it('a hard break made with spaces still can’t be sent', async () => {
+    const { item, parsed } = await linked()
+    await parsed('a  \nb')
+    expect(W.bodyEditable(await item())).toEqual({ ok: false, why: 'does-not-round-trip' })
+  })
+
+  it('an edit pending since before this check is still unsent, not a conflict', async () => {
+    const { createHash } = await import('node:crypto')
+    const { w, link } = await linked()
+    const l = await link()
+    const old = `md:${createHash('sha256').update(MD).digest('hex').slice(0, 32)}`
+    const base = l.base as { v: 2; local: Record<string, string>; remote: Record<string, string> }
+    await update('task-links', l.id, { base: { ...base, local: { ...base.local, description: old }, remote: { ...base.remote, description: old } } })
+    await update('tasks', w.task.id, { description: docs(['test', 'changed']) })
+    expect((await w.view()).fields.description?.state).toBe('changed')
+    await update('tasks', w.task.id, { description: docs(['test', 'test', 'test']) })
+    expect((await w.view()).fields.description?.state).toBe('same')
+  })
+})
