@@ -4,6 +4,8 @@ import { Button, Group, NativeSelect, Stack, TextInput } from '@mantine/core'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import React, { useMemo, useState } from 'react'
 
+import { usePrefs } from '@/prefs/PrefsProvider'
+
 import { HistoryList } from './HistoryList'
 import { SINCE_CHOICES, recentUrl, sinceIso } from './recentQuery'
 import type { RecentFilters, SinceChoice } from './recentQuery'
@@ -47,8 +49,10 @@ export function RecentChanges({ sources }: { sources: { id: string; name: string
   // The period is measured from when it was chosen (or Refresh pressed), not from every render.
   const [clock, setClock] = useState(() => Date.now())
   const key = JSON.stringify(filters)
+  // Engine files (.import, .uid, Unity .meta ...) are left out unless the profile shows them.
+  const hideEngine = !usePrefs().prefs.fileBrowser.showEngineFiles
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `filters`
-  const url = useMemo(() => recentUrl(filters, clock), [key, clock])
+  const url = useMemo(() => recentUrl(filters, clock, hideEngine), [key, clock, hideEngine])
   const [round, setRound] = useState(0)
 
   return (

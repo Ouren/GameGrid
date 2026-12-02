@@ -51,7 +51,7 @@
     { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/bench-jobs.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "suites": {
-    "files": { "about": "files and index: browse, overview, real samples, naming and audits", "specs": ["browse-extras", "naming-audits", "overview-counts", "samples"] },
+    "files": { "about": "files and index: browse, overview, real samples, naming and audits", "specs": ["browse-extras", "engine-files", "naming-audits", "overview-counts", "samples"] },
     "viewer": { "about": "viewer and 3D, Quake included", "specs": ["preview", "quake-analyzers", "quake-palette", "quake-viewer", "render-idle", "viewport", "viewport-reset"] },
     "shell": { "about": "layout and shell: panels, window keys, profiles and preferences", "specs": ["layout", "shell-keys", "ux"] },
     "tasks": { "about": "tasks and GitHub: tasks, review flows, repositories, sign-in and issue sync", "specs": ["git", "git-root", "github-signin", "github-write", "github-hybrid", "review", "tasks-github", "tasks-t1"] },
@@ -59,6 +59,7 @@
     "smoke": { "about": "end-to-end flows across the product, for wide changes", "specs": ["top5", "v1-complete"] }
   },
   "areas": [
+    { "paths": ["src/lib/engineFiles.ts", "src/model/engineFiles.ts"], "specs": ["engine-files", "overview-counts", "browse-extras", "top5"], "why": "which files an engine writes by itself and the Files list, Overview and Recent changes leave out; browse-extras and top5 list files and history, overview-counts reads the numbers" },
     { "paths": ["src/app/(frontend)/page.tsx", "src/components/app/OverviewRefresh*", "src/components/app/overviewSignature*"], "specs": ["overview-counts", "layout", "ux"], "why": "the open Overview follows the index" },
     { "paths": ["scripts/third-party-notices.mjs", "scripts/lgpl-sources.mjs", ".github/lgpl-sources.json", "scripts/license-texts/**", "src/runtime/notices.ts", "src/app/(frontend)/runtime/third-party-notices/**"], "specs": ["third-party-notices"], "why": "the notices the packaged app ships and serves" },
     { "paths": ["electron/windowKeys.ts"], "specs": ["shell-keys"], "why": "the packaged window's keys" },

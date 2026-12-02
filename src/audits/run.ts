@@ -7,7 +7,9 @@ import { createHash } from 'node:crypto'
 import type { Payload } from 'payload'
 
 import { getJobQueue } from '../jobs'
+import { createEngineClassifier } from '../lib/engineFiles'
 import { pagedRows, pause } from '../lib/pagedRows'
+import { engineHiddenIds } from '../model/engineFiles'
 import { mappingsSchema } from '../model/folderSources'
 import { findProject, projectSources } from '../naming/active'
 import { debugLog } from '../runtime/logs'
@@ -82,8 +84,12 @@ async function loadFiles(payload: Payload, sourceIds: string[], signal: AbortSig
     }
   }
   await pause()
+  // Files an engine writes by itself (.import, .uid, Unity .meta ...) are not content to audit; they stay
+  // indexed. A file with a task, asset, version or manual tag on it is kept (src/model/engineFiles.ts).
+  const hidden = await engineHiddenIds(payload, out, { classifier: createEngineClassifier(out) })
+  const audited = hidden.size ? out.filter((f) => !hidden.has(String(f.id))) : out
   // Audits report in path order.
-  return out.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : a.id - b.id))
+  return audited.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : a.id - b.id))
 }
 
 async function execute(payload: Payload, runId: number, auditId: string, projectId: number, params: unknown, signal: AbortSignal): Promise<void> {
