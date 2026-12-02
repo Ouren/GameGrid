@@ -8,6 +8,7 @@ import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
+import { LocalProfiles } from './LocalProfiles'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
 import Link from 'next/link'
@@ -52,7 +53,7 @@ const GROUPS = [
     title: 'You',
     hint: 'How GameGrid looks and behaves for you. Saved for the profile you are using.',
     items: [
-      ['h-prof', 'Profiles'],
+      ['h-prof', 'Local Profiles'],
       ['h-appearance', 'Appearance'],
       ['h-density', 'Density'],
       ['h-motion', 'Motion'],
@@ -183,9 +184,11 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       <SettingsGroup id="g-you" title="You" hint="How GameGrid looks and behaves for you. Saved for the profile you are using.">
       <section aria-labelledby="h-prof" data-testid="settings-profiles">
         <Title order={2} size="h3" id="h-prof" mb="xs">
-          Profiles
+          Local Profiles
         </Title>
+        <LocalProfiles />
         <Switch
+          mt="md"
           label="Ask who is using GameGrid at launch"
           description="Only asks when there are two or more profiles."
           checked={!skipPicker}
