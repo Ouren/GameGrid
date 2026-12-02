@@ -13,7 +13,13 @@ Already done:
 - **Issue Fields.** Six fields on your account (your account settings, **Issue fields**), each **Restricted**: **Asset** (text), **Stage** (single select: To do, In progress, Blocked), **Priority** (single select), **Start date** (date), **Due date** (date), **Effort** (single select).
 
 Before the test:
-1. **The build.** Run the test build the lead gives you. In normal builds GameGrid doesn't send Issue Field values yet (the fields show "Not sent yet: GameGrid will send this once Issue Fields are switched on"). The test build has them switched on: the `customFields` switch of GameGrid's GitHub writer, `src/tasks/providers/githubWriter.ts`.
+1. **Start GameGrid with Issue Field values switched on.** GameGrid doesn't send Issue Field values yet unless it is started with `GG_ISSUE_FIELD_WRITES=1` (otherwise the fields show "Not sent yet: GameGrid will send this once Issue Fields are switched on"). Use the same installed build that ships. Close GameGrid first (a second copy quits at once), then in PowerShell:
+
+   ```powershell
+   $env:GG_ISSUE_FIELD_WRITES = '1'; & "$env:LOCALAPPDATA\Programs\GameGrid\GameGrid.exe"
+   ```
+
+   The switch lasts only for that start: GameGrid opened from the Start menu sends no Issue Field values. Only Electron main reads it, never a page or a project file.
 2. **The repository.** In its **Settings → General → Features**, **Issues** is on. Make sure it has a label to test with, and one milestone, say `Test milestone`.
 3. **Connect.** In GameGrid's **Settings**, under the project's GitHub issues: connect the project, tick the test repository, **Save repos**, **Sync now**. **Check permissions** should say the App can write issues and mark the repository **PRIVATE**.
 4. **Allow edits.** Press **Allow edits to GitHub**. GameGrid's window, **Allow GameGrid to write**, names your account and the repository. Choose **Allow**.
@@ -48,5 +54,5 @@ Use a physical keyboard and mouse, not a remote session.
 
 1. On GitHub, add a comment to each issue the test created: `Test of GameGrid's sync. Safe to ignore.` Close each one.
 2. Record the issue numbers, with the results of sections 2 and 3, in the status note for 1.1.
-3. Go back to a normal build (Issue Field values off until the release decides). Turn **Allow edits to GitHub** off if you don't want edits from this project; that also takes back GameGrid's own permission to write.
+3. Close GameGrid and start it normally from the Start menu (Issue Field values off until the release decides). Turn **Allow edits to GitHub** off if you don't want edits from this project; that also takes back GameGrid's own permission to write.
 4. If you raised **Issue fields** to Read and write only for this test, set it back to **Read**.
