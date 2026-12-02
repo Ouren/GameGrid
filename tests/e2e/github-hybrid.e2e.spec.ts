@@ -383,7 +383,7 @@ test('the page: a label ticked and Send pressed at once is saved once, even when
   // The page is read again slowly (a slow disk or a busy computer): the saved change must not look unsaved meanwhile.
   await page.route(/_rsc=/, async (route) => {
     await new Promise((r) => setTimeout(r, 1500))
-    await route.continue()
+    await route.continue().catch(() => undefined)
   })
   await page.getByTestId('task-labels').getByLabel('ticked-then-sent').check()
   const opened = app.waitForEvent('window', { timeout: 60_000 })
@@ -400,8 +400,8 @@ test('the page: a label ticked and Send pressed at once is saved once, even when
   await win.getByRole('button', { name: 'Cancel' }).waitFor()
   await win.bringToFront()
   await press(win, 'Send')
-  await page.unroute(/_rsc=/)
   await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  await page.unroute(/_rsc=/)
   expect(issues[0]!.labels).toContain('ticked-then-sent')
   await leaveTitleUnsent()
 })
