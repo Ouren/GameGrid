@@ -10,6 +10,7 @@ import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
+import Link from 'next/link'
 import { TaskSettings } from './TaskSettings'
 import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
@@ -357,6 +358,13 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
               Open a project to connect it to GitHub issues.
             </Text>
           )}
+          <Text size="sm" c="dimmed" mt="sm" maw={560} data-testid="tgh-labels-link">
+            Labels are added on a task’s page, in its Labels box: open a task from the{' '}
+            <Link className="gg-link" href="/tasks">
+              Tasks page
+            </Link>
+            . A label the repository doesn’t have yet is created on GitHub when you press Send.
+          </Text>
         </div>
       </section>
       </SettingsGroup>

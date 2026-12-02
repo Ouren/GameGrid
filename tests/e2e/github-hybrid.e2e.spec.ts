@@ -406,6 +406,49 @@ test('the page: a label ticked and Send pressed at once is saved once, even when
   await leaveTitleUnsent()
 })
 
+test('the page: a label made in the Labels box is ticked at once, saved with the task, refused when empty or a copy, and reaches GitHub with the next Send', async () => {
+  expect(await patchTask({ title: 'New label on the page' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  const labels = page.getByTestId('task-labels')
+  const message = page.getByTestId('task-label-message')
+
+  await labels.getByTestId('task-label-add').click()
+  await expect(message).toHaveText('Give the label a name.')
+  await labels.getByTestId('task-label-name').fill('x'.repeat(51))
+  await labels.getByTestId('task-label-add').click()
+  await expect(message).toContainText('at most 50')
+
+  await labels.getByTestId('task-label-name').fill('made-on-the-page')
+  await labels.getByTestId('task-label-name').press('Enter')
+  await expect(labels.getByLabel('made-on-the-page')).toBeChecked()
+  await expect(message).toContainText('goes to GitHub with the next Send')
+  // Saved with the task like any other edit.
+  await expect.poll(async () => ((await getJson(`/api/tasks/${taskId}?depth=1`)) as { labels: { name: string }[] }).labels.map((l) => l.name), { timeout: 15_000 }).toContain('made-on-the-page')
+
+  // The same name in another case makes no second label: the existing one is ticked.
+  await labels.getByLabel('made-on-the-page').uncheck()
+  await labels.getByTestId('task-label-name').fill('MADE-ON-THE-PAGE')
+  await labels.getByTestId('task-label-add').click()
+  await expect(labels.getByLabel('made-on-the-page')).toBeChecked()
+  await expect(message).toContainText('already exists')
+  const all = (await getJson(`/api/task-labels?where[project][equals]=${projectId}&limit=0&depth=0`)) as { docs: { name: string }[] }
+  expect(all.docs.filter((l) => l.name.toLowerCase() === 'made-on-the-page')).toHaveLength(1)
+
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await button.click()
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.labels).toContain('made-on-the-page')
+  await leaveTitleUnsent()
+})
+
 test('the page: the save before a Send is slower than the 2 seconds main allows after a click, and the confirmation still opens (the click arms it first)', async () => {
   await postJson(page, '/api/task-labels', { project: projectId, name: 'slow-save' })
   expect(await patchTask({ title: 'Slow save then Send' })).toBe(200)

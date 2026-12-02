@@ -8,6 +8,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { FieldDef } from './CustomFieldsForm'
 import { searchFilesToAdd } from './assetActions'
+import { NewTaskLabel } from './NewTaskLabel'
 import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
@@ -98,7 +99,7 @@ export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[], wa
   return out
 }
 
-function Checks({ legend, items, chosen, onChange, testId, color, emptyHint, disabled }: { emptyHint?: React.ReactNode; legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean; disabled?: boolean }) {
+function Checks({ legend, items, chosen, onChange, testId, color, emptyHint, disabled, footer }: { footer?: React.ReactNode; emptyHint?: React.ReactNode; legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean; disabled?: boolean }) {
   return (
     <fieldset data-testid={testId} disabled={disabled} style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>{legend}</legend>
@@ -124,11 +125,12 @@ function Checks({ legend, items, chosen, onChange, testId, color, emptyHint, dis
           {emptyHint ? <Hint>{emptyHint}</Hint> : null}
         </>
       )}
+      {footer}
     </fieldset>
   )
 }
 
-const pick = (label: string, testId: string, value: number | null, items: Named[], onChange: (v: number | null) => void, error?: string) => (
+const pick =(label: string, testId: string, value: number | null, items: Named[], onChange: (v: number | null) => void, error?: string) => (
   <NativeSelect label={label} data-testid={testId} error={error} value={value === null ? '' : String(value)} onChange={(e) => onChange(e.currentTarget.value ? Number(e.currentTarget.value) : null)} data={[{ value: '', label: '(none)' }, ...items.map((i) => ({ value: String(i.id), label: i.name }))]} />
 )
 
@@ -213,6 +215,9 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   // saved. The `task` prop only catches up when the page has been read again, and a draft measured against it
   // looks unsaved until then, which saved the same change again and again on a slow page.
   const [saved, setSaved] = useState<Draft>(() => draftOf(task))
+  // Labels made on this page, shown at once; the served list catches up after the next refresh.
+  const [madeLabels, setMadeLabels] = useState<TaskOptions['labels']>([])
+  const allLabels = [...options.labels, ...madeLabels.filter((m) => !options.labels.some((o) => o.id === m.id))].sort((a, b) => a.name.localeCompare(b.name))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -436,7 +441,23 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
           </div>
           {moved ? null : (
             <div className={tint('labels')}>
-              <Checks legend="Labels" testId="task-labels" items={options.labels} chosen={d.labels} onChange={(labels) => set({ labels })} color emptyHint={<>Add labels for this project in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.</>} />
+              <Checks
+                legend="Labels"
+                testId="task-labels"
+                items={allLabels}
+                chosen={d.labels}
+                onChange={(labels) => set({ labels })}
+                color
+                emptyHint="Add the first one below."
+                footer={
+                  <>
+                    <NewTaskLabel projectId={d.projectId} labels={allLabels} chosen={d.labels} onTick={(id) => set({ labels: [...d.labels, id] })} onMade={(l) => (setMadeLabels((m) => [...m, l]), set({ labels: [...d.labels, l.id] }))} />
+                    <Hint>
+                      Rename, recolour or delete labels in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.
+                    </Hint>
+                  </>
+                }
+              />
               {note('labels')}
             </div>
           )}
