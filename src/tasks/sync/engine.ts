@@ -225,7 +225,7 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
  * update, and is recorded on its link as syncState 'error' (lead S1 verification, finding 5/12).
  * Returns how many tasks changed.
  */
-async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string, opts: { settle?: SyncField[] } = {}): Promise<number> {
+async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string, opts: { settle?: SyncField[]; keepUnsent?: SyncField[] } = {}): Promise<number> {
   if (!items.length) return 0
   const links = await find(payload, COLLECTIONS.links, { remoteItem: { in: items.map((i) => i.id) } })
   if (!links.length) return 0
@@ -241,7 +241,7 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
         const task = live ? await one(payload, 'tasks', { id: { equals: idOf(live.task) } }, req) : undefined
         if (!live || !task) return false
         // One task, one issue: the tracker's value where only it changed; unsent changes and conflicts stay.
-        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(), settle: opts.settle })
+        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(), settle: opts.settle, keepUnsent: opts.keepUnsent })
         await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
         return changed
       })
@@ -972,7 +972,7 @@ export async function refreshItem(
   connectionId: number,
   repo: string,
   number: number,
-  opts: { settle?: SyncField[]; got?: GetResult } = {},
+  opts: { settle?: SyncField[]; keepUnsent?: SyncField[]; got?: GetResult; values?: boolean } = {},
 ): Promise<{ item: Doc } | { missing: string } | null> {
   const { payload, provider } = deps
   const at = (deps.now ?? (() => new Date()))().toISOString()
@@ -988,8 +988,9 @@ export async function refreshItem(
     return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
   })
   if (!stored) return null
-  await readFieldValues(deps, stored.current, stored.docs)
-  await applyToLinked(payload, stored.current, stored.docs, at, { settle: opts.settle })
+  // `values`: read them even before a link (an issue just created, about to be linked from this read).
+  await readFieldValues(deps, stored.current, stored.docs, opts.values)
+  await applyToLinked(payload, stored.current, stored.docs, at, { settle: opts.settle, keepUnsent: opts.keepUnsent })
   return stored.docs[0] ? { item: stored.docs[0] } : null
 }
 
@@ -1021,9 +1022,11 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
     const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
     if (!task || !conn || idOf(task.project) !== idOf(conn.project)) return false
     if (await one(payload, COLLECTIONS.links, { or: [{ task: { equals: taskId } }, { remoteItem: { equals: itemId } }] }, req)) return false
-    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })) as unknown as Doc
+    // A v2 base from the start: the task is the issue's source, so the read-mode rule (the tracker
+    // wins) never applies to it. What GitHub doesn't hold yet (a Done task's close) is unsent.
+    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString(), base: { v: 2, local: {}, remote: {} } } as never, req, depth: 0 })) as unknown as Doc
     const item = await one(payload, COLLECTIONS.items, { id: { equals: itemId } }, req)
-    if (item) await settleNewLink(payload, req, conn, link, taskId, item)
+    if (item) await settleNewLink(payload, req, conn, link, taskId, item, { preferLocal: true })
     return true
   })
 }
@@ -1032,9 +1035,9 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
  * A link just made starts from what both sides hold now (one task, one issue): the agreement is
  * recorded at once, so the task's first edit counts as unsent, never as a conflict.
  */
-async function settleNewLink(payload: Payload, req: PayloadRequest, conn: Doc, link: Doc, taskId: number, item: Doc): Promise<void> {
+async function settleNewLink(payload: Payload, req: PayloadRequest, conn: Doc, link: Doc, taskId: number, item: Doc, opts: { preferLocal?: boolean } = {}): Promise<void> {
   const task = await one(payload, 'tasks', { id: { equals: taskId } }, req)
-  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx() })
+  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx(), ...opts })
 }
 
 /**
@@ -1130,12 +1133,12 @@ export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false):
  * Reads the Issue Field values of linked issues among `docs` into their mirror rows, before the sync
  * applies them. A value that can't be read leaves the row's last one. Pull requests have none.
  */
-async function readFieldValues(deps: EngineDeps, conn: Doc, docs: Doc[]): Promise<void> {
+async function readFieldValues(deps: EngineDeps, conn: Doc, docs: Doc[], unlinkedToo = false): Promise<void> {
   const { payload, provider } = deps
   if (!provider.issueFieldValues || !docs.length) return
   const linked = new Set((await find(payload, COLLECTIONS.links, { remoteItem: { in: docs.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
   for (const doc of docs) {
-    if (!linked.has(doc.id) || doc.kind === 'pull' || doc.missing) continue
+    if ((!unlinkedToo && !linked.has(doc.id)) || doc.kind === 'pull' || doc.missing) continue
     try {
       const values = await provider.issueFieldValues(String(conn.accountId), String(doc.repo), Number(doc.number))
       await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: { fieldValues: values } as never, depth: 0 })

@@ -18,7 +18,7 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importIte
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { contextFor, customToSend, optionsOf, shownLocal, SYNC_FIELDS } from './sync/hybrid'
+import { contextFor, customToSend, optionsOf, shownLocal, stageOption, SYNC_FIELDS, type SyncField } from './sync/hybrid'
 import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
 import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
@@ -432,27 +432,44 @@ function writeDeps(payload: Payload): WriteDeps {
   return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
 }
 
-/** For an unlinked task: whether it can be created on GitHub, and a create left unanswered (§3.4). */
-/** `sync` for a task not linked yet: its fields as Create would send them (one task, one issue). */
+/**
+ * `sync` for a task not linked yet: nothing is "changed here" (there is no issue to differ from, so no
+ * Undo), and `pending` is exactly what Create sends (createIssue in ./sync/writes.ts). A Done or Cancelled
+ * status isn't sent by Create: once linked it shows unsent, and the next Send closes the issue.
+ */
 async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<Awaited<ReturnType<typeof createView>>>): Promise<TaskSyncView> {
   const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc
   const ctx = await contextFor(payload, undefined, conn, task)
+  const customOn = getTaskSyncRuntime()?.writer?.customFields === true
+  const loginMap = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
+  const profiles = new Set((Array.isArray(task.assignees) ? task.assignees : []).map((p) => Number(typeof p === 'object' && p ? (p as Doc).id : p)))
   const fields: TaskSyncView['fields'] = {}
+  const pending: SyncField[] = []
   for (const f of SYNC_FIELDS) {
     const local = shownLocal(f, task, ctx)
-    // What Create sends: every field with a value, where the tracker has a place for it.
     const custom = f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset' ? customToSend(f, task, ctx) : null
-    const note = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
-    const empty = local === null || local === '' || local === 'none' || (Array.isArray(local) && !local.length) || (custom !== null && !('none' in custom) && custom.value === null)
+    const stage = f === 'status' && ctx.defs.stage && task.status !== 'done' && task.status !== 'cancelled' ? stageOption(ctx.defs.stage, task.status) : null
+    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
+    let sends = false
+    if (!note) {
+      if (f === 'title' || f === 'description' || f === 'labels') sends = !(local === null || local === '' || (Array.isArray(local) && !local.length))
+      else if (f === 'assignees') sends = loginMap.some((e) => profiles.has(Number(e.profile)))
+      else if ((custom && !('none' in custom) && custom.value !== null) || stage) {
+        if (customOn) sends = true
+        else note = 'not-yet'
+      }
+    }
+    if (sends) pending.push(f)
     const options = optionsOf(f, ctx)
-    fields[f] = { local, remote: null, state: note ? 'local-only' : empty ? 'same' : 'changed', ...(note ? { note: note as HeldWhy } : {}), ...(options ? { options } : {}) }
+    const localOnly = note !== undefined && note !== 'not-yet'
+    fields[f] = { local, remote: null, state: localOnly ? 'local-only' : 'same', ...(note ? { note } : {}), ...(options ? { options } : {}) }
   }
   return {
     tracker: null,
     lastRead: null,
     reachable: null,
     fields,
-    pending: SYNC_FIELDS.filter((f) => fields[f]?.state === 'changed'),
+    pending,
     conflicts: [],
     canSend: writes.canWrite as TaskSyncView['canSend'],
     create: { repos: writes.repos, pending: writes.createPending },
@@ -505,6 +522,7 @@ export function handleGithubResolve(payload: Payload, rawId: string, req: Reques
     const body = await readBody(req)
     if (!isObj(body) || typeof body.field !== 'string' || !HYBRID_FIELDS.has(body.field) || (body.choice !== 'mine' && body.choice !== 'theirs')) throw new HttpError('expected { field, choice: mine | theirs }')
     const done = await resolveConflict(writeDeps(payload), taskId, body.field as never, body.choice, await profileId(payload, req))
+    if (!done.ok && done.why === 'no-match') throw new HttpError('GameGrid has nothing matching GitHub’s value here: change it in GameGrid or on GitHub.', 409)
     if (!done.ok) throw new HttpError('This task is not linked.', 404)
     return json(done)
   })
