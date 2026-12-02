@@ -484,7 +484,7 @@ test('an unlinked task: Send creates its issue and links it; a create whose answ
   expect(issues).toHaveLength(count)
 })
 
-test('the page: while its own Create waits for the confirmation it does not say the issue may already exist, and a click that is too old says so', async () => {
+test('the page: while its own Create waits for the confirmation it does not say the issue may already exist', async () => {
   const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Roll dodge' })
   const id = Number((made.body.doc as { id: number }).id)
   await page.goto(`${base}/tasks/${id}`)
