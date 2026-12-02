@@ -30,7 +30,7 @@ export interface TaskConnection {
   lastPolledAt: string | null
   lastError: string | null
   /** Why GameGrid's last read of the GitHub Issue Fields failed; null when it worked or none ran. */
-  fieldsError?: { kind: string; status?: number; at: string } | null
+  fieldsError?: { kind: string; status?: number; needs?: string; at: string } | null
 }
 
 export interface RemoteItemView {
@@ -119,7 +119,7 @@ export function fieldsErrorText(e: TaskConnection['fieldsError']): string | null
   const why: Record<string, string> = {
     unauthorized: `GitHub needs you to sign in again${status}.`,
     not_configured: 'GitHub sign-in isn’t set up.',
-    forbidden: `GitHub refused the read${status}. Sign in again, or check the App’s Issue fields permission.`,
+    forbidden: `GitHub refused the read${status}.${e.needs ? ` It needs ${e.needs}.` : ''} Sign in again, or check the App’s Issue fields permission.`,
     not_found: `GitHub answered “not found”${status}. Sign in again, or check the App’s Issue fields permission.`,
     refused: 'GameGrid’s own GitHub connection didn’t allow the read. Update GameGrid.',
     rate_limited: `GitHub asked GameGrid to wait${status}. Try again later.`,
