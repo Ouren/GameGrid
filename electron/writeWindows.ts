@@ -7,7 +7,7 @@ import { BrowserWindow, screen } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { createConfirmGate } from '../src/desktop/confirmGate'
+import { SEND_DELAY_MS, createConfirmGate } from '../src/desktop/confirmGate'
 import { MIN_WINDOW_HEIGHT, grantModel, windowHeight, writeModel, type ConfirmModel } from '../src/desktop/confirmModel'
 import { themeFrom, type ConfirmTheme } from '../src/desktop/confirmTheme'
 import type { WriteWindows } from '../src/desktop/githubWrites'
@@ -99,8 +99,21 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('render-process-gone', () => finish(false))
-    win.on('focus', () => gate.focused())
-    win.on('blur', () => gate.blurred())
+    // Main tells the page when ITS gate is open, so the page's Send never looks ready before main would take a press.
+    let settledTimer: ReturnType<typeof setTimeout> | undefined
+    const focusedNow = () => {
+      gate.focused()
+      clearTimeout(settledTimer)
+      settledTimer = setTimeout(() => {
+        if (!win.isDestroyed() && win.isFocused()) win.webContents.send('confirm:settled')
+      }, SEND_DELAY_MS + 20)
+    }
+    win.on('focus', focusedNow)
+    win.on('blur', () => {
+      clearTimeout(settledTimer)
+      gate.blurred()
+    })
+    win.once('closed', () => clearTimeout(settledTimer))
     win.on('closed', () => finish(false))
     // Shown once, at the size its content needs: nothing moves on screen afterwards. A page that
     // doesn't say is shown at its usual size shortly after it is ready.
@@ -112,7 +125,7 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
       shown = true
       win.show()
       win.focus()
-      if (win.isFocused()) gate.focused()
+      if (win.isFocused()) focusedNow()
     }
     win.webContents.ipc.handle('confirm:size', (event, needed: unknown) => {
       if (!ownFrame(event.senderFrame) || shown) return
