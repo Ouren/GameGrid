@@ -468,6 +468,9 @@ test.describe('6. creating assets and versions from the file browser', () => {
     await expect(page.getByTestId('selection-bar')).toBeVisible()
     await expect(page.getByTestId('selection-count')).toContainText('2 selected')
     await page.getByTestId('create-asset-open').click()
+    // The name comes from the files; changing it is a deliberate step.
+    await expect(page.getByTestId('asset-name-shown')).not.toHaveText('Reading the files…', { timeout: 30_000 })
+    await page.getByTestId('asset-name-change').click()
     await page.getByTestId('asset-name').fill('UI asset')
     await page.getByTestId('asset-type').selectOption({ index: 0 })
     await page.getByTestId('create-asset-confirm').click()

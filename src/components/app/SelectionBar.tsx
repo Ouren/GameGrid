@@ -3,11 +3,13 @@
 import { Alert, Button, Group, NativeSelect, Stack, Text, TextInput } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useState, useTransition } from 'react'
+import React, { useEffect, useRef, useState, useTransition } from 'react'
+
+import { sameNamedAsset } from '@/naming/assetFromFiles'
 
 import { compareHref } from './compareTargets'
 import { Hint } from './PageHeader'
-import { addVersionToAsset, createAssetFromFiles, listAssets } from './assetActions'
+import { addVersionToAsset, createAssetFromFiles, listAssets, suggestAssetFromFiles } from './assetActions'
 
 const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other']
 
@@ -18,23 +20,78 @@ const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animat
 export function SelectionBar({ selected, onClear }: { selected: number[]; onClear: () => void }) {
   const router = useRouter()
   const [mode, setMode] = useState<null | 'asset' | 'version'>(null)
+  // The name and type are filled from the selected files. The name is shown as text; changing it is a deliberate step.
   const [name, setName] = useState('')
   const [type, setType] = useState('other')
+  const [editingName, setEditingName] = useState(false)
+  const [typedName, setTypedName] = useState(false)
+  const [typedType, setTypedType] = useState(false)
+  const nameInput = useRef<HTMLInputElement>(null)
+  const changeButton = useRef<HTMLButtonElement>(null)
+  const focusing = useRef<'field' | 'button' | null>(null)
   const [assets, setAssets] = useState<{ id: number; name: string }[] | null>(null)
   const [assetId, setAssetId] = useState('')
   const [desc, setDesc] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad: boolean; href?: string } | null>(null)
   const [pending, start] = useTransition()
 
+  const key = selected.join(',')
+  // The focus follows the swap between the name as text and the field, so a keyboard user is not left on a button that went.
+  useEffect(() => {
+    if (focusing.current === 'field') nameInput.current?.focus()
+    if (focusing.current === 'button') changeButton.current?.focus()
+    focusing.current = null
+  }, [editingName])
+  // A new selection refills what the person has not typed themselves.
+  useEffect(() => {
+    if (mode !== 'asset' || !selected.length || (typedName && typedType)) return
+    let stale = false
+    void suggestAssetFromFiles(selected).then((s) => {
+      if (stale) return
+      if (!typedName) setName(s.name)
+      if (!typedType) setType(s.type)
+    })
+    return () => {
+      stale = true
+    }
+    // selected is read through its key: the parent passes a new array each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, key, typedName, typedType])
+
   if (selected.length === 0 && !msg) return null
 
-  const openVersion = () => {
+  const openAsset = () => {
+    setMode('asset')
+    setMsg(null)
+    setEditingName(false)
+    setTypedName(false)
+    setTypedType(false)
+    start(async () => {
+      const [list, s] = await Promise.all([listAssets(), suggestAssetFromFiles(selected)])
+      setAssets(list)
+      setName(s.name)
+      setType(s.type)
+    })
+  }
+
+  const openVersion = (preferred?: number) => {
     setMode('version')
     setMsg(null)
     start(async () => {
       const list = await listAssets()
       setAssets(list)
-      setAssetId(list[0] ? String(list[0].id) : '')
+      setAssetId(preferred && list.some((a) => a.id === preferred) ? String(preferred) : list[0] ? String(list[0].id) : '')
+    })
+  }
+
+  /** Back to what the files say, and the field closes. */
+  const useFilesName = () => {
+    focusing.current = 'button'
+    setEditingName(false)
+    setTypedName(false)
+    start(async () => {
+      const s = await suggestAssetFromFiles(selected)
+      setName(s.name)
     })
   }
 
@@ -60,6 +117,8 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
       else setMsg({ text: r.error, bad: true })
     })
 
+  const sameAsset = mode === 'asset' ? sameNamedAsset(assets ?? [], name) : undefined
+
   return (
     <Stack gap="xs" mb="sm" p="xs" data-testid="selection-bar" role="region" aria-label="Selected files" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4 }}>
       {selected.length > 0 ? (
@@ -67,10 +126,10 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
           <Text size="sm" fw={600} data-testid="selection-count" role="status">
             {selected.length} selected
           </Text>
-          <Button size="compact-sm" variant="default" onClick={() => { setMode('asset'); setMsg(null) }} aria-expanded={mode === 'asset'} data-testid="create-asset-open">
+          <Button size="compact-sm" variant="default" onClick={openAsset} aria-expanded={mode === 'asset'} data-testid="create-asset-open">
             Create asset…
           </Button>
-          <Button size="compact-sm" variant="default" onClick={openVersion} aria-expanded={mode === 'version'} data-testid="add-version-open">
+          <Button size="compact-sm" variant="default" onClick={() => openVersion()} aria-expanded={mode === 'version'} data-testid="add-version-open">
             Add as new version of…
           </Button>
           {selected.length === 2 ? (
@@ -84,7 +143,7 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
         </Group>
       ) : null}
 
-      {mode === 'asset' ? <Hint>This makes a new asset with the selected files as version 1.</Hint> : null}
+      {mode === 'asset' ? <Hint>This makes a new asset with the selected files as version 1. Its name and type come from the files.</Hint> : null}
       {mode === 'version' ? <Hint>The selected files become the chosen asset&rsquo;s next version. The version number is assigned for you.</Hint> : null}
 
       {mode === 'asset' ? (
@@ -95,13 +154,67 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
             createAsset()
           }}
         >
-          <Group align="flex-end" gap="xs">
-            <TextInput label="Asset name" data-testid="asset-name" value={name} maxLength={120} onChange={(e) => setName(e.currentTarget.value)} />
-            <NativeSelect label="Type" data-testid="asset-type" value={type} onChange={(e) => setType(e.currentTarget.value)} data={TYPES} />
-            <Button type="submit" loading={pending} disabled={!name.trim()} data-testid="create-asset-confirm">
-              Create
-            </Button>
-          </Group>
+          <Stack gap={6}>
+            <Group gap="xs" align="center">
+              <Text size="sm">Name:</Text>
+              {editingName ? (
+                <>
+                  <TextInput
+                    size="xs"
+                    aria-label="Asset name"
+                    data-testid="asset-name"
+                    value={name}
+                    maxLength={120}
+                    ref={nameInput}
+                    onChange={(e) => {
+                      setName(e.currentTarget.value)
+                      setTypedName(true)
+                    }}
+                  />
+                  <Button type="button" size="compact-sm" variant="subtle" data-testid="asset-name-reset" onClick={useFilesName}>
+                    {selected.length > 1 ? 'Use the files’ name' : 'Use the file’s name'}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Text size="sm" fw={600} data-testid="asset-name-shown" style={{ overflowWrap: 'anywhere' }}>
+                    {name || 'Reading the files…'}
+                  </Text>
+                  <Button type="button" size="compact-sm" variant="subtle" data-testid="asset-name-change" ref={changeButton} onClick={() => { focusing.current = 'field'; setEditingName(true) }}>
+                    Change name…
+                  </Button>
+                </>
+              )}
+            </Group>
+            {editingName ? <Hint>The asset’s name is what tasks, versions and GitHub’s Asset field show. Only change it if you are certain.</Hint> : null}
+            {sameAsset ? (
+              <Alert color="yellow" role="status" data-testid="asset-name-exists">
+                An asset named “{sameAsset.name}” already exists in this project.{' '}
+                <Link className="gg-link" href={`/assets/${sameAsset.id}`} data-testid="asset-name-exists-link">
+                  Open it
+                </Link>
+                . Did you mean to add these files to it?{' '}
+                <Button type="button" size="compact-sm" variant="default" data-testid="asset-name-exists-version" onClick={() => openVersion(sameAsset.id)}>
+                  Add as new version of “{sameAsset.name}”
+                </Button>
+              </Alert>
+            ) : null}
+            <Group align="flex-end" gap="xs">
+              <NativeSelect
+                label="Type"
+                data-testid="asset-type"
+                value={type}
+                onChange={(e) => {
+                  setType(e.currentTarget.value)
+                  setTypedType(true)
+                }}
+                data={TYPES}
+              />
+              <Button type="submit" loading={pending} disabled={!name.trim()} data-testid="create-asset-confirm">
+                Create
+              </Button>
+            </Group>
+          </Stack>
         </form>
       ) : null}
 
