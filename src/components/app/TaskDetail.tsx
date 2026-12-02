@@ -1,6 +1,6 @@
 'use client'
 
-import { Alert, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useEffect, useRef, useState } from 'react'
@@ -9,6 +9,7 @@ import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { FieldDef } from './CustomFieldsForm'
 import { searchFilesToAdd } from './assetActions'
 import { NewTaskLabel } from './NewTaskLabel'
+import { Checks } from './Checks'
 import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
@@ -26,7 +27,7 @@ const isSynced = (key: FieldKey): key is HybridField => key !== 'version' && key
 /** The Properties card's fields that live in a custom field of the tracker, in the order the card shows them. */
 const MISSING_ORDER: FieldKey[] = ['priority', 'startDate', 'dueDate', 'effort', 'asset']
 
-import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, safeColor, statusWord } from './tasksView'
+import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, statusWord } from './tasksView'
 
 const TITLE_MAX = 256
 
@@ -97,37 +98,6 @@ export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[], wa
     Object.assign(out, { project: d.projectId, milestone: null, labels: [] })
   }
   return out
-}
-
-function Checks({ legend, items, chosen, onChange, testId, color, emptyHint, disabled, footer }: { footer?: React.ReactNode; emptyHint?: React.ReactNode; legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean; disabled?: boolean }) {
-  return (
-    <fieldset data-testid={testId} disabled={disabled} style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
-      <legend style={{ fontSize: 14, fontWeight: 500 }}>{legend}</legend>
-      {items.length ? (
-        <Group gap="sm" style={{ maxHeight: 140, overflowY: 'auto' }}>
-          {items.map((i) => (
-            <Checkbox
-              key={i.id}
-              label={
-                <>
-                  {color ? <span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, marginRight: 4, background: safeColor(i.color) ?? 'transparent', border: '1px solid var(--mantine-color-default-border)' }} /> : null}
-                  {i.name}
-                </>
-              }
-              checked={chosen.includes(i.id)}
-              onChange={(e) => onChange(e.currentTarget.checked ? [...chosen, i.id] : chosen.filter((x) => x !== i.id))}
-            />
-          ))}
-        </Group>
-      ) : (
-        <>
-          <Text size="sm">None yet.</Text>
-          {emptyHint ? <Hint>{emptyHint}</Hint> : null}
-        </>
-      )}
-      {footer}
-    </fieldset>
-  )
 }
 
 const pick = (label: string, testId: string, value: number | null, items: Named[], onChange: (v: number | null) => void, error?: string) => (
