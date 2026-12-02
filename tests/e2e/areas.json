@@ -32,6 +32,7 @@
     { "when": ["src/app/(frontend)/files/*/quake-links/route.ts"], "tests": ["tests/int/quake-links.int.spec.ts"] },
     { "when": ["src/app/(frontend)/quake/palette/route.ts"], "tests": ["tests/int/quake-palette-choice.int.spec.ts"] },
     { "when": ["src/components/app/SettingsForm.tsx"], "tests": ["tests/int/quake-palette-settings.int.spec.ts", "tests/int/ui-app-version.int.spec.ts"] },
+    { "when": ["src/components/app/ProjectSelector.tsx"], "tests": ["tests/int/local-projects.int.spec.ts"] },
     { "when": ["src/preview/filePage.ts"], "tests": ["tests/int/quake-preview-source.int.spec.ts"] },
     { "when": ["src/components/preview/quake/QuakeMapViewer.tsx"], "tests": ["tests/int/quake-ui.int.spec.ts"] },
     { "when": ["src/app/**"], "tests": ["tests/int/server-page-file-access.int.spec.ts"] },
