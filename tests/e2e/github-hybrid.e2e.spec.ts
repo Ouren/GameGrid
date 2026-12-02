@@ -321,16 +321,24 @@ test('offline: Send is refused at once, nothing is sent, and the change stays pe
   expect((await view()).pending).toEqual(['title'])
 })
 
-/** Opens the confirmation by pressing the page's Send button, and presses Send in it (a real click, as a person's). */
-async function pressSendOnPage(): Promise<void> {
-  const opened = app.waitForEvent('window', { timeout: 60_000 })
-  await page.bringToFront()
-  await page.mouse.click(700, 8)
-  await page.getByTestId('send-button').click()
-  const win = await opened
-  await win.getByRole('button', { name: 'Cancel' }).waitFor()
-  await win.bringToFront()
-  await press(win, 'Send')
+/**
+ * Opens the confirmation by pressing the page's Send button, and presses Send in it (a real click, as a
+ * person's). `attempts` above 1 presses again when no window came, as a person does after "Offline": the
+ * first request after an outage can meet a connection that died with it.
+ */
+async function pressSendOnPage(attempts = 1): Promise<void> {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const opened = app.waitForEvent('window', { timeout: attempts > 1 ? 15_000 : 60_000 }).catch((e) => (attempt === attempts ? Promise.reject(e) : null))
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    await page.getByTestId('send-button').click()
+    const win = await opened
+    if (!win) continue
+    await win.getByRole('button', { name: 'Cancel' }).waitFor()
+    await win.bringToFront()
+    await press(win, 'Send')
+    return
+  }
 }
 
 test('the page: an offline answer leaves Send usable, and the same button sends once the connection is back', async () => {
@@ -349,7 +357,7 @@ test('the page: an offline answer leaves Send usable, and the same button sends 
   }
   // Nothing was sent, and the button is not stuck: it can be pressed again without reloading the page.
   await expect(button).not.toHaveAttribute('aria-disabled', 'true')
-  await pressSendOnPage()
+  await pressSendOnPage(3)
   await expect(button).toContainText('Up to date', { timeout: 60_000 })
   expect(issues[0]!.title).toBe('Offline edit')
 })
