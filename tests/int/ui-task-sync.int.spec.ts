@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { cannotWriteText } from '@/components/tasks/github/writeText'
 import { FieldNote } from '@/components/tasks/sync/FieldNote'
 import { SendButton } from '@/components/tasks/sync/SendButton'
-import { fieldSyncs, heldText, localNoteText, missingFieldKeys, missingFieldsText, sendButtonState, valueText } from '@/components/tasks/sync/syncView'
+import { fieldSyncs, heldText, liveNoticeText, unmatchedAssignees, unmatchedText, localNoteText, missingFieldKeys, missingFieldsText, sendButtonState, valueText } from '@/components/tasks/sync/syncView'
 import type { FieldKey, SendView } from '@/components/tasks/sync/syncView'
 
 const view = (over: Partial<SendView> = {}): SendView => ({ tracker: 'example-owner/example-repo', linked: true, online: true, phase: 'idle', pending: [], conflicts: [], ...over })
@@ -219,5 +219,40 @@ describe('Create on a task that cannot be written to now (signed out, no grant)'
     expect(s.summaryTitle).toContain('Settings, Connections, GitHub')
     expect(cannotWriteText('no-grant')).toContain('Allow it under Settings, Connections, GitHub')
     expect(cannotWriteText('grant-unknown')).toContain('couldn’t check')
+  })
+})
+
+describe('the notice of the last Send follows what is true now', () => {
+  const last = { held: [{ field: 'title' as const, why: 'conflict' as never }, { field: 'description' as const, why: 'cut' as const }], conflict: true }
+  it('drops a field that was settled and the conflict line, and is gone when none is left', () => {
+    const before = liveNoticeText(last, { pending: ['description'], conflicts: ['title'], held: [{ field: 'description' }] })
+    expect(before).toContain('GitHub changed some of these fields too')
+    expect(before).toContain('Description')
+    const after = liveNoticeText(last, { pending: ['description'], conflicts: [], held: [{ field: 'description' }] })
+    expect(after).not.toContain('GitHub changed')
+    expect(after).not.toContain('Title')
+    expect(after).toContain('Description')
+    expect(liveNoticeText(last, { pending: [], conflicts: [], held: [] })).toBeNull()
+  })
+})
+
+describe('what the button says when the only changes are held in GameGrid', () => {
+  it('says nothing is sent and what stays, quietly; "Up to date" only when nothing differs', () => {
+    const s = sendButtonState(view({ held: ['description'] }))
+    expect(s).toMatchObject({ kind: 'idle', inactive: true, text: 'Nothing to send · 1 change stays here', summaryTitle: 'Stays in GameGrid: Description' })
+    expect(sendButtonState(view({ held: ['description', 'effort'] })).text).toBe('Nothing to send · 2 changes stay here')
+    expect(sendButtonState(view()).text).toContain('Up to date')
+  })
+})
+
+describe('a ticked profile with no GitHub user', () => {
+  const fields = { assignees: { local: [{ profile: 1, name: 'Ouren', login: null }, { profile: 2, name: 'Sam', login: 'sam' }] } }
+  it('is named, whatever the state of the field', () => {
+    expect(unmatchedAssignees(fields)).toEqual(['Ouren'])
+    expect(unmatchedAssignees(undefined)).toEqual([])
+    expect(unmatchedAssignees({ assignees: { local: 'x' } })).toEqual([])
+    expect(unmatchedText(['Ouren'])).toBe('Ouren isn’t matched to a GitHub user, so this stays in GameGrid.')
+    expect(unmatchedText(['Ouren', 'Sam'])).toBe('Ouren and Sam aren’t matched to GitHub users, so they stay in GameGrid.')
+    expect(unmatchedText([])).toBeNull()
   })
 })

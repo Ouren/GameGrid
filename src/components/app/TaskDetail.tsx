@@ -16,7 +16,7 @@ import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailV
 import { BODY_READ_ONLY } from '../tasks/github/writeText'
 import { FieldNote } from '../tasks/sync/FieldNote'
 import { useTaskSync } from '../tasks/sync/TaskSync'
-import { FIELD_LABEL, missingFieldKeys, missingFieldsText } from '../tasks/sync/syncView'
+import { FIELD_LABEL, missingFieldKeys, missingFieldsText, unmatchedText } from '../tasks/sync/syncView'
 import type { FieldKey } from '../tasks/sync/syncView'
 import type { HybridField } from '@/tasks/sync/screenTypes'
 
@@ -352,6 +352,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const bodyLocked = sync.bodyLocked
   const issueUrl = sync.data?.item?.url
   const effortOptions = sync.optionsOf('effort')
+  const unmatchedLine = unmatchedText(sync.unmatched)
 
   return (
     <div className="gg-taskpage" role="group" aria-label="Task fields" data-testid="task-detail-form">
@@ -445,6 +446,11 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
               </Text>
             ) : null}
             {note('assignees')}
+            {unmatchedLine ? (
+              <p className="gg-fnote" data-testid="note-assignees-unmatched">
+                {unmatchedLine} Match them in <Link className="gg-link" href="/settings#h-gh">GitHub users and profiles</Link>.
+              </p>
+            ) : null}
           </div>
           {moved ? null : (
             <div className={tint('labels')}>

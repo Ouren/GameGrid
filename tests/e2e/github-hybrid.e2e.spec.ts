@@ -506,6 +506,19 @@ test('the page: the notice of a Send that sent nothing goes when something is ed
   await leaveTitleUnsent()
 })
 
+test('the page: a ticked profile with no GitHub user is named under Assignees, with a way to match it', async () => {
+  const profiles = (await getJson('/api/profiles?limit=1&depth=0&sort=id')) as { docs: { id: number; name: string }[] }
+  const profile = profiles.docs[0]!
+  expect(await patchTask({ title: 'Unmatched assignee', assignees: [profile.id] })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  await expect(page.getByTestId('send-button')).toContainText(`Send to ${REPO}`, { timeout: 30_000 }).catch(() => undefined)
+  const note = page.getByTestId('note-assignees-unmatched')
+  await expect(note).toContainText(`${profile.name} isn’t matched to a GitHub user, so this stays in GameGrid.`, { timeout: 30_000 })
+  await expect(note.getByRole('link', { name: 'GitHub users and profiles' })).toHaveAttribute('href', '/settings#h-gh')
+  expect(await patchTask({ assignees: [] })).toBe(200)
+  await leaveTitleUnsent()
+})
+
 test('the page: the save before a Send is slower than the 2 seconds main allows after a click, and the confirmation still opens (the click arms it first)', async () => {
   await postJson(page, '/api/task-labels', { project: projectId, name: 'slow-save' })
   expect(await patchTask({ title: 'Slow save then Send' })).toBe(200)
