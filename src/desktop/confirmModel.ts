@@ -125,8 +125,18 @@ function diffLines(before: string, after: string): DiffLine[] | undefined {
 /** The new text passed the checks, so writing out hidden characters changes nothing: a second layer. */
 const block = (label: string, text: string, current?: string): Block => ({ label, text: showInvisible(text), lines: text === '' ? 0 : text.split('\n').length, characters: text.length, ...(current === undefined ? {} : { current }) })
 
+/** The Issue Field values a write sets, one line each: the field's name, what it holds now (an update), and the new value. */
+function fieldsBlock(view: WriteView): Block[] {
+  const changes = view.fieldChanges ?? []
+  if (!changes.length) return []
+  const shown = (v: string | number | null) => (v === null ? '(not set)' : showInvisible(String(v)))
+  const lines = changes.map((c) => `${showInvisible(c.name)}: ${view.issue ? shown(c.from) + ' \u2192 ' : ''}${c.to === null ? '(clear)' : shown(c.to)}`)
+  return [block('Fields', lines.join('\n'))]
+}
+
 /** An update, field by field: what it sets, and what GitHub holds now. */
-function updateBlocks({ args, current, newLabels = [], milestoneTitle }: WriteView): Block[] {
+function updateBlocks(view: WriteView): Block[] {
+  const { args, current, newLabels = [], milestoneTitle } = view
   const u = args as unknown as WriteArgs<'issue.update'>
   const cur = (current ?? {}) as IssueSnapshot
   const shown = (s: string | undefined) => (s === undefined ? undefined : showInvisible(s))
@@ -147,6 +157,7 @@ function updateBlocks({ args, current, newLabels = [], milestoneTitle }: WriteVi
     const lines = [...u.assigneesAdd.map((l) => '+ ' + l), ...u.assigneesRemove.map((l) => '- ' + l)]
     out.push(block('Assignees', lines.join('\n'), cur.assignees?.map(showInvisible).join('\n')))
   }
+  out.push(...fieldsBlock(view))
   return out
 }
 
@@ -161,6 +172,7 @@ function blocksOf(view: WriteView): Block[] {
         block('Description', a.body!),
         block('Labels', a.labels!.map((l) => l + ((view.newLabels ?? []).includes(l) ? ' (new label)' : '')).join('\n')),
         block('Assignees', a.assignees!.join('\n')),
+        ...fieldsBlock(view),
       ]
     case 'issue.update':
       return updateBlocks(view)

@@ -323,6 +323,10 @@ export interface Applied {
   assignees?: string[]
   /** GitHub answered 2xx but the read-back failed: still sent, never retried; the values above may be missing. */
   unverified?: boolean
+  /** The Issue Field values the write set, by field id, as main read them after (null: not set). */
+  fields?: Record<string, string | number | null>
+  /** A create whose issue exists but whose field values were not sent or not confirmed: set them from the issue. */
+  fieldsUnsent?: boolean
 }
 
 /** Why nothing was sent: one closed list (§4). */

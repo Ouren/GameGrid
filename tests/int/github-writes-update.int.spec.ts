@@ -47,7 +47,7 @@ function update(h: WriteHarness, number: number, change: Change, snapshot?: Issu
   if (args.milestone !== undefined) expected.milestone = i.milestone === null ? null : (h.gh.repo.milestones.find((m) => m.number === i.milestone)?.title ?? null)
   if (args.labelsAdd.length || args.labelsRemove.length) expected.labels = [...i.labels]
   if (args.assigneesAdd.length || args.assigneesRemove.length) expected.assignees = [...i.assignees]
-  if (args.fields?.length) expected.fields = Object.fromEntries(args.fields.map((f) => [String(f.fieldId), null]))
+  if (args.fields?.length) expected.fields = Object.fromEntries(args.fields.map((f) => [String(f.fieldId), i.fields?.[String(f.fieldId)] ?? null]))
   return { accountId: ID, op: 'issue.update', args, expected: { snapshot: { ...expected, ...snapshot } } } as WriteRequest
 }
 const no = (reason: string) => ({ kind: 'not_sent', reason })
@@ -196,7 +196,7 @@ describe('refused before the window', () => {
   it.each([
     ['a milestone the repo does not have', { milestone: 99 }],
     ['a person who cannot be assigned', { assigneesAdd: ['stranger'] }],
-    ['Issue Field values, until they are built', { fields: [{ fieldId: 1, value: 'x' }] }],
+    ['an Issue Field the owner does not have', { fields: [{ fieldId: 1, value: 'x' }] }],
   ])('%s', async (_name, change) => {
     const h = await ready()
     expect(await h.writer.write(update(h, 1, change))).toEqual(no('invalid'))
