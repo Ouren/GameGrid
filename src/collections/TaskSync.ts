@@ -37,6 +37,12 @@ export const TaskConnections: CollectionConfig = {
      * connection, not the task: it outlives the task being deleted or moved while the window is open.
      */
     { name: 'pendingCreates', type: 'json', defaultValue: [] },
+    /**
+     * Issue Fields: `{ names: { stage, priority, startDate, dueDate, effort, asset }, defs: [{ id, name, type,
+     * options }], readAt }`. Names are which of the owner's fields each task field maps to (defaults Stage,
+     * Priority, Start date, Due date, Effort, Asset); `defs` the owner's definitions as last read.
+     */
+    { name: 'issueFields', type: 'json' },
     /** Per repo { etag, since, commentsEtag? }, owned by the provider. */
     { name: 'cursor', type: 'json', defaultValue: {} },
     { name: 'state', type: 'select', options: ['idle', 'polling', 'paused', 'needs-signin', 'error'], defaultValue: 'idle', required: true },
@@ -83,6 +89,11 @@ export const RemoteItems: CollectionConfig = {
     { name: 'labels', type: 'json' },
     { name: 'assignees', type: 'json' },
     { name: 'milestone', type: 'text' },
+    /**
+     * The issue's Issue Field values as the tracker returned them: `{ [fieldId]: { name, type, value } }`,
+     * value text, a number, a date or an option name. Read for linked items only; null when not read.
+     */
+    { name: 'fieldValues', type: 'json' },
     { name: 'url', type: 'text' },
     { name: 'remoteUpdatedAt', type: 'text' },
     { name: 'missing', type: 'checkbox', defaultValue: false },

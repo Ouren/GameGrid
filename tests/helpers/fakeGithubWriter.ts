@@ -106,6 +106,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
       if (f === 'milestone') out.milestone = issue.milestone ?? null
       if (f === 'labels') out.labels = [...(issue.labels ?? [])]
       if (f === 'assignees') out.assignees = [...(issue.assignees ?? [])]
+      if (f === 'fields') out.fields = Object.fromEntries((a.fields ?? []).map((x) => [String(x.fieldId), issue.fields?.[String(x.fieldId)] ?? null]))
     }
     return out
   }
@@ -186,6 +187,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
       issue.state = a.state.state
       issue.state_reason = a.state.stateReason ?? 'reopened'
     }
+    for (const f of a.fields ?? []) issue.fields = { ...(issue.fields ?? {}), [String(f.fieldId)]: f.value }
     if (a.milestone !== undefined) issue.milestone = a.milestone === null ? null : ((repo.milestones ?? []).find((m) => m.number === a.milestone)?.title ?? null)
     if (!repo.noPush) {
       for (const l of a.labelsAdd) {
@@ -230,7 +232,8 @@ export class FakeGithubWriter implements GitHubWriterLike {
     const findLabel = (name: unknown) => this.labelsOf(repo).find((x) => x.toLowerCase() === String(name).toLowerCase())
     if (req.op === 'issue.create') {
       const labels = a.labels as string[]
-      if (labels.some((l) => !findLabel(l))) return { kind: 'not_sent', reason: 'label-gone' }
+      // GitHub makes a label the repository lacks.
+      for (const l of labels) if (!findLabel(l) && repo.labels) repo.labels.push(l)
       const number = Math.max(0, ...repo.issues.map((i) => i.number)) + 1
       const issue: MockIssue = {
         number,
@@ -238,7 +241,8 @@ export class FakeGithubWriter implements GitHubWriterLike {
         body: a.body as string,
         state: 'open',
         // Without push access these are silently dropped.
-        labels: repo.noPush ? [] : labels.map((l) => findLabel(l)!),
+        labels: repo.noPush ? [] : labels.map((l) => findLabel(l) ?? l),
+        fields: Object.fromEntries(((a.fields as { fieldId: number; value: string | number | null }[] | undefined) ?? []).map((f) => [String(f.fieldId), f.value])),
         assignees: repo.noPush ? [] : (a.assignees as string[]).filter(canAssign),
         updated_at: this.now(),
       }

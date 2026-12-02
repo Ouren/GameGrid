@@ -120,6 +120,22 @@ export interface RepoPage {
  * for a write's `expected`, which main compares with its own raw read (design §4). Never
  * stored and never shown.
  */
+/** An Issue Field the tracker defines (GitHub Issue Fields, on the repository's owner). */
+export interface IssueFieldDef {
+  id: number
+  name: string
+  type: 'text' | 'date' | 'single_select' | 'multi_select' | 'number'
+  /** Option names of a select field, in the tracker's order. */
+  options: string[]
+}
+
+/** One Issue Field's value on an issue: text, a number, a date (YYYY-MM-DD) or an option name. */
+export interface IssueFieldValue {
+  name: string
+  type: IssueFieldDef['type']
+  value: string | number | null
+}
+
 export interface RawIssueFields {
   title: string
   body: string
@@ -129,6 +145,8 @@ export interface RawIssueFields {
   assignees: string[]
   /** The milestone's title, or null. */
   milestone?: string | null
+  /** Issue Field values by field id, as read with the issue (when read). */
+  fields?: Record<string, string | number | null>
 }
 
 export type GetResult = { item: RemoteItemData; raw?: RawIssueFields } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
@@ -200,6 +218,8 @@ export interface TrackerChanges {
   labelsRemove: string[]
   assigneesAdd: string[]
   assigneesRemove: string[]
+  /** Custom field values (GitHub Issue Fields): an option name, a date, text or a number; null clears it. */
+  fields?: { fieldId: number; value: string | number | null }[]
 }
 
 export type TrackerOutcome =
@@ -217,7 +237,10 @@ export interface TaskWriter {
   save(target: WriteTarget, edit: TrackerEdit, raw: RawIssueFields): Promise<TrackerOutcome>
   /** Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked out from. */
   send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields): Promise<TrackerOutcome>
-  create(target: WriteTarget, fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[] }): Promise<TrackerOutcome>
+  create(
+    target: WriteTarget,
+    fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[]; custom?: { fieldId: number; value: string | number | null }[] },
+  ): Promise<TrackerOutcome>
   requestGrant(accountId: string, repoIds: number[]): Promise<{ granted: boolean }>
   revoke(accountId: string, repoId?: number): Promise<void>
   /** A link to an item, or to the container's list of items (for "this may already exist"). */
@@ -241,6 +264,13 @@ export interface TaskProvider {
   assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
   /** The repo's milestones (open and closed), for sending a task's milestone by title. */
   milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
+  /**
+   * The signed-in person's own Issue Field definitions (a personal account's fields), or null when
+   * they can't be read (no permission, or not offered).
+   */
+  issueFieldDefs?(accountId: string): Promise<IssueFieldDef[] | null>
+  /** One issue's Issue Field values, by field id. Throws as other reads do. */
+  issueFieldValues?(accountId: string, fullName: string, number: number): Promise<Record<string, IssueFieldValue>>
   /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */
   appCanWriteIssues?(accountId: string): Promise<boolean | null>
 }

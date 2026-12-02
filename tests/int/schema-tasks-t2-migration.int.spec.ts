@@ -15,6 +15,7 @@ import { down as uniqueDown, up as uniqueUp } from '@/migrations/20261126_025651
 import { down as errorKindDown, up as errorKindUp } from '@/migrations/20261126_053213_task_links_error_kind'
 import { down as bodyDocDown, up as bodyDocUp } from '@/migrations/20261126_065515_remote_items_body_doc'
 import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
+import { down as hybridDown, up as hybridUp } from '@/migrations/20261202_054737_hybrid_tasks'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -194,6 +195,7 @@ describe('the tasks_t2 migration', () => {
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
     // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(hybridDown)
     await migrate(twoWayDown)
     await migrate(bodyDocDown)
     await migrate(errorKindDown)
@@ -201,7 +203,11 @@ describe('the tasks_t2 migration', () => {
     await migrate(down)
 
     const snapshot = async () => ({
-      tasks: await db().all(sql`SELECT * FROM tasks ORDER BY id`),
+      // T1's columns by name: a later migration adds others to tasks (start_date, effort), and a cached
+      // SELECT * would not see the change of shape.
+      tasks: await db().all(
+        sql`SELECT id, project_id, title, owner, status, asset_id, version_id, custom_fields, updated_at, created_at, description, description_text, priority, due_date, milestone_id, ref FROM tasks ORDER BY id`,
+      ),
       assigned: await db().all(sql`SELECT * FROM tasks_rels ORDER BY id`),
       notes: await db().all(sql`SELECT * FROM notes ORDER BY id`),
       targets: await db().all(sql`SELECT * FROM notes_rels ORDER BY id`),
@@ -230,7 +236,9 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    for (const [steps, check] of [[[up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp], atT2], [[twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down], atT1], [[up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp], atT2]] as const) {
+    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp]
+    const allDown = [hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
+    for (const [steps, check] of [[allUp, atT2], [allDown, atT1], [allUp, atT2]] as const) {
       for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)
       await check()
