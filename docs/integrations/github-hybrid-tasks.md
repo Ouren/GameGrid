@@ -2,6 +2,8 @@
 
 > **Status: built, on `main` (2026-12-02).** The owner's answers: only on Send; labels created, milestones local; Issue Fields found by configurable name (defaults Stage, Priority, Start date, Due date, Effort, Asset). Issue Field values are sent only once the owner's real test confirms GitHub's API ([github-writes-real-test.md](github-writes-real-test.md)). It replaces the 1.1 decision "online only, no offline outbox, nothing stored to send later" ([github-two-way-sync.md](github-two-way-sync.md), revision 7). Written by Task Tracking & Integrations. The task page and the floating Send button are UX/UI's; main's window and its checks are the GitHub Czar's.
 
+> **Decided since:** GitHub's built-in status replaces the Stage field in 1.1 ([github-status.md](github-status.md), not built yet). Comments are designed for 1.2 ([comments-sync.md](comments-sync.md)).
+
 The owner's direction (2026-12-02): no data entered twice; edits stored offline and synced online; fields with the same job merged; GitHub Issue Fields for GameGrid data that issues lack; one pinned **Send to GitHub** button on the task.
 
 ## 1. Fields: one set per task
