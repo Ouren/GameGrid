@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Group, NativeSelect, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
+import { Button, Checkbox, Group, NativeSelect, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { useDebouncedValue, useElementSize } from '@mantine/hooks'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import Link from 'next/link'
@@ -152,6 +152,7 @@ export function FileBrowser() {
   }, [dq, sp])
 
   const [total, setTotal] = useState<number | null>(null)
+  const [engineHidden, setEngineHidden] = useState(0)
   const [selected, setSelected] = useState<number[]>([])
   const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[] }>({ sources: [], dirs: [] })
   const [error, setError] = useState(false)
@@ -165,8 +166,8 @@ export function FileBrowser() {
   const { ref: sizeRef, width } = useElementSize()
 
   const query = useCallback(
-    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, offset: page * PAGE, limit: PAGE }),
-    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir],
+    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, showEngine: fb.showEngineFiles, offset: page * PAGE, limit: PAGE }),
+    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir, fb.showEngineFiles],
   )
 
   const fetchPage = useCallback(
@@ -179,6 +180,7 @@ export function FileBrowser() {
         if (g !== gen.current) return
         pages.current.set(page, res.rows)
         setTotal(res.total)
+        setEngineHidden(res.engineHidden)
         setGroups(res.groups)
         setError(false)
         bump()
@@ -198,8 +200,8 @@ export function FileBrowser() {
     asked.current = new Set()
     setActive(0)
     void fetchPage(0)
-    void browserTree().then(setTree).catch(() => undefined)
-  }, [fetchPage])
+    void browserTree({ showEngine: fb.showEngineFiles }).then(setTree).catch(() => undefined)
+  }, [fetchPage, fb.showEngineFiles])
 
   // Live updates (B7): file events refresh the list after a short quiet period, so a burst is one refresh.
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -212,7 +214,7 @@ export function FileBrowser() {
         pages.current = new Map()
         asked.current = new Set()
         void fetchPage(0)
-        void browserTree().then(setTree).catch(() => undefined)
+        void browserTree({ showEngine: fb.showEngineFiles }).then(setTree).catch(() => undefined)
         bump()
       })
     }, 750)
@@ -592,6 +594,15 @@ export function FileBrowser() {
             })
           }}
         />
+        <Tip label="Files the engine writes by itself, such as Godot .import and .uid or Unity .meta. Hidden, not removed.">
+          <Checkbox
+            size="sm"
+            label="Show engine files"
+            data-testid="files-show-engine"
+            checked={fb.showEngineFiles}
+            onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
+          />
+        </Tip>
         <Tip label="Reload the list now. It also updates when files change on disk.">
           <Button variant="default" onClick={refresh} data-testid="files-refresh">
             Refresh
@@ -606,6 +617,18 @@ export function FileBrowser() {
         {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
         {folder ? ' in the selected folder' : ''}. Code files are not listed.
       </Text>
+      <Group gap="xs" mb="xs" align="center" data-testid="files-engine">
+        {!fb.showEngineFiles && engineHidden > 0 ? (
+          <Group gap={4} role="status" data-testid="files-engine-hidden" data-count={engineHidden}>
+            <Text size="sm">
+              {engineHidden.toLocaleString('en-US')} engine file{engineHidden === 1 ? '' : 's'} hidden ·
+            </Text>
+            <Button variant="subtle" size="compact-sm" data-testid="files-engine-show" onClick={() => set('fileBrowser', { showEngineFiles: true })}>
+              Show
+            </Button>
+          </Group>
+        ) : null}
+      </Group>
 
       <div style={{ height: 'calc(100vh - 245px)', minHeight: 360 }}>
         {fb.showTree ? (

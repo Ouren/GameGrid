@@ -7,10 +7,14 @@
  */
 import type { Payload, Where } from 'payload'
 
+import { engineHiddenIds, loadEngineClassifier } from '../model/engineFiles'
+
 export const HISTORY_TYPES = ['added', 'changed', 'moved', 'removed', 'restored'] as const
 export type HistoryType = (typeof HISTORY_TYPES)[number]
 export const HISTORY_DEFAULT_LIMIT = 50
 export const HISTORY_MAX_LIMIT = 200
+/** With engine files hidden, how many pages one request looks through to fill a page. */
+const MAX_HIDE_ROUNDS = 20
 
 export interface HistoryEvent {
   id: number
@@ -144,14 +148,42 @@ export function handleRecentHistory(payload: Payload, req: Request): Promise<Res
       if (!Number.isFinite(ms)) throw new BadQuery('since must be an ISO date or time')
       where.push({ at: { greater_than_equal: new Date(ms).toISOString() } })
     }
-    where.push(...(await olderThan(payload, before)))
-    const { docs, nextBefore } = await findPage(payload, where, limit)
-    const ids = [...new Set(docs.map((d) => Number(d.fileRecordId)).filter(Number.isFinite))]
-    const files = ids.length
-      ? (await payload.find({ collection: 'files', where: { id: { in: ids } }, select: { name: true, relPath: true, status: true }, limit: 0, pagination: false, depth: 0 })).docs
-      : []
-    const byId = new Map(files.map((f) => [Number(f.id), { name: f.name!, relPath: f.relPath!, status: f.status! }]))
-    const events = docs.map((d): RecentEvent => ({ ...toEvent(d), sourceId: d.sourceId ?? null, file: byId.get(Number(d.fileRecordId)) ?? null }))
-    return json({ events, nextBefore } satisfies RecentPage)
+    // engine=hide leaves out the events of files an engine writes by itself (src/lib/engineFiles.ts).
+    // Without it every event is returned, so a client that does not know the switch sees no change.
+    const engine = q.get('engine')
+    if (engine !== null && engine !== 'hide' && engine !== 'show') throw new BadQuery('engine must be hide or show')
+    const classifier = engine === 'hide' ? await loadEngineClassifier(payload) : null
+
+    const out: RecentEvent[] = []
+    let cursor = before
+    let nextBefore: number | null = null
+    // A page that is mostly hidden events would come back short, so look further back, a few pages at most.
+    for (let round = 0; round < MAX_HIDE_ROUNDS; round++) {
+      const page = await findPage(payload, [...where, ...(await olderThan(payload, cursor))], limit)
+      const ids = [...new Set(page.docs.map((d) => Number(d.fileRecordId)).filter(Number.isFinite))]
+      const files = ids.length
+        ? (await payload.find({ collection: 'files', where: { id: { in: ids } }, select: { name: true, relPath: true, status: true, sourceId: true }, limit: 0, pagination: false, depth: 0 })).docs
+        : []
+      const byId = new Map(files.map((f) => [Number(f.id), { name: f.name!, relPath: f.relPath!, status: f.status! }]))
+      const hidden = classifier?.any
+        ? await engineHiddenIds(
+            payload,
+            files.map((f) => ({ id: f.id, sourceId: String(f.sourceId), relPath: String(f.relPath) })),
+            { classifier },
+          )
+        : new Set<string>()
+      for (const d of page.docs) {
+        if (hidden.has(String(d.fileRecordId))) continue
+        out.push({ ...toEvent(d), sourceId: d.sourceId ?? null, file: byId.get(Number(d.fileRecordId)) ?? null })
+      }
+      nextBefore = page.nextBefore
+      if (!classifier?.any || out.length >= limit || nextBefore === null) break
+      cursor = nextBefore
+    }
+    if (out.length > limit) {
+      out.length = limit
+      nextBefore = out[limit - 1].id // more events lie after the last one kept
+    }
+    return json({ events: out, nextBefore } satisfies RecentPage)
   })
 }

@@ -11,7 +11,8 @@ import { auditSignature, auditsMayChange, scanSignature } from '@/components/app
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { localDay } from '@/components/app/tasksView'
-import { currentProfileId, currentProject, projectHasFolders } from '@/components/app/serverHelpers'
+import { currentPrefs, currentProfileId, currentProject, projectHasFolders } from '@/components/app/serverHelpers'
+import { engineHiddenCounts, loadEngineClassifier } from '@/model'
 import config from '@/payload.config'
 import { getRuntimeStatus } from '@/runtime/state'
 import { myTasks } from '@/tasks/query'
@@ -37,6 +38,10 @@ export default async function OverviewPage() {
   // Taken before the counting: a scan that finishes while it runs then makes the page count again.
   const seen = scanSignature(getRuntimeStatus().sources)
   const sources = await payload.find({ collection: 'folder-sources', limit: 0, pagination: false, depth: 0 })
+  // Files an engine writes by itself (.import, .uid, Unity .meta ...) are left out of the counts unless
+  // the profile shows them; they stay indexed.
+  const showEngine = (await currentPrefs(payload)).fileBrowser.showEngineFiles
+  const classifier = showEngine ? null : await loadEngineClassifier(payload)
   const rows = await Promise.all(
     sources.docs.map(async (s) => {
       const counts = await Promise.all(
@@ -48,9 +53,11 @@ export default async function OverviewPage() {
           return r.totalDocs
         }),
       )
-      return { id: String(s.id), name: s.name, counts }
+      const hiddenByClass = classifier?.any ? await engineHiddenCounts(payload, String(s.id), { classifier }) : {}
+      return { id: String(s.id), name: s.name, counts: counts.map((n, i) => n - (hiddenByClass[CLASSES[i].value] ?? 0)), hidden: Object.values(hiddenByClass).reduce((a, b) => a + b, 0) }
     }),
   )
+  const engineHidden = rows.reduce((a, r) => a + r.hidden, 0)
 
   // The summary never stops the overview from showing.
   const project = await currentProject()
@@ -100,6 +107,13 @@ export default async function OverviewPage() {
           </TableTbody>
         </Table>
         <Hint>The numbers count files present on disk. Code files are only counted here: they are not listed in Files.</Hint>
+        {engineHidden > 0 ? (
+          <Hint>
+            <span data-testid="overview-engine-hidden" data-count={engineHidden}>
+              {engineHidden.toLocaleString('en-US')} engine file{engineHidden === 1 ? '' : 's'} (Godot .import and .uid, Unity .meta and Library) {engineHidden === 1 ? 'is' : 'are'} hidden from these numbers. Turn on Show engine files in Settings or Files to count them.
+            </span>
+          </Hint>
+        ) : null}
         </>
       )}
       {mine ? <div style={{ marginTop: 16 }}><MyTasksCard buckets={mine} /></div> : null}

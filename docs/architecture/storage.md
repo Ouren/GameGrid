@@ -77,7 +77,7 @@ Some callers import submodules directly instead of `index.ts` (for example `@/st
   - `MountedRoot` adds `caseSensitive`, `osPath`, `rootIdentity` and watch options.
   - `classify(rel)` takes no ignore callback and has no `ignored` class; ignored files never reach it.
   - The code list lives in `src/lib/codeFiles.ts`, not `classify-table.ts`. It adds `.qc`, `.qh`, `.hh` and `.hxx`.
-  - `DEFAULT_IGNORE` leaves out Unity `Library/`, `Temp/` and `Obj/` on purpose (comment in `ignore.ts`), and adds a `.git` file entry. Godot `*.import` sidecars are not special-cased; they index as `assetType: 'other'`.
+  - `DEFAULT_IGNORE` leaves out Unity `Library/`, `Temp/` and `Obj/` on purpose (comment in `ignore.ts`), and adds a `.git` file entry. Godot `*.import` sidecars index as `assetType: 'other'` and stay in the index; the app hides them (and Unity `.meta`, `Library/`) at query time, see [engine-files.md](engine-files.md).
   - There is no `Offline` or `TooLarge`-style error family. Not-present records give `FileNotFoundError`, oversize gives `FileTooLargeError`.
   - There is no `gamegrid-file://` protocol; bytes are served by HTTP routes (see `docs/contracts/step-7-preview.md` §2).
 - Differences from `docs/contracts/step-5-analysis.md` §1-2: `FileAccess.get()` throws `CodeFileExcludedError` / `FileNotFoundError` for a code or not-present record, and returns null only when no record exists. The contract shows `get` simply returning the doc. `resolveSiblings()` and `osPath()` are additions. `CacheStore` matches the contract, plus a key length cap and atomic writes.

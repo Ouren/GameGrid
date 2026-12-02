@@ -7,6 +7,7 @@ import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/
 import type { ModelSource } from '@/preview/types'
 import { mapFbxUri, mapGltfUri } from '@/preview/uri'
 
+import { fitBounds, isStaticClip } from './animationFit'
 import { loadObj, loadPly, loadStl, trackLoading, type LateTextures } from './loadSimpleModels'
 
 export type MeshSource = ModelSource
@@ -16,6 +17,10 @@ export interface Loaded {
   /** The loaded content inside `scene`: the root animations are bound to. */
   content: THREE.Object3D
   clips: THREE.AnimationClip[]
+  /** Per clip: nothing changes over its keys (one pose). Playing it can tip a model over, so it opens at rest. */
+  staticClips: boolean[]
+  /** Meshes left out of the camera and ground fit for being far out of scale with the rest. */
+  skippedInFit: string[]
   radius: number
   /** Nothing to draw (for example a skeleton-only FBX). */
   empty: boolean
@@ -39,7 +44,7 @@ export function disposeObject(root: THREE.Object3D): void {
 /** Puts the model on the ground at the origin so ground, grid, lights and shadows can be fixed in place. */
 function stage(content: THREE.Object3D, clips: THREE.AnimationClip[]): Loaded {
   content.updateMatrixWorld(true)
-  const box = new THREE.Box3().setFromObject(content)
+  const { box, skipped } = fitBounds(content)
   const root = new THREE.Group()
   root.add(content)
   let radius = 1
@@ -49,7 +54,7 @@ function stage(content: THREE.Object3D, clips: THREE.AnimationClip[]): Loaded {
     radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-3)
   }
   root.updateMatrixWorld(true)
-  return { scene: root, content, clips, radius, empty: !hasGeometry(content) }
+  return { scene: root, content, clips, staticClips: clips.map(isStaticClip), skippedInFit: skipped, radius, empty: !hasGeometry(content) }
 }
 
 /** Fetches the model through the app's own routes. Sub-resources go through the URI policy. */
@@ -93,7 +98,7 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
 
 /** Auto-fits the camera to the model bounds (a plain function: it mutates the three.js camera). */
 export function fitCamera(cam: THREE.PerspectiveCamera, scene: THREE.Object3D, controls: { target: THREE.Vector3; update(): void } | null): void {
-  const box = new THREE.Box3().setFromObject(scene)
+  const { box } = fitBounds(scene) // as drawn now, without a mesh far out of scale
   if (box.isEmpty()) return
   const size = box.getSize(new THREE.Vector3())
   const center = box.getCenter(new THREE.Vector3())

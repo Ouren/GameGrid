@@ -50,10 +50,12 @@ const fileBrowser = z
     sortKey: z.enum(SORT_KEYS).catch('name'),
     sortDir: z.enum(['asc', 'desc']).catch('asc'),
     showTree: z.boolean().catch(true),
+    /** Files the engine writes by itself (.import, .uid, Unity .meta ...) are left out unless this is on. Hidden, not removed. */
+    showEngineFiles: z.boolean().catch(false),
     /** Named browser views (contract §3): at most 50, names 1-60 characters, unique per profile. Invalid ones are dropped. */
     savedViews: z.unknown().optional().transform((v) => cleanViews(v)),
   })
-  .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true, savedViews: [] })
+  .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true, showEngineFiles: false, savedViews: [] })
 
 /** Keeps the valid rules with unique ids, at most 20 (the settings editor refuses a 21st; File IO refuses an over-limit save). */
 function cleanHighlights(raw: unknown): HighlightRule[] {

@@ -17,7 +17,7 @@ The in-process runtime: one indexer per folder source, the state the UI reads ab
 | `src/runtime/posters.ts` | `handlePostersPending()`, `handlePosterFailed()`, retry book-keeping, `POSTER_MAX_BYTES` | `/runtime/posters/pending`, `/runtime/posters/failed`, polled by `electron/main.ts` |
 | `src/runtime/focusState.ts` | What the user has open and on screen (`setFocusedFile()`, `setVisibleFiles()`, `getFocus()`) | `/runtime/focus` writes it; `posters.ts` reads it |
 | `src/runtime/logs.ts` | `readLogTail()`, `redactLine()`, `redactContext()`, the debug switch (`setDebugLogging()`, `debugLog()`, `debugState()`) | `/runtime/logs`, the root layout, Settings, `src/indexer`, `src/jobs/queue.ts`, `src/audits/run.ts` |
-| `src/runtime/history.ts` | `handleFileHistory()`, `handleRecentHistory()`: cursor pages over `file-events` | `/files/:id/history`, `/runtime/history`, `src/components/app/HistoryList.tsx` |
+| `src/runtime/history.ts` | `handleFileHistory()`, `handleRecentHistory()`: cursor pages over `file-events`; `?engine=hide` leaves out events of engine-written files ([engine-files.md](engine-files.md)) | `/files/:id/history`, `/runtime/history`, `src/components/app/HistoryList.tsx` |
 | `src/runtime/notices.ts` | `handleThirdPartyNotices()` | `/runtime/third-party-notices` |
 | `src/runtime/http.ts` | `assertSameOrigin()`: 403 unless `Origin` is present and its host equals `Host` | every write route (see [http-routes.md](http-routes.md)) |
 | `src/runtime/jsonRoute.ts` | `json()`, `readBody()` (capped), `HttpError`, `queryError()` (safe error replies) | `src/naming/http.ts`, `src/audits/http.ts`, `src/tasks/http.ts`, `src/tasks/httpSync.ts`, `src/preview/quakePaletteHttp.ts` |

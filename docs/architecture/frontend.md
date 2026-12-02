@@ -61,6 +61,7 @@ The Payload admin (`/admin`) is in the `(payload)` group, not in the nav.
 
 - **No paths in the UI.** Pages work with ids and root-relative paths. OS paths stay in Electron main (see [runtime.md](runtime.md), `/files/:id/os-path`).
 - **Code files are never listed or previewed.** The file browser server action skips them (`browserActions.tsx` header); the byte routes refuse them.
+- **Engine files are hidden by default, not dropped.** `browserQuery()` and `browserTree()` leave out files an engine writes by itself unless the profile's `fileBrowser.showEngineFiles` is on (the "Show engine files" checkbox under the filters, also in Settings). The page says how many it left out. See [engine-files.md](engine-files.md).
 - **No file system access here.** No page or component imports `fs`; file bytes come from the routes in [runtime.md](runtime.md). Enforced by `npm run check:fs-boundary`.
 - **One event stream per page**, because the server allows `MAX_SUBSCRIBERS` = 16 streams (comment in `useRuntimeEvents.tsx`).
 - **Preferences never block start-up**: if reading the profile fails, the layout falls back to defaults (`layout.tsx`).

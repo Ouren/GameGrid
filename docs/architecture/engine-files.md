@@ -1,0 +1,56 @@
+# Engine files (hidden, not dropped)
+
+Files a game engine writes by itself, such as Godot's `.import` and `.uid` or Unity's `.meta`, are left out of the Files list, its counts and search, the Overview numbers, Recent changes and audits. They stay in the index with their history, links, tags, tasks and versions. One switch brings them back. Checked against the code at commit 8c4513c plus this change (2026-12-02).
+
+## Main files and entry points
+
+| File | What it does | Who calls it |
+|---|---|---|
+| `src/lib/engineFiles.ts` | The rules, in one table (`ENGINE_FILE_RULES`, each with a `why`), the marker finder `engineMarker()` and `createEngineClassifier()`. Pure: names and locations only, no file is opened or parsed | `src/model/engineFiles.ts`, `browserActions.tsx`, `src/audits/run.ts` |
+| `src/model/engineFiles.ts` | `engineHiddenIds()`, `engineHiddenCounts()`, `loadEngineClassifier()`, `loadProtectedFileIds()`: the rules applied to the index, minus files with user work | the same, plus `src/runtime/history.ts` and the Overview page |
+| `src/prefs/schema.ts` | `fileBrowser.showEngineFiles`, a boolean, default `false`, kept on the profile | `FileBrowser.tsx`, `SettingsForm.tsx`, `RecentChanges.tsx`, the Overview page |
+
+## The rules
+
+A rule applies only to files inside an engine's project folder, which is the folder of that engine's marker file in the index: `project.godot` for Godot, `ProjectSettings/ProjectVersion.txt` for Unity. A `.meta` or a `Library/` folder anywhere else is an ordinary file. Matching ignores case and works at any depth, so a project nested in a folder, or two projects in one source, both work.
+
+| Rule | Where | Why |
+|---|---|---|
+| `godot-import` | any `*.import` in a Godot project | Godot writes an import record beside every imported file |
+| `godot-uid` | any `*.uid` in a Godot project | Godot writes a resource id sidecar |
+| `unity-meta` | `*.meta` under `Assets/` or `Packages/` of a Unity project | Unity writes guid and import settings beside every asset |
+| `unity-library`, `unity-temp`, `unity-obj` | the first folder level of a Unity project: `Library/`, `Temp/`, `obj/` | import cache, scratch folder, C# build output |
+
+Not listed on purpose:
+
+- Godot's `.godot/` and Unreal's `Intermediate/`, `Saved/`, `DerivedDataCache/`, `Binaries/` are already kept out of the index by `DEFAULT_IGNORE` (`src/storage/ignore.ts`), so they never need hiding.
+- GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache), so it has no rule **(unverified against every GameMaker version)**.
+- Content files (`.tscn`, `.tres`, `.asset`, `.prefab`, `.unity`, `.mat`) are never matched.
+
+## What stays visible
+
+A matching file is **not** hidden when something of the user's is attached to it: a task, an asset or a version holds it, a version uses it as a thumbnail, or a manual tag was added to it (`loadProtectedFileIds()`). Derived tags do not count.
+
+## How data flows
+
+1. **Files list.** `browserActions.tsx` `loadRows()` builds the classifier from the rows it already holds (markers are among them, so no extra query) and keeps a set of hidden ids beside the cached rows. `browserQuery()` runs search, folder and stacked filters over all rows, then removes hidden ones and returns `engineHidden`, the number it left out. `browserTree()` leaves them out of the folder counts. `showEngine: true` skips the removal.
+2. **Overview.** For each source it subtracts `engineHiddenCounts()` from the class counts and shows how many it left out. It reads the profile's switch on the server.
+3. **Recent changes.** `GET /runtime/history?engine=hide` leaves out events of engine files. The page sends it unless the switch is on. Without the parameter every event is returned, so other clients see no change. A page that would come back short is filled from older events, up to 20 pages.
+4. **Audits.** `loadFiles()` in `src/audits/run.ts` drops engine files before any audit sees the list. Audits run for the project, not for a profile, so the profile's switch does not apply to them **(decision to confirm)**.
+
+## Invariants and limits
+
+- Nothing here writes: no record, tag or link is changed, and the indexer is untouched.
+- The result is computed at query time, so adding a `project.godot` hides its `.import` files at once and removing it shows them again. There is no stored class and no migration.
+- The Files list reads the rows once per two seconds; a task attached to an engine file shows within that time.
+- Pickers that attach files (version files, asset files) still list everything, so an engine file can be attached.
+
+## How it is tested
+
+- `tests/int/engine-files.int.spec.ts`: the rules, the exceptions, the list, search, tree, history paging and the guarantee that the records stay.
+- E2E (written, run by the lead's batch gate): `tests/e2e/engine-files.e2e.spec.ts`.
+
+## Known gaps
+
+- Per project is not supported; the switch is per profile.
+- Saved views do not store the switch.
