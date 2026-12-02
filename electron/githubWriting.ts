@@ -49,5 +49,6 @@ export function createGithubWriting(deps: GithubWritingDeps): GithubWriter {
     inputRecently: deps.inputRecently,
     e2e: deps.e2e,
     fieldWrites: deps.fieldWrites,
+    log: (line) => console.warn(line),
   })
 }

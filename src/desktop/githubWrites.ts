@@ -119,6 +119,8 @@ export interface GithubWriterDeps {
   maxBytes?: number
   /** Waits between the calls of one update. */
   sleep?: (ms: number) => Promise<void>
+  /** One plain line for main's log when something unexpected stops a write: a fixed cause only, never a token, a name or any GitHub text. */
+  log?: (line: string) => void
 }
 
 export interface GithubWriter extends GitHubWriterLike {
@@ -431,10 +433,24 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     return { status: out.status, json: out.status === 200 ? parseJson(out.text) : undefined }
   }
 
+  /** Said once to main's log; a failing log never changes the answer. */
+  function diagnose(cause: string): void {
+    try {
+      deps.log?.(`github write not sent: ${cause}`)
+    } catch {
+      // the answer stands
+    }
+  }
+
   function readFailure(status: number, missing: NotSentReason = 'no-permission'): Stop {
     if (status >= 300 && status < 400) return stop('moved')
     if (status === 404 || status === 410) return stop(missing)
     if (status === 403) return stop('no-permission')
+    // GitHub answered, but not in a way main can use (a reply it can't read, or a refusal it didn't expect): not "offline".
+    if (status >= 200 && status < 500 && status !== 408 && status !== 429) {
+      diagnose(`a ${status} reply main could not use`)
+      return stop('invalid')
+    }
     return stop('offline')
   }
 
@@ -994,7 +1010,10 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           // Nothing below throws a Stop once a fetch of the write has started.
           if (e instanceof Stop) return e.outcome
           if (job.sending) return { kind: 'unknown' }
-          return notSent(e instanceof GitHubError && e.kind === 'store_unavailable' ? 'stopped' : 'offline')
+          // Only a failure to reach GitHub is "offline". Anything else that went wrong before the write says what it was.
+          const kind = e instanceof GitHubError ? e.kind : undefined
+          diagnose(`unexpected ${e instanceof Error ? e.name : typeof e}${kind ? ` (${kind})` : ''}`)
+          return notSent(kind === 'store_unavailable' ? 'stopped' : kind === 'unauthorized' ? 'signed-out' : kind === 'network' ? 'offline' : 'invalid')
         }
       })
     },
