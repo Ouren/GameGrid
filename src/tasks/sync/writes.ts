@@ -1,35 +1,24 @@
 /**
- * Issue writes from the server (docs/integrations/github-two-way-sync.md, revision 7, §2–§4), through the
- * tracker-neutral TaskWriter (src/tasks/providers/types.ts; GitHub's is providers/githubWriter.ts, and
- * docs/integrations/adding-a-tracker.md says what another tracker provides). Online only, one write at a
- * time, each confirmed by the person in main's window: nothing is queued or resent. Server only.
+ * Issue writes from the server (docs/integrations/github-hybrid-tasks.md), through the tracker-neutral
+ * TaskWriter (src/tasks/providers/types.ts; GitHub's is providers/githubWriter.ts, and
+ * docs/integrations/adding-a-tracker.md says what another tracker provides). Server only.
  *
- * One save:
- *  1. Checks with no network: the task is linked, edits are on for its connection, this copy can write,
- *     and a description is editable.
- *  2. GameGrid reads the issue (the provider, outside any transaction). If the field no longer holds
- *     the value the person edited from (as shown, so the mirror's cleaned value), that is a conflict:
- *     both values go back to the page and nothing is sent.
- *  3. Main's write, with `expected` from GitHub's raw read (main compares raw values). The call waits
- *     for the person, up to 10 minutes (main's window).
- *  4. Main's answer. Sent: GitHub's replaced value goes to the change log (source 'sent', restorable),
- *     and the issue is read again into the mirror and onto the task, which follows GitHub. A task
- *     deleted, moved or unlinked while the window was open gets nothing (refreshItem finds no link).
- *     Lost (unknown): the same read shows what GitHub holds now; the person's value stays in the form
- *     and in the change log. Never resent by itself.
+ * One task, one issue: a linked task's fields are edited locally, at any time, and sent only when the
+ * person presses Send (sendTask): every unsent change in one confirmation in main's window, after a
+ * fresh read that holds a field changed on both sides as a conflict (resolveConflict). After any answer
+ * the issue is read again, so what didn't land is still unsent; nothing is queued or resent by itself.
+ * An unlinked task's Send creates its issue (createIssue), with a marker until it is linked.
  */
-import { createHash } from 'node:crypto'
-
 import type { Payload } from 'payload'
 
 import type { NoteDoc } from '../../model/noteBody'
 import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
-import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerChanges, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
+import { ProviderError, type BrokerAccount, type RawIssueFields, type TaskProvider, type TaskWriter, type TrackerChanges, type TrackerNotSentReason } from '../providers/types'
 import { inTransaction } from '../../model/tx'
 import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, type SyncField } from './hybrid'
 import { idOf, idsOf } from '../validate'
 import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
-import type { HeldWhy, SaveAnswer, SendAnswer, SideValue, TaskSyncView } from './screenTypes'
+import type { HeldWhy, SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
 
 export interface WriteDeps {
   payload: Payload
@@ -39,16 +28,6 @@ export interface WriteDeps {
   accounts?: () => Promise<BrokerAccount[]>
   now?: () => Date
 }
-
-/**
- * One edit of a linked task's issue, with the value the person edited from (as the page showed it).
- * For a description that is bodyHash() of the mirror's Markdown: GitHub's raw text never goes to the page.
- */
-export type FieldEdit =
-  | { field: 'title'; value: string; began: string }
-  | { field: 'body'; value: NoteDoc | null; began: string }
-  | { field: 'state'; value: 'open' | 'closed'; reason?: 'completed' | 'not_planned'; began: { state: 'open' | 'closed'; stateReason: string | null } }
-  | { field: 'labels' | 'assignees'; element: string; present: boolean; began: boolean }
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -68,49 +47,6 @@ function readFailure(e: unknown): SaveAnswer {
     if (e.kind === 'forbidden') return notSent('no-permission')
   }
   return notSent('offline')
-}
-
-/** What a page holds for a description it edits from: a hash of the mirror's Markdown, never the text. */
-export const bodyHash = (markdown: string): string => createHash('sha256').update(String(markdown ?? '')).digest('hex')
-
-/** The field as the mirror shows it (cleaned): what the page's `began` is compared with. */
-function shownValue(edit: FieldEdit, item: RemoteItemData): unknown {
-  switch (edit.field) {
-    case 'title':
-      return item.title
-    case 'body':
-      return bodyHash(item.bodyMarkdown)
-    case 'state':
-      return { state: item.state, stateReason: item.state === 'closed' ? (item.stateReason ?? 'completed') : null }
-    default: {
-      const list = edit.field === 'labels' ? item.labels : item.assignees
-      return list.some((x) => fold(x) === fold(edit.element))
-    }
-  }
-}
-
-const beganValue = (edit: FieldEdit): unknown => (edit.field === 'state' ? { state: edit.began.state, stateReason: edit.began.state === 'closed' ? (edit.began.stateReason ?? 'completed') : null } : edit.began)
-
-function sideOf(edit: FieldEdit, v: unknown): SideValue {
-  if (edit.field === 'labels' || edit.field === 'assignees') return { kind: 'present', present: Boolean(v) }
-  if (edit.field === 'state') {
-    const s = v as { state: 'open' | 'closed'; stateReason: string | null }
-    return { kind: 'state', state: s.state, stateReason: (s.stateReason ?? null) as 'completed' | 'not_planned' | 'duplicate' | null }
-  }
-  return { kind: 'text', text: String(v ?? '') }
-}
-
-function mineOf(edit: FieldEdit): SideValue {
-  switch (edit.field) {
-    case 'title':
-      return { kind: 'text', text: edit.value }
-    case 'body':
-      return { kind: 'text', text: docToMarkdown(edit.value) }
-    case 'state':
-      return { kind: 'state', state: edit.value, stateReason: edit.value === 'closed' ? (edit.reason ?? 'completed') : null }
-    default:
-      return { kind: 'present', present: edit.present }
-  }
 }
 
 /**
@@ -151,90 +87,6 @@ async function linkedIssue(deps: WriteDeps, taskId: number) {
   if (!item || !conn) return null
   const repo = reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
   return { link, item, conn, repo }
-}
-
-/** The edit as the tracker writes it: without the value it was edited from (the writer takes that from the raw read). */
-function trackerEdit(edit: FieldEdit): TrackerEdit {
-  switch (edit.field) {
-    case 'title':
-      return { field: 'title', value: edit.value }
-    case 'body':
-      return { field: 'body', value: edit.value }
-    case 'state':
-      return { field: 'state', value: edit.value, ...(edit.reason ? { reason: edit.reason } : {}) }
-    default:
-      return { field: edit.field, element: edit.element, present: edit.present }
-  }
-}
-
-/** Saves one edit of a linked task's issue through main's window. Never throws for the tracker's or main's answers. */
-export async function saveField(deps: WriteDeps, taskId: number, edit: FieldEdit, profileId: number | null = null): Promise<SaveAnswer> {
-  const { payload, provider, writer } = deps
-  const where = await linkedIssue(deps, taskId)
-  if (!where) return notSent('not-found')
-  const { conn, item } = where
-  if (conn.mode !== 'two-way') return notSent('no-grant')
-  if (!writer) return notSent('stopped')
-  if (!where.repo || where.repo.noGrant) return notSent('no-grant')
-  if (edit.field === 'body' && !bodyEditable(item).ok) return notSent('invalid')
-
-  // GameGrid's read: has GitHub changed since the edit began?
-  let fresh: { item: RemoteItemData; raw?: RawIssueFields }
-  try {
-    const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
-    if ('missing' in got) return notSent(got.reason === 'moved' ? 'moved' : 'not-found')
-    fresh = got
-  } catch (e) {
-    return readFailure(e)
-  }
-  if (!fresh.raw) return notSent('offline')
-  // GitHub's description has grown past what GameGrid reads in full: sending ours would replace text it never showed.
-  if (edit.field === 'body' && fresh.item.bodyTruncated !== false) {
-    await refresh(deps, conn.id, String(item.repo), Number(item.number))
-    return notSent('too-long')
-  }
-  const now = shownValue(edit, fresh.item)
-  const element = 'element' in edit ? { element: edit.element } : {}
-  if (JSON.stringify(now) !== JSON.stringify(beganValue(edit))) {
-    return { kind: 'conflict', field: edit.field, ...element, mine: mineOf(edit), github: sideOf(edit, edit.field === 'body' ? fresh.item.bodyMarkdown : now) }
-  }
-
-  const outcome = await writer.save({ accountId: String(conn.accountId), repo: where.repo.fullName, repoId: where.repo.repoId, number: Number(item.number) }, trackerEdit(edit), fresh.raw)
-  const target = `remote:${edit.field}${'element' in edit ? `:${fold(edit.element)}` : ''}`
-
-  switch (outcome.kind) {
-    case 'conflict':
-      return { kind: 'conflict', field: edit.field, ...element, mine: mineOf(edit), github: sideOf(edit, outcome.current) }
-    case 'not_sent':
-      return notSent(outcome.reason, outcome.retryAt)
-    case 'saved': {
-      await logSent(payload, taskId, target, outcome.before === null || outcome.before === undefined ? { unknown: true } : { value: outcome.before }, { value: mineOf(edit) }, profileId)
-      const after = await refresh(deps, conn.id, String(item.repo), Number(item.number))
-      const github = after ? sideOf(edit, edit.field === 'body' ? itemData(after).bodyMarkdown : shownValue(edit, itemData(after))) : mineOf(edit)
-      // GitHub dropped part of it (no push access drops labels and assignees). A description is compared by
-      // its text as sent, which GitHub keeps; formatting differences are not a partial apply.
-      const partly = after && edit.field !== 'body' && JSON.stringify(github) !== JSON.stringify(mineOf(edit)) ? [edit.field] : undefined
-      return { kind: 'saved', github: { [edit.field]: github }, ...(partly ? { partly } : {}) }
-    }
-    case 'unknown': {
-      // The person's value is kept, restorable; the task shows what GitHub holds now.
-      await logSent(payload, taskId, `${target}:unsure`, null, { value: mineOf(edit) }, profileId)
-      const after = await refresh(deps, conn.id, String(item.repo), Number(item.number))
-      return { kind: 'unknown', ...(after ? { github: sideOf(edit, edit.field === 'body' ? itemData(after).bodyMarkdown : shownValue(edit, itemData(after))) } : {}) }
-    }
-  }
-}
-
-/** The mirror row as RemoteItemData-shaped values (the fields shownValue reads). */
-function itemData(row: Doc): RemoteItemData {
-  return {
-    title: String(row.title ?? ''),
-    bodyMarkdown: String(row.bodyMarkdown ?? ''),
-    state: row.state === 'closed' ? 'closed' : 'open',
-    stateReason: (row.stateReason as string | null) ?? null,
-    labels: Array.isArray(row.labels) ? (row.labels as string[]) : [],
-    assignees: Array.isArray(row.assignees) ? (row.assignees as string[]) : [],
-  } as RemoteItemData
 }
 
 /** The issue read again after a write; null when it couldn't be read or stored (the next sync brings it). */
@@ -412,24 +264,6 @@ export async function revokeFor(deps: WriteDeps, conn: Doc, repoIds: number[]): 
     if (stillUsed.has(repoId)) continue
     await writer.revoke(String(conn.accountId), repoId).catch(() => undefined)
   }
-}
-
-/**
- * The conflict prompt's "use theirs" (§3.2; Use GitHub's): the person's value is kept in the change log,
- * restorable, and the task takes what the tracker holds now.
- */
-export async function useRemote(deps: WriteDeps, taskId: number, field: string, element: string | undefined, mine: SideValue, profileId: number | null = null): Promise<SaveAnswer> {
-  const where = await linkedIssue(deps, taskId)
-  if (!where) return notSent('not-found')
-  await logSent(deps.payload, taskId, `remote:${field}${element ? `:${fold(element)}` : ''}:mine-kept`, null, { value: mine }, profileId)
-  let result: Awaited<ReturnType<typeof refreshItem>>
-  try {
-    result = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, where.conn.id, String(where.item.repo), Number(where.item.number))
-  } catch (e) {
-    return readFailure(e)
-  }
-  if (result && 'item' in result) return { kind: 'saved', github: {} }
-  return notSent(result && 'missing' in result ? 'not-found' : 'offline')
 }
 
 // ---- one task, one issue: Send, the conflict choice and the view (github-hybrid-tasks.md) -------------

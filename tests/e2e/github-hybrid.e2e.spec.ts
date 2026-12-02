@@ -320,3 +320,26 @@ test('offline: Send is refused at once, nothing is sent, and the change stays pe
   expect(changing()).toHaveLength(before)
   expect((await view()).pending).toEqual(['title'])
 })
+
+test('the setup check reads the App’s Issues permission, the repo’s visibility and push access', async () => {
+  expect(await getJson(`/runtime/task-connections/${connectionId}/check`)).toMatchObject({ issuesWrite: true, repos: [{ fullName: REPO, visibility: 'private', push: true }], canWrite: true })
+})
+
+test('an unlinked task: Send creates its issue and links it; a create whose answer is lost warns before it can be sent again', async () => {
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Wall jump' })
+  const fresh = Number((made.body.doc as { id: number }).id)
+  const number = issues.length + 1
+  expect(await send(`/runtime/tasks/${fresh}/github/send`, { repo: REPO })).toMatchObject({ kind: 'sent', issue: { number, url: `${WEB}/${REPO}/issues/${number}` } })
+  expect(((await getJson(`/runtime/tasks/${fresh}/github`)) as { item: { number: number } | null }).item).toMatchObject({ number })
+
+  const lost = Number(((await postJson(page, '/api/tasks', { project: projectId, title: 'Ledge grab' })).body.doc as { id: number }).id)
+  dropNext = true
+  expect(await send(`/runtime/tasks/${lost}/github/send`, { repo: REPO })).toMatchObject({ kind: 'unknown', create: { issuesUrl: `${WEB}/${REPO}/issues` } })
+  const count = issues.length // it did land
+  // The next Send of that task warns, and opens no window.
+  const windows = app.windows().length
+  await clickThenStart('POST', `/runtime/tasks/${lost}/github/send`, { repo: REPO })
+  expect((await answer()).body).toMatchObject({ kind: 'unknown', create: { issuesUrl: `${WEB}/${REPO}/issues` } })
+  expect(app.windows()).toHaveLength(windows)
+  expect(issues).toHaveLength(count)
+})

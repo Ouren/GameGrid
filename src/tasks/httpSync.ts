@@ -20,8 +20,8 @@ import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
 import { contextFor, customToSend, optionsOf, shownLocal, SYNC_FIELDS } from './sync/hybrid'
 import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
-import { bodyEditable, bodyHash, createIssue, grantAdded, resolveConflict, revokeFor, saveField, sendTask, setEdits, syncView, useRemote, type FieldEdit, type WriteDeps } from './sync/writes'
-import type { AssignableAnswer, SideValue } from './sync/screenTypes'
+import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, type WriteDeps } from './sync/writes'
+import type { AssignableAnswer } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -395,7 +395,7 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
     const commits = await commitsForTask(payload, taskId)
     if (!link) {
       const writes = await createView(payload, task as unknown as Doc)
-      return json({ link: null, item: null, pulls: [], commits, willClose: [], writes, sync: writes ? await createSyncView(payload, task as unknown as Doc, writes) : null })
+      return json({ link: null, item: null, pulls: [], commits, willClose: [], sync: writes ? await createSyncView(payload, task as unknown as Doc, writes) : null })
     }
     const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
     const pulls = await pullsForTask(payload, taskId)
@@ -415,8 +415,6 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
         missing: Boolean(item.missing),
         body: mirrorBodyDoc(item),
       },
-      // A pull request is read, never written: no edit section.
-      writes: item && item.kind !== 'pull' ? await writesView(payload, link, item) : null,
       // One task, one issue: the fields not in step, for the Send button.
       sync: item ? await syncView(payload, getTaskSyncRuntime()?.writer, link, item) : null,
       pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
@@ -432,28 +430,6 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
 function writeDeps(payload: Payload): WriteDeps {
   const rt = runtime()
   return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
-}
-
-/** What the task page needs to edit a linked issue: whether it can, and the values it edits from. */
-async function writesView(payload: Payload, link: Doc, item: Doc) {
-  const conn = await connection(payload, Number(link.connection)).catch(() => null)
-  const rt = getTaskSyncRuntime()
-  const repo = conn ? reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase()) : undefined
-  // A repo added since edits were on waits for its grant.
-  const why = !conn || conn.mode !== 'two-way' || !repo || repo.noGrant ? 'no-grant' : !rt?.writer ? 'stopped' : null
-  const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x)) : [])
-  return {
-    canWrite: why ? { ok: false, why } : { ok: true },
-    bodyEditable: bodyEditable(item),
-    // The values an edit starts from: as shown, and for a description a hash of it (never its text).
-    began: {
-      title: cleanOneLine(String(item.title ?? ''), 256),
-      body: bodyHash(String(item.bodyMarkdown ?? '')),
-      state: { state: item.state === 'closed' ? 'closed' : 'open', stateReason: item.state === 'closed' ? cleanOneLine(String(item.stateReason ?? ''), 40) || 'completed' : null },
-      labels: list(item.labels).map((x) => cleanOneLine(x, 50)),
-      assignees: list(item.assignees).map((x) => cleanOneLine(x, 39)),
-    },
-  }
 }
 
 /** For an unlinked task: whether it can be created on GitHub, and a create left unanswered (§3.4). */
@@ -497,33 +473,7 @@ async function createView(payload: Payload, task: Doc) {
   }
 }
 
-const FIELDS = new Set(['title', 'body', 'state', 'labels', 'assignees'])
-
-/** A page's edit, checked strictly: the contract checks the values again before main sees them. */
-function parseEdit(v: unknown): FieldEdit {
-  if (!isObj(v) || typeof v.field !== 'string' || !FIELDS.has(v.field)) throw new HttpError('expected { field, value, began }')
-  switch (v.field) {
-    case 'title':
-      if (typeof v.value !== 'string' || typeof v.began !== 'string') throw new HttpError('a title is text')
-      return { field: 'title', value: v.value, began: v.began }
-    case 'body':
-      if ((v.value !== null && !isObj(v.value)) || typeof v.began !== 'string') throw new HttpError('a description is a document')
-      return { field: 'body', value: v.value as never, began: v.began }
-    case 'state': {
-      const b = v.began
-      if ((v.value !== 'open' && v.value !== 'closed') || !isObj(b) || (b.state !== 'open' && b.state !== 'closed')) throw new HttpError('a state is open or closed')
-      if (v.reason !== undefined && v.reason !== 'completed' && v.reason !== 'not_planned') throw new HttpError('a close is completed or not planned')
-      return { field: 'state', value: v.value, reason: v.reason === 'not_planned' ? 'not_planned' : 'completed', began: { state: b.state, stateReason: typeof b.stateReason === 'string' ? b.stateReason : null } }
-    }
-    default:
-      if (typeof v.element !== 'string' || typeof v.present !== 'boolean' || typeof v.began !== 'boolean') throw new HttpError('expected { element, present, began }')
-      if (v.field === 'assignees' && !LOGIN.test(v.element)) throw new HttpError('not a GitHub login')
-      return { field: v.field as 'labels' | 'assignees', element: v.element, present: v.present, began: v.began }
-  }
-}
-
-/** POST /runtime/tasks/:id/github/save — one edit of the linked issue, confirmed in main's window (waits up to 10 minutes). */
-const HYBRID_FIELDS = new Set(['title', 'description', 'state', 'assignees', 'labels', 'milestone'])
+const HYBRID_FIELDS: ReadonlySet<string> = new Set(SYNC_FIELDS)
 
 /** POST /runtime/tasks/:id/github/send — { repo?, anyway?, closeReason? }: every unsent change, in one confirmation (github-hybrid-tasks.md). */
 export function handleGithubSend(payload: Payload, rawId: string, req: Request): Promise<Response> {
@@ -557,53 +507,6 @@ export function handleGithubResolve(payload: Payload, rawId: string, req: Reques
     const done = await resolveConflict(writeDeps(payload), taskId, body.field as never, body.choice, await profileId(payload, req))
     if (!done.ok) throw new HttpError('This task is not linked.', 404)
     return json(done)
-  })
-}
-
-export function handleGithubSave(payload: Payload, rawId: string, req: Request): Promise<Response> {
-  return guard(async () => {
-    const refused = assertSameOrigin(req)
-    if (refused) return refused
-    const taskId = idParam(rawId, 'task')
-    const edit = parseEdit(await readBody(req))
-    return json(await saveField(writeDeps(payload), taskId, edit, await profileId(payload, req)))
-  })
-}
-
-/** POST /runtime/tasks/:id/github/create — { repo, anyway? }: creates the task's issue, confirmed in main's window. */
-export function handleGithubCreate(payload: Payload, rawId: string, req: Request): Promise<Response> {
-  return guard(async () => {
-    const refused = assertSameOrigin(req)
-    if (refused) return refused
-    const taskId = idParam(rawId, 'task')
-    const body = await readBody(req)
-    if (!isObj(body) || typeof body.repo !== 'string' || !isRepoName(body.repo)) throw new HttpError('expected { repo, anyway? }')
-    return json(await createIssue(writeDeps(payload), taskId, body.repo, { anyway: body.anyway === true, profileId: await profileId(payload, req) }))
-  })
-}
-
-/** The person's value as the conflict prompt showed it: plain values only. */
-function parseSide(v: unknown): SideValue {
-  if (!isObj(v)) throw new HttpError('expected mine: { kind, ... }')
-  if (v.kind === 'text' && typeof v.text === 'string' && v.text.length <= 70_000) return { kind: 'text', text: v.text }
-  if (v.kind === 'present' && typeof v.present === 'boolean') return { kind: 'present', present: v.present }
-  if (v.kind === 'state' && (v.state === 'open' || v.state === 'closed')) {
-    const r = v.stateReason
-    return { kind: 'state', state: v.state, stateReason: r === 'completed' || r === 'not_planned' || r === 'duplicate' ? r : null }
-  }
-  throw new HttpError('expected mine: { kind, ... }')
-}
-
-/** POST /runtime/tasks/:id/github/use-github — { field, element?, mine }: the conflict prompt's Use GitHub's. The person's value is kept in the change log. */
-export function handleGithubUseGithub(payload: Payload, rawId: string, req: Request): Promise<Response> {
-  return guard(async () => {
-    const refused = assertSameOrigin(req)
-    if (refused) return refused
-    const taskId = idParam(rawId, 'task')
-    const body = await readBody(req)
-    if (!isObj(body) || typeof body.field !== 'string' || !FIELDS.has(body.field)) throw new HttpError('expected { field, element?, mine }')
-    if (body.element !== undefined && (typeof body.element !== 'string' || body.element.length > 50)) throw new HttpError('element is a label name or login')
-    return json(await useRemote(writeDeps(payload), taskId, body.field, body.element as string | undefined, parseSide(body.mine), await profileId(payload, req)))
   })
 }
 

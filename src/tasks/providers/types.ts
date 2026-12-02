@@ -169,13 +169,6 @@ export interface WriteTarget {
   number?: number
 }
 
-/** One edit in tracker-neutral terms. A tracker's own rules (state reasons, Markdown, case) are its writer's. */
-export type TrackerEdit =
-  | { field: 'title'; value: string }
-  | { field: 'body'; value: import('../../model/noteBody').NoteDoc | null }
-  | { field: 'state'; value: 'open' | 'closed'; reason?: 'completed' | 'not_planned' }
-  | { field: 'labels' | 'assignees'; element: string; present: boolean }
-
 /** Why a write was not sent: one closed list, the same for every tracker. */
 export const TRACKER_NOT_SENT = [
   'offline',
@@ -231,10 +224,9 @@ export type TrackerOutcome =
 /**
  * Writes to a tracker. Each call waits for the person's confirmation in Electron main's window, and is
  * never resent by itself. `raw` is the item as the tracker returned it just before (TaskProvider.get):
- * the write carries the edited field's value from it, so a change since is refused as a conflict.
+ * the write carries the changed fields' values from it, so a change since is refused as a conflict.
  */
 export interface TaskWriter {
-  save(target: WriteTarget, edit: TrackerEdit, raw: RawIssueFields): Promise<TrackerOutcome>
   /**
    * Whether `send` and `create` may carry custom field values. Off until the tracker's writes of them
    * are proven: those fields are then held, never sent by surprise.

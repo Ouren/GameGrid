@@ -64,89 +64,31 @@ async function world(issue: Partial<MockIssue> = {}, opts: { mode?: 'two-way' | 
 }
 const sentEvents = async (taskRef: unknown) => find('task-events', { and: [{ task: { equals: taskRef } }, { source: { equals: 'sent' } }] })
 
-describe('saving one field of a linked issue', () => {
-  it('a title: sent, the task follows GitHub, and GitHub’s old value is kept in the change log', async () => {
-    const w = await world()
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'saved', github: { title: { kind: 'text', text: 'Run' } } })
-    expect(w.repo.issues[0]!.title).toBe('Run')
-    expect((await get('tasks', w.task.id)).title).toBe('Run')
-    expect((await get('remote-items', w.item.id)).title).toBe('Run')
-    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'remote:title', from: { value: { title: 'Walk' } } })
-  })
+/** As a person would: the link in step with its issue, then the task edited here (one task, one issue). */
+async function editLinked(w: Awaited<ReturnType<typeof world>>, data: Record<string, unknown>) {
+  await payload.update({ collection: 'remote-items', id: w.item.id, data: { remoteId: `I_${w.repoId}_1` }, depth: 0, overrideAccess: true } as never)
+  const E = await import('@/tasks/sync/engine')
+  await E.refreshItem(w.deps, w.conn.id, w.repoName, 1)
+  await payload.update({ collection: 'tasks', id: w.task.id, data, depth: 0, overrideAccess: true } as never)
+}
 
-  it('GitHub changed since the edit began: a conflict with both values, no window, nothing sent', async () => {
+describe('a Send that sends nothing', () => {
+  it('Cancel, an expired window, edits off, or no writer: nothing sent, and the edit stays here', async () => {
     const w = await world()
-    w.repo.issues[0]!.title = 'Sprint'
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'conflict', field: 'title', mine: { kind: 'text', text: 'Run' }, github: { kind: 'text', text: 'Sprint' } })
-    expect(w.writer.windows).toBe(0)
-    expect(w.writer.log).toHaveLength(0)
-  })
-
-  it('GitHub changed while main’s window was open: main’s last read refuses it as a conflict', async () => {
-    const w = await world()
-    w.writer.afterWindow = () => {
-      w.repo.issues[0]!.title = 'Sprint'
-    }
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toMatchObject({ kind: 'conflict', github: { kind: 'text', text: 'Sprint' } })
-    expect(w.repo.issues[0]!.title).toBe('Sprint')
-  })
-
-  it('Cancel, an expired window, edits off, or no writer: nothing sent and the task unchanged', async () => {
-    const w = await world()
+    await editLinked(w, { title: 'Run' })
     w.writer.decide = 'cancel'
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'cancelled' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'not-sent', reason: 'cancelled' })
     w.writer.decide = 'expire'
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'expired' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'not-sent', reason: 'expired' })
     const off = await world({}, { mode: 'read' })
-    expect(await W.saveField(off.deps, off.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'no-grant' })
+    await editLinked(off, { title: 'Run' })
+    expect(await W.sendTask(off.deps, off.task.id)).toMatchObject({ kind: 'not-sent', reason: 'no-grant' })
     const none = await world({}, { writer: false })
-    expect(await W.saveField(none.deps, none.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'stopped' })
-    expect((await get('tasks', w.task.id)).title).toBe('Walk')
-    expect(w.writer.log).toHaveLength(0)
-  })
-
-  it('a label add GitHub drops (no push access) is saved as partly applied, with what GitHub holds', async () => {
-    const w = await world()
-    w.repo.noPush = true
-    expect(await W.saveField(w.deps, w.task.id, { field: 'labels', element: 'art', present: true, began: false })).toEqual({ kind: 'saved', github: { labels: { kind: 'present', present: false } }, partly: ['labels'] })
-  })
-
-  it('an assignee is added and removed; another label changing meanwhile is no conflict', async () => {
-    const w = await world()
-    w.writer.afterWindow = () => {
-      w.repo.issues[0]!.labels = []
-    }
-    expect(await W.saveField(w.deps, w.task.id, { field: 'labels', element: 'art', present: true, began: false })).toMatchObject({ kind: 'saved' })
-    w.writer.afterWindow = undefined
-    expect(await W.saveField(w.deps, w.task.id, { field: 'assignees', element: 'ada', present: true, began: false })).toMatchObject({ kind: 'saved' })
-    expect(await W.saveField(w.deps, w.task.id, { field: 'assignees', element: 'ada', present: false, began: true })).toMatchObject({ kind: 'saved' })
-    expect(w.repo.issues[0]).toMatchObject({ labels: ['art'], assignees: [] })
-  })
-
-  it('state: close as not planned', async () => {
-    const w = await world()
-    expect(await W.saveField(w.deps, w.task.id, { field: 'state', value: 'closed', reason: 'not_planned', began: { state: 'open', stateReason: null } })).toMatchObject({ kind: 'saved' })
-    expect(w.repo.issues[0]).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
-  })
-
-  it('a description: sent as GameGrid’s own Markdown; one not read in full is never editable here', async () => {
-    const w = await world()
-    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'two' }] }] }
-    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash('one') })).toMatchObject({ kind: 'saved' })
-    expect(w.repo.issues[0]!.body).toBe('two')
-    const cut = await world()
-    await payload.update({ collection: 'remote-items', id: cut.item.id, data: { bodyTruncated: true }, depth: 0, overrideAccess: true } as never)
-    expect(await W.saveField(cut.deps, cut.task.id, { field: 'body', value: doc as never, began: W.bodyHash('one') })).toEqual({ kind: 'not-sent', reason: 'invalid' })
-    expect(cut.writer.windows).toBe(0)
-  })
-
-  it('a lost answer: the task shows what GitHub holds now, the person’s value is kept, nothing resent', async () => {
-    const w = await world()
-    w.writer.forced.push('lost-landed')
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'unknown', github: { kind: 'text', text: 'Run' } })
+    await editLinked(none, { title: 'Run' })
+    expect(await W.sendTask(none.deps, none.task.id)).toMatchObject({ kind: 'not-sent', reason: 'stopped' })
     expect((await get('tasks', w.task.id)).title).toBe('Run')
-    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'remote:title:unsure', to: { value: { kind: 'text', text: 'Run' } } })
-    expect(w.writer.log).toHaveLength(1)
+    expect(w.repo.issues[0]!.title).toBe('Walk')
+    expect(w.writer.log).toHaveLength(0)
   })
 })
 
@@ -157,9 +99,10 @@ describe('while main’s window is open, the task can change', () => {
     w.writer.afterWindow = () => {
       gone = payload.delete({ collection: 'tasks', id: w.task.id, overrideAccess: true } as never)
     }
-    const answer = await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })
+    await editLinked(w, { title: 'Run' })
+    const answer = await W.sendTask(w.deps, w.task.id)
     await gone
-    expect(answer.kind).toBe('saved')
+    expect(answer.kind).toBe('sent')
     expect(await find('tasks', { id: { equals: w.task.id } })).toHaveLength(0)
     expect(await find('task-links', { task: { equals: w.task.id } })).toHaveLength(0)
   })
@@ -169,12 +112,13 @@ describe('while main’s window is open, the task can change', () => {
     const elsewhere = await create('projects', { name: `writes-to-${w.k}-${Date.now()}` })
     let moved: Promise<unknown> | undefined
     w.writer.afterWindow = () => {
-      moved = payload.update({ collection: 'tasks', id: w.task.id, data: { project: elsewhere.id }, overrideAccess: true } as never)
+      moved = payload.update({ collection: 'tasks', id: w.task.id, data: { project: elsewhere.id, labels: [], milestone: null }, overrideAccess: true } as never)
     }
-    await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })
+    await editLinked(w, { title: 'Run' })
+    await W.sendTask(w.deps, w.task.id)
     await moved
     expect(await find('task-links', { task: { equals: w.task.id } })).toHaveLength(0)
-    expect((await get('tasks', w.task.id)).title).toBe('Walk')
+    expect((await get('tasks', w.task.id)).title).toBe('Run') // its own edit, nothing applied over it
   })
 
   it('unlinked: the result is not applied to the task, and it isn’t linked again', async () => {
@@ -183,10 +127,11 @@ describe('while main’s window is open, the task can change', () => {
     w.writer.afterWindow = () => {
       gone = payload.delete({ collection: 'task-links', id: w.link.id, overrideAccess: true } as never)
     }
-    await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })
+    await editLinked(w, { title: 'Run' })
+    await W.sendTask(w.deps, w.task.id)
     await gone
     expect(await find('task-links', { task: { equals: w.task.id } })).toHaveLength(0)
-    expect((await get('tasks', w.task.id)).title).toBe('Walk')
+    expect((await get('tasks', w.task.id)).title).toBe('Run')
   })
 
   it('disconnected during a create: the new issue is never lost, it is named in the answer and the task’s change log', async () => {
@@ -227,14 +172,6 @@ describe('creating an issue from a task', () => {
 })
 
 describe('Use GitHub’s, the people picker and the setup check (UX/UI’s gaps)', () => {
-  it('Use GitHub’s keeps the person’s value in the change log and the task takes GitHub’s', async () => {
-    const w = await world()
-    w.repo.issues[0]!.title = 'Sprint'
-    expect(await W.useRemote(w.deps, w.task.id, 'title', undefined, { kind: 'text', text: 'Run' })).toEqual({ kind: 'saved', github: {} })
-    expect((await get('tasks', w.task.id)).title).toBe('Sprint')
-    expect((await sentEvents(w.task.ref)).at(-1)).toMatchObject({ field: 'remote:title:mine-kept', to: { value: { kind: 'text', text: 'Run' } } })
-  })
-
   it('the provider reads visibility and push access, the assignable people (capped), and the App’s Issues permission', async () => {
     const w = await world()
     w.repo.visibility = 'public'
@@ -282,7 +219,8 @@ describe('turning edits on and off', () => {
     await create('task-connections', { project: other.id, provider: 'github', accountId: 'github-app:default', mode: 'two-way', repos: [{ fullName: w.repoName, repoId: w.repoId }] })
     expect(await W.setEdits(w.deps, w.conn.id, false)).toEqual({ on: false })
     expect(w.writer.granted.has(w.repoId)).toBe(true) // still used: kept
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'no-grant' }) // refused here anyway
+    await payload.update({ collection: 'tasks', id: w.task.id, data: { title: 'Run' }, depth: 0, overrideAccess: true } as never)
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'not-sent', reason: 'no-grant' }) // refused here anyway
   })
 })
 
@@ -327,8 +265,14 @@ describe('the review of 5cfa0b9', () => {
     w.repo.issues[0]!.body = long
     w.repo.issues[0]!.updated_at = '2026-11-02T00:00:00Z'
     const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }] }
-    // Edited from what the conflict prompt showed: the description as GameGrid read it, cut.
-    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash(long.slice(0, 65_536)) })).toEqual({ kind: 'not-sent', reason: 'too-long' })
+    w.repo.issues[0]!.body = 'one'
+    await editLinked(w, { description: doc })
+    w.repo.issues[0]!.body = long
+    w.repo.issues[0]!.updated_at = '2026-11-03T00:00:00Z'
+    // Changed on both sides: held as a conflict. Keeping mine still never sends it: GitHub's is cut here.
+    expect(await W.sendTask(w.deps, w.task.id)).toEqual({ kind: 'conflict', held: [{ field: 'description', why: 'conflict' }] })
+    expect(await W.resolveConflict(w.deps, w.task.id, 'description', 'mine')).toEqual({ ok: true })
+    expect(await W.sendTask(w.deps, w.task.id)).toEqual({ kind: 'nothing', held: [{ field: 'description', why: 'cut' }] })
     expect(w.writer.windows).toBe(0)
     expect(w.repo.issues[0]!.body).toBe(long)
     expect(W.bodyEditable(await get('remote-items', w.item.id))).toMatchObject({ ok: false })
@@ -337,7 +281,8 @@ describe('the review of 5cfa0b9', () => {
   it('a repo added while edits are on is never written until main grants it', async () => {
     const w = await world()
     await payload.update({ collection: 'task-connections', id: w.conn.id, data: { repos: [{ fullName: w.repoName, repoId: w.repoId, noGrant: true }] }, depth: 0, overrideAccess: true } as never)
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toEqual({ kind: 'not-sent', reason: 'no-grant' })
+    await editLinked(w, { title: 'Run' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'not-sent', reason: 'no-grant' })
     const t = await create('tasks', { project: w.project.id, title: 'New here' })
     expect(await W.createIssue(w.deps, t.id, w.repoName)).toEqual({ kind: 'not-sent', reason: 'no-grant' })
     expect(w.writer.windows).toBe(0)
@@ -347,7 +292,7 @@ describe('the review of 5cfa0b9', () => {
     w.writer.decide = 'send'
     expect(await W.grantAdded(w.deps, w.conn.id, [w.repoId])).toEqual({ granted: true })
     expect((await get('task-connections', w.conn.id)).repos).toEqual([{ fullName: w.repoName, repoId: w.repoId }])
-    expect(await W.saveField(w.deps, w.task.id, { field: 'title', value: 'Run', began: 'Walk' })).toMatchObject({ kind: 'saved' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'] })
   })
 
   it('a linked description stored before 1.1 (flagged) is read again in full; one over the limit is asked for once a day, not every pass', async () => {
@@ -399,12 +344,11 @@ describe('the last round on 9459542', () => {
     expect((await get('task-connections', w.conn.id)).pendingCreates).toEqual([])
   })
 
-  it('B: a description over the limit is "cut", never "not read yet", and a save of it is GameGrid’s own refusal', async () => {
+  it('B: a description over the limit is "cut", never "not read yet"', async () => {
     const w = await world()
     w.repo.issues[0]!.body = 'z'.repeat(70_000)
     w.repo.issues[0]!.updated_at = '2026-11-02T00:00:00Z'
-    const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }] }
-    expect(await W.saveField(w.deps, w.task.id, { field: 'body', value: doc as never, began: W.bodyHash('z'.repeat(65_536)) })).toEqual({ kind: 'not-sent', reason: 'too-long' })
+    await editLinked(w, {})
     expect(W.bodyEditable(await get('remote-items', w.item.id))).toEqual({ ok: false, why: 'cut' })
   })
 
@@ -432,7 +376,7 @@ describe('D: a repo added while edits are on, in Settings and on the page', () =
     const w = await world()
     const base = 'http://127.0.0.1:3000'
     const patch = (body: unknown) => H.handleUpdateConnection(payload, String(w.conn.id), new Request(`${base}/runtime/task-connections/${w.conn.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) }))
-    const view = async (taskId: number) => (await (await H.handleTaskGithub(payload, String(taskId))).json()) as { writes: { canWrite: unknown; repos?: string[] } }
+    const view = async (taskId: number) => (await (await H.handleTaskGithub(payload, String(taskId))).json()) as { sync: { canSend: unknown; create?: { repos: string[] } } }
     const added = { fullName: `${w.repoName}-art`, repoId: w.repoId + 700 }
     R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: GW.createGithubTaskWriter(w.writer) })
     try {
@@ -441,10 +385,10 @@ describe('D: a repo added while edits are on, in Settings and on the page', () =
       const res = await patch({ repos: [{ fullName: w.repoName, repoId: w.repoId }, added] })
       expect(await res.json()).toMatchObject({ addedGranted: false, connection: { repos: [{ fullName: w.repoName, repoId: w.repoId }, { ...added, noGrant: true }] } })
       const unlinked = await create('tasks', { project: w.project.id, title: 'Not on GitHub yet' })
-      expect((await view(unlinked.id)).writes).toMatchObject({ canWrite: { ok: true }, repos: [w.repoName] })
+      expect((await view(unlinked.id)).sync).toMatchObject({ canSend: { ok: true }, create: { repos: [w.repoName] } })
       // With no repo granted, Create is not offered.
       await payload.update({ collection: 'task-connections', id: w.conn.id, data: { repos: [{ fullName: w.repoName, repoId: w.repoId, noGrant: true }, { ...added, noGrant: true }] }, depth: 0, overrideAccess: true } as never)
-      expect((await view(unlinked.id)).writes).toMatchObject({ canWrite: { ok: false, why: 'no-grant' }, repos: [] })
+      expect((await view(unlinked.id)).sync).toMatchObject({ canSend: { ok: false, why: 'no-grant' }, create: { repos: [] } })
       // "Allow edits for this repo": main's window for that repo alone.
       w.writer.decide = 'send'
       const allowed = await (await patch({ allowRepo: added.repoId })).json()

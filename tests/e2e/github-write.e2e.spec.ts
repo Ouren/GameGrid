@@ -99,9 +99,19 @@ async function shoot(win: Page, name: string): Promise<void> {
   await win.evaluate((t) => (t === null ? document.documentElement.removeAttribute('data-theme') : document.documentElement.setAttribute('data-theme', t)), set)
 }
 
+/** The task's own save, as the page makes it: the title changes here and is pending until Send. */
+async function editTitle(value: string): Promise<void> {
+  const status = await page.evaluate(
+    async ({ id, value }) => (await fetch(`/api/tasks/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: value }) })).status,
+    { id: taskId, value },
+  )
+  expect(status).toBe(200)
+}
+
+/** The title edited here, then Send (one task, one issue): resolves with main's window. */
 async function saveTitle(value: string): Promise<Page> {
-  const view = (await getJson(`/runtime/tasks/${taskId}/github`)) as { writes: { began: { title: string } } }
-  return openWindow('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value, began: view.writes.began.title })
+  await editTitle(value)
+  return openWindow('POST', `/runtime/tasks/${taskId}/github/send`, {})
 }
 
 const patches = () => writes.filter((w) => w.method === 'PATCH')
@@ -210,14 +220,14 @@ test('Tab to Send and then Enter sends exactly what the window showed', async ()
   await expect(win.getByRole('button', { name: 'Send' })).toBeFocused()
   await win.waitForTimeout(1300)
   await win.keyboard.press('Enter')
-  expect((await answer()).body).toMatchObject({ kind: 'saved' })
+  expect((await answer()).body).toMatchObject({ kind: 'sent' })
   expect(patches()).toEqual([{ method: 'PATCH', path: `/repos/${REPO}/issues/1`, body: '{"title":"Walk cycle stutters on frame 12"}' }])
 })
 
 test('a mouse click on Send sends', async () => {
   const win = await saveTitle('Walk cycle fixed')
   await win.getByRole('button', { name: 'Send' }).click()
-  expect((await answer()).body).toMatchObject({ kind: 'saved' })
+  expect((await answer()).body).toMatchObject({ kind: 'sent' })
   expect(patches()).toHaveLength(2)
   expect(issue.title).toBe('Walk cycle fixed')
 })
@@ -236,10 +246,10 @@ test('Tab and Space typed straight away send nothing, and Escape cancels', async
 })
 
 test('without a click or key in the app just before, no window opens', async () => {
-  const view = (await getJson(`/runtime/tasks/${taskId}/github`)) as { writes: { began: { title: string } } }
+  await editTitle('From a timer')
   await page.waitForTimeout(2500)
   const windows = app.windows().length
-  await start('POST', `/runtime/tasks/${taskId}/github/save`, { field: 'title', value: 'From a timer', began: view.writes.began.title })
+  await start('POST', `/runtime/tasks/${taskId}/github/send`, {})
   expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'busy' })
   expect(app.windows()).toHaveLength(windows)
   expect(patches()).toHaveLength(2)
