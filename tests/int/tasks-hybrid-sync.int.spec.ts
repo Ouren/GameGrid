@@ -220,6 +220,32 @@ describe('Send: every pending change in one window', () => {
     expect((await w.view()).pending).toEqual(['title'])
   })
 
+  it('the confirmation is told what stays behind, in main’s fixed words; nothing held, nothing said', async () => {
+    const w = await world({}, { fields: FIELDS, customFields: false })
+    const beta = await create('milestones', { project: w.project.id, title: 'Beta' })
+    await update('tasks', w.task.id, { title: 'Mine', status: 'in-progress', priority: 'high', milestone: beta.id, description: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }] }, labels: [(await create('task-labels', { project: w.project.id, name: 'art' })).id] })
+    changeOnGithub(w.issue1(), { title: 'Theirs', body: 'theirs' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['labels'] })
+    expect(w.writer.requests.at(-1)!.held).toEqual([
+      { field: 'title', why: 'conflict' },
+      { field: 'body', why: 'conflict' },
+      { field: 'status', why: 'cannot-send' },
+      { field: 'milestone', why: 'cannot-send' },
+      { field: 'priority', why: 'cannot-send' },
+    ])
+
+    const v = await world()
+    await update('tasks', v.task.id, { title: 'Run' })
+    await W.sendTask(v.deps, v.task.id)
+    expect(v.writer.requests.at(-1)).not.toHaveProperty('held')
+
+    const x = await world()
+    await update('tasks', x.task.id, { status: 'done', title: 'Run' })
+    changeOnGithub(x.issue1(), { state: 'closed', state_reason: 'not_planned' })
+    expect(await W.sendTask(x.deps, x.task.id)).toMatchObject({ kind: 'sent', sent: ['title'], held: [{ field: 'status', why: 'conflict' }] })
+    expect(x.writer.requests.at(-1)!.held).toEqual([{ field: 'state', why: 'conflict' }])
+  })
+
   it('Sends in a row on one task each read GitHub and go: one, then a conflict and Use GitHub’s, then another', async () => {
     const w = await world()
     await update('tasks', w.task.id, { title: 'Run' })
