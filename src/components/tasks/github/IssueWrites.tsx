@@ -184,7 +184,7 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
           None on the issue.
         </Text>
       )}
-      <Group gap="xs" align="flex-end">
+      <Group gap="xs" align="flex-start">
         <TextInput
           size="xs"
           label="Add a label from the repository"
@@ -197,7 +197,10 @@ function SetEdit({ field, title, present, disabled, waitingFor, onEdit }: { fiel
             if (element && !has && !disabled) add()
           }}
         />
-        <ConfirmButton variant="default" quiet={disabled} waiting={waitingFor === `${field}:add`} why={waitingFor === `${field}:add` ? null : disabled ? BUSY : !element ? 'Type a label first.' : has ? 'Already on the issue.' : null} label="Add label: continue to confirm…" onConfirm={add} />
+        {/* The button's reason sits under it, so the row is top-aligned; this space is the input's label height. */}
+        <div style={{ paddingTop: 24 }}>
+          <ConfirmButton variant="default" quiet={disabled} waiting={waitingFor === `${field}:add`} why={waitingFor === `${field}:add` ? null : disabled ? BUSY : !element ? 'Type a label first.' : has ? 'Already on the issue.' : null} label="Add label: continue to confirm…" onConfirm={add} />
+        </div>
       </Group>
     </Stack>
   )
