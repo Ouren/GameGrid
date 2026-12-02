@@ -274,6 +274,31 @@ describe('what no longer selects everything', () => {
   })
 })
 
+describe('a file the baseline never had is judged by the current map alone', () => {
+  const oldMap = { ...map, areas: [], noE2e: [] } // the baseline's map knows no area: only the fallback
+  const pick = (changes: { status: string; file: string }[]) => select({ changes, map, oldMap })
+
+  it('does not let the fallback of the earlier map turn an added file into every spec', () => {
+    const added = pick([{ status: 'A', file: 'src/components/tasks/sync/syncView.ts' }])
+    expect(added.mode).toBe('changed-only')
+    expect(added.e2e.mode).toBe('selected')
+    expect(added.e2e.specs).toEqual(run('src/components/tasks/sync/syncView.ts').e2e.specs)
+  })
+
+  it('still lets the earlier map widen a file that existed at the baseline', () => {
+    expect(pick([{ status: 'M', file: 'src/components/tasks/sync/syncView.ts' }]).e2e.mode).toBe('all')
+  })
+
+  it('names the file that made it every spec, and the specs only the earlier map added', () => {
+    const wide = pick([{ status: 'M', file: 'src/components/tasks/sync/syncView.ts' }])
+    expect(wide.why.join('\n')).toContain('every e2e spec because of: src/components/tasks/sync/syncView.ts (the map at the baseline)')
+    expect(wide.files[0].why).toMatch(/the map at the baseline says every spec/)
+    const earlier = { ...map, areas: [{ paths: ['src/components/app/noteTime.ts'], specs: ['git'], why: 'old' }], noE2e: [] }
+    const extra = select({ changes: [{ status: 'M', file: 'src/components/app/noteTime.ts' }], map, oldMap: earlier })
+    expect(extra.why.join('\n')).toMatch(/specs added only by the map at the baseline: src\/components\/app\/noteTime\.ts: .*git/)
+  })
+})
+
 describe('a file that a change adds must have an area', () => {
   const added = (...files: string[]) => files.map((file) => ({ status: 'A', file }))
 
@@ -538,8 +563,11 @@ describe('narrowed rules', () => {
 
   it('runs everything for a path the earlier map did not know, whatever the new map says', () => {
     const pr = { ...map, areas: [...map.areas, { paths: ['brand-new-root-file.toml'], specs: ['git'] }] }
-    const changes = ['brand-new-root-file.toml', 'tests/e2e/areas.json'].map((file) => ({ status: 'A', file }))
+    const changes = ['brand-new-root-file.toml', 'tests/e2e/areas.json'].map((file) => ({ status: 'M', file }))
     expect(select({ changes, map: pr, oldMap: map }).mode).toBe('full')
+    // A file the change ADDS did not exist at the baseline: the current map alone judges it.
+    const added = changes.map((c) => ({ ...c, status: 'A' }))
+    expect(select({ changes: added, map: pr, oldMap: map }).mode).toBe('changed-only')
     // A path the earlier map called docs is known.
     expect(select({ changes: [{ status: 'M', file: 'docs/ci.md' }], map, oldMap: map }).mode).toBe('changed-only')
   })
