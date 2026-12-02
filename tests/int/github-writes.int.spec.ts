@@ -106,7 +106,7 @@ describe('nothing is sent', () => {
     const h = await ready()
     h.input.recent = false
     const reads = h.gh.seen.length
-    expect(await h.writer.write(title(h))).toEqual(no('busy'))
+    expect(await h.writer.write(title(h))).toEqual(no('no-input'))
     expect(h.gh.seen).toHaveLength(reads)
   })
 
@@ -129,7 +129,7 @@ describe('nothing is sent', () => {
     await h.writer.write(title(h, 'a'))
     h.ui.state.click = 'cancel'
     for (let i = 0; i < MAX_CANCELS_IN_A_ROW; i++) expect(await h.writer.write(title(h, 'b'))).toEqual(no('cancelled'))
-    expect(await h.writer.write(title(h, 'b'))).toEqual(no('busy'))
+    expect(await h.writer.write(title(h, 'b'))).toMatchObject(no('cooling-down'))
     h.mono.t += 60_001
     expect(await h.writer.write(title(h, 'b'))).toEqual(no('cancelled'))
   })
@@ -415,7 +415,7 @@ describe('grants', () => {
     h.ui.state.grant = true
     expect(await h.writer.requestGrant(ID, [REPO_ID])).toEqual({ granted: false })
     expect(h.ui.grants).toHaveLength(MAX_CANCELS_IN_A_ROW)
-    expect(await h.writer.write(title(h))).toEqual(no('busy'))
+    expect(await h.writer.write(title(h))).toMatchObject(no('cooling-down'))
     h.mono.t += 60_001
     expect(await h.writer.requestGrant(ID, [REPO_ID])).toEqual({ granted: true })
   })
@@ -430,7 +430,7 @@ describe('grants', () => {
     await h.writer.write(title(h))
     h.ui.state.grant = false
     await h.writer.requestGrant(ID, [REPO_ID])
-    expect(await h.writer.write(title(h))).toEqual(no('busy'))
+    expect(await h.writer.write(title(h))).toMatchObject(no('cooling-down'))
   })
 
   it('refuses without Issues write on the installation', async () => {

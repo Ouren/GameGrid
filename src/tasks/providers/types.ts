@@ -186,6 +186,8 @@ export const TRACKER_NOT_SENT = [
   'cancelled',
   'expired',
   'busy',
+  'no-input',
+  'cooling-down',
   'rate-limited',
   // GameGrid's own refusal, never main's: the tracker's description is longer than the mirror keeps whole.
   'too-long',

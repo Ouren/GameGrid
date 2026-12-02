@@ -257,7 +257,9 @@ export const NOT_SENT_REASONS = [
   'invalid',
   'cancelled',
   'expired',
-  'busy',
+  'busy', // a confirmation or write is already open
+  'no-input', // no click or key in the app's window to start this (the Send click arms main first)
+  'cooling-down', // three Cancels in a row: no window for a minute (with retryAt)
   'rate-limited',
 ] as const
 export type NotSentReason = (typeof NOT_SENT_REASONS)[number]
