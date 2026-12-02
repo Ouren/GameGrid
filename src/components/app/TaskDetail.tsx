@@ -130,7 +130,7 @@ function Checks({ legend, items, chosen, onChange, testId, color, emptyHint, dis
   )
 }
 
-const pick =(label: string, testId: string, value: number | null, items: Named[], onChange: (v: number | null) => void, error?: string) => (
+const pick = (label: string, testId: string, value: number | null, items: Named[], onChange: (v: number | null) => void, error?: string) => (
   <NativeSelect label={label} data-testid={testId} error={error} value={value === null ? '' : String(value)} onChange={(e) => onChange(e.currentTarget.value ? Number(e.currentTarget.value) : null)} data={[{ value: '', label: '(none)' }, ...items.map((i) => ({ value: String(i.id), label: i.name }))]} />
 )
 
@@ -235,6 +235,11 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const moved = d.projectId !== task.projectId
   const set = (patch: Partial<Draft>) => {
     setD((x) => ({ ...x, ...patch }))
+    setMsg(null)
+  }
+  /** Ticks a label on the draft as it is now: a tick or untick made while a label was being added is kept. */
+  const tickLabel = (id: number) => {
+    setD((x) => (x.labels.includes(id) ? x : { ...x, labels: [...x.labels, id] }))
     setMsg(null)
   }
   const failedFor = useRef('')
@@ -451,7 +456,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
                 emptyHint="Add the first one below."
                 footer={
                   <>
-                    <NewTaskLabel projectId={d.projectId} labels={allLabels} chosen={d.labels} onTick={(id) => set({ labels: [...d.labels, id] })} onMade={(l) => (setMadeLabels((m) => [...m, l]), set({ labels: [...d.labels, l.id] }))} />
+                    <NewTaskLabel projectId={d.projectId} labels={allLabels} chosen={d.labels} sendable={sync.view !== null} onTick={tickLabel} onMade={(l) => (setMadeLabels((m) => [...m, l]), tickLabel(l.id))} />
                     <Hint>
                       Rename, recolour or delete labels in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.
                     </Hint>

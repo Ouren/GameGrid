@@ -26,7 +26,7 @@ export function checkLabelName(raw: string, labels: readonly Named[]): LabelChec
  * the default colour, and ticked on this task: that is a task edit like any other, saved with the task and sent
  * with the next Send. A name the project already has ticks that label instead of making a second one.
  */
-export function NewTaskLabel({ projectId, labels, chosen, onTick, onMade }: { projectId: number; labels: readonly Named[]; chosen: readonly number[]; onTick: (id: number) => void; onMade: (label: { id: number; name: string; color: string }) => void }) {
+export function NewTaskLabel({ projectId, labels, chosen, onTick, onMade, sendable }: { sendable: boolean; projectId: number; labels: readonly Named[]; chosen: readonly number[]; onTick: (id: number) => void; onMade: (label: { id: number; name: string; color: string }) => void }) {
   const [name, setName] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -50,7 +50,7 @@ export function NewTaskLabel({ projectId, labels, chosen, onTick, onMade }: { pr
     if (!r.ok) return setMsg({ text: r.fieldErrors.name ?? r.error, bad: true })
     onMade({ id: Number(r.doc.id), name: r.doc.name, color: r.doc.color ?? NEW_LABEL_COLOUR })
     setName('')
-    setMsg({ text: `Label “${r.doc.name}” added and ticked. It goes to GitHub with the next Send.`, bad: false })
+    setMsg({ text: `Label “${r.doc.name}” added and ticked.${sendable ? ' It goes to GitHub with the next Send.' : ''}`, bad: false })
     input.current?.focus()
   }
 

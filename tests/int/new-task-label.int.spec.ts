@@ -45,3 +45,11 @@ describe('where the box and its link are', () => {
     expect(src.slice(at, at + 600)).toMatch(/href="\/tasks"[\s\S]*created on GitHub when you press Send/)
   })
 })
+
+describe('the label box and a task that cannot be sent', () => {
+  it('promises the next Send only when the task has a tracker to send to', () => {
+    const box = readFileSync(join(process.cwd(), 'src/components/app/NewTaskLabel.tsx'), 'utf8')
+    expect(box).toContain("sendable ? ' It goes to GitHub with the next Send.' : ''")
+    expect(readFileSync(join(process.cwd(), 'src/components/app/TaskDetail.tsx'), 'utf8')).toContain('sendable={sync.view !== null}')
+  })
+})

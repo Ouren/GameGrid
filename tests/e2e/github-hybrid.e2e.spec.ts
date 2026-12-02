@@ -449,6 +449,26 @@ test('the page: a label made in the Labels box is ticked at once, saved with the
   await leaveTitleUnsent()
 })
 
+test('the page: a label tick made while a new label is still being added is kept', async () => {
+  await postJson(page, '/api/task-labels', { project: projectId, name: 'ticked-meanwhile' })
+  expect(await patchTask({ title: 'Tick during Add', labels: [] })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  await expect(page.getByTestId('send-button')).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  const labels = page.getByTestId('task-labels')
+  await page.route(/\/api\/task-labels$/, async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 2000))
+    await route.continue().catch(() => undefined)
+  })
+  await labels.getByTestId('task-label-name').fill('slow-made')
+  await labels.getByTestId('task-label-add').click()
+  await labels.getByLabel('ticked-meanwhile').check() // while the POST is still running
+  await expect(labels.getByLabel('slow-made')).toBeChecked({ timeout: 15_000 })
+  await expect(labels.getByLabel('ticked-meanwhile')).toBeChecked()
+  await page.unroute(/\/api\/task-labels$/)
+  await expect.poll(async () => ((await getJson(`/api/tasks/${taskId}?depth=1`)) as { labels: { name: string }[] }).labels.map((l) => l.name).sort(), { timeout: 15_000 }).toEqual(['slow-made', 'ticked-meanwhile'])
+  await leaveTitleUnsent()
+})
+
 test('the page: the save before a Send is slower than the 2 seconds main allows after a click, and the confirmation still opens (the click arms it first)', async () => {
   await postJson(page, '/api/task-labels', { project: projectId, name: 'slow-save' })
   expect(await patchTask({ title: 'Slow save then Send' })).toBe(200)
