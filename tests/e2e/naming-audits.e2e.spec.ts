@@ -446,15 +446,13 @@ test.describe('5. folders added the ordinary way', () => {
   })
 
   test('with two projects: a folder added while the second is current belongs to it, and only it', async () => {
-    await page.goto(`${base}/sources`)
-    await expect(page.getByTestId('project-selector')).toBeVisible({ timeout: 60_000 })
-    await expect(async () => {
-      const name = page.getByTestId('project-new-name')
-      if (!(await name.isVisible())) await page.getByTestId('project-new').click({ timeout: 2000 })
-      await expect(name).toBeVisible({ timeout: 5000 })
-    }).toPass({ timeout: 40_000 })
+    // Projects are made in Settings > Local projects (the sidebar only chooses one).
+    await page.goto(`${base}/settings#h-projects`)
+    await expect(page.getByTestId('project-new-name')).toBeVisible({ timeout: 60_000 })
     await page.getByTestId('project-new-name').fill('Project B')
     await page.getByTestId('project-create').click()
+    await expect(page.getByTestId('project-message')).toContainText('Created “Project B”', { timeout: 30_000 })
+    await page.goto(`${base}/sources`)
     await expect(page.getByTestId('project-select').locator('option:checked')).toHaveText('Project B', { timeout: 30_000 })
     const all = await projects()
     const a = all[0]!

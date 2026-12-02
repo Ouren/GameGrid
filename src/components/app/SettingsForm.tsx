@@ -8,6 +8,7 @@ import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
+import { LocalProjects } from './LocalProjects'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
 import Link from 'next/link'
@@ -73,6 +74,7 @@ const GROUPS = [
     title: 'This project',
     hint: 'Rules, fields and palettes that belong to the current project.',
     items: [
+      ['h-projects', 'Local projects'],
       ['h-tasks', 'Tasks'],
       ['h-naming', 'Naming'],
       ['h-quake-palette', 'Quake palette'],
@@ -332,6 +334,13 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       </SettingsGroup>
 
       <SettingsGroup id="g-project" title="This project" hint="Rules, fields and palettes that belong to the current project.">
+      <section aria-labelledby="h-projects" data-testid="settings-projects">
+        <Title order={2} size="h3" id="h-projects" mb="xs">
+          Local projects
+        </Title>
+        <LocalProjects />
+      </section>
+
       {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
