@@ -18,6 +18,8 @@ export interface MockIssue {
   milestone?: string | null
   /** Issue Field values by field id (GitHub Issue Fields). */
   fields?: Record<string, string | number | null>
+  /** GitHub's built-in status; left out: the answer doesn't carry one. */
+  status?: { name: string; category: string } | null
   pull?: boolean
   updated_at: string
   /** 'gone' answers 410, 'moved' answers 301 for this issue. */
@@ -40,6 +42,10 @@ export interface MockRepo {
   assignable?: string[]
   /** Who can see the repo (default private). */
   visibility?: 'public' | 'internal' | 'private'
+  /** Issue statuses are on: a created issue has one (Backlog). */
+  statuses?: boolean
+  /** For the fake writer: a status asked for is ignored. */
+  statusIgnored?: boolean
   /** For the fake writer: issue numbers whose conversation is locked. */
   locked?: number[]
 }
@@ -130,6 +136,7 @@ export class FakeGithubBroker implements GithubBrokerLike {
       milestone: i.milestone ? { title: i.milestone } : null,
       html_url: `https://github.com/${repo.fullName}/${i.pull ? 'pull' : 'issues'}/${i.number}`,
       updated_at: i.updated_at,
+      ...(i.status !== undefined ? { status: i.status && { id: 1, ...i.status } } : {}),
       ...(i.pull ? { pull_request: { url: `${API}/repos/${repo.fullName}/pulls/${i.number}` } } : {}),
     }
   }

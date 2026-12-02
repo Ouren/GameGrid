@@ -122,6 +122,7 @@ export function valueText(field: HybridField, v: unknown): string {
 const HELD_WHY: Record<HeldWhy, string> = {
   conflict: 'GitHub changed it too: choose which value to keep',
   'only-here': 'only in GameGrid: the repository has no such milestone',
+  'no-status': 'GitHub’s issue status isn’t available here, or GitHub didn’t take it',
   'no-field': 'GitHub has no field of this name yet',
   'fields-not-read': 'GameGrid could not read your GitHub fields',
   'wrong-type': 'GitHub’s field has a type GameGrid can’t use',
@@ -138,6 +139,7 @@ const TYPE_WORDS: Record<string, string> = { text: 'a text field', date: 'a date
 /** What the line under a field says about a field that stays in GameGrid. */
 export function localNoteText(label: string, note: HeldWhy | undefined, fieldType?: FieldSync['fieldType']): string {
   if (!note) return 'Stays in GameGrid.'
+  if (note === 'no-status') return 'Stays in GameGrid: GitHub’s issue status isn’t available here. Open and closed still sync.'
   if (note === 'no-field') return `Stays in GameGrid: GitHub has no “${label}” field yet.`
   if (note === 'fields-not-read') return 'Stays in GameGrid: GameGrid couldn’t read your GitHub fields. See Settings > Connections > GitHub.'
   if (note === 'wrong-type') return fieldType ? `Stays in GameGrid: GitHub’s ${fieldType.name} field is ${TYPE_WORDS[fieldType.is] ?? 'of another type'}; GameGrid needs ${TYPE_WORDS[fieldType.needs] ?? 'another type'}.` : `Stays in GameGrid: ${HELD_WHY[note]}.`

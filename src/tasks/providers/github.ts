@@ -24,6 +24,8 @@ const issueSchema = z.object({
   body: z.string().nullable().optional(),
   state: z.enum(['open', 'closed']),
   state_reason: z.string().nullable().optional(),
+  // In public preview: anything unreadable is as if not said.
+  status: z.object({ name: z.string().max(100), category: z.string().max(50) }).nullable().optional().catch(undefined),
   labels: z.array(z.union([z.string(), z.object({ name: z.string().nullable().optional() })])).optional(),
   assignees: z.array(z.object({ login: z.string() })).nullable().optional(),
   milestone: z.object({ title: z.string() }).nullable().optional(),
@@ -98,6 +100,7 @@ function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData 
     kind: raw.pull_request !== undefined && raw.pull_request !== null ? 'pull' : 'issue',
     state: raw.state,
     stateReason: raw.state_reason ? cleanOneLine(raw.state_reason, 40) : null,
+    ...(raw.status === undefined ? {} : { statusName: raw.status ? cleanOneLine(raw.status.name, 100) : null, statusCategory: raw.status ? cleanOneLine(raw.status.category, 50) : null }),
     // One-line remote text is cleaned on the way into the mirror (contract §6): no control or bidi
     // characters, capped without splitting a character. The body is capped at GitHub's own 65,536
     // characters (T2 cut at 64 KB of UTF-8, with no flag); a cut body is flagged, so two-way sync never
@@ -248,6 +251,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
             labels: (raw.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
             assignees: (raw.assignees ?? []).map((a) => a.login),
             milestone: raw.milestone?.title ?? null,
+            ...(raw.status === undefined ? {} : { status: raw.status?.name ?? null }),
           },
         }
       }

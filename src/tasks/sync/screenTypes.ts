@@ -67,19 +67,20 @@ export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'la
 
 /**
  * Why a field can't be kept in step or sent: 'conflict' (choose first), 'only-here' (a milestone the
- * repository lacks), 'no-field' (the tracker has no custom field of that name), 'fields-not-read' (the
+ * repository lacks), 'no-status' (the tracker's built-in status isn't
+ * offered or wasn't taken), 'no-field' (the tracker has no custom field of that name), 'fields-not-read' (the
  * tracker's fields could not be read, so GameGrid doesn't know), 'wrong-type' (its field has a type
  * GameGrid can't use: `fieldType`), 'not-read' (its values
  * weren't read yet), 'no-option' (the field has no option for the task's value), 'not-yet' (this copy
  * of GameGrid doesn't send custom field values yet: kept for a later Send), or why the description
  * can't be sent ('does-not-round-trip', 'cut', 'not-read-yet').
  */
-export type HeldWhy = 'conflict' | 'only-here' | 'no-field' | 'fields-not-read' | 'wrong-type' | 'not-read' | 'no-option' | 'not-yet' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
+export type HeldWhy = 'conflict' | 'only-here' | 'no-status' | 'no-field' | 'fields-not-read' | 'wrong-type' | 'not-read' | 'no-option' | 'not-yet' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
 
 /**
  * One field on the page. `local` is the task's value, `remote` the issue's as last read (null when it
- * has none). Values: title text; description Markdown text; status 'todo' | 'in-progress' | 'blocked' |
- * 'done' | 'cancelled' (the remote one may also be 'open', with no stage); assignees `[{ profile, name,
+ * has none). Values: title text; description Markdown text; status 'backlog' | 'todo' | 'in-progress' | 'in-review' | 'blocked' |
+ * 'done' | 'cancelled' (the remote one may also be 'open', with no step); assignees `[{ profile, name,
  * login | null }]` vs logins; labels `[{ id, name }]` vs names; milestone `{ id, title } | null` vs a
  * title; priority 'none'…'urgent' vs an option name; startDate and dueDate 'YYYY-MM-DD'; effort text;
  * asset `{ id, name } | null` vs text (only the asset's name is ever sent).
@@ -91,6 +92,8 @@ export interface HybridFieldView {
   note?: HeldWhy
   /** For 'wrong-type': the tracker's field, the type it is and the type GameGrid needs. */
   fieldType?: { name: string; is: string; needs: string }
+  /** On status: the task's own label named blocked stays in GameGrid, since the tracker's is the status's. */
+  labelStays?: true
   /** A select field's options, from the tracker's definitions. */
   options?: string[]
 }
