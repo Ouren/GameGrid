@@ -78,6 +78,8 @@ const fold = (s: string) => s.trim().toLowerCase()
 const listKey = (xs: string[]) => JSON.stringify([...new Set(xs.map(fold))].sort())
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 32)
 const bodyKey = (markdown: string) => `md:${hash(normaliseMarkdown(markdown))}`
+/** The key as it was made before normaliseMarkdown dropped meaningless trailing spaces: a stored base may hold it. */
+const oldBodyKey = (markdown: string) => `md:${hash(markdown.replace(/\r\n?/g, '\n').replace(/^[ \t]+$/gm, '').replace(/\n+$/, ''))}`
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 
 export function baseOf(link: Record<string, unknown> | undefined): SyncBase {
@@ -322,7 +324,11 @@ export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): 
     // only open or closed is.
     const plain = f === 'status' && (staged(bl) || staged(br)) !== stageOn(item, ctx) ? (k: string) => (staged(k) ? 'open' : k) : (k: string) => k
     const lc = plain(lk) !== plain(bl)
-    const rc = plain(rk) !== plain(br)
+    const rc = plain(rk) !== plain(br) && !(f === 'description' && br === oldBodyKey(String(item.bodyMarkdown ?? '')))
+    if (f === 'description' && agree(f, task, item, ctx)) {
+      out[f] = 'same'
+      continue
+    }
     out[f] = !lc && !rc ? 'same' : !lc ? 'take' : !rc ? 'unsent' : agree(f, task, item, ctx) ? 'same' : 'conflict'
   }
   return out
