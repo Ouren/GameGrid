@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { acquireLock, commandLine, insideLock, queueFolder, readQueue, skipsLock, TICKET_EXPIRES_MS } from '../../scripts/gate-lock.mjs'
+import { acquireLock, commandLine, insideLock, outsideGateWarning, queueFolder, readQueue, skipsLock, TICKET_EXPIRES_MS } from '../../scripts/gate-lock.mjs'
 
 let dir: string
 let file: string
@@ -376,6 +376,37 @@ describe('gate-lock run -- <command>', () => {
     const r = cli(args as string[])
     expect(r.status).toBe(2)
     expect(r.stderr).toMatch(/usage/)
+  })
+
+  it.each([
+    ['npm run package:dir'],
+    ['npm run package:installer'],
+    ['npm run test:e2e -- tests/e2e/git.e2e.spec.ts'],
+    ['npx playwright test --config=playwright.config.ts'],
+    ['node node_modules/@playwright/test/cli.js test'],
+  ])('warns once, in one line, for %s, and still runs it', (command) => {
+    const warning = outsideGateWarning(command)
+    expect(warning).toMatch(/^gate-lock: warning: .*batch gate \(docs\/testing\.md\)/)
+    expect(warning).not.toContain('\n')
+  })
+
+  it.each([['npm run typecheck'], ['node node_modules/vitest/vitest.mjs related src/a.ts'], ['node node_modules/eslint/bin/eslint.js src/a.ts'], ['npm run smoke:packaged']])(
+    'says nothing for %s',
+    (command) => expect(outsideGateWarning(command)).toBeNull(),
+  )
+
+  it('warns on the command line without refusing, and not inside the gate', () => {
+    const script = path.join(dir, 'ok.js')
+    fs.writeFileSync(script, 'process.exit(0)')
+    const run = (env: Record<string, string>) =>
+      spawnSync(process.execPath, ['scripts/gate-lock.mjs', 'run', '--', 'node', script, 'package:dir'], {
+        encoding: 'utf8',
+        env: { ...process.env, CI: '', GG_E2E_CI: '', GG_GATE_LOCK_HELD: '', GG_GATE_LOCK_FILE: file, ...env },
+      })
+    const outside = run({})
+    expect(outside.status).toBe(0)
+    expect(outside.stderr.trim().split('\n')).toHaveLength(1)
+    expect(outside.stderr).toMatch(/warning/)
   })
 
   it('treats a single argument as a command line', () => {
