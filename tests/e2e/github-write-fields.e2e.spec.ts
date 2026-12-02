@@ -291,6 +291,34 @@ test('the assignable list is read for the repository, and the task page shows th
   for (const row of await log.and(page.locator('[data-field^="remote"]')).all()) await expect(row).not.toContainText('{"')
 })
 
+test('the task page: an edit is kept on the task, counted on the one Send button, and sent in one confirmation', async () => {
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText('Up to date', { timeout: 30_000 })
+  const before = changing().length
+  const title = `${issues[0]!.title} (edited on the page)`
+
+  // The edit is saved on the task by itself, and nothing goes to GitHub.
+  await page.getByTestId('task-title').fill(title)
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  await expect(button).toContainText('1 change')
+  await expect(page.getByTestId('note-title')).toContainText('Changed here')
+  expect(changing()).toHaveLength(before)
+
+  // Send opens main's one window; its Send is what sends.
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await button.click()
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe(title)
+  await expect(page.getByTestId('note-title')).toHaveCount(0)
+})
+
 test('a conflict at GameGrid’s own read: both values, no window, nothing sent', async () => {
   const b = await began()
   issues[0]!.title = 'Jump feels floaty on ice'
