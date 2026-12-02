@@ -11,7 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
 import { connectState, sourcesLine } from '@/components/app/githubView'
-import { useGithubStatus } from '@/components/app/useGithubStatus'
+import { refreshGithubStatus, useGithubStatus } from '@/components/app/useGithubStatus'
 import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
@@ -361,6 +361,8 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
     setSyncing(false)
     if (!r.ok) return setMsg({ text: r.error, bad: true })
     onChange(r.doc.connection)
+    // A read that worked changes what the sign-in says (a "sign in again" clears): the card and this part follow.
+    void refreshGithubStatus()
     const res = r.doc.result
     if (!res) return setMsg({ text: 'A sync is already running. It finishes by itself.', bad: false })
     if (res.state === 'idle') return setMsg({ text: `Synced: ${res.items} issue${res.items === 1 ? '' : 's'} read, ${res.tasksChanged} task${res.tasksChanged === 1 ? '' : 's'} updated.`, bad: Boolean(res.error) })
