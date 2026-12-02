@@ -32,9 +32,27 @@ const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,3
 const label = oneLine(50).refine((s) => s !== '.' && s !== '..', 'not a label name')
 const repoId = z.number().int().positive()
 const issueNumber = z.number().int().positive()
+/**
+ * Issue Field values (GitHub Issue Fields, defined on the repository's owner): the field's id, and a
+ * value: text, a number, a date `YYYY-MM-DD`, or a single-select option's name; null clears it. Main
+ * reads the owner's definitions itself and refuses an id or option it doesn't find there.
+ */
+const fieldValue = z
+  .object({ fieldId: z.number().int().positive(), value: z.union([oneLine(256), z.number().finite()]).nullable() })
+  .strict()
+const fieldValues = z
+  .array(fieldValue)
+  .max(10)
+  .refine((xs) => new Set(xs.map((x) => x.fieldId)).size === xs.length, 'each field once')
+const folded = (xs: string[]) => xs.map((x) => x.toLowerCase())
+const distinct = (xs: string[]) => new Set(folded(xs)).size === xs.length
+const apart = (a: string[], b: string[]) => !folded(a).some((x) => folded(b).includes(x))
 
 export const WRITE_ARGS = {
-  'issue.create': z.object({ repoId, title: oneLine(256), body: text(65_536), labels: z.array(label).max(100), assignees: z.array(login).max(10) }).strict(),
+  'issue.create': z
+    .object({ repoId, title: oneLine(256), body: text(65_536), labels: z.array(label).max(100), assignees: z.array(login).max(10), fields: fieldValues.optional() })
+    .strict()
+    .refine((a) => distinct(a.labels) && distinct(a.assignees), 'a label or login once'),
   'issue.setTitle': z.object({ repoId, number: issueNumber, title: oneLine(256) }).strict(),
   'issue.setBody': z.object({ repoId, number: issueNumber, body: text(65_536) }).strict(),
   'issue.setState': z
@@ -63,15 +81,21 @@ export const WRITE_ARGS = {
       labelsRemove: z.array(label).max(30),
       assigneesAdd: z.array(login).max(10),
       assigneesRemove: z.array(login).max(10),
+      fields: fieldValues.optional(),
     })
     .strict()
+    .refine(
+      (a) =>
+        distinct([...a.labelsAdd, ...a.labelsRemove]) && distinct([...a.assigneesAdd, ...a.assigneesRemove]) && apart(a.labelsAdd, a.labelsRemove) && apart(a.assigneesAdd, a.assigneesRemove),
+      'a label or login once, and never both added and removed',
+    )
     .refine(
       (a) =>
         a.title !== undefined ||
         a.body !== undefined ||
         a.state !== undefined ||
         a.milestone !== undefined ||
-        a.labelsAdd.length + a.labelsRemove.length + a.assigneesAdd.length + a.assigneesRemove.length > 0,
+        a.labelsAdd.length + a.labelsRemove.length + a.assigneesAdd.length + a.assigneesRemove.length + (a.fields?.length ?? 0) > 0,
       'an update changes something',
     ),
 } as const
@@ -120,6 +144,8 @@ export interface IssueSnapshot {
   milestone?: string | null
   labels?: string[]
   assignees?: string[]
+  /** Issue Field values by field id (as a string key): text, a number, a date or an option name; null when unset. */
+  fields?: Record<string, string | number | null>
 }
 export const ISSUE_SNAPSHOT = z
   .object({
@@ -136,6 +162,7 @@ export const ISSUE_SNAPSHOT = z
         milestone: rawText(1_024).nullable().optional(),
         labels: z.array(rawText(1_024)).max(100).optional(),
         assignees: z.array(rawText(100)).max(100).optional(),
+        fields: z.record(z.string().regex(/^\d+$/), z.union([rawText(1_024), z.number()]).nullable()).optional(),
       })
       .strict(),
   })
@@ -150,6 +177,7 @@ export function updatedFields(a: WriteArgs<'issue.update'>): (keyof IssueSnapsho
   if (a.milestone !== undefined) out.push('milestone')
   if (a.labelsAdd.length || a.labelsRemove.length) out.push('labels')
   if (a.assigneesAdd.length || a.assigneesRemove.length) out.push('assignees')
+  if (a.fields?.length) out.push('fields')
   return out
 }
 
@@ -159,7 +187,13 @@ export function updatedFields(a: WriteArgs<'issue.update'>): (keyof IssueSnapsho
  */
 export function matchesSnapshot(args: WriteArgs<'issue.update'>, expected: IssueSnapshot, current: IssueSnapshot): boolean {
   for (const f of updatedFields(args)) {
-    if (f === 'labels' || f === 'assignees') {
+    if (f === 'fields') {
+      // Each field the update sets, compared by its own value only.
+      for (const { fieldId } of args.fields ?? []) {
+        const k = String(fieldId)
+        if (!expected.fields || !current.fields || JSON.stringify(expected.fields[k] ?? null) !== JSON.stringify(current.fields[k] ?? null)) return false
+      }
+    } else if (f === 'labels' || f === 'assignees') {
       const touched = f === 'labels' ? [...args.labelsAdd, ...args.labelsRemove] : [...args.assigneesAdd, ...args.assigneesRemove]
       const has = (list: string[] | undefined, x: string) => (list ?? []).some((y) => fold(y) === fold(x))
       if (!expected[f] || !current[f] || touched.some((x) => has(expected[f], x) !== has(current[f], x))) return false
