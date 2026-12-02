@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { writeModel } from '@/desktop/confirmModel'
 import { normalState, type IssueSnapshot, type WriteRequest } from '@/github/writeOps'
 
+import { signedInAccount } from '../helpers/githubBroker'
 import { json } from '../helpers/fixturesGit'
 import { createWriteGithub, createWriteHarness, FULL, ID, REPO_ID, type HarnessOptions, type WriteHarness } from '../helpers/githubWriteMock'
 
@@ -299,6 +300,30 @@ describe('when a call fails part way', () => {
     h.gh.intercepts.push((r) => (r.method === 'POST' && r.path.endsWith('/labels') ? json({}, { status: 429, headers: { 'retry-after': '120' } }) : undefined))
     expect((await h.writer.write(update(h, 1, everything))).kind).toBe('unknown')
     expect(await h.writer.write(update(h, 1, { assigneesAdd: ['bo'] }))).toMatchObject(no('rate-limited'))
+  })
+
+  it('a 401 in the middle renews the sign-in, and the rest and the read-back use the new token', async () => {
+    const h = await ready({ account: signedInAccount({ accessToken: 'old-access-value', refreshToken: 'old-refresh-value', expiresAt: '2027-01-01T00:00:00Z' }) })
+    let refused = false
+    h.gh.intercepts.push((r) => {
+      if (!refused && r.method === 'POST' && r.path.endsWith('/labels')) {
+        refused = true
+        return json({}, { status: 401 })
+      }
+      return undefined
+    })
+    const out = await h.writer.write(update(h, 1, { title: 'New title', labelsAdd: ['art'], assigneesAdd: ['bo'] }))
+    expect(out).toMatchObject({ kind: 'sent', applied: { title: 'New title', labels: ['bug', 'art'], assignees: ['ada', 'bo'] } })
+    expect(out.kind === 'sent' && out.applied.unverified).toBeFalsy()
+    const calls = h.gh.seen.filter((r) => r.path.startsWith(`/repos/${FULL}/issues/1`) && r.method !== 'GET')
+    expect(calls.map((r) => [r.method, r.path.slice(`/repos/${FULL}`.length), r.headers.authorization])).toEqual([
+      ['PATCH', '/issues/1', 'Bearer old-access-value'],
+      ['POST', '/issues/1/labels', 'Bearer old-access-value'],
+      ['POST', '/issues/1/labels', 'Bearer new-access-value'],
+      ['POST', '/issues/1/assignees', 'Bearer new-access-value'],
+    ])
+    // The read-back, last of all, too.
+    expect(h.gh.seen.at(-1)).toMatchObject({ method: 'GET', headers: { authorization: 'Bearer new-access-value' } })
   })
 
   it('a 401 on a later call is unknown: the sign-in could not be renewed', async () => {
