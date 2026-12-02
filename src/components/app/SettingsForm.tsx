@@ -1,7 +1,7 @@
 'use client'
 
 import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
-import React, { useReducer, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useReducer, useState, useSyncExternalStore } from 'react'
 
 import { AppVersion } from './AppVersion'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
@@ -40,6 +40,74 @@ function Section({ id, title, onReset, children }: { id: PrefsSection; title: st
   )
 }
 
+/**
+ * The settings, grouped by what they are for. Each item is [the id of the section's heading, its name]: the
+ * left menu lists them, and the page keeps them in the same order, one card per section.
+ */
+const GROUPS = [
+  {
+    id: 'g-you',
+    title: 'You',
+    hint: 'How GameGrid looks and behaves for you. Saved for the profile you are using.',
+    items: [
+      ['h-prof', 'Profiles'],
+      ['h-appearance', 'Appearance'],
+      ['h-density', 'Density'],
+      ['h-motion', 'Motion'],
+      ['h-units', 'Units'],
+    ],
+  },
+  {
+    id: 'g-viewing',
+    title: 'Files and 3D view',
+    hint: 'How files are listed and how models are shown.',
+    items: [
+      ['h-fileBrowser', 'File browser'],
+      ['h-viewport', '3D viewport'],
+    ],
+  },
+  {
+    id: 'g-project',
+    title: 'This project',
+    hint: 'Rules, fields and palettes that belong to the current project.',
+    items: [
+      ['h-tasks', 'Tasks'],
+      ['h-naming', 'Naming'],
+      ['h-quake-palette', 'Quake palette'],
+      ['h-cf', 'Custom fields'],
+      ['h-hl', 'Highlights'],
+    ],
+  },
+  {
+    id: 'g-connect',
+    title: 'Connections',
+    hint: 'Other services GameGrid can talk to.',
+    items: [['h-gh', 'GitHub']],
+  },
+  {
+    id: 'g-app',
+    title: 'About and data',
+    hint: 'Logs, your settings as a file, and credits.',
+    items: [
+      ['h-diag', 'Diagnostics'],
+      ['h-io', 'Export and import'],
+      ['h-credits', 'Credits'],
+    ],
+  },
+] as const
+
+function SettingsGroup({ id, title, hint, children }: { id: string; title: string; hint: string; children: React.ReactNode }) {
+  return (
+    <section className="gg-set-group" id={id} aria-labelledby={`${id}-h`}>
+      <header className="gg-set-grouphead">
+        <h2 id={`${id}-h`}>{title}</h2>
+        <p>{hint}</p>
+      </header>
+      <div className="gg-set-cards">{children}</div>
+    </section>
+  )
+}
+
 const seg = (values: readonly string[], labels?: Record<string, string>) =>
   values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
 
@@ -52,45 +120,56 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
   const v = prefs.viewport
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const skipPicker = useSyncExternalStore(() => () => undefined, getSkipPicker, () => false)
+  // The menu marks the group that is in view.
+  const [active, setActive] = useState<string>(GROUPS[0].id)
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return
+    const seen = new Map<string, number>()
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) seen.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0)
+        let best = ''
+        let top = 0
+        for (const [id, r] of seen) {
+          if (r > top) {
+            top = r
+            best = id
+          }
+        }
+        if (best) setActive(best)
+      },
+      { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
+    )
+    document.querySelectorAll('.gg-set-group').forEach((el) => io.observe(el))
+    return () => io.disconnect()
+  }, [])
 
   const setVp = (patch: Record<string, unknown>) => set('viewport', patch as never)
   const setLight = (patch: Record<string, unknown>) => set('viewport', { lighting: { ...v.lighting, ...patch } } as never)
 
   return (
-    <Stack gap="xl">
-      <nav aria-label="On this page" data-testid="settings-jump" className="gg-jump">
-        <Group gap="xs">
-          <Text size="sm" fw={600}>
-            Jump to:
-          </Text>
-          {(
-            [
-              ['h-prof', 'Profiles'],
-              ['h-appearance', 'Appearance'],
-              ['h-density', 'Density'],
-              ['h-motion', 'Motion'],
-              ['h-units', 'Units'],
-              ['h-fileBrowser', 'File browser'],
-              ['h-viewport', '3D viewport'],
-              ['h-tasks', 'Tasks'],
-              ['h-naming', 'Naming'],
-              ['h-quake-palette', 'Quake palette'],
-              ['h-cf', 'Custom fields'],
-              ['h-hl', 'Highlights'],
-              ['h-gh', 'GitHub'],
-              ['h-diag', 'Diagnostics'],
-              ['h-io', 'Export and import'],
-              ['h-credits', 'Credits'],
-            ] as const
-          ).map(([id, label]) => (
-            <a key={id} className="gg-link gg-jump-link" href={`#${id}`}>
-              {label}
+    <div className="gg-settings">
+      <nav aria-label="Settings sections" data-testid="settings-jump" className="gg-settings-nav">
+        {GROUPS.map((g) => (
+          <div key={g.id} className="gg-settings-navgroup">
+            <a className={`gg-settings-navhead${active === g.id ? ' gg-settings-navhead-on' : ''}`} href={`#${g.id}`} aria-current={active === g.id ? 'true' : undefined}>
+              {g.title}
             </a>
-          ))}
-        </Group>
+            <ul>
+              {g.items.map(([id, label]) => (
+                <li key={id}>
+                  <a className="gg-settings-navlink" href={`#${id}`}>
+                    {label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </nav>
+    <Stack gap="xl" className="gg-settings-body">
       <Text size="sm" c="dimmed">
-        Saved for the profile you are using. Changes apply immediately.
+        Changes apply immediately.
       </Text>
       {!ready ? <Text role="status">Loading your settings&hellip;</Text> : null}
       {saveError ? (
@@ -99,6 +178,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Alert>
       ) : null}
 
+      <SettingsGroup id="g-you" title="You" hint="How GameGrid looks and behaves for you. Saved for the profile you are using.">
       <section aria-labelledby="h-prof" data-testid="settings-profiles">
         <Title order={2} size="h3" id="h-prof" mb="xs">
           Profiles
@@ -186,7 +266,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           onChange={(e) => set('units', { fileSize: e.currentTarget.value as 'iec' | 'si' })}
         />
       </Section>
+      </SettingsGroup>
 
+      <SettingsGroup id="g-viewing" title="Files and 3D view" hint="How files are listed and how models are shown.">
       <Section id="fileBrowser" title="File browser" onReset={() => reset('fileBrowser')}>
         <SegmentedControl aria-label="Default layout" value={prefs.fileBrowser.layout} onChange={(x) => set('fileBrowser', { layout: x as 'grid' | 'list' })} data={seg(['list', 'grid'])} />
         <div>
@@ -239,7 +321,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>
+      </SettingsGroup>
 
+      <SettingsGroup id="g-project" title="This project" hint="Rules, fields and palettes that belong to the current project.">
       {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
@@ -249,7 +333,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       <FieldDefinitionsSettings />
 
       <HighlightsSettings />
+      </SettingsGroup>
 
+      <SettingsGroup id="g-connect" title="Connections" hint="Other services GameGrid can talk to.">
       <section aria-labelledby="h-gh" data-testid="settings-github">
         <Title order={2} size="h3" id="h-gh" mb="xs">
           GitHub
@@ -263,30 +349,10 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Text>
         <GithubConnect />
       </section>
+      </SettingsGroup>
 
+      <SettingsGroup id="g-app" title="About and data" hint="Logs, your settings as a file, and credits.">
       <DiagnosticsSettings debugForced={debugForced} />
-
-      <section aria-labelledby="h-credits" data-testid="settings-credits">
-        <Title order={2} size="h3" id="h-credits" mb="xs">
-          Credits
-        </Title>
-        <AppVersion />
-        <Text size="sm" maw={560} mb="xs">
-          GameGrid logo © the owner, all rights reserved
-        </Text>
-        <Text size="sm" maw={560}>
-          Icons made by Delapouite, Lorc, Sbed and Guard13007, from{' '}
-          <a className="gg-link" href="https://game-icons.net" target="_blank" rel="noopener noreferrer">
-            game-icons.net
-          </a>
-          , used under{' '}
-          <a className="gg-link" href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">
-            Creative Commons Attribution 3.0
-          </a>
-          .
-        </Text>
-        <ThirdPartyNotices />
-      </section>
 
       <section aria-labelledby="h-io">
         <Title order={2} size="h3" id="h-io" mb="xs">
@@ -363,6 +429,30 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           ) : null}
         </Stack>
       </section>
+
+      <section aria-labelledby="h-credits" data-testid="settings-credits">
+        <Title order={2} size="h3" id="h-credits" mb="xs">
+          Credits
+        </Title>
+        <AppVersion />
+        <Text size="sm" maw={560} mb="xs">
+          GameGrid logo © the owner, all rights reserved
+        </Text>
+        <Text size="sm" maw={560}>
+          Icons made by Delapouite, Lorc, Sbed and Guard13007, from{' '}
+          <a className="gg-link" href="https://game-icons.net" target="_blank" rel="noopener noreferrer">
+            game-icons.net
+          </a>
+          , used under{' '}
+          <a className="gg-link" href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">
+            Creative Commons Attribution 3.0
+          </a>
+          .
+        </Text>
+        <ThirdPartyNotices />
+      </section>
+      </SettingsGroup>
     </Stack>
+    </div>
   )
 }

@@ -270,33 +270,120 @@ main .mantine-Table-th {
   background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
 }
 
-/* Settings: the list of sections stays in view while the page scrolls, as a row of quiet pills. */
-.gg-jump {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 8px 0;
-  background: var(--mantine-color-body);
-  border-bottom: 1px solid var(--mantine-color-default-border);
+/* Settings: a menu of groups on the left that stays in view, and the page in groups of cards on the right. */
+.gg-settings {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
 }
 
-.gg-jump-link {
-  display: inline-block;
-  padding: 2px 10px;
-  border: 1px solid var(--mantine-color-default-border);
-  border-radius: 999px;
-  background: var(--gg-card);
-  font-size: 13px;
+.gg-settings-nav {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - var(--gg-chrome, 32px));
+  overflow-y: auto;
+  padding: 4px 0 16px;
+}
+
+.gg-settings-navgroup + .gg-settings-navgroup {
+  margin-top: 14px;
+}
+
+.gg-settings-navgroup ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gg-settings-navhead {
+  display: block;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
   text-decoration: none;
 }
 
-/* A section reached from the list is not hidden under the sticky bar. */
-:where(main) [id^='h-'] {
-  scroll-margin-top: 64px;
+.gg-settings-navhead-on {
+  color: var(--mantine-color-text);
+  background: var(--mantine-color-default-hover);
 }
 
-.gg-jump-link:hover {
+.gg-settings-navlink {
+  display: block;
+  padding: 4px 10px 4px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--mantine-color-text);
+  text-decoration: none;
+}
+
+.gg-settings-navlink:hover,
+.gg-settings-navhead:hover {
   background: var(--mantine-color-default-hover);
+}
+
+.gg-set-group {
+  scroll-margin-top: 8px;
+}
+
+.gg-set-grouphead h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.gg-set-grouphead p {
+  margin: 2px 0 12px;
+  font-size: 13px;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-set-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Each section is a card. */
+.gg-set-cards > section {
+  padding: 16px 18px;
+  background: var(--gg-card);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+}
+
+:where(main) [id^='h-'] {
+  scroll-margin-top: 16px;
+}
+
+/* In a narrow window the menu goes above the page, as a wrapped row. */
+@media (max-width: 900px) {
+  .gg-settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .gg-settings-nav {
+    position: static;
+    max-height: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+
+  .gg-settings-navgroup + .gg-settings-navgroup {
+    margin-top: 0;
+  }
+
+  .gg-settings-navgroup ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
 }
 
 /* A small file preview on a quiet tile (Assets and Versions). */
