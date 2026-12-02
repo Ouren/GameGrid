@@ -4,14 +4,14 @@
  */
 import { TASK_STATUS_LABEL } from './taskStatus'
 
-export const TASK_STATUSES = ['todo', 'in-progress', 'blocked', 'done', 'cancelled'] as const
+export const TASK_STATUSES = ['backlog', 'todo', 'in-progress', 'in-review', 'blocked', 'done', 'cancelled'] as const
 export const TASK_PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 export type TaskPriority = (typeof TASK_PRIORITIES)[number]
 
 /** Shape + word, so neither status nor priority depends on colour. */
-export const STATUS_GLYPH: Record<string, string> = { todo: '○', 'in-progress': '◑', blocked: '■', done: '✓', cancelled: '⊘' }
-export const STATUS_COLOR: Record<string, string> = { todo: 'gray', 'in-progress': 'blue', blocked: 'red', done: 'green', cancelled: 'gray' }
+export const STATUS_GLYPH: Record<string, string> = { backlog: '◌', todo: '○', 'in-progress': '◑', 'in-review': '◕', blocked: '■', done: '✓', cancelled: '⊘' }
+export const STATUS_COLOR: Record<string, string> = { backlog: 'gray', todo: 'gray', 'in-progress': 'blue', 'in-review': 'violet', blocked: 'red', done: 'green', cancelled: 'gray' }
 export const PRIORITY_LABEL: Record<string, string> = { none: 'No priority', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }
 export const PRIORITY_GLYPH: Record<string, string> = { none: '', low: '▽', medium: '◇', high: '△', urgent: '▲' }
 

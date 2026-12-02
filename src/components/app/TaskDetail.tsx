@@ -433,7 +433,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => set({ status: e.currentTarget.value })} data={TASK_STATUSES.map((s) => ({ value: s, label: statusWord(s) }))} />
             {sync.sync ? (
               <Text size="xs" c="dimmed" mt={4} data-testid="task-status-hint">
-                Done closes the issue as completed and Cancelled closes it as not planned. To do, In progress and Blocked keep it open.
+                Done closes the issue as completed and Cancelled closes it as not planned. Backlog, To do, In progress, In review and Blocked keep it open. Blocked shows on GitHub as In progress with a “blocked” label.
               </Text>
             ) : null}
             {note('status')}

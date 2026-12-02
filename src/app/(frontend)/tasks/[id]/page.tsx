@@ -46,7 +46,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             <Title order={2} size="h3" id="tc-h" mb="xs">
               Comments
             </Title>
-            <NoteThread targetType="tasks" targetId={id} notes={notes.notes} me={notes.me} />
+            <NoteThread targetType="tasks" targetId={id} notes={notes.notes} me={notes.me} noun="comment" />
           </section>
           <section aria-labelledby="tl-h">
             <Title order={2} size="h3" id="tl-h" mb="xs">

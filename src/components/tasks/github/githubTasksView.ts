@@ -141,7 +141,7 @@ export function fieldsErrorText(e: TaskConnection['fieldsError']): string | null
   return `GameGrid can’t read your Issue Fields: ${why[e.kind] ?? `something unexpected came back (${e.kind}${e.status !== undefined ? `, ${e.status}` : ''}). Try again.`}`
 }
 
-const STATUS_WORD: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }
+const STATUS_WORD: Record<string, string> = { backlog: 'Backlog', todo: 'To do', 'in-progress': 'In progress', 'in-review': 'In review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }
 
 /** One replaced field of the link preview, in words. Profile names come from `names`. */
 export function changeLine(c: FieldChange, names: Map<number, string>): string {

@@ -1,10 +1,11 @@
 'use client'
 
-import { Button, Group, Stack, Text } from '@mantine/core'
+import { Avatar, Button, Group, Stack, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
 import React, { useMemo, useState, useTransition } from 'react'
 
 import { createNote, deleteNote, editNote } from './noteActions'
+import { noteAge, wasEdited } from './noteTime'
 import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 
@@ -23,7 +24,7 @@ export interface NoteView {
 }
 
 /** Threaded notes (comments) on an asset, a version or a task: write, reply, edit and delete your own. */
-export function NoteThread({ targetType, targetId, notes, me }: { targetType: NoteTargetType; targetId: number; notes: NoteView[]; me: number | null }) {
+export function NoteThread({ targetType, targetId, notes, me, noun = 'note' }: { targetType: NoteTargetType; targetId: number; notes: NoteView[]; me: number | null; /** What the page calls them: tasks say comments, assets and versions say notes. */ noun?: 'note' | 'comment' }) {
   const router = useRouter()
   const [replying, setReplying] = useState<number | null>(null)
   const [editing, setEditing] = useState<number | null>(null)
@@ -56,31 +57,32 @@ export function NoteThread({ targetType, targetId, notes, me }: { targetType: No
     const mine = me !== null && n.authorId === me
     const kids = children.get(n.id) ?? []
     return (
-      <li key={n.id} style={{ marginLeft: Math.min(depth, 4) * 20, listStyle: 'none', marginTop: 8 }} data-testid="note" data-id={n.id} data-deleted={n.deleted ? 'true' : 'false'} data-depth={depth}>
-        <div style={{ borderLeft: '2px solid var(--mantine-color-default-border)', paddingLeft: 8 }}>
-          <Group gap={6}>
+      <li key={n.id} className="gg-note" style={{ marginLeft: Math.min(depth, 4) * 16 }} data-testid="note" data-id={n.id} data-deleted={n.deleted ? 'true' : 'false'} data-depth={depth}>
+        <div className={`gg-note-card${mine && !n.deleted ? ' gg-note-mine' : ''}`}>
+          <Group gap={8} wrap="nowrap" align="center" className="gg-note-head">
+            <Avatar size={24} radius="xl" name={n.authorName} color="initials" aria-hidden="true" />
             <Text span fw={600} size="sm" data-testid="note-author">
               {n.authorName}
             </Text>
-            <time dateTime={n.createdAt} data-testid="note-time" style={{ fontSize: 12, opacity: 0.8 }}>
-              {new Date(n.createdAt).toLocaleString()}
+            <time dateTime={n.createdAt} data-testid="note-time" title={new Date(n.createdAt).toLocaleString()} className="gg-note-time">
+              {noteAge(n.createdAt)}
             </time>
-            {n.updatedAt !== n.createdAt && !n.deleted ? (
-              <Text span size="xs" c="dimmed">
+            {wasEdited(n.createdAt, n.updatedAt) && !n.deleted ? (
+              <Text span size="xs" c="dimmed" title={`Edited ${new Date(n.updatedAt).toLocaleString()}`}>
                 (edited)
               </Text>
             ) : null}
           </Group>
           {n.deleted ? (
-            <Text size="sm" fs="italic" data-testid="note-deleted">
-              note deleted
+            <Text size="sm" fs="italic" c="dimmed" data-testid="note-deleted">
+              {noun} deleted
             </Text>
           ) : editing === n.id && n.body ? (
             <RichTextEditor
               id="note-edit-form"
               initial={n.body}
-              submitLabel="Save note"
-              placeholder="Edit your note"
+              submitLabel={`Save ${noun}`}
+              placeholder={`Edit your ${noun}`}
               onCancel={() => setEditing(null)}
               onSubmit={async (doc) => {
                 const r = await editNote(n.id, doc)
@@ -101,13 +103,13 @@ export function NoteThread({ targetType, targetId, notes, me }: { targetType: No
               </Button>
               {mine ? (
                 <>
-                  <Button size="compact-sm" variant="subtle" data-testid="note-edit" aria-label="Edit your note" onClick={() => setEditing(n.id)}>
+                  <Button size="compact-sm" variant="subtle" data-testid="note-edit" aria-label={`Edit your ${noun}`} onClick={() => setEditing(n.id)}>
                     Edit
                   </Button>
                   {confirming === n.id ? (
                     <>
                       <Text span size="sm">
-                        Delete this note?
+                        Delete this {noun}?
                       </Text>
                       <Button size="compact-sm" color="red" loading={pending} data-testid="note-delete-confirm" onClick={() => remove(n.id)}>
                         Yes, delete
@@ -115,10 +117,10 @@ export function NoteThread({ targetType, targetId, notes, me }: { targetType: No
                       <Button size="compact-sm" variant="subtle" onClick={() => setConfirming(null)}>
                         Keep
                       </Button>
-                      {kids.length > 0 ? <Hint>It has replies, so they stay and this note shows as deleted.</Hint> : null}
+                      {kids.length > 0 ? <Hint>It has replies, so they stay and this {noun} shows as deleted.</Hint> : null}
                     </>
                   ) : (
-                    <Button size="compact-sm" variant="subtle" color="red" data-testid="note-delete" aria-label="Delete your note" onClick={() => setConfirming(n.id)}>
+                    <Button size="compact-sm" variant="subtle" color="red" data-testid="note-delete" aria-label={`Delete your ${noun}`} onClick={() => setConfirming(n.id)}>
                       Delete
                     </Button>
                   )}
@@ -139,12 +141,12 @@ export function NoteThread({ targetType, targetId, notes, me }: { targetType: No
       {roots.length === 0 ? (
         <>
           <Text size="sm" data-testid="note-empty">
-            No notes yet.
+            No {noun}s yet.
           </Text>
           <Hint>Write the first one in the box below.</Hint>
         </>
       ) : (
-        <ul aria-label="Notes" style={{ margin: 0, padding: 0 }}>
+        <ul aria-label={`${noun === 'comment' ? 'Comments' : 'Notes'} (${notes.filter((n) => !n.deleted).length})`} className="gg-notes">
           {roots.map((n) => render(n, 0))}
         </ul>
       )}
@@ -153,7 +155,9 @@ export function NoteThread({ targetType, targetId, notes, me }: { targetType: No
           {error}
         </Text>
       ) : null}
-      <RichTextEditor id="note-new" submitLabel="Add note" placeholder="Write a note" onSubmit={(doc) => send(null, doc)} />
+      <div className="gg-note-new">
+        <RichTextEditor id="note-new" submitLabel={`Add ${noun}`} placeholder={`Write a ${noun}`} onSubmit={(doc) => send(null, doc)} />
+      </div>
     </Stack>
   )
 }
