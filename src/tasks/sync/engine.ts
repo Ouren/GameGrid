@@ -905,6 +905,16 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
 }
 
 /**
+ * An issue its own read says is gone (404, 410, moved): the mirror row and its link say so, and the task
+ * is kept. Only a read of that one issue says this; its absence from a list never does. A later read
+ * that finds it again clears both (upsertItems, applyToLinked).
+ */
+export async function markMissing(payload: Payload, itemId: number, reason: string, at: string, req?: PayloadRequest): Promise<void> {
+  await payload.update({ collection: COLLECTIONS.items as never, id: itemId, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
+  await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: itemId } } as never, data: { syncState: 'remote-missing', ...CLEAR_ERROR, lastError: reason } as never, req, depth: 0 })
+}
+
+/**
  * The reconcile (§4.3): linked items get one GET each, at most `max`, the longest unseen first. The
  * daily one takes only items not seen for 7 days; the one after "Sync now" (`all`) takes every linked
  * item, so a deletion shows at once. A 404, 410 or a move marks the item missing and its link
@@ -938,8 +948,7 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
         if ('item' in got) return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
         {
           missing++
-          await payload.update({ collection: COLLECTIONS.items as never, id: item.id, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
-          await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'remote-missing', ...CLEAR_ERROR, lastError: got.reason } as never, req, depth: 0 })
+          await markMissing(payload, item.id, got.reason, at, req)
         }
         return null
       })
@@ -981,7 +990,11 @@ export async function refreshItem(
   if (!conn) return null
   // `got`: a read the caller has just made (Send needs its raw values), stored rather than read twice.
   const got = opts.got ?? (await provider.get(String(conn.accountId), repo, number))
-  if ('missing' in got) return { missing: got.reason }
+  if ('missing' in got) {
+    const row = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: repo } }, { number: { equals: number } }] })
+    if (row) await markMissing(payload, row.id, got.reason, at)
+    return { missing: got.reason }
+  }
   const [ready] = await prepareBodies(payload, conn.id, [got.item], 'user')
   const stored = await inTransaction(payload, async (req) => {
     const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)

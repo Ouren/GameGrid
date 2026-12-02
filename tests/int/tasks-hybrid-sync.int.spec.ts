@@ -525,3 +525,41 @@ describe('reading the Issue Field definitions', () => {
     }
   })
 })
+
+describe('an issue the list leaves out, and one that is deleted', () => {
+  const row = async (id: number) => {
+    const link = (await find('task-links', { task: { equals: id } }))[0]!
+    return { link, item: await get('remote-items', Number(link.remoteItem)) }
+  }
+
+  it('an empty issue list (a GitHub outage) marks nothing missing, and changes no task', async () => {
+    const w = await world()
+    const inner = w.broker.request.bind(w.broker)
+    w.broker.request = async (r) => (/\/issues\?/.test(r.path) ? { status: 200, headers: {}, json: [] } : inner(r))
+    expect((await E.syncConnection(w.deps, w.conn.id)).state).toBe('idle')
+    const { link, item } = await row(w.task.id)
+    expect(link.syncState).toBe('linked')
+    expect(item.missing).toBeFalsy()
+    expect((await get('tasks', w.task.id)).title).toBe('Walk')
+    expect((await w.view()).canSend).toEqual({ ok: true })
+  })
+
+  it('a Send to a deleted issue (410) sends nothing, marks it missing and keeps the task; found again, it is linked again', async () => {
+    const w = await world()
+    await update('tasks', w.task.id, { title: 'Run' })
+    w.issue1().fate = 'gone'
+    expect(await W.sendTask(w.deps, w.task.id)).toEqual({ kind: 'not-sent', reason: 'not-found', held: [] })
+    expect(w.writer.windows).toBe(0)
+    const gone = await row(w.task.id)
+    expect(gone.link).toMatchObject({ syncState: 'remote-missing', lastError: 'gone' })
+    expect(gone.item.missing).toBe(true)
+    expect((await get('tasks', w.task.id)).title).toBe('Run')
+    expect((await w.view()).canSend).toEqual({ ok: false, why: 'not-found' })
+    delete w.issue1().fate
+    await w.sync()
+    const back = await row(w.task.id)
+    expect(back.link.syncState).toBe('linked')
+    expect(back.item.missing).toBeFalsy()
+    expect((await w.view()).pending).toEqual(['title'])
+  })
+})

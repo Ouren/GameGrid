@@ -18,7 +18,7 @@ import { inTransaction } from '../../model/tx'
 import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, type SyncField } from './hybrid'
 import { TASK_LIMITS } from '../constants'
 import { idOf, idsOf } from '../validate'
-import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
+import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, markMissing, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
 import type { HeldWhy, SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
 
 export interface WriteDeps {
@@ -327,7 +327,7 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
     }
   }
   const repo = reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
-  const why: TrackerNotSentReason | null = conn.mode !== 'two-way' || !repo || repo.noGrant ? 'no-grant' : !writer ? 'stopped' : item.kind === 'pull' ? 'invalid' : null
+  const why: TrackerNotSentReason | null = conn.mode !== 'two-way' || !repo || repo.noGrant ? 'no-grant' : !writer ? 'stopped' : item.missing ? 'not-found' : item.kind === 'pull' ? 'invalid' : null
   const lastError = String(conn.lastError ?? '')
   return {
     tracker,
@@ -385,7 +385,10 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
   } catch (e) {
     return { ...(readFailure(e) as { kind: 'not-sent'; reason: TrackerNotSentReason }), held: [] }
   }
-  if ('missing' in got) return { kind: 'not-sent', reason: got.reason === 'moved' ? 'moved' : 'not-found', held: [] }
+  if ('missing' in got) {
+    await markMissing(payload, item.id, got.reason, (deps.now ?? (() => new Date()))().toISOString())
+    return { kind: 'not-sent', reason: got.reason === 'moved' ? 'moved' : 'not-found', held: [] }
+  }
   if (!got.raw) return { kind: 'not-sent', reason: 'offline', held: [] }
   const values = await readValues(deps, accountId, repo, number)
   const raw: RawIssueFields = { ...got.raw, ...(values ? { fields: values } : {}) }
