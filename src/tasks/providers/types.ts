@@ -63,6 +63,8 @@ export class ProviderError extends Error {
     readonly retryAt?: Date,
     /** The HTTP status, where the tracker answered and the reader keeps it. */
     readonly status?: number,
+    /** The permission names the tracker said the read needs (names only, cleaned by the broker). */
+    readonly needs?: string,
   ) {
     super(kind)
     this.name = 'ProviderError'

@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 
+import { ACCEPTED_PERMISSIONS_HEADER } from '../../github/broker'
 import { REPO_PART, isRepoName } from '../refs'
 import { capUtf8, cleanOneLine, sliceWhole } from '../remoteText'
 import { ProviderError } from './types'
@@ -339,7 +340,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       const res = await get(accountId, '/user/issue-fields?per_page=100')
       if (res.status !== 200) {
         const e = failFor(res, now())
-        throw new ProviderError(e.kind, e.retryAt, res.status)
+        throw new ProviderError(e.kind, e.retryAt, res.status, res.headers[ACCEPTED_PERMISSIONS_HEADER])
       }
       return itemsOf(fieldDefItem, res.json, ['issue_fields', 'fields']).map((f) => ({
         id: f.id,
