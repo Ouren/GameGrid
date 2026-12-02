@@ -59,3 +59,43 @@ export interface AssignableAnswer {
   /** GitHub's list was longer than GameGrid reads. */
   capped: boolean
 }
+
+// ---- one task, one issue (docs/integrations/github-hybrid-tasks.md) -------------------------------------
+
+/** A field a linked task keeps in step with its issue. */
+export type HybridField = 'title' | 'description' | 'state' | 'assignees' | 'labels' | 'milestone'
+
+/**
+ * One field that isn't in step: `unsent` (changed here, goes with the next Send) or `conflict` (changed
+ * on both sides: the person chooses, POST .../github/resolve). Values are for showing: text, 'open' or
+ * 'closed', a list of logins or label names, a milestone title or null. A description is Markdown text.
+ */
+export interface HybridFieldState {
+  field: HybridField
+  state: 'unsent' | 'conflict'
+  mine: unknown
+  theirs: unknown
+}
+
+/** GET /runtime/tasks/:id/github `sync`, for a linked task: what the Send button needs. */
+export interface HybridSyncView {
+  fields: HybridFieldState[]
+  /** Whether Send can go now, and if not, why (the same reasons a Send would give). */
+  canSend: { ok: true } | { ok: false; why: NotSentReason }
+  /** Whether the description can be sent: GameGrid writes the same Markdown back, read in full. */
+  bodyEditable: { ok: true } | { ok: false; why: 'does-not-round-trip' | 'cut' | 'not-read-yet' }
+}
+
+/** Why a field was not in a Send: a conflict to choose first, a milestone the repository lacks, or a description that can't be sent. */
+export type HeldWhy = 'conflict' | 'only-here' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
+
+/**
+ * The answer to POST /runtime/tasks/:id/github/send, after main's window. `held`: fields left out of
+ * this Send, with why. After any answer the page reads the view again: what didn't land is still unsent.
+ */
+export type SendAnswer =
+  | { kind: 'sent'; sent: HybridField[]; held: { field: HybridField; why: HeldWhy }[]; issue?: { number: number; url: string } }
+  | { kind: 'nothing'; held: { field: HybridField; why: HeldWhy }[] }
+  | { kind: 'conflict'; held: { field: HybridField; why: HeldWhy }[] }
+  | { kind: 'not-sent'; reason: NotSentReason; retryAt?: string; held: { field: HybridField; why: HeldWhy }[] }
+  | { kind: 'unknown'; held: { field: HybridField; why: HeldWhy }[]; create?: { issuesUrl: string } }

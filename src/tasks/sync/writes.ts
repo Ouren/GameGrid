@@ -24,10 +24,12 @@ import type { Payload } from 'payload'
 
 import type { NoteDoc } from '../../model/noteBody'
 import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
-import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
-import { idOf } from '../validate'
+import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerChanges, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
+import { inTransaction } from '../../model/tx'
+import { assess, baseOf, contextFor, foldName, resolveField, sendLists, shown, SYNC_FIELDS, type SyncField } from './hybrid'
+import { idOf, idsOf } from '../validate'
 import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
-import type { SaveAnswer, SideValue } from './screenTypes'
+import type { HeldWhy, HybridSyncView, SaveAnswer, SendAnswer, SideValue } from './screenTypes'
 
 export interface WriteDeps {
   payload: Payload
@@ -236,9 +238,9 @@ function itemData(row: Doc): RemoteItemData {
 }
 
 /** The issue read again after a write; null when it couldn't be read or stored (the next sync brings it). */
-async function refresh(deps: WriteDeps, connectionId: number, repo: string, number: number): Promise<Doc | null> {
+async function refresh(deps: WriteDeps, connectionId: number, repo: string, number: number, opts: Parameters<typeof refreshItem>[4] = {}): Promise<Doc | null> {
   try {
-    const r = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, connectionId, repo, number)
+    const r = await refreshItem({ payload: deps.payload, provider: deps.provider, now: deps.now }, connectionId, repo, number, opts)
     return r && 'item' in r ? r.item : null
   } catch {
     return null
@@ -277,7 +279,10 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   const assignees = loginMap.filter((e) => profiles.has(Number(e.profile))).map((e) => e.login).slice(0, 10)
 
   await setPendingCreates(payload, conn.id, (list) => [...list.filter((p) => !same(p)), { task: taskId, repo: target.fullName, at: new Date().toISOString() }])
-  const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees })
+  // The task's labels go too: a label the repository lacks is made by GitHub (the owner's choice).
+  const labelDocs = idsOf(task.labels).length ? ((await payload.find({ collection: 'task-labels', where: { id: { in: idsOf(task.labels) } }, limit: 0, depth: 0 } as never)).docs as unknown as Doc[]) : []
+  const labels = labelDocs.map((l) => String(l.name))
+  const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees, labels })
   const clear = () => setPendingCreates(payload, conn.id, (list) => list.filter((p) => !same(p)))
 
   if (outcome.kind === 'not_sent') {
@@ -412,4 +417,159 @@ export async function useRemote(deps: WriteDeps, taskId: number, field: string, 
   }
   if (result && 'item' in result) return { kind: 'saved', github: {} }
   return notSent(result && 'missing' in result ? 'not-found' : 'offline')
+}
+
+// ---- one task, one issue: Send, the conflict choice and the view (github-hybrid-tasks.md) -------------
+
+type Held = { field: SyncField; why: HeldWhy }
+
+/** What the Send button needs for a linked task: the fields not in step, and whether Send can go. */
+export async function syncView(payload: Payload, writer: TaskWriter | undefined, link: Doc, item: Doc): Promise<HybridSyncView> {
+  const conn = await one(payload, COLLECTIONS.connections, { id: { equals: idOf(link.connection) } })
+  const task = await one(payload, 'tasks', { id: { equals: idOf(link.task) } })
+  const editable = bodyEditable(item)
+  if (!conn || !task) return { fields: [], canSend: { ok: false, why: 'not-found' }, bodyEditable: editable }
+  const ctx = await contextFor(payload, undefined, conn, task)
+  const states = assess(baseOf(link), task, item, ctx)
+  const fields = SYNC_FIELDS.flatMap((f) => {
+    const s = states[f]
+    return s === 'unsent' || s === 'conflict' ? [{ field: f, state: s, mine: shown(f, 'mine', task, item, ctx), theirs: shown(f, 'theirs', task, item, ctx) }] : []
+  })
+  const repo = reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
+  const why: TrackerNotSentReason | null = conn.mode !== 'two-way' || !repo || repo.noGrant ? 'no-grant' : !writer ? 'stopped' : item.kind === 'pull' ? 'invalid' : null
+  return { fields, canSend: why ? { ok: false, why } : { ok: true }, bodyEditable: editable }
+}
+
+/**
+ * Send: every unsent change of the task, in one confirmation in main's window. Reads the issue first:
+ * the tracker's changes come in, a field changed on both sides is held as a conflict, and the rest go
+ * together. After any answer the issue is read again, so what didn't land is still unsent; nothing is
+ * resent by itself. An unlinked task is created (createIssue) with its fields.
+ */
+export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: string; anyway?: boolean; closeReason?: 'completed' | 'not_planned'; profileId?: number | null } = {}): Promise<SendAnswer> {
+  const { payload, provider, writer } = deps
+  const where = await linkedIssue(deps, taskId)
+  if (!where) {
+    if (await one(payload, COLLECTIONS.links, { task: { equals: taskId } })) return { kind: 'not-sent', reason: 'not-found', held: [] }
+    if (!opts.repo) return { kind: 'not-sent', reason: 'invalid', held: [] }
+    const made = await createIssue(deps, taskId, opts.repo, { anyway: opts.anyway, profileId: opts.profileId })
+    if (made.kind === 'saved') return { kind: 'sent', sent: ['title', 'description', 'assignees', 'labels'], held: [], ...(made.issue ? { issue: made.issue } : {}) }
+    if (made.kind === 'not-sent') return { kind: 'not-sent', reason: made.reason, ...(made.retryAt ? { retryAt: made.retryAt } : {}), held: [] }
+    return { kind: 'unknown', held: [], ...(made.kind === 'unknown' && made.create ? { create: made.create } : {}) }
+  }
+  const { conn, item } = where
+  if (conn.mode !== 'two-way' || !where.repo || where.repo.noGrant) return { kind: 'not-sent', reason: 'no-grant', held: [] }
+  if (!writer) return { kind: 'not-sent', reason: 'stopped', held: [] }
+  if (item.kind === 'pull') return { kind: 'not-sent', reason: 'invalid', held: [] }
+  const repo = String(item.repo)
+  const number = Number(item.number)
+
+  // GameGrid's read: stored, and the tracker's changes taken where the task has none.
+  let got
+  try {
+    got = await provider.get(String(conn.accountId), repo, number)
+  } catch (e) {
+    return { ...(readFailure(e) as { kind: 'not-sent'; reason: TrackerNotSentReason }), held: [] }
+  }
+  if ('missing' in got) return { kind: 'not-sent', reason: got.reason === 'moved' ? 'moved' : 'not-found', held: [] }
+  const raw = got.raw
+  if (!raw) return { kind: 'not-sent', reason: 'offline', held: [] }
+  const fresh = await refresh(deps, conn.id, repo, number, { got })
+  const link = await one(payload, COLLECTIONS.links, { task: { equals: taskId } })
+  const task = await one(payload, 'tasks', { id: { equals: taskId } })
+  if (!fresh || !link || !task) return { kind: 'not-sent', reason: 'not-found', held: [] }
+
+  const ctx = await contextFor(payload, undefined, conn, task)
+  const states = assess(baseOf(link), task, fresh, ctx)
+  const held: Held[] = SYNC_FIELDS.filter((f) => states[f] === 'conflict').map((f) => ({ field: f, why: 'conflict' as const }))
+  const changes: TrackerChanges = { labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }
+  const sending: SyncField[] = []
+  const has = (list: string[], x: string) => list.some((y) => foldName(y) === foldName(x))
+  const lists = sendLists(task, ctx)
+  for (const f of SYNC_FIELDS) {
+    if (states[f] !== 'unsent') continue
+    switch (f) {
+      case 'title':
+        changes.title = String(task.title ?? '')
+        break
+      case 'description': {
+        const editable = bodyEditable(fresh)
+        if (!editable.ok) {
+          held.push({ field: f, why: editable.why })
+          continue
+        }
+        changes.body = (task.description ?? null) as NoteDoc | null
+        break
+      }
+      case 'state': {
+        const closing = task.status === 'done'
+        const keep = raw.state === 'closed' && raw.stateReason === 'not_planned' ? 'not_planned' : 'completed'
+        changes.state = closing ? { value: 'closed', reason: opts.closeReason ?? keep } : { value: 'open' }
+        break
+      }
+      case 'assignees':
+        changes.assigneesAdd = lists.logins.filter((l) => !has(raw.assignees, l))
+        // Only matched logins are the task's to remove: someone with no profile here stays assigned.
+        changes.assigneesRemove = raw.assignees.filter((l) => ctx.profileOf.has(foldName(l)) && !has(lists.logins, l))
+        break
+      case 'labels':
+        changes.labelsAdd = lists.labels.filter((l) => !has(raw.labels, l))
+        changes.labelsRemove = raw.labels.filter((l) => !has(lists.labels, l))
+        break
+      case 'milestone': {
+        if (!ctx.milestoneTitle) {
+          changes.milestone = null
+          break
+        }
+        // Milestones stay local unless the repository has one of that title (the owner's choice).
+        const list = provider.milestones ? await provider.milestones(String(conn.accountId), repo).catch(() => null) : null
+        const found = list?.find((m) => foldName(m.title) === foldName(ctx.milestoneTitle!))
+        if (!found) {
+          held.push({ field: f, why: 'only-here' })
+          continue
+        }
+        changes.milestone = { title: found.title, id: found.id }
+        break
+      }
+    }
+    sending.push(f)
+  }
+  if (!sending.length) return { kind: held.some((h) => h.why === 'conflict') ? 'conflict' : 'nothing', held }
+
+  const target = { accountId: String(conn.accountId), repo, repoId: where.repo.repoId, number }
+  const outcome = await writer.send(target, changes, raw)
+  switch (outcome.kind) {
+    case 'saved':
+      for (const f of sending) await logSent(payload, taskId, `remote:${f}`, { value: shown(f, 'theirs', task, fresh, ctx) }, { value: shown(f, 'mine', task, fresh, ctx) }, opts.profileId ?? null)
+      // The task follows what the tracker holds now.
+      await refresh(deps, conn.id, repo, number, { settle: sending })
+      return { kind: 'sent', sent: sending, held }
+    case 'conflict':
+      await refresh(deps, conn.id, repo, number)
+      return { kind: 'conflict', held }
+    case 'not_sent':
+      return { kind: 'not-sent', reason: outcome.reason, ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}), held }
+    case 'unknown':
+      for (const f of sending) await logSent(payload, taskId, `remote:${f}:unsure`, null, { value: shown(f, 'mine', task, fresh, ctx) }, opts.profileId ?? null)
+      await refresh(deps, conn.id, repo, number)
+      return { kind: 'unknown', held }
+  }
+}
+
+/** The person's choice in a conflict: keep mine (sent by the next Send) or take the tracker's. No network. */
+export async function resolveConflict(deps: WriteDeps, taskId: number, field: SyncField, choice: 'mine' | 'theirs', profileId: number | null = null): Promise<{ ok: boolean }> {
+  const { payload } = deps
+  if (!(await one(payload, COLLECTIONS.links, { task: { equals: taskId } }))) return { ok: false }
+  // Before the transaction: the change log is written on its own (one writer at a time).
+  if (choice === 'mine') await logSent(payload, taskId, `remote:${field}:mine-kept`, null, null, profileId)
+  return inTransaction(payload, async (req) => {
+    const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0, req })).docs[0] as unknown as Doc | undefined
+    if (!link) return { ok: false }
+    const find1 = async (collection: string, id: unknown) => (await payload.find({ collection: collection as never, where: { id: { equals: idOf(id) } } as never, limit: 1, depth: 0, req })).docs[0] as unknown as Doc | undefined
+    const [conn, task, item] = [await find1(COLLECTIONS.connections, link.connection), await find1('tasks', link.task), await find1(COLLECTIONS.items, link.remoteItem)]
+    if (!conn || !task || !item) return { ok: false }
+    const context = { ggSync: true, ggSource: 'github', ...(profileId != null ? { ggProfileId: profileId } : {}) }
+    await resolveField(payload, req, conn, link, task, item, field, choice, context)
+    return { ok: true }
+  })
 }

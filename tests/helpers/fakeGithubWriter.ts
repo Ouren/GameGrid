@@ -15,12 +15,16 @@
  */
 import {
   matchesExpected,
+  matchesSnapshot,
+  updatedFields,
   fieldOf,
   normalState,
   parseWriteRequest,
   type Applied,
   type FieldValue,
   type GitHubWriterLike,
+  type IssueSnapshot,
+  type WriteArgs,
   type WriteOutcome,
   type WriteRequest,
   type WriteState,
@@ -88,6 +92,24 @@ export class FakeGithubWriter implements GitHubWriterLike {
     }
   }
 
+  /** An update's fields as GitHub holds them now (raw), for main's reads. */
+  snapshot(req: WriteRequest): IssueSnapshot | null {
+    const repo = this.repoOf(req)
+    const a = req.args as WriteArgs<'issue.update'>
+    const issue = repo?.issues.find((i) => i.number === a.number)
+    if (!issue) return null
+    const out: IssueSnapshot = {}
+    for (const f of updatedFields(a)) {
+      if (f === 'title') out.title = issue.title
+      if (f === 'body') out.body = issue.body ?? ''
+      if (f === 'state') out.state = normalState(issue.state ?? 'open', issue.state_reason) as IssueSnapshot['state']
+      if (f === 'milestone') out.milestone = issue.milestone ?? null
+      if (f === 'labels') out.labels = [...(issue.labels ?? [])]
+      if (f === 'assignees') out.assignees = [...(issue.assignees ?? [])]
+    }
+    return out
+  }
+
   async write(raw: WriteRequest): Promise<WriteOutcome> {
     let req: WriteRequest
     try {
@@ -95,6 +117,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
     } catch {
       return { kind: 'not_sent', reason: 'invalid' }
     }
+    if (req.op === 'issue.update') return this.update(req)
     const forced = this.forced.shift()
     if (forced === 'offline' || forced === 'signed-out' || forced === 'busy') return { kind: 'not_sent', reason: forced }
     if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
@@ -130,6 +153,54 @@ export class FakeGithubWriter implements GitHubWriterLike {
     }
     if (forced === 'unverified') return { ...result, applied: { unverified: true } }
     return result
+  }
+
+  /** `issue.update`: one window for every change, main's reads compared per field, then the steps in order. */
+  private async update(req: WriteRequest): Promise<WriteOutcome> {
+    const forced = this.forced.shift()
+    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy') return { kind: 'not_sent', reason: forced }
+    if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
+    if (this.stopped) return { kind: 'not_sent', reason: 'stopped' }
+    const repo = this.repoOf(req)
+    if (!repo) return { kind: 'not_sent', reason: 'not-found' }
+    if (!this.granted.has(repo.id)) return { kind: 'not_sent', reason: 'no-grant' }
+    const a = req.args as WriteArgs<'issue.update'>
+    const issue = repo.issues.find((i) => i.number === a.number)
+    if (!issue || issue.fate === 'gone') return { kind: 'not_sent', reason: 'not-found' }
+    if (issue.pull) return { kind: 'not_sent', reason: 'invalid' }
+    const expected = (req.expected as { snapshot: IssueSnapshot }).snapshot
+    const first = this.snapshot(req)!
+    if (!matchesSnapshot(a, expected, first)) return { kind: 'conflict', current: first }
+    this.windows++
+    if (this.decide === 'cancel') return { kind: 'not_sent', reason: 'cancelled' }
+    if (this.decide === 'expire') return { kind: 'not_sent', reason: 'expired' }
+    this.afterWindow?.(req)
+    const before = this.snapshot(req)!
+    if (!matchesSnapshot(a, expected, before)) return { kind: 'conflict', current: before }
+    if (forced === 'lost-unsent') return { kind: 'unknown' }
+    this.afterMainRead?.(req)
+    const fold = (s: string) => s.toLowerCase()
+    if (a.title !== undefined) issue.title = a.title
+    if (a.body !== undefined) issue.body = a.body
+    if (a.state !== undefined) {
+      issue.state = a.state.state
+      issue.state_reason = a.state.stateReason ?? 'reopened'
+    }
+    if (a.milestone !== undefined) issue.milestone = a.milestone === null ? null : ((repo.milestones ?? []).find((m) => m.number === a.milestone)?.title ?? null)
+    if (!repo.noPush) {
+      for (const l of a.labelsAdd) {
+        // GitHub makes a label the repository lacks.
+        if (repo.labels && !repo.labels.some((x) => fold(x) === fold(l))) repo.labels.push(l)
+        if (!(issue.labels ?? []).some((x) => fold(x) === fold(l))) issue.labels = [...(issue.labels ?? []), l]
+      }
+      issue.labels = (issue.labels ?? []).filter((x) => !a.labelsRemove.some((l) => fold(l) === fold(x)))
+      for (const l of a.assigneesAdd) if (!(issue.assignees ?? []).includes(l)) issue.assignees = [...(issue.assignees ?? []), l]
+      issue.assignees = (issue.assignees ?? []).filter((x) => !a.assigneesRemove.some((l) => fold(l) === fold(x)))
+    }
+    issue.updated_at = this.now()
+    this.log.push({ op: req.op, number: issue.number })
+    if (forced === 'lost-landed') return { kind: 'unknown' }
+    return { kind: 'sent', applied: this.applied(issue), before: null }
   }
 
   private repoOf(req: Pick<WriteRequest, 'args'>): MockRepo | undefined {

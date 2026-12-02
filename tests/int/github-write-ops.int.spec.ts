@@ -24,8 +24,17 @@ const req = (op: WriteRequest['op'], args: Record<string, unknown>): WriteReques
 const withExpected = (r: WriteRequest, expected: FieldValue | null) => ({ ...r, expected }) as WriteRequest
 
 describe('the closed set of operations', () => {
-  it('is create, title, body, state, and label and assignee adds and removes: nothing else', () => {
-    expect([...WRITE_OPS].sort()).toEqual(['issue.assignees.add', 'issue.assignees.remove', 'issue.create', 'issue.labels.add', 'issue.labels.remove', 'issue.setBody', 'issue.setState', 'issue.setTitle'])
+  it('is create, title, body, state, label and assignee adds and removes, and one update of several: nothing else', () => {
+    expect([...WRITE_OPS].sort()).toEqual(['issue.assignees.add', 'issue.assignees.remove', 'issue.create', 'issue.labels.add', 'issue.labels.remove', 'issue.setBody', 'issue.setState', 'issue.setTitle', 'issue.update'])
+  })
+  it('an update carries its fields’ values as GitHub held them, and changes something', () => {
+    const args = { repoId: 1, number: 2, title: 'x', milestone: 4, labelsAdd: ['bug'], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }
+    const ok = { accountId: 'a', op: 'issue.update', args, expected: { snapshot: { title: 'old', milestone: null, labels: [] } } }
+    expect(parseWriteRequest(ok).op).toBe('issue.update')
+    expect(() => parseWriteRequest({ ...ok, expected: { snapshot: { title: 'old' } } })).toThrow() // milestone and labels missing
+    expect(() => parseWriteRequest({ ...ok, args: { repoId: 1, number: 2, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, expected: { snapshot: {} } })).toThrow() // nothing changes
+    expect(() => parseWriteRequest({ ...ok, args: { ...args, title: 'a​b' } })).toThrow() // hidden characters
+    expect(() => parseWriteRequest({ ...req('issue.setTitle', { repoId: 1, number: 2, title: 'x' }), expected: { snapshot: { title: 'old' } } })).toThrow()
   })
   it('refuses comments, milestones and Projects as unknown ops, and unknown keys', () => {
     for (const op of ['issue.comment.create', 'issue.setMilestone', 'project.item.add', 'project.item.setField', 'project.item.move', 'issue.delete']) {
