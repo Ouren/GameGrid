@@ -12,7 +12,7 @@ A linked task has one set of fields. Each is saved locally the moment it is edit
 |---|---|---|---|
 | Title | Issue title | One field | `title` |
 | Description | Issue body | One field. Editable when GameGrid writes the same Markdown back (as today); otherwise read-only, with "Edit on GitHub" | `body` (GameGrid's Markdown) |
-| Status: Todo, In progress, Blocked, Done | Open or closed, with a close reason | **Done** is closed. Todo, In progress and Blocked are open, and the step is kept in an Issue Field (§3). Closing asks done or won't do, as now | `state`, `state_reason`, the "Status" field |
+| Status: Todo, In progress, Blocked, Done | Open or closed, with a close reason | **Done** is closed. Todo, In progress and Blocked are open, and the step is kept in an Issue Field (§3). Closing asks done or won't do, as now | `state`, `state_reason`, the "Stage" field |
 | Assignees (profiles) | Assignees (logins) | One field, through the profile ↔ login matches in Settings. A profile with no GitHub match stays local and is marked "only in GameGrid" | `assignees` |
 | Labels | Labels | One field, by name. A label the repository doesn't have is created on GitHub only if the person chooses it in the confirmation | `labels` |
 | Milestone | Milestone | One field, by title. Only a milestone the repository has can be sent; a local-only one is marked "only in GameGrid" | `milestone` (number) |
@@ -91,4 +91,4 @@ Sources: [personal accounts GA](https://github.blog/changelog/2026-11-11-issue-t
 
 1. ~~Send only when pressed, or also on reconnect?~~ Answered: only on Send.
 2. A label or milestone the repository lacks: create it on GitHub when sent (shown in the confirmation), or keep it local? Proposed: labels are created, and milestones are kept local.
-3. The three Issue Fields above: right names and values?
+3. ~~The three Issue Fields above: right names and values?~~ Answered: the owner is creating them; "Status" is reserved by GitHub, so the step is "Stage". Names are configurable.
