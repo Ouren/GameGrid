@@ -19,8 +19,13 @@ import { CreatedNotLinked, MayExist } from '../github/writeParts'
 import { cannotWriteText, sendFailText } from '../github/writeText'
 import type { TaskConnection, TaskGithubData } from '../github/githubTasksView'
 import { SendButton } from './SendButton'
-import { fieldSyncs, heldText } from './syncView'
+import { fieldSyncs, liveNoticeText, unmatchedAssignees } from './syncView'
 import type { FieldKey, FieldSync, SendPhase, SendView } from './syncView'
+
+/** How long a Send's notice stays up. */
+export const NOTICE_MS = 20_000
+
+type Held = Extract<SendAnswer, { kind: 'nothing' }>['held']
 
 type CreatePending = NonNullable<NonNullable<TaskSyncView['create']>['pending']>
 
@@ -35,6 +40,10 @@ interface TaskSyncValue {
   /** The floating button's view, or null when the task has no tracker to send to. */
   view: SendView | null
   notice: string | null
+  /** Takes the last Send's notice down: the person edited something, so it is about an older state. */
+  clearNotice: () => void
+  /** The names of ticked profiles that have no GitHub user yet: they stay in GameGrid. */
+  unmatched: string[]
   repo: string
   setRepo: (v: string) => void
   repos: string[]
@@ -85,6 +94,18 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
   const [error, setError] = useState<string | undefined>(undefined)
   const [sentCount, setSentCount] = useState<number | undefined>(undefined)
   const [notice, setNotice] = useState<string | null>(null)
+  // What the last Send held back or found in conflict is drawn from what is true now, not from that moment.
+  const [stateNotice, setStateNotice] = useState<{ held: Held; conflict: boolean } | null>(null)
+  const clearNotice = useCallback(() => {
+    setNotice((n) => (n === null ? n : null))
+    setStateNotice((n) => (n === null ? n : null))
+  }, [])
+  // A notice about a Send is about that moment: it does not stay up for good beside what is true now.
+  useEffect(() => {
+    if (notice === null) return
+    const t = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(t)
+  }, [notice])
   const [online, setOnline] = useState(true)
   const [learnedOffline, setLearnedOffline] = useState(false)
   const [repo, setRepo] = useState('')
@@ -147,6 +168,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
       setPhase('sending')
       setError(undefined)
       setNotice(null)
+      setStateNotice(null)
       const permit = armed ? await armed : null
       if (permit && !permit.ok) {
         running.current = false
@@ -170,18 +192,18 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
         setError(r.error)
       } else {
         const a = r.doc
-        const held = heldText(a.held)
         if (a.kind === 'sent') {
           setSentCount(a.sent.length)
           setPhase('sent')
-          setNotice(held)
+          if (a.held.length) setStateNotice({ held: a.held, conflict: false })
           setTimeout(() => setPhase('idle'), SENT_SHOWN_MS)
         } else if (a.kind === 'nothing') {
           setPhase('idle')
-          setNotice(held ?? 'Nothing to send.')
+          if (a.held.length) setStateNotice({ held: a.held, conflict: false })
+          else setNotice('Nothing to send.')
         } else if (a.kind === 'conflict') {
           setPhase('idle')
-          setNotice('GitHub changed some of these fields too. Choose which value to keep for each, then send again.')
+          setStateNotice({ held: a.held, conflict: true })
         } else if (a.kind === 'not-sent') {
           if (a.reason === 'offline') setLearnedOffline(true)
           const why = sendFailText(a.reason, a.retryAt)
@@ -227,7 +249,8 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     // which in `held` when it can; its notes cover the rest.
     const heldFields = new Set((sync as TaskSyncView & { held?: { field: HybridField }[] }).held?.map((h) => h.field) ?? [])
     const sendable = (sync.pending as FieldKey[]).filter((k) => !sync.fields[k as HybridField]?.note && !heldFields.has(k as HybridField))
-    const common = { online: online && !serverOffline, retryable: online && serverOffline, phase, pending: sendable, conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
+    const heldHere = (sync.pending as FieldKey[]).filter((k) => !sendable.includes(k))
+    const common = { online: online && !serverOffline, retryable: online && serverOffline, phase, pending: sendable, ...(heldHere.length ? { held: heldHere } : {}), conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
     if (data.link) {
       const item = data.item
       if (!item || item.missing) return null
@@ -240,6 +263,9 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     return { tracker: chosen, linked: false, ...common, conflicts: [], ...(blocked ? { blocked } : {}) }
   }, [data, sync, repos.length, chosen, online, learnedOffline, phase, error, sentCount])
 
+  const liveNotice = stateNotice && sync ? liveNoticeText(stateNotice, sync) : null
+  const unmatched = unmatchedAssignees(sync?.fields)
+
   const description = sync?.fields.description
   const bodyLocked = description && description.state === 'local-only' && description.note && (BODY_WHY as readonly string[]).includes(description.note) ? (description.note as (typeof BODY_WHY)[number]) : null
 
@@ -250,7 +276,9 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     linked,
     notes,
     view,
-    notice,
+    notice: notice ?? liveNotice,
+    clearNotice,
+    unmatched,
     repo: chosen,
     setRepo,
     repos,
@@ -270,6 +298,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
 export function SendDock() {
   const t = useTaskSync()
   const view = t.view
+  useScrollClearOfDock(Boolean(view))
   if (!view) return null
   const pending = t.createPending
   const unlinkedExtra =
@@ -303,4 +332,32 @@ export function SendDock() {
       }
     />
   )
+}
+
+/**
+ * The floating stack (summary, notice, button) covers the bottom of the pane. A field that takes the focus, or is
+ * scrolled to, must end up above it, not under it (WCAG 2.2, focus not obscured): the pane's scroll padding is the
+ * stack's height, kept up to date as it grows and shrinks.
+ */
+function useScrollClearOfDock(on: boolean) {
+  useEffect(() => {
+    if (!on) return
+    const dock = document.querySelector<HTMLElement>('.gg-send-dock')
+    if (!dock) return
+    let pane: HTMLElement | null = dock.parentElement
+    while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement
+    if (!pane) return
+    const el = pane
+    const before = el.style.scrollPaddingBottom
+    const apply = () => {
+      el.style.scrollPaddingBottom = `${Math.ceil(dock.getBoundingClientRect().height) + 32}px`
+    }
+    apply()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(apply)
+    ro?.observe(dock)
+    return () => {
+      ro?.disconnect()
+      el.style.scrollPaddingBottom = before
+    }
+  }, [on])
 }

@@ -469,6 +469,56 @@ test('the page: a label tick made while a new label is still being added is kept
   await leaveTitleUnsent()
 })
 
+test('the page: the notice of a Send that sent nothing goes when something is edited, a long note keeps its dot with the first line, and the floating stack leaves room to scroll', async () => {
+  expect(await patchTask({ title: 'Notice then edit' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  await page.waitForTimeout(3000) // no click or key just before: main refuses to ask
+  await button.evaluate((el) => (el as HTMLElement).click())
+  const notice = page.getByTestId('send-notice')
+  await expect(notice).toBeVisible({ timeout: 15_000 })
+  await page.getByLabel('Title').first().fill('Notice then edit, edited')
+  await expect(notice).toHaveCount(0)
+
+  // The dot of a long note stays beside its first line.
+  const gap = await page.evaluate(() => {
+    const p = document.createElement('p')
+    p.className = 'gg-fnote gg-fnote-changed'
+    p.style.width = '260px'
+    p.innerHTML = '<span class="gg-fdot"></span><span>Changed here · was: ' + 'a long description with many words '.repeat(12) + ', not sent yet.</span><button type="button" class="gg-linkbtn">Undo</button>'
+    document.body.appendChild(p)
+    const dot = p.querySelector('.gg-fdot')!.getBoundingClientRect()
+    const text = p.querySelectorAll('span')[1]!.getBoundingClientRect()
+    p.remove()
+    return { dotTop: dot.top, textTop: text.top, textHeight: text.height }
+  })
+  expect(gap.textHeight).toBeGreaterThan(40) // it did wrap onto several lines
+  expect(Math.abs(gap.dotTop - gap.textTop)).toBeLessThan(10)
+
+  // Focus and scrolling keep fields clear of the floating stack: the pane's scroll padding is its height.
+  const padding = await page.evaluate(() => {
+    let el: HTMLElement | null = document.querySelector('.gg-send-dock')
+    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement
+    return { pad: el ? parseFloat(getComputedStyle(el).scrollPaddingBottom) : 0, dock: document.querySelector('.gg-send-dock')!.getBoundingClientRect().height }
+  })
+  expect(padding.pad).toBeGreaterThanOrEqual(padding.dock)
+  await leaveTitleUnsent()
+})
+
+test('the page: a ticked profile with no GitHub user is named under Assignees, with a way to match it', async () => {
+  const profiles = (await getJson('/api/profiles?limit=1&depth=0&sort=id')) as { docs: { id: number; name: string }[] }
+  const profile = profiles.docs[0]!
+  expect(await patchTask({ title: 'Unmatched assignee', assignees: [profile.id] })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  await expect(page.getByTestId('send-button')).toContainText(`Send to ${REPO}`, { timeout: 30_000 }).catch(() => undefined)
+  const note = page.getByTestId('note-assignees-unmatched')
+  await expect(note).toContainText(`${profile.name} isn’t matched to a GitHub user, so this stays in GameGrid.`, { timeout: 30_000 })
+  await expect(note.getByRole('link', { name: 'GitHub users and profiles' })).toHaveAttribute('href', '/settings#h-gh')
+  expect(await patchTask({ assignees: [] })).toBe(200)
+  await leaveTitleUnsent()
+})
+
 test('the page: the save before a Send is slower than the 2 seconds main allows after a click, and the confirmation still opens (the click arms it first)', async () => {
   await postJson(page, '/api/task-labels', { project: projectId, name: 'slow-save' })
   expect(await patchTask({ title: 'Slow save then Send' })).toBe(200)
