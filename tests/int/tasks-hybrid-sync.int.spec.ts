@@ -48,7 +48,7 @@ const FIELDS = [
 ]
 
 /** A linked task and its issue, as a person sees them: in step. */
-async function world(issue: Partial<MockIssue> = {}, opts: { fields?: typeof FIELDS | null; names?: Record<string, string> } = {}) {
+async function world(issue: Partial<MockIssue> = {}, opts: { fields?: typeof FIELDS | null; names?: Record<string, string>; customFields?: boolean; noSync?: boolean } = {}) {
   const k = ++n
   const repoName = `fake-org/hybrid${k}`
   const repoId = 9300 + k
@@ -72,11 +72,12 @@ async function world(issue: Partial<MockIssue> = {}, opts: { fields?: typeof FIE
     ...(opts.names ? { issueFields: { names: opts.names } } : {}),
   })
   const task = await create('tasks', { project: project.id, title: 'Local' })
-  const deps = { payload, provider: P.createGithubProvider({ broker }), writer: GW.createGithubTaskWriter(writer), accounts: () => broker.accounts() }
+  // Custom field values go only through a writer that may send them (GitHub's is off until main sends them).
+  const deps = { payload, provider: P.createGithubProvider({ broker }), writer: { ...GW.createGithubTaskWriter(writer), customFields: opts.customFields ?? opts.fields !== undefined }, accounts: () => broker.accounts() }
   await E.readFieldDefs(deps, conn, true)
   expect((await E.linkTask(deps, { connectionId: conn.id, taskId: task.id, ref: '#1', dryRun: false })).linked).toBe(true)
   const sync = () => E.refreshItem(deps, conn.id, repoName, 1)
-  await sync()
+  if (!opts.noSync) await sync()
   const issue1 = () => repo.issues[0]!
   const view = async () => {
     const link = (await find('task-links', { task: { equals: task.id } }))[0]!
@@ -250,7 +251,8 @@ describe('GitHub Issue Fields, found by name', () => {
   it('a value the field has no option for is held, marked; the rest goes', async () => {
     const w = await world({}, { fields: FIELDS })
     await update('tasks', w.task.id, { priority: 'urgent', dueDate: '2026-12-31' })
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['dueDate'], held: [{ field: 'priority', why: 'no-option' }] })
+    // The task's stage (To do) goes too: GitHub's Stage was empty.
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status', 'dueDate'], held: [{ field: 'priority', why: 'no-option' }] })
   })
 
   it('a field the owner doesn’t have stays here, marked; a renamed one is found by its configured name', async () => {
@@ -313,5 +315,29 @@ describe('the page view of a task not linked yet', () => {
     } finally {
       R.setTaskSyncRuntime(undefined)
     }
+  })
+})
+
+describe('UX/UI’s findings', () => {
+  it('a task just linked starts in step: its first edit is pending, not a conflict', async () => {
+    const w = await world({}, { noSync: true })
+    await update('tasks', w.task.id, { title: 'Run' })
+    expect((await w.view()).fields.title).toEqual({ local: 'Run', remote: 'Walk', state: 'changed' })
+  })
+
+  it('Undo on a pending field (theirs) puts GitHub’s value back and clears the mark', async () => {
+    const w = await world()
+    await update('tasks', w.task.id, { title: 'Run' })
+    expect(await W.resolveConflict(w.deps, w.task.id, 'title', 'theirs')).toEqual({ ok: true })
+    expect((await get('tasks', w.task.id)).title).toBe('Walk')
+    expect((await w.view()).pending).toEqual([])
+  })
+
+  it('custom field values wait, marked "not yet", while the writer can’t send them; the rest goes', async () => {
+    const w = await world({}, { fields: FIELDS, customFields: false })
+    await update('tasks', w.task.id, { title: 'Run', priority: 'high' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'], held: [{ field: 'status', why: 'not-yet' }, { field: 'priority', why: 'not-yet' }] })
+    expect(w.issue1().fields ?? {}).toEqual({})
+    expect((await w.view()).pending).toEqual(['status', 'priority'])
   })
 })

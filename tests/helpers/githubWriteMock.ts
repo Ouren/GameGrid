@@ -50,7 +50,10 @@ export function createWriteGithub() {
     push: true,
     labels: ['bug', 'art'],
     assignees: ['ada', 'bo'],
-    milestones: [3, 4],
+    milestones: [
+      { number: 3, title: 'Alpha' },
+      { number: 4, title: 'Beta' },
+    ],
     issues: [] as WIssue[],
   }
   const issue = (n: number, extra: Partial<WIssue> = {}): WIssue => ({
@@ -76,7 +79,7 @@ export function createWriteGithub() {
     state: i.state,
     state_reason: i.state_reason,
     locked: i.locked ?? false,
-    milestone: i.milestone === null ? null : { number: i.milestone },
+    milestone: i.milestone === null ? null : { number: i.milestone, title: repo.milestones.find((m) => m.number === i.milestone)?.title ?? 'unknown' },
     labels: i.labels.map((name) => ({ name })),
     assignees: i.assignees.map((login) => ({ login })),
     ...(i.pull ? { pull_request: {} } : {}),
@@ -104,7 +107,7 @@ export function createWriteGithub() {
     const rest = r.path.slice(base.length + 1)
     if (r.method === 'GET' && rest === 'labels') return list(repo.labels.map((name) => ({ name })))
     if (r.method === 'GET' && rest === 'assignees') return list(repo.assignees.map((login) => ({ login })))
-    if (r.method === 'GET' && rest === 'milestones') return list(repo.milestones.map((number) => ({ number, state: 'open' })))
+    if (r.method === 'GET' && rest === 'milestones') return list(repo.milestones.map((m) => ({ ...m, state: 'open' })))
     const sent = r.body ? (JSON.parse(r.body) as Record<string, unknown>) : {}
     if (r.method === 'POST' && rest === 'issues') {
       const made = issue(Math.max(...repo.issues.map((i) => i.number)) + 1, {
@@ -114,6 +117,7 @@ export function createWriteGithub() {
         assignees: repo.push ? ((sent.assignees as string[]) ?? []) : [],
         milestone: repo.push ? ((sent.milestone as number) ?? null) : null,
       })
+      for (const n of made.labels) if (!repo.labels.includes(n)) repo.labels.push(n)
       repo.issues.push(made)
       return json(shape(made), { status: 201 })
     }
@@ -130,7 +134,12 @@ export function createWriteGithub() {
       return json(shape(found))
     }
     if (kind === 'labels') {
-      if (r.method === 'POST' && repo.push) found.labels = [...new Set([...found.labels, ...(sent.labels as string[])])]
+      if (r.method === 'POST' && repo.push) {
+        // As GitHub does: a name the repo doesn't have is created, and a name in another case is the existing label.
+        const wanted = (sent.labels as string[]).map((n) => repo.labels.find((l) => l.toLowerCase() === n.toLowerCase()) ?? n)
+        for (const n of wanted) if (!repo.labels.includes(n)) repo.labels.push(n)
+        found.labels = [...new Set([...found.labels, ...wanted])]
+      }
       if (r.method === 'DELETE') {
         const gone = decodeURIComponent(name!)
         if (!found.labels.includes(gone)) return notFound()

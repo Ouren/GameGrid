@@ -115,9 +115,9 @@ function markdownAllowed(markdown: string, w: Warnings): boolean {
 /** The check on one write's text. Anything it can't check is refused. */
 export function checkContent(request: WriteRequest): ContentResult {
   try {
-    const args = request.args as { title?: string; body?: string; label?: string; labels?: string[] }
+    const args = request.args as { title?: string; body?: string; label?: string; labels?: string[]; labelsAdd?: string[]; labelsRemove?: string[] }
     const w = new Warnings()
-    for (const plain of [args.title, args.label, ...(args.labels ?? [])]) {
+    for (const plain of [args.title, args.label, ...(args.labels ?? []), ...(args.labelsAdd ?? []), ...(args.labelsRemove ?? [])]) {
       if (plain === undefined) continue
       if (hides(plain)) return { ok: false }
       pathWarning(plain, w)

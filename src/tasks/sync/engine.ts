@@ -741,10 +741,11 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   const at = now().toISOString()
   await inTransaction(payload, async (req) => {
     const doc = fetched ? (await upsertItems(payload, req, conn.id, [fetched], at))[0] : (stored as Doc)
-    await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: doc.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })
+    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: doc.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })) as unknown as Doc
     if (changes.length) {
       await withContext(req, remoteCtx(input.profileId, true), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
     }
+    await settleNewLink(payload, req, conn, link, task.id, doc)
     await withContext(req, { ggSource: 'github', ...(input.profileId != null ? { ggProfileId: input.profileId } : {}) }, () =>
       writeTaskEvents(payload, req, task, [{ field: 'link', from: null, to: { repo: summary.repo, number: summary.number } }]),
     )
@@ -833,7 +834,8 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
           const task = (await withContext(req, remoteCtx(profileId), () =>
             payload.create({ collection: 'tasks', data: { project: idOf(conn.project), ...target, priority: 'none' } as never, req, depth: 0 }),
           )) as unknown as Doc
-          await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: item.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })
+          const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: item.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })) as unknown as Doc
+          await settleNewLink(payload, req, conn, link, task.id, item)
         })
         created++
       } catch (e) {
@@ -1019,9 +1021,20 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
     const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
     if (!task || !conn || idOf(task.project) !== idOf(conn.project)) return false
     if (await one(payload, COLLECTIONS.links, { or: [{ task: { equals: taskId } }, { remoteItem: { equals: itemId } }] }, req)) return false
-    await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })
+    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })) as unknown as Doc
+    const item = await one(payload, COLLECTIONS.items, { id: { equals: itemId } }, req)
+    if (item) await settleNewLink(payload, req, conn, link, taskId, item)
     return true
   })
+}
+
+/**
+ * A link just made starts from what both sides hold now (one task, one issue): the agreement is
+ * recorded at once, so the task's first edit counts as unsent, never as a conflict.
+ */
+async function settleNewLink(payload: Payload, req: PayloadRequest, conn: Doc, link: Doc, taskId: number, item: Doc): Promise<void> {
+  const task = await one(payload, 'tasks', { id: { equals: taskId } }, req)
+  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx() })
 }
 
 /**
