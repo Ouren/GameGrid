@@ -275,6 +275,67 @@ test('a linked task is edited with its own saves; its changes are pending, and G
   expect(changing()).toEqual([])
 })
 
+/**
+ * Opens the confirmation by pressing the page's Send button, and presses Send in it (a real click, as a
+ * person's). `attempts` above 1 presses again when no window came, as a person does after "Offline": the
+ * first request after an outage can meet a connection that died with it.
+ */
+async function pressSendOnPage(attempts = 1): Promise<void> {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const opened = app.waitForEvent('window', { timeout: attempts > 1 ? 15_000 : 60_000 }).catch((e) => (attempt === attempts ? Promise.reject(e) : null))
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    await page.getByTestId('send-button').click()
+    const win = await opened
+    if (!win) continue
+    await win.getByRole('button', { name: 'Cancel' }).waitFor()
+    await win.bringToFront()
+    await press(win, 'Send')
+    return
+  }
+}
+
+test('the page: an offline answer leaves Send usable, and the same button sends once the connection is back', async () => {
+  // The first test left 'Jump feels heavy' unsent.
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  offline = true
+  try {
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    await button.click()
+    await expect(page.getByTestId('send-notice')).toContainText('Offline: nothing was sent', { timeout: 60_000 })
+  } finally {
+    offline = false
+  }
+  // Nothing was sent, and the button is not stuck: it can be pressed again without reloading the page.
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true')
+  await pressSendOnPage(3)
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Jump feels heavy')
+})
+
+test('the page: Send first saves what was typed a moment before, so GitHub gets what the screen shows', async () => {
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText('Up to date', { timeout: 30_000 })
+  await page.getByTestId('task-title').fill('Typed first')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  // Typed again and sent at once, before the page has saved it by itself.
+  await page.getByTestId('task-title').fill('Typed just before Send')
+  await pressSendOnPage()
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Typed just before Send')
+  await leaveTitleUnsent()
+})
+
+
+/** The page tests send the title; the next test needs it unsent again, as the first test left it. */
+async function leaveTitleUnsent(): Promise<void> {
+  expect(await patchTask({ title: 'Jump feels heavy' })).toBe(200)
+}
+
 test('one Send: title, done, a new label and a milestone in ONE confirmation; GitHub holds them, and nothing is left', async () => {
   const label = await postJson(page, '/api/task-labels', { project: projectId, name: 'needs-art' })
   const milestone = await postJson(page, '/api/milestones', { project: projectId, title: 'Alpha' })

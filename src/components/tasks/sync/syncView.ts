@@ -64,6 +64,8 @@ export interface SendView {
   sentCount?: number
   /** Why a send cannot go now, in words (not signed in, writing stopped...). Offline is only learned on Send. */
   blocked?: string
+  /** Offline as a Send learned it, not as the computer reports it: the button can be pressed to try again. */
+  retryable?: boolean
 }
 
 export type SendKind = 'idle' | 'ready' | 'conflict' | 'create' | 'offline' | 'blocked' | 'sending' | 'failed' | 'sent'
@@ -171,45 +173,48 @@ export function heldText(held: readonly { field: HybridField; why: HeldWhy }[]):
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const names = (keys: FieldKey[]) => keys.map((k) => FIELD_LABEL[k]).join(', ')
 
-/** The one function that decides what the floating button says and does. */
+/**
+ * The one function that decides what the floating button says and does. Most important first: a send
+ * that is running or just finished, then what is true now (nothing to send, offline, blocked), and only
+ * then the last failure, which is stale once any of those is true.
+ */
 export function sendButtonState(v: SendView): SendButtonState {
   const n = v.pending.length
   const c = v.conflicts.length
   const base = { summaryTitle: null, summary: null, summaryIsConflict: false } as const
+  const kept = (k: number) => plural(k, 'change')
 
   if (v.phase === 'sending') {
-    const text = v.linked ? `Sending ${plural(n, 'change')}…` : 'Creating the issue…'
+    const text = v.linked ? `Sending ${kept(n)}…` : 'Creating the issue…'
     return { ...base, kind: 'sending', text, badge: null, inactive: true, announce: text }
   }
   if (v.phase === 'sent') {
     const k = v.sentCount ?? n
-    const text = `✓ Sent ${plural(k, 'change')}`
-    return { ...base, kind: 'sent', text, badge: null, inactive: true, announce: `Sent ${plural(k, 'change')} to ${v.tracker}` }
+    const text = `✓ Sent ${kept(k)}`
+    return { ...base, kind: 'sent', text, badge: null, inactive: true, announce: `Sent ${kept(k)} to ${v.tracker}` }
   }
-  if (v.phase === 'failed') {
-    const text = `Could not send · ${plural(n, 'change')} kept. Try again`
-    return { ...base, kind: 'failed', text, badge: null, inactive: false, summaryTitle: v.error ?? 'The change was not sent.', summary: 'Your changes are kept on this computer.', announce: `Could not send. ${plural(n, 'change')} kept.` }
-  }
-  if (!v.linked) {
-    if (!v.online) {
-      const text = 'Offline · this task is kept until you create it'
-      return { ...base, kind: 'offline', text, badge: null, inactive: true, announce: text }
-    }
-    const text = 'Create on GitHub…'
-    const what = n ? { summaryTitle: `Create will send: ${plural(n, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
-    return { ...what, kind: 'create', text, badge: `in ${v.tracker}`, inactive: false, announce: `Create this task on ${v.tracker}. Opens a confirmation first.` }
-  }
-  if (n === 0 && c === 0) {
+  if (v.linked && n === 0 && c === 0) {
     const text = `● Up to date with ${v.tracker}`
     return { ...base, kind: 'idle', text, badge: null, inactive: true, announce: `Up to date with ${v.tracker}` }
   }
   if (!v.online) {
-    const text = `Offline · ${plural(n + c, 'change')} kept until you Send`
-    return { ...base, kind: 'offline', text, badge: null, inactive: true, announce: `Offline. ${plural(n + c, 'change')} kept until you Send.` }
+    // Offline as the computer says it is: nothing to press. Offline as a Send learned it: pressing it tries again.
+    const again = v.retryable === true
+    const text = v.linked ? `Offline · ${kept(n + c)} kept until you Send${again ? '. Try again' : ''}` : `Offline · this task is kept until you create it${again ? '. Try again' : ''}`
+    return { ...base, kind: 'offline', text, badge: null, inactive: !again, announce: text }
   }
-  if (v.blocked) {
-    const text = `Can’t send now · ${plural(n + c, 'change')} kept`
+  if (v.linked && v.blocked) {
+    const text = `Can’t send now · ${kept(n + c)} kept`
     return { ...base, kind: 'blocked', text, badge: null, inactive: true, summaryTitle: v.blocked, summary: 'Your changes are kept on this computer.', announce: `Can’t send now. ${v.blocked}` }
+  }
+  if (v.phase === 'failed') {
+    const text = v.linked ? `Could not send · ${kept(n)} kept. Try again` : 'Could not create the issue. Try again'
+    return { ...base, kind: 'failed', text, badge: null, inactive: false, summaryTitle: v.error ?? 'The change was not sent.', summary: 'Your changes are kept on this computer.', announce: v.linked ? `Could not send. ${kept(n)} kept.` : 'Could not create the issue.' }
+  }
+  if (!v.linked) {
+    const text = 'Create on GitHub…'
+    const what = n ? { summaryTitle: `Create will send: ${plural(n, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
+    return { ...what, kind: 'create', text, badge: `in ${v.tracker}`, inactive: false, announce: `Create this task on ${v.tracker}. Opens a confirmation first.` }
   }
   const conflict = c > 0 ? { summaryTitle: `${plural(c, 'conflict')} held back: ${names(v.conflicts)}`, summary: n > 0 ? `Sending now sends ${names(v.pending)} only.` : 'Choose which value to keep, then send.', summaryIsConflict: true } : null
   if (n === 0) {
@@ -223,6 +228,6 @@ export function sendButtonState(v: SendView): SendButtonState {
     badge: plural(n, 'change'),
     inactive: false,
     ...(conflict ?? { summaryTitle: `Ready to send: ${plural(n, 'change')}`, summary: names(v.pending), summaryIsConflict: false }),
-    announce: `${plural(n, 'change')} ready to send to ${v.tracker}${c ? `, ${plural(c, 'conflict')} held back` : ''}`,
+    announce: `${kept(n)} ready to send to ${v.tracker}${c ? `, ${plural(c, 'conflict')} held back` : ''}`,
   }
 }
