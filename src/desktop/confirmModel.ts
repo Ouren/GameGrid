@@ -8,7 +8,7 @@
  *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
  *    characters written out. The page shows each isolated (dir=auto).
  */
-import type { FieldValue, WriteOp } from '../github/writeOps'
+import type { FieldValue, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
 import type { GrantView, RepoShown, WriteView } from './githubWrites'
 import { showInvisible } from '../github/invisibleText'
 
@@ -80,6 +80,7 @@ const OPERATIONS: Record<Exclude<WriteOp, 'issue.setState'>, string> = {
   'issue.labels.remove': 'Remove a label',
   'issue.assignees.add': 'Assign someone',
   'issue.assignees.remove': 'Unassign someone',
+  'issue.update': 'Update the issue',
 }
 
 function operationOf(op: WriteOp, args: Record<string, unknown>): string {
@@ -124,12 +125,45 @@ function diffLines(before: string, after: string): DiffLine[] | undefined {
 /** The new text passed the checks, so writing out hidden characters changes nothing: a second layer. */
 const block = (label: string, text: string, current?: string): Block => ({ label, text: showInvisible(text), lines: text === '' ? 0 : text.split('\n').length, characters: text.length, ...(current === undefined ? {} : { current }) })
 
-function blocksOf({ op, args, current }: WriteView): Block[] {
+/** An update, field by field: what it sets, and what GitHub holds now. */
+function updateBlocks({ args, current, newLabels = [], milestoneTitle }: WriteView): Block[] {
+  const u = args as unknown as WriteArgs<'issue.update'>
+  const cur = (current ?? {}) as IssueSnapshot
+  const shown = (s: string | undefined) => (s === undefined ? undefined : showInvisible(s))
+  const out: Block[] = []
+  if (u.title !== undefined) out.push(block('Title', u.title, shown(cur.title)))
+  if (u.body !== undefined) {
+    const made = block('Description', u.body, shown(cur.body))
+    const diff = cur.body === undefined ? undefined : diffLines(showInvisible(cur.body), u.body)
+    out.push(diff ? { ...made, diff } : made)
+  }
+  if (u.state) out.push(block('State', stateWords(u.state.state, u.state.stateReason), cur.state ? stateWords(cur.state.state, cur.state.stateReason) : undefined))
+  if (u.milestone !== undefined) out.push(block('Milestone', u.milestone === null ? 'none' : (milestoneTitle ?? String(u.milestone)), cur.milestone === undefined ? undefined : (cur.milestone === null ? 'none' : showInvisible(cur.milestone))))
+  if (u.labelsAdd.length || u.labelsRemove.length) {
+    const lines = [...u.labelsAdd.map((l) => '+ ' + l + (newLabels.includes(l) ? ' (new label)' : '')), ...u.labelsRemove.map((l) => '- ' + l)]
+    out.push(block('Labels', lines.join('\n'), cur.labels?.map(showInvisible).join('\n')))
+  }
+  if (u.assigneesAdd.length || u.assigneesRemove.length) {
+    const lines = [...u.assigneesAdd.map((l) => '+ ' + l), ...u.assigneesRemove.map((l) => '- ' + l)]
+    out.push(block('Assignees', lines.join('\n'), cur.assignees?.map(showInvisible).join('\n')))
+  }
+  return out
+}
+
+function blocksOf(view: WriteView): Block[] {
+  const { op, args, current } = view
   const a = args as { title?: string; body?: string; label?: string; login?: string; labels?: string[]; assignees?: string[]; state?: string; stateReason?: string | null }
-  const now = currentText(current)
+  const now = op === 'issue.update' ? undefined : currentText(current as FieldValue | null)
   switch (op) {
     case 'issue.create':
-      return [block('Title', a.title!), block('Description', a.body!), block('Labels', a.labels!.join('\n')), block('Assignees', a.assignees!.join('\n'))]
+      return [
+        block('Title', a.title!),
+        block('Description', a.body!),
+        block('Labels', a.labels!.map((l) => l + ((view.newLabels ?? []).includes(l) ? ' (new label)' : '')).join('\n')),
+        block('Assignees', a.assignees!.join('\n')),
+      ]
+    case 'issue.update':
+      return updateBlocks(view)
     case 'issue.setTitle':
       return [block('New title', a.title!, now)]
     case 'issue.setBody': {

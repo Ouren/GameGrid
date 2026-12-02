@@ -60,7 +60,7 @@ function outcome(edit: TrackerEdit | null, o: WriteOutcome): TrackerOutcome {
     case 'not_sent':
       return { kind: 'not_sent', reason: o.reason, ...(o.retryAt ? { retryAt: o.retryAt } : {}) }
     case 'unknown':
-      return { kind: 'unknown', ...(edit && o.current ? { current: neutral(edit, o.current) } : {}) }
+      return { kind: 'unknown', ...(edit && o.current ? { current: neutral(edit, o.current as FieldValue) } : {}) }
   }
 }
 
