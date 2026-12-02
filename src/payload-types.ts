@@ -778,9 +778,6 @@ export interface RemoteItem {
     | boolean
     | null;
   statusName?: string | null;
-  /**
-   * That status's category, as the tracker names it (backlog, planned, started…).
-   */
   statusCategory?: string | null;
   url?: string | null;
   remoteUpdatedAt?: string | null;

@@ -555,6 +555,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
       if (status.state === 'ok') {
         await readFieldValues(deps, conn, status.docs)
         result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
+        await readMissingStatuses(deps, conn.id, repo.fullName, prepared, status.docs)
         const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
         const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
         await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, ...(itemErrors.length ? { itemErrors } : {}) })
@@ -902,6 +903,18 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
     await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { repos, cursor: cursors } as never, req, depth: 0 })
     return { unlinked }
   })
+}
+
+/**
+ * A list that doesn't carry the built-in status: a linked open issue known to have one is read on its own,
+ * so a step changed on the tracker still comes in. One that can't be read keeps its last.
+ */
+async function readMissingStatuses(deps: EngineDeps, connectionId: number, repo: string, items: readonly RemoteItemData[], docs: readonly Doc[]): Promise<void> {
+  const said = new Set(items.filter((i) => 'statusName' in i).map((i) => i.number))
+  const known = docs.filter((d) => d.statusName && d.state === 'open' && d.kind === 'issue' && !said.has(Number(d.number)))
+  if (!known.length) return
+  const linked = new Set((await find(deps.payload, COLLECTIONS.links, { remoteItem: { in: known.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
+  for (const d of known) if (linked.has(d.id)) await refreshItem(deps, connectionId, repo, Number(d.number)).catch(() => null)
 }
 
 /**

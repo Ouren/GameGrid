@@ -21,11 +21,12 @@ const REPO = 'e2e-org/hybrid'
 const REPO_ID = 903
 const WEB = ['https://github', 'com'].join('.')
 
-type MockIssue = { number: number; title: string; body: string; state: 'open' | 'closed'; state_reason: string | null; labels: string[]; assignees: string[]; milestone: string | null; updated_at: string }
-const issues: MockIssue[] = [{ number: 1, title: 'Jump feels floaty', body: 'Gravity is too low.', state: 'open', state_reason: null, labels: ['bug'], assignees: [], milestone: null, updated_at: '2026-11-20T10:00:00Z' }]
+type MockIssue = { number: number; title: string; body: string; state: 'open' | 'closed'; state_reason: string | null; labels: string[]; assignees: string[]; milestone: string | null; status: string; updated_at: string }
+const issues: MockIssue[] = [{ number: 1, title: 'Jump feels floaty', body: 'Gravity is too low.', state: 'open', state_reason: null, labels: ['bug'], assignees: [], milestone: null, status: 'Todo', updated_at: '2026-11-20T10:00:00Z' }]
 const REPO_LABELS = ['bug', 'feel']
 const MILESTONES = [{ number: 1, title: 'Alpha' }]
 const ASSIGNABLE = ['e2e-user']
+const CATEGORY: Record<string, string> = { Backlog: 'backlog', Todo: 'planned', 'In progress': 'started', 'In review': 'started', Done: 'completed', 'Not planned': 'not_planned' }
 const issueJson = (i: MockIssue) => ({
   node_id: `I_${REPO_ID}_${i.number}`,
   number: i.number,
@@ -39,6 +40,7 @@ const issueJson = (i: MockIssue) => ({
   // As GitHub has it: a number and a title (main's writer reads both).
   milestone: i.milestone ? { number: MILESTONES.find((m) => m.title === i.milestone)?.number ?? 1, title: i.milestone } : null,
   html_url: `${WEB}/${REPO}/issues/${i.number}`,
+  status: { id: 1, name: i.status, category: CATEGORY[i.status] },
   updated_at: i.updated_at,
 })
 const repoJson = { id: REPO_ID, full_name: REPO, visibility: 'private', private: true, permissions: { push: true }, owner: { type: 'Organization' } }
@@ -51,6 +53,8 @@ const writes: { method: string; path: string; body: string }[] = []
 const seen: string[] = []
 /** The next write answers nothing: the connection drops after GitHub has applied it. */
 let dropNext = false
+/** GitHub answers a status change and doesn't make it. */
+let statusIgnored = false
 /** GitHub can't be reached: every connection to the mock drops. */
 let offline = false
 let userData: string
@@ -154,8 +158,8 @@ test.beforeAll(async () => {
       if (route === `/repos/${REPO}/milestones`) return send(200, MILESTONES)
       if (route === `/repos/${REPO}/issues`) {
         if (req.method === 'POST') {
-          const a = JSON.parse(sent) as { title: string; body: string; labels?: string[]; assignees?: string[] }
-          const made: MockIssue = { number: issues.length + 1, title: a.title, body: a.body, state: 'open', state_reason: null, labels: a.labels ?? [], assignees: a.assignees ?? [], milestone: null, updated_at: new Date().toISOString() }
+          const a = JSON.parse(sent) as { title: string; body: string; labels?: string[]; assignees?: string[]; status?: string }
+          const made: MockIssue = { number: issues.length + 1, title: a.title, body: a.body, state: 'open', state_reason: null, labels: a.labels ?? [], assignees: a.assignees ?? [], milestone: null, status: a.status ?? 'Backlog', updated_at: new Date().toISOString() }
           issues.push(made)
           return send(201, issueJson(made))
         }
@@ -167,8 +171,11 @@ test.beforeAll(async () => {
       const touch = () => (i.updated_at = new Date().toISOString())
       if (!m[2]) {
         if (req.method === 'PATCH') {
-          const { milestone, ...rest } = JSON.parse(sent) as Partial<MockIssue> & { milestone?: number | null }
+          const { milestone, status, ...rest } = JSON.parse(sent) as Partial<MockIssue> & { milestone?: number | null }
           Object.assign(i, rest)
+          // As GitHub: a close has the status of its reason, a reopen starts at Backlog.
+          if (rest.state) i.status = rest.state === 'open' ? 'Backlog' : rest.state_reason === 'not_planned' ? 'Not planned' : 'Done'
+          if (status && !statusIgnored) i.status = status
           if (milestone !== undefined) i.milestone = milestone === null ? null : (MILESTONES.find((x) => x.number === milestone)?.title ?? null)
           touch()
         }
@@ -329,6 +336,51 @@ test('changed on both sides: the Send holds the conflict and opens no window; "t
   expect((await postJson(page, `/runtime/tasks/${taskId}/github/resolve`, { field: 'title', choice: 'theirs' })).body).toEqual({ ok: true })
   expect(((await getJson(`/api/tasks/${taskId}?depth=0`)) as { title: string }).title).toBe('Theirs')
   expect((await view()).conflicts).toEqual([])
+})
+
+test('a title conflict beside another change: the window says what stays behind, and only the other change goes', async () => {
+  expect(await patchTask({ title: 'Mine again', milestone: null })).toBe(200)
+  Object.assign(issues[0]!, { title: 'Theirs again', updated_at: new Date().toISOString() })
+  const win = await openWindow('POST', sendUrl(), {})
+  await expect(win.getByText('Not sent this time: Title (changed on GitHub too)')).toBeVisible()
+  // A field held back is named; its values are not.
+  expect(await win.locator('body').innerText()).not.toContain('Mine again')
+  await press(win, 'Send')
+  expect((await answer()).body).toMatchObject({ kind: 'sent', sent: ['milestone'], held: [{ field: 'title', why: 'conflict' }] })
+  expect(issues[0]).toMatchObject({ title: 'Theirs again', milestone: null })
+  expect((await postJson(page, `/runtime/tasks/${taskId}/github/resolve`, { field: 'title', choice: 'theirs' })).body).toEqual({ ok: true })
+  expect((await view()).pending).toEqual([])
+})
+
+test('GitHub’s status: Blocked reopens as In progress with its label; a status GitHub ignores stays one pending change', async () => {
+  expect(await patchTask({ status: 'blocked' })).toBe(200)
+  expect((await view()).pending).toEqual(['status'])
+  expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', sent: ['status'], held: [] })
+  expect(issues[0]).toMatchObject({ state: 'open', status: 'In progress' })
+  expect(issues[0]!.labels).toContain('blocked')
+  expect((await view()).pending).toEqual([])
+
+  statusIgnored = true
+  try {
+    expect(await patchTask({ status: 'in-review' })).toBe(200)
+    expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', held: [{ field: 'status', why: 'no-status' }] })
+  } finally {
+    statusIgnored = false
+  }
+  expect(issues[0]!.status).toBe('In progress')
+  expect(issues[0]!.labels).not.toContain('blocked')
+  expect((await view()).pending).toEqual(['status'])
+  // Nothing sends it again by itself.
+  const before = changing().length
+  expect((await postJson(page, `/runtime/task-connections/${connectionId}/sync`, {})).status).toBe(200)
+  expect(changing()).toHaveLength(before)
+  expect(((await getJson(`/api/tasks/${taskId}?depth=0`)) as { status: string }).status).toBe('in-review')
+  expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', sent: ['status'], held: [] })
+  expect(issues[0]!.status).toBe('In review')
+  expect((await view()).pending).toEqual([])
+  // As the tests after this one expect it.
+  expect(await patchTask({ status: 'done' })).toBe(200)
+  expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent' })
 })
 
 test('the page: an offline answer leaves Send usable, and the same button sends once the connection is back', async () => {

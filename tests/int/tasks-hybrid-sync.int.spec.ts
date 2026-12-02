@@ -302,7 +302,8 @@ describe('GitHub Issue Fields, found by name', () => {
     const none = await world({}, { fields: null })
     const v = await none.view()
     for (const f of ['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const) expect(v.fields[f]?.note, f).toBe('fields-not-read')
-    expect(v.fields.status?.state).toBe('same') // open or closed still syncs
+    // Open and closed still sync; the step has no place there.
+    expect(v.fields.status).toMatchObject({ state: 'local-only', note: 'no-status' })
 
     const renamed = await world({}, { fields: [...FIELDS.filter((f) => f.name !== 'Priority'), { ...FIELDS[1]!, id: 23, name: 'Importance' }], names: { priority: 'Importance' } })
     await update('tasks', renamed.task.id, { priority: 'low' })
@@ -933,6 +934,12 @@ describe('a status GitHub doesn’t take', () => {
     expect(w.issue1()).toMatchObject({ title: 'Run', status: { name: 'Todo' } })
     expect((await get('tasks', w.task.id)).status).toBe('in-review')
     expect((await w.view()).pending).toEqual(['status'])
+    // One pending change, sent again by nothing but a Send.
+    const asked = w.writer.requests.length
+    await w.sync()
+    await E.syncConnection(w.deps, w.conn.id)
+    expect(w.writer.requests).toHaveLength(asked)
+    expect((await w.view()).pending).toEqual(['status'])
 
     const c = await world({ state: 'closed', state_reason: 'completed', status: { name: 'Done', category: 'completed' } })
     c.repo.statusIgnored = true
@@ -956,5 +963,20 @@ describe('a status GitHub doesn’t take', () => {
     expect(await make('blocked')).toMatchObject({ issue: { status: { name: 'In progress' }, labels: ['blocked'] }, status: 'blocked', view: { pending: [] } })
     w.repo.statusIgnored = true
     expect(await make('in-progress')).toMatchObject({ issue: { status: { name: 'Backlog' } }, status: 'in-progress', view: { pending: ['status'] } })
+  })
+})
+
+describe('an issue list that carries no status', () => {
+  it('a linked issue known to have one is read on its own, so its step still comes in', async () => {
+    const w = await world({ status: { name: 'Todo', category: 'planned' } })
+    const inner = w.broker.request.bind(w.broker)
+    w.broker.request = async (r) => {
+      const res = await inner(r)
+      if (!/\/issues\?/.test(r.path) || !Array.isArray(res.json)) return res
+      return { ...res, json: (res.json as Record<string, unknown>[]).map(({ status: _status, ...rest }) => rest) }
+    }
+    changeOnGithub(w.issue1(), { status: { name: 'In review', category: 'started' } })
+    await E.syncConnection(w.deps, w.conn.id)
+    expect((await get('tasks', w.task.id)).status).toBe('in-review')
   })
 })
