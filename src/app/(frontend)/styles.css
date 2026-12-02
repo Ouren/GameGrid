@@ -507,11 +507,22 @@ main .mantine-Table-th {
 .gg-fnote-changed {
   color: var(--gg-warn);
   font-weight: 600;
+  /* The dot stays with the first line of a long note, not alone above it. */
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.gg-fnote-changed > span:not(.gg-fdot) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .gg-fdot {
+  flex: none;
   width: 8px;
   height: 8px;
+  margin-top: 0.4em;
   border-radius: 50%;
   background: var(--gg-warn);
 }

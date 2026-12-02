@@ -66,6 +66,8 @@ export interface SendView {
   sentCount?: number
   /** Why a send cannot go now, in words (not signed in, writing stopped...). Offline is only learned on Send. */
   blocked?: string
+  /** Changed here but held back (it stays in GameGrid): not counted, said apart from "up to date". */
+  held?: FieldKey[]
   /** Offline as a Send learned it, not as the computer reports it: the button can be pressed to try again. */
   retryable?: boolean
 }
@@ -208,6 +210,11 @@ export function sendButtonState(v: SendView): SendButtonState {
     const text = `✓ Sent ${kept(k)}`
     return { ...base, kind: 'sent', text, badge: null, inactive: true, announce: `Sent ${kept(k)} to ${v.tracker}` }
   }
+  if (v.linked && n === 0 && c === 0 && v.held?.length) {
+    const h = v.held.length
+    const text = `Nothing to send · ${plural(h, 'change')} ${h === 1 ? 'stays' : 'stay'} here`
+    return { ...base, kind: 'idle', text, badge: null, inactive: true, summaryTitle: `Stays in GameGrid: ${names(v.held)}`, summary: 'The reason is under each field.', announce: `${text}. ${names(v.held)}` }
+  }
   if (v.linked && n === 0 && c === 0) {
     const text = `● Up to date with ${v.tracker}`
     return { ...base, kind: 'idle', text, badge: null, inactive: true, announce: `Up to date with ${v.tracker}` }
@@ -245,4 +252,33 @@ export function sendButtonState(v: SendView): SendButtonState {
     ...(conflict ?? { summaryTitle: `Ready to send: ${plural(n, 'change')}`, summary: names(v.pending), summaryIsConflict: false }),
     announce: `${kept(n)} ready to send to ${v.tracker}${c ? `, ${plural(c, 'conflict')} held back` : ''}`,
   }
+}
+
+/** The ticked profiles that no GitHub user is matched to: the sync view lists each with its login, null when unmatched. */
+export function unmatchedAssignees(fields: Partial<Record<HybridField, { local: unknown }>> | undefined): string[] {
+  const local = fields?.assignees?.local
+  if (!Array.isArray(local)) return []
+  return local.filter((p): p is { name: string; login: null } => Boolean(p) && typeof p === 'object' && (p as { login?: unknown }).login === null && typeof (p as { name?: unknown }).name === 'string').map((p) => p.name)
+}
+
+/** What is said under Assignees about them. */
+export function unmatchedText(unmatched: readonly string[]): string | null {
+  if (!unmatched.length) return null
+  const list = unmatched.length === 1 ? unmatched[0]! : `${unmatched.slice(0, -1).join(', ')} and ${unmatched[unmatched.length - 1]!}`
+  return unmatched.length === 1 ? `${list} isn’t matched to a GitHub user, so this stays in GameGrid.` : `${list} aren’t matched to GitHub users, so they stay in GameGrid.`
+}
+
+const CONFLICT_NOTICE = 'GitHub changed some of these fields too. Choose which value to keep for each, then send again.'
+
+/**
+ * What the last Send held back or found in conflict, said for now: a field that is settled since (a conflict
+ * resolved, a change undone) drops out of the line, and the line is gone when none is left.
+ */
+export function liveNoticeText(
+  last: { held: readonly { field: HybridField; why: HeldWhy }[]; conflict: boolean },
+  now: { pending: readonly HybridField[]; conflicts: readonly HybridField[]; held: readonly { field: HybridField }[] },
+): string | null {
+  const open = (f: HybridField) => now.pending.includes(f) || now.conflicts.includes(f) || now.held.some((h) => h.field === f)
+  const parts = [last.conflict && now.conflicts.length ? CONFLICT_NOTICE : null, heldText(last.held.filter((h) => open(h.field)))]
+  return parts.filter(Boolean).join(' ') || null
 }

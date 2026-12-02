@@ -16,7 +16,7 @@ import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailV
 import { BODY_READ_ONLY } from '../tasks/github/writeText'
 import { FieldNote } from '../tasks/sync/FieldNote'
 import { useTaskSync } from '../tasks/sync/TaskSync'
-import { FIELD_LABEL, missingFieldKeys, missingFieldsText } from '../tasks/sync/syncView'
+import { FIELD_LABEL, missingFieldKeys, missingFieldsText, unmatchedText } from '../tasks/sync/syncView'
 import type { FieldKey } from '../tasks/sync/syncView'
 import type { HybridField } from '@/tasks/sync/screenTypes'
 
@@ -236,11 +236,13 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const set = (patch: Partial<Draft>) => {
     setD((x) => ({ ...x, ...patch }))
     setMsg(null)
+    sync.clearNotice()
   }
   /** Ticks a label on the draft as it is now: a tick or untick made while a label was being added is kept. */
   const tickLabel = (id: number) => {
     setD((x) => (x.labels.includes(id) ? x : { ...x, labels: [...x.labels, id] }))
     setMsg(null)
+    sync.clearNotice()
   }
   const failedFor = useRef('')
 
@@ -350,6 +352,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const bodyLocked = sync.bodyLocked
   const issueUrl = sync.data?.item?.url
   const effortOptions = sync.optionsOf('effort')
+  const unmatchedLine = unmatchedText(sync.unmatched)
 
   return (
     <div className="gg-taskpage" role="group" aria-label="Task fields" data-testid="task-detail-form">
@@ -443,6 +446,11 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
               </Text>
             ) : null}
             {note('assignees')}
+            {unmatchedLine ? (
+              <p className="gg-fnote" data-testid="note-assignees-unmatched">
+                {unmatchedLine} Match them in <Link className="gg-link" href="/settings#h-gh">GitHub users and profiles</Link>.
+              </p>
+            ) : null}
           </div>
           {moved ? null : (
             <div className={tint('labels')}>
