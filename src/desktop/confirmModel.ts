@@ -152,6 +152,7 @@ function updateBlocks(view: WriteView): Block[] {
   }
   if (u.state) out.push(block('State', stateWords(u.state.state, u.state.stateReason), cur.state ? stateWords(cur.state.state, cur.state.stateReason) : undefined))
   if (u.milestone !== undefined) out.push(block('Milestone', u.milestone === null ? 'none' : (milestoneTitle ?? String(u.milestone)), cur.milestone === undefined ? undefined : (cur.milestone === null ? 'none' : showInvisible(cur.milestone))))
+  if (u.status !== undefined) out.push(block('Status', u.status, cur.status === undefined ? undefined : (cur.status ?? 'none')))
   if (u.labelsAdd.length || u.labelsRemove.length) {
     const lines = [...u.labelsAdd.map((l) => '+ ' + l + (newLabels.includes(l) ? ' (new label)' : '')), ...u.labelsRemove.map((l) => '- ' + l)]
     out.push(block('Labels', lines.join('\n'), cur.labels?.map(showInvisible).join('\n')))
@@ -166,7 +167,7 @@ function updateBlocks(view: WriteView): Block[] {
 
 function blocksOf(view: WriteView): Block[] {
   const { op, args } = view
-  const a = args as { title?: string; body?: string; labels?: string[]; assignees?: string[] }
+  const a = args as { title?: string; body?: string; labels?: string[]; assignees?: string[]; status?: string }
   switch (op) {
     case 'issue.create':
       return [
@@ -174,6 +175,7 @@ function blocksOf(view: WriteView): Block[] {
         block('Description', a.body!),
         block('Labels', a.labels!.map((l) => l + ((view.newLabels ?? []).includes(l) ? ' (new label)' : '')).join('\n')),
         block('Assignees', a.assignees!.join('\n')),
+        ...(a.status !== undefined ? [block('Status', a.status)] : []),
         ...fieldsBlock(view),
       ]
     case 'issue.update':
