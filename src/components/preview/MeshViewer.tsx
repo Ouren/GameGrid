@@ -290,6 +290,8 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
         if (abort.signal.aborted) return disposeObject(m.scene)
         model = m
         setLoaded(m)
+        setClip(0)
+        setPlaying(!m.staticClips[0]) // a one-pose first clip would replace the rest pose (and can tip the model over)
         if (m.empty) onEmpty?.()
       })
       .catch(() => {
@@ -340,8 +342,13 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
           prefs={prefs}
           onChange={change}
           onResetView={() => setResetTick((t) => t + 1)}
-          animation={loaded ? { clips: loaded.clips.map((c) => c.name), clip, playing, onClip: setClip, onPlaying: setPlaying } : undefined}
+          animation={loaded ? { clips: loaded.clips.map((c, i) => `${c.name || `Clip ${i + 1}`}${loaded.staticClips[i] ? ' (static pose)' : ''}`), clip, playing, onClip: setClip, onPlaying: setPlaying } : undefined}
         />
+        {loaded && loaded.skippedInFit.length > 0 && (
+          <p className="gg-vp-hint gg-vp-note" role="status" data-testid="fit-note">
+            {`${loaded.skippedInFit.join(', ')} ${loaded.skippedInFit.length === 1 ? 'is' : 'are'} far larger than the rest of the model, so the view is fitted without ${loaded.skippedInFit.length === 1 ? 'it' : 'them'}.`}
+          </p>
+        )}
       </div>
     </div>
   )

@@ -1219,6 +1219,11 @@ main .mantine-Table-th {
   min-height: 24px;
 }
 
+/* A line about the model itself, above the hint on how to move the camera. */
+.gg-vp-hint.gg-vp-note {
+  bottom: 38px;
+}
+
 .gg-vp-hint {
   position: absolute;
   z-index: 1;
