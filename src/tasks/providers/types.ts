@@ -235,6 +235,11 @@ export type TrackerOutcome =
  */
 export interface TaskWriter {
   save(target: WriteTarget, edit: TrackerEdit, raw: RawIssueFields): Promise<TrackerOutcome>
+  /**
+   * Whether `send` and `create` may carry custom field values. Off until the tracker's writes of them
+   * are proven: those fields are then held, never sent by surprise.
+   */
+  readonly customFields: boolean
   /** Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked out from. */
   send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields): Promise<TrackerOutcome>
   create(

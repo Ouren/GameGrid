@@ -105,6 +105,8 @@ async function call(run: () => Promise<WriteOutcome>): Promise<WriteOutcome> {
 
 export function createGithubTaskWriter(w: GitHubWriterLike): TaskWriter {
   return {
+    // Off until main sends Issue Field values (the GitHub Czar: after a real read and write test).
+    customFields: false,
     async save(target: WriteTarget, edit: TrackerEdit, raw: RawIssueFields) {
       const { op, args } = opOf(edit, target.repoId, Number(target.number))
       return outcome(edit, await call(() => w.write({ accountId: target.accountId, op, args: args as never, expected: expectedOf(edit, raw) })))

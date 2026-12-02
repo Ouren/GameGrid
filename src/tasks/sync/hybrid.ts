@@ -197,6 +197,8 @@ export function availability(f: SyncField, item: Doc, ctx: SyncContext): FieldNo
 }
 
 const stageOn = (item: Doc, ctx: SyncContext) => !!ctx.defs.stage && valuesRead(item)
+/** Whether a status key tells open work apart by stage ('open:<status>'), not just 'open'. */
+const staged = (key: string) => key.startsWith('open:')
 
 export function localKey(f: SyncField, task: Doc, ctx: SyncContext, item?: Doc): string {
   switch (f) {
@@ -273,6 +275,13 @@ export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): 
     const rk = remoteKey(f, item, ctx)
     const bl = base.local[f]
     const br = base.remote[f]
+    // The stage field just appeared (or went): open work is now told apart by stage, so the last
+    // agreement, kept without it, can't be compared. Open on both sides: an empty stage on the tracker
+    // takes the task's; a stage there comes in.
+    if (f === 'status' && bl !== undefined && br !== undefined && staged(br) !== staged(rk) && rk.startsWith('open') && lk.startsWith('open') && br.startsWith('open')) {
+      out[f] = lk === rk ? 'same' : rk === 'open:' ? 'unsent' : 'take'
+      continue
+    }
     if (bl === undefined || br === undefined) {
       if (agree(f, task, item, ctx)) out[f] = 'same'
       else if (LEGACY.has(f) && base.legacy) out[f] = !base.legacy.from || !changedSinceLegacy(f, task, base.legacy.from) ? 'take' : 'conflict'

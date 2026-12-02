@@ -290,6 +290,8 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   })
   const stage = ctx.defs.stage ? stageOption(ctx.defs.stage, task.status) : null
   if (stage && ctx.defs.stage) custom.push({ fieldId: ctx.defs.stage.id, value: stage })
+  // Not until the tracker's writer sends them: a create never carries them by surprise.
+  if (!writer.customFields) custom.length = 0
   const outcome = await writer.create(
     { accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId },
     { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees, labels, custom },
@@ -553,9 +555,9 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
         if (closed !== remoteClosed) changes.state = closed ? { value: 'closed', reason: closed } : { value: 'open' }
         if (!closed && ctx.defs.stage) {
           const option = stageOption(ctx.defs.stage, task.status)
-          if (option) custom.push({ fieldId: ctx.defs.stage.id, value: option })
+          if (option && writer.customFields) custom.push({ fieldId: ctx.defs.stage.id, value: option })
           else if (!changes.state) {
-            held.push({ field: f, why: 'no-option' })
+            held.push({ field: f, why: option ? 'not-yet' : 'no-option' })
             continue
           }
         }
@@ -587,8 +589,8 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
       }
       default: {
         const value = customToSend(f, task, ctx)
-        if ('none' in value) {
-          held.push({ field: f, why: value.none })
+        if ('none' in value || !writer.customFields) {
+          held.push({ field: f, why: 'none' in value ? value.none : 'not-yet' })
           continue
         }
         custom.push(value)
