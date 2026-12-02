@@ -5,6 +5,8 @@
  * page's view of it.
  */
 
+import type { HeldWhy, HybridField, HybridFieldState } from '@/tasks/sync/screenTypes'
+
 export type FieldKey = 'title' | 'body' | 'status' | 'labels' | 'assignees' | 'milestone' | 'priority' | 'startDate' | 'dueDate' | 'effort' | 'asset' | 'version' | 'project' | 'files'
 
 /** Words for each field, as the page and the confirmation name it. */
@@ -58,9 +60,11 @@ export interface SendView {
   error?: string
   /** How many changes the last good send carried, for the short "Sent" word. */
   sentCount?: number
+  /** Why a send cannot go now, in words (not signed in, writing stopped...). Offline is only learned on Send. */
+  blocked?: string
 }
 
-export type SendKind = 'idle' | 'ready' | 'create' | 'offline' | 'sending' | 'failed' | 'sent'
+export type SendKind = 'idle' | 'ready' | 'create' | 'offline' | 'blocked' | 'sending' | 'failed' | 'sent'
 
 export interface SendButtonState {
   kind: SendKind
@@ -77,6 +81,51 @@ export interface SendButtonState {
   summaryIsConflict: boolean
   /** What a screen reader hears when the state changes. */
   announce: string
+}
+
+// ---- from the tracker's view to the page ------------------------------------------------------------------
+
+/** The page's field for each field the tracker keeps in step. */
+export const KEY_OF: Record<HybridField, FieldKey> = { title: 'title', description: 'body', state: 'status', assignees: 'assignees', labels: 'labels', milestone: 'milestone' }
+
+/** The tracker's field for each page field that has one. */
+export const HYBRID_OF: Partial<Record<FieldKey, HybridField>> = { title: 'title', body: 'description', status: 'state', assignees: 'assignees', labels: 'labels', milestone: 'milestone' }
+
+/** A value for showing, in words. Text may be GitHub's: it is only ever drawn as React text. */
+export function valueText(field: HybridField, v: unknown): string {
+  if (field === 'state') return v === 'closed' ? 'Closed' : 'Open'
+  if (Array.isArray(v)) return v.length ? v.map(String).join(', ') : 'none'
+  if (v === null || v === undefined || v === '') return field === 'milestone' ? 'none' : '(empty)'
+  return String(v)
+}
+
+/** What each page field says about itself, from the fields that are not in step. */
+export function fieldSyncs(fields: readonly HybridFieldState[]): Partial<Record<FieldKey, FieldSync>> {
+  const out: Partial<Record<FieldKey, FieldSync>> = {}
+  for (const f of fields) {
+    const key = KEY_OF[f.field]
+    out[key] = f.state === 'conflict' ? { state: 'conflict', mine: valueText(f.field, f.mine), theirs: valueText(f.field, f.theirs) } : { state: 'changed', was: valueText(f.field, f.theirs) }
+  }
+  return out
+}
+
+/** The fields to send and the fields in conflict, as page fields. */
+export function pendingAndConflicts(fields: readonly HybridFieldState[]): { pending: FieldKey[]; conflicts: FieldKey[] } {
+  return { pending: fields.filter((f) => f.state === 'unsent').map((f) => KEY_OF[f.field]), conflicts: fields.filter((f) => f.state === 'conflict').map((f) => KEY_OF[f.field]) }
+}
+
+const HELD_WHY: Record<HeldWhy, string> = {
+  conflict: 'GitHub changed it too: choose which value to keep',
+  'only-here': 'only in GameGrid: the repository has no such milestone',
+  'does-not-round-trip': 'it has formatting GameGrid would lose: edit it on GitHub',
+  cut: 'it is too long to send from here: edit it on GitHub',
+  'not-read-yet': 'GitHub has not been read in full yet',
+}
+
+/** "Not sent: Milestone (only in GameGrid: …)": what a send left out, and why. */
+export function heldText(held: readonly { field: HybridField; why: HeldWhy }[]): string | null {
+  if (!held.length) return null
+  return `Not sent: ${held.map((h) => `${FIELD_LABEL[KEY_OF[h.field]]} (${HELD_WHY[h.why]})`).join('; ')}.`
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -116,6 +165,10 @@ export function sendButtonState(v: SendView): SendButtonState {
   if (!v.online) {
     const text = `Offline · ${plural(n + c, 'change')} kept until you Send`
     return { ...base, kind: 'offline', text, badge: null, inactive: true, announce: `Offline. ${plural(n + c, 'change')} kept until you Send.` }
+  }
+  if (v.blocked) {
+    const text = `Can’t send now · ${plural(n + c, 'change')} kept`
+    return { ...base, kind: 'blocked', text, badge: null, inactive: true, summaryTitle: v.blocked, summary: 'Your changes are kept on this computer.', announce: `Can’t send now. ${v.blocked}` }
   }
   const conflict = c > 0 ? { summaryTitle: `${plural(c, 'conflict')} held back: ${names(v.conflicts)}`, summary: n > 0 ? `Sending now sends ${names(v.pending)} only.` : 'Choose which value to keep, then send.', summaryIsConflict: true } : null
   if (n === 0) {

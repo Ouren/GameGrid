@@ -80,6 +80,20 @@ export function notSentText(reason: NotSentReason, retryAt?: string, time: (iso:
   return `Not saved: ${STOPPED[reason] ?? 'it couldn’t be sent'}. ${KEPT}`
 }
 
+/**
+ * What a Send that sent nothing says, for the floating button. null: the person cancelled. The changes are
+ * always kept on this computer, and nothing is sent later by itself: only another Send sends them.
+ */
+export function sendFailText(reason: NotSentReason, retryAt?: string, time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString()): string | null {
+  if (reason === 'cancelled') return null
+  if (reason === 'expired') return 'The confirmation window closed after 10 minutes. Nothing was sent.'
+  if (reason === 'busy') return 'Another GitHub change is waiting for its confirmation. Finish or cancel it first.'
+  if (reason === 'rate-limited') return `GitHub asked GameGrid to wait${retryAt ? ` until ${time(retryAt)}` : ' a while'}. Nothing was sent.`
+  const refused = REFUSED[reason]
+  if (refused) return `GitHub didn’t accept this: ${refused}. Nothing was sent.`
+  return `Not sent: ${STOPPED[reason] ?? 'it couldn’t be sent'}.`
+}
+
 /** Why edits can't go to GitHub now, said before the person edits. */
 export function cannotWriteText(why: NotSentReason): string {
   const said = STOPPED[why] ?? REFUSED[why]

@@ -12,7 +12,7 @@ import type { SendView } from './syncView'
  * confirmation window. An inactive state keeps the button reachable by keyboard and reads its words, but
  * does nothing, so a screen reader still hears why.
  */
-export function SendButton({ view, onSend, onReview }: { view: SendView; onSend: () => void; onReview?: () => void }) {
+export function SendButton({ view, onSend, onReview, extra }: { view: SendView; onSend: () => void; onReview?: () => void; /** More to show above the button: a repository choice for a create, a note about the last send. */ extra?: React.ReactNode }) {
   const s = sendButtonState(view)
   return (
     <div className="gg-send-dock" role="region" aria-label={`Send to ${view.tracker}`} data-testid="send-dock" data-state={s.kind}>
@@ -30,6 +30,7 @@ export function SendButton({ view, onSend, onReview }: { view: SendView; onSend:
           ) : null}
         </div>
       ) : null}
+      {extra}
       <button
         type="button"
         id="gg-send"

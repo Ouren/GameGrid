@@ -427,6 +427,56 @@ main .mantine-Table-th {
   --gg-tint: #26304d;
 }
 
+/* The task page: the fields in a main column, and a Properties card beside it. */
+.gg-card {
+  padding: 14px 16px;
+  background: var(--gg-card);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+}
+
+.gg-taskpage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  align-items: start;
+}
+
+.gg-task-main {
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .gg-taskpage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.gg-task-syncline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+
+/* A link only a keyboard user sees: it appears when it takes the focus. */
+.gg-skip {
+  position: absolute;
+  left: 8px;
+  top: -40px;
+  z-index: 5;
+  padding: 6px 12px;
+  border: 2px solid var(--mantine-primary-color-filled);
+  border-radius: 6px;
+  background: var(--gg-card);
+  color: var(--mantine-color-text);
+}
+
+.gg-skip:focus {
+  top: 8px;
+}
+
 .gg-linkbtn {
   padding: 0;
   border: 0;
@@ -544,6 +594,15 @@ main .mantine-Table-th {
 .gg-send-summary b {
   display: block;
   margin-bottom: 2px;
+}
+
+.gg-send-notice {
+  max-width: 340px;
+  padding: 6px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+  background: var(--gg-card);
+  text-align: right;
 }
 
 .gg-send-summary-bad {
