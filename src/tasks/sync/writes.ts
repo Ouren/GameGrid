@@ -505,7 +505,7 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
   if (!sending.length) return { kind: held.some((h) => h.why === 'conflict') ? 'conflict' : 'nothing', held }
 
   const target = { accountId, repo, repoId: where.repo.repoId, number }
-  const outcome = await writer.send(target, changes, raw)
+  const outcome = await writer.send(target, changes, raw, held)
   switch (outcome.kind) {
     case 'saved':
       for (const f of sending) await logSent(payload, taskId, `remote:${f}`, { value: shownRemote(f, fresh, ctx) }, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)

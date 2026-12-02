@@ -8,12 +8,35 @@
  *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
  *    characters written out. The page shows each isolated (dir=auto).
  */
-import type { IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
+import type { HeldField, HeldWhy, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
 import type { GrantView, RepoShown, WriteView } from './githubWrites'
 import { showInvisible } from '../github/invisibleText'
 
 export const FOOTNOTE = "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it."
 const NEW_ISSUE_NOTE = 'This issue is new to GameGrid: it has not written to it before. Check the number and title.'
+/** What the window calls each field this Send leaves out, and why: fixed words, never a value or text from anywhere. */
+const HELD_NAMES: Record<HeldField, string> = {
+  title: 'Title',
+  body: 'Description',
+  state: 'State',
+  labels: 'Labels',
+  assignees: 'Assignees',
+  milestone: 'Milestone',
+  status: 'Status',
+  priority: 'Priority',
+  startDate: 'Start date',
+  dueDate: 'Due date',
+  effort: 'Effort',
+  asset: 'Asset',
+}
+const HELD_WHY_WORDS: Record<HeldWhy, string> = { conflict: 'changed on GitHub too', 'cannot-send': 'can’t be sent' }
+
+/** "Not sent this time: Title (changed on GitHub too), Description (can’t be sent)". undefined: nothing is left out. */
+export function heldLine(held: { field: HeldField; why: HeldWhy }[] | undefined): string | undefined {
+  if (!held?.length) return undefined
+  return `Not sent this time: ${held.map((h) => `${HELD_NAMES[h.field]} (${HELD_WHY_WORDS[h.why]})`).join(', ')}`
+}
+
 /** Past this many line pairs, no diff is made; the current and new texts are still shown in full. */
 const MAX_DIFF_CELLS = 4_000_000
 
@@ -129,6 +152,7 @@ function updateBlocks(view: WriteView): Block[] {
   }
   if (u.state) out.push(block('State', stateWords(u.state.state, u.state.stateReason), cur.state ? stateWords(cur.state.state, cur.state.stateReason) : undefined))
   if (u.milestone !== undefined) out.push(block('Milestone', u.milestone === null ? 'none' : (milestoneTitle ?? String(u.milestone)), cur.milestone === undefined ? undefined : (cur.milestone === null ? 'none' : showInvisible(cur.milestone))))
+  if (u.status !== undefined) out.push(block('Status', u.status, cur.status === undefined ? undefined : (cur.status ?? 'none')))
   if (u.labelsAdd.length || u.labelsRemove.length) {
     const lines = [...u.labelsAdd.map((l) => '+ ' + l + (newLabels.includes(l) ? ' (new label)' : '')), ...u.labelsRemove.map((l) => '- ' + l)]
     out.push(block('Labels', lines.join('\n'), cur.labels?.map(showInvisible).join('\n')))
@@ -143,7 +167,7 @@ function updateBlocks(view: WriteView): Block[] {
 
 function blocksOf(view: WriteView): Block[] {
   const { op, args } = view
-  const a = args as { title?: string; body?: string; labels?: string[]; assignees?: string[] }
+  const a = args as { title?: string; body?: string; labels?: string[]; assignees?: string[]; status?: string }
   switch (op) {
     case 'issue.create':
       return [
@@ -151,6 +175,7 @@ function blocksOf(view: WriteView): Block[] {
         block('Description', a.body!),
         block('Labels', a.labels!.map((l) => l + ((view.newLabels ?? []).includes(l) ? ' (new label)' : '')).join('\n')),
         block('Assignees', a.assignees!.join('\n')),
+        ...(a.status !== undefined ? [block('Status', a.status)] : []),
         ...fieldsBlock(view),
       ]
     case 'issue.update':
@@ -168,7 +193,7 @@ export function writeModel(view: WriteView): WriteModel {
     operation: OPERATIONS[view.op],
     target: view.issue ? `Issue #${view.issue.number} (${view.issue.state})` : 'New issue',
     githubTitle: view.issue ? showInvisible(view.issue.title) : undefined,
-    notes: view.newToGameGrid ? [NEW_ISSUE_NOTE] : [],
+    notes: [...(view.newToGameGrid ? [NEW_ISSUE_NOTE] : []), ...(heldLine(view.held) ? [heldLine(view.held)!] : [])],
     warnings: view.warnings.map(showInvisible),
     blocks: blocksOf(view),
     footnote: FOOTNOTE,

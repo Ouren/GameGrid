@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { GitHubError } from '../github/types'
 import { cleanOneLine } from '../tasks/remoteText'
 import { envelope, envelopeHash, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
-import type { Applied, GitHubWriterLike, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
+import type { Applied, GitHubWriterLike, Held, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
 import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValuesDetailed, planFields } from '../github/issueFields'
 import type { FieldChange, FieldDef, FieldPlan, FieldScalar, FieldSet } from '../github/issueFields'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type WriterSession } from './githubBroker'
@@ -80,6 +80,8 @@ export interface WriteView {
   milestoneTitle?: string
   /** The Issue Field values the write sets: the field's name, what it holds now, and the new value. */
   fieldChanges?: FieldChange[]
+  /** What this Send leaves out, from the request: the window says so in its own fixed words. */
+  held?: Held[]
   warnings: string[]
   envelope: string
 }
@@ -181,6 +183,8 @@ interface Call {
   version?: string
   /** A DELETE that clears this Issue Field: a 404 is only believed once a read shows it has no value. */
   fieldClear?: number
+  /** GitHub's built-in status as a PATCH of its own, last: a refusal or a lost answer only leaves the status unsent. */
+  statusCall?: boolean
   /** A create's second step: the path names the new issue, known only from the first answer. */
   afterCreate?: boolean
 }
@@ -202,12 +206,14 @@ function callsFor(req: WriteRequest, plan?: FieldPlan): Call[] {
     const a = argsOf(req)
     // A create carries its field values in the same call (GitHub drops them silently when the owner has no issue fields: main reads them back).
     const withFields = req.op === 'issue.create' && plan?.put
+    const withStatus = req.op === 'issue.create' && a.status !== undefined
     const first: Call = {
       method: route.method,
       path: route.path,
       label: String(a.label ?? ''),
-      body: withFields ? { ...route.body?.(a), issue_field_values: plan.put } : route.body?.(a),
-      ...(withFields ? { version: ISSUE_FIELDS_API_VERSION } : {}),
+      body: { ...route.body?.(a), ...(withFields ? { issue_field_values: plan.put } : {}), ...(withStatus ? { status: a.status } : {}) },
+      // Issue fields and statuses are on API version 2026-03-10.
+      ...(withFields || withStatus ? { version: ISSUE_FIELDS_API_VERSION } : {}),
     }
     return [first]
   }
@@ -228,6 +234,8 @@ function callsFor(req: WriteRequest, plan?: FieldPlan): Call[] {
   if (u.assigneesRemove.length) calls.push({ method: 'DELETE', path: ISSUE + '/assignees', body: { assignees: u.assigneesRemove } })
   // The least certain calls go last: if they fail, everything before them has landed and main reads what is there.
   calls.push(...fieldCalls(plan, false))
+  // GitHub's built-in status, last and alone: after a reopen (which gives Backlog) and never able to block the rest.
+  if (u.status !== undefined) calls.push({ method: 'PATCH', path: ISSUE, body: { status: u.status }, version: ISSUE_FIELDS_API_VERSION, statusCall: true })
   return calls
 }
 
@@ -244,6 +252,7 @@ function snapshotOf(a: WriteArgs<'issue.update'>, issue: Issue, values?: Record<
     else if (f === 'milestone') s.milestone = issue.milestone?.title ?? null
     else if (f === 'labels') s.labels = issue.labels.map((l) => l.name)
     else if (f === 'assignees') s.assignees = issue.assignees.map((p) => p.login)
+    else if (f === 'status') s.status = issue.status?.name ?? null
     else if (f === 'fields' && values) s.fields = Object.fromEntries((a.fields ?? []).map((x) => [String(x.fieldId), cleanedField(values[String(x.fieldId)] ?? null)]))
   }
   return s
@@ -268,6 +277,8 @@ const issueSchema = z.object({
   labels: z.array(z.object({ name: z.string() })),
   assignees: z.array(z.object({ login: z.string() })),
   pull_request: z.unknown().optional(),
+  /** GitHub's built-in status (API version 2026-03-10): absent from older answers. */
+  status: z.object({ name: z.string() }).nullable().optional(),
 })
 type Repo = z.infer<typeof repoSchema>
 type Issue = z.infer<typeof issueSchema>
@@ -278,6 +289,7 @@ const installationsSchema = z.object({
 })
 
 const appliedFrom = (i: Issue): Applied => ({
+  ...(i.status !== undefined ? { status: i.status?.name ?? null } : {}),
   number: i.number,
   title: i.title,
   body: i.body ?? '',
@@ -505,7 +517,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   async function readIssue(accountId: string, token: string, fullName: string, number: number): Promise<Issue> {
-    const res = await get(accountId, token, ISSUE, { ...repoValues(fullName), number })
+    const res = await get(accountId, token, ISSUE, { ...repoValues(fullName), number }, '', ISSUE_FIELDS_API_VERSION)
     const issue = issueSchema.safeParse(res.json)
     if (!issue.success || issue.data.number !== number) throw readFailure(res.status, 'not-found')
     if (issue.data.pull_request !== undefined) throw stop('invalid') // never a pull request
@@ -838,6 +850,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     let lastText: string | undefined
     let createText: string | undefined
     const unconfirmedClears: number[] = []
+    let statusFailed = false
     let created: number | undefined
     // After a create, a lost field call leaves an issue that exists: sent, with the fields not confirmed.
     const lost = async (i: number): Promise<WriteOutcome> =>
@@ -869,6 +882,15 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           token = session.accessToken
           reader = { ...auth, session }
           res = await fetchCall(p, url)
+        }
+        if (p.c.statusCall && i > 0 && !(res.phase === 'response' && res.status >= 200 && res.status < 300)) {
+          // Refused, or the answer was lost: everything before it was sent, so only the status is in doubt. The read below says whether it landed.
+          if (res.phase === 'response') {
+            const until = limitedUntil(res.status, res.headers, res.text)
+            if (until !== undefined) rateLimited(req.accountId, until)
+          }
+          statusFailed = true
+          continue
         }
         if (res.phase === 'not_sent') outcome = i === 0 ? notSent('offline') : await lost(i)
         else if (res.phase === 'unknown') outcome = await lost(i)
@@ -905,6 +927,13 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         if (stillHeld) outcome = await afterLost(req, reader, repo.full_name)
       }
       outcome ??= { kind: 'sent', applied: await readBack(req, reader, repo.full_name, req.op === 'issue.create' ? createText : lastText), before: current }
+      // GitHub's built-in status: unsent if it was ignored or refused (the rest of the Send stands).
+      const wantStatus = (req.args as { status?: string }).status
+      if (wantStatus !== undefined && outcome.kind === 'sent') {
+        if (outcome.applied.unverified) {
+          if (statusFailed) outcome.applied.statusUnsent = true
+        } else if (outcome.applied.status !== wantStatus) outcome.applied.statusUnsent = true
+      }
       // What GitHub holds for the fields that were set, for the page to show.
       const setIds = (req.args as { fields?: FieldSet[] }).fields ?? []
       if (outcome.kind === 'sent' && setIds.length && !outcome.applied.fieldsUnsent && outcome.applied.number !== undefined && reader.session.sameSignIn()) {
@@ -987,6 +1016,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         newLabels,
         ...(milestoneTitle !== undefined ? { milestoneTitle } : {}),
         ...(plan ? { fieldChanges: plan.changes } : {}),
+        ...(req.held?.length ? { held: structuredClone(req.held) } : {}),
         newToGameGrid: issue !== null && !seen.some((x) => x.accountId === accountId && x.repoId === a.repoId && x.number === issue.number),
         warnings: checked.warnings,
         envelope: envelope(req, { apiBase, accountUserId: auth.userId }),

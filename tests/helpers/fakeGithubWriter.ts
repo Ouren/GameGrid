@@ -32,6 +32,8 @@ export type ForcedWrite = 'offline' | 'signed-out' | 'busy' | 'rate-limited' | '
 export class FakeGithubWriter implements GitHubWriterLike {
   /** Every write that reached GitHub, in order, for assertions such as "one create, never two". */
   log: { op: string; number?: number }[] = []
+  /** Every request main accepted as well-formed, in order. */
+  requests: WriteRequest[] = []
   /** Outcomes to force on the next writes, first in first out. */
   forced: ForcedWrite[] = []
   /** The person's answer in main's window. */
@@ -93,6 +95,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
     } catch {
       return { kind: 'not_sent', reason: 'invalid' }
     }
+    this.requests.push(req)
     if (req.op === 'issue.update') return this.update(req)
     const forced = this.forced.shift()
     if (forced === 'offline' || forced === 'signed-out' || forced === 'busy') return { kind: 'not_sent', reason: forced }

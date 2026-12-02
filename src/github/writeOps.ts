@@ -44,13 +44,19 @@ const fieldValues = z
   .array(fieldValue)
   .max(10)
   .refine((xs) => new Set(xs.map((x) => x.fieldId)).size === xs.length, 'each field once')
+/**
+ * GitHub's built-in issue status (public preview, REST API version 2026-03-10), the open steps only: a close or a
+ * reopen stays on state and state_reason, so Done, Not planned and Duplicate are never sent as a status.
+ */
+export const ISSUE_STATUSES = ['Backlog', 'Todo', 'In progress', 'In review'] as const
+export type IssueStatus = (typeof ISSUE_STATUSES)[number]
 const folded = (xs: string[]) => xs.map((x) => x.toLowerCase())
 const distinct = (xs: string[]) => new Set(folded(xs)).size === xs.length
 const apart = (a: string[], b: string[]) => !folded(a).some((x) => folded(b).includes(x))
 
 export const WRITE_ARGS = {
   'issue.create': z
-    .object({ repoId, title: oneLine(256), body: text(65_536), labels: z.array(label).max(100), assignees: z.array(login).max(10), fields: fieldValues.optional() })
+    .object({ repoId, title: oneLine(256), body: text(65_536), labels: z.array(label).max(100), assignees: z.array(login).max(10), fields: fieldValues.optional(), status: z.enum(ISSUE_STATUSES).optional() })
     .strict()
     .refine((a) => distinct(a.labels) && distinct(a.assignees), 'a label or login once'),
   /** Every unsent change of one issue, in one confirmation (the hybrid task's Send). */
@@ -72,8 +78,11 @@ export const WRITE_ARGS = {
       assigneesAdd: z.array(login).max(10),
       assigneesRemove: z.array(login).max(10),
       fields: fieldValues.optional(),
+      /** One of the open steps. Never together with a close: a closed issue has the status of its reason. */
+      status: z.enum(ISSUE_STATUSES).optional(),
     })
     .strict()
+    .refine((a) => a.status === undefined || a.state?.state !== 'closed', 'a status is an open step: not with a close')
     .refine(
       (a) =>
         distinct([...a.labelsAdd, ...a.labelsRemove]) && distinct([...a.assigneesAdd, ...a.assigneesRemove]) && apart(a.labelsAdd, a.labelsRemove) && apart(a.assigneesAdd, a.assigneesRemove),
@@ -85,6 +94,7 @@ export const WRITE_ARGS = {
         a.body !== undefined ||
         a.state !== undefined ||
         a.milestone !== undefined ||
+        a.status !== undefined ||
         a.labelsAdd.length + a.labelsRemove.length + a.assigneesAdd.length + a.assigneesRemove.length + (a.fields?.length ?? 0) > 0,
       'an update changes something',
     ),
@@ -108,6 +118,8 @@ export interface IssueSnapshot {
   assignees?: string[]
   /** Issue Field values by field id (as a string key): text, a number, a date or an option name; null when unset. */
   fields?: Record<string, string | number | null>
+  /** GitHub's built-in status, by name as read; null when the issue has none. */
+  status?: string | null
 }
 export const ISSUE_SNAPSHOT = z
   .object({
@@ -125,6 +137,7 @@ export const ISSUE_SNAPSHOT = z
         labels: z.array(rawText(1_024)).max(100).optional(),
         assignees: z.array(rawText(100)).max(100).optional(),
         fields: z.record(z.string().regex(/^\d+$/), z.union([rawText(1_024), z.number()]).nullable()).optional(),
+        status: rawText(100).nullable().optional(),
       })
       .strict(),
   })
@@ -140,6 +153,7 @@ export function updatedFields(a: WriteArgs<'issue.update'>): (keyof IssueSnapsho
   if (a.labelsAdd.length || a.labelsRemove.length) out.push('labels')
   if (a.assigneesAdd.length || a.assigneesRemove.length) out.push('assignees')
   if (a.fields?.length) out.push('fields')
+  if (a.status !== undefined) out.push('status')
   return out
 }
 
@@ -172,6 +186,25 @@ export function normalState(state: 'open' | 'closed', reason: string | null | un
 
 const fold = (s: string) => s.toLowerCase()
 
+/**
+ * The fields a Send leaves out this time, so main's window can say so. Names from a fixed list, each with one of two
+ * fixed reasons: never a value, never text from GitHub or the server. Main shows them in its own words and they do
+ * not enable, block or change anything that is sent (they are outside the envelope hash).
+ */
+export const HELD_FIELDS = ['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset'] as const
+export type HeldField = (typeof HELD_FIELDS)[number]
+/** 'conflict': changed on GitHub too. 'cannot-send': GameGrid can't send this field (not read, no such field or option, and the like). */
+export const HELD_WHY = ['conflict', 'cannot-send'] as const
+export type HeldWhy = (typeof HELD_WHY)[number]
+export interface Held {
+  field: HeldField
+  why: HeldWhy
+}
+const HELD = z
+  .array(z.object({ field: z.enum(HELD_FIELDS), why: z.enum(HELD_WHY) }).strict())
+  .max(HELD_FIELDS.length)
+  .refine((xs) => new Set(xs.map((x) => x.field)).size === xs.length, 'each field once')
+
 export interface WriteRequest<O extends WriteOp = WriteOp> {
   accountId: string
   op: O
@@ -182,12 +215,14 @@ export interface WriteRequest<O extends WriteOp = WriteOp> {
    * stricter.
    */
   expected: { snapshot: IssueSnapshot } | null
+  /** What this Send leaves out, for the window's one line. Never enables or blocks anything; outside the envelope hash. */
+  held?: Held[]
 }
 
 /** Validates a request from the server; throws on anything outside the closed set. */
 export function parseWriteRequest(raw: unknown): WriteRequest {
   const r = z
-    .object({ accountId: z.string().min(1).max(100), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown(), expected: ISSUE_SNAPSHOT.nullable() })
+    .object({ accountId: z.string().min(1).max(100), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown(), expected: ISSUE_SNAPSHOT.nullable(), held: HELD.optional() })
     .strict()
     .parse(raw)
   if (r.op === 'issue.update') {
@@ -241,6 +276,10 @@ export interface Applied {
   fields?: Record<string, string | number | null>
   /** A create whose issue exists but whose field values were not sent or not confirmed: set them from the issue. */
   fieldsUnsent?: boolean
+  /** GitHub's built-in status as main read it back (name, or null: none). Absent when GitHub's answer has no status. */
+  status?: string | null
+  /** A status was asked for and GitHub didn't take it (ignored or refused): everything else was sent. */
+  statusUnsent?: boolean
 }
 
 /** Why nothing was sent: one closed list (§4). */

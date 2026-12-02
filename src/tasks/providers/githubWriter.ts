@@ -3,9 +3,10 @@
  * (src/github/writeOps.ts). Everything GitHub-only lives here: the named ops, `expected` from GitHub's
  * raw values, state_reason, label and login case, and the Markdown a description is sent as. Server only.
  */
-import type { GitHubWriterLike, IssueSnapshot, WriteOutcome } from '../../github/writeOps'
+import type { GitHubWriterLike, Held, HeldField, IssueSnapshot, WriteOutcome } from '../../github/writeOps'
 import { normalState } from '../../github/writeOps'
 import { docToMarkdown } from '../markdownOut'
+import type { HeldWhy, HybridField } from '../sync/screenTypes'
 import type { RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteTarget } from './types'
 
 /** Main's answer in tracker-neutral terms. The page reads the item again after any answer, so values aren't mapped. */
@@ -52,6 +53,19 @@ function updateOf(c: TrackerChanges, raw: RawIssueFields, repoId: number, number
   return { args, snapshot }
 }
 
+/**
+ * The held fields in main's words (HELD_FIELDS): a held status is open or closed when it conflicts, and
+ * otherwise only its step. Main refuses a request that names a field twice, so each goes once.
+ */
+function heldOf(held: readonly { field: HybridField; why: HeldWhy }[]): Held[] {
+  const out = new Map<HeldField, Held['why']>()
+  for (const { field, why } of held) {
+    const key: HeldField = field === 'description' ? 'body' : field === 'status' ? (why === 'conflict' ? 'state' : 'status') : field
+    if (!out.has(key)) out.set(key, why === 'conflict' ? 'conflict' : 'cannot-send')
+  }
+  return [...out].map(([field, why]) => ({ field, why }))
+}
+
 async function call(run: () => Promise<WriteOutcome>): Promise<WriteOutcome> {
   try {
     return await run()
@@ -65,9 +79,9 @@ async function call(run: () => Promise<WriteOutcome>): Promise<WriteOutcome> {
 export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields?: boolean } = {}): TaskWriter {
   return {
     customFields: opts.customFields === true,
-    async send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields) {
+    async send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields, held = []) {
       const { args, snapshot } = updateOf(changes, raw, target.repoId, Number(target.number))
-      return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.update', args: args as never, expected: { snapshot } })))
+      return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.update', args: args as never, expected: { snapshot }, ...(held.length ? { held: heldOf(held) } : {}) })))
     },
     async create(target, fields) {
       const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10), ...(fields.custom?.length ? { fields: fields.custom.filter((f) => f.value !== null).slice(0, 10) } : {}) }
