@@ -111,7 +111,7 @@ async function send(url: string, body: unknown): Promise<Record<string, unknown>
   await press(win, 'Send')
   const got = (await answer()).body
   // What a failure needs to say: the reason, not only that it wasn't saved.
-  if (got.kind !== 'saved') console.log(`[github-hybrid] ${url}: ${JSON.stringify(got)}`)
+  if (got.kind !== 'saved' && got.kind !== 'sent') console.log(`[github-hybrid] ${url}: ${JSON.stringify(got)}`)
   return got
 }
 

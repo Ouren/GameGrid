@@ -42,10 +42,12 @@ const repoSchema = z.object({
 })
 const fieldTypes = ['text', 'date', 'single_select', 'multi_select', 'number'] as const
 /**
- * Issue Fields: GitHub documents the organisation's list and the values, not the personal account's
- * list, so both are read leniently. A list may come bare or wrapped in an object; an item that doesn't
- * read (a type GameGrid doesn't know, say) is skipped, never failing the rest.
+ * Issue Fields (docs.github.com/en/rest/users/issue-fields, .../issues/issue-field-values): each list
+ * is a plain array. An item that doesn't read (a type GameGrid doesn't know, say) is skipped, never
+ * failing the rest. A list wrapped in an object isn't what GitHub documents: it is still read, and
+ * logged once, so a change on GitHub's side is seen.
  */
+let wrappedLogged = false
 const fieldDefItem = z
   .object({
     id: z.number().int().positive(),
@@ -68,6 +70,10 @@ function itemsOf<T>(item: z.ZodType<T>, json: unknown, keys: string[]): T[] {
   const wrapped = json && typeof json === 'object' && !Array.isArray(json) ? keys.map((k) => (json as Record<string, unknown>)[k]).find(Array.isArray) : undefined
   const list = Array.isArray(json) ? json : Array.isArray(wrapped) ? wrapped : null
   if (!list) throw new ProviderError('corrupt')
+  if (!Array.isArray(json) && !wrappedLogged) {
+    wrappedLogged = true
+    console.warn('GitHub Issue Fields: a list came wrapped in an object, not as the documented array; read anyway.')
+  }
   return list.slice(0, 100).flatMap((x) => {
     const r = item.safeParse(x)
     return r.success ? [r.data] : []
