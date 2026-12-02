@@ -9,11 +9,12 @@
     "suites are the e2e specs grouped by part of the product. An area names suites, specs or both; ci:local -- --suite=name runs one. Every spec is in a suite.",
     "smoke (v1-complete, top5) goes with wide changes. Where one of them is the only spec that asserts something, name that spec by itself.",
     "A break that every spec would hit (a form they all use) shows in any one of them, so such a file need not select them all.",
+    "A file that a change ADDS under src/ must have an area (or a noE2e rule): the gate and the CI plan stop, naming it. specs [\"*\"] says on purpose that it needs every spec.",
     "Built 2026-11-25 from the import graph and a reading of each spec (Optimizer), not from coverage data."
   ],
   "runAll": [
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
-    "vitest.setup.ts", "src/payload.config.ts", "src/migrations/**", "src/proxy.ts"
+    "vitest.setup.ts", "src/payload.config.ts", "src/proxy.ts"
   ],
   "twoWorkers": ["browse-extras", "git", "git-root", "github-signin", "naming-audits", "quake-analyzers", "quake-palette", "review", "tasks-github", "tasks-t1", "third-party-notices", "top5", "v1-complete"],
   "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
@@ -21,6 +22,7 @@
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
     { "when": ["scripts/gate.mjs", "scripts/gate-lock.mjs"], "tests": ["tests/int/gate-lock.int.spec.ts"] },
+    { "when": ["src/migrations/**"], "tests": ["tests/int/notes-migration-down.int.spec.ts", "tests/int/schema-tasks-migration.int.spec.ts", "tests/int/schema-tasks-search.int.spec.ts", "tests/int/schema-tasks-t2-migration.int.spec.ts", "tests/int/schema-tasks.int.spec.ts", "tests/int/tasks-two-way-schema.int.spec.ts"] },
     { "when": [".github/**"], "tests": ["tests/int/release.int.spec.ts", "tests/int/test-select.int.spec.ts", "tests/int/third-party-notices.int.spec.ts"] },
     { "when": ["tests/e2e/areas.json"], "tests": ["tests/int/test-select.int.spec.ts"] },
     { "when": ["src/**", "electron/**"], "tests": ["tests/int/third-party-notices.int.spec.ts"] },
@@ -74,8 +76,14 @@
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts"], "suites": ["files", "viewer", "smoke"], "why": "the analysis pipeline: every spec waits for it, so a stall shows in any; what it stores shows in the file list, previews and the smoke flows" },
     { "paths": ["src/git/**", "src/github/**", "src/app/(frontend)/git/**", "src/components/app/GitRepos*"], "specs": ["git", "git-root", "tasks-github"], "why": "repositories, commits, suggestions; tasks-github lists on a task the commits that name it" },
     { "paths": ["src/github/**", "src/desktop/**", "src/app/(frontend)/git/github/**", "src/components/app/Github*", "src/components/app/github*", "src/components/app/useGithubStatus*"], "specs": ["github-signin", "github-write", "github-hybrid", "tasks-github"], "why": "sign-in, the main-process broker and its status routes; issue sync reads through the same broker" },
-    { "paths": ["src/tasks/**"], "specs": ["tasks-t1", "v1-complete", "review", "tasks-github", "github-hybrid"], "why": "v1-complete creates tasks; review changes status through the task-aware UI; tasks-github syncs issues" },
-    { "paths": ["src/components/tasks/github/**", "src/app/(frontend)/runtime/task-connections/**", "src/app/(frontend)/runtime/tasks/*/link/**", "src/app/(frontend)/runtime/tasks/*/unlink/**", "src/app/(frontend)/runtime/tasks/*/github/**"], "specs": ["tasks-github", "github-hybrid"], "why": "GitHub issues on tasks: connect, link, import, locks" },
+    { "paths": ["src/tasks/actions.ts", "src/tasks/hooks.ts", "src/tasks/query.ts", "src/tasks/validate.ts"], "specs": ["tasks-t1", "review", "v1-complete", "tasks-github", "github-hybrid"], "why": "task rules and queries: created by v1-complete, changed by review, listed and synced by the issue specs" },
+    { "paths": ["src/tasks/constants.ts", "src/tasks/dates.ts", "src/tasks/events.ts", "src/tasks/http.ts", "src/tasks/refs.ts", "src/tasks/taskFilter.ts"], "specs": ["tasks-t1", "review", "tasks-github"], "why": "task limits, dates, history, routes, references (tasks-github lists the commits that name a task) and filters" },
+    { "paths": ["src/tasks/markdown.ts", "src/tasks/markdownBody.ts", "src/tasks/markdownGuard.ts", "src/tasks/markdownOut.ts", "src/tasks/markdownParse.ts", "src/tasks/remoteText.ts", "src/tasks/sameValue.ts"], "specs": ["tasks-t1", "tasks-github", "github-hybrid"], "why": "descriptions: tasks-t1 edits them, the issue specs read the issue text and send it back" },
+    { "paths": ["src/tasks/sync/engine.ts", "src/tasks/sync/links.ts", "src/tasks/sync/runtime.ts", "src/tasks/sync/scheduler.ts", "src/tasks/providers/github.ts"], "specs": ["tasks-github", "github-hybrid"], "why": "reading issues from GitHub and keeping the links" },
+    { "paths": ["src/tasks/sync/hybrid.ts"], "specs": ["tasks-github", "github-hybrid", "github-write"], "why": "which side a changed field takes" },
+    { "paths": ["src/tasks/httpSync.ts", "src/tasks/providers/types.ts", "src/tasks/sync/screenTypes.ts", "src/tasks/sync/start.ts"], "specs": ["tasks-github", "github-hybrid", "github-write"], "why": "the routes and wiring of the issue screens, read and write" },
+    { "paths": ["src/tasks/sync/writes.ts", "src/tasks/providers/githubWriter.ts"], "specs": ["github-hybrid", "github-write"], "why": "writing a task to its issue: one Send" },
+    { "paths": ["src/components/tasks/github/**", "src/app/(frontend)/runtime/task-connections/**", "src/app/(frontend)/runtime/tasks/*/link/**", "src/app/(frontend)/runtime/tasks/*/unlink/**", "src/app/(frontend)/runtime/tasks/*/github/**"], "specs": ["tasks-github", "github-hybrid"], "why": "GitHub issues on tasks: connect, link, import, locks; the write setup parts are also read by github-write" },
     { "paths": ["src/app/(frontend)/runtime/tasks/**", "src/app/(frontend)/runtime/milestones/**", "src/app/(frontend)/tasks/page.tsx"], "specs": ["tasks-t1", "v1-complete"], "why": "task query, board and progress" },
     { "paths": ["src/app/(frontend)/tasks/[id]/**", "src/app/(frontend)/tasks/mine/**", "src/app/(frontend)/milestones/**"], "specs": ["tasks-t1", "tasks-github"], "why": "task and milestone pages" },
     { "paths": ["src/components/app/Task*", "src/components/app/task*", "src/components/app/loadTaskDetail*", "src/components/app/MilestoneProgress*", "src/components/app/loadMilestones*", "src/components/app/MyTasks*", "src/components/app/tasksView*"], "specs": ["tasks-t1", "v1-complete", "review", "browse-extras", "layout", "tasks-github"], "why": "the task list is on asset, file and version pages" },
@@ -108,7 +116,7 @@
     { "paths": ["src/components/app/FileTabs*", "src/components/app/OpenReveal*", "src/components/app/LinkedFiles*", "src/components/app/loadLinkedFiles*", "src/components/app/TagEditor*", "src/components/app/tagActions*", "src/components/app/PreviewWithPrefs*"], "specs": ["browse-extras", "top5", "samples", "layout", "preview", "render-idle"], "why": "file page panels" },
     { "paths": ["src/components/app/VersionFiles*", "src/components/app/VersionPanels*", "src/components/app/reviewActions*", "src/components/app/ReviewBadge*", "src/components/app/ExportSummary*", "src/components/app/CompareAction*"], "specs": ["review", "browse-extras", "tasks-t1", "top5"], "why": "version panels" },
     { "paths": ["src/components/app/compareTargets*", "src/components/app/metadataDiff*", "src/components/app/CompareWithPrefs*"], "specs": ["top5", "review"], "why": "compare" },
-    { "paths": ["src/components/app/NoteThread*", "src/components/app/noteActions*", "src/components/app/noteEditor*", "src/components/app/RichTextEditor*"], "specs": ["v1-complete", "layout", "tasks-t1", "review", "browse-extras"], "why": "note editor" },
+    { "paths": ["src/components/app/NoteThread*", "src/components/app/noteActions*", "src/components/app/noteEditor*", "src/components/app/RichTextEditor*", "src/components/app/noteTime*"], "specs": ["v1-complete", "layout", "tasks-t1", "review", "browse-extras"], "why": "note editor" },
     { "paths": ["src/components/app/CustomFieldsForm*", "src/components/app/EntityForms*", "src/components/app/entityActions*", "src/components/app/assetActions*"], "specs": ["v1-complete", "layout", "review", "tasks-t1"], "why": "entity forms" },
     { "paths": ["src/components/app/HighlightsSettings*", "src/components/app/HighlightBadge*"], "specs": ["browse-extras"], "why": "highlight settings" },
     { "paths": ["src/collections/TaskSync.ts", "src/collections/TaskCollections.ts"], "suites": ["tasks"], "why": "GitHub connections, issues and links, milestones, labels and task history. A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
@@ -117,7 +125,7 @@
     { "paths": ["src/collections/Files.ts"], "suites": ["files", "viewer"], "specs": ["top5"], "why": "file records: the index and the viewer; only top5 asserts history, stale exports, compare and video. A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
     { "paths": ["src/collections/FileMetadata.ts"], "suites": ["files", "viewer", "smoke"], "why": "analysis results: file pages, previews and tags. A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
     { "paths": ["src/collections/FileEvents.ts"], "specs": ["top5"], "why": "change history, which only top5 asserts. A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
-    { "paths": ["src/collections/Model.ts"], "suites": ["files", "viewer", "shell", "tasks", "smoke"], "why": "folder sources, assets, versions, tasks, notes, custom fields and tags: every part but the notices uses one. A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
+    { "paths": ["src/collections/Model.ts"], "suites": ["files", "tasks", "smoke"], "why": "folder sources, assets, versions, tasks, notes, custom fields and tags in one file, so a path cannot say which changed. Every spec adds a folder source, so the files suite notices a break there; tasks, notes, versions and custom fields are asserted by the tasks suite, smoke and layout (notes). The viewer and shell specs only add a folder. Split the file to narrow it further. A schema change also needs a migration, which selects v1-complete and the changed collections suites", "specs": ["layout"] },
     { "paths": ["src/collections/Projects.ts"], "suites": ["files", "tasks", "smoke"], "specs": ["layout", "quake-palette", "shell-keys"], "why": "projects: indexing, tasks and the smoke flows; the palette is per project, and layout and shell-keys create one. A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
     { "paths": ["src/collections/Profiles.ts", "src/app/(frontend)/profiles/**", "src/prefs/PrefsProvider.tsx", "src/prefs/schema.ts", "src/prefs/saveQueue.ts", "src/prefs/storage.ts", "src/prefs/flushRegistry.ts", "src/prefs/theme.ts"], "suites": ["shell"], "specs": ["browse-extras", "quake-palette", "quake-viewer", "review", "tasks-t1", "top5", "viewport"], "why": "profiles and the preferences saved on them: nearly every spec makes a profile, so a total break shows in any; these check what is saved" },
     { "paths": ["src/prefs/filterState.ts"], "specs": ["browse-extras", "naming-audits", "review", "tasks-t1", "ux"], "why": "filters in the URL and saved views" },
@@ -148,6 +156,13 @@
     { "paths": ["src/components/app/HealthSummary*", "src/components/app/NoProjectFolders*"], "specs": ["layout", "naming-audits", "overview-counts", "ux"], "why": "the Overview and the empty states" },
     { "paths": ["src/components/app/format.ts"], "specs": ["naming-audits", "top5"], "why": "how sizes and times are written: audits, history, compare and logs" },
     { "paths": ["src/components/app/QuakeFactsCard*", "src/components/app/quakeFactsView*", "src/app/(frontend)/files/*/quake-links/**"], "specs": ["quake-analyzers", "quake-viewer"], "why": "the Quake facts and links on a file page" },
-    { "paths": ["src/app/(payload)/layout.tsx"], "specs": ["third-party-notices"], "why": "the frame of the admin pages; third-party-notices reads one" }
+    { "paths": ["src/app/(payload)/layout.tsx"], "specs": ["third-party-notices"], "why": "the frame of the admin pages; third-party-notices reads one" },
+    { "paths": ["src/components/tasks/sync/**"], "specs": ["github-hybrid", "github-write", "tasks-github"], "why": "the Send button, its notice and the held fields: asserted by the write specs; tasks-github sends once" },
+    { "paths": ["src/components/tasks/github/WriteSetup*", "src/components/tasks/github/writeParts*", "src/components/tasks/github/writeText*"], "specs": ["github-write"], "why": "the write setup and its words" },
+    { "paths": ["src/components/app/NewTaskLabel*"], "specs": ["github-hybrid", "tasks-t1"], "why": "a label made from a task: github-hybrid asserts it, tasks-t1 makes labels in settings" },
+    { "paths": ["src/components/app/EmptyState*"], "specs": ["tasks-t1", "review", "overview-counts"], "why": "the empty page of assets, milestones, versions and sources; no spec asserts the words" },
+    { "paths": ["src/components/app/FileThumb*"], "specs": ["ux", "review"], "why": "the thumbnail tile in asset and version tables; ux asserts a thumbnail" },
+    { "paths": ["src/components/app/ShortPath*"], "specs": ["git", "git-root", "overview-counts"], "why": "a folder path cut in the middle, on the Sources page" },
+    { "paths": ["src/migrations/**"], "specs": ["v1-complete"], "why": "a migration runs on every start: the packaged smoke starts the app on a fresh database that runs them all, and v1-complete makes records of the main kinds. The suites of the collections changed in the same diff come from their own rows, and the schema and migration unit tests from unitAlways. package.json, configs and payload.config.ts still run everything" }
   ]
 }
