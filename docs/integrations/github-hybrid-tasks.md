@@ -52,7 +52,7 @@ Nothing is a queue of operations: what is not sent is just the difference betwee
 3. Main sends them in order: one `PATCH` (title, body, state, milestone), then labels, assignees and Issue Field values. It reads the issue back after.
 4. The task follows what GitHub holds, and `synced` becomes it. If an answer is lost, the read shows what landed; what didn't is still listed under Send. Nothing is resent by itself.
 
-**Not automatic.** Sending happens only when the person presses Send, never on reconnect. (To confirm with the owner: the lead read "store offline with online syncing" this way.)
+**Only on Send** (the owner, 2026-12-02). Unsent edits never go to GitHub by themselves, on reconnect or otherwise: only when the person presses Send and confirms in main's window.
 
 **Create.** An unlinked task in a connected project has the same Send button ("Create on GitHub"). It sends every field that can go, in one `POST` with `issue_field_values`, and keeps the pending marker of today: an unanswered create warns "may already exist" before it can be sent again.
 
@@ -85,10 +85,10 @@ Sources: [personal accounts GA](https://github.blog/changelog/2026-11-11-issue-t
 - **Task Tracking (me):** `synced` on `task-links` (a migration), the three-way diff, background reads that respect unsent changes, the pending and send routes, milestones and Issue Fields in the provider, the locks removed, `TaskWriter.send(target, changes, raw)` in place of one field per call. The tracker-neutral seam stays: the shared layer names no tracker ([adding-a-tracker.md](adding-a-tracker.md)).
 - **GitHub Czar (main):** one write op for several changes of one issue, shown in one window; milestone and Issue Field value routes; listing the owner's fields; the content check over all the text.
 - **UX/UI:** the merged task page and the floating Send button, with the count and the per-field conflict prompt.
-- **Owner:** create the three Issue Fields (Restricted); add the App's user permission **Issue fields: read**; confirm that Send is manual; the real-GitHub test again.
+- **Owner:** create the three Issue Fields (Restricted); add the App's user permission **Issue fields: read**; the real-GitHub test again.
 
 ## 5. Open questions for the owner
 
-1. Send only when pressed (proposed), or also offered on reconnect?
+1. ~~Send only when pressed, or also on reconnect?~~ Answered: only on Send.
 2. A label or milestone the repository lacks: create it on GitHub when sent (shown in the confirmation), or keep it local? Proposed: labels are created, and milestones are kept local.
 3. The three Issue Fields above: right names and values?
