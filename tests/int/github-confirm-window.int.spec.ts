@@ -134,23 +134,30 @@ describe('the page', () => {
   const hostile = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>'
   afterEach(() => vi.useRealTimers())
 
-  async function show(model: unknown) {
+  /** `accepts`: what main says to an answer (true: taken; false: refused by its own gate). */
+  async function show(model: unknown, accepts: () => boolean = () => true, holdSettled = false) {
     vi.useFakeTimers()
     const html = read('confirm.html')
     document.documentElement.innerHTML = html.slice(html.indexOf('<head>'), html.lastIndexOf('</html>'))
     const answers: string[] = []
+    let settleNow: (() => void) | undefined
     ;(window as unknown as { confirmApi: unknown }).confirmApi = {
       model: async () => model,
       answer: async (a: string) => {
         answers.push(a)
-        return true
+        return accepts()
+      },
+      // Main's word that its own gate is open: at once here, or when the test says (`settle`).
+      onSettled: (callback: () => void) => {
+        if (holdSettled) settleNow = callback
+        else callback()
       },
     }
     new Function(read('confirm.js'))()
     await vi.advanceTimersByTimeAsync(0)
     const buttons = [...document.querySelectorAll('button')]
     const named = (name: string) => buttons.find((b) => b.textContent === name)!
-    return { answers, buttons, named }
+    return { answers, buttons, named, settle: () => settleNow?.() }
   }
 
   const write = writeModel({
@@ -202,6 +209,91 @@ describe('the page', () => {
     expect(send.getAttribute('aria-disabled')).toBe('false')
     send.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
     expect(answers).toEqual(['confirm'])
+  })
+
+  it('Send stays off until main says its own gate is open, however long the page has waited', async () => {
+    const { answers, named, settle } = await show(write, () => true, true)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(5000)
+    const send = named('Send')
+    // The page's own second is long up, and main has not said yes: a press would be refused with nothing to see.
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    send.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    expect(answers).toEqual([])
+    settle()
+    expect(send.getAttribute('aria-disabled')).toBe('false')
+    expect(document.getElementById(send.getAttribute('aria-describedby')!)!.hidden).toBe(true)
+    send.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answers).toEqual(['confirm'])
+  })
+
+  it('main’s word does not turn Send on before the page’s own second is up', async () => {
+    const { named, settle } = await show(write, () => true, true)
+    window.dispatchEvent(new Event('focus'))
+    settle()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('true')
+    await vi.advanceTimersByTimeAsync(600)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('losing focus takes main’s word away: it must be said again after the window is back in front', async () => {
+    const { named, settle } = await show(write, () => true, true)
+    window.dispatchEvent(new Event('focus'))
+    settle()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+    window.dispatchEvent(new Event('blur'))
+    expect(named('Send').getAttribute('aria-disabled')).toBe('true')
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('true')
+    settle()
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('goes back to waiting, with its reason, when main refuses the press; and works again a second later', async () => {
+    let accepts = false
+    const { answers, named } = await show(write, () => accepts)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(1100)
+    const send = named('Send')
+    send.focus()
+    await vi.advanceTimersByTimeAsync(1100) // focusing Send by keyboard starts the second again
+    const focused = document.activeElement
+    expect(send.getAttribute('aria-disabled')).toBe('false')
+    send.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answers).toEqual(['confirm'])
+    // Main said no: the button is off again and its reason is on screen, not a ready-looking button that does nothing.
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    // ... and says so in words, seen and heard (a status line a screen reader announces), with the focus left where it was.
+    const reason = document.getElementById(send.getAttribute('aria-describedby')!)!
+    expect(reason.hidden).toBe(false)
+    expect(reason.textContent).toBe('Wait a moment, then press Send again.')
+    const notice = document.getElementById('send-notice')!
+    expect(notice.getAttribute('role')).toBe('status')
+    expect(notice.textContent).toBe('Wait a moment, then press Send again.')
+    expect(document.activeElement).toBe(focused)
+    send.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    expect(answers).toEqual(['confirm'])
+    accepts = true
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(send.getAttribute('aria-disabled')).toBe('false')
+    // Ready again: the words are gone and the default text is back for the next wait.
+    expect(notice.textContent).toBe('')
+    expect(reason.textContent).toBe('Send works a second after this window is in front.')
+    send.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answers).toEqual(['confirm', 'confirm'])
+  })
+
+  it('stays as it is when main takes the press', async () => {
+    const { named } = await armed()
+    named('Send').dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
   })
 
   const key = (target: Element, type: 'keydown' | 'keyup', k: string, repeat = false) => {
