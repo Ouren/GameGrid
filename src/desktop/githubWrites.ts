@@ -104,6 +104,11 @@ export interface GithubWriterDeps {
   inputRecently(): boolean
   /** An e2e run: without the mock GitHub, nothing is ever written. */
   e2e: boolean
+  /**
+   * Whether Issue Field values may be written (./fieldWrites.ts, main's own decision). Off: any request
+   * carrying them is refused, whatever the server asked.
+   */
+  fieldWrites?: boolean
   contentCheck?: ContentCheck
   now?: () => number
   /** A clock the wall clock can't move. */
@@ -991,6 +996,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       } catch {
         return notSent('invalid')
       }
+      if (!deps.fieldWrites && ((argsOf(req) as { fields?: unknown[] }).fields?.length ?? 0) > 0) return notSent('invalid')
       if (disabled || !readable()) return notSent('stopped')
       if (draining) return notSent('cancelled')
       // Checked when the request arrives, before any read.

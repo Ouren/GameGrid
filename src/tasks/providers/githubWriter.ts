@@ -61,10 +61,10 @@ async function call(run: () => Promise<WriteOutcome>): Promise<WriteOutcome> {
   }
 }
 
-export function createGithubTaskWriter(w: GitHubWriterLike): TaskWriter {
+/** `customFields`: whether Issue Field values are sent (main's decision, src/desktop/fieldWrites.ts). Off unless said. */
+export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields?: boolean } = {}): TaskWriter {
   return {
-    // Off until main sends Issue Field values (the GitHub Czar: after a real read and write test).
-    customFields: false,
+    customFields: opts.customFields === true,
     async send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields) {
       const { args, snapshot } = updateOf(changes, raw, target.repoId, Number(target.number))
       return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.update', args: args as never, expected: { snapshot } })))

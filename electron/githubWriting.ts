@@ -27,6 +27,8 @@ export interface GithubWritingDeps {
   userData: string
   /** GG_E2E=1: without the mock GitHub, nothing is ever written. */
   e2e: boolean
+  /** Whether Issue Field values may be written (src/desktop/fieldWrites.ts). */
+  fieldWrites: boolean
   appWindow(): BrowserWindow | undefined
   inputRecently(): boolean
   icon: string
@@ -46,5 +48,6 @@ export function createGithubWriting(deps: GithubWritingDeps): GithubWriter {
     windows: createWriteWindows({ parent: deps.appWindow, dir: __dirname, icon: deps.icon, devTools: deps.devTools }),
     inputRecently: deps.inputRecently,
     e2e: deps.e2e,
+    fieldWrites: deps.fieldWrites,
   })
 }

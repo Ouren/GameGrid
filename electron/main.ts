@@ -12,6 +12,7 @@ import net from 'node:net'
 import path from 'node:path'
 
 import { createAccountStore } from '../src/desktop/githubAccountStore'
+import { ISSUE_FIELD_WRITES_ENV, issueFieldWritesOn } from '../src/desktop/fieldWrites'
 import { createGithubBroker, type MainGithubBroker } from '../src/desktop/githubBroker'
 import type { GithubWriter } from '../src/desktop/githubWrites'
 import { createInputRecency } from '../src/desktop/inputRecency'
@@ -82,6 +83,7 @@ function githubBroker(): MainGithubBroker {
     broker: github,
     userData,
     e2e: process.env.GG_E2E === '1',
+    fieldWrites: issueFieldWrites,
     appWindow: () => appWindow,
     inputRecently: input.recent,
     icon: APP_ICON,
@@ -90,6 +92,8 @@ function githubBroker(): MainGithubBroker {
   return github
 }
 let githubWriter: GithubWriter | undefined
+/** Whether GitHub Issue Field values are sent: main's own environment, read once (src/desktop/fieldWrites.ts). */
+const issueFieldWrites = issueFieldWritesOn(process.env)
 /** The GameGrid window: GitHub's confirmation windows belong to it, and only input in it counts. */
 let appWindow: BrowserWindow | undefined
 const input = createInputRecency()
@@ -171,6 +175,8 @@ async function startServer(): Promise<string> {
       GG_AUTOSTART: '1',
       // Worker-thread bundles (FBX scan) built by scripts/prepare-standalone.mjs.
       GG_WORKER_DIR: path.join(dir, 'workers'),
+      // Main's decision, always set: whatever the shell held, the server follows main.
+      [ISSUE_FIELD_WRITES_ENV]: issueFieldWrites ? '1' : '0',
       NEXT_TELEMETRY_DISABLED: '1',
     },
   })

@@ -292,6 +292,8 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
       windows: ui.windows,
       inputRecently: () => input.recent,
       e2e: false,
+      // Issue Field values on, as main allows with GG_ISSUE_FIELD_WRITES=1; a test turns it off with { fieldWrites: false }.
+      fieldWrites: true,
       now: () => t.clock.t,
       monotonic: () => mono.t,
       ...(opts.allowText === false ? {} : { contentCheck: async () => ({ ok: true as const, warnings: [] }) }),
