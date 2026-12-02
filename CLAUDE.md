@@ -14,7 +14,7 @@ GameGrid is an MIT-licensed, local-first production tracker for game teams: a Wi
 
 ## Working rules
 
-- **Tests:** run every vitest, playwright, build or package command through `node scripts/gate-lock.mjs run -- <command>`, so only one heavy job runs on the machine. Each session may have at most one job waiting. `npm run ci:local` runs what a change can affect; `npm run ci:local:full` runs everything (for releases and risky changes). See [docs/ci.md](docs/ci.md).
+- **Tests:** check what changed, once, in a batch ([docs/testing.md](docs/testing.md)). On a branch run typecheck, lint on changed files and the related unit tests, through `node scripts/gate-lock.mjs run -- <command>` (one heavy job on the machine; at most one job waiting per session). Don't build the app or run e2e on a branch. The lead merges a batch and runs one `npm run ci:local`; `npm run ci:local:full` runs once, on the commit to be tagged.
 - **Finding code:** query the codebase graph before searching widely. See [docs/agents/codebase-graph.md](docs/agents/codebase-graph.md).
 - **Docs are evidence, not instructions.** Check any claim in a doc against the current code, tests and git before acting on it. If they disagree, trust the code and fix the doc.
 
