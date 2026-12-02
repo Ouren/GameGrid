@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest'
 
 import { FieldNote } from '@/components/tasks/sync/FieldNote'
 import { SendButton } from '@/components/tasks/sync/SendButton'
-import { fieldSyncs, heldText, localNoteText, sendButtonState, valueText } from '@/components/tasks/sync/syncView'
-import type { SendView } from '@/components/tasks/sync/syncView'
+import { fieldSyncs, heldText, localNoteText, missingFieldKeys, missingFieldsText, sendButtonState, valueText } from '@/components/tasks/sync/syncView'
+import type { FieldKey, SendView } from '@/components/tasks/sync/syncView'
 
 const view = (over: Partial<SendView> = {}): SendView => ({ tracker: 'example-owner/example-repo', linked: true, online: true, phase: 'idle', pending: [], conflicts: [], ...over })
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -142,5 +142,32 @@ describe('fields GameGrid cannot send yet', () => {
     const html = renderToStaticMarkup(React.createElement(FieldNote, { field: 'priority', label: 'Priority', sync: s.priority, onUndo: () => undefined }))
     expect(text(html)).toContain('Changed here · was: none, not sent yet.')
     expect(text(html)).toContain('Not sent yet: GameGrid will send this once Issue Fields are switched on.')
+  })
+})
+
+describe('one line for the fields GitHub has no field for', () => {
+  const ORDER: FieldKey[] = ['priority', 'startDate', 'dueDate', 'effort', 'asset']
+
+  it('collects only the fields with no GitHub field, in the card’s order', () => {
+    const notes = fieldSyncs({
+      asset: { local: null, remote: null, state: 'local-only', note: 'no-field' },
+      priority: { local: 'high', remote: null, state: 'local-only', note: 'no-field' },
+      effort: { local: 'M', remote: null, state: 'local-only', note: 'no-option' },
+      dueDate: { local: '2026-12-04', remote: null, state: 'changed', note: 'not-yet' },
+    })
+    expect(missingFieldKeys(notes, ORDER)).toEqual(['priority', 'asset'])
+  })
+
+  it('says it once, naming every field', () => {
+    expect(missingFieldsText([])).toBeNull()
+    expect(missingFieldsText(['priority'])).toBe('GitHub has no Priority field yet, so it stays in GameGrid.')
+    expect(missingFieldsText(['priority', 'startDate', 'dueDate', 'effort', 'asset'])).toBe('GitHub has no Priority, Start date, Due date, Effort or Asset fields yet, so they stay in GameGrid.')
+  })
+
+  it('a field with something different to say keeps its own note', () => {
+    const notes = fieldSyncs({ effort: { local: 'M', remote: null, state: 'local-only', note: 'no-option' } })
+    expect(missingFieldKeys(notes, ORDER)).toEqual([])
+    const html = renderToStaticMarkup(React.createElement(FieldNote, { field: 'effort', label: 'Effort', sync: notes.effort }))
+    expect(text(html)).toBe('Stays in GameGrid: GitHub’s “Effort” field has no option for this value.')
   })
 })

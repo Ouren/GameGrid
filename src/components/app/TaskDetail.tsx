@@ -15,12 +15,15 @@ import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailV
 import { BODY_READ_ONLY } from '../tasks/github/writeText'
 import { FieldNote } from '../tasks/sync/FieldNote'
 import { useTaskSync } from '../tasks/sync/TaskSync'
-import { FIELD_LABEL } from '../tasks/sync/syncView'
+import { FIELD_LABEL, missingFieldKeys, missingFieldsText } from '../tasks/sync/syncView'
 import type { FieldKey } from '../tasks/sync/syncView'
 import type { HybridField } from '@/tasks/sync/screenTypes'
 
 /** The fields that never leave GameGrid have no field of the tracker to choose a side of. */
 const isSynced = (key: FieldKey): key is HybridField => key !== 'version' && key !== 'project' && key !== 'files'
+
+/** The Properties card's fields that live in a custom field of the tracker, in the order the card shows them. */
+const MISSING_ORDER: FieldKey[] = ['priority', 'startDate', 'dueDate', 'effort', 'asset']
 
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, safeColor, statusWord } from './tasksView'
 
@@ -275,7 +278,11 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
 
   // How a field stands against the tracker: tinted when changed here, with its note under it.
   const tint = (key: FieldKey) => (sync.notes[key]?.state === 'changed' ? 'gg-field-changed' : undefined)
+  // GitHub having no field of that name is the same for several fields: it is said once, under the Properties
+  // card, and a field keeps its own line only when it has something different to say.
+  const missing = missingFieldKeys(sync.notes, MISSING_ORDER)
   const note = (key: FieldKey) => {
+    if (missing.includes(key)) return null
     const h = isSynced(key) ? key : null
     return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
   }
@@ -438,6 +445,11 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             <Text size="sm" data-testid="task-owner-text" title="An older free-text owner field. It is read-only.">
               Owner (text): {task.owner}
             </Text>
+          ) : null}
+          {missing.length ? (
+            <p className="gg-fnote" data-testid="note-missing-fields">
+              {missingFieldsText(missing)}
+            </p>
           ) : null}
         </Stack>
       </aside>
