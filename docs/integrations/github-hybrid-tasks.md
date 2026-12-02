@@ -33,6 +33,24 @@ Issue Fields are found by name. The defaults are Stage, Priority, Start date, Du
 
 What a Send can put on GitHub, in full: the title, the description, open or closed and its reason, the stage, the GitHub logins of matched assignees, label names, a milestone of the repository, and the priority, start date, due date, effort and asset name. Never a local path, a file name, a profile name or a GameGrid custom field.
 
+## 1a. Milestones: read in 1.1, written in 1.2
+
+> **Decided (owner, 2026-12-02):** a connection's GitHub milestones come into its project in 1.1, reading only. Writing is 1.2 ([comments-sync.md](comments-sync.md)): one made in GameGrid is created on GitHub only when it is sent, never by itself. **Not built yet.**
+
+Title, description, due date and open or closed come in, and the issue counts GitHub lists with them. A project's milestones come only from its own connection, through the tracker seam (`provider.milestones`).
+
+**Identity.** A milestone keeps its remote entries: one per repository, `{ repo id, number, title, values last agreed, counts }`. A connection can have several repositories that each have an "Alpha", and a project holds one milestone of a name, so one milestone can have several entries. The first repository in the connection's list that has it is its **source**; the others are only used to set the milestone on their issues.
+
+**Matching.** By a stored entry. The first time, by title (without case) with a milestone that has no entry for that repository. Otherwise a new one is made. Never a second one beside a milestone of that title. A rename on GitHub to a title another milestone of the project has is a conflict, not a merge.
+
+**Values.** Per field (title, description, due date, state), as for tasks: what GitHub and GameGrid last agreed on, and who changed since. Only GitHub changed: it comes in. Only GameGrid changed: "Stays in GameGrid" (nothing is sent in 1.1). Both changed: a conflict, and the person chooses GitHub's or their own. First match with a difference: an empty side takes the other's; two different values are a conflict to choose once.
+
+**Closed and deleted.** Closed on GitHub shows as closed, and tasks keep it. Deleted: the entry is marked gone, the milestone and its tasks stay, and it says so. Absence counts only when every page of that repository's list was read. A repository removed from the connection, or a disconnect, drops its entries and nothing else.
+
+**On a task.** A task set to a synced milestone sends that repository's number from its entry, so a local rename doesn't matter. The task compares by the entry's GitHub title, and a rename on GitHub renames it in the mirror at once, so no task shows as changed. A milestone with no entry for the issue's repository is looked up by title at Send, as now ('only-here' if there is none).
+
+**When.** With a pass at most every 15 minutes per repository, and with Sync now. A failed read changes nothing.
+
 ## 2. Sync by state
 
 Three values per field, per linked task:
