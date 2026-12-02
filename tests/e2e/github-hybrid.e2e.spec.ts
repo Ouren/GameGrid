@@ -107,7 +107,14 @@ async function press(win: Page, name: 'Send' | 'Allow'): Promise<void> {
   await expect.poll(focused, { message: `main's ${name} window has the system's focus`, timeout: 15_000 }).toBe(true)
   const button = win.getByRole('button', { name, exact: true })
   await expect(button).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 })
-  await button.click()
+  // Playwright tells a page it has focus before its window really does, so the page can show the button
+  // ready a few milliseconds before main's own second is over (measured: 2 to 38 ms to spare). Main ignores a
+  // click that comes too early, and the window stays: press again, as a person would. A press main takes
+  // closes the window at once.
+  await expect(async () => {
+    if (!win.isClosed()) await button.click({ timeout: 1000 })
+    await expect.poll(() => win.isClosed(), { timeout: 1000 }).toBe(true)
+  }).toPass({ timeout: 10_000 })
 }
 
 /** Opens main's window for one edit, clicks Send, and returns the route's answer. */
