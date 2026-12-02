@@ -29,6 +29,13 @@ import type { FakeGithubBroker, MockIssue, MockRepo } from './fakeGithubBroker'
 
 export type ForcedWrite = 'offline' | 'signed-out' | 'busy' | 'rate-limited' | 'lost-landed' | 'lost-unsent' | 'unverified'
 
+const STATUS = {
+  Backlog: { name: 'Backlog', category: 'backlog' },
+  Todo: { name: 'Todo', category: 'planned' },
+  'In progress': { name: 'In progress', category: 'started' },
+  'In review': { name: 'In review', category: 'started' },
+}
+
 export class FakeGithubWriter implements GitHubWriterLike {
   /** Every write that reached GitHub, in order, for assertions such as "one create, never two". */
   log: { op: string; number?: number }[] = []
@@ -80,6 +87,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
       if (f === 'title') out.title = issue.title
       if (f === 'body') out.body = issue.body ?? ''
       if (f === 'state') out.state = normalState(issue.state ?? 'open', issue.state_reason) as IssueSnapshot['state']
+      if (f === 'status') out.status = issue.status?.name ?? null
       if (f === 'milestone') out.milestone = issue.milestone ?? null
       if (f === 'labels') out.labels = [...(issue.labels ?? [])]
       if (f === 'assignees') out.assignees = [...(issue.assignees ?? [])]
@@ -149,7 +157,11 @@ export class FakeGithubWriter implements GitHubWriterLike {
     if (a.state !== undefined) {
       issue.state = a.state.state
       issue.state_reason = a.state.stateReason ?? 'reopened'
+      // A reopened issue starts at Backlog; a closed one has the status of its reason.
+      if (issue.status) issue.status = a.state.state === 'open' ? STATUS.Backlog : { name: 'Done', category: 'completed' }
     }
+    const statusUnsent = a.status !== undefined && (repo.statusIgnored || !issue.status)
+    if (a.status !== undefined && !statusUnsent) issue.status = STATUS[a.status]
     for (const f of a.fields ?? []) issue.fields = { ...(issue.fields ?? {}), [String(f.fieldId)]: f.value }
     if (a.milestone !== undefined) issue.milestone = a.milestone === null ? null : ((repo.milestones ?? []).find((m) => m.number === a.milestone)?.title ?? null)
     if (!repo.noPush) {
@@ -165,7 +177,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
     issue.updated_at = this.now()
     this.log.push({ op: req.op, number: issue.number })
     if (forced === 'lost-landed') return { kind: 'unknown' }
-    return { kind: 'sent', applied: this.applied(issue), before: null }
+    return { kind: 'sent', applied: { ...this.applied(issue), ...(statusUnsent ? { statusUnsent: true } : {}) }, before: null }
   }
 
   private repoOf(req: Pick<WriteRequest, 'args'>): MockRepo | undefined {
@@ -208,6 +220,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
         fields: Object.fromEntries(((a.fields as { fieldId: number; value: string | number | null }[] | undefined) ?? []).map((f) => [String(f.fieldId), f.value])),
         assignees: repo.noPush ? [] : (a.assignees as string[]).filter(canAssign),
         updated_at: this.now(),
+        ...(repo.statuses ? { status: STATUS[(!repo.statusIgnored && (a.status as keyof typeof STATUS)) || 'Backlog'] } : {}),
       }
       repo.issues.push(issue)
       return { kind: 'sent', applied: this.applied(issue), before: null }

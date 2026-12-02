@@ -612,6 +612,16 @@ export interface Milestone {
   titleKey: string;
   dueOn?: string | null;
   state: 'open' | 'closed';
+  description?: string | null;
+  remote?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -777,6 +787,8 @@ export interface RemoteItem {
     | number
     | boolean
     | null;
+  statusName?: string | null;
+  statusCategory?: string | null;
   url?: string | null;
   remoteUpdatedAt?: string | null;
   missing?: boolean | null;
@@ -832,7 +844,7 @@ export interface Task {
     | null;
   descriptionText?: string | null;
   owner?: string | null;
-  status: 'todo' | 'in-progress' | 'blocked' | 'done' | 'cancelled';
+  status: 'backlog' | 'todo' | 'in-progress' | 'in-review' | 'blocked' | 'done' | 'cancelled';
   priority: 'none' | 'low' | 'medium' | 'high' | 'urgent';
   dueDate?: string | null;
   startDate?: string | null;
@@ -1423,6 +1435,8 @@ export interface MilestonesSelect<T extends boolean = true> {
   titleKey?: T;
   dueOn?: T;
   state?: T;
+  description?: T;
+  remote?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1496,6 +1510,8 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   assignees?: T;
   milestone?: T;
   fieldValues?: T;
+  statusName?: T;
+  statusCategory?: T;
   url?: T;
   remoteUpdatedAt?: T;
   missing?: T;

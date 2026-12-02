@@ -37,10 +37,9 @@ let n = 0
 let clock = Date.parse('2026-12-02T10:00:00Z')
 const tick = () => new Date((clock += 60_000)).toISOString()
 
-/** The owner's six Issue Fields, as GitHub defines them. */
+/** The owner's five Issue Fields, as GitHub defines them. */
 const FIELDS = [
   { id: 11, name: 'Asset', data_type: 'text' as const },
-  { id: 12, name: 'Stage', data_type: 'single_select' as const, options: [{ id: 1, name: 'Todo' }, { id: 2, name: 'In Progress' }, { id: 3, name: 'Blocked' }] },
   { id: 13, name: 'Priority', data_type: 'single_select' as const, options: [{ id: 4, name: 'Low' }, { id: 5, name: 'Medium' }, { id: 6, name: 'High' }] },
   { id: 14, name: 'Start date', data_type: 'date' as const },
   { id: 15, name: 'Due date', data_type: 'date' as const },
@@ -229,7 +228,6 @@ describe('Send: every pending change in one window', () => {
     expect(w.writer.requests.at(-1)!.held).toEqual([
       { field: 'title', why: 'conflict' },
       { field: 'body', why: 'conflict' },
-      { field: 'status', why: 'cannot-send' },
       { field: 'milestone', why: 'cannot-send' },
       { field: 'priority', why: 'cannot-send' },
     ])
@@ -268,11 +266,11 @@ describe('Send: every pending change in one window', () => {
 })
 
 describe('GitHub Issue Fields, found by name', () => {
-  it('GitHub’s values come in: stage, priority, dates and effort', async () => {
+  it('GitHub’s values come in: priority, dates and effort', async () => {
     const w = await world({}, { fields: FIELDS })
-    changeOnGithub(w.issue1(), { fields: { '12': 'In Progress', '13': 'High', '14': '2026-12-10', '15': '2026-12-20', '16': 'Large' } })
+    changeOnGithub(w.issue1(), { fields: { '13': 'High', '14': '2026-12-10', '15': '2026-12-20', '16': 'Large' } })
     await w.sync()
-    expect(await get('tasks', w.task.id)).toMatchObject({ status: 'in-progress', priority: 'high', startDate: '2026-12-10', dueDate: '2026-12-20', effort: 'Large' })
+    expect(await get('tasks', w.task.id)).toMatchObject({ priority: 'high', startDate: '2026-12-10', dueDate: '2026-12-20', effort: 'Large' })
     const v = await w.view()
     expect(v.pending).toEqual([])
     expect(v.fields.priority).toMatchObject({ local: 'high', remote: 'High', state: 'same', options: ['Low', 'Medium', 'High'] })
@@ -281,11 +279,11 @@ describe('GitHub Issue Fields, found by name', () => {
   it('the task’s values go in the same Send, as the fields’ own options; the asset by its name only', async () => {
     const w = await world({}, { fields: FIELDS })
     const asset = await create('assets', { project: w.project.id, name: 'Hero rig' })
-    await update('tasks', w.task.id, { status: 'blocked', priority: 'medium', startDate: '2026-12-05', dueDate: '2026-12-31', effort: 'small', asset: asset.id })
-    expect((await w.view()).pending).toEqual(['status', 'priority', 'startDate', 'dueDate', 'effort', 'asset'])
+    await update('tasks', w.task.id, { priority: 'medium', startDate: '2026-12-05', dueDate: '2026-12-31', effort: 'small', asset: asset.id })
+    expect((await w.view()).pending).toEqual(['priority', 'startDate', 'dueDate', 'effort', 'asset'])
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', held: [] })
     expect(w.writer.windows).toBe(1)
-    expect(w.issue1().fields).toEqual({ '11': 'Hero rig', '12': 'Blocked', '13': 'Medium', '14': '2026-12-05', '15': '2026-12-31', '16': 'Small' })
+    expect(w.issue1().fields).toEqual({ '11': 'Hero rig', '13': 'Medium', '14': '2026-12-05', '15': '2026-12-31', '16': 'Small' })
     expect(w.issue1().state ?? 'open').toBe('open')
     expect((await w.view()).pending).toEqual([])
   })
@@ -293,8 +291,7 @@ describe('GitHub Issue Fields, found by name', () => {
   it('a value the field has no option for is held, marked; the rest goes', async () => {
     const w = await world({}, { fields: FIELDS })
     await update('tasks', w.task.id, { priority: 'urgent', dueDate: '2026-12-31' })
-    // The task's stage (To do) goes too: GitHub's Stage was empty.
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status', 'dueDate'], held: [{ field: 'priority', why: 'no-option' }] })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['dueDate'], held: [{ field: 'priority', why: 'no-option' }] })
   })
 
   it('a field the owner doesn’t have stays here, marked; a renamed one is found by its configured name', async () => {
@@ -305,9 +302,10 @@ describe('GitHub Issue Fields, found by name', () => {
     const none = await world({}, { fields: null })
     const v = await none.view()
     for (const f of ['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const) expect(v.fields[f]?.note, f).toBe('fields-not-read')
-    expect(v.fields.status?.state).toBe('same') // open or closed still syncs
+    // Open and closed still sync; the step has no place there.
+    expect(v.fields.status).toMatchObject({ state: 'local-only', note: 'no-status' })
 
-    const renamed = await world({}, { fields: [...FIELDS.filter((f) => f.name !== 'Priority'), { ...FIELDS[2]!, id: 23, name: 'Importance' }], names: { priority: 'Importance' } })
+    const renamed = await world({}, { fields: [...FIELDS.filter((f) => f.name !== 'Priority'), { ...FIELDS[1]!, id: 23, name: 'Importance' }], names: { priority: 'Importance' } })
     await update('tasks', renamed.task.id, { priority: 'low' })
     await W.sendTask(renamed.deps, renamed.task.id)
     expect(renamed.issue1().fields?.['23']).toBe('Low')
@@ -330,13 +328,13 @@ describe('links from before one task, one issue', () => {
 })
 
 describe('an unlinked task: the one button creates the issue', () => {
-  it('with its labels (one made by GitHub), stage and custom field values, and links it', async () => {
+  it('with its labels (one made by GitHub) and custom field values, and links it', async () => {
     const w = await world({}, { fields: FIELDS })
     const label = await create('task-labels', { project: w.project.id, name: 'brand-new' })
     const t = await create('tasks', { project: w.project.id, title: 'Wall jump', status: 'in-progress', priority: 'high', dueDate: '2026-12-24', labels: [label.id] })
     expect(await W.sendTask(w.deps, t.id, { repo: w.repoName })).toMatchObject({ kind: 'sent', issue: { number: 2 } })
     const made = w.repo.issues.find((i) => i.number === 2)!
-    expect(made).toMatchObject({ title: 'Wall jump', labels: ['brand-new'], fields: { '12': 'In Progress', '13': 'High', '15': '2026-12-24' } })
+    expect(made).toMatchObject({ title: 'Wall jump', labels: ['brand-new'], fields: { '13': 'High', '15': '2026-12-24' } })
     expect(await find('task-links', { task: { equals: t.id } })).toHaveLength(1)
   })
 })
@@ -379,12 +377,12 @@ describe('UX/UI’s findings', () => {
   it('custom field values wait, marked "not yet", while the writer can’t send them; the rest goes', async () => {
     const w = await world({}, { fields: FIELDS, customFields: false })
     await update('tasks', w.task.id, { title: 'Run', priority: 'high' })
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'], held: [{ field: 'status', why: 'not-yet' }, { field: 'priority', why: 'not-yet' }] })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'], held: [{ field: 'priority', why: 'not-yet' }] })
     expect(w.issue1().fields ?? {}).toEqual({})
     const v = await w.view()
-    expect(v.pending).toEqual(['status', 'priority'])
+    expect(v.pending).toEqual(['priority'])
     // Send's count: pending minus what it holds back, for the reason it holds it.
-    expect(v.held).toEqual([{ field: 'status', why: 'not-yet' }, { field: 'priority', why: 'not-yet' }])
+    expect(v.held).toEqual([{ field: 'priority', why: 'not-yet' }])
   })
 })
 
@@ -413,18 +411,6 @@ describe('review fixes (6faf1b8..5030ba9)', () => {
     expect(await W.sendTask(w.deps, t.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
     expect(w.repo.issues.find((i) => i.number === 2)).toMatchObject({ state: 'closed', state_reason: 'completed' })
     expect((await get('tasks', t.id)).status).toBe('done')
-  })
-
-  it('a reopen whose stage can’t go: the issue reopens, the task keeps its status, and the stage stays pending', async () => {
-    const w = await world({ state: 'closed', state_reason: 'completed', fields: { '12': 'Todo' } }, { fields: FIELDS, customFields: false })
-    expect((await get('tasks', w.task.id)).status).toBe('done')
-    await update('tasks', w.task.id, { status: 'in-progress' })
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'], held: [{ field: 'status', why: 'not-yet' }] })
-    expect(w.issue1().state).toBe('open')
-    expect((await get('tasks', w.task.id)).status).toBe('in-progress')
-    expect((await w.view()).fields.status).toMatchObject({ state: 'changed', note: 'not-yet' })
-    await w.sync()
-    expect((await get('tasks', w.task.id)).status).toBe('in-progress')
   })
 
   it('labels past the task’s 30 stay on GitHub when the task drops one of its own', async () => {
@@ -512,7 +498,7 @@ describe('reading the Issue Field definitions', () => {
     await update('task-connections', w.conn.id, { issueFields: null })
     const t = await create('tasks', { project: w.project.id, title: 'First', status: 'in-progress', priority: 'medium', dueDate: '2026-12-24' })
     expect(await W.sendTask(w.deps, t.id, { repo: w.repoName })).toMatchObject({ kind: 'sent', issue: { number: 2 } })
-    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '12': 'In Progress', '13': 'Medium', '15': '2026-12-24' })
+    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '13': 'Medium', '15': '2026-12-24' })
   })
 
   it('a pass reads them for a connection that can create issues, linked or not; only Sync now reads within the hour', async () => {
@@ -592,27 +578,27 @@ describe('an issue the list leaves out, and one that is deleted', () => {
 })
 
 describe('a GitHub field of a type GameGrid can’t use', () => {
-  // Stage a multi-select (as an owner may make it), Due date a text field.
-  const WRONG = FIELDS.map((f) => (f.id === 12 ? { ...f, data_type: 'multi_select' as const } : f.id === 15 ? { ...f, data_type: 'text' as const } : f)) as unknown as typeof FIELDS
-  const STAGE = { name: 'Stage', is: 'multi_select', needs: 'single_select' }
+  // Priority a multi-select (as an owner may make it), Due date a text field.
+  const WRONG = FIELDS.map((f) => (f.id === 13 ? { ...f, data_type: 'multi_select' as const } : f.id === 15 ? { ...f, data_type: 'text' as const } : f)) as unknown as typeof FIELDS
+  const WRONG_PRIORITY = { name: 'Priority', is: 'multi_select', needs: 'single_select' }
 
   it('a create leaves those fields out and sends the rest', async () => {
     const w = await world({}, { fields: WRONG })
-    const t = await create('tasks', { project: w.project.id, title: 'Wall jump', status: 'in-progress', priority: 'high', startDate: '2026-12-05', dueDate: '2026-12-24' })
+    const t = await create('tasks', { project: w.project.id, title: 'Wall jump', status: 'in-progress', priority: 'high', startDate: '2026-12-05', dueDate: '2026-12-24', effort: 'Small' })
     expect(await W.sendTask(w.deps, t.id, { repo: w.repoName })).toMatchObject({ kind: 'sent', issue: { number: 2 } })
-    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '13': 'High', '14': '2026-12-05' })
+    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '14': '2026-12-05', '16': 'Small' })
   })
 
   it('a linked Send goes without them, each marked; the status still closes and reopens the issue', async () => {
     const w = await world({}, { fields: WRONG })
-    await update('tasks', w.task.id, { title: 'Run', status: 'in-progress', priority: 'high', dueDate: '2026-12-24' })
+    await update('tasks', w.task.id, { title: 'Run', status: 'in-progress', priority: 'high', dueDate: '2026-12-24', effort: 'Small' })
     const v = await w.view()
-    expect(v.fields.status).toMatchObject({ state: 'local-only', note: 'wrong-type', fieldType: STAGE })
+    expect(v.fields.priority).toMatchObject({ state: 'local-only', note: 'wrong-type', fieldType: WRONG_PRIORITY })
     expect(v.fields.dueDate).toMatchObject({ state: 'local-only', note: 'wrong-type', fieldType: { name: 'Due date', is: 'text', needs: 'date' } })
-    expect(v.pending).toEqual(['title', 'priority'])
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title', 'priority'] })
-    expect(w.issue1().fields).toEqual({ '13': 'High' })
-    expect(await get('tasks', w.task.id)).toMatchObject({ status: 'in-progress', dueDate: '2026-12-24' })
+    expect(v.pending).toEqual(['title', 'effort'])
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title', 'effort'] })
+    expect(w.issue1().fields).toEqual({ '16': 'Small' })
+    expect(await get('tasks', w.task.id)).toMatchObject({ priority: 'high', dueDate: '2026-12-24' })
     await update('tasks', w.task.id, { status: 'done' })
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
     expect(w.issue1()).toMatchObject({ state: 'closed', state_reason: 'completed' })
@@ -622,29 +608,11 @@ describe('a GitHub field of a type GameGrid can’t use', () => {
     expect((await get('tasks', w.task.id)).status).toBe('blocked')
   })
 
-  it('a link last in step with a usable Stage can still be sent Done when Stage becomes unusable, and when it comes back', async () => {
-    const w = await world({ fields: { '12': 'Todo' } }, { fields: FIELDS })
-    const reread = async (fields: typeof FIELDS) => {
-      w.broker.issueFields = fields
-      await E.readFieldDefs(w.deps, await get('task-connections', w.conn.id), true)
-    }
-    await reread(WRONG)
-    await update('tasks', w.task.id, { status: 'done' })
-    expect((await w.view()).fields.status?.state).toBe('changed')
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
-    await update('tasks', w.task.id, { status: 'todo' })
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
-    await reread(FIELDS)
-    await update('tasks', w.task.id, { status: 'cancelled' })
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
-    expect(w.issue1()).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
-  })
-
   it('of two fields with the name, the usable one is used', async () => {
     const w = await world({}, { fields: [WRONG[1]!, { ...FIELDS[1]!, id: 22 }] as typeof FIELDS })
-    const t = await create('tasks', { project: w.project.id, title: 'Two stages', status: 'blocked' })
+    const t = await create('tasks', { project: w.project.id, title: 'Two priorities', priority: 'high' })
     await W.sendTask(w.deps, t.id, { repo: w.repoName })
-    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '22': 'Blocked' })
+    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '22': 'High' })
   })
 })
 
@@ -765,5 +733,250 @@ describe('a description that differs only by spaces that mean nothing', () => {
     expect((await w.view()).fields.description?.state).toBe('changed')
     await update('tasks', w.task.id, { description: docs(['test', 'test', 'test']) })
     expect((await w.view()).fields.description?.state).toBe('same')
+  })
+})
+
+describe('GitHub’s built-in status is the step of open work', () => {
+  const ST = { Backlog: { name: 'Backlog', category: 'backlog' }, Todo: { name: 'Todo', category: 'planned' }, 'In progress': { name: 'In progress', category: 'started' }, 'In review': { name: 'In review', category: 'started' } }
+  /** In step with an issue whose status is `status`, its first read behind it. */
+  async function stepped(status: keyof typeof ST, over: Partial<MockIssue> = {}) {
+    const w = await world({ status: ST[status], ...over })
+    w.repo.statuses = true
+    const step = { Backlog: 'backlog', Todo: 'todo', 'In progress': 'in-progress', 'In review': 'in-review' }[status]
+    if ((await get('tasks', w.task.id)).status !== step) {
+      await update('tasks', w.task.id, { status: step })
+      await w.sync()
+    }
+    expect((await w.view()).fields.status?.state).toBe('same')
+    return w
+  }
+  const statusOf = async (id: number) => (await get('tasks', id)).status
+
+  it.each([
+    ['Backlog', 'backlog'],
+    ['Todo', 'todo'],
+    ['In progress', 'in-progress'],
+    ['In review', 'in-review'],
+  ] as const)('%s comes in as %s, and goes out again', async (name, status) => {
+    const from = name === 'Todo' ? 'In review' : 'Todo'
+    const w = await stepped(from)
+    changeOnGithub(w.issue1(), { status: ST[name] })
+    await w.sync()
+    expect(await statusOf(w.task.id)).toBe(status)
+    changeOnGithub(w.issue1(), { status: ST[from] })
+    await w.sync()
+    await update('tasks', w.task.id, { status })
+    expect((await w.view()).pending).toEqual(['status'])
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1().status).toEqual(ST[name])
+    expect(w.issue1().state ?? 'open').toBe('open')
+    expect((await w.view()).pending).toEqual([])
+  })
+
+  it('an unknown name counts by its category; a custom one GameGrid can’t place keeps the task’s step, marked', async () => {
+    const w = await stepped('Todo')
+    changeOnGithub(w.issue1(), { status: { name: 'Doing it', category: 'started' } })
+    await w.sync()
+    expect(await statusOf(w.task.id)).toBe('in-progress')
+    changeOnGithub(w.issue1(), { status: { name: 'Odd', category: 'odd' } })
+    await w.sync()
+    expect(await statusOf(w.task.id)).toBe('in-progress')
+    expect((await w.view()).fields.status).toMatchObject({ state: 'local-only', note: 'no-option' })
+  })
+
+  it('a repository with no status: the step stays here and says so; done still closes', async () => {
+    const w = await world()
+    await update('tasks', w.task.id, { status: 'in-review', title: 'Run' })
+    expect((await w.view()).fields.status).toMatchObject({ state: 'local-only', note: 'no-status' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'] })
+    await update('tasks', w.task.id, { status: 'done' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1().state).toBe('closed')
+  })
+
+  it('the step survives a read without a status', async () => {
+    const w = await stepped('Todo')
+    const link = async () => (await find('task-links', { task: { equals: w.task.id } }))[0]!
+    const item = Number((await link()).remoteItem)
+    await update('remote-items', item, { statusName: null, statusCategory: null })
+    delete w.issue1().status
+    changeOnGithub(w.issue1(), { title: 'Again' })
+    await w.sync()
+    await update('tasks', w.task.id, { status: 'in-review' })
+    changeOnGithub(w.issue1(), { status: ST.Todo })
+    await w.sync()
+    expect(await statusOf(w.task.id)).toBe('in-review')
+    expect((await w.view()).pending).toEqual(['status'])
+  })
+})
+
+describe('the first read of GitHub’s status, once per link', () => {
+  const BACKLOG = { name: 'Backlog', category: 'backlog' }
+  const REVIEW = { name: 'In review', category: 'started' }
+  /** Linked before statuses were read, with the task's own step; then the issue turns out to have one. */
+  async function before(status: string) {
+    const w = await world()
+    await update('tasks', w.task.id, { status })
+    await w.sync()
+    return w
+  }
+  const first = async (w: Awaited<ReturnType<typeof before>>, status: MockIssue['status']) => {
+    changeOnGithub(w.issue1(), { status })
+    await w.sync()
+    return { status: (await get('tasks', w.task.id)).status, view: await w.view(), base: (await find('task-links', { task: { equals: w.task.id } }))[0]!.base as { step?: boolean } }
+  }
+
+  it('GitHub’s Backlog moves no task: its step is unsent, and sent when asked', async () => {
+    const w = await before('in-progress')
+    const got = await first(w, BACKLOG)
+    expect(got).toMatchObject({ status: 'in-progress', base: { step: true } })
+    expect(got.view.pending).toEqual(['status'])
+    await w.sync()
+    expect((await w.view()).pending).toEqual(['status'])
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1().status).toEqual({ name: 'In progress', category: 'started' })
+  })
+
+  it('a To do task takes another step; the same step is in step; anything else is a conflict', async () => {
+    expect(await first(await before('todo'), REVIEW)).toMatchObject({ status: 'in-review', view: { pending: [], conflicts: [] } })
+    expect(await first(await before('in-review'), REVIEW)).toMatchObject({ status: 'in-review', view: { pending: [], conflicts: [] } })
+    const c = await first(await before('blocked'), REVIEW)
+    expect(c).toMatchObject({ status: 'blocked', view: { conflicts: ['status'] } })
+  })
+
+  it('a later Backlog is an ordinary change, also after a reopen on GitHub', async () => {
+    const w = await before('in-review')
+    await first(w, REVIEW)
+    changeOnGithub(w.issue1(), { status: BACKLOG })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).status).toBe('backlog')
+    changeOnGithub(w.issue1(), { state: 'closed', state_reason: 'completed', status: { name: 'Done', category: 'completed' } })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).status).toBe('done')
+    changeOnGithub(w.issue1(), { state: 'open', state_reason: 'reopened', status: BACKLOG })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).status).toBe('backlog')
+  })
+
+  it('closed as a duplicate reads as Cancelled, and a Send never turns it into something else', async () => {
+    const w = await world()
+    changeOnGithub(w.issue1(), { state: 'closed', state_reason: 'duplicate', status: { name: 'Duplicate', category: 'duplicate' } })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).status).toBe('cancelled')
+    await update('tasks', w.task.id, { title: 'Run' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'] })
+    expect(w.issue1().state_reason).toBe('duplicate')
+  })
+})
+
+describe('Blocked is In progress with the label', () => {
+  const PROGRESS = { name: 'In progress', category: 'started' }
+  async function blockedWorld() {
+    const w = await world({ status: PROGRESS, labels: ['bug'] })
+    await update('tasks', w.task.id, { status: 'in-progress' })
+    await w.sync()
+    return w
+  }
+
+  it('goes out as the label only, never as a label edit; done takes it off', async () => {
+    const w = await blockedWorld()
+    await update('tasks', w.task.id, { status: 'blocked' })
+    expect((await w.view()).pending).toEqual(['status'])
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1()).toMatchObject({ status: PROGRESS, labels: ['bug', 'blocked'] })
+    expect((await w.view()).pending).toEqual([])
+    await update('tasks', w.task.id, { status: 'done' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1()).toMatchObject({ state: 'closed', labels: ['bug'] })
+  })
+
+  it('comes in by its label, and goes back when GitHub takes it off; the labels field never sees it', async () => {
+    const w = await blockedWorld()
+    changeOnGithub(w.issue1(), { labels: ['bug', 'Blocked'] })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).status).toBe('blocked')
+    expect((await w.view()).fields.labels).toMatchObject({ state: 'same', remote: ['bug'] })
+    changeOnGithub(w.issue1(), { labels: ['bug'] })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).status).toBe('in-progress')
+  })
+
+  it('a task’s own label named blocked stays here, and is said', async () => {
+    const w = await blockedWorld()
+    const own = await create('task-labels', { project: w.project.id, name: 'Blocked' })
+    const task = await get('tasks', w.task.id)
+    await update('tasks', w.task.id, { labels: [...(task.labels as number[]), own.id], title: 'Run' })
+    const v = await w.view()
+    expect(v.pending).toEqual(['title'])
+    expect(v.fields.status).toMatchObject({ labelStays: true })
+    await W.sendTask(w.deps, w.task.id)
+    expect(w.issue1().labels).toEqual(['bug'])
+    changeOnGithub(w.issue1(), { labels: ['bug', 'art'] })
+    await w.sync()
+    expect((await get('tasks', w.task.id)).labels).toContain(own.id)
+  })
+
+  it('a conflict about it is a conflict of status only', async () => {
+    const w = await blockedWorld()
+    await update('tasks', w.task.id, { status: 'in-review' })
+    changeOnGithub(w.issue1(), { labels: ['bug', 'blocked'] })
+    await w.sync()
+    expect((await w.view()).conflicts).toEqual(['status'])
+  })
+})
+
+describe('a status GitHub doesn’t take', () => {
+  it('leaves the rest sent and the step unsent, never the task overwritten; a reopen keeps its step', async () => {
+    const w = await world({ status: { name: 'Todo', category: 'planned' } })
+    w.repo.statusIgnored = true
+    await update('tasks', w.task.id, { status: 'in-review', title: 'Run' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', held: [{ field: 'status', why: 'no-status' }] })
+    expect(w.issue1()).toMatchObject({ title: 'Run', status: { name: 'Todo' } })
+    expect((await get('tasks', w.task.id)).status).toBe('in-review')
+    expect((await w.view()).pending).toEqual(['status'])
+    // One pending change, sent again by nothing but a Send.
+    const asked = w.writer.requests.length
+    await w.sync()
+    await E.syncConnection(w.deps, w.conn.id)
+    expect(w.writer.requests).toHaveLength(asked)
+    expect((await w.view()).pending).toEqual(['status'])
+
+    const c = await world({ state: 'closed', state_reason: 'completed', status: { name: 'Done', category: 'completed' } })
+    c.repo.statusIgnored = true
+    await update('tasks', c.task.id, { status: 'in-progress' })
+    expect(await W.sendTask(c.deps, c.task.id)).toMatchObject({ kind: 'sent', held: [{ field: 'status', why: 'no-status' }] })
+    expect(c.issue1().state).toBe('open')
+    expect((await get('tasks', c.task.id)).status).toBe('in-progress')
+    expect((await c.view()).pending).toEqual(['status'])
+  })
+
+  it('a create sends the step with the issue; one GitHub ignores is unsent afterwards', async () => {
+    const w = await world()
+    w.repo.statuses = true
+    const make = async (status: string) => {
+      const t = await create('tasks', { project: w.project.id, title: status, status })
+      const sent = await W.sendTask(w.deps, t.id, { repo: w.repoName })
+      const link = (await find('task-links', { task: { equals: t.id } }))[0]!
+      return { sent, issue: w.repo.issues.at(-1)!, status: (await get('tasks', t.id)).status, view: await W.syncView(payload, w.deps.writer, link, await get('remote-items', Number(link.remoteItem))) }
+    }
+    expect(await make('in-review')).toMatchObject({ sent: { kind: 'sent' }, issue: { status: { name: 'In review' } }, status: 'in-review', view: { pending: [] } })
+    expect(await make('blocked')).toMatchObject({ issue: { status: { name: 'In progress' }, labels: ['blocked'] }, status: 'blocked', view: { pending: [] } })
+    w.repo.statusIgnored = true
+    expect(await make('in-progress')).toMatchObject({ issue: { status: { name: 'Backlog' } }, status: 'in-progress', view: { pending: ['status'] } })
+  })
+})
+
+describe('an issue list that carries no status', () => {
+  it('a linked issue known to have one is read on its own, so its step still comes in', async () => {
+    const w = await world({ status: { name: 'Todo', category: 'planned' } })
+    const inner = w.broker.request.bind(w.broker)
+    w.broker.request = async (r) => {
+      const res = await inner(r)
+      if (!/\/issues\?/.test(r.path) || !Array.isArray(res.json)) return res
+      return { ...res, json: (res.json as Record<string, unknown>[]).map(({ status: _status, ...rest }) => rest) }
+    }
+    changeOnGithub(w.issue1(), { status: { name: 'In review', category: 'started' } })
+    await E.syncConnection(w.deps, w.conn.id)
+    expect((await get('tasks', w.task.id)).status).toBe('in-review')
   })
 })

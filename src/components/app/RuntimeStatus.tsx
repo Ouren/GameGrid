@@ -26,7 +26,7 @@ interface SourceStatus {
 }
 
 /** One source's state, first-scan progress and a Rescan button (File IO: /runtime/status, /runtime/sources/:id/rescan). */
-export function RuntimeStatus({ sourceId }: { sourceId: string }) {
+export function RuntimeStatus({ sourceId, beside }: { sourceId: string; /** Shown right after the state badge (the "linked" badge on Sources). */ beside?: React.ReactNode }) {
   const [s, setS] = useState<SourceStatus | null>(null)
   const [reached, setReached] = useState(true)
   const [note, setNote] = useState<string | null>(null)
@@ -87,6 +87,7 @@ export function RuntimeStatus({ sourceId }: { sourceId: string }) {
       <Badge color={color} variant="light" aria-label={`Source status: ${state}`} title={STATE_TEXT[state]}>
         {state}
       </Badge>
+      {beside}
       {state === 'offline' || state === 'error' ? (
         <Text span size="xs" ml="xs">
           {STATE_TEXT[state]}

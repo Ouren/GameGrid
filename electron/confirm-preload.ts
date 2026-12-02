@@ -10,4 +10,8 @@ contextBridge.exposeInMainWorld('confirmApi', {
   /** The height the content needs, once it is on the page. */
   size: (height: number): Promise<unknown> => ipcRenderer.invoke('confirm:size', height),
   answer: (what: 'confirm' | 'cancel'): Promise<boolean> => ipcRenderer.invoke('confirm:answer', what),
+  /** Main says its own gate is open (the window has had focus for a second by main's clock). Takes a plain function. */
+  onSettled: (callback: () => void): void => {
+    ipcRenderer.on('confirm:settled', () => callback())
+  },
 })

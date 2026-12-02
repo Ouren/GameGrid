@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url'
 import { parse as parseEnv } from 'dotenv'
 
 import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
-import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, select, specName, specPath, suiteSpecs } from './test-select.mjs'
+import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, newFileProblems, select, specName, specPath, suiteSpecs } from './test-select.mjs'
 
 // What goes into the packaged app. A change here after the build means that build is stale.
 export const SOURCES = ['src', 'electron', 'vendor', 'assets', 'scripts', 'package.json', 'package-lock.json', 'next.config.ts', 'tsconfig.json', '.github/lgpl-sources.json', 'LICENSE']
@@ -303,6 +303,15 @@ export const countsAsPass = (sel) => !sel.suites
 
 const suiteNote = (names) => `suite run (${names.join(', ')}): not the whole selection, so no pass is recorded and no result is kept for GitHub`
 
+/**
+ * Why a full run may not start, or null. It is for the commit that will be tagged, and says so by GG_RELEASE=1.
+ * A dry run only lists, so it is always allowed.
+ */
+export function refusesFull({ full, dryRun }, env) {
+  if (!full || dryRun || env.GG_RELEASE === '1') return null
+  return 'a full run is for the commit that will be tagged: set GG_RELEASE=1 for that run (PowerShell: $env:GG_RELEASE = "1"; npm run ci:local:full). For anything else run the changed-only gate, or one part with --suite=<name> (docs/testing.md says which)'
+}
+
 /** The arguments of "gate.mjs", --no-lock aside. Throws for anything it does not know or that does not go together. */
 export function parseArgs(args, map = loadMap) {
   const value = (name) => args.filter((a) => a.startsWith(`--${name}=`)).map((a) => a.slice(name.length + 3))
@@ -337,6 +346,9 @@ function plan({ full, since, suites }) {
   // This checkout's own pass, and those of any worktree that tested with the same packages and ignored inputs.
   const base = since ?? nearestPass([...readPasses(file), ...passesFor(readPasses(sharedPassesFile()), environmentHash())], commitsSince)
   const changes = full ? [] : changesSince(base, { workingTree: true })
+  // Before anything is chosen: a new file nobody mapped would quietly select every spec from now on.
+  const added = newFileProblems(changes, map)
+  if (added.length) throw new StepFailed(`tests/e2e/areas.json:\n${added.join('\n')}`)
   const chosen = select({ changes, map, oldMap: full ? null : mapAt(base), full, noBaselineReason: 'no passing run is recorded in this history' })
   const usedBase = chosen.mode === 'changed-only' ? base : null
   const sel = suites ? withSuites(chosen, map, suites) : chosen
@@ -423,7 +435,10 @@ async function main(argv) {
   const noLock = argv.includes('--no-lock')
   const args = argv.filter((a) => a !== '--no-lock')
   if (args[0] === 'step') return withGateLock(noLock, () => ciStep(args[1]))
-  await localGate({ ...parseArgs(args), noLock })
+  const parsed = parseArgs(args)
+  const refused = refusesFull(parsed, process.env)
+  if (refused) throw new StepFailed(refused)
+  await localGate({ ...parsed, noLock })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

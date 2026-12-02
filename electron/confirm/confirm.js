@@ -94,26 +94,63 @@
     let timer
     /** The key now held on Send, if it was pressed after the delay. */
     let pressed = null
+    // Send turns on only when this page's own second is up AND main says its own gate is open (it counts the second
+    // from ITS focus event, which can come after this page's): a press in between would be refused with nothing to see.
+    let waited = false
+    let mainSettled = typeof api.onSettled !== 'function'
+    const notice = document.getElementById('send-notice')
+    const waitText = reason.textContent
+    const refresh = () => {
+      const on = waited && mainSettled
+      confirm.setAttribute('aria-disabled', on ? 'false' : 'true')
+      reason.hidden = on
+      if (on) {
+        reason.textContent = waitText
+        notice.textContent = ''
+      }
+    }
     const off = () => {
       clearTimeout(timer)
       pressed = null
-      confirm.setAttribute('aria-disabled', 'true')
-      reason.hidden = false
+      waited = false
+      refresh()
     }
     const arm = () => {
       off()
       timer = setTimeout(() => {
-        confirm.setAttribute('aria-disabled', 'false')
-        reason.hidden = true
+        waited = true
+        refresh()
       }, SEND_DELAY_MS + 50)
     }
+    if (typeof api.onSettled === 'function') {
+      api.onSettled(() => {
+        mainSettled = true
+        refresh()
+      })
+    }
     window.addEventListener('focus', arm)
-    window.addEventListener('blur', off)
+    window.addEventListener('blur', () => {
+      if (typeof api.onSettled === 'function') mainSettled = false
+      off()
+    })
     if (document.hasFocus()) arm()
     cancel.addEventListener('click', () => answer('cancel'))
     const ready = () => confirm.getAttribute('aria-disabled') === 'false'
     const send = () => {
-      if (ready()) answer('confirm')
+      if (!ready()) return
+      // Main decides, by its own clock and its own sight of this window's focus. If it refuses (false), the button goes
+      // back to waiting, with its reason shown, instead of looking ready while nothing happens.
+      Promise.resolve(answer('confirm')).then(
+        (accepted) => {
+          if (accepted !== false) return
+          // Said in words, seen and heard, with the focus where it was: the person presses again once Send is on.
+          arm()
+          const said = `Wait a moment, then press ${model.confirmLabel} again.`
+          reason.textContent = said
+          notice.textContent = said
+        },
+        () => undefined,
+      )
     }
     // Focus moved here by the keyboard starts the second again: someone may still be typing.
     let byMouse = false

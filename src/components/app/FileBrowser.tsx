@@ -521,11 +521,6 @@ export function FileBrowser() {
             </Button>
           </>
         ) : null}
-        <Tip label={fb.showTree ? 'Hide the folder tree' : 'Show the folder tree'}>
-          <Button variant={fb.showTree ? 'light' : 'default'} aria-pressed={fb.showTree} data-testid="files-folders-toggle" onClick={() => set('fileBrowser', { showTree: !fb.showTree })}>
-            Folders
-          </Button>
-        </Tip>
         <SavedViews
           views={fileViews(fb.savedViews)}
           otherCount={taskViews(fb.savedViews).length}

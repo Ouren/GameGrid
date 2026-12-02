@@ -26,6 +26,8 @@ import * as migration_20261130_183439_git_scan_failure from './20261130_183439_g
 import * as migration_20261201_065907_git_linked_repo_key from './20261201_065907_git_linked_repo_key';
 import * as migration_20261201_120000_two_way_sync from './20261201_120000_two_way_sync';
 import * as migration_20261202_054737_hybrid_tasks from './20261202_054737_hybrid_tasks';
+import * as migration_20261202_150000_task_steps from './20261202_150000_task_steps';
+import * as migration_20261202_160000_milestone_remote from './20261202_160000_milestone_remote';
 
 export const migrations = [
   {
@@ -166,6 +168,16 @@ export const migrations = [
   {
     up: migration_20261202_054737_hybrid_tasks.up,
     down: migration_20261202_054737_hybrid_tasks.down,
-    name: '20261202_054737_hybrid_tasks'
+    name: '20261202_054737_hybrid_tasks',
+  },
+  {
+    up: migration_20261202_150000_task_steps.up,
+    down: migration_20261202_150000_task_steps.down,
+    name: '20261202_150000_task_steps',
+  },
+  {
+    up: migration_20261202_160000_milestone_remote.up,
+    down: migration_20261202_160000_milestone_remote.down,
+    name: '20261202_160000_milestone_remote',
   },
 ];

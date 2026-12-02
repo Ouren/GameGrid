@@ -81,6 +81,9 @@ export interface RemoteItemData {
   kind: 'issue' | 'pull'
   state: 'open' | 'closed'
   stateReason: string | null
+  /** The built-in status's name and category: null when the item has none, left out when this read didn't say. */
+  statusName?: string | null
+  statusCategory?: string | null
   title: string
   bodyMarkdown: string
   /** The body was longer than GitHub's 65,536 characters and is stored cut: never edited from GameGrid (two-way design §2.4). */
@@ -125,6 +128,17 @@ export interface RepoPage {
  * for a write's `expected`, which main compares with its own raw read (design §4). Never
  * stored and never shown.
  */
+/** One of the tracker's milestones. Text fields are UNTRUSTED (cleaned and capped). */
+export interface RemoteMilestone {
+  number: number
+  title: string
+  description: string | null
+  /** A calendar day, YYYY-MM-DD. */
+  dueOn: string | null
+  state: 'open' | 'closed'
+  counts: { open: number; closed: number } | null
+}
+
 /** An Issue Field the tracker defines (GitHub Issue Fields, on the repository's owner). */
 export interface IssueFieldDef {
   id: number
@@ -150,6 +164,8 @@ export interface RawIssueFields {
   assignees: string[]
   /** The milestone's title, or null. */
   milestone?: string | null
+  /** The built-in status's name, or null; left out when the read didn't say. */
+  status?: string | null
   /** Issue Field values by field id, as read with the issue (when read). */
   fields?: Record<string, string | number | null>
 }
@@ -216,6 +232,8 @@ export interface TrackerChanges {
   body?: import('../../model/noteBody').NoteDoc | null
   state?: { value: 'open' | 'closed'; reason?: 'completed' | 'not_planned' }
   milestone?: { title: string; id: number } | null
+  /** The step of open work, as the tracker's built-in status names it. */
+  step?: import('../sync/hybrid').StepName
   labelsAdd: string[]
   labelsRemove: string[]
   assigneesAdd: string[]
@@ -225,7 +243,7 @@ export interface TrackerChanges {
 }
 
 export type TrackerOutcome =
-  | { kind: 'saved'; before: unknown; number?: number }
+  | { kind: 'saved'; before: unknown; number?: number; stepUnsent?: boolean }
   | { kind: 'conflict'; current: unknown }
   | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
   | { kind: 'unknown'; current?: unknown }
@@ -248,7 +266,7 @@ export interface TaskWriter {
   send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields, held?: readonly { field: HybridField; why: HeldWhy }[]): Promise<TrackerOutcome>
   create(
     target: WriteTarget,
-    fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[]; custom?: { fieldId: number; value: string | number | null }[] },
+    fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[]; custom?: { fieldId: number; value: string | number | null }[]; step?: import('../sync/hybrid').StepName },
   ): Promise<TrackerOutcome>
   requestGrant(accountId: string, repoIds: number[]): Promise<{ granted: boolean }>
   revoke(accountId: string, repoId?: number): Promise<void>
@@ -275,6 +293,8 @@ export interface TaskProvider {
   assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
   /** The repo's milestones (open and closed), for sending a task's milestone by title. */
   milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
+  /** The repo's milestones with their values. `complete`: every page was read, so one that isn't here is gone. */
+  milestoneList?(accountId: string, fullName: string): Promise<{ items: RemoteMilestone[]; complete: boolean }>
   /**
    * The signed-in person's own Issue Field definitions (a personal account's fields). Throws as other
    * reads do, with the HTTP status: an unreadable list is never an empty one.

@@ -8,7 +8,7 @@
  *  - both changed it: the same value now counts as agreement; otherwise it is a conflict, and the
  *    person chooses (resolveField).
  *
- * Fields the tracker has no built-in place for (stage, priority, start and due dates, effort, the asset's
+ * Fields the tracker has no built-in place for (priority, start and due dates, effort, the asset's
  * name) live in the tracker's own custom fields (GitHub Issue Fields), found by a configurable name. A
  * field the tracker doesn't define, or whose values weren't read, stays local and is marked.
  *
@@ -27,19 +27,22 @@ import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
 import type { IssueFieldDef } from '../providers/types'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
+import { entryIn, type MilestoneEntry } from './milestoneEntries'
 
 type Doc = Record<string, unknown> & { id: number }
+
+const repoIdOf = (conn: Record<string, unknown>, repo: unknown): number | undefined =>
+  (Array.isArray(conn.repos) ? (conn.repos as { fullName: string; repoId: number }[]) : []).find((r) => r.fullName.toLowerCase() === String(repo ?? '').toLowerCase())?.repoId
 
 /** The fields a link keeps in step, in the order the page lists them. */
 export const SYNC_FIELDS = ['title', 'description', 'status', 'assignees', 'labels', 'milestone', 'priority', 'startDate', 'dueDate', 'effort', 'asset'] as const
 export type SyncField = (typeof SYNC_FIELDS)[number]
 
 /** The task fields kept in the tracker's custom fields, and the custom field each is found by, by default. */
-export const CUSTOM_FIELDS = { stage: 'Stage', priority: 'Priority', startDate: 'Start date', dueDate: 'Due date', effort: 'Effort', asset: 'Asset' } as const
+export const CUSTOM_FIELDS = { priority: 'Priority', startDate: 'Start date', dueDate: 'Due date', effort: 'Effort', asset: 'Asset' } as const
 export type CustomField = keyof typeof CUSTOM_FIELDS
 /** The types each can be on the tracker, the first named as what it needs. Effort is free text here, so text or a number does too. */
 const FIELD_TYPES: Record<CustomField, readonly IssueFieldDef['type'][]> = {
-  stage: ['single_select'],
   priority: ['single_select'],
   startDate: ['date'],
   dueDate: ['date'],
@@ -52,7 +55,7 @@ export interface WrongType {
   is: IssueFieldDef['type']
   needs: IssueFieldDef['type']
 }
-const isCustom = (f: string): f is Exclude<CustomField, 'stage'> => f in CUSTOM_FIELDS && f !== 'stage'
+const isCustom = (f: string): f is CustomField => f in CUSTOM_FIELDS
 
 /** The last agreement, per field, in each side's terms. */
 export interface SyncBase {
@@ -65,11 +68,13 @@ export interface SyncBase {
    * old rule holds for those four: the tracker wins unless the task changed since.
    */
   legacy?: { from: Record<string, unknown> | null }
+  /** The tracker's built-in status was read for this link before: its first-read rule is over. */
+  step?: true
 }
 
 export type FieldState = 'same' | 'unsent' | 'conflict' | 'local-only'
 /** Why a field can't be kept in step, or can't be sent. */
-export type FieldNote = 'no-field' | 'fields-not-read' | 'wrong-type' | 'not-read' | 'no-option' | 'only-here'
+export type FieldNote = 'no-status' | 'no-field' | 'fields-not-read' | 'wrong-type' | 'not-read' | 'no-option' | 'only-here'
 
 /** A key that no value has: makes a side count as changed, so a first difference is never lost silently. */
 const UNSEEN = '\u0000unseen'
@@ -84,7 +89,7 @@ const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2
 
 export function baseOf(link: Record<string, unknown> | undefined): SyncBase {
   const b = link?.base as Partial<SyncBase> | null | undefined
-  if (b && b.v === 2 && b.local && b.remote) return { v: 2, local: { ...b.local }, remote: { ...b.remote } }
+  if (b && b.v === 2 && b.local && b.remote) return { v: 2, local: { ...b.local }, remote: { ...b.remote }, ...(b.step ? { step: true as const } : {}) }
   return { v: 2, local: {}, remote: {}, legacy: { from: b && typeof b === 'object' ? (b as Record<string, unknown>) : null } }
 }
 
@@ -118,6 +123,10 @@ export interface SyncContext {
   labelNames: Map<number, string>
   /** The task's milestone title, or null. */
   milestoneTitle: string | null
+  /** The task's milestone's entry in a repository (owner/name) of the connection, when the tracker has it there. */
+  milestoneIn: (repo: unknown) => MilestoneEntry | undefined
+  /** The connection these belong to. */
+  conn: Record<string, unknown>
   /** The task's asset's name, or null. */
   assetName: string | null
   /** Each custom task field's definition on the tracker, or undefined when it has none. */
@@ -170,6 +179,8 @@ export async function contextFor(payload: Payload, req: PayloadRequest | undefin
     profileName,
     labelNames: new Map(labels.map((l) => [l.id, String(l.name)])),
     milestoneTitle: milestone ? String(milestone.title) : null,
+    conn,
+    milestoneIn: (repo) => entryIn(milestone, conn.id as number, repoIdOf(conn, repo)),
     assetName: asset ? String(asset.name) : null,
     ...fieldDefsOf(conn),
     defsRead: Array.isArray((conn.issueFields as { defs?: unknown } | null | undefined)?.defs),
@@ -179,15 +190,32 @@ export async function contextFor(payload: Payload, req: PayloadRequest | undefin
 // ---- status: open or closed, its reason, and the stage of open work -----------------------------------
 
 const closedStatus = (s: unknown) => (s === 'done' ? 'completed' : s === 'cancelled' ? 'not_planned' : null)
-/** The task status an open stage option names, matched loosely ("To do", "In Progress"…), or null. */
-function stageStatus(option: string | null | undefined): 'todo' | 'in-progress' | 'blocked' | null {
-  const k = String(option ?? '').toLowerCase().replace(/[\s_-]+/g, '')
-  return k === 'todo' || k === 'backlog' ? 'todo' : k === 'inprogress' ? 'in-progress' : k === 'blocked' ? 'blocked' : null
+/** A task's open steps, as the tracker's built-in status names them. Blocked is In progress with the label below. */
+const STEP_NAMES = { backlog: 'Backlog', todo: 'Todo', 'in-progress': 'In progress', 'in-review': 'In review' } as const
+export type Step = keyof typeof STEP_NAMES
+export type StepName = (typeof STEP_NAMES)[Step]
+/** The status name an open task is sent as, or null for a closed one. */
+export const stepName = (status: unknown): StepName | null => (status === 'blocked' ? STEP_NAMES['in-progress'] : (STEP_NAMES[status as Step] ?? null))
+/** Blocked work carries this label on the tracker: while the built-in status is read, it is never part of the labels field. */
+export const BLOCKED_LABEL = 'blocked'
+export const isBlockedLabel = (name: string) => fold(name) === BLOCKED_LABEL
+const loose = (x: unknown) => String(x ?? '').toLowerCase().replace(/[\s_-]+/g, '')
+const BY_NAME = new Map(Object.entries(STEP_NAMES).map(([step, name]) => [loose(name), step as Step]))
+const BY_CATEGORY: Record<string, Step> = { backlog: 'backlog', planned: 'todo', started: 'in-progress' }
+/** The step the item's built-in status is: by its name, else its category. null: none, not read, or one GameGrid doesn't know. */
+export function stepOf(item: Doc): Step | null {
+  return BY_NAME.get(loose(item.statusName)) ?? BY_CATEGORY[loose(item.statusCategory)] ?? null
 }
-/** The stage option of a def that names this open status, or null. */
-export function stageOption(def: IssueFieldDef | undefined, status: unknown): string | null {
-  return def?.options.find((o) => stageStatus(o) === status) ?? null
-}
+/** Whether the tracker gave the item a built-in status at all: the blocked label is the status's then. */
+export const statusRead = (item: Doc | undefined) => !!item && !!(item.statusName || item.statusCategory)
+/** Whether an open item's step is one GameGrid knows, so open work is told apart by it. */
+export const stepOn = (item: Doc) => item.state !== 'closed' && stepOf(item) !== null
+/** Whether a task's open step counts against this item: its step is known, or it is closed and has a status. */
+const stepped = (item: Doc | undefined) => !!item && (item.state === 'closed' ? statusRead(item) : stepOn(item))
+/** What the open item reads back as. */
+const openStatus = (item: Doc) => (allLabels(item).some(isBlockedLabel) ? 'blocked' : stepOf(item)!)
+/** Closed as done, or as not planned; a duplicate is not planned (its work goes on elsewhere). */
+export const closedReason = (reason: unknown) => (reason === 'not_planned' || reason === 'duplicate' ? 'not_planned' : 'completed')
 
 /** The tracker's value of a custom field on the mirror row, or undefined when the values weren't read. */
 function customValue(item: Doc, def: IssueFieldDef | undefined): string | null | undefined {
@@ -200,7 +228,7 @@ function customValue(item: Doc, def: IssueFieldDef | undefined): string | null |
 const valuesRead = (item: Doc) => !!item.fieldValues && typeof item.fieldValues === 'object'
 
 /** The task's value of a custom field, as the tracker would hold it (an option name where it has options). */
-function localCustom(f: Exclude<CustomField, 'stage'>, task: Doc, ctx: SyncContext): string | null {
+function localCustom(f: CustomField, task: Doc, ctx: SyncContext): string | null {
   switch (f) {
     case 'priority':
       return task.priority && task.priority !== 'none' ? String(task.priority) : null
@@ -217,8 +245,8 @@ function localCustom(f: Exclude<CustomField, 'stage'>, task: Doc, ctx: SyncConte
 
 /** Why a custom field has no definition to use. */
 const noDef = (f: CustomField, ctx: SyncContext): FieldNote => (ctx.wrong[f] ? 'wrong-type' : ctx.defsRead ? 'no-field' : 'fields-not-read')
-/** The wrong-typed tracker field behind a task field (a status's is its stage), for the page. */
-export const wrongTypeOf = (f: SyncField, ctx: SyncContext): WrongType | undefined => (f === 'status' ? ctx.wrong.stage : isCustom(f) ? ctx.wrong[f] : undefined)
+/** The wrong-typed tracker field behind a task field, for the page. */
+export const wrongTypeOf = (f: SyncField, ctx: SyncContext): WrongType | undefined => (isCustom(f) ? ctx.wrong[f] : undefined)
 
 /** Whether the field has a tracker side at all here, and if not, why. */
 export function availability(f: SyncField, item: Doc, ctx: SyncContext): FieldNote | null {
@@ -228,8 +256,7 @@ export function availability(f: SyncField, item: Doc, ctx: SyncContext): FieldNo
   return null
 }
 
-const stageOn = (item: Doc, ctx: SyncContext) => !!ctx.defs.stage && valuesRead(item)
-/** Whether a status key tells open work apart by stage ('open:<status>'), not just 'open'. */
+/** Whether a status key tells open work apart by its step ('open:<status>'), not just 'open'. */
 const staged = (key: string) => key.startsWith('open:')
 
 export function localKey(f: SyncField, task: Doc, ctx: SyncContext, item?: Doc): string {
@@ -240,14 +267,15 @@ export function localKey(f: SyncField, task: Doc, ctx: SyncContext, item?: Doc):
       return bodyKey(docToMarkdown((task.description ?? null) as NoteDoc | null))
     case 'status': {
       const closed = closedStatus(task.status)
-      return closed ? `closed:${closed}` : item && stageOn(item, ctx) ? `open:${String(task.status)}` : 'open'
+      return closed ? `closed:${closed}` : stepped(item) ? `open:${String(task.status)}` : 'open'
     }
     case 'assignees':
       return listKey(localLogins(task, ctx))
     case 'labels':
-      return listKey([...ctx.labelNames.values()])
+      return listKey(localLabels(ctx, item))
     case 'milestone':
-      return ctx.milestoneTitle ? fold(ctx.milestoneTitle) : ''
+      // By the tracker's own title where it is one of its milestones: a name changed here is no change there.
+      return ctx.milestoneTitle ? fold(ctx.milestoneIn(item?.repo)?.title ?? ctx.milestoneTitle) : ''
     default:
       return fold(localCustom(f, task, ctx) ?? '')
   }
@@ -260,8 +288,8 @@ export function remoteKey(f: SyncField, item: Doc, ctx: SyncContext): string {
     case 'description':
       return bodyKey(String(item.bodyMarkdown ?? ''))
     case 'status':
-      if (item.state === 'closed') return `closed:${item.stateReason === 'not_planned' ? 'not_planned' : 'completed'}`
-      return stageOn(item, ctx) ? `open:${stageStatus(customValue(item, ctx.defs.stage)) ?? ''}` : 'open'
+      if (item.state === 'closed') return `closed:${closedReason(item.stateReason)}`
+      return stepOn(item) ? `open:${openStatus(item)}` : 'open'
     case 'assignees':
       return listKey(remoteLogins(item, ctx))
     case 'labels':
@@ -277,7 +305,10 @@ export function remoteKey(f: SyncField, item: Doc, ctx: SyncContext): string {
 const localLogins = (task: Doc, ctx: SyncContext) => idsOf(task.assignees).flatMap((p) => (ctx.loginOf.has(p) ? [ctx.loginOf.get(p)!] : []))
 /** The tracker's logins that are matched to a profile: only those are the task's to agree with. */
 const remoteLogins = (item: Doc, ctx: SyncContext) => (Array.isArray(item.assignees) ? (item.assignees as string[]) : []).filter((l) => ctx.profileOf.has(fold(l)))
-const remoteLabels = (item: Doc) => (Array.isArray(item.labels) ? (item.labels as string[]) : [])
+const allLabels = (item: Doc) => (Array.isArray(item.labels) ? (item.labels as string[]) : [])
+/** The labels field's part of each side: without the blocked label where the status is read. */
+const remoteLabels = (item: Doc) => (statusRead(item) ? allLabels(item).filter((l) => !isBlockedLabel(l)) : allLabels(item))
+const localLabels = (ctx: SyncContext, item: Doc | undefined) => (statusRead(item) ? [...ctx.labelNames.values()].filter((l) => !isBlockedLabel(l)) : [...ctx.labelNames.values()])
 
 /** Do the two sides hold the same value now (in the tracker's terms)? */
 export function agree(f: SyncField, task: Doc, item: Doc, ctx: SyncContext): boolean {
@@ -295,6 +326,11 @@ const emptyRemote = (f: SyncField, item: Doc, ctx: SyncContext) => {
   return k === '' || k === EMPTY_LIST || (f === 'description' && k === bodyKey(''))
 }
 
+/** Whether this is the first time the link sees the item's step. */
+const firstStep = (base: SyncBase, item: Doc) => !base.step && stepOn(item)
+/** Whether the last agreement knew the step of open work. */
+const keepsStep = (base: SyncBase) => staged(base.local.status ?? '') || staged(base.remote.status ?? '')
+
 /** Each field's state, without changing anything. A field with no base yet is judged as `reconcile` would first set it. */
 export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): Record<SyncField, FieldState | 'take'> {
   const out = {} as Record<SyncField, FieldState | 'take'>
@@ -307,12 +343,18 @@ export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): 
     const rk = remoteKey(f, item, ctx)
     const bl = base.local[f]
     const br = base.remote[f]
-    // The stage field just appeared (or went): open work is now told apart by stage, so the last
-    // agreement, kept without it, can't be compared. Open on both sides: an empty stage on the tracker
-    // takes the task's; a stage there comes in.
-    if (f === 'status' && bl !== undefined && br !== undefined && staged(br) !== staged(rk) && rk.startsWith('open') && lk.startsWith('open') && br.startsWith('open')) {
-      out[f] = lk === rk ? 'same' : rk === 'open:' ? 'unsent' : 'take'
-      continue
+    if (f === 'status' && rk.startsWith('open') && lk.startsWith('open')) {
+      // The first read of the tracker's built-in status, once per link (base.step): an untouched issue says
+      // Backlog, so that never moves a task by itself (docs/integrations/github-status.md).
+      if (firstStep(base, item)) {
+        out[f] = lk === rk ? 'same' : rk === 'open:backlog' ? 'unsent' : task.status === 'todo' ? 'take' : 'conflict'
+        continue
+      }
+      // Not read now: the last agreed step waits for the next read that has one.
+      if (!stepped(item) && keepsStep(base)) {
+        out[f] = 'same'
+        continue
+      }
     }
     if (bl === undefined || br === undefined) {
       if (agree(f, task, item, ctx)) out[f] = 'same'
@@ -320,9 +362,9 @@ export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): 
       else out[f] = emptyRemote(f, item, ctx) ? 'unsent' : emptyLocal(f, task, ctx, item) ? 'take' : 'conflict'
       continue
     }
-    // The stage field came or went since, and one side is closed: the step open work had is no change,
-    // only open or closed is.
-    const plain = f === 'status' && (staged(bl) || staged(br)) !== stageOn(item, ctx) ? (k: string) => (staged(k) ? 'open' : k) : (k: string) => k
+    // The step came or went since, and one side is closed: the step open work had is no change, only open
+    // or closed is.
+    const plain = f === 'status' && (staged(bl) || staged(br)) !== stepped(item) ? (k: string) => (staged(k) ? 'open' : k) : (k: string) => k
     const lc = plain(lk) !== plain(bl)
     const rc = plain(rk) !== plain(br) && !(f === 'description' && br === oldBodyKey(String(item.bodyMarkdown ?? '')))
     if (f === 'description' && agree(f, task, item, ctx)) {
@@ -347,10 +389,9 @@ async function take(payload: Payload, req: PayloadRequest, task: Doc, item: Doc,
         patch.description = mirrorBodyDoc(item)
         break
       case 'status':
-        if (item.state === 'closed') patch.status = item.stateReason === 'not_planned' ? 'cancelled' : 'done'
+        if (item.state === 'closed') patch.status = closedReason(item.stateReason) === 'not_planned' ? 'cancelled' : 'done'
         else {
-          const staged = stageOn(item, ctx) ? stageStatus(customValue(item, ctx.defs.stage)) : null
-          patch.status = staged ?? (closedStatus(task.status) ? 'todo' : task.status)
+          patch.status = (stepOn(item) ? openStatus(item) : null) ?? (closedStatus(task.status) ? 'todo' : task.status)
         }
         break
       case 'assignees': {
@@ -361,10 +402,11 @@ async function take(payload: Payload, req: PayloadRequest, task: Doc, item: Doc,
         break
       }
       case 'labels':
-        patch.labels = (await labelIds(payload, req, project, remoteLabels(item))).slice(0, TASK_LIMITS.labels)
+        // The task's own blocked label isn't GitHub's to remove while the status owns that name.
+        patch.labels = [...new Set([...(await labelIds(payload, req, project, remoteLabels(item))), ...(statusRead(item) ? [...ctx.labelNames].filter(([, n]) => isBlockedLabel(n)).map(([id]) => id) : [])])].slice(0, TASK_LIMITS.labels)
         break
       case 'milestone':
-        patch.milestone = item.milestone ? await milestoneId(payload, req, project, String(item.milestone)) : null
+        patch.milestone = item.milestone ? await milestoneId(payload, req, project, String(item.milestone), ctx.conn, item.repo) : null
         break
       case 'priority': {
         const v = customValue(item, ctx.defs.priority)
@@ -417,8 +459,12 @@ async function labelIds(payload: Payload, req: PayloadRequest, project: number, 
   return [...new Set(out)]
 }
 
-async function milestoneId(payload: Payload, req: PayloadRequest, project: number, title: string): Promise<number> {
+async function milestoneId(payload: Payload, req: PayloadRequest, project: number, title: string, conn: Record<string, unknown>, repo: unknown): Promise<number> {
   const clean = title.trim().slice(0, TASK_LIMITS.milestoneTitleMax)
+  // The one that is this milestone there, whatever it is called here.
+  const all = (await payload.find({ collection: 'milestones', where: { project: { equals: project } }, limit: 0, pagination: false, depth: 0, req } as never)).docs as unknown as Doc[]
+  const entry = all.find((m) => fold(entryIn(m, conn.id as number, repoIdOf(conn, repo))?.title ?? '') === fold(clean))
+  if (entry) return entry.id
   const found = (await payload.find({ collection: 'milestones', where: { and: [{ project: { equals: project } }, { titleKey: { equals: nameKeyOf(clean) } }] }, limit: 1, depth: 0, req } as never)).docs[0] as unknown as Doc | undefined
   return found ? found.id : ((await payload.create({ collection: 'milestones', data: { project, title: clean } as never, req, depth: 0 } as never)) as unknown as Doc).id
 }
@@ -468,6 +514,11 @@ export async function reconcile(
     now = (await loadTask(payload, req, task.id)) ?? task
     ctx = await contextFor(payload, req, conn, now)
   }
+  // Judged by the first-read rule: what the two sides hold now is the start.
+  if (firstStep(base, item) && localKey('status', task, ctx, item).startsWith('open')) {
+    delete base.local.status
+    delete base.remote.status
+  }
   const out = {} as Record<SyncField, FieldState>
   for (const f of SYNC_FIELDS) {
     const s = states[f]
@@ -481,6 +532,8 @@ export async function reconcile(
       base.remote[f] = remoteKey(f, item, ctx)
       base.local[f] = UNSEEN
       out[f] = 'unsent'
+    } else if (f === 'status' && s === 'same' && !stepped(item) && keepsStep(base) && item.state !== 'closed') {
+      out[f] = s // the last agreed step is kept for the next read
     } else if (s === 'take' || s === 'same') {
       base.local[f] = localKey(f, now, ctx, item)
       base.remote[f] = remoteKey(f, item, ctx)
@@ -493,6 +546,7 @@ export async function reconcile(
       out[f] = s
     } else out[f] = s
   }
+  if (statusRead(item)) base.step = true
   delete base.legacy
   await payload.update({ collection: 'task-links' as never, id: link.id, data: { base } as never, req, depth: 0 })
   return { changed, states: out, base }
@@ -528,6 +582,7 @@ export async function resolveField(
     base.remote[field] = remoteKey(field, item, ctx)
     base.local[field] = UNSEEN
   }
+  if (statusRead(item)) base.step = true
   delete base.legacy
   await payload.update({ collection: 'task-links' as never, id: link.id, data: { base } as never, req, depth: 0 })
   return 'ok'
@@ -567,8 +622,8 @@ export function shownRemote(f: SyncField, item: Doc, ctx: SyncContext): unknown 
     case 'description':
       return String(item.bodyMarkdown ?? '')
     case 'status':
-      if (item.state === 'closed') return item.stateReason === 'not_planned' ? 'cancelled' : 'done'
-      return (stageOn(item, ctx) && stageStatus(customValue(item, ctx.defs.stage))) || 'open'
+      if (item.state === 'closed') return closedReason(item.stateReason) === 'not_planned' ? 'cancelled' : 'done'
+      return stepOn(item) ? openStatus(item) : 'open'
     case 'assignees':
       return Array.isArray(item.assignees) ? (item.assignees as string[]) : []
     case 'labels':
@@ -581,13 +636,13 @@ export function shownRemote(f: SyncField, item: Doc, ctx: SyncContext): unknown 
 }
 
 /** The task's matched logins and label names, as the tracker writes them (for Send). */
-export const sendLists = (task: Doc, ctx: SyncContext) => ({ logins: localLogins(task, ctx), labels: [...ctx.labelNames.values()] })
+export const sendLists = (task: Doc, ctx: SyncContext, item: Doc) => ({ logins: localLogins(task, ctx), labels: localLabels(ctx, item) })
 
 /**
  * A custom field's value as Send writes it: an option the field has (matched by name), a date, or text.
  * `null` clears it; `{ none: 'no-option' }` when the field has no option for the task's value.
  */
-export function customToSend(f: Exclude<CustomField, 'stage'>, task: Doc, ctx: SyncContext): { fieldId: number; value: string | number | null } | { none: FieldNote } {
+export function customToSend(f: CustomField, task: Doc, ctx: SyncContext): { fieldId: number; value: string | number | null } | { none: FieldNote } {
   const def = ctx.defs[f]
   if (!def) return { none: noDef(f, ctx) }
   const v = localCustom(f, task, ctx)

@@ -18,6 +18,8 @@ export interface MockIssue {
   milestone?: string | null
   /** Issue Field values by field id (GitHub Issue Fields). */
   fields?: Record<string, string | number | null>
+  /** GitHub's built-in status; left out: the answer doesn't carry one. */
+  status?: { name: string; category: string } | null
   pull?: boolean
   updated_at: string
   /** 'gone' answers 410, 'moved' answers 301 for this issue. */
@@ -33,13 +35,17 @@ export interface MockRepo {
   /** For the fake writer (fakeGithubWriter.ts): the repo's labels (default: those used on its issues). */
   labels?: string[]
   /** For the fake writer: the repo's milestones. */
-  milestones?: { number: number; title: string }[]
+  milestones?: { number: number; title: string; description?: string | null; due_on?: string | null; state?: 'open' | 'closed'; open_issues?: number; closed_issues?: number }[]
   /** For the fake writer: the signed-in person lacks push access, so labels, milestone and assignees are silently dropped (§6.1). */
   noPush?: boolean
   /** For the fake writer: logins that can be assigned (default: any). */
   assignable?: string[]
   /** Who can see the repo (default private). */
   visibility?: 'public' | 'internal' | 'private'
+  /** Issue statuses are on: a created issue has one (Backlog). */
+  statuses?: boolean
+  /** For the fake writer: a status asked for is ignored. */
+  statusIgnored?: boolean
   /** For the fake writer: issue numbers whose conversation is locked. */
   locked?: number[]
 }
@@ -130,6 +136,7 @@ export class FakeGithubBroker implements GithubBrokerLike {
       milestone: i.milestone ? { title: i.milestone } : null,
       html_url: `https://github.com/${repo.fullName}/${i.pull ? 'pull' : 'issues'}/${i.number}`,
       updated_at: i.updated_at,
+      ...(i.status !== undefined ? { status: i.status && { id: 1, ...i.status } } : {}),
       ...(i.pull ? { pull_request: { url: `${API}/repos/${repo.fullName}/pulls/${i.number}` } } : {}),
     }
   }
@@ -162,7 +169,7 @@ export class FakeGithubBroker implements GithubBrokerLike {
       return this.ok({ id: repo.id, full_name: repo.fullName, private: visibility !== 'public', visibility, permissions: { push: !repo.noPush } })
     }
     if (rest === '/assignees') return this.page(r.path, (repo.assignable ?? []).map((login) => ({ login })))
-    if (rest === '/milestones') return this.page(r.path, (repo.milestones ?? []).map((x) => ({ number: x.number, title: x.title })))
+    if (rest === '/milestones') return this.page(r.path, (repo.milestones ?? []).map((x) => ({ state: 'open', description: null, due_on: null, open_issues: 0, closed_issues: 0, ...x })))
     if (rest === '/issues') {
       const since = url.searchParams.get('since')
       const list = repo.issues

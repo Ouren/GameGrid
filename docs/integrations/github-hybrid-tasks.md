@@ -2,6 +2,8 @@
 
 > **Status: built, on `main` (2026-12-02).** The owner's answers: only on Send; labels created, milestones local; Issue Fields found by configurable name (defaults Stage, Priority, Start date, Due date, Effort, Asset). Issue Field values are sent only once the owner's real test confirms GitHub's API ([github-writes-real-test.md](github-writes-real-test.md)). It replaces the 1.1 decision "online only, no offline outbox, nothing stored to send later" ([github-two-way-sync.md](github-two-way-sync.md), revision 7). Written by Task Tracking & Integrations. The task page and the floating Send button are UX/UI's; main's window and its checks are the GitHub Czar's.
 
+> **Decided since:** GitHub's built-in status replaces the Stage field in 1.1 ([github-status.md](github-status.md)). Comments are designed for 1.2 ([comments-sync.md](comments-sync.md)).
+
 The owner's direction (2026-12-02): no data entered twice; edits stored offline and synced online; fields with the same job merged; GitHub Issue Fields for GameGrid data that issues lack; one pinned **Send to GitHub** button on the task.
 
 ## 1. Fields: one set per task
@@ -12,7 +14,7 @@ A linked task has one set of fields. Each is saved locally the moment it is edit
 |---|---|---|---|
 | Title | Issue title | One field | `title` |
 | Description | Issue body | One field. Editable when GameGrid writes the same Markdown back; otherwise read-only, with "Edit on GitHub" | `body` (GameGrid's Markdown) |
-| Status: To do, In progress, Blocked, Done, Cancelled | Open or closed, its reason, and the **Stage** Issue Field | **Done** = closed as completed; **Cancelled** = closed as not planned; To do, In progress and Blocked = open, with Stage set to the option of that name | `state`, `state_reason`, Stage |
+| Status: Backlog, To do, In progress, In review, Blocked, Done, Cancelled | Open or closed, its reason, and GitHub's built-in **status** | **Done** = closed as completed; **Cancelled** = closed as not planned; the others = open, with that status ([github-status.md](github-status.md)) | `state`, `state_reason`, `status` |
 | Assignees (profiles) | Assignees (logins) | One field, through the profile ↔ login matches in Settings. A profile with no match stays local and is marked | `assignees` |
 | Labels | Labels | One field, by name. A label the repository lacks is created by GitHub at Send, shown in the confirmation | `labels` |
 | Milestone | Milestone | One field, by title. Only a milestone the repository has is sent; any other stays local and is marked | `milestone` (number) |
@@ -30,6 +32,24 @@ A linked task has one set of fields. Each is saved locally the moment it is edit
 Issue Fields are found by name. The defaults are Stage, Priority, Start date, Due date, Effort and Asset, configurable per connection (`task-connections.issueFields.names`). Types and options come from the owner's definitions, read at most hourly. Stage and Priority must be single selects, the dates dates and Asset text; Effort may be a single select, text or a number. A field of another type is treated as absent and says so ('wrong-type'), so it never blocks a Send; with such a Stage, status still opens and closes the issue. A field the owner doesn't have, definitions GameGrid couldn't read, values not read yet, or a value with no matching option stays in GameGrid and is marked ('no-field', 'fields-not-read', 'not-read', 'no-option'); it never fails a Send.
 
 What a Send can put on GitHub, in full: the title, the description, open or closed and its reason, the stage, the GitHub logins of matched assignees, label names, a milestone of the repository, and the priority, start date, due date, effort and asset name. Never a local path, a file name, a profile name or a GameGrid custom field.
+
+## 1a. Milestones: read in 1.1, written in 1.2
+
+> **Decided (owner, 2026-12-02):** a connection's GitHub milestones come into its project in 1.1, reading only. Writing is 1.2 ([comments-sync.md](comments-sync.md)): one made in GameGrid is created on GitHub only when it is sent, never by itself. Reading is built (`src/tasks/sync/milestones.ts`); the Milestones pages are UX/UI's.
+
+Title, description, due date and open or closed come in, and the issue counts GitHub lists with them. A project's milestones come only from its own connection, through the tracker seam (`provider.milestones`).
+
+**Identity.** A milestone keeps its remote entries: one per repository, `{ repo id, number, title, values last agreed, counts }`. A connection can have several repositories that each have an "Alpha", and a project holds one milestone of a name, so one milestone can have several entries. The first repository in the connection's list that has it is its **source**; the others are only used to set the milestone on their issues.
+
+**Matching.** By a stored entry. The first time, by title (without case) with a milestone that has no entry for that repository. Otherwise a new one is made. Never a second one beside a milestone of that title. A rename on GitHub to a title another milestone of the project has is a conflict, not a merge.
+
+**Values.** Per field (title, description, due date, state), as for tasks: what GitHub and GameGrid last agreed on, and who changed since. Only GitHub changed: it comes in. Only GameGrid changed: "Stays in GameGrid" (nothing is sent in 1.1). Both changed: a conflict, and the person chooses GitHub's or their own. First match with a difference: an empty side takes the other's; two different values are a conflict to choose once.
+
+**Closed and deleted.** Closed on GitHub shows as closed, and tasks keep it. Deleted: the entry is marked gone, the milestone and its tasks stay, and it says so. Absence counts only when every page of that repository's list was read. A repository removed from the connection, or a disconnect, drops its entries and nothing else.
+
+**On a task.** A task set to a synced milestone sends that repository's number from its entry, so a local rename doesn't matter. The task compares by the entry's GitHub title, and a rename on GitHub renames it in the mirror at once, so no task shows as changed. A milestone with no entry for the issue's repository is looked up by title at Send, as now ('only-here' if there is none).
+
+**When.** With a pass at most every 15 minutes per repository, and with Sync now. A failed read changes nothing.
 
 ## 2. Sync by state
 

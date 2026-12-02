@@ -106,7 +106,7 @@ export { MAX_QUERY_LIMIT, TASK_GROUPS, TASK_SORTS, type TaskGroupBy, type TaskSo
 /** Sort keys never NULL, so keyset comparisons are exact. Empty values sort last when ascending. */
 const SORT_EXPR: Record<TaskSort, SQL> = {
   title: sql`lower(t.title)`,
-  status: sql`CASE t.status WHEN 'todo' THEN 0 WHEN 'in-progress' THEN 1 WHEN 'blocked' THEN 2 ELSE 3 END`,
+  status: sql`CASE t.status WHEN 'backlog' THEN 0 WHEN 'todo' THEN 1 WHEN 'in-progress' THEN 2 WHEN 'in-review' THEN 3 WHEN 'blocked' THEN 4 ELSE 5 END`,
   priority: sql`CASE coalesce(t.priority, 'none') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END`,
   due: sql`coalesce(t.due_date, '9999-12-31~')`,
   milestone: sql`coalesce((SELECT m.title_key FROM ${T.milestones} m WHERE m.id = t.milestone_id), '~~~~')`,

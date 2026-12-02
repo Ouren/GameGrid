@@ -9,6 +9,7 @@
 import { ValidationError, type Payload, type PayloadRequest } from 'payload'
 
 import { chunked, inTransaction } from '../../model/tx'
+import { dropMilestoneEntries, syncMilestones } from './milestones'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
 import type { NoteDoc } from '../../model/noteBody'
@@ -555,6 +556,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
       if (status.state === 'ok') {
         await readFieldValues(deps, conn, status.docs)
         result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
+        await readMissingStatuses(deps, conn.id, repo.fullName, prepared, status.docs)
         const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
         const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
         await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, ...(itemErrors.length ? { itemErrors } : {}) })
@@ -586,6 +588,8 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
   // one that can create issues: after the feed, so a rate limit or a sign-out is met there first. This
   // pass's values map with the last ones read.
   if (opts.forceFields || conn.mode === 'two-way' || (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } }))) await readFieldDefs(deps, conn, opts.forceFields)
+  // The milestones, read only (at most every 15 minutes; Sync now: always).
+  await syncMilestones(deps, conn.id, opts.forceFields)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -884,6 +888,7 @@ export async function disconnect(payload: Payload, connectionId: number, profile
   if (!conn) throw new SyncError('no such connection', 404)
   return inTransaction(payload, async (req) => {
     const unlinked = await dropLinksAndMirror(payload, req, conn, null, profileId)
+    await dropMilestoneEntries(payload, req, conn, null)
     await payload.delete({ collection: COLLECTIONS.connections as never, id: conn.id, req })
     return { unlinked }
   })
@@ -898,10 +903,24 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
   return inTransaction(payload, async (req) => {
     let unlinked = 0
     for (const old of reposOf(conn)) if (!keep.has(old.fullName)) unlinked += await dropLinksAndMirror(payload, req, conn, old.fullName, profileId)
+    const removed = reposOf(conn).filter((r) => !keep.has(r.fullName)).map((r) => r.repoId)
+    if (removed.length) await dropMilestoneEntries(payload, req, conn, removed)
     const cursors = Object.fromEntries(Object.entries(cursorOf(conn)).filter(([k]) => keep.has(k)))
     await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { repos, cursor: cursors } as never, req, depth: 0 })
     return { unlinked }
   })
+}
+
+/**
+ * A list that doesn't carry the built-in status: a linked open issue known to have one is read on its own,
+ * so a step changed on the tracker still comes in. One that can't be read keeps its last.
+ */
+async function readMissingStatuses(deps: EngineDeps, connectionId: number, repo: string, items: readonly RemoteItemData[], docs: readonly Doc[]): Promise<void> {
+  const said = new Set(items.filter((i) => 'statusName' in i).map((i) => i.number))
+  const known = docs.filter((d) => d.statusName && d.state === 'open' && d.kind === 'issue' && !said.has(Number(d.number)))
+  if (!known.length) return
+  const linked = new Set((await find(deps.payload, COLLECTIONS.links, { remoteItem: { in: known.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
+  for (const d of known) if (linked.has(d.id)) await refreshItem(deps, connectionId, repo, Number(d.number)).catch(() => null)
 }
 
 /**

@@ -18,7 +18,9 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, fold
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { contextFor, customToSend, optionsOf, shownLocal, stageOption, SYNC_FIELDS, wrongTypeOf, type SyncField } from './sync/hybrid'
+import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
+import { resolveMilestone } from './sync/milestones'
+import { contextFor, customToSend, optionsOf, shownLocal, stepName, SYNC_FIELDS, wrongTypeOf, type SyncField } from './sync/hybrid'
 import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
 import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
@@ -453,13 +455,13 @@ async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<A
   for (const f of SYNC_FIELDS) {
     const local = shownLocal(f, task, ctx)
     const custom = f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset' ? customToSend(f, task, ctx) : null
-    const stage = f === 'status' && ctx.defs.stage && task.status !== 'done' && task.status !== 'cancelled' ? stageOption(ctx.defs.stage, task.status) : null
-    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : f === 'status' && ctx.wrong.stage && task.status !== 'done' && task.status !== 'cancelled' ? 'wrong-type' : undefined
+    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
     let sends = false
     if (!note) {
       if (f === 'title' || f === 'description' || f === 'labels') sends = !(local === null || local === '' || (Array.isArray(local) && !local.length))
       else if (f === 'assignees') sends = loginMap.some((e) => profiles.has(Number(e.profile)))
-      else if ((custom && !('none' in custom) && custom.value !== null) || stage) {
+      else if (f === 'status') sends = stepName(task.status) !== null
+      else if (custom && !('none' in custom) && custom.value !== null) {
         if (customOn) sends = true
         else note = 'not-yet'
       }
@@ -495,6 +497,20 @@ async function createView(payload: Payload, task: Doc) {
     // With a number the issue exists and only its link is left (Create links it); without, it may exist.
     createPending: pending && rt?.writer ? { repo: pending.repo, at: pending.at, issuesUrl: rt.writer.issueUrl(pending.repo), ...(pending.number !== undefined ? { number: pending.number, issueUrl: rt.writer.issueUrl(pending.repo, pending.number) } : {}) } : null,
   }
+}
+
+/** POST /runtime/milestones/:id/remote — { field, choice: 'mine' | 'theirs' }: the person's choice where a milestone differs. No network. */
+export function handleResolveMilestone(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'milestone')
+    const body = await readBody(req)
+    if (!isObj(body) || !(MILESTONE_FIELDS as readonly unknown[]).includes(body.field) || (body.choice !== 'mine' && body.choice !== 'theirs')) throw new HttpError('expected { field, choice: mine | theirs }')
+    const done = await resolveMilestone(payload, id, body.field as MilestoneField, body.choice)
+    if (!done.ok) throw done.why === 'title-taken' ? new HttpError('Another milestone of this project has that title.', 409) : new HttpError('This milestone is not on GitHub.', 404)
+    return json(done)
+  })
 }
 
 const HYBRID_FIELDS: ReadonlySet<string> = new Set(SYNC_FIELDS)

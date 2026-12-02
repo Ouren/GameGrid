@@ -316,6 +316,17 @@ export async function withGateLock(noLock, fn) {
 export const commandLine = (args) =>
   args.length === 1 ? args[0] : args.map((a) => (/^[\w@+=:,.\/\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)).join(' ')
 
+/**
+ * A one-line warning when the command is a package build or a Playwright run, which belong to the lead's batch gate,
+ * not to a session's own check; null for anything else. Only a warning: the run goes ahead.
+ */
+export function outsideGateWarning(command) {
+  const heavy = /\b(package:dir|package:installer|installer:smoke|test:e2e|electron-builder)\b|\bplaywright\b/i.test(command)
+  return heavy
+    ? "gate-lock: warning: a package build or an e2e run belongs to the lead's batch gate (docs/testing.md); a session checks with unit tests, typecheck and lint. Going ahead."
+    : null
+}
+
 async function cli(argv) {
   const split = argv.indexOf('--')
   const own = argv.slice(0, split)
@@ -324,7 +335,11 @@ async function cli(argv) {
     console.error('usage: node scripts/gate-lock.mjs run [--no-lock] -- <command> [args]')
     return 2
   }
-  const status = await withGateLock(own.includes('--no-lock'), () => runStep(commandLine(command), [], { shell: true }))
+  const text = commandLine(command)
+  // Not inside the gate itself, whose own steps are expected to be heavy.
+  const warning = insideLock(process.env, process.env.GG_GATE_LOCK_FILE || LOCK_FILE) ? null : outsideGateWarning(text)
+  if (warning) console.warn(warning)
+  const status = await withGateLock(own.includes('--no-lock'), () => runStep(text, [], { shell: true }))
   return interrupted ? 130 : (status ?? 1)
 }
 

@@ -13,7 +13,7 @@ import type { RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteT
 function outcome(o: WriteOutcome): TrackerOutcome {
   switch (o.kind) {
     case 'sent':
-      return { kind: 'saved', before: o.before, ...(o.applied.number !== undefined ? { number: o.applied.number } : {}) }
+      return { kind: 'saved', before: o.before, ...(o.applied.number !== undefined ? { number: o.applied.number } : {}), ...((o.applied as { statusUnsent?: boolean }).statusUnsent ? { stepUnsent: true } : {}) }
     case 'conflict':
       return { kind: 'conflict', current: o.current }
     case 'not_sent':
@@ -43,6 +43,10 @@ function updateOf(c: TrackerChanges, raw: RawIssueFields, repoId: number, number
   if (c.milestone !== undefined) {
     args.milestone = c.milestone ? c.milestone.id : null
     snapshot.milestone = raw.milestone ?? null
+  }
+  if (c.step !== undefined) {
+    args.status = c.step
+    ;(snapshot as { status?: string | null }).status = raw.status ?? null
   }
   if (c.fields?.length) {
     args.fields = c.fields
@@ -84,7 +88,7 @@ export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields
       return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.update', args: args as never, expected: { snapshot }, ...(held.length ? { held: heldOf(held) } : {}) })))
     },
     async create(target, fields) {
-      const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10), ...(fields.custom?.length ? { fields: fields.custom.filter((f) => f.value !== null).slice(0, 10) } : {}) }
+      const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10), ...(fields.step ? { status: fields.step } : {}), ...(fields.custom?.length ? { fields: fields.custom.filter((f) => f.value !== null).slice(0, 10) } : {}) }
       return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.create', args: args as never, expected: null })))
     },
     requestGrant: (accountId, repoIds) => w.requestGrant(accountId, repoIds),

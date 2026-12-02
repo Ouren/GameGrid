@@ -7,9 +7,11 @@ import { z } from 'zod'
 
 import { ACCEPTED_PERMISSIONS_HEADER } from '../../github/broker'
 import { REPO_PART, isRepoName } from '../refs'
-import { capUtf8, cleanOneLine, sliceWhole } from '../remoteText'
+import { TASK_LIMITS } from '../constants'
+import { isYmd } from '../dates'
+import { capUtf8, cleanOneLine, cleanText, sliceWhole } from '../remoteText'
 import { ProviderError } from './types'
-import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider } from './types'
+import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteMilestone, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider } from './types'
 
 const API = 'https://api.github.com'
 export const MAX_PAGES_PER_PASS = 10
@@ -24,6 +26,8 @@ const issueSchema = z.object({
   body: z.string().nullable().optional(),
   state: z.enum(['open', 'closed']),
   state_reason: z.string().nullable().optional(),
+  // In public preview: anything unreadable is as if not said.
+  status: z.object({ name: z.string().max(100), category: z.string().max(50) }).nullable().optional().catch(undefined),
   labels: z.array(z.union([z.string(), z.object({ name: z.string().nullable().optional() })])).optional(),
   assignees: z.array(z.object({ login: z.string() })).nullable().optional(),
   milestone: z.object({ title: z.string() }).nullable().optional(),
@@ -81,6 +85,15 @@ function itemsOf<T>(item: z.ZodType<T>, json: unknown, keys: string[]): T[] {
   })
 }
 const milestonesSchema = z.array(z.object({ number: z.number().int().positive(), title: z.string().max(1_024) }).passthrough()).max(100)
+const milestoneSchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string().max(1_024),
+  description: z.string().nullable().optional(),
+  due_on: z.string().max(40).nullable().optional(),
+  state: z.enum(['open', 'closed']),
+  open_issues: z.number().int().nonnegative().optional(),
+  closed_issues: z.number().int().nonnegative().optional(),
+})
 const assigneesSchema = z.array(z.object({ login: z.string() }))
 
 /** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
@@ -98,6 +111,7 @@ function toItem(raw: z.infer<typeof issueSchema>, repo: string): RemoteItemData 
     kind: raw.pull_request !== undefined && raw.pull_request !== null ? 'pull' : 'issue',
     state: raw.state,
     stateReason: raw.state_reason ? cleanOneLine(raw.state_reason, 40) : null,
+    ...(raw.status === undefined ? {} : { statusName: raw.status ? cleanOneLine(raw.status.name, 100) : null, statusCategory: raw.status ? cleanOneLine(raw.status.category, 50) : null }),
     // One-line remote text is cleaned on the way into the mirror (contract §6): no control or bidi
     // characters, capped without splitting a character. The body is capped at GitHub's own 65,536
     // characters (T2 cut at 64 KB of UTF-8, with no flag); a cut body is flagged, so two-way sync never
@@ -248,6 +262,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
             labels: (raw.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
             assignees: (raw.assignees ?? []).map((a) => a.login),
             milestone: raw.milestone?.title ?? null,
+            ...(raw.status === undefined ? {} : { status: raw.status?.name ?? null }),
           },
         }
       }
@@ -334,6 +349,38 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         path = nextPath(res)
       }
       return out
+    },
+
+    async milestoneList(accountId, fullName) {
+      checkRepo(fullName)
+      const items: RemoteMilestone[] = []
+      let path: string | null = `/repos/${fullName}/milestones?state=all&per_page=100`
+      let unread = false
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path)
+        if (res.status !== 200) throw failFor(res, now())
+        for (const raw of parse(z.array(z.unknown()), res.json)) {
+          const m = milestoneSchema.safeParse(raw)
+          const title = m.success ? cleanOneLine(m.data.title, TASK_LIMITS.milestoneTitleMax) : ''
+          // One that can't be read is left out, and then the list isn't whole.
+          if (!m.success || !title) {
+            unread = true
+            continue
+          }
+          const d = m.data
+          const day = d.due_on?.slice(0, 10)
+          items.push({
+            number: d.number,
+            title,
+            description: cleanText(d.description ?? '', TASK_LIMITS.milestoneDescriptionMax) || null,
+            dueOn: isYmd(day) ? day : null,
+            state: d.state,
+            counts: d.open_issues !== undefined && d.closed_issues !== undefined ? { open: d.open_issues, closed: d.closed_issues } : null,
+          })
+        }
+        path = nextPath(res)
+      }
+      return { items, complete: !path && !unread }
     },
 
     async issueFieldDefs(accountId) {

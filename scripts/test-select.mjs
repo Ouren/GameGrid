@@ -123,8 +123,23 @@ function classify(file, map) {
     }
   }
   if (noE2e.length) return { ...nothing, packaging: noE2e.some((n) => n.package), why: `no e2e: ${noE2e[0].why}` }
-  if (matches(file, map.fallback.paths)) return { ...nothing, appChanged: true, allSpecs: true, why: `e2e: every spec (${map.fallback.why})` }
+  if (matches(file, map.fallback.paths)) return { ...nothing, appChanged: true, allSpecs: true, unmapped: true, why: `e2e: every spec (${map.fallback.why})` }
   return null
+}
+
+/**
+ * One problem for each file a change ADDS under src/ that no area, no-e2e rule or run-everything list names: it would
+ * select every e2e spec for as long as it exists. Docs and tests are not held to this. Naming the spec list ["*"] in
+ * an area says it on purpose.
+ * @param changes [{ status, file }] since the baseline (null when there is none)
+ */
+export function newFileProblems(changes, map) {
+  return (changes ?? [])
+    .filter(({ status, file }) => status === 'A' && file.startsWith('src/') && !matches(file, map.runAll) && !matches(file, map.none) && classify(file, map)?.unmapped)
+    .map(
+      ({ file }) =>
+        `${file} was added with no area in ${MAP_FILE}, so every later change to it would run every e2e spec. Add a rule under "areas" that names the specs able to notice it (or "specs": ["*"] if it needs them all).`,
+    )
 }
 
 /**
@@ -432,10 +447,13 @@ async function ciMain() {
   if (problems.length) throw new Error(problems.join('\n'))
   const target = full ? null : targetBranch(env)
   const against = target ? targetMapAt(target) : { map: null }
+  const changes = full ? [] : changesSince(picked.base)
+  const added = newFileProblems(changes, map)
+  if (added.length) throw new Error(added.join('\n'))
   // Without the target's map, a path taken off the run-everything lists earlier on this branch could not be seen.
   const sel = against.why
     ? select({ changes: null, map, noBaselineReason: against.why })
-    : select({ changes: full ? [] : changesSince(picked.base), map, oldMap: mapAt(picked.base), targetMap: against.map, full, ci: true, noBaselineReason: picked.why })
+    : select({ changes, map, oldMap: mapAt(picked.base), targetMap: against.map, full, ci: true, noBaselineReason: picked.why })
 
   const e2eNote = release
     ? 'A major version tag: the whole e2e suite runs here, and it blocks.'
