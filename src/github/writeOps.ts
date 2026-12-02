@@ -346,13 +346,13 @@ export type NotSentReason = (typeof NOT_SENT_REASONS)[number]
 
 export type WriteOutcome =
   /** Sent. `before`: main's read just before the write, the value it replaced (null for a create). */
-  | { kind: 'sent'; applied: Applied; before: FieldValue | null }
+  | { kind: 'sent'; applied: Applied; before: FieldValue | IssueSnapshot | null }
   /** Main's read differs from `expected`, before the window or at the last read before the fetch. Nothing sent. An update's is a snapshot. */
   | { kind: 'conflict'; current: FieldValue | IssueSnapshot }
   /** Nothing sent. `retryAt` (at most 1 hour ahead) with 'rate-limited' only. */
   | { kind: 'not_sent'; reason: NotSentReason; retryAt?: string }
   /** The answer was lost: it may or may not have been written. `current` is main's read after it, if it could make one. Never resent by itself. */
-  | { kind: 'unknown'; current?: FieldValue }
+  | { kind: 'unknown'; current?: FieldValue | IssueSnapshot }
 
 /** Whether main may write to a repo, and why not (for the page to say). Read only. */
 export interface WriteState {
