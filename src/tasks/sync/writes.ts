@@ -272,6 +272,10 @@ export async function revokeFor(deps: WriteDeps, conn: Doc, repoIds: number[]): 
 
 type Held = { field: SyncField; why: HeldWhy }
 
+/** The milestone titles each repository had at the last Send that read them (connection and repo). */
+const repoMilestones = new Map<string, string[]>()
+const milestonesKey = (connection: unknown, repo: unknown) => `${idOf(connection)}:${String(repo).toLowerCase()}`
+
 const valuesRead = (item: Doc) => !!item.fieldValues && typeof item.fieldValues === 'object'
 
 /**
@@ -279,6 +283,11 @@ const valuesRead = (item: Doc) => !!item.fieldValues && typeof item.fieldValues 
  * is only known on Send): custom field values while the writer can't send them, or with no option.
  */
 function heldBySend(f: SyncField, task: Doc, item: Doc, ctx: Awaited<ReturnType<typeof contextFor>>, writer: TaskWriter | undefined): HeldWhy | undefined {
+  if (f === 'milestone' && ctx.milestoneTitle) {
+    // Known once a Send has read the repository's milestones; until then Send's answer says it.
+    const known = repoMilestones.get(milestonesKey(item.connection, item.repo))
+    return known && !known.some((t) => foldName(t) === foldName(ctx.milestoneTitle!)) ? 'only-here' : undefined
+  }
   if (f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset') {
     const v = customToSend(f, task, ctx)
     return 'none' in v ? v.none : writer?.customFields ? undefined : 'not-yet'
@@ -443,6 +452,7 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
         }
         // Milestones stay local unless the repository has one of that title (the owner's choice).
         const list = provider.milestones ? await provider.milestones(accountId, repo).catch(() => null) : null
+        if (list) repoMilestones.set(milestonesKey(conn.id, repo), list.map((m) => m.title))
         const found = list?.find((m) => foldName(m.title) === foldName(ctx.milestoneTitle!))
         if (!found) {
           held.push({ field: f, why: 'only-here' })

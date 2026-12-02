@@ -36,7 +36,8 @@ const issueJson = (i: MockIssue) => ({
   locked: false,
   labels: i.labels.map((name) => ({ name })),
   assignees: i.assignees.map((login) => ({ login })),
-  milestone: i.milestone ? { title: i.milestone } : null,
+  // As GitHub has it: a number and a title (main's writer reads both).
+  milestone: i.milestone ? { number: MILESTONES.find((m) => m.title === i.milestone)?.number ?? 1, title: i.milestone } : null,
   html_url: `${WEB}/${REPO}/issues/${i.number}`,
   updated_at: i.updated_at,
 })
@@ -295,42 +296,6 @@ async function pressSendOnPage(attempts = 1): Promise<void> {
   }
 }
 
-test('the page: an offline answer leaves Send usable, and the same button sends once the connection is back', async () => {
-  // The first test left 'Jump feels heavy' unsent.
-  await page.goto(`${base}/tasks/${taskId}`)
-  const button = page.getByTestId('send-button')
-  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
-  offline = true
-  try {
-    await page.bringToFront()
-    await page.mouse.click(700, 8)
-    await button.click()
-    await expect(page.getByTestId('send-notice')).toContainText('Offline: nothing was sent', { timeout: 60_000 })
-  } finally {
-    offline = false
-  }
-  // Nothing was sent, and the button is not stuck: it can be pressed again without reloading the page.
-  await expect(button).not.toHaveAttribute('aria-disabled', 'true')
-  await pressSendOnPage(3)
-  await expect(button).toContainText('Up to date', { timeout: 60_000 })
-  expect(issues[0]!.title).toBe('Jump feels heavy')
-})
-
-test('the page: Send first saves what was typed a moment before, so GitHub gets what the screen shows', async () => {
-  await page.goto(`${base}/tasks/${taskId}`)
-  const button = page.getByTestId('send-button')
-  await expect(button).toContainText('Up to date', { timeout: 30_000 })
-  await page.getByTestId('task-title').fill('Typed first')
-  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
-  // Typed again and sent at once, before the page has saved it by itself.
-  await page.getByTestId('task-title').fill('Typed just before Send')
-  await pressSendOnPage()
-  await expect(button).toContainText('Up to date', { timeout: 60_000 })
-  expect(issues[0]!.title).toBe('Typed just before Send')
-  await leaveTitleUnsent()
-})
-
-
 /** The page tests send the title; the next test needs it unsent again, as the first test left it. */
 async function leaveTitleUnsent(): Promise<void> {
   expect(await patchTask({ title: 'Jump feels heavy' })).toBe(200)
@@ -365,6 +330,42 @@ test('changed on both sides: the Send holds the conflict and opens no window; "t
   expect(((await getJson(`/api/tasks/${taskId}?depth=0`)) as { title: string }).title).toBe('Theirs')
   expect((await view()).conflicts).toEqual([])
 })
+
+test('the page: an offline answer leaves Send usable, and the same button sends once the connection is back', async () => {
+  expect(await patchTask({ title: 'Jump feels heavy' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  offline = true
+  try {
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    await button.click()
+    await expect(page.getByTestId('send-notice')).toContainText('Offline: nothing was sent', { timeout: 60_000 })
+  } finally {
+    offline = false
+  }
+  // Nothing was sent, and the button is not stuck: it can be pressed again without reloading the page.
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true')
+  await pressSendOnPage(3)
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Jump feels heavy')
+})
+
+test('the page: Send first saves what was typed a moment before, so GitHub gets what the screen shows', async () => {
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText('Up to date', { timeout: 30_000 })
+  await page.getByTestId('task-title').fill('Typed first')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  // Typed again and sent at once, before the page has saved it by itself.
+  await page.getByTestId('task-title').fill('Typed just before Send')
+  await pressSendOnPage()
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Typed just before Send')
+  await leaveTitleUnsent()
+})
+
 
 test('offline: Send is refused at once, nothing is sent, and the change stays pending', async () => {
   expect(await patchTask({ title: 'Offline edit' })).toBe(200)

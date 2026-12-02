@@ -176,6 +176,8 @@ describe('Send: every pending change in one window', () => {
     await update('tasks', w.task.id, { title: 'Run', milestone: beta.id })
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'], held: [{ field: 'milestone', why: 'only-here' }] })
     expect(w.issue1().milestone ?? null).toBeNull()
+    // Known from that Send: the page's count leaves it out.
+    expect((await w.view()).held).toEqual([{ field: 'milestone', why: 'only-here' }])
   })
 
   it('a conflict is held while the rest goes; Cancel sends nothing and keeps everything pending', async () => {
@@ -216,6 +218,20 @@ describe('Send: every pending change in one window', () => {
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'not-sent', reason: 'offline' })
     expect(w.writer.windows).toBe(0)
     expect((await w.view()).pending).toEqual(['title'])
+  })
+
+  it('Sends in a row on one task each read GitHub and go: one, then a conflict and Use GitHub’s, then another', async () => {
+    const w = await world()
+    await update('tasks', w.task.id, { title: 'Run' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'] })
+    await update('tasks', w.task.id, { title: 'Mine' })
+    changeOnGithub(w.issue1(), { title: 'Theirs' })
+    expect(await W.sendTask(w.deps, w.task.id)).toEqual({ kind: 'conflict', held: [{ field: 'title', why: 'conflict' }] })
+    expect(await W.resolveConflict(w.deps, w.task.id, 'title', 'theirs')).toEqual({ ok: true })
+    await update('tasks', w.task.id, { title: 'Third', status: 'done' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title', 'status'] })
+    expect(w.issue1()).toMatchObject({ title: 'Third', state: 'closed' })
+    expect(w.writer.windows).toBe(2)
   })
 
   it('nothing to send: no window', async () => {
