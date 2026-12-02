@@ -366,6 +366,46 @@ test('the page: Send first saves what was typed a moment before, so GitHub gets 
   await leaveTitleUnsent()
 })
 
+test('the page: a label ticked and Send pressed at once is saved once, even when the page is slow to be read again, and the window opens at once', async () => {
+  await postJson(page, '/api/task-labels', { project: projectId, name: 'ticked-then-sent' })
+  expect(await patchTask({ title: 'Label then Send' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+
+  const saves: number[] = []
+  const sends: number[] = []
+  let clicked = 0
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().includes('/api/tasks/')) saves.push(Date.now() - clicked)
+    if (r.url().includes('/github/send')) sends.push(Date.now() - clicked)
+  })
+  // The page is read again slowly (a slow disk or a busy computer): the saved change must not look unsaved meanwhile.
+  await page.route(/_rsc=/, async (route) => {
+    await new Promise((r) => setTimeout(r, 1500))
+    await route.continue()
+  })
+  await page.getByTestId('task-labels').getByLabel('ticked-then-sent').check()
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  clicked = Date.now()
+  await button.click()
+  const win = await opened
+  // The change was saved once, and the Send followed the click closely enough for main to count it as the person's.
+  await page.waitForTimeout(3000)
+  expect(saves).toHaveLength(1)
+  expect(sends).toHaveLength(1)
+  expect(sends[0]!).toBeLessThan(1500)
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+  await page.unroute(/_rsc=/)
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.labels).toContain('ticked-then-sent')
+  await leaveTitleUnsent()
+})
+
 
 test('offline: Send is refused at once, nothing is sent, and the change stays pending', async () => {
   expect(await patchTask({ title: 'Offline edit' })).toBe(200)

@@ -72,9 +72,11 @@ function rebase(was: Draft, mine: Draft, now: Draft): Draft {
   return out as unknown as Draft
 }
 
-/** Only what changed is sent, so a save never undoes an edit made elsewhere to another field. */
-export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[]): Record<string, unknown> {
-  const was = draftOf(before)
+/**
+ * Only what changed is sent, so a save never undoes an edit made elsewhere to another field. `was` is what
+ * the task held when the draft was last in step with it: the server's copy, or what was just saved.
+ */
+export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[], was: Draft = draftOf(before)): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (d.title.trim() !== was.title) out.title = d.title.trim()
   if (d.status !== was.status) out.status = d.status
@@ -207,6 +209,10 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const router = useRouter()
   const [d, setD] = useState<Draft>(() => draftOf(task))
   const [base, setBase] = useState(task)
+  // What the task holds as far as this page knows: the server's copy, and after a save the draft that was just
+  // saved. The `task` prop only catches up when the page has been read again, and a draft measured against it
+  // looks unsaved until then, which saved the same change again and again on a slow page.
+  const [saved, setSaved] = useState<Draft>(() => draftOf(task))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -216,9 +222,10 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   // not touched; what they are still editing stays.
   if (base.updatedAt !== task.updatedAt) {
     setBase(task)
+    setSaved(draftOf(task))
     setD(rebase(draftOf(base), d, draftOf(task)))
   }
-  const changes = changesOf(task, d, defs)
+  const changes = changesOf(task, d, defs, saved)
   const dirty = Object.keys(changes).length > 0
   const moved = d.projectId !== task.projectId
   const set = (patch: Partial<Draft>) => {
@@ -236,6 +243,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
       setErrors({ title: 'Give the task a title.' })
       return false
     }
+    const sent = d
     setBusy(true)
     setErrors({})
     const r = await apiSend(`/api/tasks/${task.id}`, 'PATCH', changes, 'Could not save the task.')
@@ -246,6 +254,9 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
       setMsg({ text: r.error, bad: true })
       return false
     }
+    // What was sent is saved: from here on only a further edit is a change, however long the page takes to
+    // be read again.
+    setSaved({ ...sent, title: sent.title.trim(), effort: sent.effort.trim() })
     setMsg({ text: 'Saved on this computer.', bad: false })
     void sync.reload()
     router.refresh()
@@ -276,11 +287,15 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
     () =>
       registerBeforeSend(async () => {
         for (let round = 0; round < 3; round++) {
+          // Nothing running and nothing to save: no waiting at all, so a Send follows the click at once (the
+          // confirmation needs the person's click to be recent).
+          if (!inflight.current && !latestDirty.current) return true
           if (inflight.current) await inflight.current
           // Let the screen catch up with the save that just finished.
           await new Promise((r) => setTimeout(r, 50))
           if (!latestDirty.current) return true
           if (!(await latestSave.current())) return !latestDirty.current
+          await new Promise((r) => setTimeout(r, 50))
         }
         return !latestDirty.current
       }),
