@@ -140,9 +140,20 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     async (anyway = false) => {
       if (running.current) return
       running.current = true
+      // First of all, before anything is awaited: the click is what lets main ask for the confirmation, and the
+      // save below can take a while. Main keeps the permit for a time; outside the desktop app there is no
+      // bridge and nothing to ask.
+      const armed = window.gamegrid?.armGithubSend?.()
       setPhase('sending')
       setError(undefined)
       setNotice(null)
+      const permit = armed ? await armed : null
+      if (permit && !permit.ok) {
+        running.current = false
+        setPhase('idle')
+        setNotice(sendFailText(permit.reason, permit.retryAt))
+        return
+      }
       // The fields just edited are saved on the task first, so the Send carries what the screen shows.
       if (beforeSend.current && !(await beforeSend.current())) {
         running.current = false
@@ -263,7 +274,10 @@ export function SendDock() {
     !view.linked && t.repos.length > 1 ? (
       <NativeSelect size="xs" aria-label="Create the issue in" data-testid="send-repo" value={t.repo} disabled={t.waiting} onChange={(e) => t.setRepo(e.currentTarget.value)} data={t.repos} />
     ) : null
-  if (!view.linked && pending && pending.repo === t.repo) {
+  // The server notes a create as unanswered from the moment it starts, so that a lost answer is never sent
+  // again unseen. While this page's own create is still running it is not lost, only waiting for the
+  // confirmation: say "Creating the issue…", not "may already exist".
+  if (!view.linked && pending && pending.repo === t.repo && !t.waiting) {
     return (
       <div className="gg-send-dock" role="region" aria-label={`Send to ${view.tracker}`} data-testid="send-dock" data-state="pending-create">
         {pending.number !== undefined && pending.issueUrl ? <CreatedNotLinked number={pending.number} issueUrl={pending.issueUrl} waiting={t.waiting} onLink={() => void t.send(false)} /> : <MayExist issuesUrl={pending.issuesUrl} at={pending.at} waiting={t.waiting} onCreateAnyway={() => void t.send(true)} />}

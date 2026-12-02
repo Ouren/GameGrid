@@ -406,6 +406,44 @@ test('the page: a label ticked and Send pressed at once is saved once, even when
   await leaveTitleUnsent()
 })
 
+test('the page: the save before a Send is slower than the 2 seconds main allows after a click, and the confirmation still opens (the click arms it first)', async () => {
+  await postJson(page, '/api/task-labels', { project: projectId, name: 'slow-save' })
+  expect(await patchTask({ title: 'Slow save then Send' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+
+  const saves: number[] = []
+  const sends: number[] = []
+  let clicked = 0
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().includes('/api/tasks/')) saves.push(Date.now() - clicked)
+    if (r.url().includes('/github/send')) sends.push(Date.now() - clicked)
+  })
+  // Saving the task takes 2.5 s: past main's own 2 s rule for a click, so only the click's permit gets the Send through.
+  await page.route(/\/api\/tasks\/\d+$/, async (route) => {
+    if (route.request().method() === 'PATCH') await new Promise((r) => setTimeout(r, 2500))
+    await route.continue().catch(() => undefined)
+  })
+  await page.getByTestId('task-labels').getByLabel('slow-save').check()
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  clicked = Date.now()
+  await button.click()
+  const win = await opened
+  expect(saves).toHaveLength(1)
+  expect(sends).toHaveLength(1)
+  expect(sends[0]!).toBeGreaterThan(2200) // the Send really did come late
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  await page.unroute(/\/api\/tasks\/\d+$/)
+  expect(issues[0]!.labels).toContain('slow-save')
+  await leaveTitleUnsent()
+})
+
 
 test('offline: Send is refused at once, nothing is sent, and the change stays pending', async () => {
   expect(await patchTask({ title: 'Offline edit' })).toBe(200)
@@ -444,4 +482,28 @@ test('an unlinked task: Send creates its issue and links it; a create whose answ
   expect((await answer()).body).toMatchObject({ kind: 'unknown', create: { issuesUrl: `${WEB}/${REPO}/issues` } })
   expect(app.windows()).toHaveLength(windows)
   expect(issues).toHaveLength(count)
+})
+
+test('the page: while its own Create waits for the confirmation it does not say the issue may already exist, and a click that is too old says so', async () => {
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Roll dodge' })
+  const id = Number((made.body.doc as { id: number }).id)
+  await page.goto(`${base}/tasks/${id}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText('Create on GitHub', { timeout: 30_000 })
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await button.click()
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  // The server noted the create as unanswered when it started. The page reads it again while it waits (a poll, a
+  // focus): it is not lost, only waiting for the person, and must not be called lost.
+  await page.evaluate(() => window.dispatchEvent(new Event('gg:tasks-changed')))
+  await page.waitForTimeout(2000)
+  await expect(page.getByTestId('tw-may-exist')).toHaveCount(0)
+  await expect(button).toContainText('Creating the issue')
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(page.getByTestId('tgh-issue-link')).toContainText(`${REPO}#`, { timeout: 60_000 })
+  await expect(page.getByTestId('tw-may-exist')).toHaveCount(0)
 })
