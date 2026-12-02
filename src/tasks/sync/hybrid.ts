@@ -158,7 +158,7 @@ export function fieldDefsOf(conn: Record<string, unknown>): Pick<SyncContext, 'd
 export async function contextFor(payload: Payload, req: PayloadRequest | undefined, conn: Record<string, unknown>, task: Doc): Promise<SyncContext> {
   const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
   const ids = [...new Set([...map.map((e) => Number(e.profile)), ...idsOf(task.assignees)].filter((n) => Number.isInteger(n) && n > 0))]
-  const profiles = ids.length ? ((await payload.find({ collection: 'profiles', where: { id: { in: ids } }, limit: 0, depth: 0, req } as never)).docs as unknown as Doc[]) : []
+  const profiles = ids.length ? ((await payload.find({ collection: 'profiles', where: { and: [{ id: { in: ids } }, { deletedAt: { exists: false } }] }, limit: 0, depth: 0, req } as never)).docs as unknown as Doc[]) : []
   const profileName = new Map(profiles.map((p) => [p.id, String(p.name ?? '')]))
   const loginOf = new Map<number, string>()
   const profileOf = new Map<string, number>()

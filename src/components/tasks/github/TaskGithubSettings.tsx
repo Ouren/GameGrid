@@ -149,7 +149,7 @@ function LoginMatches({ conn, onSaved }: { conn: TaskConnection; onSaved: (c: Ta
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
-    void getJson<{ docs: { id: number; name: string }[] }>('/api/profiles?limit=200&depth=0&sort=name').then((r) => {
+    void getJson<{ docs: { id: number; name: string }[] }>('/api/profiles?limit=200&depth=0&sort=name&where[deletedAt][exists]=false').then((r) => {
       if (!live) return
       if (r.ok) setProfiles(r.body.docs)
       else setProfilesError(r.error)

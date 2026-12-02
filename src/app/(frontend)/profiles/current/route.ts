@@ -33,6 +33,7 @@ export async function POST(req: Request) {
   const payload = await getPayload({ config: await config })
   try {
     const profile = await payload.findByID({ collection: 'profiles', id: String(id), depth: 0 })
+    if (profile.deletedAt) throw new Error('deleted')
     return Response.json({ profile }, { headers: headers({ 'Set-Cookie': profileCookie(profile.id) }) })
   } catch {
     return Response.json({ error: 'no such profile' }, { status: 404, headers: headers() })

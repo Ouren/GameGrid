@@ -143,7 +143,7 @@ export async function validateTask(
   if (files.length > TASK_LIMITS.files) throw fail(C, 'files', `A task can link at most ${TASK_LIMITS.files} files.`)
 
   // Assignees: profiles are global, so they only need to exist (decision 1).
-  if (changedIds('assignees') && assignees.length && (await countIn(payload, req, 'profiles', assignees)) !== assignees.length) {
+  if (changedIds('assignees') && assignees.length && (await countIn(payload, req, 'profiles', assignees, { deletedAt: { exists: false } })) !== assignees.length) {
     throw fail(C, 'assignees', 'One of the assignees does not exist.')
   }
 

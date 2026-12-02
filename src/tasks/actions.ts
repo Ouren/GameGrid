@@ -61,7 +61,9 @@ export async function createReviewTask(
   const lastPublish = (
     await payload.find({ collection: 'publishes', where: { version: { equals: versionId } }, sort: '-publishedAt', limit: 1, depth: 0, req })
   ).docs[0]
-  const publisher = idOf(lastPublish?.profile)
+  // Not a deleted one: nobody is assigned then.
+  const published = idOf(lastPublish?.profile)
+  const publisher = published !== null && (await payload.count({ collection: 'profiles', where: { and: [{ id: { equals: published } }, { deletedAt: { exists: false } }] }, req })).totalDocs ? published : null
   const title = `Changes: ${String(asset.name)} v${String(input.version.number ?? '')}`.slice(0, TASK_LIMITS.titleMax)
   const note = input.note.trim()
   const task = await payload.create({
