@@ -1,10 +1,13 @@
 'use client'
 
-import { Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core'
+import { Badge, Button, Group, NativeSelect, Stack, Text, TextInput } from '@mantine/core'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import { createProfile, loadProfiles, markPicked, renameProfile, switchProfile, announceProfileChange } from './profileApi'
+import { profileFactsFor } from './profileActions'
+import { createProfile, deleteProfile, loadProfiles, markPicked, renameProfile, switchProfile, announceProfileChange } from './profileApi'
 import type { ProfileRow } from './profileApi'
+import { deleteWarning } from './profileView'
+import type { ProfileFacts } from './profileView'
 
 const MAX_NAME = 60
 
@@ -21,6 +24,8 @@ export function LocalProfiles() {
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const back = useRef<string | null>(null)
+  // Deleting: which profile, what it is used by (counted when asked), and who to switch to if it is the one in use.
+  const [deleting, setDeleting] = useState<{ id: string; facts: ProfileFacts | null | 'loading'; switchTo: string } | null>(null)
 
   const reload = useCallback(async () => {
     const s = await loadProfiles()
@@ -33,11 +38,11 @@ export function LocalProfiles() {
 
   // After a rename closes, the focus goes back to the Rename button of that row.
   useEffect(() => {
-    if (renaming === null && back.current) {
-      document.getElementById(`profile-rename-${back.current}`)?.focus()
+    if (renaming === null && deleting === null && back.current) {
+      document.getElementById(back.current)?.focus()
       back.current = null
     }
-  }, [renaming])
+  }, [renaming, deleting])
 
   if (state === null) return <Text size="sm">Loading…</Text>
   if (state === 'failed')
@@ -74,9 +79,43 @@ export function LocalProfiles() {
     const ok = await renameProfile(p.id, n)
     setBusy(false)
     if (!ok) return setMsg({ text: 'Could not rename it.', bad: true })
-    back.current = String(p.id)
+    back.current = `profile-rename-${p.id}`
     setRenaming(null)
     setMsg({ text: `Renamed to “${n}”.`, bad: false })
+    announceProfileChange()
+    await reload()
+  }
+
+  const askDelete = async (p: ProfileRow) => {
+    setMsg(null)
+    setRenaming(null)
+    const other = profiles.find((x) => String(x.id) !== String(p.id))
+    setDeleting({ id: String(p.id), facts: 'loading', switchTo: String(other?.id ?? '') })
+    const facts = await profileFactsFor(Number(p.id))
+    setDeleting((d) => (d && d.id === String(p.id) ? { ...d, facts } : d))
+  }
+
+  const confirmDelete = async (p: ProfileRow) => {
+    if (!deleting) return
+    setBusy(true)
+    const wasInUse = String(p.id) === String(current?.id)
+    const target = deleting.switchTo
+    const r = await deleteProfile(p.id)
+    if (!r.ok) {
+      setBusy(false)
+      setDeleting(null)
+      return setMsg({ text: r.error, bad: true })
+    }
+    // The profile in use is gone: go to the one that was chosen, and reload so nothing keeps the old one.
+    if (wasInUse && target) await switchProfile(target)
+    markPicked()
+    if (wasInUse) {
+      window.location.reload()
+      return
+    }
+    setBusy(false)
+    setDeleting(null)
+    setMsg({ text: `Deleted “${p.name}”.`, bad: false })
     announceProfileChange()
     await reload()
   }
@@ -115,7 +154,7 @@ export function LocalProfiles() {
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
-                      back.current = String(p.id)
+                      back.current = `profile-rename-${p.id}`
                       setRenaming(null)
                     }
                   }}
@@ -125,7 +164,7 @@ export function LocalProfiles() {
                     <Button type="submit" size="compact-md" loading={busy} data-testid="profile-rename-save">
                       Save
                     </Button>
-                    <Button type="button" size="compact-md" variant="subtle" onClick={() => { back.current = String(p.id); setRenaming(null) }}>
+                    <Button type="button" size="compact-md" variant="subtle" onClick={() => { back.current = `profile-rename-${p.id}`; setRenaming(null) }}>
                       Cancel
                     </Button>
                   </Group>
@@ -148,6 +187,11 @@ export function LocalProfiles() {
                         Switch to
                       </Button>
                     )}
+                    {profiles.length < 2 ? null : (
+                      <Button size="compact-sm" variant="subtle" color="red" id={`profile-delete-${p.id}`} aria-label={`Delete ${p.name}`} data-testid="profile-delete" onClick={() => void askDelete(p)}>
+                        Delete
+                      </Button>
+                    )}
                     <Button
                       size="compact-sm"
                       variant="subtle"
@@ -165,6 +209,58 @@ export function LocalProfiles() {
                   </Group>
                 </Group>
               )}
+              {deleting?.id === String(p.id) ? (
+                <div data-testid="profile-delete-panel" role="group" aria-label={`Delete ${p.name}?`} style={{ marginTop: 8 }}>
+                  {deleting.facts === 'loading' ? (
+                    <Text size="sm" role="status">
+                      Counting what it is used by…
+                    </Text>
+                  ) : deleting.facts === null ? (
+                    <Text size="sm" role="alert">
+                      It can’t be deleted now: it may already be gone. Reload the list.
+                    </Text>
+                  ) : (
+                    <Stack gap={6}>
+                      {deleteWarning(p.name, deleting.facts, {
+                        inUse,
+                        switchTo: profiles.find((x) => String(x.id) === deleting.switchTo)?.name,
+                      }).map((line, i) => (
+                        <Text key={i} size="sm" data-testid="profile-delete-line">
+                          {line}
+                        </Text>
+                      ))}
+                      {inUse ? (
+                        <NativeSelect
+                          size="xs"
+                          label="Then switch to"
+                          data-testid="profile-delete-switch-to"
+                          value={deleting.switchTo}
+                          onChange={(e) => setDeleting({ ...deleting, switchTo: e.currentTarget.value })}
+                          data={profiles.filter((x) => String(x.id) !== String(p.id)).map((x) => ({ value: String(x.id), label: x.name }))}
+                        />
+                      ) : null}
+                    </Stack>
+                  )}
+                  <Group gap="xs" mt={6}>
+                    {deleting.facts && deleting.facts !== 'loading' ? (
+                      <Button size="compact-sm" color="red" loading={busy} data-testid="profile-delete-confirm" onClick={() => void confirmDelete(p)}>
+                        Yes, delete {p.name}
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="compact-sm"
+                      variant="subtle"
+                      data-testid="profile-delete-keep"
+                      onClick={() => {
+                        back.current = `profile-delete-${p.id}`
+                        setDeleting(null)
+                      }}
+                    >
+                      Keep it
+                    </Button>
+                  </Group>
+                </div>
+              ) : null}
             </li>
           )
         })}

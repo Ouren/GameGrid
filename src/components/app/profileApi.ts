@@ -41,6 +41,14 @@ export async function renameProfile(id: string | number, name: string): Promise<
   return !!res?.ok
 }
 
+/** Deletes (marks) a profile through the same-origin route; the cookie follows when the one in use was deleted. */
+export async function deleteProfile(id: string | number): Promise<{ ok: true } | { ok: false; error: string }> {
+  const res = await fetch(`/profiles/${encodeURIComponent(String(id))}/delete`, { method: 'POST' }).catch(() => null)
+  if (res?.ok) return { ok: true }
+  const body = (await res?.json().catch(() => null)) as { error?: string } | null
+  return { ok: false, error: typeof body?.error === 'string' && body.error.length < 200 ? body.error : 'Could not delete the profile.' }
+}
+
 const PICKED_KEY = 'gg.picked'
 
 /** The launch picker has been answered for the rest of this launch. */
