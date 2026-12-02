@@ -16,6 +16,9 @@ All notable changes to GameGrid. Dates are release dates.
 - If GitHub's answer is lost, GameGrid reads the issue again and shows what landed. It never sends again by itself.
 - All the GitHub settings are in one place: **Settings, Connections, GitHub**. The account, and under it the project's issues (repositories, **Allow edits to GitHub**, import), no longer sit in Settings, Tasks. Labels and milestones stay under Tasks.
 
+### Linked folders on Sources
+- A folder whose Git repository you linked to GitHub now shows **linked** beside its status on Sources, with the repository's name on hover and for screen readers, and a link to its entry in Git repositories below. With several linked repositories it reads **linked (2)**. A folder with nothing linked shows nothing, and a suggestion taken from the Git remote doesn't count until you confirm it. The badge follows linking and unlinking at once.
+
 ### A refreshed look
 - New colours, surfaces and type in light and dark, plain icons, and a sidebar grouped by area.
 - Bigger thumbnails, with a preview column on Assets and Versions and grid cards on their own surface. Transparent images sit on a checkerboard that suits dark mode.

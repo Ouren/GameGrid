@@ -15,7 +15,8 @@ The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared
 | `src/components/app/EmptyState.tsx`, `FileThumb.tsx`, `ShortPath.tsx` | Shared look pieces from the 1.1 redesign: the empty-state block (`EmptyState`), a file's thumbnail by id (`FileThumb`, `firstFileId()`), and a shortened path with the full one on hover (`ShortPath`). `src/app/(frontend)/not-found.tsx` is the app's own Not found page | pages and browsers |
 | `src/components/app/ProfileGate.tsx` | "Who is using GameGrid?" picker at launch when there are two or more profiles; `ProfileBar` to switch or create | `AppFrame` |
 | `src/components/app/runtimeActivity.tsx` | Tells the job queue what the user is doing: `POST /runtime/activity` (modal open, input bursts) and `POST /runtime/focus` (`FocusReporter`, `useVisibleFiles()`) | `AppFrame`, file page, file browser |
-| `src/components/app/useRuntimeEvents.tsx` | One shared `EventSource('/runtime/events')` per page; handlers get a `reconnected` event and refetch | `FileBrowser`, `RuntimeStatus`, `OverviewRefresh`, `GitRepos` |
+| `src/components/app/useRuntimeEvents.tsx` | One shared `EventSource('/runtime/events')` per page; handlers get a `reconnected` event and refetch | `FileBrowser`, `RuntimeStatus`, `OverviewRefresh`, `GitRepos`, `SourceLinked` |
+| `src/components/app/SourceLinked.tsx`, `sourceLinks.ts` | The "linked" badge beside a source's status on `/sources` (passed to `RuntimeStatus` as `beside`). `summariseLinks()` turns the source's `git-repos` rows (`linksUrl()`: only those with a confirmed `githubRepo`) into the word, the label naming service and repository, and the anchor: the repository's card (`repoCardId()`) or the Git repositories heading (`GIT_SECTION_ID`). Reloads on this source's `sourceStatus` event, `reconnected`, and `LINKS_CHANGED`, which `GitRepos` sends after a link or unlink. An origin suggestion is not a link. `LINK_SERVICES` is where another service goes | `sources/page.tsx` |
 | `src/components/app/serverHelpers.tsx` | Server-side helpers for pages: `currentProjectId()`, `currentProject()`, `currentProfileId()`, `currentPrefs()`, `loadTaskData()`, `loadNotes()`, `fieldDefsFor()`, `explain()` | most pages and server actions |
 
 ## Screens
@@ -25,7 +26,7 @@ All pages are server components with `dynamic = 'force-dynamic'`. Nav order come
 | Route | Page file | Main pieces |
 |---|---|---|
 | `/` Overview | `page.tsx` | Per-source counts by class (Payload `count`), `RuntimeStatus`, `HealthSummary` (audits), `MyTasksCard`, `OverviewRefresh` (refreshes when scans or audits change) |
-| `/sources` | `sources/page.tsx` | Folder list, `AddSourceForm` (POST `/api/folder-sources`), `SourceProject`, `RuntimeStatus` with Rescan, `GitRepos`, `GithubSignInState` |
+| `/sources` | `sources/page.tsx` | Folder list, `AddSourceForm` (POST `/api/folder-sources`), `SourceProject`, `RuntimeStatus` with Rescan and the `SourceLinked` badge, `GitRepos`, `GithubSignInState` |
 | `/files` | `files/page.tsx` | `FileBrowser`: virtualized list (`@tanstack/react-virtual`), `FilterBar`, `FolderTree`, `SavedViews`, `SelectionBar`; data from the `browserActions.tsx` server actions |
 | `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, Quake links, `TaskList`, `FocusReporter` |
 | `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NoteThread`, `TaskList` |
