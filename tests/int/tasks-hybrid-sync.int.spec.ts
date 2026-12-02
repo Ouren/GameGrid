@@ -466,6 +466,7 @@ describe('reading the Issue Field definitions', () => {
     const conn = () => get('task-connections', w.conn.id)
     for (const [forced, error] of [
       [{ status: 403 }, { kind: 'forbidden', status: 403 }],
+      [{ status: 403, headers: { 'x-accepted-github-permissions': 'issue_fields=read' } }, { kind: 'forbidden', status: 403, needs: 'issue_fields=read' }],
       [{ status: 404 }, { kind: 'not_found', status: 404 }],
       [{ throw: 'refused' }, { kind: 'refused' }],
       [{ throw: 'network' }, { kind: 'network' }],

@@ -40,6 +40,7 @@ describe('why the Issue Fields can’t be read', () => {
     const at = '2026-12-02T16:44:26.000Z'
     expect(fieldsErrorText(null)).toBeNull()
     expect(fieldsErrorText({ kind: 'forbidden', status: 403, at })).toBe('GameGrid can’t read your Issue Fields: GitHub refused the read (403). Sign in again, or check the App’s Issue fields permission.')
+    expect(fieldsErrorText({ kind: 'forbidden', status: 403, needs: 'issue_fields=read', at })).toBe('GameGrid can’t read your Issue Fields: GitHub refused the read (403). It needs issue_fields=read. Sign in again, or check the App’s Issue fields permission.')
     expect(fieldsErrorText({ kind: 'network', at })).toContain('couldn’t be reached. Try again.')
     expect(fieldsErrorText({ kind: 'corrupt', status: 422, at })).toContain('something unexpected came back (corrupt, 422)')
   })
