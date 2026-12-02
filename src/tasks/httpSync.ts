@@ -18,9 +18,9 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, fold
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { contextFor, customToSend, optionsOf, shownLocal, stageOption, SYNC_FIELDS, type SyncField } from './sync/hybrid'
+import { contextFor, customToSend, optionsOf, shownLocal, stageOption, SYNC_FIELDS, wrongTypeOf, type SyncField } from './sync/hybrid'
 import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
-import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, type WriteDeps } from './sync/writes'
+import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -81,13 +81,16 @@ async function connection(payload: Payload, id: number): Promise<Doc> {
   return doc
 }
 
-/** What a connection looks like to the browser: no cursor internals. */
-const connectionOut = (c: Doc) => ({
+/** What a connection looks like to the browser: no cursor internals, and its edits as main has them now. */
+async function connectionOut(c: Doc) {
+  const { edits, repos } = await writability(getTaskSyncRuntime()?.writer, c)
+  return { ...connectionRow(c), repos, edits }
+}
+const connectionRow = (c: Doc) => ({
   id: c.id,
   project: c.project,
   provider: c.provider,
   accountId: c.accountId,
-  repos: reposOf(c),
   mode: c.mode,
   pollSec: c.pollSec,
   loginMap: c.loginMap ?? [],
@@ -129,7 +132,7 @@ const profileId = async (payload: Payload, req: Request) => Number((await getCur
 export function handleListConnections(payload: Payload, req: Request): Promise<Response> {
   return guard(async () => {
     const project = idParam(query(req).get('project') ?? '', 'project')
-    return json({ connections: (await connectionsOf(payload, project)).map(connectionOut) })
+    return json({ connections: await Promise.all((await connectionsOf(payload, project)).map(connectionOut)) })
   })
 }
 
@@ -154,7 +157,7 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
       data: { project, provider: 'github', accountId: account.accountId, ...(account.userId !== undefined ? { accountUserId: account.userId } : {}), repos } as never,
       depth: 0,
     })) as unknown as Doc
-    return json({ connection: connectionOut(created) }, 201)
+    return json({ connection: await connectionOut(created) }, 201)
   })
 }
 
@@ -189,11 +192,12 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       const added = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
       if (twoWay && added.length && getTaskSyncRuntime()?.writer) grants = await grantAdded(writeDeps(payload), id, added)
     }
-    // "Allow edits for this repo": main's grant window for one repo marked noGrant (one added while edits were on).
+    // "Allow edits for this repo": main's grant window for one repo it holds no grant for (added while edits were
+    // on, or lost at a sign-out).
     if (body.allowRepo !== undefined) {
       if (!Number.isInteger(body.allowRepo)) throw new HttpError('allowRepo is a repo id')
       const conn = await connection(payload, id)
-      if (!reposOf(conn).some((r) => r.repoId === body.allowRepo && r.noGrant)) throw new HttpError('That repo is not waiting for a grant.', 409)
+      if (!(await writability(getTaskSyncRuntime()?.writer, conn)).repos.some((r) => r.repoId === body.allowRepo && r.noGrant)) throw new HttpError('That repo is not waiting for a grant.', 409)
       grants = await grantAdded(writeDeps(payload), id, [body.allowRepo as number])
     }
     let edits: { on: boolean; granted?: boolean } | undefined
@@ -203,7 +207,7 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       edits = await setEdits(writeDeps(payload), id, body.edits)
     }
     if (Object.keys(data).length) await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0 })
-    return json({ connection: connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}), ...(grants ? { addedGranted: grants.granted } : {}) })
+    return json({ connection: await connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}), ...(grants ? { addedGranted: grants.granted } : {}) })
   })
 }
 
@@ -252,7 +256,7 @@ export function handleSyncNow(payload: Payload, rawId: string, req: Request): Pr
     await connection(payload, id)
     const rt = runtime()
     const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id, { forceFields: true })
-    return json({ result: result ?? null, connection: connectionOut(await connection(payload, id)) })
+    return json({ result: result ?? null, connection: await connectionOut(await connection(payload, id)) })
   })
 }
 
@@ -450,7 +454,7 @@ async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<A
     const local = shownLocal(f, task, ctx)
     const custom = f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset' ? customToSend(f, task, ctx) : null
     const stage = f === 'status' && ctx.defs.stage && task.status !== 'done' && task.status !== 'cancelled' ? stageOption(ctx.defs.stage, task.status) : null
-    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
+    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : f === 'status' && ctx.wrong.stage && task.status !== 'done' && task.status !== 'cancelled' ? 'wrong-type' : undefined
     let sends = false
     if (!note) {
       if (f === 'title' || f === 'description' || f === 'labels') sends = !(local === null || local === '' || (Array.isArray(local) && !local.length))
@@ -463,7 +467,7 @@ async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<A
     if (sends) pending.push(f)
     const options = optionsOf(f, ctx)
     const localOnly = note !== undefined && note !== 'not-yet'
-    fields[f] = { local, remote: null, state: localOnly ? 'local-only' : 'same', ...(note ? { note } : {}), ...(options ? { options } : {}) }
+    fields[f] = { local, remote: null, state: localOnly ? 'local-only' : 'same', ...(note ? { note } : {}), ...(note === 'wrong-type' ? { fieldType: wrongTypeOf(f, ctx) } : {}), ...(options ? { options } : {}) }
   }
   return {
     tracker: null,
@@ -483,9 +487,10 @@ async function createView(payload: Payload, task: Doc) {
   if (!conn) return null
   const pending = (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as { task: number; repo: string; at: string; number?: number }[]) : []).find((p) => p.task === task.id)
   const rt = getTaskSyncRuntime()
-  const granted = reposOf(conn).filter((r) => !r.noGrant).map((r) => r.fullName)
+  const can = await writability(rt?.writer, conn)
+  const granted = can.repos.filter((r) => !r.noGrant).map((r) => r.fullName)
   return {
-    canWrite: conn.mode !== 'two-way' || !granted.length ? { ok: false, why: 'no-grant' } : !rt?.writer ? { ok: false, why: 'stopped' } : { ok: true },
+    canWrite: can.edits === 'off' || !granted.length ? { ok: false, why: 'no-grant' } : can.edits === 'stopped' ? { ok: false, why: 'stopped' } : can.edits === 'unknown' ? { ok: false, why: 'grant-unknown' } : { ok: true },
     repos: granted,
     // With a number the issue exists and only its link is left (Create links it); without, it may exist.
     createPending: pending && rt?.writer ? { repo: pending.repo, at: pending.at, issuesUrl: rt.writer.issueUrl(pending.repo), ...(pending.number !== undefined ? { number: pending.number, issueUrl: rt.writer.issueUrl(pending.repo, pending.number) } : {}) } : null,
@@ -581,6 +586,6 @@ export function handleWriteCheck(payload: Payload, rawId: string, req: Request):
       const info = p.repoInfo ? await p.repoInfo(String(conn.accountId), r.fullName) : null
       repos.push({ fullName: r.fullName, visibility: info?.visibility ?? null, push: info?.push ?? null })
     }
-    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer), connection: connectionOut(await connection(payload, conn.id)) })
+    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer), connection: await connectionOut(await connection(payload, conn.id)) })
   })
 }

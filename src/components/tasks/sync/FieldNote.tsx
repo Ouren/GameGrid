@@ -16,7 +16,7 @@ export function FieldNote({ field, label, sync, onUndo, onKeepMine, onUseTheirs 
   if (sync.state === 'local') {
     return (
       <p className="gg-fnote" data-testid={`note-${field}`} data-state="local">
-        {localNoteText(label, sync.note)}
+        {localNoteText(label, sync.note, sync.fieldType)}
       </p>
     )
   }

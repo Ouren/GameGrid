@@ -20,6 +20,8 @@ interface Props {
   /** Who can read each repo is said where it is known; GameGrid's window always says it. */
   repos: readonly { fullName: string; visibility?: Visibility }[]
   allowed: boolean
+  /** Whether edits are allowed now, in words (editsText); left out, `allowed` says it. */
+  stateText?: string
   /** "Stop all writing" is on: nothing can be sent, whatever was allowed. */
   stopped?: boolean
   /** Descriptions being read again in full, after allowing. */
@@ -36,13 +38,13 @@ interface Props {
   onTurnOff: () => void
 }
 
-export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped, reread, busy, problem, fieldProblem, onCheck, onAllow, onTurnOff }: Props) {
+export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stateText, stopped, reread, busy, problem, fieldProblem, onCheck, onAllow, onTurnOff }: Props) {
   const id = useId()
   const quiet = (what?: () => void) => () => {
     if (!busy) what?.()
   }
   const off = { 'aria-disabled': !!busy || undefined, 'data-disabled': !!busy || undefined }
-  const state = stopped ? 'All writing to GitHub is stopped.' : allowed ? 'Edits to GitHub are allowed for this connection.' : 'GameGrid only reads from GitHub.'
+  const state = stateText ?? (stopped ? 'All writing to GitHub is stopped.' : allowed ? 'Edits to GitHub are allowed for this connection.' : 'GameGrid only reads from GitHub.')
 
   return (
     <Stack gap="xs" role="group" aria-labelledby={`${id}-title`} data-testid="tw-setup">

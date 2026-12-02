@@ -16,7 +16,7 @@ import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
 import { WriteSetup } from './WriteSetup'
-import { REPO_MAX, connectionStateText, fieldsErrorText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
+import { REPO_MAX, connectionStateText, editsText, fieldsErrorText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
 
@@ -432,7 +432,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
           </Button>
         </Group>
       )}
-      <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} busy={checking ? 'check' : allowing} problem={allowProblem} fieldProblem={fieldsErrorText(conn.fieldsError)} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
+      <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} stateText={editsText(conn)} busy={checking ? 'check' : allowing} problem={allowProblem} fieldProblem={fieldsErrorText(conn.fieldsError)} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
       <Group gap="xs">
         <Button type="button" size="compact-md" loading={syncing} disabled={!conn.repos.length} data-testid="tgh-sync-now" onClick={() => void syncNow()}>
           Sync now
@@ -482,12 +482,13 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
     setConn(undefined)
     void load()
   }
+  const signedIn = status ? connectState(status) === 'signed-in' : false
+  // Again when the sign-in changes: signing out ends main's permission to write.
   useEffect(() => {
     const t = setTimeout(() => void load(), 0)
     return () => clearTimeout(t)
-  }, [load])
+  }, [load, signedIn])
 
-  const signedIn = status ? connectState(status) === 'signed-in' : false
   return (
     <section aria-labelledby="tgh-h" data-testid="tgh-settings">
       <Title ref={heading} tabIndex={-1} order={3} size="h4" id="tgh-h" mb="xs" data-testid="tgh-heading">

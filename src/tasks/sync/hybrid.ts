@@ -37,6 +37,21 @@ export type SyncField = (typeof SYNC_FIELDS)[number]
 /** The task fields kept in the tracker's custom fields, and the custom field each is found by, by default. */
 export const CUSTOM_FIELDS = { stage: 'Stage', priority: 'Priority', startDate: 'Start date', dueDate: 'Due date', effort: 'Effort', asset: 'Asset' } as const
 export type CustomField = keyof typeof CUSTOM_FIELDS
+/** The types each can be on the tracker, the first named as what it needs. Effort is free text here, so text or a number does too. */
+const FIELD_TYPES: Record<CustomField, readonly IssueFieldDef['type'][]> = {
+  stage: ['single_select'],
+  priority: ['single_select'],
+  startDate: ['date'],
+  dueDate: ['date'],
+  effort: ['single_select', 'text', 'number'],
+  asset: ['text'],
+}
+/** A field of the mapped name with a type GameGrid can't use. */
+export interface WrongType {
+  name: string
+  is: IssueFieldDef['type']
+  needs: IssueFieldDef['type']
+}
 const isCustom = (f: string): f is Exclude<CustomField, 'stage'> => f in CUSTOM_FIELDS && f !== 'stage'
 
 /** The last agreement, per field, in each side's terms. */
@@ -54,7 +69,7 @@ export interface SyncBase {
 
 export type FieldState = 'same' | 'unsent' | 'conflict' | 'local-only'
 /** Why a field can't be kept in step, or can't be sent. */
-export type FieldNote = 'no-field' | 'fields-not-read' | 'not-read' | 'no-option' | 'only-here'
+export type FieldNote = 'no-field' | 'fields-not-read' | 'wrong-type' | 'not-read' | 'no-option' | 'only-here'
 
 /** A key that no value has: makes a side count as changed, so a first difference is never lost silently. */
 const UNSEEN = '\u0000unseen'
@@ -105,19 +120,26 @@ export interface SyncContext {
   assetName: string | null
   /** Each custom task field's definition on the tracker, or undefined when it has none. */
   defs: Partial<Record<CustomField, IssueFieldDef>>
+  /** The fields of a mapped name whose type GameGrid can't use: as if absent, and said so. */
+  wrong: Partial<Record<CustomField, WrongType>>
   /** Whether the tracker's definitions were ever read: without that, an absent one says nothing. */
   defsRead: boolean
 }
 
-/** The connection's custom-field names (configurable) and the tracker's definitions, as last read. */
-export function fieldDefsOf(conn: Record<string, unknown>): Partial<Record<CustomField, IssueFieldDef>> {
+/**
+ * The tracker's definition for each custom field, by its configurable name, as last read: only one of a
+ * type the field can use (of two with the name, that one). Any other is in `wrong`.
+ */
+export function fieldDefsOf(conn: Record<string, unknown>): Pick<SyncContext, 'defs' | 'wrong'> {
   const cfg = (conn.issueFields && typeof conn.issueFields === 'object' ? conn.issueFields : {}) as { names?: Partial<Record<CustomField, string>>; defs?: IssueFieldDef[] }
   const defs = Array.isArray(cfg.defs) ? cfg.defs : []
-  const out: Partial<Record<CustomField, IssueFieldDef>> = {}
+  const out: Pick<SyncContext, 'defs' | 'wrong'> = { defs: {}, wrong: {} }
   for (const key of Object.keys(CUSTOM_FIELDS) as CustomField[]) {
     const name = cfg.names?.[key] ?? CUSTOM_FIELDS[key]
-    const def = defs.find((d) => fold(d.name) === fold(name))
-    if (def) out[key] = def
+    const named = defs.filter((d) => fold(d.name) === fold(name))
+    const def = named.find((d) => FIELD_TYPES[key].includes(d.type))
+    if (def) out.defs[key] = def
+    else if (named[0]) out.wrong[key] = { name: named[0].name, is: named[0].type, needs: FIELD_TYPES[key][0]! }
   }
   return out
 }
@@ -147,7 +169,7 @@ export async function contextFor(payload: Payload, req: PayloadRequest | undefin
     labelNames: new Map(labels.map((l) => [l.id, String(l.name)])),
     milestoneTitle: milestone ? String(milestone.title) : null,
     assetName: asset ? String(asset.name) : null,
-    defs: fieldDefsOf(conn),
+    ...fieldDefsOf(conn),
     defsRead: Array.isArray((conn.issueFields as { defs?: unknown } | null | undefined)?.defs),
   }
 }
@@ -191,10 +213,15 @@ function localCustom(f: Exclude<CustomField, 'stage'>, task: Doc, ctx: SyncConte
   }
 }
 
+/** Why a custom field has no definition to use. */
+const noDef = (f: CustomField, ctx: SyncContext): FieldNote => (ctx.wrong[f] ? 'wrong-type' : ctx.defsRead ? 'no-field' : 'fields-not-read')
+/** The wrong-typed tracker field behind a task field (a status's is its stage), for the page. */
+export const wrongTypeOf = (f: SyncField, ctx: SyncContext): WrongType | undefined => (f === 'status' ? ctx.wrong.stage : isCustom(f) ? ctx.wrong[f] : undefined)
+
 /** Whether the field has a tracker side at all here, and if not, why. */
 export function availability(f: SyncField, item: Doc, ctx: SyncContext): FieldNote | null {
   if (!isCustom(f)) return null
-  if (!ctx.defs[f]) return ctx.defsRead ? 'no-field' : 'fields-not-read'
+  if (!ctx.defs[f]) return noDef(f, ctx)
   if (!valuesRead(item)) return 'not-read'
   return null
 }
@@ -291,8 +318,11 @@ export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): 
       else out[f] = emptyRemote(f, item, ctx) ? 'unsent' : emptyLocal(f, task, ctx, item) ? 'take' : 'conflict'
       continue
     }
-    const lc = lk !== bl
-    const rc = rk !== br
+    // The stage field came or went since, and one side is closed: the step open work had is no change,
+    // only open or closed is.
+    const plain = f === 'status' && (staged(bl) || staged(br)) !== stageOn(item, ctx) ? (k: string) => (staged(k) ? 'open' : k) : (k: string) => k
+    const lc = plain(lk) !== plain(bl)
+    const rc = plain(rk) !== plain(br)
     out[f] = !lc && !rc ? 'same' : !lc ? 'take' : !rc ? 'unsent' : agree(f, task, item, ctx) ? 'same' : 'conflict'
   }
   return out
@@ -553,7 +583,7 @@ export const sendLists = (task: Doc, ctx: SyncContext) => ({ logins: localLogins
  */
 export function customToSend(f: Exclude<CustomField, 'stage'>, task: Doc, ctx: SyncContext): { fieldId: number; value: string | number | null } | { none: FieldNote } {
   const def = ctx.defs[f]
-  if (!def) return { none: ctx.defsRead ? 'no-field' : 'fields-not-read' }
+  if (!def) return { none: noDef(f, ctx) }
   const v = localCustom(f, task, ctx)
   if (v === null) return { fieldId: def.id, value: null }
   if (def.type === 'single_select') {

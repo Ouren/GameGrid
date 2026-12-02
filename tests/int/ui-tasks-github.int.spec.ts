@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { changeLine, commitLine, connectionStateText, fieldsErrorText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
+import { changeLine, commitLine, connectionStateText, editsText, fieldsErrorText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
 
 const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'old' }] }] }
 
@@ -32,6 +32,19 @@ describe('the link preview', () => {
     expect(changeLine({ field: 'status', from: 'blocked', to: 'done' }, names)).toBe('Status: Blocked becomes Done')
     expect(changeLine({ field: 'assignees', from: [1], to: [1, 2, 9] }, names)).toBe('Assignees: Ada become Ada, Bo, profile 9')
     expect(changeLine({ field: 'assignees', from: [], to: [2] }, names)).toBe('Assignees: nobody become Bo')
+  })
+})
+
+describe('whether edits are allowed now', () => {
+  it('never says more than main grants', () => {
+    const c = (over: Partial<TaskConnection>): TaskConnection => ({ id: 1, project: 1, accountId: 'a', repos: [{ fullName: 'o/a', repoId: 1 }, { fullName: 'o/b', repoId: 2 }], pollSec: 300, loginMap: [], state: 'idle', lastPolledAt: null, lastError: null, mode: 'two-way', edits: 'on', ...over })
+    const no = (repoId: number) => ({ fullName: `o/${repoId}`, repoId, noGrant: true as const })
+    expect(editsText(c({}))).toBe('Edits to GitHub are allowed for this connection.')
+    expect(editsText(c({ mode: 'read', edits: 'off' }))).toBe('GameGrid only reads from GitHub.')
+    expect(editsText(c({ repos: [{ fullName: 'o/a', repoId: 1 }, no(2)] }))).toContain('allowed for some')
+    expect(editsText(c({ repos: [no(1), no(2)] }))).toContain('not allowed for any repository now')
+    expect(editsText(c({ edits: 'unknown' }))).toContain('couldn’t check')
+    expect(editsText(c({ edits: 'stopped' }))).toBe('All writing to GitHub is stopped.')
   })
 })
 

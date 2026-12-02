@@ -75,6 +75,7 @@ export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields
     },
     requestGrant: (accountId, repoIds) => w.requestGrant(accountId, repoIds),
     revoke: (accountId, repoId) => w.revoke(accountId, repoId),
+    grants: (accountId) => w.state(accountId),
     issueUrl: (repo, number) => `https://github.com/${repo}/issues${number === undefined ? '' : `/${number}`}`,
   }
 }
