@@ -190,6 +190,58 @@ describe('a create that sets Issue Fields', () => {
   })
 })
 
+describe('values main cannot read, text as the server holds it, and a clear that did not land', () => {
+  it.each([
+    ['a multi-select', { issue_field_id: 99, data_type: 'multi_select', value: null, multi_select_options: [{ name: 'a' }] }],
+    ['another owner’s field', { issue_field_id: 55, data_type: 'text', value: 'theirs' }],
+    ['a value of a kind main does not know', { issue_field_id: 98, data_type: 'text', value: ['x', 'y'] }],
+  ])('refuses a set that would clear %s, and sends nothing', async (_name, item) => {
+    const h = await ready()
+    h.gh.issue(1).rawFieldItems = [item]
+    expect(await h.writer.write(update(h, 1, [{ fieldId: PRIORITY, value: 'High' }]))).toEqual({ kind: 'not_sent', reason: 'invalid' })
+    expect(h.ui.writes).toHaveLength(0)
+    expect(h.gh.writes()).toHaveLength(0)
+    expect(h.gh.issue(1).rawFieldItems).toHaveLength(1)
+  })
+
+  it('still clears one field by its own DELETE when the issue holds a value main cannot read', async () => {
+    const h = await ready()
+    h.gh.issue(1).fields = { [PRIORITY]: 'Low' }
+    h.gh.issue(1).rawFieldItems = [{ issue_field_id: 99, data_type: 'multi_select', value: null, multi_select_options: [{ name: 'a' }] }]
+    expect((await h.writer.write(update(h, 1, [{ fieldId: PRIORITY, value: null }]))).kind).toBe('sent')
+    expect(fieldCalls(h).map((r) => r.method)).toEqual(['DELETE'])
+    expect(h.gh.issue(1).rawFieldItems).toHaveLength(1)
+  })
+
+  it('compares a text field as the server holds it, cleaned to one line', async () => {
+    const h = await ready()
+    h.gh.issue(1).fields = { [ASSET]: ' rock\tglb\u0007 ' }
+    const base = update(h, 1, [{ fieldId: ASSET, value: 'new' }])
+    expect((await h.writer.write({ ...base, expected: { snapshot: { fields: { [ASSET]: 'rock glb' } } } } as WriteRequest)).kind).toBe('sent')
+    // A real difference is still a conflict.
+    h.gh.issue(1).fields = { [ASSET]: ' rock\tglb\u0007 ' }
+    expect(await h.writer.write({ ...base, expected: { snapshot: { fields: { [ASSET]: 'other' } } } } as WriteRequest)).toMatchObject({ kind: 'conflict', current: { fields: { [ASSET]: 'rock glb' } } })
+  })
+
+  it('a 404 on a clear is believed only if the field then holds no value', async () => {
+    const h = await ready()
+    h.gh.issue(1).fields = { [PRIORITY]: 'Low' }
+    h.gh.intercepts.push((r) => (r.method === 'DELETE' ? json({ message: 'Not Found' }, { status: 404 }) : undefined))
+    expect(await h.writer.write(update(h, 1, [{ fieldId: PRIORITY, value: null }]))).toMatchObject({ kind: 'unknown', current: { fields: { [PRIORITY]: 'Low' } } })
+  })
+
+  it('and is done when someone else had already cleared it', async () => {
+    const h = await ready()
+    h.gh.issue(1).fields = { [PRIORITY]: 'Low' }
+    h.gh.intercepts.push((r) => {
+      if (r.method !== 'DELETE') return undefined
+      delete h.gh.issue(1).fields![String(PRIORITY)]
+      return json({ message: 'Not Found' }, { status: 404 })
+    })
+    expect((await h.writer.write(update(h, 1, [{ fieldId: PRIORITY, value: null }]))).kind).toBe('sent')
+  })
+})
+
 describe('the read broker’s Issue Field routes', () => {
   it('reads definitions and values, GET only, with the field API version', async () => {
     const h = await ready()

@@ -30,6 +30,8 @@ export interface WIssue {
   locked?: boolean
   /** Issue Field values by field id. */
   fields?: Record<string, string | number>
+  /** Values of kinds main can't read (a multi-select, another owner's field), listed as they are; a PUT clears them, as GitHub's does. */
+  rawFieldItems?: unknown[]
 }
 
 /** The owner's Issue Field definitions, as the (unverified) real API is believed to list them. */
@@ -144,12 +146,13 @@ export function createWriteGithub() {
       if (!fvIssue) return notFound()
       const held = (fvIssue.fields ??= {})
       if (r.method === 'GET') {
-        return json(
-          Object.entries(held).map(([id, value]) => {
+        return json([
+          ...Object.entries(held).map(([id, value]) => {
             const def = FIELD_DEFS.find((d) => d.id === Number(id))!
             return def.data_type === 'single_select' ? { issue_field_id: Number(id), data_type: def.data_type, single_select_option: { name: value } } : { issue_field_id: Number(id), data_type: def.data_type, value }
           }),
-        )
+          ...(fvIssue.rawFieldItems ?? []),
+        ])
       }
       if (!repo.push) return json({ message: 'Forbidden' }, { status: 403 })
       if (r.method === 'PUT') {
@@ -157,6 +160,7 @@ export function createWriteGithub() {
         const next: Record<string, string | number> = {}
         for (const x of (sent.issue_field_values as { field_id: number; value: string | number }[]) ?? []) next[String(x.field_id)] = x.value
         fvIssue.fields = next
+        fvIssue.rawFieldItems = []
         return json([])
       }
       if (r.method === 'DELETE' && fv[2]) {

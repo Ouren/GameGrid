@@ -17,9 +17,10 @@
 import { z } from 'zod'
 
 import { GitHubError } from '../github/types'
+import { cleanOneLine } from '../tasks/remoteText'
 import { envelope, envelopeHash, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
 import type { Applied, GitHubWriterLike, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
-import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValues, planFields } from '../github/issueFields'
+import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValuesDetailed, planFields } from '../github/issueFields'
 import type { FieldChange, FieldDef, FieldPlan, FieldScalar, FieldSet } from '../github/issueFields'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type WriterSession } from './githubBroker'
 import type { WriteAudit } from './githubWriteAudit'
@@ -161,6 +162,8 @@ interface Call {
   goneIsDone?: boolean
   /** Another API version than the default, for the issue-field routes. */
   version?: string
+  /** A DELETE that clears this Issue Field: a 404 is only believed once a read shows it has no value. */
+  fieldClear?: number
   /** A create's second step: the path names the new issue, known only from the first answer. */
   afterCreate?: boolean
 }
@@ -171,7 +174,7 @@ function fieldCalls(plan: FieldPlan | undefined, afterCreate: boolean): Call[] {
   const path = `${ISSUE}/issue-field-values`
   const calls: Call[] = []
   if (plan.put) calls.push({ method: 'PUT', path, body: { issue_field_values: plan.put }, version: ISSUE_FIELDS_API_VERSION, afterCreate })
-  for (const id of plan.clears) calls.push({ method: 'DELETE', path: `${path}/{label}`, label: String(id), goneIsDone: true, version: ISSUE_FIELDS_API_VERSION, afterCreate })
+  for (const id of plan.clears) calls.push({ method: 'DELETE', path: `${path}/{label}`, label: String(id), goneIsDone: true, fieldClear: id, version: ISSUE_FIELDS_API_VERSION, afterCreate })
   return calls
 }
 
@@ -211,6 +214,9 @@ function callsFor(req: WriteRequest, plan?: FieldPlan): Call[] {
   return calls
 }
 
+/** The server holds a field's text as one cleaned line (cleanOneLine, 256), so main compares it the same way: a number or a date as it is. */
+const cleanedField = (v: FieldScalar | null): FieldScalar | null => (typeof v === 'string' ? cleanOneLine(v, 256) : v)
+
 /** The fields an update changes, as GitHub holds them now. */
 function snapshotOf(a: WriteArgs<'issue.update'>, issue: Issue, values?: Record<string, FieldScalar>): IssueSnapshot {
   const s: IssueSnapshot = {}
@@ -221,7 +227,7 @@ function snapshotOf(a: WriteArgs<'issue.update'>, issue: Issue, values?: Record<
     else if (f === 'milestone') s.milestone = issue.milestone?.title ?? null
     else if (f === 'labels') s.labels = issue.labels.map((l) => l.name)
     else if (f === 'assignees') s.assignees = issue.assignees.map((p) => p.login)
-    else if (f === 'fields' && values) s.fields = Object.fromEntries((a.fields ?? []).map((x) => [String(x.fieldId), values[String(x.fieldId)] ?? null]))
+    else if (f === 'fields' && values) s.fields = Object.fromEntries((a.fields ?? []).map((x) => [String(x.fieldId), cleanedField(values[String(x.fieldId)] ?? null)]))
   }
   return s
 }
@@ -506,13 +512,17 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     return defs
   }
 
-  /** An issue's Issue Field values, by field id. */
-  async function readFieldValues(accountId: string, token: string, fullName: string, number: number): Promise<Record<string, FieldScalar>> {
+  /** An issue's Issue Field values by field id, and how many values it holds that main can't read. */
+  async function readFieldState(accountId: string, token: string, fullName: string, number: number): Promise<{ values: Record<string, FieldScalar>; unread: number }> {
     const res = await get(accountId, token, `${ISSUE}/issue-field-values`, { ...repoValues(fullName), number }, '?per_page=100', ISSUE_FIELDS_API_VERSION)
     if (res.status !== 200) throw readFailure(res.status, 'invalid')
-    const values = parseValues(res.json)
-    if (!values) throw stop('invalid')
-    return values
+    const state = parseValuesDetailed(res.json)
+    if (!state) throw stop('invalid')
+    return state
+  }
+
+  async function readFieldValues(accountId: string, token: string, fullName: string, number: number): Promise<Record<string, FieldScalar>> {
+    return (await readFieldState(accountId, token, fullName, number)).values
   }
 
   /** A token that works for the current sign-in, and the user id GitHub gave that sign-in. */
@@ -600,8 +610,10 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     const sets = (req.args as { fields?: FieldSet[] }).fields ?? []
     if (sets.length) {
       const defs = await readDefs(accountId, token)
-      fieldValues = op === 'issue.create' ? {} : await readFieldValues(accountId, token, repo.full_name, a.number as number)
-      plan = planFields(defs, fieldValues, sets)
+      const held = op === 'issue.create' ? { values: {}, unread: 0 } : await readFieldState(accountId, token, repo.full_name, a.number as number)
+      fieldValues = held.values
+      // A PUT replaces every value: with one main can't read, nothing is sent (see planFields).
+      plan = planFields(defs, held.values, sets, held.unread)
       if (!plan) throw stop('invalid')
     }
     if (op === 'issue.update') {
@@ -775,6 +787,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     let outcome: WriteOutcome | undefined
     let lastText: string | undefined
     let createText: string | undefined
+    const unconfirmedClears: number[] = []
     let created: number | undefined
     // After a create, a lost field call leaves an issue that exists: sent, with the fields not confirmed.
     const lost = async (i: number): Promise<WriteOutcome> =>
@@ -818,7 +831,8 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         }
         // A label already gone is what was asked, whichever call it is.
         else if (res.status === 404 && p.c.goneIsDone) {
-          // nothing to do: the next call goes on
+          // The next call goes on; a field that was to be cleared is checked by a read below.
+          if (p.c.fieldClear !== undefined) unconfirmedClears.push(p.c.fieldClear)
         }
         else if (i === 0) outcome = await answered(req, reader, repo.full_name, current, res)
         else {
@@ -827,6 +841,18 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           // Anything but a success after the first call is unknown: something landed.
           outcome = await lost(i)
         }
+      }
+      if (!outcome && unconfirmedClears.length) {
+        let stillHeld = true
+        try {
+          if (reader.session.sameSignIn()) {
+            const values = await readFieldValues(req.accountId, reader.session.accessToken, repo.full_name, a.number as number)
+            stillHeld = unconfirmedClears.some((id) => String(id) in values)
+          }
+        } catch {
+          // not confirmed
+        }
+        if (stillHeld) outcome = await afterLost(req, reader, repo.full_name)
       }
       outcome ??= { kind: 'sent', applied: await readBack(req, reader, repo.full_name, req.op === 'issue.create' ? createText : lastText), before: current }
       // What GitHub holds for the fields that were set, for the page to show.
