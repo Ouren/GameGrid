@@ -283,3 +283,15 @@ describe('links from before one task, one issue', () => {
     expect(v.fields.labels).toMatchObject({ local: [{ name: 'art' }], remote: ['bug'], state: 'conflict' })
   })
 })
+
+describe('an unlinked task: the one button creates the issue', () => {
+  it('with its labels (one made by GitHub), stage and custom field values, and links it', async () => {
+    const w = await world({}, { fields: FIELDS })
+    const label = await create('task-labels', { project: w.project.id, name: 'brand-new' })
+    const t = await create('tasks', { project: w.project.id, title: 'Wall jump', status: 'in-progress', priority: 'high', dueDate: '2026-12-24', labels: [label.id] })
+    expect(await W.sendTask(w.deps, t.id, { repo: w.repoName })).toMatchObject({ kind: 'sent', issue: { number: 2 } })
+    const made = w.repo.issues.find((i) => i.number === 2)!
+    expect(made).toMatchObject({ title: 'Wall jump', labels: ['brand-new'], fields: { '12': 'In Progress', '13': 'High', '15': '2026-12-24' } })
+    expect(await find('task-links', { task: { equals: t.id } })).toHaveLength(1)
+  })
+})

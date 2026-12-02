@@ -282,7 +282,18 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   // The task's labels go too: a label the repository lacks is made by GitHub (the owner's choice).
   const labelDocs = idsOf(task.labels).length ? ((await payload.find({ collection: 'task-labels', where: { id: { in: idsOf(task.labels) } }, limit: 0, depth: 0 } as never)).docs as unknown as Doc[]) : []
   const labels = labelDocs.map((l) => String(l.name))
-  const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees, labels })
+  // And its custom field values (stage, priority, dates, effort, the asset's name), where the tracker has the field and option.
+  const ctx = await contextFor(payload, undefined, conn, task)
+  const custom = (['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const).flatMap((f) => {
+    const v = customToSend(f, task, ctx)
+    return 'none' in v || v.value === null ? [] : [v]
+  })
+  const stage = ctx.defs.stage ? stageOption(ctx.defs.stage, task.status) : null
+  if (stage && ctx.defs.stage) custom.push({ fieldId: ctx.defs.stage.id, value: stage })
+  const outcome = await writer.create(
+    { accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId },
+    { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees, labels, custom },
+  )
   const clear = () => setPendingCreates(payload, conn.id, (list) => list.filter((p) => !same(p)))
 
   if (outcome.kind === 'not_sent') {
