@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { BackLink } from '@/components/app/BackLink'
 import { AssetForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
 import { NoteThread } from '@/components/app/NoteThread'
@@ -63,9 +64,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
     >
       <Stack gap="lg">
       <div>
-        <Link className="gg-link" href="/assets">
-          Back to assets
-        </Link>
+        <BackLink list="/assets" label="Back to assets" />
         <Group gap="sm" mt="xs" wrap="nowrap" align="center">
           <GameIcon name="asset" size={36} />
           <Title order={1} data-testid="asset-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>

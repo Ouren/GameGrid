@@ -7,7 +7,7 @@ import { sql } from '@payloadcms/db-sqlite'
 import { ValidationError, type Payload } from 'payload'
 
 import { rowReader } from '../lib/pagedRows'
-import { getCurrentProfile } from '../profiles'
+import { getCurrentProfile, IN_USE } from '../profiles'
 import { assertSameOrigin } from '../runtime/http'
 import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
 import { mirrorBodyDoc } from './markdownBody'
@@ -18,6 +18,8 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, fold
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
+import { forgetLogins } from './sync/forget'
+import { inTransaction } from '../model/tx'
 import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
 import { resolveMilestone } from './sync/milestones'
 import { contextFor, customToSend, optionsOf, shownLocal, stepName, SYNC_FIELDS, wrongTypeOf, type SyncField } from './sync/hybrid'
@@ -120,7 +122,7 @@ async function parseLoginMap(payload: Payload, v: unknown): Promise<{ login: str
     if (!out.some((x) => x.login.toLowerCase() === (e.login as string).toLowerCase())) out.push({ login: e.login, profile: e.profile as number })
   }
   if (out.length) {
-    const found = await payload.find({ collection: 'profiles', where: { id: { in: out.map((e) => e.profile) } }, limit: 0, pagination: false, depth: 0 })
+    const found = await payload.find({ collection: 'profiles', where: { and: [{ id: { in: out.map((e) => e.profile) } }, IN_USE] }, limit: 0, pagination: false, depth: 0 })
     if (new Set(found.docs.map((d) => Number(d.id))).size !== new Set(out.map((e) => e.profile)).size) throw new HttpError('a profile in loginMap does not exist')
   }
   return out
@@ -208,7 +210,18 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       // Turning on opens main's grant window and waits for the person.
       edits = await setEdits(writeDeps(payload), id, body.edits)
     }
-    if (Object.keys(data).length) await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0 })
+    if (Object.keys(data).length)
+      await inTransaction(payload, async (req) => {
+        if (data.loginMap) {
+          // A login no longer matched, or matched to someone else: what the links last agreed on forgets it, so
+          // the change of match never looks as if the task had taken that person off.
+          const was = ((await payload.findByID({ collection: COLLECTIONS.connections as never, id, depth: 0, req })) as unknown as Doc).loginMap
+          const now = new Map((data.loginMap as { login: string; profile: number }[]).map((e) => [e.login.toLowerCase(), Number(e.profile)]))
+          const changed = (Array.isArray(was) ? (was as { login: string; profile: number }[]) : []).filter((e) => now.get(String(e.login).toLowerCase()) !== Number(e.profile))
+          if (changed.length) await forgetLogins(payload, req, id, changed.map((e) => String(e.login)))
+        }
+        await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0, req })
+      })
     return json({ connection: await connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}), ...(grants ? { addedGranted: grants.granted } : {}) })
   })
 }
@@ -573,7 +586,7 @@ export function handleAssignable(payload: Payload, rawId: string, req: Request):
       assignableCache.set(key, hit)
     }
     const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
-    const profiles = new Map((await payload.find({ collection: 'profiles', where: { id: { in: map.map((e) => e.profile) } }, limit: 0, depth: 0 })).docs.map((p) => [Number(p.id), String((p as { name?: unknown }).name ?? '')]))
+    const profiles = new Map((await payload.find({ collection: 'profiles', where: { and: [{ id: { in: map.map((e) => e.profile) } }, IN_USE] }, limit: 0, depth: 0 })).docs.map((p) => [Number(p.id), String((p as { name?: unknown }).name ?? '')]))
     const byLogin = new Map(map.map((e) => [e.login.toLowerCase(), e.profile]))
     const people = hit.logins.map((login) => {
       const id = byLogin.get(login.toLowerCase())

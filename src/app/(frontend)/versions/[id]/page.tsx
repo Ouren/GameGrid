@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { BackLink } from '@/components/app/BackLink'
 import { CompareAction } from '@/components/app/CompareAction'
 import { VersionForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
@@ -80,9 +81,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
     >
       <Stack gap="lg">
       <div>
-        <Link className="gg-link" href="/versions">
-          Back to versions
-        </Link>
+        <BackLink list="/versions" label="Back to versions" />
         <Group gap="sm" mt="xs" wrap="nowrap">
           <GameIcon name="version" size={40} />
           <Title order={1} data-testid="version-title" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>

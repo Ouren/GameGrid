@@ -28,6 +28,7 @@ import * as migration_20261201_120000_two_way_sync from './20261201_120000_two_w
 import * as migration_20261202_054737_hybrid_tasks from './20261202_054737_hybrid_tasks';
 import * as migration_20261202_150000_task_steps from './20261202_150000_task_steps';
 import * as migration_20261202_160000_milestone_remote from './20261202_160000_milestone_remote';
+import * as migration_20261202_230000_profiles_deleted from './20261202_230000_profiles_deleted';
 
 export const migrations = [
   {
@@ -179,5 +180,10 @@ export const migrations = [
     up: migration_20261202_160000_milestone_remote.up,
     down: migration_20261202_160000_milestone_remote.down,
     name: '20261202_160000_milestone_remote',
+  },
+  {
+    up: migration_20261202_230000_profiles_deleted.up,
+    down: migration_20261202_230000_profiles_deleted.down,
+    name: '20261202_230000_profiles_deleted',
   },
 ];

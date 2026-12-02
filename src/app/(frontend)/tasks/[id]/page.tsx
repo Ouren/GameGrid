@@ -1,9 +1,9 @@
 import { Group, Stack, Text, Title } from '@mantine/core'
-import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { BackLink } from '@/components/app/BackLink'
 import { CopyText } from '@/components/app/CopyText'
 import { GameIcon } from '@/components/app/GameIcon'
 import { NoteThread } from '@/components/app/NoteThread'
@@ -85,9 +85,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
     >
       <Stack gap="md">
         <div>
-          <Link className="gg-link" href="/tasks">
-            Back to tasks
-          </Link>
+          <BackLink list="/tasks" label="Back to tasks" />
           <Group gap="sm" mt="xs" align="center">
             <GameIcon name="tasks" size={32} />
             <Title order={1} data-testid="task-heading" style={{ overflowWrap: 'anywhere' }}>

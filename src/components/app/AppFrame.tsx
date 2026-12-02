@@ -1,12 +1,13 @@
 'use client'
 
-import { NavLink, Text, Title } from '@mantine/core'
+import { Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import React from 'react'
 
-import { GameIcon, type GameIconName } from './GameIcon'
+import { type GameIconName } from './GameIcon'
 import { Mark, Wordmark } from './Logo'
+import { NavItemLink } from './NavItemLink'
 import { ProfileFoot, ProfileGate } from './ProfileGate'
 import { ProjectSelector } from './ProjectSelector'
 import { useShellPauseGuard, useUserActivity } from './runtimeActivity'
@@ -68,7 +69,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   if (pathname.startsWith('/posters/')) return <>{children}</>
 
   const link = (n: NavItem) => (
-    <NavLink key={n.href} className="gg-navlink" component={Link} href={n.href} label={n.label} title={n.hint} leftSection={<GameIcon name={n.icon} size={18} />} active={active(n.href)} aria-current={active(n.href) ? 'page' : undefined} />
+    <NavItemLink key={n.href} href={n.href} label={n.label} hint={n.hint} icon={n.icon} on={active(n.href)} />
   )
 
   const nav = (

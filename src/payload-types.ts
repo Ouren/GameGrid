@@ -322,6 +322,7 @@ export interface Profile {
     | number
     | boolean
     | null;
+  deletedAt?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1304,6 +1305,7 @@ export interface ProfilesSelect<T extends boolean = true> {
   color?: T;
   preferences?: T;
   recentItems?: T;
+  deletedAt?: T;
   updatedAt?: T;
   createdAt?: T;
 }
