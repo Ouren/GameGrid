@@ -8,6 +8,7 @@ import { z } from 'zod'
 
 import { DEFAULT_ACCOUNT_ID, RESPONSE_HEADERS } from '../github/broker'
 import type { BrokerRequest, BrokerResponse, GitHubAccount, GitHubBroker, SignInPoll, SignInStart } from '../github/broker'
+import { ISSUE_FIELDS_API_VERSION } from '../github/issueFields'
 import { GitHubError } from '../github/types'
 import type { AccountStore, AccountTokens, StoredAccount } from './githubAccountStore'
 import type { ClientIdSetting } from './githubClientId'
@@ -34,6 +35,9 @@ const ROUTES = [
   `${REPO}(?:/(?:commits|issues|pulls|labels|milestones|assignees))?`,
   `${REPO}/issues/comments`,
   `${REPO}/issues/\\d+(?:/comments)?`,
+  // Issue Fields (API version 2026-03-10): the owner's definitions and one issue's values. Reads only.
+  '/user/issue-fields',
+  `${REPO}/issues/\\d+/issue-field-values`,
 ].map((r) => new RegExp(`^${r}$`))
 
 const deviceCodeSchema = z.object({
@@ -380,7 +384,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     const send = async (accessToken: string) => {
       const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
+        'X-GitHub-Api-Version': /\/issue-field/.test(url.pathname) ? ISSUE_FIELDS_API_VERSION : '2022-11-28',
         'User-Agent': 'GameGrid',
         Authorization: `Bearer ${accessToken}`,
       }

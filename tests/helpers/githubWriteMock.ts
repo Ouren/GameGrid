@@ -28,7 +28,17 @@ export interface WIssue {
   assignees: string[]
   pull?: boolean
   locked?: boolean
+  /** Issue Field values by field id. */
+  fields?: Record<string, string | number>
 }
+
+/** The owner's Issue Field definitions, as the (unverified) real API is believed to list them. */
+export const FIELD_DEFS = [
+  { id: 11, name: 'Asset', data_type: 'text' },
+  { id: 12, name: 'Priority', data_type: 'single_select', options: [{ id: 1, name: 'Low' }, { id: 2, name: 'High' }] },
+  { id: 13, name: 'Due date', data_type: 'date' },
+  { id: 14, name: 'Effort', data_type: 'number' },
+]
 
 export interface Seen {
   method: string
@@ -55,6 +65,8 @@ export function createWriteGithub() {
       { number: 4, title: 'Beta' },
     ],
     issues: [] as WIssue[],
+    /** false: the owner has no issue fields, so a create's field values are dropped. */
+    fieldsEnabled: true,
   }
   const issue = (n: number, extra: Partial<WIssue> = {}): WIssue => ({
     number: n,
@@ -100,6 +112,7 @@ export function createWriteGithub() {
     const list = <T>(all: T[]) => json(all.slice((page - 1) * 100, page * 100))
     // A token refresh: the broker asks GitHub's sign-in host, which the mock answers too.
     if (r.path === '/login/oauth/access_token') return json({ access_token: 'new-access-value', refresh_token: 'new-refresh-value', expires_in: 28800, refresh_token_expires_in: 15897600 })
+    if (r.path === '/user/issue-fields') return json(FIELD_DEFS)
     if (r.path === '/user') return json(user)
     if (r.path === '/user/installations') return json({ installations: [{ account: { login: repo.fullName.split('/')[0] }, permissions: { issues: 'write' } }] })
     if (r.path === `/repositories/${repo.id}`) return json(repoShape())
@@ -119,9 +132,39 @@ export function createWriteGithub() {
         assignees: repo.push ? ((sent.assignees as string[]) ?? []) : [],
         milestone: repo.push ? ((sent.milestone as number) ?? null) : null,
       })
+      // Field values on a create are dropped silently when the owner has no issue fields.
+      if (repo.fieldsEnabled && Array.isArray(sent.issue_field_values)) made.fields = Object.fromEntries((sent.issue_field_values as { field_id: number; value: string | number }[]).map((x) => [String(x.field_id), x.value]))
       for (const n of made.labels) if (!repo.labels.includes(n)) repo.labels.push(n)
       repo.issues.push(made)
       return json(shape(made), { status: 201 })
+    }
+    const fv = /^issues\/(\d+)\/issue-field-values(?:\/(\d+))?$/.exec(rest)
+    const fvIssue = fv && repo.issues.find((i) => i.number === Number(fv[1]))
+    if (fv) {
+      if (!fvIssue) return notFound()
+      const held = (fvIssue.fields ??= {})
+      if (r.method === 'GET') {
+        return json(
+          Object.entries(held).map(([id, value]) => {
+            const def = FIELD_DEFS.find((d) => d.id === Number(id))!
+            return def.data_type === 'single_select' ? { issue_field_id: Number(id), data_type: def.data_type, single_select_option: { name: value } } : { issue_field_id: Number(id), data_type: def.data_type, value }
+          }),
+        )
+      }
+      if (!repo.push) return json({ message: 'Forbidden' }, { status: 403 })
+      if (r.method === 'PUT') {
+        // The whole set is replaced, as a PUT does.
+        const next: Record<string, string | number> = {}
+        for (const x of (sent.issue_field_values as { field_id: number; value: string | number }[]) ?? []) next[String(x.field_id)] = x.value
+        fvIssue.fields = next
+        return json([])
+      }
+      if (r.method === 'DELETE' && fv[2]) {
+        if (!(fv[2] in held)) return notFound()
+        delete held[fv[2]]
+        return new Response(null, { status: 204 })
+      }
+      return notFound()
     }
     const m = /^issues\/(\d+)(?:\/(labels|assignees)(?:\/([^/]+))?)?$/.exec(rest)
     const found = m && repo.issues.find((i) => i.number === Number(m[1]))

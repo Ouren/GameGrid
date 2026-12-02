@@ -19,6 +19,8 @@ import { z } from 'zod'
 import { GitHubError } from '../github/types'
 import { envelope, envelopeHash, fieldOf, matchesExpected, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
 import type { Applied, FieldValue, GitHubWriterLike, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
+import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValues, planFields } from '../github/issueFields'
+import type { FieldChange, FieldDef, FieldPlan, FieldScalar, FieldSet } from '../github/issueFields'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type WriterSession } from './githubBroker'
 import type { WriteAudit } from './githubWriteAudit'
 import { API, exchange, fillRoute, parseJson } from './githubWriteExchange'
@@ -43,8 +45,8 @@ export type ContentCheck = (request: WriteRequest) => Promise<{ ok: true; warnin
 
 /** Until the real checks exist, nothing with text or a label name can be sent. */
 export const refuseAllContent: ContentCheck = async ({ args }) => {
-  const a = args as { title?: unknown; body?: unknown; label?: unknown; labels?: unknown[]; labelsAdd?: unknown[]; labelsRemove?: unknown[] }
-  const plain = a.title === undefined && a.body === undefined && a.label === undefined && !a.labels?.length && !a.labelsAdd?.length && !a.labelsRemove?.length
+  const a = args as { title?: unknown; body?: unknown; label?: unknown; labels?: unknown[]; labelsAdd?: unknown[]; labelsRemove?: unknown[]; fields?: { value: unknown }[] }
+  const plain = a.title === undefined && a.body === undefined && a.label === undefined && !a.labels?.length && !a.labelsAdd?.length && !a.labelsRemove?.length && !a.fields?.some((f) => typeof f.value === 'string')
   return plain ? { ok: true, warnings: [] } : { ok: false }
 }
 
@@ -73,6 +75,8 @@ export interface WriteView {
   newLabels?: string[]
   /** For an update that sets a milestone: its title as main read it. */
   milestoneTitle?: string
+  /** The Issue Field values the write sets: the field's name, what it holds now, and the new value. */
+  fieldChanges?: FieldChange[]
   warnings: string[]
   envelope: string
 }
@@ -125,7 +129,7 @@ export interface GithubWriter extends GitHubWriterLike {
 
 type Args = Record<string, unknown>
 interface Route {
-  method: 'POST' | 'PATCH' | 'DELETE'
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   path: string
   /** Fields are picked by name: only what the operation is for is ever sent. */
   body?(a: Args): Record<string, unknown>
@@ -157,14 +161,37 @@ interface Call {
   body?: Record<string, unknown>
   /** A 404 here means what was asked is already so (a label that is gone). */
   goneIsDone?: boolean
+  /** Another API version than the default, for the issue-field routes. */
+  version?: string
+  /** A create's second step: the path names the new issue, known only from the first answer. */
+  afterCreate?: boolean
+}
+
+/** The calls that set Issue Field values: the whole set in one PUT, and a DELETE only to clear a field. */
+function fieldCalls(plan: FieldPlan | undefined, afterCreate: boolean): Call[] {
+  if (!plan) return []
+  const path = `${ISSUE}/issue-field-values`
+  const calls: Call[] = []
+  if (plan.put) calls.push({ method: 'PUT', path, body: { issue_field_values: plan.put }, version: ISSUE_FIELDS_API_VERSION, afterCreate })
+  for (const id of plan.clears) calls.push({ method: 'DELETE', path: `${path}/{label}`, label: String(id), goneIsDone: true, version: ISSUE_FIELDS_API_VERSION, afterCreate })
+  return calls
 }
 
 /** The calls of a write, in order. An update goes fields first, then labels, then people. */
-function callsFor(req: WriteRequest): Call[] {
+function callsFor(req: WriteRequest, plan?: FieldPlan): Call[] {
   if (req.op !== 'issue.update') {
     const route = ROUTES[req.op]
     const a = argsOf(req)
-    return [{ method: route.method, path: route.path, label: String(a.label ?? ''), body: route.body?.(a) }]
+    // A create carries its field values in the same call (GitHub drops them silently when the owner has no issue fields: main reads them back).
+    const withFields = req.op === 'issue.create' && plan?.put
+    const first: Call = {
+      method: route.method,
+      path: route.path,
+      label: String(a.label ?? ''),
+      body: withFields ? { ...route.body?.(a), issue_field_values: plan.put } : route.body?.(a),
+      ...(withFields ? { version: ISSUE_FIELDS_API_VERSION } : {}),
+    }
+    return [first]
   }
   const u = req.args as WriteArgs<'issue.update'>
   const fields: Record<string, unknown> = {}
@@ -181,11 +208,13 @@ function callsFor(req: WriteRequest): Call[] {
   for (const label of u.labelsRemove) calls.push({ method: 'DELETE', path: ISSUE + '/labels/{label}', label, goneIsDone: true })
   if (u.assigneesAdd.length) calls.push({ method: 'POST', path: ISSUE + '/assignees', body: { assignees: u.assigneesAdd } })
   if (u.assigneesRemove.length) calls.push({ method: 'DELETE', path: ISSUE + '/assignees', body: { assignees: u.assigneesRemove } })
+  // The least certain calls go last: if they fail, everything before them has landed and main reads what is there.
+  calls.push(...fieldCalls(plan, false))
   return calls
 }
 
 /** The fields an update changes, as GitHub holds them now. */
-function snapshotOf(a: WriteArgs<'issue.update'>, issue: Issue): IssueSnapshot {
+function snapshotOf(a: WriteArgs<'issue.update'>, issue: Issue, values?: Record<string, FieldScalar>): IssueSnapshot {
   const s: IssueSnapshot = {}
   for (const f of updatedFields(a)) {
     if (f === 'title') s.title = issue.title
@@ -194,6 +223,7 @@ function snapshotOf(a: WriteArgs<'issue.update'>, issue: Issue): IssueSnapshot {
     else if (f === 'milestone') s.milestone = issue.milestone?.title ?? null
     else if (f === 'labels') s.labels = issue.labels.map((l) => l.name)
     else if (f === 'assignees') s.assignees = issue.assignees.map((p) => p.login)
+    else if (f === 'fields' && values) s.fields = Object.fromEntries((a.fields ?? []).map((x) => [String(x.fieldId), values[String(x.fieldId)] ?? null]))
   }
   return s
 }
@@ -370,9 +400,9 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
   // ---------------------------------------------------------------- reading GitHub
 
-  const headers = (token: string): Record<string, string> => ({
+  const headers = (token: string, version = '2022-11-28'): Record<string, string> => ({
     Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
+    'X-GitHub-Api-Version': version,
     'User-Agent': 'GameGrid',
     Authorization: `Bearer ${token}`,
   })
@@ -405,9 +435,9 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   /** One of main's own GETs. A failure to read means nothing was sent. */
-  async function get(accountId: string, token: string, template: string, values: Record<string, string | number> = {}, query = '') {
+  async function get(accountId: string, token: string, template: string, values: Record<string, string | number> = {}, query = '', version?: string) {
     const url = fillRoute(template, values)
-    const out = await exchange(exchangeDeps, url.href + query, { method: 'GET', headers: headers(token) })
+    const out = await exchange(exchangeDeps, url.href + query, { method: 'GET', headers: headers(token, version) })
     if (out.phase !== 'response') throw stop('offline')
     if (out.status === 401) throw new Unauthorized(token)
     const until = limitedUntil(out.status, out.headers, out.text)
@@ -486,6 +516,24 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   // ---------------------------------------------------------------- who is writing
+
+  /** The owner's Issue Field definitions. Unreadable or unfamiliar: nothing is sent. */
+  async function readDefs(accountId: string, token: string): Promise<Map<number, FieldDef>> {
+    const res = await get(accountId, token, '/user/issue-fields', {}, '?per_page=100', ISSUE_FIELDS_API_VERSION)
+    if (res.status !== 200) throw readFailure(res.status, 'invalid')
+    const defs = parseDefs(res.json)
+    if (!defs) throw stop('invalid')
+    return defs
+  }
+
+  /** An issue's Issue Field values, by field id. */
+  async function readFieldValues(accountId: string, token: string, fullName: string, number: number): Promise<Record<string, FieldScalar>> {
+    const res = await get(accountId, token, `${ISSUE}/issue-field-values`, { ...repoValues(fullName), number }, '?per_page=100', ISSUE_FIELDS_API_VERSION)
+    if (res.status !== 200) throw readFailure(res.status, 'invalid')
+    const values = parseValues(res.json)
+    if (!values) throw stop('invalid')
+    return values
+  }
 
   /** A token that works for the current sign-in, and the user id GitHub gave that sign-in. */
   async function authenticate(accountId: string): Promise<{ session: WriterSession; userId: number }> {
@@ -566,11 +614,19 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     const issue = a.number === undefined ? null : await readIssue(accountId, token, repo.full_name, a.number)
     let current: FieldValue | IssueSnapshot | null
     let milestoneTitle: string | undefined
+    // Issue Field values: main reads the owner's definitions and the issue's values, and checks every id, option and kind.
+    let plan: FieldPlan | undefined
+    let fieldValues: Record<string, FieldScalar> | undefined
+    const sets = (req.args as { fields?: FieldSet[] }).fields ?? []
+    if (sets.length) {
+      const defs = await readDefs(accountId, token)
+      fieldValues = op === 'issue.create' ? {} : await readFieldValues(accountId, token, repo.full_name, a.number as number)
+      plan = planFields(defs, fieldValues, sets)
+      if (!plan) throw stop('invalid')
+    }
     if (op === 'issue.update') {
       const u = req.args as WriteArgs<'issue.update'>
-      if (u.fields?.length) throw stop('invalid') // Issue Field values are not built yet
-      if (callsFor(req).length === 0) throw stop('invalid') // nothing to send
-      current = snapshotOf(u, issue!)
+      current = snapshotOf(u, issue!, fieldValues)
       if (!matchesSnapshot(u, (req.expected as { snapshot: IssueSnapshot }).snapshot, current)) throw new Stop({ kind: 'conflict', current })
       if (typeof u.milestone === 'number') milestoneTitle = await milestoneTitleOf(accountId, token, repo.full_name, u.milestone)
     } else {
@@ -587,8 +643,9 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       const wanted = op === 'issue.create' ? (a.labels as string[]) : (a.labelsAdd as string[])
       if (wanted.length) newLabels = await missingLabels(accountId, token, repo.full_name, wanted)
     }
+    if (op === 'issue.update' && callsFor(req, plan).length === 0) throw stop('invalid') // nothing to send
     if (!auth.session.sameSignIn()) throw stop('signed-out')
-    return { repo, issue, current, newLabels, milestoneTitle }
+    return { repo, issue, current, newLabels, milestoneTitle, plan }
   }
 
   // ---------------------------------------------------------------- the window
@@ -660,7 +717,8 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     try {
       if (number !== undefined && auth.session.sameSignIn()) {
         const issue = await readIssue(req.accountId, auth.session.accessToken, fullName, number)
-        const current = req.op === 'issue.update' ? snapshotOf(req.args as WriteArgs<'issue.update'>, issue) : fieldFrom(req.op, issue)
+        const values = (req.args as { fields?: unknown[] }).fields?.length ? await readFieldValues(req.accountId, auth.session.accessToken, fullName, number).catch(() => undefined) : undefined
+        const current = req.op === 'issue.update' ? snapshotOf(req.args as WriteArgs<'issue.update'>, issue, values) : fieldFrom(req.op, issue)
         if (current) return { kind: 'unknown', current }
       }
     } catch {
@@ -723,7 +781,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   async function send(job: Active, req: WriteRequest, shown: string, auth: Auth): Promise<WriteOutcome> {
     // What the window showed is what is sent, as the same user.
     if (envelope(req, { apiBase, accountUserId: auth.userId }) !== shown) throw stop('signed-out')
-    const { repo, issue, current } = await look(job, req, auth)
+    const { repo, issue, current, plan } = await look(job, req, auth)
 
     // From here to the fetch nothing is awaited.
     const a = argsOf(req)
@@ -731,10 +789,11 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     if (!auth.session.sameSignIn() || !auth.session.isCurrent()) throw stop('signed-out')
     const waiting = owedWait(req.accountId)
     if (waiting) throw new Stop(waiting)
-    const calls = callsFor(req)
+    const calls = callsFor(req, plan)
     const planned = calls.map((c) => ({
       c,
-      url: fillRoute(c.path, { ...repoValues(repo.full_name), number: a.number ?? '', label: c.label ?? '' }),
+      // A create's field calls name the new issue, known from the first answer.
+      url: c.afterCreate ? undefined : fillRoute(c.path, { ...repoValues(repo.full_name), number: a.number ?? '', label: c.label ?? '' }),
       body: c.body ? JSON.stringify(c.body) : undefined,
     }))
     try {
@@ -747,17 +806,27 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     let token = auth.session.accessToken
     // Whoever reads back after a mid-update renewal must use the renewed token.
     let reader: Auth = auth
-    const fetchCall = (p: (typeof planned)[number]) =>
-      exchange(exchangeDeps, p.url.href, { method: p.c.method, headers: { ...headers(token), ...(p.body ? { 'Content-Type': 'application/json' } : {}) }, body: p.body })
+    const fetchCall = (p: (typeof planned)[number], url: URL) =>
+      exchange(exchangeDeps, url.href, { method: p.c.method, headers: { ...headers(token, p.c.version), ...(p.body ? { 'Content-Type': 'application/json' } : {}) }, body: p.body })
 
     let outcome: WriteOutcome | undefined
     let lastText: string | undefined
+    let createText: string | undefined
+    let created: number | undefined
+    // After a create, a lost field call leaves an issue that exists: sent, with the fields not confirmed.
+    const lost = async (i: number): Promise<WriteOutcome> =>
+      req.op === 'issue.create' && i > 0 ? { kind: 'sent', applied: { ...(await readBack(req, reader, repo.full_name, createText)), fieldsUnsent: true }, before: null } : afterLost(req, reader, repo.full_name)
     try {
       for (let i = 0; i < planned.length && !outcome; i++) {
         const p = planned[i]!
         // The calls of one confirmed update go one after another, with a gap between them.
         if (i > 0) await sleep(STEP_GAP_MS)
-        let res = await fetchCall(p)
+        const url = p.url ?? (created === undefined ? undefined : fillRoute(p.c.path, { ...repoValues(repo.full_name), number: created, label: p.c.label ?? '' }))
+        if (!url) {
+          outcome = await lost(i) // the first answer did not name the new issue
+          break
+        }
+        let res = await fetchCall(p, url)
         if (res.phase === 'response' && res.status === 401) {
           if (i === 0) {
             job.sending = false
@@ -768,16 +837,22 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           const refreshed = await port.refresh(req.accountId, token)
           const session = refreshed === 'ok' ? await port.session(req.accountId) : null
           if (!session || !auth.session.sameSignIn()) {
-            outcome = await afterLost(req, reader, repo.full_name)
+            outcome = await lost(i)
             break
           }
           token = session.accessToken
           reader = { ...auth, session }
-          res = await fetchCall(p)
+          res = await fetchCall(p, url)
         }
-        if (res.phase === 'not_sent') outcome = i === 0 ? notSent('offline') : await afterLost(req, reader, repo.full_name)
-        else if (res.phase === 'unknown') outcome = await afterLost(req, reader, repo.full_name)
-        else if (res.status >= 200 && res.status < 300) lastText = res.text
+        if (res.phase === 'not_sent') outcome = i === 0 ? notSent('offline') : await lost(i)
+        else if (res.phase === 'unknown') outcome = await lost(i)
+        else if (res.status >= 200 && res.status < 300) {
+          lastText = res.text
+          if (i === 0 && req.op === 'issue.create') {
+            createText = res.text
+            created = issueSchema.safeParse(parseJson(res.text)).data?.number
+          }
+        }
         // A label already gone is what was asked, whichever call it is.
         else if (res.status === 404 && p.c.goneIsDone) {
           // nothing to do: the next call goes on
@@ -787,10 +862,23 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           const until = limitedUntil(res.status, res.headers, res.text)
           if (until !== undefined) rateLimited(req.accountId, until)
           // Anything but a success after the first call is unknown: something landed.
-          outcome = await afterLost(req, reader, repo.full_name)
+          outcome = await lost(i)
         }
       }
-      outcome ??= { kind: 'sent', applied: await readBack(req, reader, repo.full_name, lastText), before: current }
+      outcome ??= { kind: 'sent', applied: await readBack(req, reader, repo.full_name, req.op === 'issue.create' ? createText : lastText), before: current }
+      // What GitHub holds for the fields that were set, for the page to show.
+      const setIds = (req.args as { fields?: FieldSet[] }).fields ?? []
+      if (outcome.kind === 'sent' && setIds.length && !outcome.applied.fieldsUnsent && outcome.applied.number !== undefined && reader.session.sameSignIn()) {
+        try {
+          const values = await readFieldValues(req.accountId, reader.session.accessToken, repo.full_name, outcome.applied.number)
+          outcome.applied.fields = Object.fromEntries(setIds.map((x) => [String(x.fieldId), values[String(x.fieldId)] ?? null]))
+          // GitHub drops a create's field values silently when the owner has no issue fields: a value not there is not set.
+          if (req.op === 'issue.create' && setIds.some((x) => x.value !== null && values[String(x.fieldId)] !== x.value)) outcome.applied.fieldsUnsent = true
+        } catch {
+          // sent all the same; the page reads for itself
+          if (req.op === 'issue.create') outcome.applied.fieldsUnsent = true
+        }
+      }
     } catch (e) {
       if (e instanceof Unauthorized && !job.sending) throw e
       outcome = { kind: 'unknown' } // once a fetch has started, never "not sent" by accident
@@ -843,7 +931,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     if (checked.ok !== true) return notSent('invalid')
 
     const view = await signedIn(job, async (auth): Promise<WriteView> => {
-      const { repo, issue, current, newLabels, milestoneTitle } = await look(job, req, auth)
+      const { repo, issue, current, newLabels, milestoneTitle, plan } = await look(job, req, auth)
       const res = await get(accountId, auth.session.accessToken, '/user')
       const user = userSchema.safeParse(res.json)
       if (!user.success) throw readFailure(res.status)
@@ -859,6 +947,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         current,
         newLabels,
         ...(milestoneTitle !== undefined ? { milestoneTitle } : {}),
+        ...(plan ? { fieldChanges: plan.changes } : {}),
         newToGameGrid: issue !== null && !seen.some((x) => x.accountId === accountId && x.repoId === a.repoId && x.number === issue.number),
         warnings: checked.warnings,
         envelope: envelope(req, { apiBase, accountUserId: auth.userId }),

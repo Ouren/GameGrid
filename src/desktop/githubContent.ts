@@ -115,9 +115,11 @@ function markdownAllowed(markdown: string, w: Warnings): boolean {
 /** The check on one write's text. Anything it can't check is refused. */
 export function checkContent(request: WriteRequest): ContentResult {
   try {
-    const args = request.args as { title?: string; body?: string; label?: string; labels?: string[]; labelsAdd?: string[]; labelsRemove?: string[] }
+    const args = request.args as { title?: string; body?: string; label?: string; labels?: string[]; labelsAdd?: string[]; labelsRemove?: string[]; fields?: { value: unknown }[] }
     const w = new Warnings()
-    for (const plain of [args.title, args.label, ...(args.labels ?? []), ...(args.labelsAdd ?? []), ...(args.labelsRemove ?? [])]) {
+    // An Issue Field's text value (an Asset's name) is plain text like a label; main checks the rest against the definitions.
+    const fieldTexts = (args.fields ?? []).map((f) => f.value).filter((v): v is string => typeof v === 'string')
+    for (const plain of [args.title, args.label, ...(args.labels ?? []), ...(args.labelsAdd ?? []), ...(args.labelsRemove ?? []), ...fieldTexts]) {
       if (plain === undefined) continue
       if (hides(plain)) return { ok: false }
       pathWarning(plain, w)
