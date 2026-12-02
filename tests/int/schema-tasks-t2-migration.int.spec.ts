@@ -16,6 +16,7 @@ import { down as errorKindDown, up as errorKindUp } from '@/migrations/20261126_
 import { down as bodyDocDown, up as bodyDocUp } from '@/migrations/20261126_065515_remote_items_body_doc'
 import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
 import { down as hybridDown, up as hybridUp } from '@/migrations/20261202_054737_hybrid_tasks'
+import { down as stepsDown, up as stepsUp } from '@/migrations/20261202_150000_task_steps'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -195,6 +196,7 @@ describe('the tasks_t2 migration', () => {
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
     // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(stepsDown)
     await migrate(hybridDown)
     await migrate(twoWayDown)
     await migrate(bodyDocDown)
@@ -236,8 +238,8 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp]
-    const allDown = [hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
+    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp, stepsUp]
+    const allDown = [stepsDown, hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
     for (const [steps, check] of [[allUp, atT2], [allDown, atT1], [allUp, atT2]] as const) {
       for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)
@@ -333,4 +335,21 @@ describe('recomputing the commit refs', () => {
     await migrate(refsUp)
     expect(await refs()).toEqual(cases.map((c) => c[2]))
   }, 90_000)
+})
+
+describe('the task_steps migration', () => {
+  it('rolls back with every status one the earlier schema accepts, and goes up again', async () => {
+    const project = (await create('projects', { name: 'steps' })).id
+    const ids: Record<string, number> = {}
+    for (const status of ['backlog', 'todo', 'in-progress', 'in-review', 'blocked', 'done', 'cancelled']) ids[status] = (await create('tasks', { project, title: status, status })).id
+    await migrate(stepsDown)
+    const now = async () => Object.fromEntries((await db().all<{ id: number; status: string }>(sql`SELECT id, status FROM tasks WHERE project_id = ${project}`)).map((t) => [t.id, t.status]))
+    const after = await now()
+    expect(Object.fromEntries(Object.entries(ids).map(([s, id]) => [s, after[id]]))).toEqual({
+      backlog: 'todo', todo: 'todo', 'in-progress': 'in-progress', 'in-review': 'in-progress', blocked: 'blocked', done: 'done', cancelled: 'cancelled',
+    })
+    expect(await columns('remote_items')).not.toContain('status_name')
+    await migrate(stepsUp)
+    expect(await columns('remote_items')).toContain('status_name')
+  })
 })

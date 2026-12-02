@@ -94,6 +94,10 @@ export const RemoteItems: CollectionConfig = {
      * value text, a number, a date or an option name. Read for linked items only; null when not read.
      */
     { name: 'fieldValues', type: 'json' },
+    /** The tracker's built-in status of the item, by name; null when it has none or it wasn't read. */
+    { name: 'statusName', type: 'text' },
+    /** That status's category, as the tracker names it (backlog, planned, started…). */
+    { name: 'statusCategory', type: 'text' },
     { name: 'url', type: 'text' },
     { name: 'remoteUpdatedAt', type: 'text' },
     { name: 'missing', type: 'checkbox', defaultValue: false },

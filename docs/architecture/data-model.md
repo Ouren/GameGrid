@@ -68,7 +68,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 - Kept in `src/migrations/`, named `YYYYMMDD_HHMMSS_<name>.ts`. Generated ones have a matching `.json` drizzle snapshot. Hand-written ones have none: `20261125_050000_source_project_backfill`, `20261125_070000_task_assignees_from_owner`, `20261125_080000_task_search` (FTS5 trigram table and triggers), `20261126_012300_commit_refs_ggt`.
 - `push: false`: dev, tests and the packaged app all build the schema from the same migrations. A new one is made with `npm run payload -- migrate:create <name>` (comment in `payload.config.ts`) and must be added to `src/migrations/index.ts`.
 - They run in order at every start, in `onInit`, after `reportFailedCommits()`, so a failed COMMIT stops the run instead of logging "Migrated".
-- The list (25): initial, files, model, analysis, git_profiles, review_publish, notes_author, field_definitions_order, file_events_history, audits, audit_run_stale, files_naming_columns, audit_runs_status_index, audit_run_chunks, source_project_backfill, tasks_t1, task_ref, task_assignees_from_owner, task_search, tasks_t2, commit_refs_ggt, task_links_item_unique, task_links_error_kind, remote_items_body_doc, git_scan_failure (adds `git_repos.scan_failure`).
+- The list (the first 25): initial, files, model, analysis, git_profiles, review_publish, notes_author, field_definitions_order, file_events_history, audits, audit_run_stale, files_naming_columns, audit_runs_status_index, audit_run_chunks, source_project_backfill, tasks_t1, task_ref, task_assignees_from_owner, task_search, tasks_t2, commit_refs_ggt, task_links_item_unique, task_links_error_kind, remote_items_body_doc, git_scan_failure (adds `git_repos.scan_failure`).
 
 ## Invariants and limits
 
