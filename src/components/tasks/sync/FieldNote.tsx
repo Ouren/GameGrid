@@ -2,6 +2,7 @@
 
 import React from 'react'
 
+import { localNoteText } from './syncView'
 import type { FieldSync } from './syncView'
 
 /**
@@ -15,7 +16,7 @@ export function FieldNote({ field, label, sync, onUndo, onKeepMine, onUseTheirs 
   if (sync.state === 'local') {
     return (
       <p className="gg-fnote" data-testid={`note-${field}`} data-state="local">
-        Stays in GameGrid.
+        {localNoteText(label, sync.note)}
       </p>
     )
   }

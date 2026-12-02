@@ -2,50 +2,51 @@
 
 /**
  * One task's standing against its tracker, shared by everything on the task page: the fields' notes, the
- * header, the floating Send button. It reads GET /runtime/tasks/:id/github (the issue, and `sync`: the
- * fields not in step), and does the two things a person can do about them: Send (one confirmation in main's
- * window for every unsent change, or a create for an unlinked task) and Resolve (one conflicting field).
- * Nothing is ever sent by itself: not on reconnect, not after an edit. Only the Send button sends.
+ * header, the floating Send button. It reads GET /runtime/tasks/:id/github (the issue, and `sync`: every
+ * synced field with its value here and there, what is pending and what is in conflict), and does the two
+ * things a person can do about them: Send (one confirmation in main's window for every pending change, or
+ * a create for a task not linked yet) and Resolve (one conflicting field). Nothing is ever sent by itself:
+ * not on reconnect, not after an edit. Only the Send button sends.
  */
 import { NativeSelect, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { apiSend } from '@/components/app/taskApi'
-import type { HybridField, HybridSyncView, SendAnswer } from '@/tasks/sync/screenTypes'
+import type { HybridField, SendAnswer, TaskSyncView } from '@/tasks/sync/screenTypes'
 
 import { CreatedNotLinked, MayExist } from '../github/writeParts'
 import { cannotWriteText, sendFailText } from '../github/writeText'
-import type { CreateWrites, TaskConnection, TaskGithubData } from '../github/githubTasksView'
+import type { TaskConnection, TaskGithubData } from '../github/githubTasksView'
 import { SendButton } from './SendButton'
-import { fieldSyncs, heldText, pendingAndConflicts } from './syncView'
+import { fieldSyncs, heldText } from './syncView'
 import type { FieldKey, FieldSync, SendPhase, SendView } from './syncView'
 
-type CloseAs = 'completed' | 'not_planned'
+type CreatePending = NonNullable<NonNullable<TaskSyncView['create']>['pending']>
 
 interface TaskSyncValue {
   /** undefined while loading, null when it could not be read. */
   data: TaskGithubData | null | undefined
   connections: TaskConnection[]
-  sync: HybridSyncView | null
+  sync: TaskSyncView | null
   linked: boolean
   /** How each page field stands against the tracker (only the fields not in step). */
   notes: Partial<Record<FieldKey, FieldSync>>
   /** The floating button's view, or null when the task has no tracker to send to. */
   view: SendView | null
   notice: string | null
-  closeAs: CloseAs
-  setCloseAs: (v: CloseAs) => void
   repo: string
   setRepo: (v: string) => void
   repos: string[]
-  createPending: CreateWrites['createPending']
+  createPending: CreatePending | null
   send: (anyway?: boolean) => Promise<void>
   resolve: (field: HybridField, choice: 'mine' | 'theirs') => Promise<void>
   /** Read the issue and its sync state again (after a save, a send, a link). */
   reload: () => Promise<void>
-  /** Whether the description may be edited here, or must be edited on GitHub. */
-  bodyEditable: HybridSyncView['bodyEditable'] | null
+  /** Why the description cannot be edited here, or null when it can. */
+  bodyLocked: 'does-not-round-trip' | 'cut' | 'not-read-yet' | null
+  /** The tracker's option names for a select field (Priority, Effort), when it has them. */
+  optionsOf: (field: HybridField) => string[] | undefined
   waiting: boolean
 }
 
@@ -68,8 +69,9 @@ async function getJson<T>(url: string): Promise<T | null> {
 
 const SENT_SHOWN_MS = 4000
 const POLL_MS = 30_000
+const BODY_WHY = ['does-not-round-trip', 'cut', 'not-read-yet'] as const
 
-export function TaskSyncProvider({ taskId, projectId, status, children }: { taskId: number; projectId: number; /** The task's saved status: a Done task is closed on GitHub, as completed or as won't do. */ status: string; children: React.ReactNode }) {
+export function TaskSyncProvider({ taskId, projectId, children }: { taskId: number; projectId: number; children: React.ReactNode }) {
   const router = useRouter()
   const [data, setData] = useState<TaskGithubData | null | undefined>(undefined)
   const [connections, setConnections] = useState<TaskConnection[]>([])
@@ -77,7 +79,6 @@ export function TaskSyncProvider({ taskId, projectId, status, children }: { task
   const [error, setError] = useState<string | undefined>(undefined)
   const [sentCount, setSentCount] = useState<number | undefined>(undefined)
   const [notice, setNotice] = useState<string | null>(null)
-  const [closeAs, setCloseAs] = useState<CloseAs>('completed')
   const [online, setOnline] = useState(true)
   const [learnedOffline, setLearnedOffline] = useState(false)
   const [repo, setRepo] = useState('')
@@ -117,10 +118,9 @@ export function TaskSyncProvider({ taskId, projectId, status, children }: { task
   }, [reload])
 
   const linked = Boolean(data && data.link)
-  const sync = (data && 'sync' in data ? (data as TaskGithubData & { sync?: HybridSyncView | null }).sync : null) ?? null
-  const create = data && !data.link && data.writes && 'repos' in data.writes ? (data.writes as CreateWrites) : null
-  const repos = create?.repos ?? []
-  const createPending = create?.createPending ?? null
+  const sync: TaskSyncView | null = data?.sync ?? null
+  const repos = !linked ? (sync?.create?.repos ?? []) : []
+  const createPending = !linked ? (sync?.create?.pending ?? null) : null
   const chosen = repo && repos.includes(repo) ? repo : (createPending?.repo ?? repos[0] ?? '')
 
   const send = useCallback(
@@ -130,7 +130,8 @@ export function TaskSyncProvider({ taskId, projectId, status, children }: { task
       setPhase('sending')
       setError(undefined)
       setNotice(null)
-      const body = linked ? (status === 'done' ? { closeReason: closeAs } : {}) : { repo: chosen, anyway }
+      // A Done task closes the issue as completed and a Cancelled one as not planned: the status says it.
+      const body = linked ? {} : { repo: chosen, anyway }
       const r = await apiSend<SendAnswer>(`/runtime/tasks/${taskId}/github/send`, 'POST', body, 'GameGrid got no answer. Check the issue on GitHub before sending again.')
       running.current = false
       if (!r.ok) {
@@ -166,7 +167,7 @@ export function TaskSyncProvider({ taskId, projectId, status, children }: { task
       await reload()
       router.refresh()
     },
-    [linked, status, closeAs, chosen, taskId, reload, router],
+    [linked, chosen, taskId, reload, router],
   )
 
   const resolve = useCallback(
@@ -182,17 +183,21 @@ export function TaskSyncProvider({ taskId, projectId, status, children }: { task
   const notes = useMemo(() => (sync ? fieldSyncs(sync.fields) : {}), [sync])
 
   const view = useMemo<SendView | null>(() => {
-    if (!data) return null
+    if (!data || !sync) return null
+    const reachable = online && !learnedOffline && sync.reachable !== false
+    const common = { online: reachable, phase, pending: sync.pending as FieldKey[], conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
     if (data.link) {
       const item = data.item
       if (!item || item.missing) return null
-      const { pending, conflicts } = pendingAndConflicts(sync?.fields ?? [])
-      const blocked = sync && !sync.canSend.ok ? cannotWriteText(sync.canSend.why) : undefined
-      return { tracker: item.repo, linked: true, online: online && !learnedOffline, phase, pending, conflicts, ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}), ...(blocked ? { blocked } : {}) }
+      const blocked = !sync.canSend.ok ? cannotWriteText(sync.canSend.why) : undefined
+      return { tracker: sync.tracker?.repo ?? item.repo, linked: true, ...common, ...(blocked ? { blocked } : {}) }
     }
-    if (!create || !create.canWrite.ok || !repos.length) return null
-    return { tracker: chosen, linked: false, online: online && !learnedOffline, phase, pending: [], conflicts: [], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
-  }, [data, sync, create, repos.length, chosen, online, learnedOffline, phase, error, sentCount])
+    if (!sync.create || !sync.canSend.ok || !repos.length) return null
+    return { tracker: chosen, linked: false, ...common, conflicts: [] }
+  }, [data, sync, repos.length, chosen, online, learnedOffline, phase, error, sentCount])
+
+  const description = sync?.fields.description
+  const bodyLocked = description && description.state === 'local-only' && description.note && (BODY_WHY as readonly string[]).includes(description.note) ? (description.note as (typeof BODY_WHY)[number]) : null
 
   const value: TaskSyncValue = {
     data,
@@ -202,8 +207,6 @@ export function TaskSyncProvider({ taskId, projectId, status, children }: { task
     notes,
     view,
     notice,
-    closeAs,
-    setCloseAs,
     repo: chosen,
     setRepo,
     repos,
@@ -211,7 +214,8 @@ export function TaskSyncProvider({ taskId, projectId, status, children }: { task
     send,
     resolve,
     reload,
-    bodyEditable: sync?.bodyEditable ?? null,
+    bodyLocked,
+    optionsOf: (field) => sync?.fields[field]?.options,
     waiting: phase === 'sending',
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>

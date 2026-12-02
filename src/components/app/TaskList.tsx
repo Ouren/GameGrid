@@ -12,8 +12,8 @@ import { apiSend } from './taskApi'
 import { TASK_STATUS_LABEL } from './taskStatus'
 import { Tip } from './Tip'
 
-const STATUS_GLYPH: Record<string, string> = { todo: '○', 'in-progress': '◑', blocked: '■', done: '✓' }
-const STATUS_COLOR: Record<string, string> = { todo: 'gray', 'in-progress': 'blue', blocked: 'red', done: 'green' }
+const STATUS_GLYPH: Record<string, string> = { todo: '○', 'in-progress': '◑', blocked: '■', done: '✓', cancelled: '⊘' }
+const STATUS_COLOR: Record<string, string> = { todo: 'gray', 'in-progress': 'blue', blocked: 'red', done: 'green', cancelled: 'gray' }
 
 export interface TaskRow {
   id: number

@@ -34,7 +34,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const notes = await loadNotes(payload, 'tasks', id)
 
   return (
-    <TaskSyncProvider taskId={id} projectId={data.task.projectId} status={data.task.status}>
+    <TaskSyncProvider taskId={id} projectId={data.task.projectId}>
     <SplitPane
       region="aside"
       side="right"

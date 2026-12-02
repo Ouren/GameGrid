@@ -15,8 +15,12 @@ import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailV
 import { BODY_READ_ONLY } from '../tasks/github/writeText'
 import { FieldNote } from '../tasks/sync/FieldNote'
 import { useTaskSync } from '../tasks/sync/TaskSync'
-import { FIELD_LABEL, HYBRID_OF } from '../tasks/sync/syncView'
+import { FIELD_LABEL } from '../tasks/sync/syncView'
 import type { FieldKey } from '../tasks/sync/syncView'
+import type { HybridField } from '@/tasks/sync/screenTypes'
+
+/** The fields that never leave GameGrid have no field of the tracker to choose a side of. */
+const isSynced = (key: FieldKey): key is HybridField => key !== 'version' && key !== 'project' && key !== 'files'
 
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, safeColor, statusWord } from './tasksView'
 
@@ -27,6 +31,8 @@ interface Draft {
   status: string
   priority: string
   dueDate: string
+  startDate: string
+  effort: string
   projectId: number
   assignees: number[]
   labels: number[]
@@ -42,6 +48,8 @@ const draftOf = (t: TaskDetailData): Draft => ({
   status: t.status,
   priority: t.priority,
   dueDate: t.dueDate,
+  startDate: t.startDate,
+  effort: t.effort,
   projectId: t.projectId,
   assignees: t.assignees,
   labels: t.labels,
@@ -69,6 +77,8 @@ export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[]): R
   if (d.status !== was.status) out.status = d.status
   if (d.priority !== was.priority) out.priority = d.priority
   if (d.dueDate !== was.dueDate) out.dueDate = d.dueDate || null
+  if (d.startDate !== was.startDate) out.startDate = d.startDate || null
+  if (d.effort.trim() !== was.effort) out.effort = d.effort.trim() || null
   if (!same(d.assignees, was.assignees)) out.assignees = d.assignees
   if (!same(d.labels, was.labels)) out.labels = d.labels
   if (d.milestoneId !== was.milestoneId) out.milestone = d.milestoneId
@@ -266,12 +276,13 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   // How a field stands against the tracker: tinted when changed here, with its note under it.
   const tint = (key: FieldKey) => (sync.notes[key]?.state === 'changed' ? 'gg-field-changed' : undefined)
   const note = (key: FieldKey) => {
-    const h = HYBRID_OF[key]
+    const h = isSynced(key) ? key : null
     return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
   }
-  const stays = (key: FieldKey) => (sync.linked ? <FieldNote field={key} label={FIELD_LABEL[key]} sync={{ state: 'local' }} /> : null)
-  const bodyLocked = sync.bodyEditable && !sync.bodyEditable.ok ? sync.bodyEditable.why : null
+  const stays = (key: FieldKey) => (sync.sync ? <FieldNote field={key} label={FIELD_LABEL[key]} sync={{ state: 'local' }} /> : null)
+  const bodyLocked = sync.bodyLocked
   const issueUrl = sync.data?.item?.url
+  const effortOptions = sync.optionsOf('effort')
 
   return (
     <div className="gg-taskpage" role="group" aria-label="Task fields" data-testid="task-detail-form">
@@ -281,7 +292,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
           {note('title')}
         </div>
 
-        <section aria-labelledby="td-h" className={`gg-card ${tint('body') ?? ''}`}>
+        <section aria-labelledby="td-h" className={`gg-card ${tint('description') ?? ''}`}>
           <Title order={2} size="h3" id="td-h" mb="xs">
             Description
           </Title>
@@ -307,7 +318,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
               )}
             </Stack>
           )}
-          {note('body')}
+          {note('description')}
         </section>
 
         <div className="gg-card">
@@ -350,8 +361,10 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
         <Stack gap="sm">
           <div className={tint('status')}>
             <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => set({ status: e.currentTarget.value })} data={TASK_STATUSES.map((s) => ({ value: s, label: statusWord(s) }))} />
-            {sync.linked && d.status === 'done' ? (
-              <NativeSelect size="xs" mt={4} label="When sent, close the issue as" data-testid="task-close-as" value={sync.closeAs} onChange={(e) => sync.setCloseAs(e.currentTarget.value === 'not_planned' ? 'not_planned' : 'completed')} data={[{ value: 'completed', label: 'Done (completed)' }, { value: 'not_planned', label: 'Won’t do (not planned)' }]} />
+            {sync.sync ? (
+              <Text size="xs" c="dimmed" mt={4} data-testid="task-status-hint">
+                Done closes the issue as completed and Cancelled closes it as not planned. To do, In progress and Blocked keep it open.
+              </Text>
             ) : null}
             {note('status')}
           </div>
@@ -374,10 +387,31 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             {pick('Milestone', 'task-milestone', moved ? null : d.milestoneId, moved ? [] : options.milestones, (v) => set({ milestoneId: v }), errors.milestone)}
             {note('milestone')}
           </div>
-          <NativeSelect label="Priority" data-testid="task-priority" value={d.priority} onChange={(e) => set({ priority: e.currentTarget.value })} data={TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p]! }))} />
-          {/* The value stays the YYYY-MM-DD text: it is never turned into a time, so it cannot shift a day. */}
-          <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueDate} error={errors.dueDate} onChange={(e) => set({ dueDate: e.currentTarget.value })} />
-          {pick('Asset', 'task-asset', d.assetId, options.assets, (v) => set({ assetId: v }), errors.asset)}
+          <div className={tint('priority')}>
+            <NativeSelect label="Priority" data-testid="task-priority" value={d.priority} onChange={(e) => set({ priority: e.currentTarget.value })} data={TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p]! }))} />
+            {note('priority')}
+          </div>
+          {/* Dates stay the YYYY-MM-DD text: never turned into a time, so they cannot shift a day. */}
+          <div className={tint('startDate')}>
+            <TextInput label="Start date" type="date" data-testid="task-start" value={d.startDate} error={errors.startDate} onChange={(e) => set({ startDate: e.currentTarget.value })} />
+            {note('startDate')}
+          </div>
+          <div className={tint('dueDate')}>
+            <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueDate} error={errors.dueDate} onChange={(e) => set({ dueDate: e.currentTarget.value })} />
+            {note('dueDate')}
+          </div>
+          <div className={tint('effort')}>
+            {effortOptions?.length ? (
+              <NativeSelect label="Effort" data-testid="task-effort" value={d.effort} error={errors.effort} onChange={(e) => set({ effort: e.currentTarget.value })} data={['', ...(effortOptions.includes(d.effort) || !d.effort ? effortOptions : [d.effort, ...effortOptions])].map((o) => ({ value: o, label: o || '(none)' }))} />
+            ) : (
+              <TextInput label="Effort" data-testid="task-effort" maxLength={100} value={d.effort} error={errors.effort} onChange={(e) => set({ effort: e.currentTarget.value })} />
+            )}
+            {note('effort')}
+          </div>
+          <div className={tint('asset')}>
+            {pick('Asset', 'task-asset', d.assetId, options.assets, (v) => set({ assetId: v }), errors.asset)}
+            {note('asset')}
+          </div>
           <div>
             {pick('Version', 'task-version', d.versionId, options.versions, (v) => set({ versionId: v }), errors.version)}
             {stays('version')}
