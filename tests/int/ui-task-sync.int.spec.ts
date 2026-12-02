@@ -164,6 +164,15 @@ describe('one line for the fields GitHub has no field for', () => {
     expect(missingFieldsText(['priority', 'startDate', 'dueDate', 'effort', 'asset'])).toBe('GitHub has no Priority, Start date, Due date, Effort or Asset fields yet, so they stay in GameGrid.')
   })
 
+  it('fields GameGrid could not read are told once too, and never as fields GitHub lacks', () => {
+    const notes = fieldSyncs({ priority: { local: 'high', remote: null, state: 'local-only', note: 'fields-not-read' } })
+    expect(missingFieldKeys(notes, ORDER)).toEqual(['priority'])
+    expect(missingFieldsText(['priority'], true)).toBe('GameGrid couldn’t read your GitHub fields, so Priority stays in GameGrid. See Settings > Tasks.')
+    expect(missingFieldsText(['priority', 'dueDate', 'effort'], true)).toBe('GameGrid couldn’t read your GitHub fields, so Priority, Due date and Effort stay in GameGrid. See Settings > Tasks.')
+    expect(localNoteText('Priority', 'fields-not-read')).not.toContain('GitHub has no')
+    expect(heldText([{ field: 'priority', why: 'fields-not-read' }])).toBe('Not sent: Priority (GameGrid could not read your GitHub fields).')
+  })
+
   it('a field with something different to say keeps its own note', () => {
     const notes = fieldSyncs({ effort: { local: 'M', remote: null, state: 'local-only', note: 'no-option' } })
     expect(missingFieldKeys(notes, ORDER)).toEqual([])

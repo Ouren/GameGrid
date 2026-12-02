@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { changeLine, commitLine, connectionStateText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
+import { changeLine, commitLine, connectionStateText, fieldsErrorText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
 
 const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'old' }] }] }
 
@@ -32,6 +32,16 @@ describe('the link preview', () => {
     expect(changeLine({ field: 'status', from: 'blocked', to: 'done' }, names)).toBe('Status: Blocked becomes Done')
     expect(changeLine({ field: 'assignees', from: [1], to: [1, 2, 9] }, names)).toBe('Assignees: Ada become Ada, Bo, profile 9')
     expect(changeLine({ field: 'assignees', from: [], to: [2] }, names)).toBe('Assignees: nobody become Bo')
+  })
+})
+
+describe('why the Issue Fields can’t be read', () => {
+  it('says the kind and the status, and what to do; nothing when they were read', () => {
+    const at = '2026-12-02T16:44:26.000Z'
+    expect(fieldsErrorText(null)).toBeNull()
+    expect(fieldsErrorText({ kind: 'forbidden', status: 403, at })).toBe('GameGrid can’t read your Issue Fields: GitHub refused the read (403). Sign in again, or check the App’s Issue fields permission.')
+    expect(fieldsErrorText({ kind: 'network', at })).toContain('couldn’t be reached. Try again.')
+    expect(fieldsErrorText({ kind: 'corrupt', status: 422, at })).toContain('something unexpected came back (corrupt, 422)')
   })
 })
 

@@ -54,7 +54,7 @@ export interface SyncBase {
 
 export type FieldState = 'same' | 'unsent' | 'conflict' | 'local-only'
 /** Why a field can't be kept in step, or can't be sent. */
-export type FieldNote = 'no-field' | 'not-read' | 'no-option' | 'only-here'
+export type FieldNote = 'no-field' | 'fields-not-read' | 'not-read' | 'no-option' | 'only-here'
 
 /** A key that no value has: makes a side count as changed, so a first difference is never lost silently. */
 const UNSEEN = '\u0000unseen'
@@ -105,6 +105,8 @@ export interface SyncContext {
   assetName: string | null
   /** Each custom task field's definition on the tracker, or undefined when it has none. */
   defs: Partial<Record<CustomField, IssueFieldDef>>
+  /** Whether the tracker's definitions were ever read: without that, an absent one says nothing. */
+  defsRead: boolean
 }
 
 /** The connection's custom-field names (configurable) and the tracker's definitions, as last read. */
@@ -146,6 +148,7 @@ export async function contextFor(payload: Payload, req: PayloadRequest | undefin
     milestoneTitle: milestone ? String(milestone.title) : null,
     assetName: asset ? String(asset.name) : null,
     defs: fieldDefsOf(conn),
+    defsRead: Array.isArray((conn.issueFields as { defs?: unknown } | null | undefined)?.defs),
   }
 }
 
@@ -191,7 +194,7 @@ function localCustom(f: Exclude<CustomField, 'stage'>, task: Doc, ctx: SyncConte
 /** Whether the field has a tracker side at all here, and if not, why. */
 export function availability(f: SyncField, item: Doc, ctx: SyncContext): FieldNote | null {
   if (!isCustom(f)) return null
-  if (!ctx.defs[f]) return 'no-field'
+  if (!ctx.defs[f]) return ctx.defsRead ? 'no-field' : 'fields-not-read'
   if (!valuesRead(item)) return 'not-read'
   return null
 }
@@ -550,7 +553,7 @@ export const sendLists = (task: Doc, ctx: SyncContext) => ({ logins: localLogins
  */
 export function customToSend(f: Exclude<CustomField, 'stage'>, task: Doc, ctx: SyncContext): { fieldId: number; value: string | number | null } | { none: FieldNote } {
   const def = ctx.defs[f]
-  if (!def) return { none: 'no-field' }
+  if (!def) return { none: ctx.defsRead ? 'no-field' : 'fields-not-read' }
   const v = localCustom(f, task, ctx)
   if (v === null) return { fieldId: def.id, value: null }
   if (def.type === 'single_select') {

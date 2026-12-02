@@ -27,7 +27,7 @@ A linked task has one set of fields. Each is saved locally the moment it is edit
 | Custom fields | none | Stay in GameGrid | never sent |
 | Comments | Issue comments | Not in 1.1 | not sent |
 
-Issue Fields are found by name. The defaults are Stage, Priority, Start date, Due date, Effort and Asset, configurable per connection (`task-connections.issueFields.names`). Types and options come from the owner's definitions, read at most hourly. A field the owner doesn't have, values not read yet, or a value with no matching option stays in GameGrid and is marked ('no-field', 'not-read', 'no-option'); it never fails a Send.
+Issue Fields are found by name. The defaults are Stage, Priority, Start date, Due date, Effort and Asset, configurable per connection (`task-connections.issueFields.names`). Types and options come from the owner's definitions, read at most hourly. A field the owner doesn't have, definitions GameGrid couldn't read, values not read yet, or a value with no matching option stays in GameGrid and is marked ('no-field', 'fields-not-read', 'not-read', 'no-option'); it never fails a Send.
 
 What a Send can put on GitHub, in full: the title, the description, open or closed and its reason, the stage, the GitHub logins of matched assignees, label names, a milestone of the repository, and the priority, start date, due date, effort and asset name. Never a local path, a file name, a profile name or a GameGrid custom field.
 

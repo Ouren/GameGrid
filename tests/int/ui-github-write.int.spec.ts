@@ -96,6 +96,13 @@ describe('WriteSetup', () => {
     expect(props.onAllow).toHaveBeenCalledTimes(1)
   })
 
+  it('says why Issue Fields can’t be read, and that changes wait for Send', async () => {
+    await draw(React.createElement(WriteSetup, { ...props, fieldProblem: 'GameGrid can’t read your Issue Fields: refused.' }))
+    expect(status()).toContain('can’t read your Issue Fields: refused.')
+    expect(text()).toContain('stay in GameGrid until you press Send')
+    expect(text()).not.toContain('Nothing is queued')
+  })
+
   it('shows the re-read of descriptions, and does nothing twice while busy', async () => {
     const onTurnOff = vi.fn()
     await draw(React.createElement(WriteSetup, { ...props, permission: 'ok', allowed: true, busy: 'off', onTurnOff, reread: { done: 3, total: 40 } }))

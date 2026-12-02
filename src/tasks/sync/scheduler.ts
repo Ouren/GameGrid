@@ -109,7 +109,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     }
     let r: SyncResult
     try {
-      r = await syncConnection(deps, conn.id)
+      r = await syncConnection(deps, conn.id, { forceFields: force })
     } catch (e) {
       // The pass threw after marking the connection 'polling': clear that, or every later tick would
       // skip it as busy (lead S1 verification). A rate limit is a wait, never a failure: the state

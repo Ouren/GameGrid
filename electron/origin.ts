@@ -14,3 +14,11 @@ export function isAppOrigin(url: string, base: string): boolean {
     return false
   }
 }
+
+/**
+ * May this IPC sender arm a GitHub write (window.gamegrid.armGithubSend)? Only the GameGrid window's own main
+ * frame, on the server's origin: not another window, not an iframe, not a page the window was sent to.
+ */
+export function mayArmSend(sender: { isAppWindow: boolean; isMainFrame: boolean; url: string }, base: string): boolean {
+  return sender.isAppWindow && sender.isMainFrame && isAppOrigin(sender.url, base)
+}

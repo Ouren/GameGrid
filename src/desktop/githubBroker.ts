@@ -6,7 +6,7 @@
  */
 import { z } from 'zod'
 
-import { DEFAULT_ACCOUNT_ID, RESPONSE_HEADERS } from '../github/broker'
+import { ACCEPTED_PERMISSIONS_HEADER, cleanAcceptedPermissions, DEFAULT_ACCOUNT_ID, RESPONSE_HEADERS } from '../github/broker'
 import type { BrokerRequest, BrokerResponse, GitHubAccount, GitHubBroker, SignInPoll, SignInStart } from '../github/broker'
 import { ISSUE_FIELDS_API_VERSION } from '../github/issueFields'
 import { GitHubError } from '../github/types'
@@ -39,6 +39,9 @@ const ROUTES = [
   '/user/issue-fields',
   `${REPO}/issues/\\d+/issue-field-values`,
 ].map((r) => new RegExp(`^${r}$`))
+
+/** The two Issue Field routes (the ones in ROUTES above): the only ones whose 403 carries the permissions header. */
+const ISSUE_FIELD_ROUTES = [new RegExp('^/user/issue-fields$'), new RegExp(`^${REPO}/issues/\\d+/issue-field-values$`)]
 
 const deviceCodeSchema = z.object({
   device_code: z.string().min(1),
@@ -330,11 +333,16 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     return url
   }
 
-  function toResponse(res: Response, text: string): BrokerResponse {
+  function toResponse(res: Response, text: string, path: string): BrokerResponse {
     const headers: Record<string, string> = {}
     for (const name of RESPONSE_HEADERS) {
       const value = res.headers.get(name)
       if (value !== null) headers[name] = value
+    }
+    // A 403 on an Issue Field route says which permission it wants: kept, cleaned and capped, for those two routes only.
+    if (res.status === 403 && ISSUE_FIELD_ROUTES.some((r) => r.test(path))) {
+      const needed = cleanAcceptedPermissions(res.headers.get(ACCEPTED_PERMISSIONS_HEADER))
+      if (needed) headers[ACCEPTED_PERMISSIONS_HEADER] = needed
     }
     const out: BrokerResponse = { status: res.status, headers, json: null }
     if (res.ok && res.status !== 204) {
@@ -416,7 +424,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
         throw new GitHubError('unauthorized')
       }
     }
-    return toResponse(result.res, result.text)
+    return toResponse(result.res, result.text, url.pathname)
   }
 
   /** Fills in who signed in. A failure leaves the sign-in as it is. */

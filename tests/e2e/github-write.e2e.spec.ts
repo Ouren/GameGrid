@@ -40,6 +40,20 @@ const issueJson = () => ({
   html_url: `${WEB}/${REPO}/issues/1`,
   updated_at: issue.updated_at,
 })
+const createdJson = () => ({
+  node_id: `I_${REPO_ID}_2`,
+  number: 2,
+  title: created?.title ?? '',
+  body: created?.body ?? '',
+  state: 'open',
+  state_reason: null,
+  locked: false,
+  labels: (created?.labels ?? []).map((name) => ({ name })),
+  assignees: (created?.assignees ?? []).map((login) => ({ login })),
+  milestone: null,
+  html_url: `${WEB}/${REPO}/issues/2`,
+  updated_at: new Date().toISOString(),
+})
 const repoJson = { id: REPO_ID, full_name: REPO, visibility: 'public', owner: { type: 'Organization' } }
 
 let server: http.Server
@@ -52,6 +66,11 @@ let page: Page
 let base: string
 let taskId: number
 let connectionId: number
+let projectId = 0
+/** How long the mock holds back its reads of issue 1 (a slow GitHub). */
+let readDelayMs = 0
+/** The issue the mock made when asked to create one. */
+let created: { number: number; title: string; body: string; labels: string[]; assignees: string[] } | undefined
 
 const env = () => ({ GG_E2E: '1', GG_GITHUB_MOCK_BASE: mockBase, GG_GITHUB_CLIENT_ID: '' })
 const post = (action: string) => page.evaluate(async (a) => (await (await fetch(`/git/github/${a}`, { method: 'POST' })).json()) as Record<string, unknown>, action)
@@ -123,7 +142,8 @@ test.beforeAll(async () => {
     const route = url.pathname
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => {
+    req.on('end', () =>
+      setTimeout(() => {
       const sent = Buffer.concat(chunks).toString('utf8')
       const send = (code: number, body: unknown) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       if (route === '/login/device/code') return send(200, { device_code: 'e2e-device-w1', user_code: 'TEST-0000', verification_uri: `${WEB}/login/device`, expires_in: 900, interval: 1 })
@@ -136,13 +156,20 @@ test.beforeAll(async () => {
       if (route === `/repositories/${REPO_ID}` || route === `/repos/${REPO}`) return send(200, repoJson)
       // The people picker on the task page reads who can be assigned.
       if (route === `/repos/${REPO}/assignees`) return send(200, [{ login: 'e2e-user' }])
-      if (route === `/repos/${REPO}/issues`) return send(200, [issueJson()])
+      if (route === `/repos/${REPO}/issues` && req.method === 'POST') {
+        const b = JSON.parse(sent) as { title: string; body?: string; labels?: string[]; assignees?: string[] }
+        created = { number: 2, title: b.title, body: b.body ?? '', labels: b.labels ?? [], assignees: b.assignees ?? [] }
+        return send(201, createdJson())
+      }
+      if (route === `/repos/${REPO}/issues`) return send(200, created ? [issueJson(), createdJson()] : [issueJson()])
+      if (route === `/repos/${REPO}/issues/2`) return created ? send(200, createdJson()) : send(404, {})
       if (route === `/repos/${REPO}/issues/1`) {
         if (req.method === 'PATCH') Object.assign(issue, JSON.parse(sent) as { title?: string }, { updated_at: new Date().toISOString() })
         return send(200, issueJson())
       }
       return send(404, {})
-    })
+      }, req.method === 'GET' && route === `/repos/${REPO}/issues/1` ? readDelayMs : 0),
+    )
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   mockBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`
@@ -158,7 +185,7 @@ test.beforeAll(async () => {
   expect(await post('sign-in')).toMatchObject({ userCode: 'TEST-0000' })
   await expect.poll(async () => (await post('sign-in-poll')).status, { timeout: 30_000, intervals: [1200] }).toBe('authorized')
   const projects = (await getJson('/api/projects?limit=1&depth=0&sort=id')) as { docs: { id: number }[] }
-  const projectId = projects.docs[0]!.id
+  projectId = projects.docs[0]!.id
 
   await page.goto(`${base}/settings`)
   const section = page.getByTestId('tgh-settings')
@@ -250,7 +277,66 @@ test('without a click or key in the app just before, no window opens', async () 
   await page.waitForTimeout(2500)
   const windows = app.windows().length
   await start('POST', `/runtime/tasks/${taskId}/github/send`, {})
-  expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'busy' })
+  expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'no-input' })
   expect(app.windows()).toHaveLength(windows)
   expect(patches()).toHaveLength(2)
+})
+
+/** What the Send or Create click does first in the page: arm main, before its own save and the server's reads. */
+const arm = () => page.evaluate(() => (window as unknown as { gamegrid: { armGithubSend(): Promise<unknown> } }).gamegrid.armGithubSend())
+
+test('a linked Send whose reads of GitHub take 3 s: unarmed, it is "no-input" and no window opens', async () => {
+  await editTitle('Slow reads, not armed')
+  readDelayMs = 3000
+  try {
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    const windows = app.windows().length
+    await start('POST', `/runtime/tasks/${taskId}/github/send`, {})
+    expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'no-input' })
+    expect(app.windows()).toHaveLength(windows)
+  } finally {
+    readDelayMs = 0
+  }
+})
+
+test('a linked Send whose reads of GitHub take 3 s: the click armed main, so the window opens and Send sends', async () => {
+  // The title edited above is still unsent: this Send carries it.
+  const before = patches().length
+  readDelayMs = 3000
+  try {
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    expect(await arm()).toEqual({ ok: true })
+    const opened = app.waitForEvent('window', { timeout: 60_000 })
+    await start('POST', `/runtime/tasks/${taskId}/github/send`, {})
+    const win = await opened
+    await win.getByRole('button', { name: 'Cancel' }).waitFor()
+    await win.bringToFront()
+    await win.getByRole('button', { name: 'Send' }).click()
+    expect((await answer()).body).toMatchObject({ kind: 'sent' })
+  } finally {
+    readDelayMs = 0
+  }
+  expect(patches()).toHaveLength(before + 1)
+  expect(issue.title).toBe('Slow reads, not armed')
+})
+
+test('Create on GitHub: the page’s 3 s of work after the click still opens the window when the click armed main', async () => {
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Create me on GitHub' })
+  const id = Number((made.body.doc as { id: number }).id)
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  expect(await arm()).toEqual({ ok: true })
+  await page.waitForTimeout(3000) // the page's own save, the server's work
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await start('POST', `/runtime/tasks/${id}/github/send`, { repo: REPO })
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await expect(win.locator('body')).toContainText('New issue')
+  await win.getByRole('button', { name: 'Send' }).click()
+  expect((await answer()).body).not.toMatchObject({ kind: 'not-sent' })
+  expect(writes.some((w) => w.method === 'POST' && w.path === `/repos/${REPO}/issues`)).toBe(true)
+  expect(created?.title).toBe('Create me on GitHub')
 })

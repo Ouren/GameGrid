@@ -65,7 +65,7 @@ describe('the closed set of operations', () => {
     expect(() => parseWriteRequest(edited({ state: { state: 'open', stateReason: 'completed' } }))).toThrow()
   })
   it('not_sent reasons are one closed list', () => {
-    expect([...NOT_SENT_REASONS].sort()).toEqual(['busy', 'cancelled', 'expired', 'invalid', 'label-gone', 'locked', 'moved', 'no-grant', 'no-permission', 'not-found', 'offline', 'rate-limited', 'signed-out', 'stopped'])
+    expect([...NOT_SENT_REASONS].sort()).toEqual(['busy', 'cancelled', 'cooling-down', 'expired', 'invalid', 'label-gone', 'locked', 'moved', 'no-grant', 'no-input', 'no-permission', 'not-found', 'offline', 'rate-limited', 'signed-out', 'stopped'])
   })
 })
 

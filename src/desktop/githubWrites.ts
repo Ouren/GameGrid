@@ -32,6 +32,8 @@ export { WINDOW_MS, WRITE_CALL_TIMEOUT_MS } from './githubWriteLimits'
 
 export const MAX_CANCELS_IN_A_ROW = 3
 const CANCEL_BLOCK_MS = 60_000
+/** How long a Send click's arm lasts: the page's save and the server's reads, then the request. */
+export const ARM_MS = 30_000
 /** No wait GitHub asks for is believed past this. */
 const MAX_BLOCK_MS = 60 * 60_000
 const REFRESH_EARLY_MS = 5 * 60_000
@@ -119,11 +121,24 @@ export interface GithubWriterDeps {
   maxBytes?: number
   /** Waits between the calls of one update. */
   sleep?: (ms: number) => Promise<void>
+  /** Whether there is real input no earlier call has used (src/desktop/inputRecency.ts take()): one arm per click or key. */
+  takeInput?(): boolean
   /** One plain line for main's log when something unexpected stops a write: a fixed cause only, never a token, a name or any GitHub text. */
   log?: (line: string) => void
 }
 
+/** The answer to the Send click's arm. */
+export type ArmAnswer = { ok: true } | { ok: false; reason: 'no-input' | 'cooling-down' | 'busy'; retryAt?: string }
+
 export interface GithubWriter extends GitHubWriterLike {
+  /**
+   * The Send or Create click, before the page's own save and the server's reads, which can take longer than the
+   * 2 s a click counts for. If a real click or key just happened (and none was used to arm already), no window
+   * is open and the Cancel cooldown is off, the next write() within ARM_MS counts as started by that click.
+   */
+  arm(): ArmAnswer
+  /** Drops the arm: the page was left, the window closed, the person signed out or a grant was revoked. */
+  disarm(): void
   /** `signal`: the caller gave up. Nothing is sent after it aborts. */
   write(req: WriteRequest, signal?: AbortSignal): Promise<WriteOutcome>
   requestGrant(accountId: string, repoIds: number[], signal?: AbortSignal): Promise<{ granted: boolean }>
@@ -321,6 +336,24 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   let unsavedRevocation = store.hasStopMarker()
   let cancels = 0
   let cancelBlockedUntil = 0
+  /** The Send click's arm: one slot, on the monotonic clock. 0: not armed. */
+  let armedUntil = 0
+
+  function arm(): ArmAnswer {
+    armedUntil = 0
+    if (active) return { ok: false, reason: 'busy' }
+    if (monotonic() < cancelBlockedUntil) return { ok: false, reason: 'cooling-down', retryAt: new Date(now() + (cancelBlockedUntil - monotonic())).toISOString() }
+    if (!deps.takeInput?.()) return { ok: false, reason: 'no-input' }
+    armedUntil = monotonic() + ARM_MS
+    return { ok: true }
+  }
+
+  /** write() calls this as it arrives, for every request: the arm is spent whether it is used or the request is refused. */
+  function spendArm(): boolean {
+    const armed = armedUntil > 0 && monotonic() <= armedUntil
+    armedUntil = 0
+    return armed
+  }
   /** When GitHub asked us to wait until, by account, on the wall clock. */
   const blockedUntil = new Map<string, number>()
   /** Counts revocations, so a grant window can't save over one. */
@@ -369,6 +402,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   function revokeNow(accountId: string, repoId: number | undefined, reason: NotSentReason): void {
+    armedUntil = 0 // a revoked grant or a signed-out account leaves nothing armed
     revocations++
     abortActive(reason, accountId, repoId)
     if (repoId === undefined) blockedUntil.delete(accountId)
@@ -989,7 +1023,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   return {
+    arm,
+
+    disarm() {
+      armedUntil = 0
+    },
+
     async write(raw, caller) {
+      const armed = spendArm()
       let req: WriteRequest
       try {
         req = parseWriteRequest(raw)
@@ -1000,7 +1041,10 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       if (disabled || !readable()) return notSent('stopped')
       if (draining) return notSent('cancelled')
       // Checked when the request arrives, before any read.
-      if (active || monotonic() < cancelBlockedUntil || !deps.inputRecently()) return notSent('busy')
+      // An armed click stands for the real input; without one, input must be within the last 2 s as now.
+      if (active) return notSent('busy')
+      if (monotonic() < cancelBlockedUntil) return notSent('cooling-down', new Date(now() + (cancelBlockedUntil - monotonic())).toISOString())
+      if (!armed && !deps.inputRecently()) return notSent('no-input')
       const waiting = owedWait(req.accountId)
       if (waiting) return waiting
       return alone(req.accountId, [argsOf(req).repoId], caller, async (job) => {
@@ -1054,6 +1098,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     },
 
     async revoke(accountId, repoId) {
+      armedUntil = 0
       revokeNow(accountId, repoId, 'no-grant')
     },
 

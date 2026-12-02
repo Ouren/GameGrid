@@ -29,6 +29,8 @@ export interface TaskConnection {
   state: string
   lastPolledAt: string | null
   lastError: string | null
+  /** Why GameGrid's last read of the GitHub Issue Fields failed; null when it worked or none ran. */
+  fieldsError?: { kind: string; status?: number; at: string } | null
 }
 
 export interface RemoteItemView {
@@ -108,6 +110,22 @@ export function connectionStateText(c: TaskConnection): { text: string; attentio
     default:
       return { text: c.lastError ? `Synced, with a problem: ${c.lastError}.${polled}` : `Syncing every ${Math.round(c.pollSec / 60)} minutes while GameGrid is open.${polled}`, attention: Boolean(c.lastError) }
   }
+}
+
+/** What Settings says when the Issue Fields couldn't be read, and what to do about it. null: nothing to say. */
+export function fieldsErrorText(e: TaskConnection['fieldsError']): string | null {
+  if (!e) return null
+  const status = e.status !== undefined ? ` (${e.status})` : ''
+  const why: Record<string, string> = {
+    unauthorized: `GitHub needs you to sign in again${status}.`,
+    not_configured: 'GitHub sign-in isn’t set up.',
+    forbidden: `GitHub refused the read${status}. Sign in again, or check the App’s Issue fields permission.`,
+    not_found: `GitHub answered “not found”${status}. Sign in again, or check the App’s Issue fields permission.`,
+    refused: 'GameGrid’s own GitHub connection didn’t allow the read. Update GameGrid.',
+    rate_limited: `GitHub asked GameGrid to wait${status}. Try again later.`,
+    network: `GitHub couldn’t be reached${status}. Try again.`,
+  }
+  return `GameGrid can’t read your Issue Fields: ${why[e.kind] ?? `something unexpected came back (${e.kind}${e.status !== undefined ? `, ${e.status}` : ''}). Try again.`}`
 }
 
 const STATUS_WORD: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }

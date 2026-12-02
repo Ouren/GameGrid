@@ -39,7 +39,7 @@ export const TaskConnections: CollectionConfig = {
     { name: 'pendingCreates', type: 'json', defaultValue: [] },
     /**
      * Issue Fields: `{ names: { stage, priority, startDate, dueDate, effort, asset }, defs: [{ id, name, type,
-     * options }], readAt }`. Names are which of the owner's fields each task field maps to (defaults Stage,
+     * options }], readAt, error }`. `error`: why the last definitions read failed ({ kind, status?, at }). Names are which of the owner's fields each task field maps to (defaults Stage,
      * Priority, Start date, Due date, Effort, Asset); `defs` the owner's definitions as last read.
      */
     { name: 'issueFields', type: 'json' },
