@@ -321,6 +321,52 @@ test('offline: Send is refused at once, nothing is sent, and the change stays pe
   expect((await view()).pending).toEqual(['title'])
 })
 
+/** Opens the confirmation by pressing the page's Send button, and presses Send in it (a real click, as a person's). */
+async function pressSendOnPage(): Promise<void> {
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await page.getByTestId('send-button').click()
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+}
+
+test('the page: an offline answer leaves Send usable, and the same button sends once the connection is back', async () => {
+  // The previous test left 'Offline edit' unsent.
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  offline = true
+  try {
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    await button.click()
+    await expect(page.getByTestId('send-notice')).toContainText('Offline: nothing was sent', { timeout: 60_000 })
+  } finally {
+    offline = false
+  }
+  // Nothing was sent, and the button is not stuck: it can be pressed again without reloading the page.
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true')
+  await pressSendOnPage()
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Offline edit')
+})
+
+test('the page: Send first saves what was typed a moment before, so GitHub gets what the screen shows', async () => {
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText('Up to date', { timeout: 30_000 })
+  await page.getByTestId('task-title').fill('Typed first')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  // Typed again and sent at once, before the page has saved it by itself.
+  await page.getByTestId('task-title').fill('Typed just before Send')
+  await pressSendOnPage()
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Typed just before Send')
+})
+
 test('the setup check reads the App’s Issues permission, the repo’s visibility and push access', async () => {
   expect(await getJson(`/runtime/task-connections/${connectionId}/check`)).toMatchObject({ issuesWrite: true, repos: [{ fullName: REPO, visibility: 'private', push: true }], canWrite: true })
 })

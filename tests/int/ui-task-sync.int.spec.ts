@@ -171,3 +171,24 @@ describe('one line for the fields GitHub has no field for', () => {
     expect(text(html)).toBe('Stays in GameGrid: GitHub’s “Effort” field has no option for this value.')
   })
 })
+
+describe('what is true now outranks the last failure, and an offline answer can be tried again', () => {
+  it('a failed send does not hide that the computer is offline, that nothing can be sent, or that nothing is left', () => {
+    expect(sendButtonState(view({ phase: 'failed', pending: ['title'], online: false }))).toMatchObject({ kind: 'offline', inactive: true })
+    expect(sendButtonState(view({ phase: 'failed', pending: ['title'], blocked: 'GitHub writes are stopped.' }))).toMatchObject({ kind: 'blocked', inactive: true })
+    expect(sendButtonState(view({ phase: 'failed', error: 'x' }))).toMatchObject({ kind: 'idle', inactive: true })
+    expect(sendButtonState(view({ phase: 'failed', pending: ['title'], error: 'x' }))).toMatchObject({ kind: 'failed', inactive: false })
+  })
+
+  it('offline as the computer says it blocks the button; offline as a Send learned it can be pressed again', () => {
+    expect(sendButtonState(view({ online: false, pending: ['title'] }))).toMatchObject({ kind: 'offline', inactive: true, text: 'Offline · 1 change kept until you Send' })
+    const learned = sendButtonState(view({ online: false, retryable: true, pending: ['title'] }))
+    expect(learned).toMatchObject({ kind: 'offline', inactive: false })
+    expect(learned.text).toBe('Offline · 1 change kept until you Send. Try again')
+    expect(sendButtonState(view({ linked: false, online: false, retryable: true }))).toMatchObject({ kind: 'offline', inactive: false })
+  })
+
+  it('a task that could not be created says so in its own words', () => {
+    expect(sendButtonState(view({ linked: false, phase: 'failed', error: 'x' }))).toMatchObject({ kind: 'failed', text: 'Could not create the issue. Try again' })
+  })
+})

@@ -227,11 +227,14 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   }
   const failedFor = useRef('')
 
-  const save = async () => {
-    if (busy || !dirty) return
+  /** Saves what changed. true: nothing is waiting any more (saved, or nothing to save); false: refused or in flight. */
+  const run = async (): Promise<boolean> => {
+    if (busy) return false
+    if (!dirty) return true
     if (!d.title.trim()) {
       failedFor.current = JSON.stringify(d)
-      return setErrors({ title: 'Give the task a title.' })
+      setErrors({ title: 'Give the task a title.' })
+      return false
     }
     setBusy(true)
     setErrors({})
@@ -240,17 +243,49 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
     if (!r.ok) {
       failedFor.current = JSON.stringify(d)
       setErrors(Object.fromEntries(Object.entries(r.fieldErrors).map(([k, v]) => [k.replace(/^customFields\./, ''), v])))
-      return setMsg({ text: r.error, bad: true })
+      setMsg({ text: r.error, bad: true })
+      return false
     }
     setMsg({ text: 'Saved on this computer.', bad: false })
     void sync.reload()
     router.refresh()
+    return true
   }
-  // The latest save, for the timer below: it must not run a stale copy of the draft.
+  // The save that is running, so a Send can wait for it.
+  const inflight = useRef<Promise<boolean> | null>(null)
+  const save = () => {
+    const p = run()
+    inflight.current = p
+    void p.finally(() => {
+      if (inflight.current === p) inflight.current = null
+    })
+    return p
+  }
+  // The latest save and whether anything waits to be saved, for the timer below and for Send: they must not
+  // run a stale copy of the draft.
   const latestSave = useRef(save)
+  const latestDirty = useRef(dirty)
   useEffect(() => {
     latestSave.current = save
+    latestDirty.current = dirty
   })
+  // Send first saves what was just typed, so it carries what the screen shows (the timer below would only
+  // have saved it a moment later). A refused value stops the Send.
+  const { registerBeforeSend } = sync
+  useEffect(
+    () =>
+      registerBeforeSend(async () => {
+        for (let round = 0; round < 3; round++) {
+          if (inflight.current) await inflight.current
+          // Let the screen catch up with the save that just finished.
+          await new Promise((r) => setTimeout(r, 50))
+          if (!latestDirty.current) return true
+          if (!(await latestSave.current())) return !latestDirty.current
+        }
+        return !latestDirty.current
+      }),
+    [registerBeforeSend],
+  )
   // Saved a moment after the last edit; a change the server refused is not tried again until it changes.
   useEffect(() => {
     if (!dirty || busy || failedFor.current === JSON.stringify(d)) return

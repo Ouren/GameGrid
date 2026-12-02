@@ -48,6 +48,12 @@ interface TaskSyncValue {
   /** The tracker's option names for a select field (Priority, Effort), when it has them. */
   optionsOf: (field: HybridField) => string[] | undefined
   waiting: boolean
+  /**
+   * What has to finish before a Send goes: the page's own save of the fields just edited, so the Send
+   * carries what is on the screen. The step returns false when it could not be done (a refused value),
+   * which stops the Send. Returns the way to take the step back out.
+   */
+  registerBeforeSend: (step: () => Promise<boolean>) => () => void
 }
 
 const Ctx = createContext<TaskSyncValue | null>(null)
@@ -83,6 +89,13 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
   const [learnedOffline, setLearnedOffline] = useState(false)
   const [repo, setRepo] = useState('')
   const running = useRef(false)
+  const beforeSend = useRef<(() => Promise<boolean>) | null>(null)
+  const registerBeforeSend = useCallback((step: () => Promise<boolean>) => {
+    beforeSend.current = step
+    return () => {
+      if (beforeSend.current === step) beforeSend.current = null
+    }
+  }, [])
 
   const reload = useCallback(async () => {
     const [d, c] = await Promise.all([getJson<TaskGithubData>(`/runtime/tasks/${taskId}/github`), getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)])
@@ -130,6 +143,13 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
       setPhase('sending')
       setError(undefined)
       setNotice(null)
+      // The fields just edited are saved on the task first, so the Send carries what the screen shows.
+      if (beforeSend.current && !(await beforeSend.current())) {
+        running.current = false
+        setPhase('idle')
+        setNotice('A field could not be saved, so nothing was sent. Fix it first.')
+        return
+      }
       // A Done task closes the issue as completed and a Cancelled one as not planned: the status says it.
       const body = linked ? {} : { repo: chosen, anyway }
       const r = await apiSend<SendAnswer>(`/runtime/tasks/${taskId}/github/send`, 'POST', body, 'GameGrid got no answer. Check the issue on GitHub before sending again.')
@@ -154,7 +174,10 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
         } else if (a.kind === 'not-sent') {
           if (a.reason === 'offline') setLearnedOffline(true)
           const why = sendFailText(a.reason, a.retryAt)
-          if (why === null || a.reason === 'offline') setPhase('idle')
+          if (a.reason === 'offline') {
+            setPhase('idle')
+            setNotice('Offline: nothing was sent. Your changes are kept, and Send can be pressed again once you are online.')
+          } else if (why === null) setPhase('idle')
           else {
             setPhase('failed')
             setError(why)
@@ -184,11 +207,16 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
 
   const view = useMemo<SendView | null>(() => {
     if (!data || !sync) return null
-    const reachable = online && !learnedOffline && sync.reachable !== false
-    // A field GameGrid cannot send yet (Issue Fields not switched on, no such milestone...) is told under the
-    // field but not counted: the number on the button is what a Send will send.
-    const sendable = (sync.pending as FieldKey[]).filter((k) => !sync.fields[k as HybridField]?.note)
-    const common = { online: reachable, phase, pending: sendable, conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
+    // Offline as the computer says it is blocks the button; offline as a Send (or the last read) learned it
+    // leaves it pressable, because only another Send can find out that the connection is back. A read that
+    // reached GitHub clears what a Send had learned.
+    const serverOffline = sync.reachable === false || (learnedOffline && sync.reachable !== true)
+    // The number on the button is what a Send will send: a field GameGrid holds back (Issue Fields not
+    // switched on, no such milestone, no option) is told under the field and not counted. The server says
+    // which in `held` when it can; its notes cover the rest.
+    const heldFields = new Set((sync as TaskSyncView & { held?: { field: HybridField }[] }).held?.map((h) => h.field) ?? [])
+    const sendable = (sync.pending as FieldKey[]).filter((k) => !sync.fields[k as HybridField]?.note && !heldFields.has(k as HybridField))
+    const common = { online: online && !serverOffline, retryable: online && serverOffline, phase, pending: sendable, conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
     if (data.link) {
       const item = data.item
       if (!item || item.missing) return null
@@ -220,6 +248,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     bodyLocked,
     optionsOf: (field) => sync?.fields[field]?.options,
     waiting: phase === 'sending',
+    registerBeforeSend,
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
