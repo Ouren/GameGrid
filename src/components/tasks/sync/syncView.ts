@@ -121,7 +121,7 @@ const HELD_WHY: Record<HeldWhy, string> = {
   'no-field': 'GitHub has no field of this name yet',
   'not-read': 'its values on GitHub have not been read yet',
   'no-option': 'GitHub’s field has no option for this value',
-  'not-yet': 'this copy of GameGrid does not send it yet',
+  'not-yet': 'GameGrid will send this once Issue Fields are switched on',
   'does-not-round-trip': 'it has formatting GameGrid would lose: edit it on GitHub',
   cut: 'it is too long to send from here: edit it on GitHub',
   'not-read-yet': 'GitHub has not been read in full yet',
@@ -134,7 +134,7 @@ export function localNoteText(label: string, note: HeldWhy | undefined): string 
   if (note === 'no-option') return `Stays in GameGrid: GitHub’s “${label}” field has no option for this value.`
   if (note === 'only-here') return 'Only in GameGrid: the repository has no such milestone.'
   if (note === 'not-read') return 'Not sent yet: GitHub’s values for this field have not been read.'
-  if (note === 'not-yet') return 'Not sent yet by this copy of GameGrid.'
+  if (note === 'not-yet') return 'Not sent yet: GameGrid will send this once Issue Fields are switched on.'
   return `Not sent: ${HELD_WHY[note]}.`
 }
 
@@ -143,7 +143,7 @@ export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>
   const out: Partial<Record<FieldKey, FieldSync>> = {}
   for (const [key, f] of Object.entries(fields) as [HybridField, HybridFieldView][]) {
     if (f.state === 'conflict') out[key] = { state: 'conflict', mine: valueText(key, f.local), theirs: valueText(key, f.remote) }
-    else if (f.state === 'changed') out[key] = { state: 'changed', was: valueText(key, f.remote) }
+    else if (f.state === 'changed') out[key] = { state: 'changed', was: valueText(key, f.remote), ...(f.note ? { note: f.note } : {}) }
     else if (f.state === 'local-only') out[key] = { state: 'local', ...(f.note ? { note: f.note } : {}) }
   }
   return out

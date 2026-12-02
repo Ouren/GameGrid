@@ -79,7 +79,7 @@ describe('the button and the field notes as they are drawn', () => {
   it('a field in sync has no note; a changed one says what it was; local data says so', () => {
     const note = (sync: Parameters<typeof FieldNote>[0]['sync']) => renderToStaticMarkup(React.createElement(FieldNote, { field: 'status', label: 'Status', sync, onUndo: () => undefined }))
     expect(note({ state: 'same' })).toBe('')
-    expect(text(note({ state: 'changed', was: 'To do' }))).toBe('Changed here · was: To do, not sent yet Undo')
+    expect(text(note({ state: 'changed', was: 'To do' }))).toBe('Changed here · was: To do, not sent yet. Undo')
     expect(text(note({ state: 'local' }))).toBe('Stays in GameGrid.')
   })
 
@@ -132,5 +132,15 @@ describe('what the served sync view says about each field', () => {
   it('a create names what it will send', () => {
     const s = sendButtonState(view({ linked: false, pending: ['title', 'description', 'labels'] }))
     expect(s).toMatchObject({ kind: 'create', badge: 'in example-owner/example-repo', summaryTitle: 'Create will send: 3 fields', summary: 'Title, Description, Labels' })
+  })
+})
+
+describe('fields GameGrid cannot send yet', () => {
+  it('a changed field with a held note keeps both: it is changed here, and says why it is not sent', () => {
+    const s = fieldSyncs({ priority: { local: 'high', remote: null, state: 'changed', note: 'not-yet' } })
+    expect(s.priority).toEqual({ state: 'changed', was: 'none', note: 'not-yet' })
+    const html = renderToStaticMarkup(React.createElement(FieldNote, { field: 'priority', label: 'Priority', sync: s.priority, onUndo: () => undefined }))
+    expect(text(html)).toContain('Changed here · was: none, not sent yet.')
+    expect(text(html)).toContain('Not sent yet: GameGrid will send this once Issue Fields are switched on.')
   })
 })

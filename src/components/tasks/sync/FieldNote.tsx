@@ -24,7 +24,10 @@ export function FieldNote({ field, label, sync, onUndo, onKeepMine, onUseTheirs 
     return (
       <p className="gg-fnote gg-fnote-changed" data-testid={`note-${field}`} data-state="changed">
         <span className="gg-fdot" aria-hidden="true" />
-        <span>Changed here{sync.was ? <> · was: {sync.was}</> : null}, not sent yet</span>
+        <span>
+          Changed here{sync.was ? <> · was: {sync.was}</> : null}, not sent yet.
+          {sync.note ? <> {localNoteText(label, sync.note)}</> : null}
+        </span>
         {onUndo ? (
           <button type="button" className="gg-linkbtn" aria-label={`Undo the change to ${label}`} onClick={onUndo}>
             Undo

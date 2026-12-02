@@ -185,7 +185,10 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
   const view = useMemo<SendView | null>(() => {
     if (!data || !sync) return null
     const reachable = online && !learnedOffline && sync.reachable !== false
-    const common = { online: reachable, phase, pending: sync.pending as FieldKey[], conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
+    // A field GameGrid cannot send yet (Issue Fields not switched on, no such milestone...) is told under the
+    // field but not counted: the number on the button is what a Send will send.
+    const sendable = (sync.pending as FieldKey[]).filter((k) => !sync.fields[k as HybridField]?.note)
+    const common = { online: reachable, phase, pending: sendable, conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
     if (data.link) {
       const item = data.item
       if (!item || item.missing) return null
