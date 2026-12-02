@@ -39,9 +39,9 @@ From the App's page: **Install App** → your organisation → **Only select rep
 ## 3. In GameGrid (each person)
 
 1. **Settings → GitHub:** enter the Client ID (above), then **Sign in**. GameGrid shows a short code; enter it on the GitHub page it opens.
-2. **With the project selected, Settings → Tasks → GitHub issues → Connect GitHub.** Tick the repos this project uses (at most 20). **None is ticked by default.**
+2. **With the project selected, Settings → Connections → GitHub → GitHub issues for the project → Connect GitHub.** Tick the repos this project uses (at most 20). **None is ticked by default.**
 3. **Optional:** under **GitHub users and profiles**, match GitHub users to GameGrid profiles, so assignees come across.
-4. **Link** a task to an issue from the task's page (the GitHub section under the form: paste `#123`, `owner/repo#123` or the issue link), or **Import** issues by repo, state, labels or milestone in Settings → Tasks. Both always show a preview first: what linking replaces, or how many issues an import makes into tasks.
+4. **Link** a task to an issue from the task's page (the GitHub section under the form: paste `#123`, `owner/repo#123` or the issue link), or **Import** issues by repo, state, labels or milestone in Settings → Connections → GitHub. Both always show a preview first: what linking replaces, or how many issues an import makes into tasks.
 
 ## What GameGrid does with GitHub
 

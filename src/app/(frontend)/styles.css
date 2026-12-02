@@ -357,6 +357,13 @@ main .mantine-Table-th {
   border-radius: 8px;
 }
 
+/* A part of a card that belongs to a project, under the part that belongs to the account. */
+.gg-set-sub {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
 :where(main) [id^='h-'] {
   scroll-margin-top: 16px;
 }

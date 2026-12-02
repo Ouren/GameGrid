@@ -11,6 +11,7 @@ import { HighlightsSettings } from './HighlightsSettings'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
 import { TaskSettings } from './TaskSettings'
+import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
@@ -348,6 +349,15 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           .
         </Text>
         <GithubConnect />
+        <div className="gg-set-sub">
+          {project ? (
+            <TaskGithubSettings key={`gh-${project.id}`} projectId={project.id} projectName={project.name} />
+          ) : (
+            <Text size="sm" c="dimmed" maw={560} data-testid="tgh-no-project">
+              Open a project to connect it to GitHub issues.
+            </Text>
+          )}
+        </div>
       </section>
       </SettingsGroup>
 

@@ -2,11 +2,10 @@
 
 /**
  * A project's GitHub issues (T2 S3; contract §4 and §7): connect, pick repos, sync now, match GitHub
- * users to profiles, import issues and disconnect. Shown in Settings → Tasks for the chosen project.
+ * users to profiles, import issues and disconnect. Shown in Settings → Connections → GitHub, under the account, for the chosen project.
  * Sign-in itself is the GitHub section of Settings (the Czar's), which this only points to.
  */
 import { Alert, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
-import Link from 'next/link'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
@@ -510,10 +509,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
         <>
           {status && !signedIn ? (
             <Alert color="orange" role="status" data-testid="tgh-signin-note">
-              {sourcesLine(status).text}{' '}
-              <Link className="gg-link" href="/settings#h-gh">
-                GitHub settings
-              </Link>
+              {sourcesLine(status).text} The GitHub account is above.
             </Alert>
           ) : null}
           <Connected conn={conn} onChange={setConn} onGone={() => (setConn(null), focusHeading())} />
@@ -535,12 +531,8 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
         )
       ) : !signedIn ? (
         <Text size="sm" data-testid="tgh-signin-note">
-          {sourcesLine(status).text}{' '}
-          {sourcesLine(status).action ? (
-            <Link className="gg-link" href="/settings#h-gh">
-              {sourcesLine(status).action}
-            </Link>
-          ) : null}
+          {sourcesLine(status).text}
+          {sourcesLine(status).action ? ' Use the GitHub account above.' : ''}
         </Text>
       ) : connecting ? (
         <RepoPicker

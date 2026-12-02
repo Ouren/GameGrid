@@ -134,7 +134,7 @@ const HELD_WHY: Record<HeldWhy, string> = {
 export function localNoteText(label: string, note: HeldWhy | undefined): string {
   if (!note) return 'Stays in GameGrid.'
   if (note === 'no-field') return `Stays in GameGrid: GitHub has no “${label}” field yet.`
-  if (note === 'fields-not-read') return 'Stays in GameGrid: GameGrid couldn’t read your GitHub fields. See Settings > Tasks.'
+  if (note === 'fields-not-read') return 'Stays in GameGrid: GameGrid couldn’t read your GitHub fields. See Settings > Connections > GitHub.'
   if (note === 'no-option') return `Stays in GameGrid: GitHub’s “${label}” field has no option for this value.`
   if (note === 'only-here') return 'Only in GameGrid: the repository has no such milestone.'
   if (note === 'not-read') return 'Not sent yet: GitHub’s values for this field have not been read.'
@@ -167,7 +167,7 @@ export function missingFieldsText(keys: readonly FieldKey[], unread = false): st
   const names = keys.map((k) => FIELD_LABEL[k])
   if (unread) {
     const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`
-    return `GameGrid couldn’t read your GitHub fields, so ${all} ${names.length === 1 ? 'stays' : 'stay'} in GameGrid. See Settings > Tasks.`
+    return `GameGrid couldn’t read your GitHub fields, so ${all} ${names.length === 1 ? 'stays' : 'stay'} in GameGrid. See Settings > Connections > GitHub.`
   }
   const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]!}`
   return `GitHub has no ${list} ${names.length === 1 ? 'field' : 'fields'} yet, so ${names.length === 1 ? 'it stays' : 'they stay'} in GameGrid.`

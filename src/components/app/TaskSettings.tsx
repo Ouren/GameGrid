@@ -3,7 +3,6 @@
 import { Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
 
 import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
@@ -243,7 +242,6 @@ export function TaskSettings({ projectId, projectName }: { projectId: number; pr
               </Group>
             </form>
           </div>
-          <TaskGithubSettings projectId={projectId} projectName={projectName} />
         </Stack>
       )}
     </section>

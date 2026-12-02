@@ -25,7 +25,7 @@ Offline editing and queued sends; background sending; automatic retries; comment
 
 ## 2. Turning it on
 
-Per connection, in Settings → Tasks → GitHub: **Allow edits to GitHub**.
+Per connection, in Settings → Connections → GitHub: **Allow edits to GitHub**.
 
 1. **Permissions.** The GitHub App must have Issues: read and write. GameGrid checks it with a read, and if not, says so and links the App's settings. (The owner changes the App; T2 needs only read.)
 2. **Grant, in main's window.** Main shows, from its own reads by repo id: the account, and each repo's full name, owner type and visibility (**PUBLIC** and **INTERNAL** marked). The person grants all of the connection's repos in one window, or none. The server can ask for a grant, never create one. The repo grant is the whole limit: there is no per-issue list.
