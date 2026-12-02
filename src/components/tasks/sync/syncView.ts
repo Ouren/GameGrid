@@ -149,6 +149,19 @@ export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>
   return out
 }
 
+/** The fields GitHub has no field of that name for, in the page's order: they are told once, not under each field. */
+export function missingFieldKeys(notes: Partial<Record<FieldKey, FieldSync>>, order: readonly FieldKey[]): FieldKey[] {
+  return order.filter((k) => notes[k]?.state === 'local' && notes[k]?.note === 'no-field')
+}
+
+/** One line for all of them: "GitHub has no Priority, Start date or Effort field yet, so they stay in GameGrid." */
+export function missingFieldsText(keys: readonly FieldKey[]): string | null {
+  if (!keys.length) return null
+  const names = keys.map((k) => FIELD_LABEL[k])
+  const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]!}`
+  return `GitHub has no ${list} ${names.length === 1 ? 'field' : 'fields'} yet, so ${names.length === 1 ? 'it stays' : 'they stay'} in GameGrid.`
+}
+
 /** "Not sent: Milestone (only in GameGrid: …)": what a send left out, and why. */
 export function heldText(held: readonly { field: HybridField; why: HeldWhy }[]): string | null {
   if (!held.length) return null
