@@ -160,42 +160,12 @@ export async function validateTask(
       throw fail(C, 'milestone', projectChanged && !changedIds('milestone') ? "The task's milestone belongs to its old project: replace or clear it in the same change." : "The milestone must belong to the task's project.")
     }
   }
-  if (operation === 'update' && originalDoc) await assertNotLocked(payload, req, data, originalDoc, changedIds)
   return data
 }
 
-/** The read-mode lock message (T2 contract §4.2). */
-export const LOCKED_MESSAGE = 'This field comes from GitHub: edit it there.'
-
-/**
- * The read-mode locks (T2 contract §4.2): on a linked task, title, description and assignees come
- * from GitHub, and status follows open/closed (todo, in-progress and blocked stay free while the
- * issue is open; moving into or out of done is refused). Writes from the sync engine carry
- * `req.context.ggSync` and pass.
- */
-async function assertNotLocked(payload: Payload, req: PayloadRequest | undefined, data: Data, originalDoc: Data, changedIds: (k: string) => boolean): Promise<void> {
-  if ((req?.context as { ggSync?: unknown } | undefined)?.ggSync === true) return
-  if (!(payload.collections as Record<string, unknown>)['task-links']) return
-  const has = (k: string) => Object.prototype.hasOwnProperty.call(data, k) && data[k] !== undefined
-  const titleChanged = has('title') && data.title !== originalDoc.title
-  const descriptionChanged = has('description') && JSON.stringify(data.description ?? null) !== JSON.stringify(originalDoc.description ?? null)
-  const statusChanged = has('status') && data.status !== originalDoc.status
-  const assigneesChanged = changedIds('assignees')
-  if (!titleChanged && !descriptionChanged && !statusChanged && !assigneesChanged) return
-  const link = (await payload.find({ collection: 'task-links' as never, where: { task: { equals: idOf(originalDoc) } } as never, limit: 1, depth: 0, req })).docs[0] as Data | undefined
-  if (!link) return
-  const C = 'tasks'
-  if (titleChanged) throw fail(C, 'title', LOCKED_MESSAGE)
-  if (descriptionChanged) throw fail(C, 'description', LOCKED_MESSAGE)
-  if (assigneesChanged) throw fail(C, 'assignees', LOCKED_MESSAGE)
-  if (statusChanged) {
-    const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as Data | undefined
-    const closed = item?.state === 'closed'
-    if (closed || data.status === 'done' || originalDoc.status === 'done') {
-      throw fail(C, 'status', closed ? 'The issue is closed on GitHub: reopen it there to change the status.' : 'Close the issue on GitHub to mark this task done.')
-    }
-  }
-}
+// A linked task's fields are no longer locked (one task, one issue: docs/integrations/github-hybrid-tasks.md).
+// Edits are saved locally and sent with Send; the sync takes the tracker's value only where the task
+// has no unsent change (src/tasks/sync/hybrid.ts).
 
 /** A task label: name 1-50, colour #rrggbb, nameKey derived. Uniqueness: a friendly check here, the unique index in the database. */
 export async function validateLabel(payload: Payload, req: PayloadRequest | undefined, data: Data, originalDoc: Data | undefined): Promise<Data> {

@@ -127,6 +127,8 @@ export interface RawIssueFields {
   stateReason: string | null
   labels: string[]
   assignees: string[]
+  /** The milestone's title, or null. */
+  milestone?: string | null
 }
 
 export type GetResult = { item: RemoteItemData; raw?: RawIssueFields } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
@@ -184,6 +186,22 @@ export type TrackerNotSentReason = (typeof TRACKER_NOT_SENT)[number]
  * description, { state, stateReason } for a state, present or not for one label or assignee. `before`
  * is the tracker's replaced value as it gave it, kept opaque for the change log.
  */
+/**
+ * Every unsent change of one linked item, sent together in one confirmation (the hybrid task's Send,
+ * docs/integrations/github-hybrid-tasks.md). Sets go as adds and removes; a milestone is one the
+ * tracker already has (`id`), or none.
+ */
+export interface TrackerChanges {
+  title?: string
+  body?: import('../../model/noteBody').NoteDoc | null
+  state?: { value: 'open' | 'closed'; reason?: 'completed' | 'not_planned' }
+  milestone?: { title: string; id: number } | null
+  labelsAdd: string[]
+  labelsRemove: string[]
+  assigneesAdd: string[]
+  assigneesRemove: string[]
+}
+
 export type TrackerOutcome =
   | { kind: 'saved'; before: unknown; number?: number }
   | { kind: 'conflict'; current: unknown }
@@ -197,7 +215,9 @@ export type TrackerOutcome =
  */
 export interface TaskWriter {
   save(target: WriteTarget, edit: TrackerEdit, raw: RawIssueFields): Promise<TrackerOutcome>
-  create(target: WriteTarget, fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[] }): Promise<TrackerOutcome>
+  /** Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked out from. */
+  send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields): Promise<TrackerOutcome>
+  create(target: WriteTarget, fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[] }): Promise<TrackerOutcome>
   requestGrant(accountId: string, repoIds: number[]): Promise<{ granted: boolean }>
   revoke(accountId: string, repoId?: number): Promise<void>
   /** A link to an item, or to the container's list of items (for "this may already exist"). */
@@ -219,6 +239,8 @@ export interface TaskProvider {
   repoInfo?(accountId: string, fullName: string): Promise<{ visibility: 'public' | 'internal' | 'private'; push: boolean } | null>
   /** The people GitHub lets be assigned in a repo (§1, T3c): logins only, at most `max`. */
   assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
+  /** The repo's milestones (open and closed), for sending a task's milestone by title. */
+  milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
   /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */
   appCanWriteIssues?(accountId: string): Promise<boolean | null>
 }

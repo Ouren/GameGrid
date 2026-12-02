@@ -18,7 +18,7 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importIte
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { bodyEditable, bodyHash, createIssue, grantAdded, revokeFor, saveField, setEdits, useRemote, type FieldEdit, type WriteDeps } from './sync/writes'
+import { bodyEditable, bodyHash, createIssue, grantAdded, resolveConflict, revokeFor, saveField, sendTask, setEdits, syncView, useRemote, type FieldEdit, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer, SideValue } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -412,6 +412,8 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
       },
       // A pull request is read, never written: no edit section.
       writes: item && item.kind !== 'pull' ? await writesView(payload, link, item) : null,
+      // One task, one issue: the fields not in step, for the Send button.
+      sync: item ? await syncView(payload, getTaskSyncRuntime()?.writer, link, item) : null,
       pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
       commits,
       willClose: [...commits.filter((c) => c.closes).map((c) => `commit ${c.oid.slice(0, 7)}`), ...pulls.filter((p) => p.closes).map((p) => `${p.repo}#${p.number}`)],
@@ -490,6 +492,43 @@ function parseEdit(v: unknown): FieldEdit {
 }
 
 /** POST /runtime/tasks/:id/github/save — one edit of the linked issue, confirmed in main's window (waits up to 10 minutes). */
+const HYBRID_FIELDS = new Set(['title', 'description', 'state', 'assignees', 'labels', 'milestone'])
+
+/** POST /runtime/tasks/:id/github/send — { repo?, anyway?, closeReason? }: every unsent change, in one confirmation (github-hybrid-tasks.md). */
+export function handleGithubSend(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const body = (await readBody(req)) ?? {}
+    if (!isObj(body)) throw new HttpError('expected { repo?, anyway?, closeReason? }')
+    if (body.repo !== undefined && (typeof body.repo !== 'string' || !isRepoName(body.repo))) throw new HttpError('repo is owner/name')
+    if (body.anyway !== undefined && typeof body.anyway !== 'boolean') throw new HttpError('anyway is true or false')
+    if (body.closeReason !== undefined && body.closeReason !== 'completed' && body.closeReason !== 'not_planned') throw new HttpError('a close is completed or not planned')
+    const answer = await sendTask(writeDeps(payload), taskId, {
+      ...(body.repo ? { repo: body.repo as string } : {}),
+      anyway: body.anyway === true,
+      ...(body.closeReason ? { closeReason: body.closeReason as 'completed' | 'not_planned' } : {}),
+      profileId: await profileId(payload, req),
+    })
+    return json(answer)
+  })
+}
+
+/** POST /runtime/tasks/:id/github/resolve — { field, choice: 'mine' | 'theirs' }: the person's choice in a conflict. No network. */
+export function handleGithubResolve(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const body = await readBody(req)
+    if (!isObj(body) || typeof body.field !== 'string' || !HYBRID_FIELDS.has(body.field) || (body.choice !== 'mine' && body.choice !== 'theirs')) throw new HttpError('expected { field, choice: mine | theirs }')
+    const done = await resolveConflict(writeDeps(payload), taskId, body.field as never, body.choice, await profileId(payload, req))
+    if (!done.ok) throw new HttpError('This task is not linked.', 404)
+    return json(done)
+  })
+}
+
 export function handleGithubSave(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
     const refused = assertSameOrigin(req)

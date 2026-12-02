@@ -16,7 +16,8 @@ import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBod
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
-import type { BrokerAccount, ItemError, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
+import type { BrokerAccount, GetResult, ItemError, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
+import { reconcile as reconcileFields, type SyncField } from './hybrid'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -224,12 +225,11 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
  * update, and is recorded on its link as syncState 'error' (lead S1 verification, finding 5/12).
  * Returns how many tasks changed.
  */
-async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string): Promise<number> {
+async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string, opts: { settle?: SyncField[] } = {}): Promise<number> {
   if (!items.length) return 0
   const links = await find(payload, COLLECTIONS.links, { remoteItem: { in: items.map((i) => i.id) } })
   if (!links.length) return 0
   const itemById = new Map(items.map((i) => [i.id, i]))
-  const known = await knownProfiles(payload, loginMapOf(conn))
   let changed = 0
   for (const link of links) {
     const item = itemById.get(idOf(link.remoteItem) as number)
@@ -240,13 +240,10 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
         const live = await one(payload, COLLECTIONS.links, { id: { equals: link.id } }, req)
         const task = live ? await one(payload, 'tasks', { id: { equals: idOf(live.task) } }, req) : undefined
         if (!live || !task) return false
-        const target = targetFields(item, task, loginMapOf(conn), known)
-        const changes = diffSynced(task, target)
-        if (changes.length) {
-          await withContext(req, remoteCtx(), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
-        }
-        await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { base: target, syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
-        return changes.length > 0
+        // One task, one issue: the tracker's value where only it changed; unsent changes and conflicts stay.
+        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(), settle: opts.settle })
+        await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
+        return changed
       })
       if (did) changed++
     } catch (e) {
@@ -964,12 +961,19 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
  * gets nothing (applyToLinked finds no link). Returns the stored mirror row, `missing` with GitHub's
  * reason, or null when nothing was stored. Provider errors are thrown to the caller.
  */
-export async function refreshItem(deps: EngineDeps, connectionId: number, repo: string, number: number): Promise<{ item: Doc } | { missing: string } | null> {
+export async function refreshItem(
+  deps: EngineDeps,
+  connectionId: number,
+  repo: string,
+  number: number,
+  opts: { settle?: SyncField[]; got?: GetResult } = {},
+): Promise<{ item: Doc } | { missing: string } | null> {
   const { payload, provider } = deps
   const at = (deps.now ?? (() => new Date()))().toISOString()
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) return null
-  const got = await provider.get(String(conn.accountId), repo, number)
+  // `got`: a read the caller has just made (Send needs its raw values), stored rather than read twice.
+  const got = opts.got ?? (await provider.get(String(conn.accountId), repo, number))
   if ('missing' in got) return { missing: got.reason }
   const [ready] = await prepareBodies(payload, conn.id, [got.item], 'user')
   const stored = await inTransaction(payload, async (req) => {
@@ -978,7 +982,7 @@ export async function refreshItem(deps: EngineDeps, connectionId: number, repo: 
     return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
   })
   if (!stored) return null
-  await applyToLinked(payload, stored.current, stored.docs, at)
+  await applyToLinked(payload, stored.current, stored.docs, at, { settle: opts.settle })
   return stored.docs[0] ? { item: stored.docs[0] } : null
 }
 

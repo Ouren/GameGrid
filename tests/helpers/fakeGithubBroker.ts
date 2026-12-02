@@ -156,6 +156,7 @@ export class FakeGithubBroker implements GithubBrokerLike {
       return this.ok({ id: repo.id, full_name: repo.fullName, private: visibility !== 'public', visibility, permissions: { push: !repo.noPush } })
     }
     if (rest === '/assignees') return this.page(r.path, (repo.assignable ?? []).map((login) => ({ login })))
+    if (rest === '/milestones') return this.page(r.path, (repo.milestones ?? []).map((x) => ({ number: x.number, title: x.title })))
     if (rest === '/issues') {
       const since = url.searchParams.get('since')
       const list = repo.issues

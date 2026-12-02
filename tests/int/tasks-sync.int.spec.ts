@@ -16,7 +16,6 @@ let E: typeof import('@/tasks/sync/engine')
 let R: typeof import('@/tasks/refs')
 let S: typeof import('@/tasks/sync/scheduler')
 let L: typeof import('@/tasks/sync/links')
-let A: typeof import('@/tasks/actions')
 beforeAll(async () => {
   payload = await boot()
   P = await import('@/tasks/providers/github')
@@ -24,7 +23,6 @@ beforeAll(async () => {
   R = await import('@/tasks/refs')
   S = await import('@/tasks/sync/scheduler')
   L = await import('@/tasks/sync/links')
-  A = await import('@/tasks/actions')
 })
 afterAll(async () => {
   await payload?.destroy?.()
@@ -160,29 +158,18 @@ describe('read-mode sync (§4.1)', () => {
     expect(log.some((e) => e.field === 'link')).toBe(true)
   })
 
-  it('locks synced fields on a linked task ("Edit on GitHub"); status moves stay free while open', async () => {
-    const { broker, repo, conn, deps } = await setup([{ number: 1, title: 'Locked', updated_at: later(1) }])
+  it('a linked task is edited here like any other (one task, one issue); a sync keeps the edit, unsent', async () => {
+    const { broker, repo, conn, deps } = await setup([{ number: 1, title: 'Remote', updated_at: later(1) }])
     await E.syncConnection(deps, conn.id)
     const task = await create('tasks', { project: conn.project, title: 'x' })
     await E.linkTask(deps, { taskId: task.id, connectionId: conn.id, ref: `${repo}#1`, dryRun: false })
-    const refuse = async (data: Record<string, unknown>, re: RegExp) => {
-      const err = await update('tasks', task.id, data).then(
-        () => null,
-        (e: { data?: { errors?: { message?: string }[] } }) => e,
-      )
-      expect(err?.data?.errors?.[0]?.message ?? '', JSON.stringify(data)).toMatch(re)
-    }
-    await refuse({ title: 'Edited here' }, /comes from GitHub/)
-    await refuse({ description: doc('mine') }, /comes from GitHub/)
-    await refuse({ status: 'done' }, /Close the issue on GitHub/)
-    expect((await update('tasks', task.id, { status: 'blocked' })).status).toBe('blocked')
-    expect((await update('tasks', task.id, { priority: 'high' })).priority).toBe('high') // local only
-    // The board gets the same 400.
-    await expect(A.moveTask(payload, task.id, { field: 'status', value: 'done' }, null)).rejects.toMatchObject({ status: 400 })
-    const issue = broker.repos.get(repo.toLowerCase())!.issues[0]
-    Object.assign(issue, { state: 'closed', updated_at: later(9) })
     await E.syncConnection(deps, conn.id)
-    await refuse({ status: 'todo' }, /closed on GitHub/)
+    expect((await update('tasks', task.id, { title: 'Edited here', description: doc('mine'), status: 'done' })).title).toBe('Edited here')
+    const issue = broker.repos.get(repo.toLowerCase())!.issues[0]
+    Object.assign(issue, { body: 'changed on GitHub', updated_at: later(9) })
+    await E.syncConnection(deps, conn.id)
+    // Changed on both sides: the description waits for the person; the title and status stay as edited.
+    expect(await get('tasks', task.id)).toMatchObject({ title: 'Edited here', status: 'done', description: doc('mine') })
   })
 
   it('refuses a link across projects, a second link, an item linked elsewhere, or an unknown issue', async () => {

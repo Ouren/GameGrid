@@ -40,6 +40,7 @@ const repoSchema = z.object({
   visibility: z.enum(['public', 'internal', 'private']).optional(),
   permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
 })
+const milestonesSchema = z.array(z.object({ number: z.number().int().positive(), title: z.string().max(1_024) }).passthrough()).max(100)
 const assigneesSchema = z.array(z.object({ login: z.string() }))
 
 /** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
@@ -206,6 +207,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
             stateReason: raw.state_reason ?? null,
             labels: (raw.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
             assignees: (raw.assignees ?? []).map((a) => a.login),
+            milestone: raw.milestone?.title ?? null,
           },
         }
       }
@@ -279,6 +281,19 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         if (logins.length >= max) return { logins: logins.slice(0, max), capped: true }
       }
       return { logins, capped: Boolean(path) }
+    },
+
+    async milestones(accountId, fullName) {
+      checkRepo(fullName)
+      const out: { id: number; title: string }[] = []
+      let path: string | null = `/repos/${fullName}/milestones?state=all&per_page=100`
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path)
+        if (res.status !== 200) throw failFor(res, now())
+        for (const m of parse(milestonesSchema, res.json)) out.push({ id: m.number, title: m.title })
+        path = nextPath(res)
+      }
+      return out
     },
 
     async appCanWriteIssues(accountId) {
