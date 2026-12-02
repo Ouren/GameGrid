@@ -17,6 +17,8 @@ declare global {
       openLogFolder?(): Promise<{ ok: boolean; reason?: string }>
       /** The app confirms in its own dialog. 'busy': a change is already in progress. */
       githubSetClientId?(clientId: string): Promise<{ ok: boolean; reason?: string }>
+      /** First thing in the Send / Create click, before any save: arms main's next GitHub write for 30 s. */
+      armGithubSend?(): Promise<{ ok: true } | { ok: false; reason: 'no-input' | 'cooling-down' | 'busy'; retryAt?: string }>
     }
   }
 }

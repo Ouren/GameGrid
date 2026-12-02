@@ -23,7 +23,7 @@ import { SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import { createGithubWriting } from './githubWriting'
 import { isOpenable } from './openable'
-import { isAppOrigin } from './origin'
+import { isAppOrigin, mayArmSend } from './origin'
 import { plainText } from './plainLog'
 import { stopServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
@@ -86,6 +86,7 @@ function githubBroker(): MainGithubBroker {
     fieldWrites: issueFieldWrites,
     appWindow: () => appWindow,
     inputRecently: input.recent,
+    takeInput: input.take,
     icon: APP_ICON,
     devTools: !app.isPackaged,
   })
@@ -467,8 +468,15 @@ function createWindow(base: string): void {
   if (app.isPackaged) addWindowKeys(win)
   appWindow = win
   win.webContents.on('input-event', (_event, e) => input.saw(e.type))
+  // A Send click's arm does not outlive the page it was made on, or the window.
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) githubWriter?.disarm()
+  })
   // Closing this window quits. "window-all-closed" alone never fires while the hidden poster window is open.
-  win.on('closed', () => app.quit())
+  win.on('closed', () => {
+    githubWriter?.disarm()
+    app.quit()
+  })
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
     if (!isAppOrigin(url, base)) {
@@ -552,6 +560,14 @@ if (!app.requestSingleInstanceLock()) {
     }
     const err = await shell.openPath(dir)
     return err ? { ok: false, reason: 'no-app' } : { ok: true }
+  })
+
+  // The Send / Create click arms the next GitHub write before its own save and the server's reads, which can outlast
+  // the 2 s a click counts for. Only the app's own page, in its main frame, and only for real input (src/desktop/githubWrites.ts arm()).
+  ipcMain.handle('gamegrid:arm-github-send', (event) => {
+    const from = { isAppWindow: BrowserWindow.fromWebContents(event.sender) === appWindow && appWindow !== undefined, isMainFrame: event.senderFrame === event.sender.mainFrame, url: event.senderFrame?.url ?? '' }
+    if (!mayArmSend(from, serverBase)) return { ok: false, reason: 'no-input' }
+    return githubWriter?.arm() ?? { ok: true }
   })
 
   // The GitHub App's client id decides where sign-ins go, so a page can only ask: this process

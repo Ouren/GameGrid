@@ -250,7 +250,7 @@ test('without a click or key in the app just before, no window opens', async () 
   await page.waitForTimeout(2500)
   const windows = app.windows().length
   await start('POST', `/runtime/tasks/${taskId}/github/send`, {})
-  expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'busy' })
+  expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'no-input' })
   expect(app.windows()).toHaveLength(windows)
   expect(patches()).toHaveLength(2)
 })

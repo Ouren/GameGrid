@@ -24,4 +24,9 @@ contextBridge.exposeInMainWorld('gamegrid', {
   openLogFolder: (): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-log-folder'),
   /** Asks to use another GitHub App. The main process shows the id, and the user confirms or not. */
   githubSetClientId: (clientId: string): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:github-set-client-id', clientId),
+  /**
+   * The Send or Create click calls this FIRST, before its own save: main checks that a real click or key just
+   * happened and arms the next GitHub write for 30 s. Takes no arguments; answers { ok: true } or why not.
+   */
+  armGithubSend: (): Promise<{ ok: true } | { ok: false; reason: 'no-input' | 'cooling-down' | 'busy'; retryAt?: string }> => ipcRenderer.invoke('gamegrid:arm-github-send'),
 })
