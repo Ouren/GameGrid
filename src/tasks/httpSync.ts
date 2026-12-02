@@ -18,7 +18,7 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, fold
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { contextFor, customToSend, optionsOf, shownLocal, stageOption, SYNC_FIELDS, type SyncField } from './sync/hybrid'
+import { contextFor, customToSend, optionsOf, shownLocal, stageOption, SYNC_FIELDS, wrongTypeOf, type SyncField } from './sync/hybrid'
 import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
 import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
@@ -450,7 +450,7 @@ async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<A
     const local = shownLocal(f, task, ctx)
     const custom = f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset' ? customToSend(f, task, ctx) : null
     const stage = f === 'status' && ctx.defs.stage && task.status !== 'done' && task.status !== 'cancelled' ? stageOption(ctx.defs.stage, task.status) : null
-    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
+    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : f === 'status' && ctx.wrong.stage && task.status !== 'done' && task.status !== 'cancelled' ? 'wrong-type' : undefined
     let sends = false
     if (!note) {
       if (f === 'title' || f === 'description' || f === 'labels') sends = !(local === null || local === '' || (Array.isArray(local) && !local.length))
@@ -463,7 +463,7 @@ async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<A
     if (sends) pending.push(f)
     const options = optionsOf(f, ctx)
     const localOnly = note !== undefined && note !== 'not-yet'
-    fields[f] = { local, remote: null, state: localOnly ? 'local-only' : 'same', ...(note ? { note } : {}), ...(options ? { options } : {}) }
+    fields[f] = { local, remote: null, state: localOnly ? 'local-only' : 'same', ...(note ? { note } : {}), ...(note === 'wrong-type' ? { fieldType: wrongTypeOf(f, ctx) } : {}), ...(options ? { options } : {}) }
   }
   return {
     tracker: null,

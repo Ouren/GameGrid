@@ -564,3 +564,60 @@ describe('an issue the list leaves out, and one that is deleted', () => {
     expect((await w.view()).pending).toEqual(['title'])
   })
 })
+
+describe('a GitHub field of a type GameGrid can’t use', () => {
+  // Stage a multi-select (as an owner may make it), Due date a text field.
+  const WRONG = FIELDS.map((f) => (f.id === 12 ? { ...f, data_type: 'multi_select' as const } : f.id === 15 ? { ...f, data_type: 'text' as const } : f)) as unknown as typeof FIELDS
+  const STAGE = { name: 'Stage', is: 'multi_select', needs: 'single_select' }
+
+  it('a create leaves those fields out and sends the rest', async () => {
+    const w = await world({}, { fields: WRONG })
+    const t = await create('tasks', { project: w.project.id, title: 'Wall jump', status: 'in-progress', priority: 'high', startDate: '2026-12-05', dueDate: '2026-12-24' })
+    expect(await W.sendTask(w.deps, t.id, { repo: w.repoName })).toMatchObject({ kind: 'sent', issue: { number: 2 } })
+    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '13': 'High', '14': '2026-12-05' })
+  })
+
+  it('a linked Send goes without them, each marked; the status still closes and reopens the issue', async () => {
+    const w = await world({}, { fields: WRONG })
+    await update('tasks', w.task.id, { title: 'Run', status: 'in-progress', priority: 'high', dueDate: '2026-12-24' })
+    const v = await w.view()
+    expect(v.fields.status).toMatchObject({ state: 'local-only', note: 'wrong-type', fieldType: STAGE })
+    expect(v.fields.dueDate).toMatchObject({ state: 'local-only', note: 'wrong-type', fieldType: { name: 'Due date', is: 'text', needs: 'date' } })
+    expect(v.pending).toEqual(['title', 'priority'])
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title', 'priority'] })
+    expect(w.issue1().fields).toEqual({ '13': 'High' })
+    expect(await get('tasks', w.task.id)).toMatchObject({ status: 'in-progress', dueDate: '2026-12-24' })
+    await update('tasks', w.task.id, { status: 'done' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1()).toMatchObject({ state: 'closed', state_reason: 'completed' })
+    await update('tasks', w.task.id, { status: 'blocked' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1().state).toBe('open')
+    expect((await get('tasks', w.task.id)).status).toBe('blocked')
+  })
+
+  it('a link last in step with a usable Stage can still be sent Done when Stage becomes unusable, and when it comes back', async () => {
+    const w = await world({ fields: { '12': 'Todo' } }, { fields: FIELDS })
+    const reread = async (fields: typeof FIELDS) => {
+      w.broker.issueFields = fields
+      await E.readFieldDefs(w.deps, await get('task-connections', w.conn.id), true)
+    }
+    await reread(WRONG)
+    await update('tasks', w.task.id, { status: 'done' })
+    expect((await w.view()).fields.status?.state).toBe('changed')
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    await update('tasks', w.task.id, { status: 'todo' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    await reread(FIELDS)
+    await update('tasks', w.task.id, { status: 'cancelled' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1()).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
+  })
+
+  it('of two fields with the name, the usable one is used', async () => {
+    const w = await world({}, { fields: [WRONG[1]!, { ...FIELDS[1]!, id: 22 }] as typeof FIELDS })
+    const t = await create('tasks', { project: w.project.id, title: 'Two stages', status: 'blocked' })
+    await W.sendTask(w.deps, t.id, { repo: w.repoName })
+    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '22': 'Blocked' })
+  })
+})

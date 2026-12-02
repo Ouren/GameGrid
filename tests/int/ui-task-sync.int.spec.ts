@@ -173,6 +173,13 @@ describe('one line for the fields GitHub has no field for', () => {
     expect(heldText([{ field: 'priority', why: 'fields-not-read' }])).toBe('Not sent: Priority (GameGrid could not read your GitHub fields).')
   })
 
+  it('a field of a type GameGrid cannot use keeps its own line, naming both types', () => {
+    const notes = fieldSyncs({ status: { local: 'blocked', remote: null, state: 'local-only', note: 'wrong-type', fieldType: { name: 'Stage', is: 'multi_select', needs: 'single_select' } } })
+    expect(missingFieldKeys(notes, ORDER)).toEqual([])
+    const html = renderToStaticMarkup(React.createElement(FieldNote, { field: 'status', label: 'Status', sync: notes.status }))
+    expect(text(html)).toBe('Stays in GameGrid: GitHub’s Stage field is a multi-select; GameGrid needs a single select.')
+  })
+
   it('a field with something different to say keeps its own note', () => {
     const notes = fieldSyncs({ effort: { local: 'M', remote: null, state: 'local-only', note: 'no-option' } })
     expect(missingFieldKeys(notes, ORDER)).toEqual([])

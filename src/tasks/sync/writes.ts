@@ -15,7 +15,7 @@ import type { NoteDoc } from '../../model/noteBody'
 import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
 import { ProviderError, type BrokerAccount, type RawIssueFields, type TaskProvider, type TaskWriter, type TrackerChanges, type TrackerNotSentReason } from '../providers/types'
 import { inTransaction } from '../../model/tx'
-import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, type SyncField } from './hybrid'
+import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
 import { TASK_LIMITS } from '../constants'
 import { idOf, idsOf } from '../validate'
 import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, markMissing, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
@@ -315,14 +315,17 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
   const editable = bodyEditable(item)
   const fields: TaskSyncView['fields'] = {}
   for (const f of SYNC_FIELDS) {
-    const s = states[f]
-    const note = availability(f, item, ctx) ?? (f === 'description' && !editable.ok ? editable.why : undefined) ?? (s === 'unsent' ? heldBySend(f, task, item, ctx, writer) : undefined)
+    // Open on both sides with a Stage GameGrid can't use: the step of open work stays here, and says so.
+    const stageStays = f === 'status' && states[f] === 'same' && !!ctx.wrong.stage && item.state !== 'closed'
+    const s = stageStays ? 'local-only' : states[f]
+    const note = stageStays ? 'wrong-type' : availability(f, item, ctx) ?? (f === 'description' && !editable.ok ? editable.why : undefined) ?? (s === 'unsent' ? heldBySend(f, task, item, ctx, writer) : undefined)
     const options = optionsOf(f, ctx)
     fields[f] = {
       local: shownLocal(f, task, ctx),
       remote: s === 'local-only' ? null : shownRemote(f, item, ctx),
       state: s === 'unsent' ? 'changed' : s === 'take' ? 'same' : s,
       ...(note ? { note } : {}),
+      ...(note === 'wrong-type' ? { fieldType: wrongTypeOf(f, ctx) } : {}),
       ...(options ? { options } : {}),
     }
   }

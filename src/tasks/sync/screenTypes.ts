@@ -68,12 +68,13 @@ export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'la
 /**
  * Why a field can't be kept in step or sent: 'conflict' (choose first), 'only-here' (a milestone the
  * repository lacks), 'no-field' (the tracker has no custom field of that name), 'fields-not-read' (the
- * tracker's fields could not be read, so GameGrid doesn't know), 'not-read' (its values
+ * tracker's fields could not be read, so GameGrid doesn't know), 'wrong-type' (its field has a type
+ * GameGrid can't use: `fieldType`), 'not-read' (its values
  * weren't read yet), 'no-option' (the field has no option for the task's value), 'not-yet' (this copy
  * of GameGrid doesn't send custom field values yet: kept for a later Send), or why the description
  * can't be sent ('does-not-round-trip', 'cut', 'not-read-yet').
  */
-export type HeldWhy = 'conflict' | 'only-here' | 'no-field' | 'fields-not-read' | 'not-read' | 'no-option' | 'not-yet' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
+export type HeldWhy = 'conflict' | 'only-here' | 'no-field' | 'fields-not-read' | 'wrong-type' | 'not-read' | 'no-option' | 'not-yet' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
 
 /**
  * One field on the page. `local` is the task's value, `remote` the issue's as last read (null when it
@@ -88,6 +89,8 @@ export interface HybridFieldView {
   remote: unknown
   state: 'same' | 'changed' | 'conflict' | 'local-only'
   note?: HeldWhy
+  /** For 'wrong-type': the tracker's field, the type it is and the type GameGrid needs. */
+  fieldType?: { name: string; is: string; needs: string }
   /** A select field's options, from the tracker's definitions. */
   options?: string[]
 }
