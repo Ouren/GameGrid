@@ -6,16 +6,11 @@ import { LIGHTING_PRESETS, panelIsDefault, PRESET_LABELS, resetPanelControls, SH
 
 import { GameIcon, type GameIconName } from '../app/GameIcon'
 import { Tip } from '../app/Tip'
+import { ClipControls, type ViewportAnimation } from './ClipControls'
+
+export type { ViewportAnimation } from './ClipControls'
 
 const VIEW_LABELS = { shaded: 'Shaded', wireframe: 'Wireframe', normals: 'Normals', uv: 'UV checker' } as const
-
-export interface ViewportAnimation {
-  clips: string[]
-  clip: number
-  playing: boolean
-  onClip: (index: number) => void
-  onPlaying: (playing: boolean) => void
-}
 
 function Toggle({ icon, label, tip, checked, onChange }: { icon: GameIconName; label: string; tip: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -155,22 +150,7 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
         </div>
       </details>
 
-      {animation && animation.clips.length > 0 && (
-        <div className="gg-vp-bar gg-vp-anim" role="group" aria-label="Animation">
-          <Tip label={animation.playing ? 'Pause the animation' : 'Play the animation'}>
-            <button type="button" className="gg-vp-tool" onClick={() => animation.onPlaying(!animation.playing)} aria-label={animation.playing ? 'Pause animation' : 'Play animation'}>
-              <GameIcon name={animation.playing ? 'pause' : 'play'} size={24} />
-            </button>
-          </Tip>
-          <select value={animation.clip} onChange={(e) => animation.onClip(Number(e.target.value))} aria-label="Animation clip" title="Which animation clip plays">
-            {animation.clips.map((name, i) => (
-              <option key={i} value={i}>
-                {name || `Clip ${i + 1}`}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+      {animation && animation.clips.length > 0 && <ClipControls animation={animation} />}
 
       <p className="gg-vp-hint">Drag: rotate · Right-drag: pan · Scroll: zoom</p>
     </>
