@@ -182,8 +182,16 @@ function callsFor(req: WriteRequest, plan?: FieldPlan): Call[] {
   if (req.op !== 'issue.update') {
     const route = ROUTES[req.op]
     const a = argsOf(req)
-    const first: Call = { method: route.method, path: route.path, label: String(a.label ?? ''), body: route.body?.(a) }
-    return req.op === 'issue.create' ? [first, ...fieldCalls(plan, true)] : [first]
+    // A create carries its field values in the same call (GitHub drops them silently when the owner has no issue fields: main reads them back).
+    const withFields = req.op === 'issue.create' && plan?.put
+    const first: Call = {
+      method: route.method,
+      path: route.path,
+      label: String(a.label ?? ''),
+      body: withFields ? { ...route.body?.(a), issue_field_values: plan.put } : route.body?.(a),
+      ...(withFields ? { version: ISSUE_FIELDS_API_VERSION } : {}),
+    }
+    return [first]
   }
   const u = req.args as WriteArgs<'issue.update'>
   const fields: Record<string, unknown> = {}
@@ -864,8 +872,11 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         try {
           const values = await readFieldValues(req.accountId, reader.session.accessToken, repo.full_name, outcome.applied.number)
           outcome.applied.fields = Object.fromEntries(setIds.map((x) => [String(x.fieldId), values[String(x.fieldId)] ?? null]))
+          // GitHub drops a create's field values silently when the owner has no issue fields: a value not there is not set.
+          if (req.op === 'issue.create' && setIds.some((x) => x.value !== null && values[String(x.fieldId)] !== x.value)) outcome.applied.fieldsUnsent = true
         } catch {
           // sent all the same; the page reads for itself
+          if (req.op === 'issue.create') outcome.applied.fieldsUnsent = true
         }
       }
     } catch (e) {

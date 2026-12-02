@@ -154,16 +154,16 @@ describe('an update that sets Issue Fields', () => {
 describe('a create that sets Issue Fields', () => {
   const create = (h: WriteHarness, fields: Sets) => h.req('issue.create', { title: 'T', body: 'B', labels: [], assignees: [], fields })
 
-  it('creates first, then sets the fields on the new issue as a second call', async () => {
+  it('carries the field values in the create itself, and reads them back', async () => {
     const h = await ready()
     const out = await h.writer.write(create(h, [{ fieldId: PRIORITY, value: 'High' }, { fieldId: ASSET, value: 'rock.glb' }]))
     expect(out).toMatchObject({ kind: 'sent', applied: { number: 10, title: 'T', fields: { [PRIORITY]: 'High', [ASSET]: 'rock.glb' } } })
-    expect(h.gh.writes().map((w) => [w.method, w.path.slice(`/repos/${FULL}`.length), w.headers['x-github-api-version']])).toEqual([
-      ['POST', '/issues', '2022-11-28'],
-      ['PUT', '/issues/10/issue-field-values', '2026-03-10'],
+    expect(out.kind === 'sent' && out.applied.fieldsUnsent).toBeFalsy()
+    expect(h.gh.writes().map((w) => [w.method, w.path.slice(`/repos/${FULL}`.length), w.headers['x-github-api-version']])).toEqual([['POST', '/issues', '2026-03-10']])
+    expect(JSON.parse(h.gh.writes()[0]!.body!).issue_field_values).toEqual([
+      { field_id: ASSET, value: 'rock.glb' },
+      { field_id: PRIORITY, value: 'High' },
     ])
-    // The issue's own call carries no field values.
-    expect(JSON.parse(h.gh.writes()[0]!.body!)).not.toHaveProperty('fields')
     expect(h.gh.issue(10).fields).toEqual({ [PRIORITY]: 'High', [ASSET]: 'rock.glb' })
   })
 
@@ -174,9 +174,9 @@ describe('a create that sets Issue Fields', () => {
     expect(writeModel(h.ui.writes[0]!).blocks.find((b) => b.label === 'Fields')?.text).toBe('Priority: High')
   })
 
-  it('is sent with the fields unsent when the second call fails: the issue exists', async () => {
+  it('is sent with the fields unsent when GitHub silently drops them: the issue exists', async () => {
     const h = await ready()
-    h.gh.intercepts.push((r) => (r.method === 'PUT' ? json({ message: 'boom' }, { status: 500 }) : undefined))
+    h.gh.repo.fieldsEnabled = false
     const out = await h.writer.write(create(h, [{ fieldId: PRIORITY, value: 'High' }]))
     expect(out).toMatchObject({ kind: 'sent', applied: { number: 10, title: 'T', fieldsUnsent: true } })
     expect(h.gh.issue(10)).toBeDefined()

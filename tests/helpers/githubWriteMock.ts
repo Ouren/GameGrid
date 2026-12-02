@@ -65,6 +65,8 @@ export function createWriteGithub() {
       { number: 4, title: 'Beta' },
     ],
     issues: [] as WIssue[],
+    /** false: the owner has no issue fields, so a create's field values are dropped. */
+    fieldsEnabled: true,
   }
   const issue = (n: number, extra: Partial<WIssue> = {}): WIssue => ({
     number: n,
@@ -130,6 +132,8 @@ export function createWriteGithub() {
         assignees: repo.push ? ((sent.assignees as string[]) ?? []) : [],
         milestone: repo.push ? ((sent.milestone as number) ?? null) : null,
       })
+      // Field values on a create are dropped silently when the owner has no issue fields.
+      if (repo.fieldsEnabled && Array.isArray(sent.issue_field_values)) made.fields = Object.fromEntries((sent.issue_field_values as { field_id: number; value: string | number }[]).map((x) => [String(x.field_id), x.value]))
       for (const n of made.labels) if (!repo.labels.includes(n)) repo.labels.push(n)
       repo.issues.push(made)
       return json(shape(made), { status: 201 })
