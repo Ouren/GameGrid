@@ -61,6 +61,8 @@ export class ProviderError extends Error {
     readonly kind: ProviderErrorKind,
     /** For rate_limited: when calls may resume. */
     readonly retryAt?: Date,
+    /** The HTTP status, where the tracker answered and the reader keeps it. */
+    readonly status?: number,
   ) {
     super(kind)
     this.name = 'ProviderError'
@@ -262,10 +264,10 @@ export interface TaskProvider {
   /** The repo's milestones (open and closed), for sending a task's milestone by title. */
   milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
   /**
-   * The signed-in person's own Issue Field definitions (a personal account's fields), or null when
-   * they can't be read (no permission, or not offered).
+   * The signed-in person's own Issue Field definitions (a personal account's fields). Throws as other
+   * reads do, with the HTTP status: an unreadable list is never an empty one.
    */
-  issueFieldDefs?(accountId: string): Promise<IssueFieldDef[] | null>
+  issueFieldDefs?(accountId: string): Promise<IssueFieldDef[]>
   /** One issue's Issue Field values, by field id. Throws as other reads do. */
   issueFieldValues?(accountId: string, fullName: string, number: number): Promise<Record<string, IssueFieldValue>>
   /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */

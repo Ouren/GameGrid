@@ -14,7 +14,7 @@ import { mirrorBodyDoc } from './markdownBody'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importItems, linkTask, refreshItem, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, linkTask, readFieldDefs, refreshItem, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
@@ -94,6 +94,7 @@ const connectionOut = (c: Doc) => ({
   state: c.state,
   lastPolledAt: c.lastPolledAt ?? null,
   lastError: c.lastError ?? null,
+  fieldsError: fieldReadError(c),
 })
 
 function parseRepos(v: unknown): ConnectionRepo[] {
@@ -250,7 +251,7 @@ export function handleSyncNow(payload: Payload, rawId: string, req: Request): Pr
     const id = idParam(rawId, 'connection')
     await connection(payload, id)
     const rt = runtime()
-    const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id)
+    const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id, { forceFields: true })
     return json({ result: result ?? null, connection: connectionOut(await connection(payload, id)) })
   })
 }
@@ -572,12 +573,14 @@ export function handleWriteCheck(payload: Payload, rawId: string, req: Request):
     const conn = await connection(payload, idParam(rawId, 'connection'))
     const rt = runtime()
     const p = rt.provider
+    // First, and never throws: why the fields can't be read is kept even when the checks below fail.
+    await readFieldDefs({ payload, provider: p }, conn, true)
     const issuesWrite = p.appCanWriteIssues ? await p.appCanWriteIssues(String(conn.accountId)) : null
     const repos = []
     for (const r of reposOf(conn)) {
       const info = p.repoInfo ? await p.repoInfo(String(conn.accountId), r.fullName) : null
       repos.push({ fullName: r.fullName, visibility: info?.visibility ?? null, push: info?.push ?? null })
     }
-    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer) })
+    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer), connection: connectionOut(await connection(payload, conn.id)) })
   })
 }

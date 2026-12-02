@@ -28,13 +28,15 @@ interface Props {
   busy?: 'check' | 'grant' | 'off' | null
   /** Why the last step didn't work, in our words. */
   problem?: string | null
+  /** Why the Issue Fields can't be read (fieldsErrorText), or nothing. */
+  fieldProblem?: string | null
   /** Left out where there is no check of its own: GameGrid's window and the first save say what is missing. */
   onCheck?: () => void
   onAllow: () => void
   onTurnOff: () => void
 }
 
-export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped, reread, busy, problem, onCheck, onAllow, onTurnOff }: Props) {
+export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped, reread, busy, problem, fieldProblem, onCheck, onAllow, onTurnOff }: Props) {
   const id = useId()
   const quiet = (what?: () => void) => () => {
     if (!busy) what?.()
@@ -47,7 +49,7 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped
       <Title order={4} size="h5" id={`${id}-title`}>
         Allow edits to GitHub
       </Title>
-      <Text size="sm">Each change is saved to GitHub while you’re online, after you confirm it in GameGrid’s own window. Nothing is queued or sent later.</Text>
+      <Text size="sm">Your changes stay in GameGrid until you press Send. Sending needs you online, and you confirm it in GameGrid’s own window.</Text>
       {onCheck ? null : <Text size="sm">Your GitHub App needs “Issues: read and write”.</Text>}
       <Text size="sm" fw={600}>
         {state}
@@ -78,6 +80,7 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stopped
           </Text>
         ) : null}
         {problem ? <Text size="sm">{problem}</Text> : null}
+        {fieldProblem ? <Text size="sm">{fieldProblem}</Text> : null}
       </div>
       {permission === 'missing' && appSettingsUrl?.startsWith('https://github.com/') ? (
         <Text size="sm">

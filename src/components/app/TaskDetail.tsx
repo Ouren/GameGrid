@@ -483,7 +483,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
           ) : null}
           {missing.length ? (
             <p className="gg-fnote" data-testid="note-missing-fields">
-              {missingFieldsText(missing)}
+              {missingFieldsText(missing, missing.some((k) => sync.notes[k]?.note === 'fields-not-read'))}
             </p>
           ) : null}
         </Stack>

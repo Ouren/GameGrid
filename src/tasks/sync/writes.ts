@@ -18,7 +18,7 @@ import { inTransaction } from '../../model/tx'
 import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, type SyncField } from './hybrid'
 import { TASK_LIMITS } from '../constants'
 import { idOf, idsOf } from '../validate'
-import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
+import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
 import type { HeldWhy, SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
 
 export interface WriteDeps {
@@ -119,9 +119,13 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   if (!writer) return notSent('stopped')
   const target = reposOf(conn).find((r) => r.fullName.toLowerCase() === repo.toLowerCase())
   if (!target || target.noGrant) return notSent('no-grant')
+  // The field definitions, if none were read lately: the first Create comes before any sync that reads them.
+  // Before the marker is looked at, so nothing slow stands between that and setting it.
+  await readFieldDefs({ payload, provider: deps.provider, now: deps.now }, conn)
+  const fieldConn = (await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })) ?? conn
   const same = (p: PendingCreate) => p.task === taskId && fold(p.repo) === fold(target.fullName)
   const issuesUrl = writer.issueUrl(target.fullName)
-  const pending = pendingCreatesOf(conn).find(same)
+  const pending = pendingCreatesOf(fieldConn).find(same)
   // Created before, and only the link is left: link it now, never create again.
   if (pending?.number !== undefined) return finishCreate(deps, taskId, conn.id, target.fullName, pending.number)
   if (pending && !opts.anyway) return { kind: 'unknown', create: { issuesUrl } }
@@ -136,7 +140,7 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   const labelDocs = idsOf(task.labels).length ? ((await payload.find({ collection: 'task-labels', where: { id: { in: idsOf(task.labels) } }, limit: 0, depth: 0 } as never)).docs as unknown as Doc[]) : []
   const labels = labelDocs.map((l) => String(l.name))
   // And its custom field values (stage, priority, dates, effort, the asset's name), where the tracker has the field and option.
-  const ctx = await contextFor(payload, undefined, conn, task)
+  const ctx = await contextFor(payload, undefined, fieldConn, task)
   const custom = (['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const).flatMap((f) => {
     const v = customToSend(f, task, ctx)
     return 'none' in v || v.value === null ? [] : [v]

@@ -121,6 +121,7 @@ const HELD_WHY: Record<HeldWhy, string> = {
   conflict: 'GitHub changed it too: choose which value to keep',
   'only-here': 'only in GameGrid: the repository has no such milestone',
   'no-field': 'GitHub has no field of this name yet',
+  'fields-not-read': 'GameGrid could not read your GitHub fields',
   'not-read': 'its values on GitHub have not been read yet',
   'no-option': 'GitHub’s field has no option for this value',
   'not-yet': 'GameGrid will send this once Issue Fields are switched on',
@@ -133,6 +134,7 @@ const HELD_WHY: Record<HeldWhy, string> = {
 export function localNoteText(label: string, note: HeldWhy | undefined): string {
   if (!note) return 'Stays in GameGrid.'
   if (note === 'no-field') return `Stays in GameGrid: GitHub has no “${label}” field yet.`
+  if (note === 'fields-not-read') return 'Stays in GameGrid: GameGrid couldn’t read your GitHub fields. See Settings > Tasks.'
   if (note === 'no-option') return `Stays in GameGrid: GitHub’s “${label}” field has no option for this value.`
   if (note === 'only-here') return 'Only in GameGrid: the repository has no such milestone.'
   if (note === 'not-read') return 'Not sent yet: GitHub’s values for this field have not been read.'
@@ -151,15 +153,22 @@ export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>
   return out
 }
 
-/** The fields GitHub has no field of that name for, in the page's order: they are told once, not under each field. */
+/** The fields with no GitHub field, as far as GameGrid could read, in the page's order: they are told once, not under each field. */
 export function missingFieldKeys(notes: Partial<Record<FieldKey, FieldSync>>, order: readonly FieldKey[]): FieldKey[] {
-  return order.filter((k) => notes[k]?.state === 'local' && notes[k]?.note === 'no-field')
+  return order.filter((k) => notes[k]?.state === 'local' && (notes[k]?.note === 'no-field' || notes[k]?.note === 'fields-not-read'))
 }
 
-/** One line for all of them: "GitHub has no Priority, Start date or Effort field yet, so they stay in GameGrid." */
-export function missingFieldsText(keys: readonly FieldKey[]): string | null {
+/**
+ * One line for all of them: "GitHub has no Priority, Start date or Effort field yet, so they stay in
+ * GameGrid." `unread`: GameGrid couldn't read the fields, so it doesn't know what GitHub has.
+ */
+export function missingFieldsText(keys: readonly FieldKey[], unread = false): string | null {
   if (!keys.length) return null
   const names = keys.map((k) => FIELD_LABEL[k])
+  if (unread) {
+    const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`
+    return `GameGrid couldn’t read your GitHub fields, so ${all} ${names.length === 1 ? 'stays' : 'stay'} in GameGrid. See Settings > Tasks.`
+  }
   const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]!}`
   return `GitHub has no ${list} ${names.length === 1 ? 'field' : 'fields'} yet, so ${names.length === 1 ? 'it stays' : 'they stay'} in GameGrid.`
 }

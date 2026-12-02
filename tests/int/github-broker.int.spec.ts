@@ -13,6 +13,7 @@ import { decideMockBase } from '@/desktop/githubMockBase'
 import { createIpcBroker, handleBrokerMessage, isBrokerMessage, type ParentPort } from '@/desktop/ipcBroker'
 import { DEFAULT_ACCOUNT_ID, type BrokerRequest } from '@/github/broker'
 import { readLogTail, redactContext } from '@/runtime/logs'
+import { createGithubProvider } from '@/tasks/providers/github'
 
 import { ACCESS_TOKEN_ROUTE, createMockGithub, DEVICE_CODE_ROUTE, deviceScript, deviceStart, FAKE_CLIENT_ID, FAKE_TOKEN, json, unauthorized } from '../helpers/fixturesGit'
 import { createTestBroker, signedInAccount, testCipher, type TestBrokerOptions } from '../helpers/githubBroker'
@@ -923,6 +924,22 @@ describe('IPC', () => {
     expect(sent).not.toContain(FAKE_TOKEN)
     expect(sent).not.toContain('device_code')
     expect(sent).not.toContain('deviceCode')
+  })
+
+  it('the server reads Issue Field definitions through it: the exact path, its API version, and the HTTP status of a refusal', async () => {
+    const t = setup()
+    const DEFS = 'GET /user/issue-fields'
+    t.gh.on(DEFS, () => json([{ id: 12, name: 'Stage', data_type: 'single_select', options: [{ id: 1, name: 'Todo' }] }]))
+    const provider = createGithubProvider({ broker: ipcPair(t.broker).client })
+    expect(await provider.issueFieldDefs!(ID)).toEqual([{ id: 12, name: 'Stage', type: 'single_select', options: ['Todo'] }])
+    const asked = t.gh.requests.filter((r) => r.url.includes('/user/issue-fields'))
+    expect(asked).toHaveLength(1)
+    expect(new URL(asked[0]!.url).search).toBe('?per_page=100')
+    expect(new Headers(asked[0]!.headers).get('x-github-api-version')).toBe('2026-03-10')
+    for (const [status, kind] of [[403, 'forbidden'], [404, 'not_found'], [500, 'network']] as const) {
+      t.gh.on(DEFS, () => json({ message: 'no' }, { status }))
+      await expect(provider.issueFieldDefs!(ID)).rejects.toMatchObject({ kind, status })
+    }
   })
 
   it('no broker failure, even mid-refresh, puts a token on the wire or in the Diagnostics log tail', async () => {

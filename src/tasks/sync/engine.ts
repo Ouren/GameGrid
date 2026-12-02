@@ -16,7 +16,7 @@ import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBod
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
-import type { BrokerAccount, GetResult, ItemError, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
+import type { BrokerAccount, GetResult, ItemError, RemoteItemData, ProviderErrorKind, RepoCursor, TaskProvider } from '../providers/types'
 import { reconcile as reconcileFields, type SyncField } from './hybrid'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -493,7 +493,7 @@ const ACCOUNT_LEVEL = new Set(['unauthorized', 'not_configured', 'rate_limited',
  *    errors and rate limits end the pass.
  *  - A rate limit returns state 'waiting' with retryAt and is never stored as an error (review 2).
  */
-export async function syncConnection(deps: EngineDeps, connectionId: number): Promise<SyncResult> {
+export async function syncConnection(deps: EngineDeps, connectionId: number, opts: { forceFields?: boolean } = {}): Promise<SyncResult> {
   const { payload, provider } = deps
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
@@ -582,9 +582,10 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
   await completePendingCreates(deps, conn.id).catch(() => 0)
   // With edits on: descriptions still cut or unread become editable once read in full (§2.3).
   await rereadIfNeeded(deps, conn.id)
-  // The custom field definitions, at most hourly and only for a connection with linked tasks: after the
-  // feed, so a rate limit or a sign-out is met there first. This pass's values map with the last ones read.
-  if (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } })) await readFieldDefs(deps, conn)
+  // The custom field definitions, at most hourly (Sync now: always), for a connection with linked tasks or
+  // one that can create issues: after the feed, so a rate limit or a sign-out is met there first. This
+  // pass's values map with the last ones read.
+  if (opts.forceFields || conn.mode === 'two-way' || (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } }))) await readFieldDefs(deps, conn, opts.forceFields)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -1108,8 +1109,10 @@ export async function rereadIfNeeded(deps: EngineDeps, connectionId: number): Pr
 export const FIELD_DEFS_EVERY_MS = 60 * 60_000
 
 /**
- * Reads the Issue Field definitions onto the connection (`issueFields.defs`), at most once an hour.
- * Never throws: unread definitions leave the fields local, and the last ones read stay.
+ * Reads the Issue Field definitions onto the connection (`issueFields.defs`), at most once an hour; a
+ * failed read is tried again on the next pass. Never throws: unread definitions leave the fields local,
+ * the last ones read stay, and why it failed is kept (`issueFields.error`: an error kind and an HTTP
+ * status, nothing else).
  */
 export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false): Promise<void> {
   const { payload, provider } = deps
@@ -1117,16 +1120,29 @@ export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false):
   const now = (deps.now ?? (() => new Date()))()
   const current = (conn.issueFields && typeof conn.issueFields === 'object' ? conn.issueFields : {}) as { readAt?: string }
   if (!force && current.readAt && now.getTime() - Date.parse(current.readAt) < FIELD_DEFS_EVERY_MS) return
+  let found: Record<string, unknown>
   try {
-    const defs = await provider.issueFieldDefs(String(conn.accountId))
-    if (defs === null) return
+    found = { defs: await provider.issueFieldDefs(String(conn.accountId)), readAt: now.toISOString(), error: null }
+  } catch (e) {
+    const status = e instanceof ProviderError ? e.status : undefined
+    found = { error: { kind: e instanceof ProviderError ? e.kind : 'internal', ...(status !== undefined ? { status } : {}), at: now.toISOString() } satisfies FieldReadError }
+  }
+  try {
     const live = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })
     if (!live) return
     const was = (live.issueFields && typeof live.issueFields === 'object' ? live.issueFields : {}) as Record<string, unknown>
-    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { issueFields: { ...was, defs, readAt: now.toISOString() } } as never, depth: 0 })
+    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { issueFields: { ...was, ...found } } as never, depth: 0 })
   } catch {
-    // Signed out, rate limited, offline: the next pass reads them.
+    // Not stored (disconnected meanwhile, a busy database): the next pass reads them.
   }
+}
+
+/** Why the last definitions read failed, as stored and shown: never a token, a name or GitHub's text. */
+export type FieldReadError = { kind: ProviderErrorKind | 'internal'; status?: number; at: string }
+/** The connection's last failed definitions read, or null when the last one worked (or none ran). */
+export function fieldReadError(conn: Record<string, unknown>): FieldReadError | null {
+  const e = (conn.issueFields as { error?: FieldReadError | null } | null | undefined)?.error
+  return e && typeof e.kind === 'string' ? e : null
 }
 
 /**

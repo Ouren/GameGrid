@@ -336,16 +336,11 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
     },
 
     async issueFieldDefs(accountId) {
-      let res
-      try {
-        res = await get(accountId, '/user/issue-fields?per_page=100')
-      } catch (e) {
-        // Not offered by this copy's broker, or not allowed: the fields stay local.
-        if (e instanceof ProviderError && (e.kind === 'refused' || e.kind === 'not_found' || e.kind === 'forbidden')) return null
-        throw e
+      const res = await get(accountId, '/user/issue-fields?per_page=100')
+      if (res.status !== 200) {
+        const e = failFor(res, now())
+        throw new ProviderError(e.kind, e.retryAt, res.status)
       }
-      if (res.status === 403 || res.status === 404) return null
-      if (res.status !== 200) throw failFor(res, now())
       return itemsOf(fieldDefItem, res.json, ['issue_fields', 'fields']).map((f) => ({
         id: f.id,
         name: cleanOneLine(f.name, 100),

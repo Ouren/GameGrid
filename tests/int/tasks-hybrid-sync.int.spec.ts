@@ -275,9 +275,10 @@ describe('GitHub Issue Fields, found by name', () => {
     const without = await world({}, { fields: FIELDS.filter((f) => f.name !== 'Effort') })
     expect((await without.view()).fields.effort).toEqual({ local: null, remote: null, state: 'local-only', note: 'no-field' })
 
+    // Refused (404): GameGrid doesn't know which fields GitHub has, and never says it has none.
     const none = await world({}, { fields: null })
     const v = await none.view()
-    for (const f of ['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const) expect(v.fields[f]?.note, f).toBe('no-field')
+    for (const f of ['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const) expect(v.fields[f]?.note, f).toBe('fields-not-read')
     expect(v.fields.status?.state).toBe('same') // open or closed still syncs
 
     const renamed = await world({}, { fields: [...FIELDS.filter((f) => f.name !== 'Priority'), { ...FIELDS[2]!, id: 23, name: 'Importance' }], names: { priority: 'Importance' } })
@@ -454,5 +455,73 @@ describe('review fixes (6faf1b8..5030ba9)', () => {
       expect((await w.view()).fields[f]?.state, f).not.toBe('same')
     }
     expect(await get('tasks', w.task.id)).toMatchObject({ asset: asset.id, priority: 'high' })
+  })
+})
+
+describe('reading the Issue Field definitions', () => {
+  const stored = async (id: number) => (await get('task-connections', id)).issueFields as { defs?: unknown[]; readAt?: string; error?: unknown }
+
+  it('keeps why a read failed (the kind and the HTTP status) and the last definitions; a read that works clears it', async () => {
+    const w = await world({}, { fields: FIELDS })
+    const conn = () => get('task-connections', w.conn.id)
+    for (const [forced, error] of [
+      [{ status: 403 }, { kind: 'forbidden', status: 403 }],
+      [{ status: 404 }, { kind: 'not_found', status: 404 }],
+      [{ throw: 'refused' }, { kind: 'refused' }],
+      [{ throw: 'network' }, { kind: 'network' }],
+    ] as const) {
+      w.broker.forced.push(forced)
+      await E.readFieldDefs(w.deps, await conn(), true)
+      const s = await stored(w.conn.id)
+      expect(s.error).toEqual({ ...error, at: expect.any(String) })
+      expect(s.defs).toHaveLength(FIELDS.length)
+    }
+    await E.readFieldDefs(w.deps, await conn(), true)
+    expect((await stored(w.conn.id)).error).toBeNull()
+  })
+
+  it('the first Create of a connection reads them first, so its issue gets the task’s values', async () => {
+    const w = await world({}, { fields: FIELDS })
+    await update('task-connections', w.conn.id, { issueFields: null })
+    const t = await create('tasks', { project: w.project.id, title: 'First', status: 'in-progress', priority: 'medium', dueDate: '2026-12-24' })
+    expect(await W.sendTask(w.deps, t.id, { repo: w.repoName })).toMatchObject({ kind: 'sent', issue: { number: 2 } })
+    expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '12': 'In Progress', '13': 'Medium', '15': '2026-12-24' })
+  })
+
+  it('a pass reads them for a connection that can create issues, linked or not; only Sync now reads within the hour', async () => {
+    const w = await world({}, { fields: FIELDS })
+    for (const l of await find('task-links', { task: { equals: w.task.id } })) await payload.delete({ collection: 'task-links', id: l.id, overrideAccess: true } as never)
+    await update('task-connections', w.conn.id, { issueFields: null })
+    let reads = 0
+    const inner = w.broker.request.bind(w.broker)
+    w.broker.request = async (r) => {
+      if (r.path.startsWith('/user/issue-fields')) reads++
+      return inner(r)
+    }
+    await E.syncConnection(w.deps, w.conn.id)
+    expect(reads).toBe(1)
+    expect((await stored(w.conn.id)).defs).toHaveLength(FIELDS.length)
+    await E.syncConnection(w.deps, w.conn.id)
+    expect(reads).toBe(1)
+    await E.syncConnection(w.deps, w.conn.id, { forceFields: true })
+    expect(reads).toBe(2)
+  })
+
+  it('Check again reads them and answers why it could not; only the reason leaves the server', async () => {
+    const H = await import('@/tasks/httpSync')
+    const R = await import('@/tasks/sync/runtime')
+    const w = await world({}, { fields: FIELDS })
+    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: w.deps.writer })
+    const check = async () => (await (await H.handleWriteCheck(payload, String(w.conn.id), new Request('http://127.0.0.1:3000/x', { headers: { 'sec-fetch-site': 'same-origin' } }))).json()) as { connection: Record<string, unknown> }
+    try {
+      w.broker.issueFields = null
+      const bad = await check()
+      expect(bad.connection.fieldsError).toEqual({ kind: 'not_found', status: 404, at: expect.any(String) })
+      expect(bad.connection).not.toHaveProperty('issueFields')
+      w.broker.issueFields = FIELDS
+      expect((await check()).connection.fieldsError).toBeNull()
+    } finally {
+      R.setTaskSyncRuntime(undefined)
+    }
   })
 })
