@@ -178,11 +178,6 @@ describe('labels', () => {
     expect(h.gh.repo.labels).toContain('brand-new')
   })
 
-  it('a single label add still refuses a name the repo lacks', async () => {
-    const h = await ready()
-    expect(await h.writer.write(h.req('issue.labels.add', { number: 1, label: 'nope' }))).toEqual(no('label-gone'))
-  })
-
   it('removing a label that is already gone is done, and the rest is sent', async () => {
     const h = await ready()
     h.gh.intercepts.push((r) => (r.method === 'DELETE' && r.path.endsWith('/labels/bug') ? json({}, { status: 404 }) : undefined))

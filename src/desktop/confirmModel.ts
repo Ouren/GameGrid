@@ -8,7 +8,7 @@
  *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
  *    characters written out. The page shows each isolated (dir=auto).
  */
-import type { FieldValue, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
+import type { IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
 import type { GrantView, RepoShown, WriteView } from './githubWrites'
 import { showInvisible } from '../github/invisibleText'
 
@@ -72,32 +72,12 @@ export function windowHeight(needed: unknown, kind: ConfirmModel['kind'], screen
 
 const inWords = (visibility: RepoShown['visibility']) => (visibility === 'private' ? 'private' : visibility.toUpperCase())
 
-const OPERATIONS: Record<Exclude<WriteOp, 'issue.setState'>, string> = {
+const OPERATIONS: Record<WriteOp, string> = {
   'issue.create': 'Create an issue',
-  'issue.setTitle': 'Change the title',
-  'issue.setBody': 'Change the description',
-  'issue.labels.add': 'Add a label',
-  'issue.labels.remove': 'Remove a label',
-  'issue.assignees.add': 'Assign someone',
-  'issue.assignees.remove': 'Unassign someone',
   'issue.update': 'Update the issue',
 }
 
-function operationOf(op: WriteOp, args: Record<string, unknown>): string {
-  if (op !== 'issue.setState') return OPERATIONS[op]
-  if (args.state === 'open') return 'Reopen the issue'
-  return args.stateReason === 'not_planned' ? 'Close the issue as not planned' : 'Close the issue as completed'
-}
-
 const stateWords = (state: unknown, reason: unknown) => (state === 'open' ? 'Open' : `Closed as ${reason === 'not_planned' ? 'not planned' : String(reason ?? 'completed')}`)
-
-function currentText(current: FieldValue | null): string | undefined {
-  if (!current) return undefined
-  if ('title' in current) return showInvisible(current.title)
-  if ('body' in current) return showInvisible(current.body)
-  if ('state' in current) return stateWords(current.state, current.stateReason)
-  return ('labels' in current ? current.labels : current.assignees).map(showInvisible).join('\n')
-}
 
 /** A line diff by longest common subsequence; undefined for texts too long to compare line by line. */
 function diffLines(before: string, after: string): DiffLine[] | undefined {
@@ -162,9 +142,8 @@ function updateBlocks(view: WriteView): Block[] {
 }
 
 function blocksOf(view: WriteView): Block[] {
-  const { op, args, current } = view
-  const a = args as { title?: string; body?: string; label?: string; login?: string; labels?: string[]; assignees?: string[]; state?: string; stateReason?: string | null }
-  const now = op === 'issue.update' ? undefined : currentText(current as FieldValue | null)
+  const { op, args } = view
+  const a = args as { title?: string; body?: string; labels?: string[]; assignees?: string[] }
   switch (op) {
     case 'issue.create':
       return [
@@ -176,23 +155,6 @@ function blocksOf(view: WriteView): Block[] {
       ]
     case 'issue.update':
       return updateBlocks(view)
-    case 'issue.setTitle':
-      return [block('New title', a.title!, now)]
-    case 'issue.setBody': {
-      const made = block('New description', a.body!, now)
-      const diff = now === undefined ? undefined : diffLines(now, a.body!)
-      return [diff ? { ...made, diff } : made]
-    }
-    case 'issue.setState':
-      return [block('New state', stateWords(a.state, a.stateReason), now)]
-    case 'issue.labels.add':
-      return [block('Label to add', a.label!, now)]
-    case 'issue.labels.remove':
-      return [block('Label to remove', a.label!, now)]
-    case 'issue.assignees.add':
-      return [block('Person to assign', a.login!, now)]
-    case 'issue.assignees.remove':
-      return [block('Person to unassign', a.login!, now)]
   }
 }
 
@@ -203,7 +165,7 @@ export function writeModel(view: WriteView): WriteModel {
     repo: view.repo.fullName,
     visibility: inWords(view.repo.visibility),
     sendsAs: `Sends as @${showInvisible(view.login)}`,
-    operation: operationOf(view.op, view.args),
+    operation: OPERATIONS[view.op],
     target: view.issue ? `Issue #${view.issue.number} (${view.issue.state})` : 'New issue',
     githubTitle: view.issue ? showInvisible(view.issue.title) : undefined,
     notes: view.newToGameGrid ? [NEW_ISSUE_NOTE] : [],

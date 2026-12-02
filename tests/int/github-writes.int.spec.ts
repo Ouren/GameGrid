@@ -26,8 +26,8 @@ async function ready(opts: HarnessOptions = {}): Promise<WriteHarness> {
   await h.setup()
   return h
 }
-const title = (h: WriteHarness, t = 'New title', n = 1) => h.req('issue.setTitle', { number: n, title: t })
-const addLabel = (h: WriteHarness, label = 'art', n = 1) => h.req('issue.labels.add', { number: n, label })
+const title = (h: WriteHarness, t = 'New title', n = 1) => h.update(n, { title: t })
+const addLabel = (h: WriteHarness, label = 'art', n = 1) => h.update(n, { labelsAdd: [label] })
 const no = (reason: string) => ({ kind: 'not_sent', reason })
 const until = async (what: () => boolean) => {
   for (let i = 0; i < 500 && !what(); i++) await new Promise((r) => setTimeout(r, 5))
@@ -47,26 +47,17 @@ describe('a write that is confirmed', () => {
     const out = await h.writer.write(title(h))
     expect(out).toMatchObject({ kind: 'sent', applied: { number: 1, title: 'New title' }, before: { title: 'Issue 1' } })
     expect(h.ui.writes).toHaveLength(1)
-    expect(h.ui.writes[0]).toMatchObject({ repo: { fullName: FULL, visibility: 'private' }, login: 'test-user', op: 'issue.setTitle', issue: { number: 1, title: 'Issue 1', state: 'open' }, args: { title: 'New title' }, current: { title: 'Issue 1' }, newToGameGrid: true })
+    expect(h.ui.writes[0]).toMatchObject({ repo: { fullName: FULL, visibility: 'private' }, login: 'test-user', op: 'issue.update', issue: { number: 1, title: 'Issue 1', state: 'open' }, args: { title: 'New title' }, current: { title: 'Issue 1' }, newToGameGrid: true })
     expect(h.gh.writes()).toHaveLength(1)
     expect(h.gh.writes()[0]).toMatchObject({ method: 'PATCH', path: `/repos/${FULL}/issues/1`, body: '{"title":"New title"}', redirect: 'manual' })
   })
 
-  it.each([
-    ['issue.setBody', { number: 1, body: 'text' }, 'PATCH', 'issues/1', { body: 'text' }],
-    ['issue.setState', { number: 1, state: 'closed', stateReason: 'not_planned' }, 'PATCH', 'issues/1', { state: 'closed', state_reason: 'not_planned' }],
-    ['issue.labels.add', { number: 1, label: 'art' }, 'POST', 'issues/1/labels', { labels: ['art'] }],
-    ['issue.labels.remove', { number: 1, label: 'bug' }, 'DELETE', 'issues/1/labels/bug', undefined],
-    ['issue.assignees.add', { number: 1, login: 'bo' }, 'POST', 'issues/1/assignees', { assignees: ['bo'] }],
-    ['issue.assignees.remove', { number: 1, login: 'ada' }, 'DELETE', 'issues/1/assignees', { assignees: ['ada'] }],
-    ['issue.create', { title: 'Made', body: 'b', labels: ['art'], assignees: ['ada'] }, 'POST', 'issues', { title: 'Made', body: 'b', labels: ['art'], assignees: ['ada'] }],
-  ] as const)('%s has its own method, route and body', async (op, args, method, route, body) => {
+  it('issue.create has its own method, route and body', async () => {
     const h = await ready()
-    expect((await h.writer.write(h.req(op, { ...args }))).kind).toBe('sent')
+    expect((await h.writer.write(h.req('issue.create', { title: 'Made', body: 'b', labels: ['art'], assignees: ['ada'] }))).kind).toBe('sent')
     expect(h.gh.writes()).toHaveLength(1)
-    expect(h.gh.writes()[0]).toMatchObject({ method, path: `/repos/${FULL}/${route}` })
-    const sent = h.gh.writes()[0]!.body
-    expect(sent === undefined ? undefined : JSON.parse(sent)).toEqual(body)
+    expect(h.gh.writes()[0]).toMatchObject({ method: 'POST', path: `/repos/${FULL}/issues` })
+    expect(JSON.parse(h.gh.writes()[0]!.body!)).toEqual({ title: 'Made', body: 'b', labels: ['art'], assignees: ['ada'] })
   })
 
   it('marks an issue new to GameGrid once only, and a created issue is not new', async () => {
@@ -81,7 +72,7 @@ describe('a write that is confirmed', () => {
 
   it('logs an intent and a result, without any text', async () => {
     const h = await ready()
-    await h.writer.write(h.req('issue.setBody', { number: 1, body: 'a private paragraph' }))
+    await h.writer.write(h.update(1, { body: 'a private paragraph' }))
     expect(h.auditLines().map((l) => l.phase)).toEqual(['intent', 'result'])
     expect(JSON.stringify(h.auditLines())).not.toMatch(/private paragraph|old body/)
   })
@@ -91,7 +82,7 @@ describe('nothing is sent', () => {
   it.each([
     ['not an object', 'text'],
     ['an unknown op', { accountId: ID, op: 'issue.delete', args: {}, expected: null }],
-    ['no expected value', { accountId: ID, op: 'issue.setTitle', args: { repoId: REPO_ID, number: 1, title: 'x' }, expected: null }],
+    ['no expected value', { accountId: ID, op: 'issue.update', args: { repoId: REPO_ID, number: 1, title: 'x', labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, expected: null }],
   ])('for a request outside the contract: %s', async (_name, raw) => {
     const h = await ready()
     expect(await h.writer.write(raw as unknown as WriteRequest)).toEqual(no('invalid'))
@@ -147,7 +138,7 @@ describe('nothing is sent', () => {
     const h = await ready({ allowText: false })
     expect(await h.writer.write(title(h))).toEqual(no('invalid'))
     expect(await h.writer.write(addLabel(h))).toEqual(no('invalid'))
-    expect((await h.writer.write(h.req('issue.setState', { number: 1, state: 'closed', stateReason: 'completed' }))).kind).toBe('sent')
+    expect((await h.writer.write(h.update(1, { state: { state: 'closed', stateReason: 'completed' } }))).kind).toBe('sent')
   })
 
   it('for a pull request', async () => {
@@ -156,17 +147,9 @@ describe('nothing is sent', () => {
     expect(h.ui.writes).toHaveLength(0)
   })
 
-  it('for a label the repo does not have, so no add creates one', async () => {
-    const h = await ready()
-    expect(await h.writer.write(addLabel(h, 'nope'))).toEqual(no('label-gone'))
-    h.ui.state.beforeClick = () => void (h.gh.repo.labels = ['bug'])
-    expect(await h.writer.write(addLabel(h, 'art'))).toEqual(no('label-gone'))
-    expect(h.gh.writes()).toHaveLength(0)
-  })
-
   it('for a person GitHub would not take as assignee', async () => {
     const h = await ready()
-    expect(await h.writer.write(h.req('issue.assignees.add', { number: 1, login: 'stranger' }))).toEqual(no('invalid'))
+    expect(await h.writer.write(h.update(1, { assigneesAdd: ['stranger'] }))).toEqual(no('invalid'))
     expect(h.gh.writes()).toHaveLength(0)
   })
 
@@ -390,7 +373,7 @@ describe('what GitHub answers', () => {
 
   it('removing a label that is already gone is success', async () => {
     const h = await ready()
-    const r = h.req('issue.labels.remove', { number: 1, label: 'bug' })
+    const r = h.update(1, { labelsRemove: ['bug'] })
     h.gh.onWrite(() => {
       h.gh.issue(1).labels = []
       return json({}, { status: 404 })

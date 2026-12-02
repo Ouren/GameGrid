@@ -14,7 +14,7 @@ const PROPERTY = /\p{Default_Ignorable_Code_Point}|\p{Cf}/u
 const all: number[] = []
 for (let c = 0; c <= 0x10ffff; c++) if (PROPERTY.test(String.fromCodePoint(c))) all.push(c)
 const hex = (c: number) => c.toString(16).toUpperCase().padStart(4, '0')
-const titleRequest = (title: string) => ({ accountId: 'a', op: 'issue.setTitle', args: { repoId: 1, number: 2, title }, expected: { title: 'x' } })
+const titleRequest = (title: string) => ({ accountId: 'a', op: 'issue.update', args: { repoId: 1, number: 2, title, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, expected: { snapshot: { title: 'x' } } })
 const parses = (title: string) => {
   try {
     parseWriteRequest(titleRequest(title))
@@ -52,12 +52,12 @@ describe('every default-ignorable and format character', () => {
 
   it('the content check refuses the characters the review found', () => {
     const body = `hello${String.fromCodePoint(0x1bca0, 0x1bca1, 0x1bca2, 0x1bca3)}world`
-    expect(checkContent({ accountId: 'a', op: 'issue.setBody', args: { repoId: 1, number: 2, body }, expected: { body: '' } } as WriteRequest)).toEqual({ ok: false })
+    expect(checkContent({ accountId: 'a', op: 'issue.update', args: { repoId: 1, number: 2, body, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, expected: { snapshot: { body: '' } } } as WriteRequest)).toEqual({ ok: false })
   })
 
   it('the window writes them out even in the new text, as a second layer', () => {
     const body = `a${String.fromCodePoint(0x1bca0)}b`
-    const model = writeModel({ accountId: 'a', login: 'u', repo: { id: 1, fullName: 'o/r', visibility: 'public', ownerType: 'User' }, op: 'issue.setBody', args: { repoId: 1, number: 2, body }, issue: { number: 2, title: 't', state: 'open' }, current: { body: '' }, newToGameGrid: false, warnings: [], envelope: '{}' })
+    const model = writeModel({ accountId: 'a', login: 'u', repo: { id: 1, fullName: 'o/r', visibility: 'public', ownerType: 'User' }, op: 'issue.update', args: { repoId: 1, number: 2, body, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, issue: { number: 2, title: 't', state: 'open' }, current: { body: '' }, newToGameGrid: false, warnings: [], envelope: '{}' })
     expect(model.blocks[0]!.text).toContain('U+1BCA0')
     expect(model.blocks[0]!.characters).toBe(body.length)
   })
