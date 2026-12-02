@@ -193,6 +193,8 @@ export const TRACKER_NOT_SENT = [
   'rate-limited',
   // GameGrid's own refusal, never main's: the tracker's description is longer than the mirror keeps whole.
   'too-long',
+  // GameGrid's own too: main could not be asked which repositories it may write to.
+  'grant-unknown',
 ] as const
 /** The mirror keeps at most this many characters of a description; a longer one is stored cut, and flagged. */
 export const MIRROR_BODY_MAX = 65_536
@@ -246,6 +248,8 @@ export interface TaskWriter {
   ): Promise<TrackerOutcome>
   requestGrant(accountId: string, repoIds: number[]): Promise<{ granted: boolean }>
   revoke(accountId: string, repoId?: number): Promise<void>
+  /** What main holds now for the account: whether writing is stopped, and the repos granted. Throws when it can't be read. */
+  grants(accountId: string): Promise<{ stopped: boolean; repoIds: number[] }>
   /** A link to an item, or to the container's list of items (for "this may already exist"). */
   issueUrl(repo: string, number?: number): string
 }

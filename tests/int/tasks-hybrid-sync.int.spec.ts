@@ -621,3 +621,77 @@ describe('a GitHub field of a type GameGrid can’t use', () => {
     expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '22': 'Blocked' })
   })
 })
+
+describe('whether edits are allowed is what main grants now', () => {
+  const BASE = 'http://127.0.0.1:3000'
+  async function routes() {
+    const H = await import('@/tasks/httpSync')
+    const R = await import('@/tasks/sync/runtime')
+    const w = await world()
+    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: w.deps.writer })
+    type Conn = { edits: string; mode: string; repos: { repoId: number; noGrant?: true }[] }
+    const conn = async () => ((await (await H.handleListConnections(payload, new Request(`${BASE}/x?project=${w.project.id}`))).json()) as { connections: Conn[] }).connections[0]!
+    const allow = async (repoId: number) =>
+      (await (await H.handleUpdateConnection(payload, String(w.conn.id), new Request(`${BASE}/x`, { method: 'PATCH', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify({ allowRepo: repoId }) }))).json()) as { connection: Conn; addedGranted?: boolean }
+    const github = async (taskId: number) => (await (await H.handleTaskGithub(payload, String(taskId))).json()) as { sync: { canSend: unknown } }
+    return { w, conn, allow, github, done: () => R.setTaskSyncRuntime(undefined) }
+  }
+
+  it('a sign-out ends it: Settings and the page say so before a click; allowed again in main’s window, Send goes', async () => {
+    const { w, conn, allow, github, done } = await routes()
+    try {
+      expect(await conn()).toMatchObject({ edits: 'on', mode: 'two-way', repos: [{ repoId: w.repoId }] })
+      expect((await conn()).repos[0]!.noGrant).toBeUndefined()
+      await update('tasks', w.task.id, { title: 'Run' })
+      w.writer.granted.clear() // main's sign-out
+      expect(await conn()).toMatchObject({ edits: 'on', repos: [{ noGrant: true }] })
+      expect((await github(w.task.id)).sync.canSend).toEqual({ ok: false, why: 'no-grant' })
+      const unlinked = await create('tasks', { project: w.project.id, title: 'New' })
+      expect((await github(unlinked.id)).sync.canSend).toEqual({ ok: false, why: 'no-grant' })
+      // Only looked at: nothing was stored, and nothing was granted by itself.
+      expect((await get('task-connections', w.conn.id)).repos).toEqual([{ fullName: w.repoName, repoId: w.repoId }])
+      expect(w.writer.granted.size).toBe(0)
+      expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'not-sent', reason: 'no-grant' })
+
+      w.writer.decide = 'cancel'
+      expect((await allow(w.repoId)).addedGranted).toBe(false)
+      expect((await conn()).repos[0]!.noGrant).toBe(true)
+      w.writer.decide = 'send'
+      expect(await allow(w.repoId)).toMatchObject({ addedGranted: true, connection: { edits: 'on' } })
+      expect((await github(w.task.id)).sync.canSend).toEqual({ ok: true })
+      expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['title'] })
+    } finally {
+      done()
+    }
+  })
+
+  it('of two repos, the one main holds no grant for is marked, and a stored mark stays', async () => {
+    const { w, conn, done } = await routes()
+    try {
+      const repos = [{ fullName: w.repoName, repoId: w.repoId }, { fullName: 'fake-org/other', repoId: 9999 }]
+      await update('task-connections', w.conn.id, { repos })
+      expect((await conn()).repos).toEqual([repos[0], { ...repos[1], noGrant: true }])
+      await update('task-connections', w.conn.id, { repos: [{ ...repos[0], noGrant: true }, repos[1]] })
+      expect((await conn()).repos.map((r) => r.noGrant)).toEqual([true, true])
+      expect((await get('task-connections', w.conn.id)).repos).toEqual([{ ...repos[0], noGrant: true }, repos[1]])
+    } finally {
+      done()
+    }
+  })
+
+  it('when main can’t be asked, nothing says edits are allowed', async () => {
+    const { w, conn, github, done } = await routes()
+    try {
+      w.writer.state = async () => {
+        throw new Error('no answer')
+      }
+      expect((await conn()).edits).toBe('unknown')
+      expect((await github(w.task.id)).sync.canSend).toEqual({ ok: false, why: 'grant-unknown' })
+      w.writer.state = async () => ({ stopped: true, repoIds: [] })
+      expect((await conn()).edits).toBe('stopped')
+      expect((await github(w.task.id)).sync.canSend).toEqual({ ok: false, why: 'stopped' })
+    } finally {
+      done()
+    }
+  })
+})

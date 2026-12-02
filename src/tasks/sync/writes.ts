@@ -18,7 +18,7 @@ import { inTransaction } from '../../model/tx'
 import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
 import { TASK_LIMITS } from '../constants'
 import { idOf, idsOf } from '../validate'
-import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, markMissing, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
+import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, markMissing, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type ConnectionRepo, type PendingCreate } from './engine'
 import type { HeldWhy, SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
 
 export interface WriteDeps {
@@ -256,6 +256,24 @@ export async function grantAdded(deps: WriteDeps, connectionId: number, added: n
 }
 
 /**
+ * Whether a connection's issues can be written now, as main has it: its grants end on sign-out, so the
+ * server's `mode` alone never says it. `repos` marks `noGrant` a repo main holds no grant for, on top of
+ * the stored mark, which this never changes. 'unknown': main could not be asked. Nothing is granted here.
+ */
+export async function writability(writer: TaskWriter | undefined, conn: Doc): Promise<{ edits: 'off' | 'on' | 'stopped' | 'unknown'; repos: ConnectionRepo[] }> {
+  const repos = reposOf(conn)
+  if (conn.mode !== 'two-way') return { edits: 'off', repos }
+  if (!writer) return { edits: 'stopped', repos }
+  try {
+    const main = await writer.grants(String(conn.accountId))
+    if (main.stopped) return { edits: 'stopped', repos }
+    return { edits: 'on', repos: repos.map((r) => (main.repoIds.includes(r.repoId) ? r : { ...r, noGrant: true as const })) }
+  } catch {
+    return { edits: 'unknown', repos }
+  }
+}
+
+/**
  * Revokes main's grant for `repoIds` of a connection whose edits are going off (turned off, disconnected,
  * or the repos removed), skipping a repo another connection of the same account still has edits on for:
  * main keeps one grant per account and repo (the Czar). Never throws: a revoke that fails leaves the
@@ -329,8 +347,9 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
       ...(options ? { options } : {}),
     }
   }
-  const repo = reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
-  const why: TrackerNotSentReason | null = conn.mode !== 'two-way' || !repo || repo.noGrant ? 'no-grant' : !writer ? 'stopped' : item.missing ? 'not-found' : item.kind === 'pull' ? 'invalid' : null
+  const can = await writability(writer, conn)
+  const repo = can.repos.find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
+  const why: TrackerNotSentReason | null = can.edits === 'off' || !repo || repo.noGrant ? 'no-grant' : can.edits === 'stopped' ? 'stopped' : can.edits === 'unknown' ? 'grant-unknown' : item.missing ? 'not-found' : item.kind === 'pull' ? 'invalid' : null
   const lastError = String(conn.lastError ?? '')
   return {
     tracker,
