@@ -35,7 +35,7 @@ What a Send can put on GitHub, in full: the title, the description, open or clos
 
 ## 1a. Milestones: read in 1.1, written in 1.2
 
-> **Decided (owner, 2026-12-02):** a connection's GitHub milestones come into its project in 1.1, reading only. Writing is 1.2 ([comments-sync.md](comments-sync.md)): one made in GameGrid is created on GitHub only when it is sent, never by itself. **Not built yet.**
+> **Decided (owner, 2026-12-02):** a connection's GitHub milestones come into its project in 1.1, reading only. Writing is 1.2 ([comments-sync.md](comments-sync.md)): one made in GameGrid is created on GitHub only when it is sent, never by itself. Reading is built (`src/tasks/sync/milestones.ts`); the Milestones pages are UX/UI's.
 
 Title, description, due date and open or closed come in, and the issue counts GitHub lists with them. A project's milestones come only from its own connection, through the tracker seam (`provider.milestones`).
 

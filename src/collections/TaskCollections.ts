@@ -86,6 +86,9 @@ export const Milestones: CollectionConfig = {
     keyField('titleKey'),
     { name: 'dueOn', type: 'text', validate: optionalDay },
     { name: 'state', type: 'select', options: ['open', 'closed'], defaultValue: 'open', required: true },
+    { name: 'description', type: 'textarea' },
+    // The tracker's milestones it is (src/tasks/sync/milestoneEntries.ts). Only the server writes it.
+    { name: 'remote', type: 'json', admin: { hidden: true }, access: { create: () => false, update: () => false } },
   ],
 }
 

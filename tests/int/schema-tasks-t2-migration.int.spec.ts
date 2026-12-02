@@ -17,6 +17,7 @@ import { down as bodyDocDown, up as bodyDocUp } from '@/migrations/20261126_0655
 import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
 import { down as hybridDown, up as hybridUp } from '@/migrations/20261202_054737_hybrid_tasks'
 import { down as stepsDown, up as stepsUp } from '@/migrations/20261202_150000_task_steps'
+import { down as milestonesDown, up as milestonesUp } from '@/migrations/20261202_160000_milestone_remote'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -196,6 +197,7 @@ describe('the tasks_t2 migration', () => {
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
     // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(milestonesDown)
     await migrate(stepsDown)
     await migrate(hybridDown)
     await migrate(twoWayDown)
@@ -238,8 +240,8 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp, stepsUp]
-    const allDown = [stepsDown, hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
+    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp, stepsUp, milestonesUp]
+    const allDown = [milestonesDown, stepsDown, hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
     for (const [steps, check] of [[allUp, atT2], [allDown, atT1], [allUp, atT2]] as const) {
       for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)
@@ -351,5 +353,17 @@ describe('the task_steps migration', () => {
     expect(await columns('remote_items')).not.toContain('status_name')
     await migrate(stepsUp)
     expect(await columns('remote_items')).toContain('status_name')
+  })
+})
+
+describe('the milestone_remote migration', () => {
+  it('rolls back with every milestone kept, and goes up again', async () => {
+    const project = (await create('projects', { name: 'milestones' })).id
+    const m = await create('milestones', { project, title: 'Alpha', dueOn: '2026-12-24', description: 'First playable' })
+    await migrate(milestonesDown)
+    expect(await columns('milestones')).not.toContain('remote')
+    expect(await db().all(sql`SELECT id, title, due_on, state FROM milestones WHERE id = ${m.id}`)).toEqual([{ id: m.id, title: 'Alpha', due_on: '2026-12-24', state: 'open' }])
+    await migrate(milestonesUp)
+    expect(await columns('milestones')).toEqual(expect.arrayContaining(['description', 'remote']))
   })
 })

@@ -19,6 +19,7 @@ export const TASK_LIMITS = {
   files: 200,
   labelNameMax: 50,
   milestoneTitleMax: 120,
+  milestoneDescriptionMax: 4000,
   /** The plain text kept for search: the first characters of the description. */
   descriptionTextMax: 20_000,
   /** A review note is at most this long (MAX_NOTE_LENGTH in src/collections/Review.ts). */

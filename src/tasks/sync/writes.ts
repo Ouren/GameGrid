@@ -303,7 +303,7 @@ const milestonesKey = (connection: unknown, repo: unknown) => `${idOf(connection
  * is only known on Send): custom field values while the writer can't send them, or with no option.
  */
 function heldBySend(f: SyncField, task: Doc, item: Doc, ctx: Awaited<ReturnType<typeof contextFor>>, writer: TaskWriter | undefined): HeldWhy | undefined {
-  if (f === 'milestone' && ctx.milestoneTitle) {
+  if (f === 'milestone' && ctx.milestoneTitle && !ctx.milestoneIn(item.repo)) {
     // Known once a Send has read the repository's milestones; until then Send's answer says it.
     const known = repoMilestones.get(milestonesKey(item.connection, item.repo))
     return known && !known.some((t) => foldName(t) === foldName(ctx.milestoneTitle!)) ? 'only-here' : undefined
@@ -468,6 +468,12 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
       case 'milestone': {
         if (!ctx.milestoneTitle) {
           changes.milestone = null
+          break
+        }
+        // One of the tracker's milestones goes by its number, whatever it is called here.
+        const entry = ctx.milestoneIn(repo)
+        if (entry) {
+          changes.milestone = { title: entry.title, id: entry.number }
           break
         }
         // Milestones stay local unless the repository has one of that title (the owner's choice).
