@@ -93,7 +93,7 @@ export interface SendButtonState {
 
 // ---- from the tracker's view to the page ------------------------------------------------------------------
 
-const STATUS_WORDS: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled', open: 'Open' }
+const STATUS_WORDS: Record<string, string> = { backlog: 'Backlog', todo: 'To do', 'in-progress': 'In progress', 'in-review': 'In review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled', open: 'Open' }
 const PRIORITY_WORDS: Record<string, string> = { none: 'No priority', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }
 
 const nameOf = (x: unknown): string => {

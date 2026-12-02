@@ -10,10 +10,9 @@ import type { CustomValues, FieldDef } from './CustomFieldsForm'
 import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
 import { TASK_STATUS_LABEL } from './taskStatus'
+import { STATUS_COLOR, STATUS_GLYPH } from './tasksView'
 import { Tip } from './Tip'
 
-const STATUS_GLYPH: Record<string, string> = { todo: '○', 'in-progress': '◑', blocked: '■', done: '✓', cancelled: '⊘' }
-const STATUS_COLOR: Record<string, string> = { todo: 'gray', 'in-progress': 'blue', blocked: 'red', done: 'green', cancelled: 'gray' }
 
 export interface TaskRow {
   id: number
