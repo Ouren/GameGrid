@@ -938,8 +938,10 @@ describe('IPC', () => {
     expect(new Headers(asked[0]!.headers).get('x-github-api-version')).toBe('2026-03-10')
     for (const [status, kind] of [[403, 'forbidden'], [404, 'not_found'], [500, 'network']] as const) {
       t.gh.on(DEFS, () => json({ message: 'no' }, { status }))
-      await expect(provider.issueFieldDefs!(ID)).rejects.toMatchObject({ kind, status })
+      await expect(provider.issueFieldDefs!(ID)).rejects.toMatchObject({ kind, status, needs: undefined })
     }
+    t.gh.on(DEFS, () => json({ message: 'no' }, { status: 403, headers: { 'x-accepted-github-permissions': 'issue_fields=read' } }))
+    await expect(provider.issueFieldDefs!(ID)).rejects.toMatchObject({ kind: 'forbidden', status: 403, needs: 'issue_fields=read' })
   })
 
   it('no broker failure, even mid-refresh, puts a token on the wire or in the Diagnostics log tail', async () => {

@@ -1124,8 +1124,8 @@ export const FIELD_DEFS_EVERY_MS = 60 * 60_000
 /**
  * Reads the Issue Field definitions onto the connection (`issueFields.defs`), at most once an hour; a
  * failed read is tried again on the next pass. Never throws: unread definitions leave the fields local,
- * the last ones read stay, and why it failed is kept (`issueFields.error`: an error kind and an HTTP
- * status, nothing else).
+ * the last ones read stay, and why it failed is kept (`issueFields.error`: an error kind, an HTTP status
+ * and the names of the permissions GitHub asked for, nothing else).
  */
 export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false): Promise<void> {
   const { payload, provider } = deps
@@ -1137,8 +1137,8 @@ export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false):
   try {
     found = { defs: await provider.issueFieldDefs(String(conn.accountId)), readAt: now.toISOString(), error: null }
   } catch (e) {
-    const status = e instanceof ProviderError ? e.status : undefined
-    found = { error: { kind: e instanceof ProviderError ? e.kind : 'internal', ...(status !== undefined ? { status } : {}), at: now.toISOString() } satisfies FieldReadError }
+    const { status, needs } = e instanceof ProviderError ? e : ({} as { status?: number; needs?: string })
+    found = { error: { kind: e instanceof ProviderError ? e.kind : 'internal', ...(status !== undefined ? { status } : {}), ...(needs ? { needs } : {}), at: now.toISOString() } satisfies FieldReadError }
   }
   try {
     const live = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })
@@ -1151,7 +1151,7 @@ export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false):
 }
 
 /** Why the last definitions read failed, as stored and shown: never a token, a name or GitHub's text. */
-export type FieldReadError = { kind: ProviderErrorKind | 'internal'; status?: number; at: string }
+export type FieldReadError = { kind: ProviderErrorKind | 'internal'; status?: number; needs?: string; at: string }
 /** The connection's last failed definitions read, or null when the last one worked (or none ran). */
 export function fieldReadError(conn: Record<string, unknown>): FieldReadError | null {
   const e = (conn.issueFields as { error?: FieldReadError | null } | null | undefined)?.error
