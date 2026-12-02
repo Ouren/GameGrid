@@ -42,7 +42,7 @@ const repoSchema = z.object({
 })
 const fieldTypes = ['text', 'date', 'single_select', 'multi_select', 'number'] as const
 /**
- * Issue Fields (docs.github.com/en/rest/users/issue-fields, .../issues/issue-field-values): each list
+ * Issue Fields (GitHub's REST docs: users/issue-fields and issues/issue-field-values): each list
  * is a plain array. An item that doesn't read (a type GameGrid doesn't know, say) is skipped, never
  * failing the rest. A list wrapped in an object isn't what GitHub documents: it is still read, and
  * logged once, so a change on GitHub's side is seen.
