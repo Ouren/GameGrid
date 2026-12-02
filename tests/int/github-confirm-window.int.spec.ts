@@ -157,8 +157,8 @@ describe('the page', () => {
     accountId: 'a',
     login: 'test-user',
     repo: { id: 1, fullName: 'some-org/game', visibility: 'public', ownerType: 'Organization' },
-    op: 'issue.setBody',
-    args: { repoId: 1, number: 12, body: `new ${hostile}` },
+    op: 'issue.update',
+    args: { repoId: 1, number: 12, body: `new ${hostile}`, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] },
     issue: { number: 12, title: hostile, state: 'open' },
     current: { body: `old ${hostile}` },
     newToGameGrid: true,
@@ -176,7 +176,7 @@ describe('the page', () => {
   it('shows everything as text, GitHub’s own text isolated', async () => {
     await show(write)
     const text = document.body.textContent!
-    for (const part of ['some-org/game', 'PUBLIC', 'Sends as @test-user', 'Issue #12 (open)', 'Change the description', `new ${hostile}`, `old ${hostile}`, `Links to ${hostile}.`, write.footnote, write.notes[0]!]) expect(text).toContain(part)
+    for (const part of ['some-org/game', 'PUBLIC', 'Sends as @test-user', 'Issue #12 (open)', 'Update the issue', `new ${hostile}`, `old ${hostile}`, `Links to ${hostile}.`, write.footnote, write.notes[0]!]) expect(text).toContain(part)
     expect(document.querySelectorAll('img, iframe')).toHaveLength(0)
     // The only script element is the page's own.
     expect([...document.querySelectorAll('script')].map((s) => s.getAttribute('src'))).toEqual(['confirm.js'])

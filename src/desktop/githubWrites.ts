@@ -17,8 +17,8 @@
 import { z } from 'zod'
 
 import { GitHubError } from '../github/types'
-import { envelope, envelopeHash, fieldOf, matchesExpected, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
-import type { Applied, FieldValue, GitHubWriterLike, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
+import { envelope, envelopeHash, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
+import type { Applied, GitHubWriterLike, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
 import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValues, planFields } from '../github/issueFields'
 import type { FieldChange, FieldDef, FieldPlan, FieldScalar, FieldSet } from '../github/issueFields'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type WriterSession } from './githubBroker'
@@ -68,7 +68,7 @@ export interface WriteView {
   /** null for a create. */
   issue: { number: number; title: string; state: 'open' | 'closed' } | null
   /** The field being replaced, as GitHub holds it now; null for a create. */
-  current: FieldValue | IssueSnapshot | null
+  current: IssueSnapshot | null
   /** An existing issue GameGrid has not written to or created before. */
   newToGameGrid: boolean
   /** Labels the repo doesn't have: the add creates them. */
@@ -139,13 +139,6 @@ const ISSUE = '/repos/{owner}/{repo}/issues/{number}'
 
 const ROUTES: Record<WriteOp, Route> = {
   'issue.create': { method: 'POST', path: '/repos/{owner}/{repo}/issues', body: (a) => ({ title: a.title, body: a.body, labels: a.labels, assignees: a.assignees }) },
-  'issue.setTitle': { method: 'PATCH', path: ISSUE, body: (a) => ({ title: a.title }) },
-  'issue.setBody': { method: 'PATCH', path: ISSUE, body: (a) => ({ body: a.body }) },
-  'issue.setState': { method: 'PATCH', path: ISSUE, body: (a) => ({ state: a.state, ...(a.stateReason === null ? {} : { state_reason: a.stateReason }) }) },
-  'issue.labels.add': { method: 'POST', path: `${ISSUE}/labels`, body: (a) => ({ labels: [a.label] }) },
-  'issue.labels.remove': { method: 'DELETE', path: `${ISSUE}/labels/{label}` },
-  'issue.assignees.add': { method: 'POST', path: `${ISSUE}/assignees`, body: (a) => ({ assignees: [a.login] }) },
-  'issue.assignees.remove': { method: 'DELETE', path: `${ISSUE}/assignees`, body: (a) => ({ assignees: [a.login] }) },
   // Its calls are listed by callsFor(), one by one.
   'issue.update': { method: 'PATCH', path: ISSUE },
 }
@@ -265,24 +258,6 @@ const appliedFrom = (i: Issue): Applied => ({
   labels: i.labels.map((l) => l.name),
   assignees: i.assignees.map((a) => a.login),
 })
-
-/** The op's field as GitHub holds it, raw; null for a create. */
-function fieldFrom(op: WriteOp, issue: Issue | null): FieldValue | null {
-  const field = fieldOf(op)
-  if (!field || !issue) return null
-  switch (field) {
-    case 'title':
-      return { title: issue.title }
-    case 'body':
-      return { body: issue.body ?? '' }
-    case 'state':
-      return normalState(issue.state, issue.state_reason)
-    case 'labels':
-      return { labels: issue.labels.map((l) => l.name) }
-    case 'assignees':
-      return { assignees: issue.assignees.map((a) => a.login) }
-  }
-}
 
 const repoValues = (fullName: string) => {
   const [owner = '', repo = ''] = fullName.split('/')
@@ -612,7 +587,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       throw stop('no-grant')
     }
     const issue = a.number === undefined ? null : await readIssue(accountId, token, repo.full_name, a.number)
-    let current: FieldValue | IssueSnapshot | null
+    let current: IssueSnapshot | null
     let milestoneTitle: string | undefined
     // Issue Field values: main reads the owner's definitions and the issue's values, and checks every id, option and kind.
     let plan: FieldPlan | undefined
@@ -630,19 +605,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       if (!matchesSnapshot(u, (req.expected as { snapshot: IssueSnapshot }).snapshot, current)) throw new Stop({ kind: 'conflict', current })
       if (typeof u.milestone === 'number') milestoneTitle = await milestoneTitleOf(accountId, token, repo.full_name, u.milestone)
     } else {
-      current = fieldFrom(op, issue)
-      if (current && !matchesExpected(req, current as FieldValue)) throw new Stop({ kind: 'conflict', current })
+      current = null // a create writes no existing field (the parser already requires expected null)
     }
-    const people = op === 'issue.create' ? (a.assignees as string[]) : op === 'issue.assignees.add' ? [a.login as string] : op === 'issue.update' ? (a.assigneesAdd as string[]) : []
+    const people = op === 'issue.create' ? (a.assignees as string[]) : (a.assigneesAdd as string[])
     if (people.length && !(await listHas(accountId, token, repo.full_name, 'assignees', people))) throw stop('invalid')
-    // The last read, so a label deleted meanwhile is never created by a single add. A create or an update may create
-    // labels: the window says which are new.
+    // A create or an update may create labels: the window says which are new.
     let newLabels: string[] = []
-    if (op === 'issue.labels.add' && !(await listHas(accountId, token, repo.full_name, 'labels', [a.label as string]))) throw stop('label-gone')
-    if (op === 'issue.create' || op === 'issue.update') {
-      const wanted = op === 'issue.create' ? (a.labels as string[]) : (a.labelsAdd as string[])
-      if (wanted.length) newLabels = await missingLabels(accountId, token, repo.full_name, wanted)
-    }
+    const labelNames = op === 'issue.create' ? (a.labels as string[]) : (a.labelsAdd as string[])
+    if (labelNames.length) newLabels = await missingLabels(accountId, token, repo.full_name, labelNames)
     if (op === 'issue.update' && callsFor(req, plan).length === 0) throw stop('invalid') // nothing to send
     if (!auth.session.sameSignIn()) throw stop('signed-out')
     return { repo, issue, current, newLabels, milestoneTitle, plan }
@@ -718,8 +688,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       if (number !== undefined && auth.session.sameSignIn()) {
         const issue = await readIssue(req.accountId, auth.session.accessToken, fullName, number)
         const values = (req.args as { fields?: unknown[] }).fields?.length ? await readFieldValues(req.accountId, auth.session.accessToken, fullName, number).catch(() => undefined) : undefined
-        const current = req.op === 'issue.update' ? snapshotOf(req.args as WriteArgs<'issue.update'>, issue, values) : fieldFrom(req.op, issue)
-        if (current) return { kind: 'unknown', current }
+        if (req.op === 'issue.update') return { kind: 'unknown', current: snapshotOf(req.args as WriteArgs<'issue.update'>, issue, values) }
       }
     } catch {
       // the page reads for itself
@@ -755,24 +724,13 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   /** The status decides once headers are in. */
-  async function answered(req: WriteRequest, auth: Auth, fullName: string, before: FieldValue | IssueSnapshot | null, res: { status: number; headers: Headers; text: string | undefined }): Promise<WriteOutcome> {
+  async function answered(req: WriteRequest, auth: Auth, fullName: string, before: IssueSnapshot | null, res: { status: number; headers: Headers; text: string | undefined }): Promise<WriteOutcome> {
     const { status } = res
     if (status >= 200 && status < 300) return { kind: 'sent', applied: await readBack(req, auth, fullName, res.text), before }
     if (status >= 300 && status < 400) return notSent('moved')
     const until = limitedUntil(status, res.headers, res.text)
     if (until !== undefined) return rateLimited(req.accountId, until)
     if (status < 400 || status >= 500 || status === 408) return afterLost(req, auth, fullName)
-    if (status === 404 && (req.op === 'issue.labels.remove' || req.op === 'issue.assignees.remove') && auth.session.sameSignIn()) {
-      try {
-        // Already gone is success.
-        const issue = await readIssue(req.accountId, auth.session.accessToken, fullName, argsOf(req).number!)
-        const field = fieldFrom(req.op, issue) as { labels?: string[]; assignees?: string[] }
-        const element = String(argsOf(req).label ?? argsOf(req).login)
-        if (!(field.labels ?? field.assignees ?? []).some((x) => same(x, element))) return { kind: 'sent', applied: appliedFrom(issue), before }
-      } catch {
-        // classified below
-      }
-    }
     if (status === 403 || status === 404 || status === 410) return classify(req, auth, fullName)
     return notSent('invalid')
   }

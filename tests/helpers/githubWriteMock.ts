@@ -9,7 +9,7 @@ import { createWriteStore, type WriteFs } from '../../src/desktop/githubWriteSto
 import { createGithubWriter, type GithubWriter, type GithubWriterDeps, type GrantView, type WriteView, type WriteWindows } from '../../src/desktop/githubWrites'
 import { writerPortOf } from '../../src/desktop/githubBroker'
 import { DEFAULT_ACCOUNT_ID } from '../../src/github/broker'
-import { fieldOf, normalState, type FieldValue, type WriteOp, type WriteRequest } from '../../src/github/writeOps'
+import { normalState, type IssueSnapshot, type WriteOp, type WriteRequest } from '../../src/github/writeOps'
 import { createTestBroker, testCipher, type TestBrokerOptions } from './githubBroker'
 import { FAKE_OWNER, FAKE_REPO, json } from './fixturesGit'
 
@@ -299,16 +299,22 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
       ...extra,
     })
   const writer = makeWriter()
-  /** GameGrid's read when the edit began: the op's field as the mock holds it now. */
-  const expectedFor = (op: WriteOp, number: unknown): FieldValue | null => {
-    const field = fieldOf(op)
-    if (field === null) return null
-    const i = gh.repo.issues.find((x) => x.number === number) ?? gh.repo.issues[0]!
-    if (field === 'state') return normalState(i.state, i.state_reason)
-    return structuredClone({ [field]: i[field] }) as FieldValue
+  /** A create (expected null). */
+  const req = (op: WriteOp, args: Record<string, unknown>): WriteRequest => ({ accountId: ID, op, args: { repoId: REPO_ID, ...args }, expected: null }) as WriteRequest
+  /** An update, as the server builds it: what GameGrid read when the edit began, for exactly the fields it changes. */
+  const update = (number: number, change: UpdateChange, snapshot?: IssueSnapshot): WriteRequest => {
+    const args = { repoId: REPO_ID, number, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [], ...change }
+    const i = gh.issue(number)
+    const expected: IssueSnapshot = {}
+    if (args.title !== undefined) expected.title = i.title
+    if (args.body !== undefined) expected.body = i.body
+    if (args.state !== undefined) expected.state = normalState(i.state, i.state_reason)
+    if (args.milestone !== undefined) expected.milestone = i.milestone === null ? null : (gh.repo.milestones.find((m) => m.number === i.milestone)?.title ?? null)
+    if (args.labelsAdd.length || args.labelsRemove.length) expected.labels = [...i.labels]
+    if (args.assigneesAdd.length || args.assigneesRemove.length) expected.assignees = [...i.assignees]
+    if (args.fields?.length) expected.fields = Object.fromEntries(args.fields.map((f) => [String(f.fieldId), i.fields?.[String(f.fieldId)] ?? null]))
+    return { accountId: ID, op: 'issue.update', args, expected: { snapshot: { ...expected, ...snapshot } } } as WriteRequest
   }
-  const req = (op: WriteOp, args: Record<string, unknown>): WriteRequest =>
-    ({ accountId: ID, op, args: { repoId: REPO_ID, ...args }, expected: expectedFor(op, args.number) }) as WriteRequest
   const setup = async (w: GithubWriter = writer) => {
     const out = await w.requestGrant(ID, [REPO_ID])
     if (!out.granted) throw new Error('grant refused')
@@ -321,7 +327,19 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
           .filter(Boolean)
           .map((l) => JSON.parse(l) as Record<string, unknown>)
       : []
-  return { ...t, gh, ui, input, mono, writer, makeWriter, writeStore: store, audit, auditLines, req, setup }
+  return { ...t, gh, ui, input, mono, writer, makeWriter, writeStore: store, audit, auditLines, req, update, setup }
 }
 
-export type WriteHarness = ReturnType<typeof createWriteHarness>
+export interface UpdateChange {
+  title?: string
+  body?: string
+  state?: { state: 'open' | 'closed'; stateReason: 'completed' | 'not_planned' | null }
+  milestone?: number | null
+  labelsAdd?: string[]
+  labelsRemove?: string[]
+  assigneesAdd?: string[]
+  assigneesRemove?: string[]
+  fields?: { fieldId: number; value: string | number | null }[]
+}
+
+export type WriteHarness =ReturnType<typeof createWriteHarness>

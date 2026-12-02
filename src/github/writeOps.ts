@@ -53,16 +53,6 @@ export const WRITE_ARGS = {
     .object({ repoId, title: oneLine(256), body: text(65_536), labels: z.array(label).max(100), assignees: z.array(login).max(10), fields: fieldValues.optional() })
     .strict()
     .refine((a) => distinct(a.labels) && distinct(a.assignees), 'a label or login once'),
-  'issue.setTitle': z.object({ repoId, number: issueNumber, title: oneLine(256) }).strict(),
-  'issue.setBody': z.object({ repoId, number: issueNumber, body: text(65_536) }).strict(),
-  'issue.setState': z
-    .object({ repoId, number: issueNumber, state: z.enum(['open', 'closed']), stateReason: z.enum(['completed', 'not_planned']).nullable() })
-    .strict()
-    .refine((a) => (a.state === 'open') === (a.stateReason === null), 'a close needs a reason, a reopen none'),
-  'issue.labels.add': z.object({ repoId, number: issueNumber, label }).strict(),
-  'issue.labels.remove': z.object({ repoId, number: issueNumber, label }).strict(),
-  'issue.assignees.add': z.object({ repoId, number: issueNumber, login }).strict(),
-  'issue.assignees.remove': z.object({ repoId, number: issueNumber, login }).strict(),
   /** Every unsent change of one issue, in one confirmation (the hybrid task's Send). */
   'issue.update': z
     .object({
@@ -104,35 +94,7 @@ export type WriteOp = keyof typeof WRITE_ARGS
 export const WRITE_OPS = Object.keys(WRITE_ARGS) as WriteOp[]
 export type WriteArgs<O extends WriteOp> = z.infer<(typeof WRITE_ARGS)[O]>
 
-/**
- * One issue field as GitHub holds it: the value the person edited from (`expected`), main's read just
- * before the write (`before`), or main's read when it refuses (`current`). Lists are the whole list.
- *
- * These are GitHub's own values, never text GameGrid sends: checked by type and a generous size only,
- * with none of the bans on `args` and no normalising (bodies edited on github.com hold CRLF, and any
- * text may hold bidi or zero-width characters). Two rules make reads comparable:
- *  - a null body is '';
- *  - state is normalised by normalState: an open issue has reason null (GitHub's 'reopened'
- *    included), and a closed one with no reason is 'completed'.
- */
-export type FieldValue =
-  | { title: string }
-  | { body: string }
-  | { state: 'open'; stateReason: null }
-  | { state: 'closed'; stateReason: 'completed' | 'not_planned' | 'duplicate' }
-  | { labels: string[] }
-  | { assignees: string[] }
-
 const rawText = (max: number) => z.string().max(max)
-export const FIELD_VALUE = z.union([
-  z.object({ title: rawText(1_024) }).strict(),
-  z.object({ body: rawText(262_144) }).strict(),
-  z.object({ state: z.literal('open'), stateReason: z.null() }).strict(),
-  z.object({ state: z.literal('closed'), stateReason: z.enum(['completed', 'not_planned', 'duplicate']) }).strict(),
-  z.object({ labels: z.array(rawText(1_024)).max(100) }).strict(),
-  z.object({ assignees: z.array(rawText(100)).max(100) }).strict(),
-]) as z.ZodType<FieldValue>
-
 /**
  * Several fields of one issue as GitHub holds them, for `issue.update`: exactly the fields it changes.
  * The same rules as FieldValue (a null body is '', state normalised); a milestone is its title, or null.
@@ -203,75 +165,29 @@ export function matchesSnapshot(args: WriteArgs<'issue.update'>, expected: Issue
 }
 
 /** GitHub's state and state_reason as one comparable value. */
-export function normalState(state: 'open' | 'closed', reason: string | null | undefined): FieldValue {
+export function normalState(state: 'open' | 'closed', reason: string | null | undefined): NonNullable<IssueSnapshot['state']> {
   if (state === 'open') return { state: 'open', stateReason: null }
   return { state: 'closed', stateReason: reason === 'not_planned' || reason === 'duplicate' ? reason : 'completed' }
 }
 
-export type IssueField = 'title' | 'body' | 'state' | 'labels' | 'assignees'
-
-/** Which field an op writes, or null for a create (it writes no existing field). */
-export function fieldOf(op: WriteOp): IssueField | null {
-  switch (op) {
-    case 'issue.setTitle':
-      return 'title'
-    case 'issue.setBody':
-      return 'body'
-    case 'issue.setState':
-      return 'state'
-    case 'issue.labels.add':
-    case 'issue.labels.remove':
-      return 'labels'
-    case 'issue.assignees.add':
-    case 'issue.assignees.remove':
-      return 'assignees'
-    default:
-      return null
-  }
-}
-
 const fold = (s: string) => s.toLowerCase()
-
-/**
- * Does main's read match the value the person edited from (§3.2)? Title, body and state compare whole
- * (the body as raw text). A label or assignee op compares ONLY its own element's presence (labels
- * case-folded, logins case-insensitively): a teammate's change to another element is no conflict.
- * A create matches only with expected null.
- */
-export function matchesExpected(req: WriteRequest, current: FieldValue | null): boolean {
-  const field = fieldOf(req.op)
-  if (field === null) return req.expected === null
-  if (req.expected === null || current === null) return false
-  const e = req.expected as Record<string, unknown>
-  const c = current as Record<string, unknown>
-  if (!(field in e) || !(field in c)) return false
-  if (field === 'labels' || field === 'assignees') {
-    const a = req.args as { label?: string; login?: string }
-    const el = fold(String(a.label ?? a.login))
-    const has = (v: unknown) => (v as string[]).some((x) => fold(x) === el)
-    return has(e[field]) === has(c[field])
-  }
-  if (field === 'state') return e.state === c.state && e.stateReason === c.stateReason
-  return e[field] === c[field]
-}
 
 export interface WriteRequest<O extends WriteOp = WriteOp> {
   accountId: string
   op: O
   args: WriteArgs<O>
   /**
-   * The op's field as the person edited from (`began`), GitHub's raw value; null for a create; for
-   * `issue.update`, `{ snapshot }` with every field it changes. Main answers `conflict` when its own
-   * read differs (matchesExpected, matchesSnapshot). Outside the envelope hash: it can only make main
+   * Null for a create; for `issue.update`, `{ snapshot }` with every field it changes, as the person
+   * edited from. Main answers `conflict` when its own read differs (matchesSnapshot). Outside the envelope hash: it can only make main
    * stricter.
    */
-  expected: FieldValue | { snapshot: IssueSnapshot } | null
+  expected: { snapshot: IssueSnapshot } | null
 }
 
 /** Validates a request from the server; throws on anything outside the closed set. */
 export function parseWriteRequest(raw: unknown): WriteRequest {
   const r = z
-    .object({ accountId: z.string().min(1).max(100), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown(), expected: z.union([FIELD_VALUE, ISSUE_SNAPSHOT]).nullable() })
+    .object({ accountId: z.string().min(1).max(100), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown(), expected: ISSUE_SNAPSHOT.nullable() })
     .strict()
     .parse(raw)
   if (r.op === 'issue.update') {
@@ -280,9 +196,7 @@ export function parseWriteRequest(raw: unknown): WriteRequest {
     if (!snap || updatedFields(args).some((f) => !(f in snap))) throw new Error('expected must be { snapshot } with every field issue.update changes')
     return { ...r, args } as WriteRequest
   }
-  if (r.expected && 'snapshot' in r.expected) throw new Error('a snapshot is only for issue.update')
-  const field = fieldOf(r.op)
-  if (field === null ? r.expected !== null : r.expected === null || !(field in r.expected)) throw new Error(`expected must be ${field === null ? 'null' : `the ${field} field`} for ${r.op}`)
+  if (r.expected !== null) throw new Error('expected must be null for issue.create')
   return { ...r, args: WRITE_ARGS[r.op].parse(r.args) } as WriteRequest
 }
 
@@ -350,13 +264,13 @@ export type NotSentReason = (typeof NOT_SENT_REASONS)[number]
 
 export type WriteOutcome =
   /** Sent. `before`: main's read just before the write, the value it replaced (null for a create). */
-  | { kind: 'sent'; applied: Applied; before: FieldValue | IssueSnapshot | null }
+  | { kind: 'sent'; applied: Applied; before: IssueSnapshot | null }
   /** Main's read differs from `expected`, before the window or at the last read before the fetch. Nothing sent. An update's is a snapshot. */
-  | { kind: 'conflict'; current: FieldValue | IssueSnapshot }
+  | { kind: 'conflict'; current: IssueSnapshot }
   /** Nothing sent. `retryAt` (at most 1 hour ahead) with 'rate-limited' only. */
   | { kind: 'not_sent'; reason: NotSentReason; retryAt?: string }
   /** The answer was lost: it may or may not have been written. `current` is main's read after it, if it could make one. Never resent by itself. */
-  | { kind: 'unknown'; current?: FieldValue | IssueSnapshot }
+  | { kind: 'unknown'; current?: IssueSnapshot }
 
 /** Whether main may write to a repo, and why not (for the page to say). Read only. */
 export interface WriteState {
