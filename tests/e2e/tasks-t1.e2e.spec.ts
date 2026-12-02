@@ -185,9 +185,10 @@ test('a task with every field: created on /tasks, filled in on its page, and sti
   taskId = (await tasks()).find((t) => t.title === TITLE)!.id
 
   await openTask(taskId)
+  // The page saves a moment after each edit: the first one shows "Saved on this computer" once the page is ready.
   await until(
     () => page.getByTestId('task-priority').selectOption('high'),
-    () => expect(page.getByTestId('task-save')).toBeEnabled({ timeout: 2000 }),
+    () => expect(page.getByTestId('task-saved')).toBeVisible({ timeout: 4000 }),
   )
   await page.getByTestId('task-due').fill(day(-1))
   await page.getByTestId('task-milestone').selectOption(String(milestoneId))
@@ -197,8 +198,8 @@ test('a task with every field: created on /tasks, filled in on its page, and sti
   await page.getByTestId('task-file-search').press('Enter')
   await page.getByTestId('task-file-add').first().click()
   await expect(page.getByTestId('task-file')).toHaveCount(1)
-  await page.getByTestId('task-save').click()
-  await expect(page.getByTestId('task-saved')).toBeVisible({ timeout: 30_000 })
+  // Everything is saved by itself: wait for the last edit, the linked file, to reach the task.
+  await expect.poll(async () => (await taskById(taskId)).files.length, { timeout: 30_000 }).toBe(1)
 
   await page.getByTestId('task-description-edit').click()
   await writeText(page.getByTestId('task-description-form'), 'Fix the elbow weights ZZD')

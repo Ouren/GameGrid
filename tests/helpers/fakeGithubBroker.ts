@@ -16,6 +16,8 @@ export interface MockIssue {
   labels?: string[]
   assignees?: string[]
   milestone?: string | null
+  /** Issue Field values by field id (GitHub Issue Fields). */
+  fields?: Record<string, string | number | null>
   pull?: boolean
   updated_at: string
   /** 'gone' answers 410, 'moved' answers 301 for this issue. */
@@ -132,9 +134,13 @@ export class FakeGithubBroker implements GithubBrokerLike {
     }
   }
 
+  /** The signed-in person's Issue Field definitions (GET /user/issue-fields); null answers 404. */
+  issueFields: { id: number; name: string; data_type: 'text' | 'date' | 'single_select' | 'multi_select' | 'number'; options?: { id: number; name: string }[] }[] | null = null
+
   private route(r: BrokerRequest): BrokerResponse {
     const url = new URL(API + r.path)
     const p = url.pathname
+    if (p === '/user/issue-fields') return this.issueFields ? this.ok(this.issueFields) : this.status(404)
     if (p === '/user/installations') return this.ok({ total_count: this.installations.length, installations: this.installations.map((i) => ({ id: i.id, permissions: { issues: this.issuesPermission, metadata: 'read' } })) })
     let m = /^\/user\/installations\/(\d+)\/repositories$/.exec(p)
     if (m) {
@@ -165,6 +171,20 @@ export class FakeGithubBroker implements GithubBrokerLike {
         .map((i) => this.issueJson(repo, i))
       const base = r.path.replace(/[?&]page=\d+/, '')
       return this.page(r.path, list, JSON.stringify([base, list]), r.etag)
+    }
+    const values = /^\/issues\/(\d+)\/issue-field-values$/.exec(rest)
+    if (values) {
+      const issue = repo.issues.find((i) => i.number === Number(values[1]))
+      if (!issue) return this.status(404)
+      return this.ok(
+        Object.entries(issue.fields ?? {})
+          .filter(([, v]) => v !== null)
+          .map(([id, value]) => {
+            const def = (this.issueFields ?? []).find((d) => d.id === Number(id))
+            const select = def?.data_type === 'single_select' ? (def.options ?? []).find((o) => o.name === value) : undefined
+            return { issue_field_id: Number(id), issue_field_name: def?.name ?? '', node_id: `IFV_${id}`, data_type: def?.data_type ?? 'text', value, single_select_option: select ? { ...select, color: 'gray' } : null }
+          }),
+      )
     }
     m = /^\/issues\/(\d+)$/.exec(rest)
     if (m) {

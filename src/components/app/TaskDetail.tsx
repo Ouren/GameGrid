@@ -3,7 +3,7 @@
 import { Alert, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { FieldDef } from './CustomFieldsForm'
@@ -12,29 +12,27 @@ import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
 import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailView'
-import { statusChoices, type GithubLock } from '../tasks/github/githubTasksView'
+import { BODY_READ_ONLY } from '../tasks/github/writeText'
+import { FieldNote } from '../tasks/sync/FieldNote'
+import { useTaskSync } from '../tasks/sync/TaskSync'
+import { FIELD_LABEL } from '../tasks/sync/syncView'
+import type { FieldKey } from '../tasks/sync/syncView'
+import type { HybridField } from '@/tasks/sync/screenTypes'
 
-import { Tip } from './Tip'
+/** The fields that never leave GameGrid have no field of the tracker to choose a side of. */
+const isSynced = (key: FieldKey): key is HybridField => key !== 'version' && key !== 'project' && key !== 'files'
+
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, safeColor, statusWord } from './tasksView'
 
 const TITLE_MAX = 256
-
-/** "Edit on GitHub" for a field that comes from a linked issue: opens the issue in the system browser. */
-function GithubEdit({ lock }: { lock: GithubLock }) {
-  return lock.url.startsWith('https://') && !lock.missing ? (
-    <a className="gg-link" href={lock.url} target="_blank" rel="noreferrer noopener" data-testid="task-edit-on-github">
-      Edit on GitHub
-    </a>
-  ) : (
-    <span data-testid="task-edit-on-github">Comes from GitHub ({lock.missing ? 'missing there now' : `${lock.repo}#${lock.number}`}).</span>
-  )
-}
 
 interface Draft {
   title: string
   status: string
   priority: string
   dueDate: string
+  startDate: string
+  effort: string
   projectId: number
   assignees: number[]
   labels: number[]
@@ -50,6 +48,8 @@ const draftOf = (t: TaskDetailData): Draft => ({
   status: t.status,
   priority: t.priority,
   dueDate: t.dueDate,
+  startDate: t.startDate,
+  effort: t.effort,
   projectId: t.projectId,
   assignees: t.assignees,
   labels: t.labels,
@@ -77,6 +77,8 @@ export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[]): R
   if (d.status !== was.status) out.status = d.status
   if (d.priority !== was.priority) out.priority = d.priority
   if (d.dueDate !== was.dueDate) out.dueDate = d.dueDate || null
+  if (d.startDate !== was.startDate) out.startDate = d.startDate || null
+  if (d.effort.trim() !== was.effort) out.effort = d.effort.trim() || null
   if (!same(d.assignees, was.assignees)) out.assignees = d.assignees
   if (!same(d.labels, was.labels)) out.labels = d.labels
   if (d.milestoneId !== was.milestoneId) out.milestone = d.milestoneId
@@ -146,7 +148,7 @@ function FilePicker({ files, onChange, error }: { files: TaskFile[]; onChange: (
           </li>
         ))}
       </ul>
-      <Hint>Files you link or unlink here are saved when you save the task.</Hint>
+      <Hint>Linked files name files on this computer, so they stay in GameGrid.</Hint>
       <Group gap="xs" align="flex-end">
         <TextInput
           size="xs"
@@ -192,12 +194,13 @@ function FilePicker({ files, onChange, error }: { files: TaskFile[]; onChange: (
   )
 }
 
-/** Everything about one task, edited in place; the description is saved on its own. */
-export function TaskDetail({ task, options, defs, lock }: { task: TaskDetailData; options: TaskOptions; defs: FieldDef[]; /** Set when the task is linked to a GitHub issue (T2): those fields come from GitHub. */ lock?: GithubLock | null }) {
-  const status = statusChoices(TASK_STATUSES, task.status, lock)
-  const onGithub = lock ? (
-    <GithubEdit lock={lock} />
-  ) : null
+/**
+ * Everything about one task, one set of fields. Every edit is saved on this computer a moment after it is
+ * made, online or offline; what the tracker holds is told under each field, and only the floating Send
+ * button sends anything. The description is saved with its own button.
+ */
+export function TaskDetail({ task, options, defs }: { task: TaskDetailData; options: TaskOptions; defs: FieldDef[] }) {
+  const sync = useTaskSync()
   const router = useRouter()
   const [d, setD] = useState<Draft>(() => draftOf(task))
   const [base, setBase] = useState(task)
@@ -219,26 +222,44 @@ export function TaskDetail({ task, options, defs, lock }: { task: TaskDetailData
     setD((x) => ({ ...x, ...patch }))
     setMsg(null)
   }
+  const failedFor = useRef('')
 
   const save = async () => {
     if (busy || !dirty) return
-    if (!d.title.trim()) return setErrors({ title: 'Give the task a title.' })
+    if (!d.title.trim()) {
+      failedFor.current = JSON.stringify(d)
+      return setErrors({ title: 'Give the task a title.' })
+    }
     setBusy(true)
     setErrors({})
     const r = await apiSend(`/api/tasks/${task.id}`, 'PATCH', changes, 'Could not save the task.')
     setBusy(false)
     if (!r.ok) {
+      failedFor.current = JSON.stringify(d)
       setErrors(Object.fromEntries(Object.entries(r.fieldErrors).map(([k, v]) => [k.replace(/^customFields\./, ''), v])))
       return setMsg({ text: r.error, bad: true })
     }
-    setMsg({ text: 'Task saved.', bad: false })
+    setMsg({ text: 'Saved on this computer.', bad: false })
+    void sync.reload()
     router.refresh()
   }
+  // The latest save, for the timer below: it must not run a stale copy of the draft.
+  const latestSave = useRef(save)
+  useEffect(() => {
+    latestSave.current = save
+  })
+  // Saved a moment after the last edit; a change the server refused is not tried again until it changes.
+  useEffect(() => {
+    if (!dirty || busy || failedFor.current === JSON.stringify(d)) return
+    const t = setTimeout(() => void latestSave.current(), 800)
+    return () => clearTimeout(t)
+  }, [d, dirty, busy])
 
   const saveText = async (doc: Record<string, unknown>) => {
     const r = await apiSend(`/api/tasks/${task.id}`, 'PATCH', { description: doc }, 'Could not save the description.')
     if (!r.ok) return r.error
     setEditingText(false)
+    void sync.reload()
     router.refresh()
     return null
   }
@@ -252,30 +273,150 @@ export function TaskDetail({ task, options, defs, lock }: { task: TaskDetailData
     router.refresh()
   }
 
+  // How a field stands against the tracker: tinted when changed here, with its note under it.
+  const tint = (key: FieldKey) => (sync.notes[key]?.state === 'changed' ? 'gg-field-changed' : undefined)
+  const note = (key: FieldKey) => {
+    const h = isSynced(key) ? key : null
+    return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
+  }
+  const stays = (key: FieldKey) => (sync.sync ? <FieldNote field={key} label={FIELD_LABEL[key]} sync={{ state: 'local' }} /> : null)
+  const bodyLocked = sync.bodyLocked
+  const issueUrl = sync.data?.item?.url
+  const effortOptions = sync.optionsOf('effort')
+
   return (
-    <Stack gap="lg">
-      <form
-        aria-label="Task fields"
-        data-testid="task-detail-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void save()
-        }}
-      >
-        <Stack gap="xs" maw={720}>
-          <TextInput label="Title" data-testid="task-title" required maxLength={TITLE_MAX} value={d.title} error={errors.title} readOnly={Boolean(lock)} variant={lock ? 'filled' : undefined} description={lock ? onGithub : undefined} onChange={(e) => set({ title: e.currentTarget.value })} />
-          <Group align="flex-end" gap="xs">
-            <NativeSelect label="Status" data-testid="task-status" value={d.status} disabled={status.locked} description={status.note ?? undefined} onChange={(e) => set({ status: e.currentTarget.value })} data={status.choices.map((s) => ({ value: s, label: statusWord(s) }))} />
-            <NativeSelect label="Priority" data-testid="task-priority" value={d.priority} onChange={(e) => set({ priority: e.currentTarget.value })} data={TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p]! }))} />
-            {/* The value stays the YYYY-MM-DD text: it is never turned into a time, so it cannot shift a day. */}
-            <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueDate} error={errors.dueDate} onChange={(e) => set({ dueDate: e.currentTarget.value })} />
+    <div className="gg-taskpage" role="group" aria-label="Task fields" data-testid="task-detail-form">
+      <Stack gap="md" className="gg-task-main">
+        <div className={`gg-card ${tint('title') ?? ''}`}>
+          <TextInput label="Title" data-testid="task-title" required maxLength={TITLE_MAX} value={d.title} error={errors.title} onChange={(e) => set({ title: e.currentTarget.value })} />
+          {note('title')}
+        </div>
+
+        <section aria-labelledby="td-h" className={`gg-card ${tint('description') ?? ''}`}>
+          <Title order={2} size="h3" id="td-h" mb="xs">
+            Description
+          </Title>
+          {editingText ? <Hint>The description is saved with its own button, separately from the task fields.</Hint> : null}
+          {editingText ? (
+            <RichTextEditor id="task-description-form" initial={task.description ?? undefined} placeholder="Describe the task" submitLabel="Save description" keepContent allowEmpty onSubmit={saveText} onCancel={() => setEditingText(false)} />
+          ) : (
+            <Stack gap="xs" align="flex-start">
+              {task.description ? <RichTextView key={task.updatedAt} doc={task.description} testId="task-description" /> : <Text size="sm">No description.</Text>}
+              {bodyLocked ? (
+                <Text size="sm" data-testid="task-edit-on-github">
+                  {BODY_READ_ONLY[bodyLocked]}{' '}
+                  {issueUrl && issueUrl.startsWith('https://') ? (
+                    <a className="gg-link" href={issueUrl} target="_blank" rel="noreferrer noopener">
+                      Edit on GitHub
+                    </a>
+                  ) : null}
+                </Text>
+              ) : (
+                <Button size="compact-md" variant="default" data-testid="task-description-edit" onClick={() => setEditingText(true)}>
+                  Edit description
+                </Button>
+              )}
+            </Stack>
+          )}
+          {note('description')}
+        </section>
+
+        <div className="gg-card">
+          <FilePicker files={d.files} onChange={(files) => set({ files })} error={errors.files} />
+          {stays('files')}
+        </div>
+        {defs.length ? (
+          <div className="gg-card">
+            <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => set({ cf })} errors={errors} idPrefix="task-cf" />
+          </div>
+        ) : null}
+
+        <Group gap="sm" align="center">
+          <div role={msg?.bad ? 'alert' : 'status'} data-testid={msg ? (msg.bad ? 'task-error' : 'task-saved') : undefined}>
+            {msg ? (
+              <Text size="sm" c={msg.bad ? 'red' : 'dimmed'}>
+                {msg.text}
+              </Text>
+            ) : null}
+          </div>
+          {confirming ? (
+            <Group gap="xs" role="group" aria-label="Delete this task?">
+              <Text size="sm">Delete this task and its comments?</Text>
+              <Button type="button" size="compact-md" color="red" loading={busy} data-testid="task-delete-confirm" onClick={() => void remove()}>
+                Yes, delete
+              </Button>
+              <Button type="button" size="compact-md" variant="subtle" autoFocus onClick={() => setConfirming(false)}>
+                Keep
+              </Button>
+            </Group>
+          ) : (
+            <Button type="button" variant="subtle" color="red" data-testid="task-delete" onClick={() => setConfirming(true)}>
+              Delete task
+            </Button>
+          )}
+        </Group>
+      </Stack>
+
+      <aside className="gg-task-props gg-card" aria-label="Properties">
+        <Stack gap="sm">
+          <div className={tint('status')}>
+            <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => set({ status: e.currentTarget.value })} data={TASK_STATUSES.map((s) => ({ value: s, label: statusWord(s) }))} />
+            {sync.sync ? (
+              <Text size="xs" c="dimmed" mt={4} data-testid="task-status-hint">
+                Done closes the issue as completed and Cancelled closes it as not planned. To do, In progress and Blocked keep it open.
+              </Text>
+            ) : null}
+            {note('status')}
+          </div>
+          <div className={tint('assignees')}>
+            <Checks legend="Assignees" testId="task-assignees" items={options.profiles} chosen={d.assignees} onChange={(assignees) => set({ assignees })} />
+            {errors.assignees ? (
+              <Text size="sm" c="red" role="alert">
+                {errors.assignees}
+              </Text>
+            ) : null}
+            {note('assignees')}
+          </div>
+          {moved ? null : (
+            <div className={tint('labels')}>
+              <Checks legend="Labels" testId="task-labels" items={options.labels} chosen={d.labels} onChange={(labels) => set({ labels })} color emptyHint={<>Add labels for this project in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.</>} />
+              {note('labels')}
+            </div>
+          )}
+          <div className={tint('milestone')}>
             {pick('Milestone', 'task-milestone', moved ? null : d.milestoneId, moved ? [] : options.milestones, (v) => set({ milestoneId: v }), errors.milestone)}
-          </Group>
-          <Group align="flex-end" gap="xs">
+            {note('milestone')}
+          </div>
+          <div className={tint('priority')}>
+            <NativeSelect label="Priority" data-testid="task-priority" value={d.priority} onChange={(e) => set({ priority: e.currentTarget.value })} data={TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p]! }))} />
+            {note('priority')}
+          </div>
+          {/* Dates stay the YYYY-MM-DD text: never turned into a time, so they cannot shift a day. */}
+          <div className={tint('startDate')}>
+            <TextInput label="Start date" type="date" data-testid="task-start" value={d.startDate} error={errors.startDate} onChange={(e) => set({ startDate: e.currentTarget.value })} />
+            {note('startDate')}
+          </div>
+          <div className={tint('dueDate')}>
+            <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueDate} error={errors.dueDate} onChange={(e) => set({ dueDate: e.currentTarget.value })} />
+            {note('dueDate')}
+          </div>
+          <div className={tint('effort')}>
+            {effortOptions?.length ? (
+              <NativeSelect label="Effort" data-testid="task-effort" value={d.effort} error={errors.effort} onChange={(e) => set({ effort: e.currentTarget.value })} data={['', ...(effortOptions.includes(d.effort) || !d.effort ? effortOptions : [d.effort, ...effortOptions])].map((o) => ({ value: o, label: o || '(none)' }))} />
+            ) : (
+              <TextInput label="Effort" data-testid="task-effort" maxLength={100} value={d.effort} error={errors.effort} onChange={(e) => set({ effort: e.currentTarget.value })} />
+            )}
+            {note('effort')}
+          </div>
+          <div className={tint('asset')}>
             {pick('Asset', 'task-asset', d.assetId, options.assets, (v) => set({ assetId: v }), errors.asset)}
+            {note('asset')}
+          </div>
+          <div>
             {pick('Version', 'task-version', d.versionId, options.versions, (v) => set({ versionId: v }), errors.version)}
-            <NativeSelect label="Project" data-testid="task-project" value={String(d.projectId)} error={errors.project} onChange={(e) => set({ projectId: Number(e.currentTarget.value) })} data={options.projects.map((p) => ({ value: String(p.id), label: p.name }))} />
-          </Group>
+            {stays('version')}
+          </div>
+          <NativeSelect label="Project" data-testid="task-project" value={String(d.projectId)} error={errors.project} onChange={(e) => set({ projectId: Number(e.currentTarget.value) })} data={options.projects.map((p) => ({ value: String(p.id), label: p.name }))} />
           {moved ? (
             <Alert color="orange" role="status" data-testid="task-move-warning">
               Milestones and labels belong to a project. Saving moves the task and clears both; you can choose new ones afterwards.
@@ -293,73 +434,13 @@ export function TaskDetail({ task, options, defs, lock }: { task: TaskDetailData
               </Link>
             ) : null}
           </Group>
-          <Checks legend="Assignees" testId="task-assignees" items={options.profiles} chosen={d.assignees} disabled={Boolean(lock)} onChange={(assignees) => set({ assignees })} />
-          {lock ? <Hint>Assignees come from the issue’s assignees matched to profiles in Settings, Tasks. {onGithub}</Hint> : null}
-          {errors.assignees ? (
-            <Text size="sm" c="red" role="alert">
-              {errors.assignees}
-            </Text>
-          ) : null}
-          {moved ? null : <Checks legend="Labels" testId="task-labels" items={options.labels} chosen={d.labels} onChange={(labels) => set({ labels })} color emptyHint={<>Add labels for this project in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.</>} />}
           {task.owner ? (
             <Text size="sm" data-testid="task-owner-text" title="An older free-text owner field. It is read-only.">
               Owner (text): {task.owner}
             </Text>
           ) : null}
-          <FilePicker files={d.files} onChange={(files) => set({ files })} error={errors.files} />
-          <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => set({ cf })} errors={errors} idPrefix="task-cf" />
-          {msg ? (
-            <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid={msg.bad ? 'task-error' : 'task-saved'}>
-              {msg.text}
-            </Alert>
-          ) : null}
-          <Group>
-            <Tip label="Nothing to save: no fields have changed" disabled={dirty}>
-              <span>
-                <Button type="submit" loading={busy} disabled={!dirty} data-testid="task-save">
-                  Save task
-                </Button>
-              </span>
-            </Tip>
-            {confirming ? (
-              <Group gap="xs" role="group" aria-label="Delete this task?">
-                <Text size="sm">Delete this task and its comments?</Text>
-                <Button type="button" size="compact-md" color="red" loading={busy} data-testid="task-delete-confirm" onClick={() => void remove()}>
-                  Yes, delete
-                </Button>
-                <Button type="button" size="compact-md" variant="subtle" autoFocus onClick={() => setConfirming(false)}>
-                  Keep
-                </Button>
-              </Group>
-            ) : (
-              <Button type="button" variant="subtle" color="red" data-testid="task-delete" onClick={() => setConfirming(true)}>
-                Delete task
-              </Button>
-            )}
-          </Group>
         </Stack>
-      </form>
-
-      <section aria-labelledby="td-h">
-        <Title order={2} size="h3" id="td-h" mb="xs">
-          Description
-        </Title>
-        {editingText ? <Hint>The description is saved with its own button, separately from the task fields above.</Hint> : null}
-        {editingText ? (
-          <RichTextEditor id="task-description-form" initial={task.description ?? undefined} placeholder="Describe the task" submitLabel="Save description" keepContent allowEmpty onSubmit={saveText} onCancel={() => setEditingText(false)} />
-        ) : (
-          <Stack gap="xs" align="flex-start">
-            {task.description ? <RichTextView key={task.updatedAt} doc={task.description} testId="task-description" /> : <Text size="sm">No description.</Text>}
-            {lock ? (
-              <Text size="sm">The description comes from GitHub. {onGithub}</Text>
-            ) : (
-              <Button size="compact-md" variant="default" data-testid="task-description-edit" onClick={() => setEditingText(true)}>
-                Edit description
-              </Button>
-            )}
-          </Stack>
-        )}
-      </section>
-    </Stack>
+      </aside>
+    </div>
   )
 }

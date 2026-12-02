@@ -62,36 +62,56 @@ export interface AssignableAnswer {
 
 // ---- one task, one issue (docs/integrations/github-hybrid-tasks.md) -------------------------------------
 
-/** A field a linked task keeps in step with its issue. */
-export type HybridField = 'title' | 'description' | 'state' | 'assignees' | 'labels' | 'milestone'
+/** A task field kept in step with its issue. */
+export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'labels' | 'milestone' | 'priority' | 'startDate' | 'dueDate' | 'effort' | 'asset'
 
 /**
- * One field that isn't in step: `unsent` (changed here, goes with the next Send) or `conflict` (changed
- * on both sides: the person chooses, POST .../github/resolve). Values are for showing: text, 'open' or
- * 'closed', a list of logins or label names, a milestone title or null. A description is Markdown text.
+ * Why a field can't be kept in step or sent: 'conflict' (choose first), 'only-here' (a milestone the
+ * repository lacks), 'no-field' (the tracker has no custom field of that name), 'not-read' (its values
+ * weren't read yet), 'no-option' (the field has no option for the task's value), 'not-yet' (this copy
+ * of GameGrid doesn't send custom field values yet: kept for a later Send), or why the description
+ * can't be sent ('does-not-round-trip', 'cut', 'not-read-yet').
  */
-export interface HybridFieldState {
-  field: HybridField
-  state: 'unsent' | 'conflict'
-  mine: unknown
-  theirs: unknown
+export type HeldWhy = 'conflict' | 'only-here' | 'no-field' | 'not-read' | 'no-option' | 'not-yet' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
+
+/**
+ * One field on the page. `local` is the task's value, `remote` the issue's as last read (null when it
+ * has none). Values: title text; description Markdown text; status 'todo' | 'in-progress' | 'blocked' |
+ * 'done' | 'cancelled' (the remote one may also be 'open', with no stage); assignees `[{ profile, name,
+ * login | null }]` vs logins; labels `[{ id, name }]` vs names; milestone `{ id, title } | null` vs a
+ * title; priority 'none'…'urgent' vs an option name; startDate and dueDate 'YYYY-MM-DD'; effort text;
+ * asset `{ id, name } | null` vs text (only the asset's name is ever sent).
+ */
+export interface HybridFieldView {
+  local: unknown
+  remote: unknown
+  state: 'same' | 'changed' | 'conflict' | 'local-only'
+  note?: HeldWhy
+  /** A select field's options, from the tracker's definitions. */
+  options?: string[]
 }
 
-/** GET /runtime/tasks/:id/github `sync`, for a linked task: what the Send button needs. */
-export interface HybridSyncView {
-  fields: HybridFieldState[]
-  /** Whether Send can go now, and if not, why (the same reasons a Send would give). */
+/** GET /runtime/tasks/:id/github `sync`: one field set, and what the Send button needs. */
+export interface TaskSyncView {
+  /** The linked issue; null for a task not linked yet (Send creates it). */
+  tracker: { kind: 'github'; label: string; repo: string; number: number; url: string } | null
+  /** When GameGrid last read the issue. */
+  lastRead: string | null
+  /** false when the last read failed for the network; null when not known. */
+  reachable: boolean | null
+  fields: Partial<Record<HybridField, HybridFieldView>>
+  /** Fields changed here and not sent yet (state 'changed'). */
+  pending: HybridField[]
+  /** Fields changed on both sides (state 'conflict'). */
+  conflicts: HybridField[]
   canSend: { ok: true } | { ok: false; why: NotSentReason }
-  /** Whether the description can be sent: GameGrid writes the same Markdown back, read in full. */
-  bodyEditable: { ok: true } | { ok: false; why: 'does-not-round-trip' | 'cut' | 'not-read-yet' }
+  /** For a task not linked yet: the repositories it can be created in, and a create left unanswered. */
+  create?: { repos: string[]; pending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string } | null }
 }
-
-/** Why a field was not in a Send: a conflict to choose first, a milestone the repository lacks, or a description that can't be sent. */
-export type HeldWhy = 'conflict' | 'only-here' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
 
 /**
  * The answer to POST /runtime/tasks/:id/github/send, after main's window. `held`: fields left out of
- * this Send, with why. After any answer the page reads the view again: what didn't land is still unsent.
+ * this Send, with why. After any answer the page reads the view again: what didn't land is still pending.
  */
 export type SendAnswer =
   | { kind: 'sent'; sent: HybridField[]; held: { field: HybridField; why: HeldWhy }[]; issue?: { number: number; url: string } }

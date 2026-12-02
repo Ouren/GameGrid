@@ -2,6 +2,7 @@
  * What the GitHub task screens say (T2 S3, contract §4 and §7). Plain functions and types, so they
  * can be tested without a browser. The routes' answers are the shapes in src/tasks/httpSync.ts.
  */
+import type { TaskSyncView } from '@/tasks/sync/screenTypes'
 
 export interface ConnectionRepo {
   /** Added while edits were on, and not granted yet: read, never written. */
@@ -44,24 +45,6 @@ export interface RemoteItemView {
   body: Record<string, unknown> | null
 }
 
-export type StateValue = { state: 'open' | 'closed'; stateReason: string | null }
-
-/** For a linked task: whether its issue can be edited here, and the values an edit begins from. */
-export interface LinkedWrites {
-  canWrite: { ok: true } | { ok: false; why: import('@/tasks/sync/screenTypes').NotSentReason }
-  bodyEditable: { ok: true } | { ok: false; why: 'does-not-round-trip' | 'cut' | 'not-read-yet' }
-  /** `body` is a hash of the description, never its text. */
-  began: { title: string; body: string; state: StateValue; labels: string[]; assignees: string[] }
-}
-
-/** For an unlinked task of a connected project: whether an issue can be created from it. */
-export interface CreateWrites {
-  canWrite: { ok: true } | { ok: false; why: import('@/tasks/sync/screenTypes').NotSentReason }
-  repos: string[]
-  /** With `number`, the issue exists and only its link is left. */
-  createPending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string } | null
-}
-
 /** GET /runtime/tasks/:id/github */
 export interface TaskGithubData {
   link: { syncState: string; linkedAt: string | null; lastSyncedAt: string | null; lastError: string | null; connection: number } | null
@@ -69,8 +52,8 @@ export interface TaskGithubData {
   pulls: { repo: string; number: number; title: string; state: string; url: string; closes: boolean }[]
   commits: { oid: string; subject: string; authorName: string; authoredAt: string; closes: boolean }[]
   willClose: string[]
-  /** LinkedWrites when there is a link, CreateWrites when there is none. */
-  writes?: LinkedWrites | CreateWrites | null
+  /** The task's fields against its issue, and what Send needs (null when the task has no tracker to send to). */
+  sync?: TaskSyncView | null
 }
 
 /** One field a link would replace (POST /runtime/tasks/:id/link with dryRun). */
@@ -94,15 +77,6 @@ export interface ImportPreview {
   created?: number
   failed?: number
   failures?: { number: number; error: string }[]
-}
-
-/** What the task page needs to lock the fields that come from GitHub (contract §4.2). */
-export interface GithubLock {
-  repo: string
-  number: number
-  url: string
-  closed: boolean
-  missing: boolean
 }
 
 export const issueRef = (repo: string, number: number) => `${repo}#${number}`
@@ -136,7 +110,7 @@ export function connectionStateText(c: TaskConnection): { text: string; attentio
   }
 }
 
-const STATUS_WORD: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done' }
+const STATUS_WORD: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }
 
 /** One replaced field of the link preview, in words. Profile names come from `names`. */
 export function changeLine(c: FieldChange, names: Map<number, string>): string {
@@ -169,14 +143,6 @@ export function oldDescriptionOf(from: unknown): { doc: Record<string, unknown>;
 }
 
 const isDoc = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && (v as { type?: unknown }).type === 'doc'
-
-/** The statuses a linked task may be set to (contract §4.2): done follows the issue's state. */
-export function statusChoices(all: readonly string[], current: string, lock: GithubLock | null | undefined): { choices: string[]; locked: boolean; note: string | null } {
-  if (!lock) return { choices: [...all], locked: false, note: null }
-  if (lock.closed) return { choices: [current], locked: true, note: 'The issue is closed on GitHub: reopen it there to change the status.' }
-  if (current === 'done') return { choices: [current], locked: true, note: 'Close or reopen the issue on GitHub to change this.' }
-  return { choices: all.filter((s) => s !== 'done'), locked: false, note: 'To mark it done, close the issue on GitHub.' }
-}
 
 /** Repos for the picker: those already chosen first, then by name. */
 export function sortRepos(repos: ConnectionRepo[], chosen: ConnectionRepo[]): ConnectionRepo[] {

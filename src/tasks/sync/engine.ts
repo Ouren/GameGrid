@@ -553,6 +553,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
       const status = await storePage(payload, conn.id, repo.fullName, prepared, at)
       if (status.state === 'gone') return { ...result, state: 'gone' }
       if (status.state === 'ok') {
+        await readFieldValues(deps, conn, status.docs)
         result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
         const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
         const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
@@ -581,6 +582,9 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
   await completePendingCreates(deps, conn.id).catch(() => 0)
   // With edits on: descriptions still cut or unread become editable once read in full (§2.3).
   await rereadIfNeeded(deps, conn.id)
+  // The custom field definitions, at most hourly and only for a connection with linked tasks: after the
+  // feed, so a rate limit or a sign-out is met there first. This pass's values map with the last ones read.
+  if (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } })) await readFieldDefs(deps, conn)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -737,10 +741,11 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   const at = now().toISOString()
   await inTransaction(payload, async (req) => {
     const doc = fetched ? (await upsertItems(payload, req, conn.id, [fetched], at))[0] : (stored as Doc)
-    await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: doc.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })
+    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: doc.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })) as unknown as Doc
     if (changes.length) {
       await withContext(req, remoteCtx(input.profileId, true), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
     }
+    await settleNewLink(payload, req, conn, link, task.id, doc)
     await withContext(req, { ggSource: 'github', ...(input.profileId != null ? { ggProfileId: input.profileId } : {}) }, () =>
       writeTaskEvents(payload, req, task, [{ field: 'link', from: null, to: { repo: summary.repo, number: summary.number } }]),
     )
@@ -829,7 +834,8 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
           const task = (await withContext(req, remoteCtx(profileId), () =>
             payload.create({ collection: 'tasks', data: { project: idOf(conn.project), ...target, priority: 'none' } as never, req, depth: 0 }),
           )) as unknown as Doc
-          await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: item.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })
+          const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: item.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })) as unknown as Doc
+          await settleNewLink(payload, req, conn, link, task.id, item)
         })
         created++
       } catch (e) {
@@ -982,6 +988,7 @@ export async function refreshItem(
     return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
   })
   if (!stored) return null
+  await readFieldValues(deps, stored.current, stored.docs)
   await applyToLinked(payload, stored.current, stored.docs, at, { settle: opts.settle })
   return stored.docs[0] ? { item: stored.docs[0] } : null
 }
@@ -1014,9 +1021,20 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
     const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
     if (!task || !conn || idOf(task.project) !== idOf(conn.project)) return false
     if (await one(payload, COLLECTIONS.links, { or: [{ task: { equals: taskId } }, { remoteItem: { equals: itemId } }] }, req)) return false
-    await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })
+    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })) as unknown as Doc
+    const item = await one(payload, COLLECTIONS.items, { id: { equals: itemId } }, req)
+    if (item) await settleNewLink(payload, req, conn, link, taskId, item)
     return true
   })
+}
+
+/**
+ * A link just made starts from what both sides hold now (one task, one issue): the agreement is
+ * recorded at once, so the task's first edit counts as unsent, never as a conflict.
+ */
+async function settleNewLink(payload: Payload, req: PayloadRequest, conn: Doc, link: Doc, taskId: number, item: Doc): Promise<void> {
+  const task = await one(payload, 'tasks', { id: { equals: taskId } }, req)
+  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx() })
 }
 
 /**
@@ -1078,5 +1096,52 @@ export async function rereadIfNeeded(deps: EngineDeps, connectionId: number): Pr
   } catch {
     // Signed out, rate limited, offline: the next pass asks again.
     rereadAsked.delete(connectionId)
+  }
+}
+
+// ---- Issue Fields (one task, one issue) -----------------------------------------------------------------
+
+/** How often a connection's Issue Field definitions are read again. */
+export const FIELD_DEFS_EVERY_MS = 60 * 60_000
+
+/**
+ * Reads the Issue Field definitions onto the connection (`issueFields.defs`), at most once an hour.
+ * Never throws: unread definitions leave the fields local, and the last ones read stay.
+ */
+export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false): Promise<void> {
+  const { payload, provider } = deps
+  if (!provider.issueFieldDefs) return
+  const now = (deps.now ?? (() => new Date()))()
+  const current = (conn.issueFields && typeof conn.issueFields === 'object' ? conn.issueFields : {}) as { readAt?: string }
+  if (!force && current.readAt && now.getTime() - Date.parse(current.readAt) < FIELD_DEFS_EVERY_MS) return
+  try {
+    const defs = await provider.issueFieldDefs(String(conn.accountId))
+    if (defs === null) return
+    const live = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })
+    if (!live) return
+    const was = (live.issueFields && typeof live.issueFields === 'object' ? live.issueFields : {}) as Record<string, unknown>
+    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { issueFields: { ...was, defs, readAt: now.toISOString() } } as never, depth: 0 })
+  } catch {
+    // Signed out, rate limited, offline: the next pass reads them.
+  }
+}
+
+/**
+ * Reads the Issue Field values of linked issues among `docs` into their mirror rows, before the sync
+ * applies them. A value that can't be read leaves the row's last one. Pull requests have none.
+ */
+async function readFieldValues(deps: EngineDeps, conn: Doc, docs: Doc[]): Promise<void> {
+  const { payload, provider } = deps
+  if (!provider.issueFieldValues || !docs.length) return
+  const linked = new Set((await find(payload, COLLECTIONS.links, { remoteItem: { in: docs.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
+  for (const doc of docs) {
+    if (!linked.has(doc.id) || doc.kind === 'pull' || doc.missing) continue
+    try {
+      const values = await provider.issueFieldValues(String(conn.accountId), String(doc.repo), Number(doc.number))
+      await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: { fieldValues: values } as never, depth: 0 })
+      doc.fieldValues = values
+    } catch {
+      // Kept as last read; the next pass tries again.
+    }
   }
 }

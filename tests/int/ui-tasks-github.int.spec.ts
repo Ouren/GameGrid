@@ -1,15 +1,12 @@
 /**
  * What the GitHub task screens say (src/components/tasks/github/githubTasksView.ts): both shapes of
- * a replaced description in the change log (contract §4.5), the status a linked task may take
- * (§4.2), the link preview's lines and the connection states. Pure functions, no browser.
+ * a replaced description in the change log (contract §4.5), the link preview's lines and the connection states. Pure functions, no browser.
  */
 import { describe, expect, it } from 'vitest'
 
-import { changeLine, commitLine, connectionStateText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, statusChoices, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
+import { changeLine, commitLine, connectionStateText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
 
 const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'old' }] }] }
-const ALL = ['todo', 'in-progress', 'blocked', 'done'] as const
-const lock = (closed: boolean) => ({ repo: 'o/r', number: 1, url: 'https://x.example.test/1', closed, missing: false })
 
 describe('the replaced description in the change log', () => {
   it('reads both shapes: the document itself, and { truncated: true, doc }', () => {
@@ -19,21 +16,6 @@ describe('the replaced description in the change log', () => {
 
   it('shows nothing for anything else', () => {
     for (const v of [null, undefined, 'text', 3, [], {}, { type: 'paragraph' }, { truncated: true }, { truncated: true, doc: 'x' }, { truncated: false, doc }]) expect(oldDescriptionOf(v)).toBeNull()
-  })
-})
-
-describe('the status of a linked task', () => {
-  it('is free on a local task', () => {
-    expect(statusChoices(ALL, 'todo', null)).toEqual({ choices: [...ALL], locked: false, note: null })
-  })
-  it('cannot become done while the issue is open', () => {
-    const s = statusChoices(ALL, 'in-progress', lock(false))
-    expect(s.choices).toEqual(['todo', 'in-progress', 'blocked'])
-    expect(s.locked).toBe(false)
-    expect(s.note).toContain('close the issue on GitHub')
-  })
-  it('is locked while the issue is closed', () => {
-    expect(statusChoices(ALL, 'done', lock(true))).toMatchObject({ choices: ['done'], locked: true })
   })
 })
 

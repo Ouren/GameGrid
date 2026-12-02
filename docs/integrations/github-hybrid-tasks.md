@@ -11,20 +11,25 @@ A linked task has one set of fields. Each is saved locally the moment it is edit
 | GameGrid field | On GitHub | How they merge | Sent as |
 |---|---|---|---|
 | Title | Issue title | One field | `title` |
-| Description | Issue body | One field. Editable when GameGrid writes the same Markdown back (as today); otherwise read-only, with "Edit on GitHub" | `body` (GameGrid's Markdown) |
-| Status: Todo, In progress, Blocked, Done | Open or closed, with a close reason | **Done** is closed. Todo, In progress and Blocked are open, and the step is kept in an Issue Field (§3). Closing asks done or won't do, as now | `state`, `state_reason`, the "Stage" field |
-| Assignees (profiles) | Assignees (logins) | One field, through the profile ↔ login matches in Settings. A profile with no GitHub match stays local and is marked "only in GameGrid" | `assignees` |
-| Labels | Labels | One field, by name. A label the repository doesn't have is created on GitHub only if the person chooses it in the confirmation | `labels` |
-| Milestone | Milestone | One field, by title. Only a milestone the repository has can be sent; a local-only one is marked "only in GameGrid" | `milestone` (number) |
-| Priority: None…Urgent | none built in | Issue Field "Priority" (single select) | Issue Field value |
-| Due date | none built in | Issue Field "Due date" (date) | Issue Field value, `YYYY-MM-DD` |
-| Ref (GGT-n) | Issue number | Kept apart: the task's ref still names commits; the issue number is shown beside it | not sent |
+| Description | Issue body | One field. Editable when GameGrid writes the same Markdown back; otherwise read-only, with "Edit on GitHub" | `body` (GameGrid's Markdown) |
+| Status: To do, In progress, Blocked, Done, Cancelled | Open or closed, its reason, and the **Stage** Issue Field | **Done** = closed as completed; **Cancelled** = closed as not planned; To do, In progress and Blocked = open, with Stage set to the option of that name | `state`, `state_reason`, Stage |
+| Assignees (profiles) | Assignees (logins) | One field, through the profile ↔ login matches in Settings. A profile with no match stays local and is marked | `assignees` |
+| Labels | Labels | One field, by name. A label the repository lacks is created by GitHub at Send, shown in the confirmation | `labels` |
+| Milestone | Milestone | One field, by title. Only a milestone the repository has is sent; any other stays local and is marked | `milestone` (number) |
+| Priority: None…Urgent | Issue Field **Priority** | One field: the option of the same name; None clears it | Issue Field value |
+| Start date (new) | Issue Field **Start date** | One field | Issue Field value, `YYYY-MM-DD` |
+| Due date | Issue Field **Due date** | One field | Issue Field value, `YYYY-MM-DD` |
+| Effort (new) | Issue Field **Effort** | One field: the field's options, from its definition | Issue Field value |
+| Asset (linked asset) | Issue Field **Asset** (text) | The asset's **name** only, never a path or file name. A name from GitHub links the project's asset of that name, if there is one | Issue Field value |
+| Ref (GGT-n) | Issue number | Kept apart: the ref still names commits | not sent |
 | Owner (text, from before assignees) | none | Read-only, local | not sent |
-| Files, asset, version | none | Local only: they name files on this machine | **never sent** |
-| Custom fields | none | Local only (their content is the project's own, unknown to us) | never sent |
-| Comments | Issue comments | Not in 1.1 (comments aren't synced either way) | not sent |
+| Files, version, project | none | Stay in GameGrid | **never sent** |
+| Custom fields | none | Stay in GameGrid | never sent |
+| Comments | Issue comments | Not in 1.1 | not sent |
 
-What a Send can put on GitHub, in full: the title, the description, open or closed and its reason, the step (Todo, In progress, Blocked), the GitHub logins of matched assignees, label names, a milestone of the repository, the priority word and the due date. Never a local path, a file name, a profile name or a custom field.
+Issue Fields are found by name. The defaults are Stage, Priority, Start date, Due date, Effort and Asset, configurable per connection (`task-connections.issueFields.names`). Types and options come from the owner's definitions, read at most hourly. A field the owner doesn't have, values not read yet, or a value with no matching option stays in GameGrid and is marked ('no-field', 'not-read', 'no-option'); it never fails a Send.
+
+What a Send can put on GitHub, in full: the title, the description, open or closed and its reason, the stage, the GitHub logins of matched assignees, label names, a milestone of the repository, and the priority, start date, due date, effort and asset name. Never a local path, a file name, a profile name or a GameGrid custom field.
 
 ## 2. Sync by state
 

@@ -26,10 +26,10 @@ import type { NoteDoc } from '../../model/noteBody'
 import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
 import { ProviderError, type BrokerAccount, type RawIssueFields, type RemoteItemData, type TaskProvider, type TaskWriter, type TrackerChanges, type TrackerEdit, type TrackerNotSentReason } from '../providers/types'
 import { inTransaction } from '../../model/tx'
-import { assess, baseOf, contextFor, foldName, resolveField, sendLists, shown, SYNC_FIELDS, type SyncField } from './hybrid'
+import { assess, availability, baseOf, contextFor, customToSend, foldName, optionsOf, resolveField, sendLists, shownLocal, shownRemote, stageOption, SYNC_FIELDS, type SyncField } from './hybrid'
 import { idOf, idsOf } from '../validate'
 import { bodyIsComplete, bodyOverLimit, COLLECTIONS, linkCreated, pendingCreatesOf, refreshItem, reposOf, rereadBodies, setPendingCreates, type PendingCreate } from './engine'
-import type { HeldWhy, HybridSyncView, SaveAnswer, SendAnswer, SideValue } from './screenTypes'
+import type { HeldWhy, SaveAnswer, SendAnswer, SideValue, TaskSyncView } from './screenTypes'
 
 export interface WriteDeps {
   payload: Payload
@@ -282,7 +282,20 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
   // The task's labels go too: a label the repository lacks is made by GitHub (the owner's choice).
   const labelDocs = idsOf(task.labels).length ? ((await payload.find({ collection: 'task-labels', where: { id: { in: idsOf(task.labels) } }, limit: 0, depth: 0 } as never)).docs as unknown as Doc[]) : []
   const labels = labelDocs.map((l) => String(l.name))
-  const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees, labels })
+  // And its custom field values (stage, priority, dates, effort, the asset's name), where the tracker has the field and option.
+  const ctx = await contextFor(payload, undefined, conn, task)
+  const custom = (['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const).flatMap((f) => {
+    const v = customToSend(f, task, ctx)
+    return 'none' in v || v.value === null ? [] : [v]
+  })
+  const stage = ctx.defs.stage ? stageOption(ctx.defs.stage, task.status) : null
+  if (stage && ctx.defs.stage) custom.push({ fieldId: ctx.defs.stage.id, value: stage })
+  // Not until the tracker's writer sends them: a create never carries them by surprise.
+  if (!writer.customFields) custom.length = 0
+  const outcome = await writer.create(
+    { accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId },
+    { title: String(task.title ?? ''), body: (task.description ?? null) as NoteDoc | null, assignees, labels, custom },
+  )
   const clear = () => setPendingCreates(payload, conn.id, (list) => list.filter((p) => !same(p)))
 
   if (outcome.kind === 'not_sent') {
@@ -423,21 +436,51 @@ export async function useRemote(deps: WriteDeps, taskId: number, field: string, 
 
 type Held = { field: SyncField; why: HeldWhy }
 
-/** What the Send button needs for a linked task: the fields not in step, and whether Send can go. */
-export async function syncView(payload: Payload, writer: TaskWriter | undefined, link: Doc, item: Doc): Promise<HybridSyncView> {
+/** The page's view of a task's fields against its issue, and whether Send can go. */
+export async function syncView(payload: Payload, writer: TaskWriter | undefined, link: Doc, item: Doc): Promise<TaskSyncView> {
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: idOf(link.connection) } })
   const task = await one(payload, 'tasks', { id: { equals: idOf(link.task) } })
-  const editable = bodyEditable(item)
-  if (!conn || !task) return { fields: [], canSend: { ok: false, why: 'not-found' }, bodyEditable: editable }
+  const tracker = { kind: 'github' as const, label: `${String(item.repo)}#${Number(item.number)}`, repo: String(item.repo), number: Number(item.number), url: String(item.url ?? '') }
+  if (!conn || !task) return { tracker, lastRead: null, reachable: null, fields: {}, pending: [], conflicts: [], canSend: { ok: false, why: 'not-found' } }
   const ctx = await contextFor(payload, undefined, conn, task)
   const states = assess(baseOf(link), task, item, ctx)
-  const fields = SYNC_FIELDS.flatMap((f) => {
+  const editable = bodyEditable(item)
+  const fields: TaskSyncView['fields'] = {}
+  for (const f of SYNC_FIELDS) {
     const s = states[f]
-    return s === 'unsent' || s === 'conflict' ? [{ field: f, state: s, mine: shown(f, 'mine', task, item, ctx), theirs: shown(f, 'theirs', task, item, ctx) }] : []
-  })
+    const note = availability(f, item, ctx) ?? (f === 'description' && !editable.ok ? editable.why : undefined)
+    const options = optionsOf(f, ctx)
+    fields[f] = {
+      local: shownLocal(f, task, ctx),
+      remote: s === 'local-only' ? null : shownRemote(f, item, ctx),
+      state: s === 'unsent' ? 'changed' : s === 'take' ? 'same' : s,
+      ...(note ? { note } : {}),
+      ...(options ? { options } : {}),
+    }
+  }
   const repo = reposOf(conn).find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
   const why: TrackerNotSentReason | null = conn.mode !== 'two-way' || !repo || repo.noGrant ? 'no-grant' : !writer ? 'stopped' : item.kind === 'pull' ? 'invalid' : null
-  return { fields, canSend: why ? { ok: false, why } : { ok: true }, bodyEditable: editable }
+  const lastError = String(conn.lastError ?? '')
+  return {
+    tracker,
+    lastRead: (link.lastSyncedAt as string | null) ?? null,
+    reachable: lastError === 'network' || /network/.test(lastError) ? false : conn.lastPolledAt ? true : null,
+    fields,
+    pending: SYNC_FIELDS.filter((f) => fields[f]?.state === 'changed'),
+    conflicts: SYNC_FIELDS.filter((f) => fields[f]?.state === 'conflict'),
+    canSend: why ? { ok: false, why } : { ok: true },
+  }
+}
+
+/** The tracker's custom field values as read now, by field id, for main's compare (empty when unread). */
+async function readValues(deps: WriteDeps, accountId: string, repo: string, number: number): Promise<Record<string, string | number | null> | undefined> {
+  if (!deps.provider.issueFieldValues) return undefined
+  try {
+    const values = await deps.provider.issueFieldValues(accountId, repo, number)
+    return Object.fromEntries(Object.entries(values).map(([id, v]) => [id, v.value]))
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -446,7 +489,7 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
  * together. After any answer the issue is read again, so what didn't land is still unsent; nothing is
  * resent by itself. An unlinked task is created (createIssue) with its fields.
  */
-export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: string; anyway?: boolean; closeReason?: 'completed' | 'not_planned'; profileId?: number | null } = {}): Promise<SendAnswer> {
+export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: string; anyway?: boolean; profileId?: number | null } = {}): Promise<SendAnswer> {
   const { payload, provider, writer } = deps
   const where = await linkedIssue(deps, taskId)
   if (!where) {
@@ -463,26 +506,30 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
   if (item.kind === 'pull') return { kind: 'not-sent', reason: 'invalid', held: [] }
   const repo = String(item.repo)
   const number = Number(item.number)
+  const accountId = String(conn.accountId)
 
   // GameGrid's read: stored, and the tracker's changes taken where the task has none.
   let got
   try {
-    got = await provider.get(String(conn.accountId), repo, number)
+    got = await provider.get(accountId, repo, number)
   } catch (e) {
     return { ...(readFailure(e) as { kind: 'not-sent'; reason: TrackerNotSentReason }), held: [] }
   }
   if ('missing' in got) return { kind: 'not-sent', reason: got.reason === 'moved' ? 'moved' : 'not-found', held: [] }
-  const raw = got.raw
-  if (!raw) return { kind: 'not-sent', reason: 'offline', held: [] }
+  if (!got.raw) return { kind: 'not-sent', reason: 'offline', held: [] }
+  const values = await readValues(deps, accountId, repo, number)
+  const raw: RawIssueFields = { ...got.raw, ...(values ? { fields: values } : {}) }
   const fresh = await refresh(deps, conn.id, repo, number, { got })
   const link = await one(payload, COLLECTIONS.links, { task: { equals: taskId } })
   const task = await one(payload, 'tasks', { id: { equals: taskId } })
-  if (!fresh || !link || !task) return { kind: 'not-sent', reason: 'not-found', held: [] }
+  const liveConn = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })
+  if (!fresh || !link || !task || !liveConn) return { kind: 'not-sent', reason: 'not-found', held: [] }
 
-  const ctx = await contextFor(payload, undefined, conn, task)
+  const ctx = await contextFor(payload, undefined, liveConn, task)
   const states = assess(baseOf(link), task, fresh, ctx)
   const held: Held[] = SYNC_FIELDS.filter((f) => states[f] === 'conflict').map((f) => ({ field: f, why: 'conflict' as const }))
   const changes: TrackerChanges = { labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }
+  const custom: { fieldId: number; value: string | number | null }[] = []
   const sending: SyncField[] = []
   const has = (list: string[], x: string) => list.some((y) => foldName(y) === foldName(x))
   const lists = sendLists(task, ctx)
@@ -501,10 +548,19 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
         changes.body = (task.description ?? null) as NoteDoc | null
         break
       }
-      case 'state': {
-        const closing = task.status === 'done'
-        const keep = raw.state === 'closed' && raw.stateReason === 'not_planned' ? 'not_planned' : 'completed'
-        changes.state = closing ? { value: 'closed', reason: opts.closeReason ?? keep } : { value: 'open' }
+      case 'status': {
+        // Done closes as completed, cancelled as not planned; open work keeps its step in the stage field.
+        const closed = task.status === 'done' ? 'completed' : task.status === 'cancelled' ? 'not_planned' : null
+        const remoteClosed = raw.state === 'closed' ? (raw.stateReason === 'not_planned' ? 'not_planned' : 'completed') : null
+        if (closed !== remoteClosed) changes.state = closed ? { value: 'closed', reason: closed } : { value: 'open' }
+        if (!closed && ctx.defs.stage) {
+          const option = stageOption(ctx.defs.stage, task.status)
+          if (option && writer.customFields) custom.push({ fieldId: ctx.defs.stage.id, value: option })
+          else if (!changes.state) {
+            held.push({ field: f, why: option ? 'not-yet' : 'no-option' })
+            continue
+          }
+        }
         break
       }
       case 'assignees':
@@ -522,7 +578,7 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
           break
         }
         // Milestones stay local unless the repository has one of that title (the owner's choice).
-        const list = provider.milestones ? await provider.milestones(String(conn.accountId), repo).catch(() => null) : null
+        const list = provider.milestones ? await provider.milestones(accountId, repo).catch(() => null) : null
         const found = list?.find((m) => foldName(m.title) === foldName(ctx.milestoneTitle!))
         if (!found) {
           held.push({ field: f, why: 'only-here' })
@@ -531,16 +587,25 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
         changes.milestone = { title: found.title, id: found.id }
         break
       }
+      default: {
+        const value = customToSend(f, task, ctx)
+        if ('none' in value || !writer.customFields) {
+          held.push({ field: f, why: 'none' in value ? value.none : 'not-yet' })
+          continue
+        }
+        custom.push(value)
+      }
     }
     sending.push(f)
   }
+  if (custom.length) changes.fields = custom
   if (!sending.length) return { kind: held.some((h) => h.why === 'conflict') ? 'conflict' : 'nothing', held }
 
-  const target = { accountId: String(conn.accountId), repo, repoId: where.repo.repoId, number }
+  const target = { accountId, repo, repoId: where.repo.repoId, number }
   const outcome = await writer.send(target, changes, raw)
   switch (outcome.kind) {
     case 'saved':
-      for (const f of sending) await logSent(payload, taskId, `remote:${f}`, { value: shown(f, 'theirs', task, fresh, ctx) }, { value: shown(f, 'mine', task, fresh, ctx) }, opts.profileId ?? null)
+      for (const f of sending) await logSent(payload, taskId, `remote:${f}`, { value: shownRemote(f, fresh, ctx) }, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)
       // The task follows what the tracker holds now.
       await refresh(deps, conn.id, repo, number, { settle: sending })
       return { kind: 'sent', sent: sending, held }
@@ -550,7 +615,7 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
     case 'not_sent':
       return { kind: 'not-sent', reason: outcome.reason, ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}), held }
     case 'unknown':
-      for (const f of sending) await logSent(payload, taskId, `remote:${f}:unsure`, null, { value: shown(f, 'mine', task, fresh, ctx) }, opts.profileId ?? null)
+      for (const f of sending) await logSent(payload, taskId, `remote:${f}:unsure`, null, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)
       await refresh(deps, conn.id, repo, number)
       return { kind: 'unknown', held }
   }
