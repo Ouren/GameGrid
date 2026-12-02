@@ -46,6 +46,17 @@ An unsent comment is task state, like an unsent field: kept locally, counted on 
 
 The issue's events (labels, assignments, closes, renames and so on) are shown in the task's change log, marked with the tracker and its actor's login. Read only, never mixed into GameGrid's own rows, never restorable, never posted. Read in the background with a page cap and a per-issue limit (*proposed:* the newest 200), kept on the mirror and dropped with an unlink. A change GameGrid itself sent shows once.
 
+## Milestones: the write side (1.2)
+
+Reading milestones is 1.1 ([github-hybrid-tasks.md](github-hybrid-tasks.md), 1a). In 1.2, a milestone's unsent fields, and a new one, go to GitHub **only when the person sends them**, in main's window, one milestone per confirmation line.
+
+- **Create** (decided): never by itself, also not when a task using it is sent. Sending such a task says the milestone is only in GameGrid and offers to send it first.
+- **Edit:** title, description, due date, open or closed; main reads again just before and refuses a change whose value there is no longer the one edited from.
+- **Delete** (*proposed*): asks first, as for comments; never by itself. Tasks keep the local one.
+- **Several repositories** (*proposed*): an edit goes to the source repository; the others only if chosen.
+- A create whose answer is lost is unsure: main re-reads the list and matches by title; it is never created twice by itself.
+- New named ops on main's writer, with their own tests; permission: Issues write.
+
 ## The tracker seam
 
 Optional on the provider: `comments(since)`, `comment(id)`, `history`. Optional on the writer: create, edit and delete a comment. A tracker without them shows no comment sync. The shared layer names no tracker. Reads go through main's broker, so its route list gains one history route.

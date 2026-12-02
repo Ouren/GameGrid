@@ -128,6 +128,17 @@ export interface RepoPage {
  * for a write's `expected`, which main compares with its own raw read (design §4). Never
  * stored and never shown.
  */
+/** One of the tracker's milestones. Text fields are UNTRUSTED (cleaned and capped). */
+export interface RemoteMilestone {
+  number: number
+  title: string
+  description: string | null
+  /** A calendar day, YYYY-MM-DD. */
+  dueOn: string | null
+  state: 'open' | 'closed'
+  counts: { open: number; closed: number } | null
+}
+
 /** An Issue Field the tracker defines (GitHub Issue Fields, on the repository's owner). */
 export interface IssueFieldDef {
   id: number
@@ -282,6 +293,8 @@ export interface TaskProvider {
   assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
   /** The repo's milestones (open and closed), for sending a task's milestone by title. */
   milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
+  /** The repo's milestones with their values. `complete`: every page was read, so one that isn't here is gone. */
+  milestoneList?(accountId: string, fullName: string): Promise<{ items: RemoteMilestone[]; complete: boolean }>
   /**
    * The signed-in person's own Issue Field definitions (a personal account's fields). Throws as other
    * reads do, with the HTTP status: an unreadable list is never an empty one.

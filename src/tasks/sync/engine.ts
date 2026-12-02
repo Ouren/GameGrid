@@ -9,6 +9,7 @@
 import { ValidationError, type Payload, type PayloadRequest } from 'payload'
 
 import { chunked, inTransaction } from '../../model/tx'
+import { dropMilestoneEntries, syncMilestones } from './milestones'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
 import type { NoteDoc } from '../../model/noteBody'
@@ -587,6 +588,8 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
   // one that can create issues: after the feed, so a rate limit or a sign-out is met there first. This
   // pass's values map with the last ones read.
   if (opts.forceFields || conn.mode === 'two-way' || (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } }))) await readFieldDefs(deps, conn, opts.forceFields)
+  // The milestones, read only (at most every 15 minutes; Sync now: always).
+  await syncMilestones(deps, conn.id, opts.forceFields)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -885,6 +888,7 @@ export async function disconnect(payload: Payload, connectionId: number, profile
   if (!conn) throw new SyncError('no such connection', 404)
   return inTransaction(payload, async (req) => {
     const unlinked = await dropLinksAndMirror(payload, req, conn, null, profileId)
+    await dropMilestoneEntries(payload, req, conn, null)
     await payload.delete({ collection: COLLECTIONS.connections as never, id: conn.id, req })
     return { unlinked }
   })
@@ -899,6 +903,8 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
   return inTransaction(payload, async (req) => {
     let unlinked = 0
     for (const old of reposOf(conn)) if (!keep.has(old.fullName)) unlinked += await dropLinksAndMirror(payload, req, conn, old.fullName, profileId)
+    const removed = reposOf(conn).filter((r) => !keep.has(r.fullName)).map((r) => r.repoId)
+    if (removed.length) await dropMilestoneEntries(payload, req, conn, removed)
     const cursors = Object.fromEntries(Object.entries(cursorOf(conn)).filter(([k]) => keep.has(k)))
     await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { repos, cursor: cursors } as never, req, depth: 0 })
     return { unlinked }

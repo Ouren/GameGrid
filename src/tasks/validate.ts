@@ -199,6 +199,7 @@ export async function validateMilestone(payload: Payload, req: PayloadRequest | 
     if (data.dueOn === '' || data.dueOn === null) data.dueOn = null
     else if (!isYmd(data.dueOn)) throw fail(C, 'dueOn', 'The due date must be a real day written YYYY-MM-DD.')
   }
+  if (typeof data.description === 'string' && data.description.length > TASK_LIMITS.milestoneDescriptionMax) throw fail(C, 'description', `The description may be at most ${TASK_LIMITS.milestoneDescriptionMax} characters.`)
   if (data.state !== undefined && !(MILESTONE_STATES as readonly string[]).includes(data.state as string)) throw fail(C, 'state', 'State must be open or closed.')
   const project = idOf(data.project ?? originalDoc?.project)
   const key = (data.titleKey as string | undefined) ?? (originalDoc?.titleKey as string | undefined)

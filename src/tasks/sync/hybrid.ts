@@ -27,8 +27,12 @@ import { docToMarkdown, normaliseMarkdown } from '../markdownOut'
 import type { IssueFieldDef } from '../providers/types'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
+import { entryIn, type MilestoneEntry } from './milestoneEntries'
 
 type Doc = Record<string, unknown> & { id: number }
+
+const repoIdOf = (conn: Record<string, unknown>, repo: unknown): number | undefined =>
+  (Array.isArray(conn.repos) ? (conn.repos as { fullName: string; repoId: number }[]) : []).find((r) => r.fullName.toLowerCase() === String(repo ?? '').toLowerCase())?.repoId
 
 /** The fields a link keeps in step, in the order the page lists them. */
 export const SYNC_FIELDS = ['title', 'description', 'status', 'assignees', 'labels', 'milestone', 'priority', 'startDate', 'dueDate', 'effort', 'asset'] as const
@@ -119,6 +123,10 @@ export interface SyncContext {
   labelNames: Map<number, string>
   /** The task's milestone title, or null. */
   milestoneTitle: string | null
+  /** The task's milestone's entry in a repository (owner/name) of the connection, when the tracker has it there. */
+  milestoneIn: (repo: unknown) => MilestoneEntry | undefined
+  /** The connection these belong to. */
+  conn: Record<string, unknown>
   /** The task's asset's name, or null. */
   assetName: string | null
   /** Each custom task field's definition on the tracker, or undefined when it has none. */
@@ -171,6 +179,8 @@ export async function contextFor(payload: Payload, req: PayloadRequest | undefin
     profileName,
     labelNames: new Map(labels.map((l) => [l.id, String(l.name)])),
     milestoneTitle: milestone ? String(milestone.title) : null,
+    conn,
+    milestoneIn: (repo) => entryIn(milestone, conn.id as number, repoIdOf(conn, repo)),
     assetName: asset ? String(asset.name) : null,
     ...fieldDefsOf(conn),
     defsRead: Array.isArray((conn.issueFields as { defs?: unknown } | null | undefined)?.defs),
@@ -264,7 +274,8 @@ export function localKey(f: SyncField, task: Doc, ctx: SyncContext, item?: Doc):
     case 'labels':
       return listKey(localLabels(ctx, item))
     case 'milestone':
-      return ctx.milestoneTitle ? fold(ctx.milestoneTitle) : ''
+      // By the tracker's own title where it is one of its milestones: a name changed here is no change there.
+      return ctx.milestoneTitle ? fold(ctx.milestoneIn(item?.repo)?.title ?? ctx.milestoneTitle) : ''
     default:
       return fold(localCustom(f, task, ctx) ?? '')
   }
@@ -395,7 +406,7 @@ async function take(payload: Payload, req: PayloadRequest, task: Doc, item: Doc,
         patch.labels = [...new Set([...(await labelIds(payload, req, project, remoteLabels(item))), ...(statusRead(item) ? [...ctx.labelNames].filter(([, n]) => isBlockedLabel(n)).map(([id]) => id) : [])])].slice(0, TASK_LIMITS.labels)
         break
       case 'milestone':
-        patch.milestone = item.milestone ? await milestoneId(payload, req, project, String(item.milestone)) : null
+        patch.milestone = item.milestone ? await milestoneId(payload, req, project, String(item.milestone), ctx.conn, item.repo) : null
         break
       case 'priority': {
         const v = customValue(item, ctx.defs.priority)
@@ -448,8 +459,12 @@ async function labelIds(payload: Payload, req: PayloadRequest, project: number, 
   return [...new Set(out)]
 }
 
-async function milestoneId(payload: Payload, req: PayloadRequest, project: number, title: string): Promise<number> {
+async function milestoneId(payload: Payload, req: PayloadRequest, project: number, title: string, conn: Record<string, unknown>, repo: unknown): Promise<number> {
   const clean = title.trim().slice(0, TASK_LIMITS.milestoneTitleMax)
+  // The one that is this milestone there, whatever it is called here.
+  const all = (await payload.find({ collection: 'milestones', where: { project: { equals: project } }, limit: 0, pagination: false, depth: 0, req } as never)).docs as unknown as Doc[]
+  const entry = all.find((m) => fold(entryIn(m, conn.id as number, repoIdOf(conn, repo))?.title ?? '') === fold(clean))
+  if (entry) return entry.id
   const found = (await payload.find({ collection: 'milestones', where: { and: [{ project: { equals: project } }, { titleKey: { equals: nameKeyOf(clean) } }] }, limit: 1, depth: 0, req } as never)).docs[0] as unknown as Doc | undefined
   return found ? found.id : ((await payload.create({ collection: 'milestones', data: { project, title: clean } as never, req, depth: 0 } as never)) as unknown as Doc).id
 }

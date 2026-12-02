@@ -612,6 +612,16 @@ export interface Milestone {
   titleKey: string;
   dueOn?: string | null;
   state: 'open' | 'closed';
+  description?: string | null;
+  remote?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1425,6 +1435,8 @@ export interface MilestonesSelect<T extends boolean = true> {
   titleKey?: T;
   dueOn?: T;
   state?: T;
+  description?: T;
+  remote?: T;
   updatedAt?: T;
   createdAt?: T;
 }
