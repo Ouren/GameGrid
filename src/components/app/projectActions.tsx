@@ -70,21 +70,22 @@ export async function projectOverview(): Promise<{ projects: { id: number; name:
   const payload = await getPayload({ config: await config })
   const current = await currentProjectId(payload)
   const res = await payload.find({ collection: 'projects', sort: 'name', limit: 200, depth: 0, select: { name: true } })
-  const countOf = async (collection: 'assets' | 'folder-sources' | 'tasks' | 'milestones' | 'task-labels' | 'task-connections', id: number) =>
+  const countOf = async (collection: 'assets' | 'folder-sources' | 'tasks' | 'milestones' | 'task-labels' | 'task-connections' | 'tags', id: number) =>
     (await payload.count({ collection, where: { project: { equals: id } } })).totalDocs
   const projects = []
   for (const p of res.docs) {
     const id = Number(p.id)
-    const [assets, folders, tasks, milestones, labels, connections, versions] = await Promise.all([
+    const [assets, folders, tasks, milestones, labels, connections, tags, versions] = await Promise.all([
       countOf('assets', id),
       countOf('folder-sources', id),
       countOf('tasks', id),
       countOf('milestones', id),
       countOf('task-labels', id),
       countOf('task-connections', id),
+      countOf('tags', id),
       payload.count({ collection: 'versions', where: { 'asset.project': { equals: id } } }).then((r) => r.totalDocs),
     ])
-    projects.push({ id, name: String(p.name), counts: { assets, versions, folders, tasks, milestones, labels, connections } })
+    projects.push({ id, name: String(p.name), counts: { assets, versions, folders, tasks, milestones, labels, connections, tags } })
   }
   return { projects, current }
 }

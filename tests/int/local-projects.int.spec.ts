@@ -29,6 +29,7 @@ vi.mock('@/components/app/projectActions', () => ({
 }))
 const refresh = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: () => {}, replace: () => {} }) }))
+vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 const setPref = vi.fn()
 vi.mock('@/prefs/PrefsProvider', () => ({ usePrefs: () => ({ set: setPref, prefs: { currentProject: 1 }, ready: true }) }))
 
@@ -152,8 +153,32 @@ describe('Local projects', () => {
     await settle()
     await click(all('project-delete')[0]!)
     expect(byId('project-confirm')).toBeNull()
-    expect(byId('project-message')!.textContent).toContain('It still has 4 assets (6 versions).')
+    const list = byId('project-blockers')!
+    expect(list.textContent).toContain('can’t be deleted yet')
+    // Assets can't be moved or deleted in the app: it says so and links nowhere.
+    const assets = list.querySelector('[data-blocker="assets"]')!
+    expect(assets.textContent).toContain('4 assets (6 versions).')
+    expect(assets.textContent).toContain('GameGrid cannot move or delete assets yet')
+    expect(assets.querySelector('a')).toBeNull()
     expect(actions.deleteProject).not.toHaveBeenCalled()
+  })
+
+  it('links each thing in the way to where it is moved or removed', async () => {
+    actions.projectOverview.mockResolvedValue({
+      projects: [{ id: 1, name: 'Game', counts: { ...NO_COUNTS, tasks: 2, labels: 1, folders: 1, connections: 1 } }, { id: 2, name: 'Prototype', counts: { ...NO_COUNTS } }],
+      current: 2,
+    })
+    await draw()
+    await settle()
+    await click(all('project-delete')[0]!)
+    const links = [...byId('project-blockers')!.querySelectorAll('li')].map((li) => [li.dataset.blocker, li.querySelector('a')?.getAttribute('href')])
+    expect(links).toEqual([
+      ['tasks', '/tasks'],
+      ['labels', '/settings#h-tasks'],
+      ['folders', '/sources'],
+      ['connections', '/settings#h-gh'],
+    ])
+    expect(byId('project-blockers')!.textContent).toContain('switch to “Game” first')
   })
 
   it('confirms the delete of an empty project with what it means, and deletes only on the second step', async () => {

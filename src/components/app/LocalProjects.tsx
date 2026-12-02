@@ -7,7 +7,9 @@ import React, { useCallback, useEffect, useRef, useState, useTransition } from '
 import { usePrefs } from '@/prefs/PrefsProvider'
 
 import { createProject, deleteProject, projectOverview, renameProject, selectProject } from './projectActions'
-import { cannotDeleteText, contentsText, projectNameProblem } from './projectView'
+import Link from 'next/link'
+
+import { blockerDetails, cannotDeleteText, contentsText, projectNameProblem } from './projectView'
 import type { ProjectCounts } from './projectView'
 
 type Overview = { projects: { id: number; name: string; counts: ProjectCounts }[]; current: number }
@@ -25,6 +27,7 @@ export function LocalProjects() {
   const [draft, setDraft] = useState('')
   const [adding, setAdding] = useState('')
   const [confirming, setConfirming] = useState<number | null>(null)
+  const [blocked, setBlocked] = useState<number | null>(null)
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [pending, start] = useTransition()
   const back = useRef<string | null>(null)
@@ -191,7 +194,8 @@ export function LocalProjects() {
                           aria-label={`Delete ${p.name}`}
                           data-testid="project-delete"
                           onClick={() => {
-                            setMsg(stop ? { text: `“${p.name}”: ${stop}`, bad: false } : null)
+                            setMsg(null)
+                            setBlocked(stop ? (blocked === p.id ? null : p.id) : null)
                             setConfirming(stop ? null : p.id)
                           }}
                         >
@@ -203,6 +207,36 @@ export function LocalProjects() {
                   <Text size="xs" c="dimmed" data-testid="project-contents">
                     {contentsText(p.counts)}
                   </Text>
+                  {blocked === p.id ? (
+                    <div data-testid="project-blockers" role="group" aria-label={`What stops “${p.name}” from being deleted`} className="gg-note-card" style={{ padding: '6px 10px' }}>
+                      <Text size="sm">“{p.name}” can’t be deleted yet. GameGrid never deletes these for you, and never touches your folders on disk.</Text>
+                      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                        {blockerDetails(p.counts).map((b) => (
+                          <li key={b.key} data-testid="project-blocker" data-blocker={b.key}>
+                            <Text span size="sm" fw={600}>
+                              {b.text}.
+                            </Text>{' '}
+                            <Text span size="sm">
+                              {b.help}
+                            </Text>
+                            {b.href ? (
+                              <>
+                                {' '}
+                                <Link className="gg-link" href={b.href} data-testid="project-blocker-link">
+                                  {b.hrefLabel}
+                                </Link>
+                              </>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                      {inUse ? null : (
+                        <Text size="xs" c="dimmed" mt={4}>
+                          The pages above show the project in use: switch to “{p.name}” first to work on its things.
+                        </Text>
+                      )}
+                    </div>
+                  ) : null}
                   {confirming === p.id ? (
                     <Group gap="xs" data-testid="project-confirm" role="group" aria-label={`Delete ${p.name}?`}>
                       <Text size="sm">
