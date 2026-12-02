@@ -7,6 +7,7 @@ import React, { useState, useTransition } from 'react'
 
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { CustomValues, FieldDef } from './CustomFieldsForm'
+import { Checks } from './Checks'
 import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
 import { TASK_STATUS_LABEL } from './taskStatus'
@@ -41,6 +42,8 @@ interface Draft {
   assetId: string
   versionId: string
   cf: CustomValues
+  /** Who a new task is assigned to (profile ids). */
+  assignees: number[]
 }
 
 const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }): Draft => ({
@@ -49,9 +52,10 @@ const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }):
   assetId: String(t?.assetId ?? fixed?.assetId ?? ''),
   versionId: String(t?.versionId ?? fixed?.versionId ?? ''),
   cf: t?.customFields ?? {},
+  assignees: [],
 })
 
-function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCancel }: { projectId: number; task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink; onDone: () => void; onCancel?: () => void }) {
+function TaskForm({ projectId, task, assets, versions, profiles, defs, fixed, onDone, onCancel }: { profiles?: LinkOption[]; projectId: number; task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink; onDone: () => void; onCancel?: () => void }) {
   const [d, setD] = useState<Draft>(() => toDraft(task, task ? undefined : fixed))
   /** The task as it was when this form opened: an edit sends only what differs from it. */
   const [opened] = useState(d)
@@ -70,6 +74,7 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
         status: d.status,
         asset: d.assetId ? Number(d.assetId) : null,
         version: d.versionId ? Number(d.versionId) : null,
+        ...(!task && d.assignees.length ? { assignees: d.assignees } : {}),
         ...(customFields ? { customFields } : {}),
       }
       // So that saving a typo never puts back a status that was changed in the meantime.
@@ -85,7 +90,8 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
         ? await apiSend(`/api/tasks/${task.id}`, 'PATCH', changed, 'Could not save the task.')
         : await apiSend('/api/tasks', 'POST', { ...input, project: projectId, ...(fixed?.fileId ? { files: [fixed.fileId] } : {}) }, 'Could not create the task.')
       if (r.ok) {
-        if (!task) setD(toDraft(undefined, fixed))
+        // The next new task starts empty, except for who it is for: that usually stays the same.
+        if (!task) setD({ ...toDraft(undefined, fixed), assignees: d.assignees })
         onDone()
       } else {
         setError(r.error)
@@ -113,6 +119,7 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
             <NativeSelect label="Version" data-testid="task-version" value={d.versionId} onChange={(e) => setD({ ...d, versionId: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...versions.map((v) => ({ value: String(v.id), label: v.label }))]} />
           </Group>
         )}
+        {profiles && !editing ? <Checks legend="Assignees" testId="task-assignees" items={profiles.map((p) => ({ id: p.id, name: p.label }))} chosen={d.assignees} onChange={(assignees) => setD({ ...d, assignees })} /> : null}
         <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => setD({ ...d, cf })} errors={fieldErrors} idPrefix="task-cf" />
         {error ? (
           <Alert color="red" role="alert" data-testid="task-error">
@@ -139,14 +146,14 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
 }
 
 /** /tasks: the full form for a new task, behind a button. The list is told to read itself again. */
-export function NewTask({ projectId, assets, versions, defs }: { projectId: number; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[] }) {
+export function NewTask({ projectId, assets, versions, profiles, defs }: { projectId: number; assets: LinkOption[]; versions: LinkOption[]; profiles?: LinkOption[]; defs: FieldDef[] }) {
   const [open, setOpen] = useState(false)
   return (
     <div>
       <Button aria-expanded={open} data-testid="task-new" onClick={() => setOpen((o) => !o)} mb="xs">
         New task
       </Button>
-      {open ? <TaskForm projectId={projectId} assets={assets} versions={versions} defs={defs} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} /> : null}
+      {open ? <TaskForm projectId={projectId} assets={assets} versions={versions} profiles={profiles} defs={defs} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} /> : null}
     </div>
   )
 }
