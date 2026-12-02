@@ -26,6 +26,10 @@ export interface TaskDetailData {
   status: string
   priority: string
   dueDate: string
+  /** YYYY-MM-DD or ''. */
+  startDate: string
+  /** A short word (one line, at most 100 characters) or ''. */
+  effort: string
   /** The pre-T1 free-text owner: read-only. */
   owner: string
   assignees: number[]
@@ -49,7 +53,7 @@ export interface ChangeEntry {
   source?: 'github' | 'local' | 'sent'
 }
 
-const FIELD_WORD: Record<string, string> = { dueDate: 'due date', files: 'linked files', customFields: 'custom fields' }
+const FIELD_WORD: Record<string, string> = { dueDate: 'due date', startDate: 'start date', files: 'linked files', customFields: 'custom fields' }
 
 const LIST_OF: Record<string, keyof TaskOptions> = { assignees: 'profiles', labels: 'labels', milestone: 'milestones', asset: 'assets', version: 'versions', project: 'projects' }
 

@@ -1,0 +1,146 @@
+// @vitest-environment node
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+
+import { FieldNote } from '@/components/tasks/sync/FieldNote'
+import { SendButton } from '@/components/tasks/sync/SendButton'
+import { fieldSyncs, heldText, localNoteText, sendButtonState, valueText } from '@/components/tasks/sync/syncView'
+import type { SendView } from '@/components/tasks/sync/syncView'
+
+const view = (over: Partial<SendView> = {}): SendView => ({ tracker: 'example-owner/example-repo', linked: true, online: true, phase: 'idle', pending: [], conflicts: [], ...over })
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+
+describe('what the floating Send button says', () => {
+  it('is quiet and inactive when there is nothing to send', () => {
+    const s = sendButtonState(view())
+    expect(s).toMatchObject({ kind: 'idle', inactive: true, badge: null, summaryTitle: null })
+    expect(s.text).toBe('● Up to date with example-owner/example-repo')
+  })
+
+  it('counts the changes ready and names the fields', () => {
+    const s = sendButtonState(view({ pending: ['description', 'status', 'labels'] }))
+    expect(s).toMatchObject({ kind: 'ready', inactive: false, text: 'Send to example-owner/example-repo', badge: '3 changes', summaryTitle: 'Ready to send: 3 changes', summary: 'Description, Status, Labels' })
+    expect(sendButtonState(view({ pending: ['title'] })).badge).toBe('1 change')
+  })
+
+  it('offline keeps the changes until Send, and is inactive', () => {
+    const s = sendButtonState(view({ online: false, pending: ['title', 'dueDate'] }))
+    expect(s).toMatchObject({ kind: 'offline', inactive: true, text: 'Offline · 2 changes kept until you Send' })
+    expect(s.announce).toContain('kept until you Send')
+  })
+
+  it('sending is busy and inactive, with the count', () => {
+    expect(sendButtonState(view({ phase: 'sending', pending: ['title', 'description'] }))).toMatchObject({ kind: 'sending', inactive: true, text: 'Sending 2 changes…' })
+  })
+
+  it('a conflict holds back only its own field: the other changes can still be sent', () => {
+    const s = sendButtonState(view({ pending: ['status', 'labels'], conflicts: ['title'] }))
+    expect(s).toMatchObject({ kind: 'ready', inactive: false, badge: '2 changes', summaryTitle: '1 conflict held back: Title', summary: 'Sending now sends Status, Labels only.', summaryIsConflict: true })
+    expect(s.announce).toContain('1 conflict held back')
+  })
+
+  it('only conflicts: nothing can be sent yet', () => {
+    expect(sendButtonState(view({ conflicts: ['title', 'description'] }))).toMatchObject({ kind: 'conflict', text: 'Resolve 2 conflicts first', summaryIsConflict: true })
+  })
+
+  it('a failed send says why and keeps the changes, and can be tried again', () => {
+    const s = sendButtonState(view({ phase: 'failed', pending: ['title'], error: 'GitHub did not answer.' }))
+    expect(s).toMatchObject({ kind: 'failed', inactive: false, text: 'Could not send · 1 change kept. Try again', summaryTitle: 'GitHub did not answer.' })
+  })
+
+  it('a sent change is shown briefly with its count', () => {
+    expect(sendButtonState(view({ phase: 'sent', sentCount: 3 })).text).toBe('✓ Sent 3 changes')
+  })
+
+  it('an unlinked task offers Create on GitHub, through the same confirmation; offline it waits', () => {
+    expect(sendButtonState(view({ linked: false }))).toMatchObject({ kind: 'create', inactive: false, text: 'Create on GitHub…', badge: 'in example-owner/example-repo' })
+    expect(sendButtonState(view({ linked: false, online: false }))).toMatchObject({ kind: 'offline', inactive: true })
+  })
+})
+
+describe('the button and the field notes as they are drawn', () => {
+  it('the dock is a named region with a live announcement, and words carry every state', () => {
+    const html = renderToStaticMarkup(React.createElement(SendButton, { view: view({ pending: ['description'], conflicts: ['title'] }), onSend: () => undefined, onReview: () => undefined }))
+    expect(html).toContain('role="region"')
+    expect(html).toContain('aria-label="Send to example-owner/example-repo"')
+    expect(html).toContain('role="status"')
+    expect(text(html)).toContain('1 conflict held back: Title')
+    expect(text(html)).toContain('Review the conflict')
+    expect(html).toContain('data-state="ready"')
+  })
+
+  it('an inactive button is marked aria-disabled, not removed, so it can still be read by keyboard', () => {
+    const html = renderToStaticMarkup(React.createElement(SendButton, { view: view(), onSend: () => undefined }))
+    expect(html).toContain('aria-disabled="true"')
+    expect(html).not.toContain(' disabled=')
+  })
+
+  it('a field in sync has no note; a changed one says what it was; local data says so', () => {
+    const note = (sync: Parameters<typeof FieldNote>[0]['sync']) => renderToStaticMarkup(React.createElement(FieldNote, { field: 'status', label: 'Status', sync, onUndo: () => undefined }))
+    expect(note({ state: 'same' })).toBe('')
+    expect(text(note({ state: 'changed', was: 'To do' }))).toBe('Changed here · was: To do, not sent yet. Undo')
+    expect(text(note({ state: 'local' }))).toBe('Stays in GameGrid.')
+  })
+
+  it('a conflict shows both values and the two ways out', () => {
+    const html = renderToStaticMarkup(React.createElement(FieldNote, { field: 'title', label: 'Title', sync: { state: 'conflict', mine: 'Jump feels floaty on tall ledges', theirs: 'Jump feels too floaty' } }))
+    expect(text(html)).toBe('Yours Jump feels floaty on tall ledges On GitHub Jump feels too floaty Keep mine Use GitHub’s')
+  })
+})
+
+describe('what the served sync view says about each field', () => {
+  it('reads values in words: statuses, priorities, people with and without a GitHub match, labels, milestones, dates', () => {
+    expect(valueText('status', 'in-progress')).toBe('In progress')
+    expect(valueText('status', 'open')).toBe('Open')
+    expect(valueText('status', 'cancelled')).toBe('Cancelled')
+    expect(valueText('priority', 'urgent')).toBe('Urgent')
+    expect(valueText('priority', 'Top')).toBe('Top')
+    expect(valueText('assignees', [{ profile: 1, name: 'Ana', login: 'ana-gh' }, { profile: 2, name: 'Bo', login: null }])).toBe('Ana, Bo (no GitHub match)')
+    expect(valueText('assignees', ['ana-gh'])).toBe('ana-gh')
+    expect(valueText('labels', [{ id: 1, name: 'bug' }])).toBe('bug')
+    expect(valueText('labels', [])).toBe('none')
+    expect(valueText('milestone', { id: 3, title: 'Vertical slice' })).toBe('Vertical slice')
+    expect(valueText('milestone', null)).toBe('none')
+    expect(valueText('dueDate', '2026-12-04')).toBe('2026-12-04')
+    expect(valueText('asset', { id: 4, name: 'hero-asset' })).toBe('hero-asset')
+    expect(valueText('title', '')).toBe('(empty)')
+  })
+
+  it('says only what is not in step: changed shows what it was, a conflict both values, local-only the reason', () => {
+    const s = fieldSyncs({
+      title: { local: 'Mine', remote: 'Theirs', state: 'conflict' },
+      status: { local: 'in-progress', remote: 'todo', state: 'changed' },
+      description: { local: 'a', remote: 'a', state: 'same' },
+      priority: { local: 'high', remote: null, state: 'local-only', note: 'no-field' },
+    })
+    expect(s.title).toEqual({ state: 'conflict', mine: 'Mine', theirs: 'Theirs' })
+    expect(s.status).toEqual({ state: 'changed', was: 'To do' })
+    expect(s.description).toBeUndefined()
+    expect(s.priority).toEqual({ state: 'local', note: 'no-field' })
+  })
+
+  it('words the notes for what stays in GameGrid, and what a send held back', () => {
+    expect(localNoteText('Version', undefined)).toBe('Stays in GameGrid.')
+    expect(localNoteText('Priority', 'no-field')).toBe('Stays in GameGrid: GitHub has no “Priority” field yet.')
+    expect(localNoteText('Priority', 'no-option')).toContain('has no option for this value')
+    expect(localNoteText('Milestone', 'only-here')).toBe('Only in GameGrid: the repository has no such milestone.')
+    expect(heldText([])).toBeNull()
+    expect(heldText([{ field: 'milestone', why: 'only-here' }, { field: 'priority', why: 'no-field' }])).toBe('Not sent: Milestone (only in GameGrid: the repository has no such milestone); Priority (GitHub has no field of this name yet).')
+  })
+
+  it('a create names what it will send', () => {
+    const s = sendButtonState(view({ linked: false, pending: ['title', 'description', 'labels'] }))
+    expect(s).toMatchObject({ kind: 'create', badge: 'in example-owner/example-repo', summaryTitle: 'Create will send: 3 fields', summary: 'Title, Description, Labels' })
+  })
+})
+
+describe('fields GameGrid cannot send yet', () => {
+  it('a changed field with a held note keeps both: it is changed here, and says why it is not sent', () => {
+    const s = fieldSyncs({ priority: { local: 'high', remote: null, state: 'changed', note: 'not-yet' } })
+    expect(s.priority).toEqual({ state: 'changed', was: 'none', note: 'not-yet' })
+    const html = renderToStaticMarkup(React.createElement(FieldNote, { field: 'priority', label: 'Priority', sync: s.priority, onUndo: () => undefined }))
+    expect(text(html)).toContain('Changed here · was: none, not sent yet.')
+    expect(text(html)).toContain('Not sent yet: GameGrid will send this once Issue Fields are switched on.')
+  })
+})
