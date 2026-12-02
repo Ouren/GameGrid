@@ -1,0 +1,188 @@
+/**
+ * Engine-generated files (.import, .uid, Unity .meta and Library) are hidden from the Files list, its
+ * counts, the Overview numbers, Recent changes and audits, and never removed from the index. A file
+ * somebody attached work to stays visible. The rules are names and locations only: no file is read.
+ */
+import type { Payload } from 'payload'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { createIndexer } from '@/indexer'
+import type { Indexer } from '@/indexer'
+import { createEngineClassifier, ENGINE_FILE_RULES } from '@/lib/engineFiles'
+import { engineHiddenCounts, engineHiddenIds, loadEngineClassifier } from '@/model'
+import { handleRecentHistory } from '@/runtime/history'
+import type { RecentPage } from '@/runtime/history'
+import { localAdapter } from '@/storage'
+
+import { bootPayload, bytes, fetchFiles, findRec, makeEnv, write } from '../helpers/indexMatchesDisk'
+
+describe('engine file rules (pure)', () => {
+  const c = createEngineClassifier([
+    { sourceId: 's', relPath: 'game/project.godot' },
+    { sourceId: 's', relPath: 'unity/ProjectSettings/ProjectVersion.txt' },
+    { sourceId: 't', relPath: 'project.godot' },
+    { sourceId: 's', relPath: 'game/addons/inner/project.godot' },
+  ])
+  const hidden = (sourceId: string, rel: string) => c.reasonFor(sourceId, rel)?.rule ?? null
+
+  it('hides Godot import records and uid sidecars inside a Godot project, at any depth and case', () => {
+    expect(hidden('s', 'game/icon.png.import')).toBe('godot-import')
+    expect(hidden('s', 'game/a/b/c/mesh.glb.IMPORT')).toBe('godot-import')
+    expect(hidden('s', 'game/a/hero.gd.uid')).toBe('godot-uid')
+    expect(hidden('s', 'game/addons/inner/x.png.import')).toBe('godot-import')
+  })
+
+  it('needs the engine project folder above the file: a stray .import elsewhere is a normal file', () => {
+    expect(hidden('s', 'loose/stray.import')).toBeNull()
+    expect(hidden('s', 'icon.png.import')).toBeNull() // the project is in game/, not at the root
+    expect(hidden('t', 'x/y.import')).toBe('godot-import') // a project at the source root covers the whole source
+    expect(hidden('u', 'game/icon.png.import')).toBeNull() // another source has no project
+  })
+
+  it('hides Unity .meta under Assets and Packages, and Library, Temp and obj at the project root only', () => {
+    expect(hidden('s', 'unity/Assets/a.fbx.meta')).toBe('unity-meta')
+    expect(hidden('s', 'unity/Packages/com.x/a.meta')).toBe('unity-meta')
+    expect(hidden('s', 'unity/Library/x/y.bin')).toBe('unity-library')
+    expect(hidden('s', 'unity/library/x.bin')).toBe('unity-library')
+    expect(hidden('s', 'unity/Temp/t.bin')).toBe('unity-temp')
+    expect(hidden('s', 'unity/obj/Debug/a.dll')).toBe('unity-obj')
+    // Real content in folders that only share a name stays visible.
+    expect(hidden('s', 'unity/Assets/Library/models/rock.fbx')).toBeNull()
+    expect(hidden('s', 'unity/Assets/obj/rock.obj')).toBeNull()
+    expect(hidden('s', 'unity/ProjectSettings/Other.meta')).toBeNull()
+  })
+
+  it('never hides content files or the project markers themselves', () => {
+    for (const rel of ['game/hero.tscn', 'game/a.tres', 'game/icon.png', 'game/project.godot', 'unity/Assets/a.prefab', 'unity/Assets/a.asset', 'unity/Assets/a.unity', 'unity/Assets/a.mat', 'unity/ProjectSettings/ProjectVersion.txt']) {
+      expect(hidden('s', rel), rel).toBeNull()
+    }
+    for (const r of ENGINE_FILE_RULES) {
+      expect(r.why.length, r.id).toBeGreaterThan(10)
+      for (const ext of ['.tscn', '.tres', '.asset', '.prefab', '.unity', '.mat', '.png']) expect(r.test(`Assets/a${ext}`), `${r.id} ${ext}`).toBe(false)
+    }
+    expect(new Set(ENGINE_FILE_RULES.map((r) => r.id)).size).toBe(ENGINE_FILE_RULES.length)
+  })
+
+  it('does nothing, cheaply, when there is no engine project', () => {
+    const none = createEngineClassifier([{ sourceId: 's', relPath: 'a/b.png' }])
+    expect(none.any).toBe(false)
+    expect(none.reasonFor('s', 'a/b.png.import')).toBeNull()
+  })
+})
+
+describe('hiding in the app (indexed folder)', () => {
+  let payload: Payload
+  let close: () => Promise<void>
+  let env: ReturnType<typeof makeEnv>
+  let indexer: Indexer
+  let sourceId: string
+  // Loaded after bootPayload: this module reads the payload config, which needs PAYLOAD_SECRET first.
+  let browser: typeof import('@/components/app/browserActions')
+  const HIDDEN = ['game/icon.png.import', 'game/hero.gd.uid', 'unity/Assets/a.fbx.meta', 'unity/Library/cache.bin']
+  const KEPT_BY_USER = 'game/keep.tres.import'
+  const VISIBLE = [
+    'game/project.godot',
+    'game/icon.png',
+    'game/hero.tscn',
+    KEPT_BY_USER,
+    'unity/ProjectSettings/ProjectVersion.txt',
+    'unity/Assets/a.fbx',
+    'unity/Assets/Library/rock.fbx',
+    'loose/stray.import',
+  ]
+
+  const recent = async (qs: string) => {
+    const res = await handleRecentHistory(payload, new Request(`http://127.0.0.1/x?${qs}`))
+    return { status: res.status, body: (await res.json()) as RecentPage & { error?: string } }
+  }
+  const pathsOf = (p: RecentPage) => p.events.map((e) => e.file?.relPath ?? '')
+
+  beforeAll(async () => {
+    ;({ payload, close } = await bootPayload())
+    browser = await import('@/components/app/browserActions')
+    env = makeEnv('enginefiles')
+    sourceId = env.sourceId
+    for (const rel of [...HIDDEN, ...VISIBLE]) write(env.root, rel, rel.endsWith('.tscn') || rel.endsWith('.godot') || rel.endsWith('.txt') ? 'x\n' : bytes(7, 20))
+    indexer = createIndexer({ payload, adapter: localAdapter, source: env.source, watchMode: 'off' })
+    await indexer.reconcile()
+    // Somebody added a manual tag to one import record: it must stay in view.
+    const kept = (await findRec(payload, sourceId, KEPT_BY_USER))!
+    const tag = await payload.create({ collection: 'tags', data: { name: 'keep-me' } as never })
+    await payload.create({ collection: 'tag-overrides', data: { tag: tag.id, target: { relationTo: 'files', value: Number(kept.id) }, action: 'add' } as never })
+  }, 120_000)
+
+  afterAll(async () => {
+    await indexer?.stop()
+    env?.cleanup()
+    await close?.()
+  })
+
+  it('classifies exactly the engine files, and keeps the one with a manual tag', async () => {
+    const files = await fetchFiles(payload, sourceId)
+    const ids = await engineHiddenIds(payload, files, { classifier: await loadEngineClassifier(payload) })
+    const names = files.filter((f) => ids.has(String(f.id))).map((f) => f.relPath).sort()
+    expect(names).toEqual([...HIDDEN].sort())
+  })
+
+  it('counts hidden files per class for the Overview', async () => {
+    const counts = await engineHiddenCounts(payload, sourceId)
+    expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(HIDDEN.length)
+  })
+
+  it('leaves the files list and its counts without them, says how many, and shows them on request', async () => {
+    const { browserInvalidate, browserQuery, browserTree } = browser
+    await browserInvalidate()
+    const total = (await fetchFiles(payload, sourceId)).length
+    const plain = await browserQuery({ limit: 200 })
+    const shownNames = plain.rows.map((r) => r.relPath)
+    for (const h of HIDDEN) expect(shownNames, h).not.toContain(h)
+    for (const v of VISIBLE) expect(shownNames, v).toContain(v)
+    expect(plain.engineHidden).toBe(HIDDEN.length)
+    expect(plain.total).toBe(total - HIDDEN.length)
+
+    const all = await browserQuery({ limit: 200, showEngine: true })
+    expect(all.total).toBe(total)
+    expect(all.engineHidden).toBe(0)
+    for (const h of HIDDEN) expect(all.rows.map((r) => r.relPath)).toContain(h)
+
+    // Search leaves them out too, and still counts what it left out.
+    const search = await browserQuery({ q: 'import', limit: 200 })
+    expect(search.rows.map((r) => r.relPath).sort()).toEqual([KEPT_BY_USER, 'loose/stray.import'].sort())
+    expect(search.engineHidden).toBe(1) // game/icon.png.import
+
+    const tree = await browserTree()
+    const treeAll = await browserTree({ showEngine: true })
+    const dirTotal = (t: typeof tree) => t.dirs.filter((d) => d.sourceId === sourceId && !d.path.includes('/')).reduce((a, d) => a + d.count, 0)
+    const topLevel = (await fetchFiles(payload, sourceId)).filter((f) => f.relPath.includes('/')).length
+    expect(dirTotal(treeAll)).toBe(topLevel)
+    expect(dirTotal(tree)).toBe(topLevel - HIDDEN.length)
+  })
+
+  it('keeps every engine file indexed and tracked', async () => {
+    for (const h of HIDDEN) expect((await findRec(payload, sourceId, h))?.status, h).toBe('present')
+  })
+
+  it('leaves them out of Recent changes only when asked, and pages without gaps or repeats', async () => {
+    const everything = await recent(`source=${sourceId}&limit=200`)
+    expect(pathsOf(everything.body)).toEqual(expect.arrayContaining(HIDDEN))
+    const hiding = await recent(`source=${sourceId}&limit=200&engine=hide`)
+    for (const h of HIDDEN) expect(pathsOf(hiding.body), h).not.toContain(h)
+    expect(pathsOf(hiding.body)).toContain(KEPT_BY_USER)
+    expect(hiding.body.events.length).toBe(everything.body.events.length - HIDDEN.length)
+
+    const seen: number[] = []
+    let before = ''
+    for (let i = 0; i < 30; i++) {
+      const page = await recent(`source=${sourceId}&limit=2&engine=hide${before}`)
+      expect(page.status).toBe(200)
+      expect(page.body.events.length).toBeLessThanOrEqual(2)
+      seen.push(...page.body.events.map((e) => e.id))
+      if (page.body.nextBefore === null) break
+      before = `&before=${page.body.nextBefore}`
+    }
+    expect(seen).toEqual(hiding.body.events.map((e) => e.id))
+
+    expect((await recent('engine=sideways')).status).toBe(400)
+    expect(pathsOf((await recent(`source=${sourceId}&limit=200&engine=show`)).body)).toEqual(expect.arrayContaining(HIDDEN))
+  })
+})

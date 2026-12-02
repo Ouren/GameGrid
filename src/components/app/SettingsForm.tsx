@@ -280,6 +280,12 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           <Slider aria-labelledby="lbl-thumb" min={96} max={320} step={16} value={prefs.fileBrowser.thumbSize} onChange={(n) => set('fileBrowser', { thumbSize: n })} />
         </div>
         <Switch label="Show the folder tree" checked={prefs.fileBrowser.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
+        <Switch
+          label="Show engine files"
+          description="Files an engine writes by itself (Godot .import and .uid, Unity .meta and its Library folder) are left out of Files, counts, Overview, Recent changes and audits. They stay indexed."
+          checked={prefs.fileBrowser.showEngineFiles}
+          onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
+        />
       </Section>
 
       <Section id="viewport" title="3D viewport" onReset={() => reset('viewport')}>

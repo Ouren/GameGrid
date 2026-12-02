@@ -4,6 +4,11 @@ All notable changes to GameGrid. Dates are release dates.
 
 ## 1.1 (unreleased)
 
+### Engine files out of the way
+- Files an engine writes by itself, such as Godot's `.import` and `.uid` and Unity's `.meta`, `Library`, `Temp` and `obj`, are hidden by default from Files, its counts and search, the Overview numbers, Recent changes and audits. Files says how many it hid (“1,443 engine files hidden · Show”).
+- **Show engine files**, under the filters in Files and in Settings, brings them back. It is saved on your profile.
+- They stay indexed and tracked: links, tags, tasks and versions on them still work. A file you attached a task, asset, version or tag to is never hidden. Content such as scenes, resources and prefabs is never touched, and only files inside a Godot or Unity project folder count.
+
 ### One task, one issue
 - A task linked to a GitHub issue has one set of fields: title, description, status, assignees, labels, milestone, priority, start date, due date, effort and asset. Edit them on the task, as with any task. There is no separate GitHub copy to keep in step.
 - Edits are saved at once, online or offline, and kept until you press **Send to GitHub**, the button that floats on the task. It sends every change in one confirmation in GameGrid's own window, and only when you press it, never by itself on reconnect.
