@@ -18,6 +18,8 @@ import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importIte
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
+import { contextFor, customToSend, optionsOf, shownLocal, SYNC_FIELDS } from './sync/hybrid'
+import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
 import { bodyEditable, bodyHash, createIssue, grantAdded, resolveConflict, revokeFor, saveField, sendTask, setEdits, syncView, useRemote, type FieldEdit, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer, SideValue } from './sync/screenTypes'
 
@@ -391,7 +393,10 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
     if (!task) throw new HttpError('no such task', 404)
     const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
     const commits = await commitsForTask(payload, taskId)
-    if (!link) return json({ link: null, item: null, pulls: [], commits, willClose: [], writes: await createView(payload, task as unknown as Doc) })
+    if (!link) {
+      const writes = await createView(payload, task as unknown as Doc)
+      return json({ link: null, item: null, pulls: [], commits, willClose: [], writes, sync: writes ? await createSyncView(payload, task as unknown as Doc, writes) : null })
+    }
     const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
     const pulls = await pullsForTask(payload, taskId)
     const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map((x) => cleanOneLine(String(x), max)).filter(Boolean) : [])
@@ -452,6 +457,32 @@ async function writesView(payload: Payload, link: Doc, item: Doc) {
 }
 
 /** For an unlinked task: whether it can be created on GitHub, and a create left unanswered (§3.4). */
+/** `sync` for a task not linked yet: its fields as Create would send them (one task, one issue). */
+async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<Awaited<ReturnType<typeof createView>>>): Promise<TaskSyncView> {
+  const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc
+  const ctx = await contextFor(payload, undefined, conn, task)
+  const fields: TaskSyncView['fields'] = {}
+  for (const f of SYNC_FIELDS) {
+    const local = shownLocal(f, task, ctx)
+    // What Create sends: every field with a value, where the tracker has a place for it.
+    const custom = f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset' ? customToSend(f, task, ctx) : null
+    const note = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
+    const empty = local === null || local === '' || local === 'none' || (Array.isArray(local) && !local.length) || (custom !== null && !('none' in custom) && custom.value === null)
+    const options = optionsOf(f, ctx)
+    fields[f] = { local, remote: null, state: note ? 'local-only' : empty ? 'same' : 'changed', ...(note ? { note: note as HeldWhy } : {}), ...(options ? { options } : {}) }
+  }
+  return {
+    tracker: null,
+    lastRead: null,
+    reachable: null,
+    fields,
+    pending: SYNC_FIELDS.filter((f) => fields[f]?.state === 'changed'),
+    conflicts: [],
+    canSend: writes.canWrite as TaskSyncView['canSend'],
+    create: { repos: writes.repos, pending: writes.createPending },
+  }
+}
+
 async function createView(payload: Payload, task: Doc) {
   const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
   if (!conn) return null

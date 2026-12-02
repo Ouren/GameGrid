@@ -295,3 +295,23 @@ describe('an unlinked task: the one button creates the issue', () => {
     expect(await find('task-links', { task: { equals: t.id } })).toHaveLength(1)
   })
 })
+
+describe('the page view of a task not linked yet', () => {
+  it('lists what Create would send, marks what stays here, and names the repositories', async () => {
+    const H = await import('@/tasks/httpSync')
+    const R = await import('@/tasks/sync/runtime')
+    const w = await world({}, { fields: FIELDS })
+    const beta = await create('milestones', { project: w.project.id, title: 'Beta' })
+    const t = await create('tasks', { project: w.project.id, title: 'Wall jump', priority: 'urgent', dueDate: '2026-12-24', milestone: beta.id })
+    R.setTaskSyncRuntime({ provider: w.deps.provider, accounts: w.deps.accounts, writer: w.deps.writer })
+    try {
+      const body = (await (await H.handleTaskGithub(payload, String(t.id))).json()) as { sync: Record<string, unknown> & { fields: Record<string, unknown> } }
+      expect(body.sync).toMatchObject({ tracker: null, canSend: { ok: true }, create: { repos: [w.repoName], pending: null } })
+      expect(body.sync.pending).toEqual(['title', 'status', 'dueDate'])
+      expect(body.sync.fields.priority).toMatchObject({ local: 'urgent', state: 'local-only', note: 'no-option' })
+      expect(body.sync.fields.milestone).toMatchObject({ state: 'local-only', note: 'only-here' })
+    } finally {
+      R.setTaskSyncRuntime(undefined)
+    }
+  })
+})
