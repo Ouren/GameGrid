@@ -1296,3 +1296,15 @@ main .mantine-Table-th {
 .gg-note-new {
   margin-top: 4px;
 }
+
+/* The new-filter fields fold out beside the Add filter button, and wrap under it only when there is no room. */
+.gg-filter-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.gg-filter-form > :where(.gg-hint, p) {
+  flex-basis: 100%;
+}

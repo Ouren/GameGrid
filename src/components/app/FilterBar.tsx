@@ -1,7 +1,7 @@
 'use client'
 
 import { Button, Checkbox, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core'
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import { FIELD_LABEL, FILTER_FIELDS, NAMING_FILTER_VALUES, OP_LABEL, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, isNegated, negate, opsFor } from '@/prefs/filterState'
 import { MAX_FILTER_CLAUSES as MAX_CLAUSES } from '@/model/filterSchema'
@@ -51,6 +51,12 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
   const [op, setOp] = useState<'is' | 'contains'>('is')
   const [not, setNot] = useState(false)
   const [value, setValue] = useState('')
+  const addButton = useRef<HTMLButtonElement>(null)
+  const fieldSelect = useRef<HTMLSelectElement>(null)
+  // Opening it puts the focus on the first field.
+  useEffect(() => {
+    if (open) fieldSelect.current?.focus()
+  }, [open])
 
   const fixed = FIXED[field]
   const allowed = opsFor(field)
@@ -71,10 +77,52 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
 
   return (
     <div data-testid={t('filter-bar')} role="group" aria-label="Filters">
-      <Group gap="xs" align="center" mb={open ? 'xs' : 0}>
-        <Button variant="default" size="compact-sm" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={full} data-testid={t('filter-add')}>
+      <Group gap="xs" align={open ? 'flex-end' : 'center'}>
+        <Button ref={addButton} variant="default" size="compact-sm" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={full} data-testid={t('filter-add')}>
           Add filter
         </Button>
+        {open ? (
+          <form
+            className="gg-filter-form"
+            aria-label="New filter"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                setOpen(false)
+                addButton.current?.focus()
+              }
+            }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              apply()
+            }}
+          >
+            <NativeSelect
+                ref={fieldSelect}
+                label="Field"
+                data-testid={t('filter-field')}
+                value={field}
+                onChange={(e) => {
+                  const f = e.currentTarget.value as FilterField
+                  setField(f)
+                  setValue('')
+                  if (!opsFor(f).includes('contains')) setOp('is')
+                }}
+                data={FILTER_FIELDS.map((f) => ({ value: f, label: FIELD_LABEL[f] }))}
+              />
+              <NativeSelect label="Test" data-testid={t('filter-op')} value={canContains ? op : 'is'} disabled={!canContains} onChange={(e) => setOp(e.currentTarget.value as 'is' | 'contains')} data={[{ value: 'is', label: 'is' }, ...(canContains ? [{ value: 'contains', label: 'contains' }] : [])]} />
+              {fixed ? (
+                <NativeSelect label="Value" data-testid={t('filter-value')} value={value || fixed[0]} onChange={(e) => setValue(e.currentTarget.value)} data={[...fixed]} />
+              ) : (
+                <TextInput label="Value" data-testid={t('filter-value')} value={value} onChange={(e) => setValue(e.currentTarget.value)} maxLength={200} />
+              )}
+              <Checkbox label="Not" data-testid={t('filter-not')} checked={not} onChange={(e) => setNot(e.currentTarget.checked)} />
+              <Button type="submit" data-testid={t('filter-apply')} disabled={!fixed && !value.trim()}>
+                Apply
+              </Button>
+            {field === 'published' ? <div style={{ flexBasis: '100%' }}><Hint>Published means a file was published from a version. Changed since publish means that file&rsquo;s contents now differ, or it is missing.</Hint></div> : null}
+          </form>
+        ) : null}
         <Button
           variant="default"
           size="compact-sm"
@@ -143,41 +191,6 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
         ) : null}
       </Group>
 
-      {open ? (
-        <form
-          aria-label="New filter"
-          onSubmit={(e) => {
-            e.preventDefault()
-            apply()
-          }}
-        >
-          <Group align="flex-end" gap="xs">
-            <NativeSelect
-              label="Field"
-              data-testid={t('filter-field')}
-              value={field}
-              onChange={(e) => {
-                const f = e.currentTarget.value as FilterField
-                setField(f)
-                setValue('')
-                if (!opsFor(f).includes('contains')) setOp('is')
-              }}
-              data={FILTER_FIELDS.map((f) => ({ value: f, label: FIELD_LABEL[f] }))}
-            />
-            <NativeSelect label="Test" data-testid={t('filter-op')} value={canContains ? op : 'is'} disabled={!canContains} onChange={(e) => setOp(e.currentTarget.value as 'is' | 'contains')} data={[{ value: 'is', label: 'is' }, ...(canContains ? [{ value: 'contains', label: 'contains' }] : [])]} />
-            {fixed ? (
-              <NativeSelect label="Value" data-testid={t('filter-value')} value={value || fixed[0]} onChange={(e) => setValue(e.currentTarget.value)} data={[...fixed]} />
-            ) : (
-              <TextInput label="Value" data-testid={t('filter-value')} value={value} onChange={(e) => setValue(e.currentTarget.value)} maxLength={200} />
-            )}
-            <Checkbox label="Not" data-testid={t('filter-not')} checked={not} onChange={(e) => setNot(e.currentTarget.checked)} />
-            <Button type="submit" data-testid={t('filter-apply')} disabled={!fixed && !value.trim()}>
-              Apply
-            </Button>
-          </Group>
-          {field === 'published' ? <Hint>Published means a file was published from a version. Changed since publish means that file&rsquo;s contents now differ, or it is missing.</Hint> : null}
-        </form>
-      ) : null}
       <Text size="xs" role="status" aria-live="polite" style={{ position: 'absolute', left: -9999 }}>
         {group.clauses.length} filter{group.clauses.length === 1 ? '' : 's'} active
       </Text>
