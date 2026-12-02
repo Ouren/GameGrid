@@ -31,7 +31,7 @@ export interface BrokerRequest {
 
 export interface BrokerResponse {
   status: number
-  /** Lower-case, and only the names in RESPONSE_HEADERS. */
+  /** Lower-case, and only the names in RESPONSE_HEADERS; plus ACCEPTED_PERMISSIONS_HEADER on a 403 of the two Issue Field routes. */
   headers: Record<string, string>
   /** null for 204, 3xx, 304 and any other non-2xx. */
   json: unknown
@@ -39,6 +39,34 @@ export interface BrokerResponse {
   movedTo?: string
   /** Set on a 403 or 429 that is a rate limit. */
   limited?: 'primary' | 'secondary'
+}
+
+/**
+ * On a 403 from one of the two Issue Field routes, GitHub names the permissions the endpoint needs for an
+ * App token in this header. It rides in `headers` beside the status, cleaned by cleanAcceptedPermissions,
+ * and only for those two routes (src/desktop/githubBroker.ts). Never in RESPONSE_HEADERS: other routes don't get it.
+ */
+export const ACCEPTED_PERMISSIONS_HEADER = 'x-accepted-github-permissions'
+
+/** At most this many names are kept, each at most this long. */
+const MAX_PERMISSIONS = 10
+const MAX_PERMISSION_NAME = 64
+
+/**
+ * The header as one short plain string: "name=level" or "name" entries, split at ";" or ",", each lower-case
+ * letters, digits and underscores (a level is read, write or admin), joined by "; ". Anything else in the header
+ * is dropped, so no GitHub text can ride along. undefined: nothing left.
+ */
+export function cleanAcceptedPermissions(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const kept: string[] = []
+  for (const part of value.slice(0, 2048).split(/[;,]/)) {
+    const entry = part.trim().toLowerCase()
+    const m = /^([a-z][a-z0-9_]*)(?:=(read|write|admin))?$/.exec(entry)
+    if (m && m[1]!.length <= MAX_PERMISSION_NAME && !kept.includes(entry)) kept.push(entry)
+    if (kept.length >= MAX_PERMISSIONS) break
+  }
+  return kept.length ? kept.join('; ') : undefined
 }
 
 export const RESPONSE_HEADERS = [
