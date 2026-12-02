@@ -20,3 +20,11 @@ describe('how old a comment is, in words', () => {
     expect(noteAge('not a date', now)).toBe('not a date')
   })
 })
+
+describe('edited', () => {
+  it('is not said of a comment saved in the same moment it was posted', async () => {
+    const { wasEdited } = await import('@/components/app/noteTime')
+    expect(wasEdited('2026-12-02T12:00:00.000Z', '2026-12-02T12:00:00.400Z')).toBe(false)
+    expect(wasEdited('2026-12-02T12:00:00.000Z', '2026-12-02T12:10:00.000Z')).toBe(true)
+  })
+})

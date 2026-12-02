@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import React, { useMemo, useState, useTransition } from 'react'
 
 import { createNote, deleteNote, editNote } from './noteActions'
-import { noteAge } from './noteTime'
+import { noteAge, wasEdited } from './noteTime'
 import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 
@@ -67,7 +67,7 @@ export function NoteThread({ targetType, targetId, notes, me, noun = 'note' }: {
             <time dateTime={n.createdAt} data-testid="note-time" title={new Date(n.createdAt).toLocaleString()} className="gg-note-time">
               {noteAge(n.createdAt)}
             </time>
-            {n.updatedAt !== n.createdAt && !n.deleted ? (
+            {wasEdited(n.createdAt, n.updatedAt) && !n.deleted ? (
               <Text span size="xs" c="dimmed" title={`Edited ${new Date(n.updatedAt).toLocaleString()}`}>
                 (edited)
               </Text>

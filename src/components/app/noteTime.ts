@@ -13,3 +13,10 @@ export function noteAge(iso: string, now: number = Date.now()): string {
   if (d < 7) return `${d} days ago`
   return new Date(t).toLocaleDateString()
 }
+
+/** Edited means changed after it was posted, not saved a moment later by the same write. */
+export function wasEdited(createdAt: string, updatedAt: string): boolean {
+  const a = Date.parse(createdAt)
+  const b = Date.parse(updatedAt)
+  return Number.isFinite(a) && Number.isFinite(b) && b - a > 5000
+}
