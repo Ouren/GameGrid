@@ -85,6 +85,10 @@ function updateOf(c: TrackerChanges, raw: RawIssueFields, repoId: number, number
     args.milestone = c.milestone ? c.milestone.id : null
     snapshot.milestone = raw.milestone ?? null
   }
+  if (c.fields?.length) {
+    args.fields = c.fields
+    snapshot.fields = Object.fromEntries(c.fields.map((f) => [String(f.fieldId), raw.fields?.[String(f.fieldId)] ?? null]))
+  }
   if (c.labelsAdd.length || c.labelsRemove.length) snapshot.labels = [...raw.labels]
   if (c.assigneesAdd.length || c.assigneesRemove.length) snapshot.assignees = [...raw.assignees]
   return { args, snapshot }
@@ -111,7 +115,7 @@ export function createGithubTaskWriter(w: GitHubWriterLike): TaskWriter {
       return outcome(null, await call(() => w.write({ accountId: target.accountId, op: 'issue.update', args: args as never, expected: { snapshot } })))
     },
     async create(target, fields) {
-      const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10) }
+      const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10), ...(fields.custom?.length ? { fields: fields.custom.filter((f) => f.value !== null).slice(0, 10) } : {}) }
       return outcome(null, await call(() => w.write({ accountId: target.accountId, op: 'issue.create', args: args as never, expected: null })))
     },
     requestGrant: (accountId, repoIds) => w.requestGrant(accountId, repoIds),

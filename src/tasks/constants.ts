@@ -2,7 +2,9 @@
  * Task values and limits (docs/contracts/tasks-t1.md §1, final clarifications). Pure: no Payload,
  * so the browser can import it too.
  */
-export const TASK_STATUSES = ['todo', 'in-progress', 'blocked', 'done'] as const
+export const TASK_STATUSES = ['todo', 'in-progress', 'blocked', 'done', 'cancelled'] as const
+/** The statuses that mean the work is over. */
+export const CLOSED_STATUSES: readonly string[] = ['done', 'cancelled']
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
 export const TASK_PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'] as const

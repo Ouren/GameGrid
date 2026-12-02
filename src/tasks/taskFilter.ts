@@ -143,7 +143,7 @@ function positive(c: TaskFilterClause, t: TaskFacts, ctx: TaskFilterContext): bo
     case 'due':
       if (c.value === 'none') return t.dueDate === null
       if (t.dueDate === null) return false
-      if (c.value === 'overdue') return t.dueDate < ctx.today && t.status !== 'done'
+      if (c.value === 'overdue') return t.dueDate < ctx.today && t.status !== 'done' && t.status !== 'cancelled'
       if (c.value === 'this-week') return t.dueDate >= ctx.today && t.dueDate <= addDays(ctx.today, DUE_SOON_DAYS)
       return t.dueDate === c.value
     case 'linked': {

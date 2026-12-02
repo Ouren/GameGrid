@@ -106,6 +106,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
       if (f === 'milestone') out.milestone = issue.milestone ?? null
       if (f === 'labels') out.labels = [...(issue.labels ?? [])]
       if (f === 'assignees') out.assignees = [...(issue.assignees ?? [])]
+      if (f === 'fields') out.fields = Object.fromEntries((a.fields ?? []).map((x) => [String(x.fieldId), issue.fields?.[String(x.fieldId)] ?? null]))
     }
     return out
   }
@@ -186,6 +187,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
       issue.state = a.state.state
       issue.state_reason = a.state.stateReason ?? 'reopened'
     }
+    for (const f of a.fields ?? []) issue.fields = { ...(issue.fields ?? {}), [String(f.fieldId)]: f.value }
     if (a.milestone !== undefined) issue.milestone = a.milestone === null ? null : ((repo.milestones ?? []).find((m) => m.number === a.milestone)?.title ?? null)
     if (!repo.noPush) {
       for (const l of a.labelsAdd) {

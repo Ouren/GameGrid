@@ -25,6 +25,7 @@ import * as migration_20261126_065515_remote_items_body_doc from './20261126_065
 import * as migration_20261130_183439_git_scan_failure from './20261130_183439_git_scan_failure';
 import * as migration_20261201_065907_git_linked_repo_key from './20261201_065907_git_linked_repo_key';
 import * as migration_20261201_120000_two_way_sync from './20261201_120000_two_way_sync';
+import * as migration_20261202_054737_hybrid_tasks from './20261202_054737_hybrid_tasks';
 
 export const migrations = [
   {
@@ -160,6 +161,11 @@ export const migrations = [
   {
     up: migration_20261201_120000_two_way_sync.up,
     down: migration_20261201_120000_two_way_sync.down,
-    name: '20261201_120000_two_way_sync'
+    name: '20261201_120000_two_way_sync',
+  },
+  {
+    up: migration_20261202_054737_hybrid_tasks.up,
+    down: migration_20261202_054737_hybrid_tasks.down,
+    name: '20261202_054737_hybrid_tasks'
   },
 ];

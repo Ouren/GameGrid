@@ -40,6 +40,32 @@ const repoSchema = z.object({
   visibility: z.enum(['public', 'internal', 'private']).optional(),
   permissions: z.object({ push: z.boolean().optional() }).partial().optional(),
 })
+const fieldTypes = ['text', 'date', 'single_select', 'multi_select', 'number'] as const
+const issueFieldsSchema = z
+  .array(
+    z
+      .object({
+        id: z.number().int().positive(),
+        name: z.string().max(256),
+        data_type: z.enum(fieldTypes),
+        options: z.array(z.object({ name: z.string().max(256) }).passthrough()).max(100).nullable().optional(),
+      })
+      .passthrough(),
+  )
+  .max(100)
+const fieldValuesSchema = z
+  .array(
+    z
+      .object({
+        issue_field_id: z.number().int().positive(),
+        issue_field_name: z.string().max(256).optional(),
+        data_type: z.enum(fieldTypes),
+        value: z.union([z.string().max(1_024), z.number()]).nullable().optional(),
+        single_select_option: z.object({ name: z.string().max(256) }).passthrough().nullable().optional(),
+      })
+      .passthrough(),
+  )
+  .max(100)
 const milestonesSchema = z.array(z.object({ number: z.number().int().positive(), title: z.string().max(1_024) }).passthrough()).max(100)
 const assigneesSchema = z.array(z.object({ login: z.string() }))
 
@@ -292,6 +318,39 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         if (res.status !== 200) throw failFor(res, now())
         for (const m of parse(milestonesSchema, res.json)) out.push({ id: m.number, title: m.title })
         path = nextPath(res)
+      }
+      return out
+    },
+
+    async issueFieldDefs(accountId) {
+      let res
+      try {
+        res = await get(accountId, '/user/issue-fields?per_page=100')
+      } catch (e) {
+        // Not offered by this copy's broker, or not allowed: the fields stay local.
+        if (e instanceof ProviderError && (e.kind === 'refused' || e.kind === 'not_found' || e.kind === 'forbidden')) return null
+        throw e
+      }
+      if (res.status === 403 || res.status === 404) return null
+      if (res.status !== 200) throw failFor(res, now())
+      return parse(issueFieldsSchema, res.json).map((f) => ({
+        id: f.id,
+        name: cleanOneLine(f.name, 100),
+        type: f.data_type,
+        options: (f.options ?? []).map((o) => cleanOneLine(o.name, 100)).filter(Boolean),
+      }))
+    },
+
+    async issueFieldValues(accountId, fullName, number) {
+      checkRepo(fullName)
+      const res = await get(accountId, `/repos/${fullName}/issues/${number}/issue-field-values`)
+      if (res.status !== 200) throw failFor(res, now())
+      const out: Record<string, { name: string; type: (typeof fieldTypes)[number]; value: string | number | null }> = {}
+      for (const v of parse(fieldValuesSchema, res.json)) {
+        // A select's value is its option's name; a date is YYYY-MM-DD; text is one cleaned line.
+        const raw = v.data_type === 'single_select' ? (v.single_select_option?.name ?? v.value ?? null) : (v.value ?? null)
+        const value = typeof raw === 'number' ? raw : raw === null ? null : v.data_type === 'date' ? String(raw).slice(0, 10) : cleanOneLine(String(raw), 256)
+        out[String(v.issue_field_id)] = { name: cleanOneLine(v.issue_field_name ?? '', 100), type: v.data_type, value }
       }
       return out
     },

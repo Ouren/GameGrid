@@ -1,7 +1,7 @@
 /**
  * One task, one issue (docs/integrations/github-hybrid-tasks.md): local edits at any time, sync by
- * state, a per-field conflict, and Send as one request in one window. Against the fake GitHub (reads)
- * and the fake of main's writer. No network.
+ * state, a per-field conflict, Send as one request in one window, and GitHub Issue Fields found by a
+ * configurable name. Against the fake GitHub (reads) and the fake of main's writer. No network.
  */
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -37,12 +37,23 @@ let n = 0
 let clock = Date.parse('2026-12-02T10:00:00Z')
 const tick = () => new Date((clock += 60_000)).toISOString()
 
+/** The owner's six Issue Fields, as GitHub defines them. */
+const FIELDS = [
+  { id: 11, name: 'Asset', data_type: 'text' as const },
+  { id: 12, name: 'Stage', data_type: 'single_select' as const, options: [{ id: 1, name: 'Todo' }, { id: 2, name: 'In Progress' }, { id: 3, name: 'Blocked' }] },
+  { id: 13, name: 'Priority', data_type: 'single_select' as const, options: [{ id: 4, name: 'Low' }, { id: 5, name: 'Medium' }, { id: 6, name: 'High' }] },
+  { id: 14, name: 'Start date', data_type: 'date' as const },
+  { id: 15, name: 'Due date', data_type: 'date' as const },
+  { id: 16, name: 'Effort', data_type: 'single_select' as const, options: [{ id: 7, name: 'Small' }, { id: 8, name: 'Large' }] },
+]
+
 /** A linked task and its issue, as a person sees them: in step. */
-async function world(issue: Partial<MockIssue> = {}) {
+async function world(issue: Partial<MockIssue> = {}, opts: { fields?: typeof FIELDS | null; names?: Record<string, string> } = {}) {
   const k = ++n
   const repoName = `fake-org/hybrid${k}`
   const repoId = 9300 + k
   const broker = new FakeGithubBroker()
+  broker.issueFields = opts.fields === undefined ? null : opts.fields
   const repo: MockRepo = broker.addRepo(repoName, repoId, [{ number: 1, title: 'Walk', body: 'one', labels: [], assignees: [], updated_at: tick(), ...issue }])
   repo.labels = ['bug', 'art']
   repo.milestones = [{ number: 4, title: 'Alpha' }]
@@ -51,9 +62,18 @@ async function world(issue: Partial<MockIssue> = {}) {
   writer.granted.add(repoId)
   const project = await create('projects', { name: `hybrid-${k}-${Date.now()}` })
   const ada = await create('profiles', { name: `Ada ${k}` })
-  const conn = await create('task-connections', { project: project.id, provider: 'github', accountId: 'github-app:default', mode: 'two-way', repos: [{ fullName: repoName, repoId }], loginMap: [{ login: 'ada-gh', profile: ada.id }] })
+  const conn = await create('task-connections', {
+    project: project.id,
+    provider: 'github',
+    accountId: 'github-app:default',
+    mode: 'two-way',
+    repos: [{ fullName: repoName, repoId }],
+    loginMap: [{ login: 'ada-gh', profile: ada.id }],
+    ...(opts.names ? { issueFields: { names: opts.names } } : {}),
+  })
   const task = await create('tasks', { project: project.id, title: 'Local' })
   const deps = { payload, provider: P.createGithubProvider({ broker }), writer: GW.createGithubTaskWriter(writer), accounts: () => broker.accounts() }
+  await E.readFieldDefs(deps, conn, true)
   expect((await E.linkTask(deps, { connectionId: conn.id, taskId: task.id, ref: '#1', dryRun: false })).linked).toBe(true)
   const sync = () => E.refreshItem(deps, conn.id, repoName, 1)
   await sync()
@@ -67,16 +87,19 @@ async function world(issue: Partial<MockIssue> = {}) {
 const changeOnGithub = (i: MockIssue, change: Partial<MockIssue>) => Object.assign(i, change, { updated_at: tick() })
 
 describe('one task, one issue: local edits and sync by state', () => {
-  it('a linked task is edited here at any time; the edit is unsent, and a sync keeps it', async () => {
+  it('a linked task is edited here at any time; the edit is pending, and a sync keeps it', async () => {
     const w = await world()
     await update('tasks', w.task.id, { title: 'Run' })
-    expect((await w.view()).fields).toEqual([{ field: 'title', state: 'unsent', mine: 'Run', theirs: 'Walk' }])
+    const v = await w.view()
+    expect(v.pending).toEqual(['title'])
+    expect(v.fields.title).toEqual({ local: 'Run', remote: 'Walk', state: 'changed' })
+    expect(v.tracker).toMatchObject({ kind: 'github', label: `${w.repoName}#1`, number: 1 })
     changeOnGithub(w.issue1(), { body: 'two' })
     await w.sync()
     const task = await get('tasks', w.task.id)
     expect(task.title).toBe('Run') // kept
     expect(JSON.stringify(task.description)).toContain('two') // GitHub's change came in
-    expect((await w.view()).fields.map((f) => f.field)).toEqual(['title'])
+    expect((await w.view()).pending).toEqual(['title'])
   })
 
   it('a change made only on GitHub comes in: the task follows', async () => {
@@ -87,18 +110,18 @@ describe('one task, one issue: local edits and sync by state', () => {
     expect(task).toMatchObject({ title: 'Walk faster', status: 'done', assignees: [w.ada.id] })
     expect((await get('task-labels', (task.labels as number[])[0]!)).name).toBe('bug')
     expect((await get('milestones', Number(task.milestone))).title).toBe('Alpha')
-    expect((await w.view()).fields).toEqual([])
+    expect((await w.view()).pending).toEqual([])
   })
 
-  it('changed on both sides: a conflict. Theirs takes GitHub’s; mine keeps the task’s as unsent', async () => {
+  it('changed on both sides: a conflict. Theirs takes GitHub’s; mine keeps the task’s as pending', async () => {
     const w = await world()
     await update('tasks', w.task.id, { title: 'Run' })
     changeOnGithub(w.issue1(), { title: 'Jog' })
     await w.sync()
     expect((await get('tasks', w.task.id)).title).toBe('Run')
-    expect((await w.view()).fields).toEqual([{ field: 'title', state: 'conflict', mine: 'Run', theirs: 'Jog' }])
+    expect((await w.view()).fields.title).toEqual({ local: 'Run', remote: 'Jog', state: 'conflict' })
     expect(await W.resolveConflict(w.deps, w.task.id, 'title', 'mine')).toEqual({ ok: true })
-    expect((await w.view()).fields).toEqual([{ field: 'title', state: 'unsent', mine: 'Run', theirs: 'Jog' }])
+    expect((await w.view()).fields.title?.state).toBe('changed')
 
     const v = await world()
     await update('tasks', v.task.id, { title: 'Run' })
@@ -106,7 +129,7 @@ describe('one task, one issue: local edits and sync by state', () => {
     await v.sync()
     await W.resolveConflict(v.deps, v.task.id, 'title', 'theirs')
     expect((await get('tasks', v.task.id)).title).toBe('Jog')
-    expect((await v.view()).fields).toEqual([])
+    expect((await v.view()).conflicts).toEqual([])
   })
 
   it('the same change made on both sides is agreement, not a conflict', async () => {
@@ -114,24 +137,36 @@ describe('one task, one issue: local edits and sync by state', () => {
     await update('tasks', w.task.id, { title: 'Run' })
     changeOnGithub(w.issue1(), { title: 'Run' })
     await w.sync()
-    expect((await w.view()).fields).toEqual([])
+    expect((await w.view()).pending).toEqual([])
+  })
+
+  it('cancelled closes as not planned; closed as not planned on GitHub comes in as cancelled', async () => {
+    const w = await world()
+    await update('tasks', w.task.id, { status: 'cancelled' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'] })
+    expect(w.issue1()).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
+
+    const v = await world()
+    changeOnGithub(v.issue1(), { state: 'closed', state_reason: 'not_planned' })
+    await v.sync()
+    expect((await get('tasks', v.task.id)).status).toBe('cancelled')
   })
 })
 
-describe('Send: every unsent change in one window', () => {
-  it('title, state, labels (one made by GitHub), assignee and milestone go together; GitHub holds them, and nothing is left', async () => {
+describe('Send: every pending change in one window', () => {
+  it('title, status, labels (one made by GitHub), assignee and milestone go together; GitHub holds them, and nothing is left', async () => {
     const w = await world()
     const brandNew = await create('task-labels', { project: w.project.id, name: 'needs-art' })
     const bug = await create('task-labels', { project: w.project.id, name: 'bug' })
     const alpha = await create('milestones', { project: w.project.id, title: 'Alpha' })
     await update('tasks', w.task.id, { title: 'Run', status: 'done', labels: [bug.id, brandNew.id], assignees: [w.ada.id], milestone: alpha.id })
-    expect((await w.view()).fields.map((f) => f.field)).toEqual(['title', 'state', 'assignees', 'labels', 'milestone'])
+    expect((await w.view()).pending).toEqual(['title', 'status', 'assignees', 'labels', 'milestone'])
     const answer = await W.sendTask(w.deps, w.task.id)
-    expect(answer).toMatchObject({ kind: 'sent', sent: ['title', 'state', 'assignees', 'labels', 'milestone'], held: [] })
+    expect(answer).toMatchObject({ kind: 'sent', sent: ['title', 'status', 'assignees', 'labels', 'milestone'], held: [] })
     expect(w.writer.windows).toBe(1)
     expect(w.issue1()).toMatchObject({ title: 'Run', state: 'closed', state_reason: 'completed', assignees: ['ada-gh'], milestone: 'Alpha' })
     expect(w.issue1().labels).toEqual(['bug', 'needs-art'])
-    expect((await w.view()).fields).toEqual([])
+    expect((await w.view()).pending).toEqual([])
   })
 
   it('a milestone the repository lacks stays here, marked; the rest goes', async () => {
@@ -142,11 +177,11 @@ describe('Send: every unsent change in one window', () => {
     expect(w.issue1().milestone ?? null).toBeNull()
   })
 
-  it('a conflict is held while the rest goes; Cancel sends nothing and keeps everything unsent', async () => {
+  it('a conflict is held while the rest goes; Cancel sends nothing and keeps everything pending', async () => {
     const w = await world()
     await update('tasks', w.task.id, { title: 'Run', status: 'done' })
     changeOnGithub(w.issue1(), { title: 'Jog' })
-    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['state'], held: [{ field: 'title', why: 'conflict' }] })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['status'], held: [{ field: 'title', why: 'conflict' }] })
     expect(w.issue1()).toMatchObject({ title: 'Jog', state: 'closed' })
 
     const v = await world()
@@ -154,38 +189,83 @@ describe('Send: every unsent change in one window', () => {
     v.writer.decide = 'cancel'
     expect(await W.sendTask(v.deps, v.task.id)).toMatchObject({ kind: 'not-sent', reason: 'cancelled' })
     expect(v.issue1().title).toBe('Walk')
-    expect((await v.view()).fields.map((f) => f.field)).toEqual(['title'])
+    expect((await v.view()).pending).toEqual(['title'])
   })
 
-  it('a lost answer is read again: what landed is in step, what didn’t is still unsent; nothing is sent again by itself', async () => {
+  it('a lost answer is read again: what landed is in step, what didn’t is still pending; nothing is sent again by itself', async () => {
     const w = await world()
     await update('tasks', w.task.id, { title: 'Run' })
     w.writer.forced.push('lost-landed')
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'unknown' })
     expect(w.writer.log).toHaveLength(1)
-    expect((await w.view()).fields).toEqual([])
+    expect((await w.view()).pending).toEqual([])
 
     const v = await world()
     await update('tasks', v.task.id, { title: 'Run' })
     v.writer.forced.push('lost-unsent')
     expect(await W.sendTask(v.deps, v.task.id)).toMatchObject({ kind: 'unknown' })
     expect(v.writer.log).toHaveLength(0)
-    expect((await v.view()).fields.map((f) => f.field)).toEqual(['title'])
+    expect((await v.view()).pending).toEqual(['title'])
   })
 
-  it('offline: nothing is sent, and the edit stays unsent', async () => {
+  it('offline: nothing is sent, and the edit stays pending', async () => {
     const w = await world()
     await update('tasks', w.task.id, { title: 'Run' })
     w.broker.forced.push({ throw: 'network' })
     expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'not-sent', reason: 'offline' })
     expect(w.writer.windows).toBe(0)
-    expect((await w.view()).fields.map((f) => f.field)).toEqual(['title'])
+    expect((await w.view()).pending).toEqual(['title'])
   })
 
   it('nothing to send: no window', async () => {
     const w = await world()
     expect(await W.sendTask(w.deps, w.task.id)).toEqual({ kind: 'nothing', held: [] })
     expect(w.writer.windows).toBe(0)
+  })
+})
+
+describe('GitHub Issue Fields, found by name', () => {
+  it('GitHub’s values come in: stage, priority, dates and effort', async () => {
+    const w = await world({}, { fields: FIELDS })
+    changeOnGithub(w.issue1(), { fields: { '12': 'In Progress', '13': 'High', '14': '2026-12-10', '15': '2026-12-20', '16': 'Large' } })
+    await w.sync()
+    expect(await get('tasks', w.task.id)).toMatchObject({ status: 'in-progress', priority: 'high', startDate: '2026-12-10', dueDate: '2026-12-20', effort: 'Large' })
+    const v = await w.view()
+    expect(v.pending).toEqual([])
+    expect(v.fields.priority).toMatchObject({ local: 'high', remote: 'High', state: 'same', options: ['Low', 'Medium', 'High'] })
+  })
+
+  it('the task’s values go in the same Send, as the fields’ own options; the asset by its name only', async () => {
+    const w = await world({}, { fields: FIELDS })
+    const asset = await create('assets', { project: w.project.id, name: 'Hero rig' })
+    await update('tasks', w.task.id, { status: 'blocked', priority: 'medium', startDate: '2026-12-05', dueDate: '2026-12-31', effort: 'small', asset: asset.id })
+    expect((await w.view()).pending).toEqual(['status', 'priority', 'startDate', 'dueDate', 'effort', 'asset'])
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', held: [] })
+    expect(w.writer.windows).toBe(1)
+    expect(w.issue1().fields).toEqual({ '11': 'Hero rig', '12': 'Blocked', '13': 'Medium', '14': '2026-12-05', '15': '2026-12-31', '16': 'Small' })
+    expect(w.issue1().state ?? 'open').toBe('open')
+    expect((await w.view()).pending).toEqual([])
+  })
+
+  it('a value the field has no option for is held, marked; the rest goes', async () => {
+    const w = await world({}, { fields: FIELDS })
+    await update('tasks', w.task.id, { priority: 'urgent', dueDate: '2026-12-31' })
+    expect(await W.sendTask(w.deps, w.task.id)).toMatchObject({ kind: 'sent', sent: ['dueDate'], held: [{ field: 'priority', why: 'no-option' }] })
+  })
+
+  it('a field the owner doesn’t have stays here, marked; a renamed one is found by its configured name', async () => {
+    const without = await world({}, { fields: FIELDS.filter((f) => f.name !== 'Effort') })
+    expect((await without.view()).fields.effort).toEqual({ local: null, remote: null, state: 'local-only', note: 'no-field' })
+
+    const none = await world({}, { fields: null })
+    const v = await none.view()
+    for (const f of ['priority', 'startDate', 'dueDate', 'effort', 'asset'] as const) expect(v.fields[f]?.note, f).toBe('no-field')
+    expect(v.fields.status?.state).toBe('same') // open or closed still syncs
+
+    const renamed = await world({}, { fields: [...FIELDS.filter((f) => f.name !== 'Priority'), { ...FIELDS[2]!, id: 23, name: 'Importance' }], names: { priority: 'Importance' } })
+    await update('tasks', renamed.task.id, { priority: 'low' })
+    await W.sendTask(renamed.deps, renamed.task.id)
+    expect(renamed.issue1().fields?.['23']).toBe('Low')
   })
 })
 
@@ -198,6 +278,8 @@ describe('links from before one task, one issue', () => {
     await update('task-links', link.id, { base: { title: 'Walk' } })
     await update('tasks', w.task.id, { labels: [art.id] })
     await w.sync()
-    expect((await w.view()).fields).toEqual([{ field: 'labels', state: 'conflict', mine: ['art'], theirs: ['bug'] }])
+    const v = await w.view()
+    expect(v.conflicts).toEqual(['labels'])
+    expect(v.fields.labels).toMatchObject({ local: [{ name: 'art' }], remote: ['bug'], state: 'conflict' })
   })
 })
