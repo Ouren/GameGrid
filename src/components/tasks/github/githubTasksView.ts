@@ -96,15 +96,6 @@ export interface ImportPreview {
   failures?: { number: number; error: string }[]
 }
 
-/** What the task page needs to lock the fields that come from GitHub (contract §4.2). */
-export interface GithubLock {
-  repo: string
-  number: number
-  url: string
-  closed: boolean
-  missing: boolean
-}
-
 export const issueRef = (repo: string, number: number) => `${repo}#${number}`
 
 /** The link's state, in words. */
@@ -169,14 +160,6 @@ export function oldDescriptionOf(from: unknown): { doc: Record<string, unknown>;
 }
 
 const isDoc = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && (v as { type?: unknown }).type === 'doc'
-
-/** The statuses a linked task may be set to (contract §4.2): done follows the issue's state. */
-export function statusChoices(all: readonly string[], current: string, lock: GithubLock | null | undefined): { choices: string[]; locked: boolean; note: string | null } {
-  if (!lock) return { choices: [...all], locked: false, note: null }
-  if (lock.closed) return { choices: [current], locked: true, note: 'The issue is closed on GitHub: reopen it there to change the status.' }
-  if (current === 'done') return { choices: [current], locked: true, note: 'Close or reopen the issue on GitHub to change this.' }
-  return { choices: all.filter((s) => s !== 'done'), locked: false, note: 'To mark it done, close the issue on GitHub.' }
-}
 
 /** Repos for the picker: those already chosen first, then by name. */
 export function sortRepos(repos: ConnectionRepo[], chosen: ConnectionRepo[]): ConnectionRepo[] {

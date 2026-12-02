@@ -664,6 +664,25 @@ main .mantine-Table-th {
   color: var(--mantine-color-text);
 }
 
+.gg-send-conflict {
+  border-color: var(--gg-bad-bd);
+  background: var(--gg-bad-bg);
+  color: var(--gg-bad);
+}
+
+/* Inside a card the grouped controls need no box of their own. */
+.gg-card fieldset {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+.gg-card legend {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
 .gg-send-failed {
   border-color: var(--gg-bad-bd);
   background: var(--gg-card);

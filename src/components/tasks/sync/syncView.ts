@@ -64,7 +64,7 @@ export interface SendView {
   blocked?: string
 }
 
-export type SendKind = 'idle' | 'ready' | 'create' | 'offline' | 'blocked' | 'sending' | 'failed' | 'sent'
+export type SendKind = 'idle' | 'ready' | 'conflict' | 'create' | 'offline' | 'blocked' | 'sending' | 'failed' | 'sent'
 
 export interface SendButtonState {
   kind: SendKind
@@ -173,7 +173,7 @@ export function sendButtonState(v: SendView): SendButtonState {
   const conflict = c > 0 ? { summaryTitle: `${plural(c, 'conflict')} held back: ${names(v.conflicts)}`, summary: n > 0 ? `Sending now sends ${names(v.pending)} only.` : 'Choose which value to keep, then send.', summaryIsConflict: true } : null
   if (n === 0) {
     const text = `Resolve ${plural(c, 'conflict')} first`
-    return { kind: 'ready', text, badge: null, inactive: true, ...(conflict ?? base), announce: text }
+    return { kind: 'conflict', text, badge: null, inactive: false, ...(conflict ?? base), announce: text }
   }
   const text = `Send to ${v.tracker}`
   return {

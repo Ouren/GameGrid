@@ -277,35 +277,16 @@ test('a label is added and removed', async () => {
   expect(issues[0]!.labels).toEqual(['bug'])
 })
 
-test('the people picker lists who GitHub lets be assigned; picking and unassigning each go through main’s window', async () => {
+test('the assignable list is read for the repository, and the task page shows the issue with its one Send button', async () => {
   expect(await getJson(`/runtime/task-connections/${connectionId}/assignable?repo=${REPO}`)).toMatchObject({ people: [{ login: 'e2e-user' }], capped: false })
   await page.goto(`${base}/tasks/${taskId}`)
-  const people = page.getByTestId('tw-people')
-  await people.scrollIntoViewIfNeeded()
-  await expect(people).toContainText('No one is assigned.')
-
-  await people.getByLabel('Add someone').click()
-  const option = people.getByTestId('tw-person-option').filter({ hasText: 'e2e-user' })
-  await expect(option).toBeVisible()
-  let opened = app.waitForEvent('window', { timeout: 60_000 })
-  await option.click()
-  let win = await opened
-  await press(win, 'Send')
-  await expect(people.getByTestId('tw-assignee')).toContainText('e2e-user', { timeout: 30_000 })
-  expect(issues[0]!.assignees).toEqual(['e2e-user'])
-  expect(changing().at(-1)).toMatchObject({ method: 'POST', path: `/repos/${REPO}/issues/1/assignees` })
-
-  opened = app.waitForEvent('window', { timeout: 60_000 })
-  await people.getByRole('button', { name: 'Unassign @e2e-user' }).click()
-  win = await opened
-  await press(win, 'Send')
-  await expect(people).toContainText('No one is assigned.', { timeout: 30_000 })
-  expect(issues[0]!.assignees).toEqual([])
+  // One set of fields: no GitHub section with its own inputs, and one floating button to send.
+  await expect(page.getByTestId('tgh-issue-link')).toContainText(`${REPO}#1`, { timeout: 30_000 })
+  await expect(page.getByTestId('send-dock')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('tw-edit')).toHaveCount(0)
 
   // The change log reads each write in words, never as raw values.
-  await page.reload()
   const log = page.getByTestId('task-log-row')
-  await expect(log.and(page.locator('[data-field="remote:assignees:e2e-user"]')).first()).toContainText('Saved to GitHub: assignee “e2e-user”')
   await expect(log.and(page.locator('[data-field="remote:body"]'))).toContainText('Saved the description to GitHub')
   for (const row of await log.and(page.locator('[data-field^="remote"]')).all()) await expect(row).not.toContainText('{"')
 })

@@ -41,7 +41,7 @@ describe('what the floating Send button says', () => {
   })
 
   it('only conflicts: nothing can be sent yet', () => {
-    expect(sendButtonState(view({ conflicts: ['title', 'body'] }))).toMatchObject({ kind: 'ready', inactive: true, text: 'Resolve 2 conflicts first', summaryIsConflict: true })
+    expect(sendButtonState(view({ conflicts: ['title', 'body'] }))).toMatchObject({ kind: 'conflict', text: 'Resolve 2 conflicts first', summaryIsConflict: true })
   })
 
   it('a failed send says why and keeps the changes, and can be tried again', () => {

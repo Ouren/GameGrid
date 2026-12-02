@@ -238,7 +238,7 @@ export function SendDock() {
     <SendButton
       view={view}
       onSend={() => void t.send(false)}
-      onReview={() => document.querySelector<HTMLElement>('[data-state="conflict"]')?.scrollIntoView({ block: 'center' })}
+      onReview={() => document.querySelector<HTMLElement>('.gg-fconflict')?.scrollIntoView({ block: 'center' })}
       extra={
         <>
           {unlinkedExtra}

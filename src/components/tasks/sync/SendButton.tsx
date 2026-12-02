@@ -39,7 +39,8 @@ export function SendButton({ view, onSend, onReview, extra }: { view: SendView; 
         aria-busy={s.kind === 'sending' || undefined}
         data-testid="send-button"
         onClick={() => {
-          if (!s.inactive) onSend()
+          if (s.kind === 'conflict') onReview?.()
+          else if (!s.inactive) onSend()
         }}
       >
         {s.kind === 'sending' ? <span className="gg-send-spin" aria-hidden="true" /> : null}
