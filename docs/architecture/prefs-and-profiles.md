@@ -75,3 +75,7 @@ Per-profile preferences (theme, density, motion, file browser, saved views, high
 - [../contracts/review-filters-views-publishes.md](../contracts/review-filters-views-publishes.md) (§2 filters, §3 saved views), [../contracts/group-reveal-export-highlights.md](../contracts/group-reveal-export-highlights.md)
 - [../agents/concepts.md](../agents/concepts.md) (profiles, saved views and highlights)
 - [data-model.md](data-model.md), [database.md](database.md)
+
+## Deleting a profile
+
+`src/profiles/remove.ts` `removeProfile()` (and `POST /profiles/:id/delete`) marks a profile in one transaction: `deletedAt` set, preferences and recent items cleared, taken off its tasks, its GitHub match removed, and the login taken out of what each link last agreed on (`src/tasks/sync/forget.ts`), so nothing waits to be sent. The row and its name stay. The last profile in use can't be deleted, REST can't delete one or set the mark, and a deleted one can't be changed. Lists use `IN_USE` (`src/profiles/index.ts`); `/api/profiles` itself returns deleted ones too, so a caller adds the filter. `profileUsage()` counts what a profile is used by. Names are unique among the profiles in use: the collection's check, and the partial index `profiles_name_in_use_idx`, which the schema snapshots don't know.

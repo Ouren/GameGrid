@@ -7,7 +7,7 @@ import { sql } from '@payloadcms/db-sqlite'
 import { ValidationError, type Payload } from 'payload'
 
 import { rowReader } from '../lib/pagedRows'
-import { getCurrentProfile } from '../profiles'
+import { getCurrentProfile, IN_USE } from '../profiles'
 import { assertSameOrigin } from '../runtime/http'
 import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
 import { mirrorBodyDoc } from './markdownBody'
@@ -120,7 +120,7 @@ async function parseLoginMap(payload: Payload, v: unknown): Promise<{ login: str
     if (!out.some((x) => x.login.toLowerCase() === (e.login as string).toLowerCase())) out.push({ login: e.login, profile: e.profile as number })
   }
   if (out.length) {
-    const found = await payload.find({ collection: 'profiles', where: { id: { in: out.map((e) => e.profile) } }, limit: 0, pagination: false, depth: 0 })
+    const found = await payload.find({ collection: 'profiles', where: { and: [{ id: { in: out.map((e) => e.profile) } }, IN_USE] }, limit: 0, pagination: false, depth: 0 })
     if (new Set(found.docs.map((d) => Number(d.id))).size !== new Set(out.map((e) => e.profile)).size) throw new HttpError('a profile in loginMap does not exist')
   }
   return out
@@ -573,7 +573,7 @@ export function handleAssignable(payload: Payload, rawId: string, req: Request):
       assignableCache.set(key, hit)
     }
     const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
-    const profiles = new Map((await payload.find({ collection: 'profiles', where: { id: { in: map.map((e) => e.profile) } }, limit: 0, depth: 0 })).docs.map((p) => [Number(p.id), String((p as { name?: unknown }).name ?? '')]))
+    const profiles = new Map((await payload.find({ collection: 'profiles', where: { and: [{ id: { in: map.map((e) => e.profile) } }, IN_USE] }, limit: 0, depth: 0 })).docs.map((p) => [Number(p.id), String((p as { name?: unknown }).name ?? '')]))
     const byLogin = new Map(map.map((e) => [e.login.toLowerCase(), e.profile]))
     const people = hit.logins.map((login) => {
       const id = byLogin.get(login.toLowerCase())

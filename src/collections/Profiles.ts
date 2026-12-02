@@ -28,14 +28,19 @@ export function normalizeRecentItems(input: unknown): Record<string, unknown>[] 
 export const Profiles: CollectionConfig = {
   slug: 'profiles',
   admin: { useAsTitle: 'name' },
-  access: { read: () => true, create: () => true, update: () => true, delete: () => true },
+  // Deleting marks a profile (src/profiles/remove.ts): a request can't remove the row, which notes and history name.
+  access: { read: () => true, create: () => true, update: () => true, delete: () => false },
   hooks: {
     beforeValidate: [
-      ({ data }) => {
+      async ({ data, originalDoc, req }) => {
         if (!data) return data
+        if (originalDoc?.deletedAt && !req.context.ggRemoveProfile) throw fail('id', 'this profile was deleted')
         if (typeof data.name === 'string') {
           data.name = data.name.trim()
           if (!data.name || data.name.length > MAX_NAME) throw fail('name', `must be 1 to ${MAX_NAME} characters`)
+          // Unique among the profiles in use (and by the database's own index).
+          const clash = await req.payload.find({ collection: 'profiles', where: { and: [{ name: { equals: data.name } }, { deletedAt: { exists: false } }] }, limit: 2, depth: 0, req })
+          if (clash.docs.some((p) => p.id !== originalDoc?.id)) throw fail('name', 'another profile has this name')
         }
         if ('preferences' in data) {
           // Limits first, on the raw input: over the limit is refused, never reset or dropped by the schema.
@@ -53,13 +58,13 @@ export const Profiles: CollectionConfig = {
     ],
     beforeDelete: [
       async ({ id, req }) => {
-        const others = await req.payload.count({ collection: 'profiles', where: { id: { not_equals: id } }, req })
+        const others = await req.payload.count({ collection: 'profiles', where: { and: [{ id: { not_equals: id } }, { deletedAt: { exists: false } }] }, req })
         if (others.totalDocs === 0) throw fail('id', 'the last profile cannot be deleted')
       },
     ],
   },
   fields: [
-    { name: 'name', type: 'text', required: true, unique: true },
+    { name: 'name', type: 'text', required: true },
     {
       name: 'color',
       type: 'text',
@@ -68,5 +73,7 @@ export const Profiles: CollectionConfig = {
     },
     { name: 'preferences', type: 'json', defaultValue: {} },
     { name: 'recentItems', type: 'json', defaultValue: [] },
+    /** When it was deleted: hidden everywhere a profile is chosen; its name stays for history. Only the server sets it. */
+    { name: 'deletedAt', type: 'text', admin: { hidden: true }, access: { create: () => false, update: () => false } },
   ],
 }

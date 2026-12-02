@@ -13,7 +13,7 @@ const versionName = (v: { asset?: unknown; number?: unknown }) => `${v.asset && 
 
 export async function loadTaskOptions(payload: Payload, projectId: number): Promise<TaskOptions> {
   const [profiles, labels, milestones, assets, versions, projects] = await Promise.all([
-    payload.find({ collection: 'profiles', sort: 'name', ...all, select: { name: true } }),
+    payload.find({ collection: 'profiles', sort: 'name', ...all, select: { name: true, deletedAt: true } }),
     payload.find({ collection: 'task-labels', where: { project: { equals: projectId } }, sort: 'name', ...all }),
     payload.find({ collection: 'milestones', where: { project: { equals: projectId } }, sort: 'title', ...all }),
     payload.find({ collection: 'assets', where: { project: { equals: projectId } }, sort: 'name', limit: 500, depth: 0, select: { name: true } }),
@@ -21,7 +21,8 @@ export async function loadTaskOptions(payload: Payload, projectId: number): Prom
     payload.find({ collection: 'projects', sort: 'name', ...all, select: { name: true } }),
   ])
   return {
-    profiles: profiles.docs.map((p) => ({ id: Number(p.id), name: String(p.name) })),
+    profiles: profiles.docs.filter((p) => !p.deletedAt).map((p) => ({ id: Number(p.id), name: String(p.name) })),
+    formerProfiles: profiles.docs.filter((p) => p.deletedAt).map((p) => ({ id: Number(p.id), name: String(p.name) })),
     labels: labels.docs.map((l) => ({ id: Number(l.id), name: String(l.name), color: String(l.color) })),
     milestones: milestones.docs.map((m) => ({ id: Number(m.id), name: String(m.title) })),
     assets: assets.docs.map((a) => ({ id: Number(a.id), name: String(a.name) })),
@@ -56,7 +57,8 @@ export async function loadTaskDetail(payload: Payload, id: number): Promise<{ ta
     const v = await payload.findByID({ collection: 'versions', id: versionId, depth: 1 }).catch(() => null)
     if (v) options.versions.push({ id: versionId, name: versionName(v) })
   }
-  const names = new Map(options.profiles.map((p) => [p.id, p.name]))
+  // The change log names deleted profiles too.
+  const names = new Map([...options.profiles, ...(options.formerProfiles ?? [])].map((p) => [p.id, p.name]))
   return {
     options,
     defs,
