@@ -1,25 +1,22 @@
 'use client'
 
-import { Button, Group, NativeSelect, Stack, Text, TextInput } from '@mantine/core'
+import { NativeSelect, Stack, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
 import React, { useEffect, useState, useTransition } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
 
-import { createProject, listProjects, selectProject } from './projectActions'
-import { Tip } from './Tip'
+import { listProjects, selectProject } from './projectActions'
 
 /**
- * The current project, in the sidebar. With one project it is just its name and a "New project" button;
- * with several it is a select. The choice is saved in the profile's preferences, and every page that
+ * The current project, in the sidebar. With one project it is just its name; with several it is a select.
+ * Projects are made, renamed and deleted in Settings > Local projects. The choice is saved in the profile's preferences, and every page that
  * lists tasks, assets or versions follows it.
  */
 export function ProjectSelector() {
   const router = useRouter()
   const { set } = usePrefs()
   const [data, setData] = useState<{ projects: { id: number; name: string }[]; current: number } | null>(null)
-  const [adding, setAdding] = useState(false)
-  const [name, setName] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
 
@@ -43,18 +40,6 @@ export function ProjectSelector() {
       router.refresh()
     })
 
-  const create = () =>
-    start(async () => {
-      setError(null)
-      const r = await createProject(name)
-      if (!r.ok) return setError(r.error)
-      set('currentProject', r.id as never)
-      setName('')
-      setAdding(false)
-      setData(await listProjects())
-      router.refresh()
-    })
-
   const current = data.projects.find((p) => p.id === data.current)
   return (
     <Stack gap={4} mb="sm" data-testid="project-selector" role="group" aria-label="Project">
@@ -64,31 +49,6 @@ export function ProjectSelector() {
         <Text size="xs" data-testid="project-current">
           Project: {current?.name ?? 'My project'}
         </Text>
-      )}
-      {adding ? (
-        <form
-          aria-label="New project"
-          onSubmit={(e) => {
-            e.preventDefault()
-            create()
-          }}
-        >
-          <TextInput size="xs" aria-label="New project name" data-testid="project-new-name" value={name} maxLength={100} onChange={(e) => setName(e.currentTarget.value)} />
-          <Group gap={4} mt={4}>
-            <Button size="compact-sm" type="submit" loading={pending} disabled={!name.trim()} data-testid="project-create">
-              Create
-            </Button>
-            <Button size="compact-sm" type="button" variant="subtle" onClick={() => setAdding(false)}>
-              Cancel
-            </Button>
-          </Group>
-        </form>
-      ) : (
-        <Tip label="Tasks, assets and versions are kept per project" position="right">
-          <Button size="compact-sm" variant="subtle" data-testid="project-new" onClick={() => setAdding(true)}>
-            New project
-          </Button>
-        </Tip>
       )}
       {error ? (
         <Text size="xs" c="red" role="alert" data-testid="project-error">
