@@ -90,5 +90,5 @@ Sources: [personal accounts GA](https://github.blog/changelog/2026-11-11-issue-t
 ## 5. Open questions for the owner
 
 1. ~~Send only when pressed, or also on reconnect?~~ Answered: only on Send.
-2. A label or milestone the repository lacks: create it on GitHub when sent (shown in the confirmation), or keep it local? Proposed: labels are created, and milestones are kept local.
+2. ~~A label or milestone the repository lacks: create it on GitHub, or keep it local?~~ Answered: labels are created, milestones stay local.
 3. ~~The three Issue Fields above: right names and values?~~ Answered: the owner is creating them; "Status" is reserved by GitHub, so the step is "Stage". Names are configurable.
