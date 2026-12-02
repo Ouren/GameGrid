@@ -98,6 +98,8 @@ export function createWriteGithub() {
     const url = new URL(r.url)
     const page = Number(url.searchParams.get('page') ?? 1)
     const list = <T>(all: T[]) => json(all.slice((page - 1) * 100, page * 100))
+    // A token refresh: the broker asks GitHub's sign-in host, which the mock answers too.
+    if (r.path === '/login/oauth/access_token') return json({ access_token: 'new-access-value', refresh_token: 'new-refresh-value', expires_in: 28800, refresh_token_expires_in: 15897600 })
     if (r.path === '/user') return json(user)
     if (r.path === '/user/installations') return json({ installations: [{ account: { login: repo.fullName.split('/')[0] }, permissions: { issues: 'write' } }] })
     if (r.path === `/repositories/${repo.id}`) return json(repoShape())

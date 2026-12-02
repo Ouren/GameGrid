@@ -569,6 +569,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     if (op === 'issue.update') {
       const u = req.args as WriteArgs<'issue.update'>
       if (u.fields?.length) throw stop('invalid') // Issue Field values are not built yet
+      if (callsFor(req).length === 0) throw stop('invalid') // nothing to send
       current = snapshotOf(u, issue!)
       if (!matchesSnapshot(u, (req.expected as { snapshot: IssueSnapshot }).snapshot, current)) throw new Stop({ kind: 'conflict', current })
       if (typeof u.milestone === 'number') milestoneTitle = await milestoneTitleOf(accountId, token, repo.full_name, u.milestone)
@@ -744,6 +745,8 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     }
     job.sending = true
     let token = auth.session.accessToken
+    // Whoever reads back after a mid-update renewal must use the renewed token.
+    let reader: Auth = auth
     const fetchCall = (p: (typeof planned)[number]) =>
       exchange(exchangeDeps, p.url.href, { method: p.c.method, headers: { ...headers(token), ...(p.body ? { 'Content-Type': 'application/json' } : {}) }, body: p.body })
 
@@ -765,28 +768,29 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
           const refreshed = await port.refresh(req.accountId, token)
           const session = refreshed === 'ok' ? await port.session(req.accountId) : null
           if (!session || !auth.session.sameSignIn()) {
-            outcome = await afterLost(req, auth, repo.full_name)
+            outcome = await afterLost(req, reader, repo.full_name)
             break
           }
           token = session.accessToken
+          reader = { ...auth, session }
           res = await fetchCall(p)
         }
-        if (res.phase === 'not_sent') outcome = i === 0 ? notSent('offline') : await afterLost(req, auth, repo.full_name)
-        else if (res.phase === 'unknown') outcome = await afterLost(req, auth, repo.full_name)
+        if (res.phase === 'not_sent') outcome = i === 0 ? notSent('offline') : await afterLost(req, reader, repo.full_name)
+        else if (res.phase === 'unknown') outcome = await afterLost(req, reader, repo.full_name)
         else if (res.status >= 200 && res.status < 300) lastText = res.text
         // A label already gone is what was asked, whichever call it is.
         else if (res.status === 404 && p.c.goneIsDone) {
           // nothing to do: the next call goes on
         }
-        else if (i === 0) outcome = await answered(req, auth, repo.full_name, current, res)
+        else if (i === 0) outcome = await answered(req, reader, repo.full_name, current, res)
         else {
           const until = limitedUntil(res.status, res.headers, res.text)
           if (until !== undefined) rateLimited(req.accountId, until)
           // Anything but a success after the first call is unknown: something landed.
-          outcome = await afterLost(req, auth, repo.full_name)
+          outcome = await afterLost(req, reader, repo.full_name)
         }
       }
-      outcome ??= { kind: 'sent', applied: await readBack(req, auth, repo.full_name, lastText), before: current }
+      outcome ??= { kind: 'sent', applied: await readBack(req, reader, repo.full_name, lastText), before: current }
     } catch (e) {
       if (e instanceof Unauthorized && !job.sending) throw e
       outcome = { kind: 'unknown' } // once a fetch has started, never "not sent" by accident
