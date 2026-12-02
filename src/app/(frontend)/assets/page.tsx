@@ -3,7 +3,9 @@ import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
 
-import { Hint, PageHeader } from '@/components/app/PageHeader'
+import { EmptyState } from '@/components/app/EmptyState'
+import { FileThumb, firstFileId } from '@/components/app/FileThumb'
+import { PageHeader } from '@/components/app/PageHeader'
 import { currentProjectId } from '@/components/app/serverHelpers'
 import config from '@/payload.config'
 
@@ -19,11 +21,14 @@ export default async function AssetsPage() {
     <>
       <PageHeader icon="asset" title="Assets" hint="The assets of the current project. An asset collects files into numbered versions that can be reviewed." />
       {res.docs.length === 0 ? (
-        <Hint>No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</Hint>
+        <EmptyState icon="asset">No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</EmptyState>
       ) : (
         <Table aria-label="Assets" data-testid="assets-table">
           <TableThead>
             <TableTr>
+              <TableTh scope="col" w={52}>
+                Preview
+              </TableTh>
               <TableTh scope="col">Name</TableTh>
               <TableTh scope="col">Type</TableTh>
               <TableTh scope="col">Status</TableTh>
@@ -33,6 +38,9 @@ export default async function AssetsPage() {
           <TableTbody>
             {res.docs.map((a) => (
               <TableTr key={a.id} data-testid="asset-row" data-asset-id={a.id}>
+                <TableTd>
+                  <FileThumb id={firstFileId(a.files)} />
+                </TableTd>
                 <TableTd>
                   <Link className="gg-link" href={`/assets/${a.id}`} data-testid="asset-link">
                     {a.name}

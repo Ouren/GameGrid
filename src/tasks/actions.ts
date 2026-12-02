@@ -85,7 +85,7 @@ export async function createReviewTask(
 export async function openTasksForVersion(payload: Payload, versionId: number, req?: PayloadRequest): Promise<number[]> {
   const res = await payload.find({
     collection: 'tasks',
-    where: { and: [{ version: { equals: versionId } }, { status: { not_equals: 'done' } }] },
+    where: { and: [{ version: { equals: versionId } }, { status: { not_in: ['done', 'cancelled'] } }] },
     limit: 0,
     pagination: false,
     depth: 0,

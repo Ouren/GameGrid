@@ -1,4 +1,47 @@
-# Morning report (lead, overnight 2026-11-25)
+# Morning report (lead): newest first
+
+## Night of 2026-11-27 (you said "continue", then went to bed)
+
+**Stopped (spend limit):** Task Tracking hit the account's monthly spend limit ("weekly limit resets Nov 30, 6am America/Chicago"). Where it stopped: v1/github-two-way at b0adf3b (not pushed). The two-way design is NOT yet approved; my last verification asked for these checker fixes:
+- narrow the race window to after main's own read, and hold a change made before it;
+- a GitHub-side recovery-copy invariant;
+- the mutation tests committed;
+- T24 run through run();
+- set coverage assertions.
+File IO signed off the schema (e0faaf9 + 13000f5). Nothing is running.
+
+**Your decisions this morning (3):**
+1. **Does 1.0 wait for two-way GitHub sync?** Task Tracking's estimate is 8–10 weeks for everything (writes, comments, assignees, Projects, offline polish), or about 3 weeks for issue writes alone. Its recommendation, which I share: ship 1.0 with GitHub read-only, and bring two-way issues and assignees in 1.1.
+2. **GitHub Projects owned by a personal account can't be synced.** GitHub doesn't let Apps reach them; confirmed against GitHub's docs. A board you want synced must belong to a GitHub organisation.
+3. **When two-way sync starts, change your GitHub App's permissions:** Issues read and write, plus organisation Projects read and write. Each installation has to approve the change.
+
+**For you to try:** a fresh installer built from `main` 91b4624 is at `release/installer/GameGrid-Setup-0.1.0.exe`. Every bug you found in your test install is fixed in it:
+- Check now reports its real result;
+- a folder whose root is a git repo shows on Sources;
+- the Overview counts refresh after a scan;
+- the log is plain text.
+
+To finish the GitHub smoke test, add a folder that's a git repo, link it to its GitHub repo on Sources, then link one issue to a task.
+
+**Pushed tonight, each after a green full gate:**
+- **fdceb3e:** writes on a background thread. The 50k first naming pass takes 4.9 s, with a worst freeze of 31–38 ms (it was 8–18 s). A broken writer now stops start-up with the real reason.
+- **3ee3d91:** a clean quit. Waiting preference changes are saved, the server finishes its writes and closes the database, and a packaged quit during writes exits cleanly.
+- **e892058:** git repos found at a folder's root, with history reading cached, faster and capped in memory.
+- **39805f8:** Check now reports its result.
+- **7816898 + c8dc8da:** faster checks. A merge now runs only the tests that matter, and a full gate takes 13.8 min instead of 15.5. Two test shortcuts were rejected after fault injection showed they missed real regressions.
+- **91b4624:** the Overview refresh and log fixes.
+
+**Two-way GitHub sync (design, not shipped):**
+- The design is on revision 5, after four independent reviews found real data-loss cases. Each was fixed by moving to an explicit per-field sync state.
+- A model checker explores about 380,000 event sequences against the sync rules; a review of the checker asked for it to be strengthened, which is in progress.
+- Code that doesn't write to GitHub has started on `v1/github-two-way`. Nothing writes to GitHub yet.
+
+**Not done or not verified:**
+- The hands-on fly-camera checks are moved to after 1.0, as you asked.
+- TrenchBroom Standard-map alignment still needs your test maps, or ships with "approximate alignment".
+- Release prep (version 1.0.0, CHANGELOG, README, docs pass, final security review) hasn't started; it waits on your answer to decision 1.
+
+## Night of 2026-11-25
 
 The lead keeps this file up to date during the night. The newest state is at the top.
 

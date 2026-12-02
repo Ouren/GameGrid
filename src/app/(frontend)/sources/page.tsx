@@ -1,13 +1,15 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Title } from '@mantine/core'
 import { getPayload } from 'payload'
 import React from 'react'
 
 import { AddSourceForm } from '@/components/app/AddSourceForm'
+import { EmptyState } from '@/components/app/EmptyState'
 import { GithubSignInState } from '@/components/app/GithubSignInState'
 import { GitRepos } from '@/components/app/GitRepos'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { currentProject } from '@/components/app/serverHelpers'
+import { ShortPath } from '@/components/app/ShortPath'
 import { SourceProject } from '@/components/app/SourceProject'
 import config from '@/payload.config'
 import { currentOs } from '@/storage/paths'
@@ -30,7 +32,7 @@ export default async function SourcesPage() {
       <PageHeader icon="source" title="Sources" hint="The folders on this computer that GameGrid watches and indexes, and the Git repositories it knows about." />
       {sources.docs.length === 0 ? (
         <div style={{ marginBottom: 24 }}>
-          <Text>No folders yet.</Text>
+          <EmptyState icon="source">No folders yet.</EmptyState>
           <Hint>Use the Add folder form below. Its files are then indexed and shown on the Files page.</Hint>
         </div>
       ) : (
@@ -50,7 +52,7 @@ export default async function SourcesPage() {
               return (
                 <TableTr key={s.id} data-testid="source-row">
                   <TableTd>{s.name}</TableTd>
-                  <TableTd>{maps[os] ?? 'not set for this OS'}</TableTd>
+                  <TableTd>{maps[os] ? <ShortPath path={maps[os]} /> : 'not set for this OS'}</TableTd>
                   <TableTd>
                     <SourceProject sourceId={String(s.id)} sourceName={s.name} projectId={projectOf(s.project)} projects={projects} />
                   </TableTd>

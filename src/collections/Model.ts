@@ -173,10 +173,15 @@ export const Tasks: CollectionConfig = {
     { name: 'descriptionText', type: 'textarea', admin: { hidden: true }, access: { create: () => false, update: () => false } },
     // Free text from before assignees existed. Read-only from now on.
     { name: 'owner', type: 'text', label: 'Owner (text)', admin: { readOnly: true }, access: { create: () => false, update: () => false } },
-    { name: 'status', type: 'select', options: ['todo', 'in-progress', 'blocked', 'done'], defaultValue: 'todo', required: true },
+    // 'cancelled': closed without being done (a linked issue closed as not planned).
+    { name: 'status', type: 'select', options: ['todo', 'in-progress', 'blocked', 'done', 'cancelled'], defaultValue: 'todo', required: true },
     { name: 'priority', type: 'select', options: ['none', 'low', 'medium', 'high', 'urgent'], defaultValue: 'none', required: true },
     /** A calendar day, YYYY-MM-DD. */
     { name: 'dueDate', type: 'text', validate: optionalDay },
+    /** When work begins: a calendar day, YYYY-MM-DD. */
+    { name: 'startDate', type: 'text', validate: optionalDay },
+    /** Relative effort, a short word (a linked issue's Effort field option, when there is one). */
+    { name: 'effort', type: 'text', validate: (v: unknown) => v === null || v === undefined || v === '' || (typeof v === 'string' && v.trim().length <= 100 && !/[\r\n]/.test(v)) || 'must be one line of at most 100 characters' },
     { name: 'assignees', type: 'relationship', relationTo: 'profiles', hasMany: true, maxRows: TASK_LIMITS.assignees },
     { name: 'labels', type: 'relationship', relationTo: 'task-labels', hasMany: true, maxRows: TASK_LIMITS.labels },
     { name: 'milestone', type: 'relationship', relationTo: 'milestones', index: true },

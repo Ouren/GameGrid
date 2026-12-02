@@ -31,6 +31,6 @@ export function TypeIcon({ type, size = 16 }: { type: string; size?: number }) {
   const group = typeGroup(type)
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a small bundled static icon; next/image adds nothing here
-    <img src={GROUPS[group].src} alt="" aria-hidden="true" width={size} height={size} data-testid="type-icon" data-group={group} style={{ width: size, height: size, borderRadius: 3, flex: `0 0 ${size}px`, display: 'inline-block', verticalAlign: 'middle' }} />
+    <img src={GROUPS[group].src} alt="" aria-hidden="true" width={size} height={size} data-testid="type-icon" data-group={group} className="gg-icon" style={{ width: size, height: size, flex: `0 0 ${size}px`, display: 'inline-block', verticalAlign: 'middle' }} />
   )
 }

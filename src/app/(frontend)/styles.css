@@ -77,7 +77,9 @@ body {
   width: 6px;
   min-width: 6px;
   align-self: stretch;
-  background: var(--mantine-color-default-border);
+  /* Drawn as a hairline; the whole 6px can be grabbed. */
+  /* At least 3:1 against the panel and the page beside it. */
+  background: linear-gradient(to right, transparent 2px, var(--gg-handle) 2px 3px, transparent 3px);
   position: relative;
 }
 
@@ -149,16 +151,727 @@ body {
   outline-offset: 2px;
 }
 
+/* ---- Surfaces ------------------------------------------------------------------------------- */
+/* Three levels: the page, the side panels, and raised cards (tables, boxes, dialogs). The doubled :root
+   wins over the variables Mantine writes at run time. Text colours here are at least 4.5:1 on all three. */
+:root:root[data-mantine-color-scheme='light'] {
+  --mantine-color-body: #f4f5f8;
+  --mantine-color-dimmed: #545c6b;
+  --mantine-color-default-border: #d7dbe3;
+  --gg-panel: #ffffff;
+  --gg-card: #ffffff;
+  --gg-handle: #7c8391;
+}
+
+:root:root[data-mantine-color-scheme='dark'] {
+  --mantine-color-body: var(--mantine-color-dark-7);
+  --mantine-color-dimmed: #a6afbf;
+  --mantine-color-default-border: var(--mantine-color-dark-4);
+  --gg-panel: var(--mantine-color-dark-8);
+  --gg-card: #1e2330;
+  --gg-handle: #6b7488;
+}
+
+/* In a narrow window the row with the sidebar's button stands above the page; full-height pages take the
+   rest of the window. */
+@media (max-width: 1279.98px) {
+  :root {
+    --gg-drawer-row: 34px;
+  }
+}
+
+.gg-side {
+  background: var(--gg-panel);
+}
+
+main .mantine-Table-table,
+:where(main) :where(table:not([class])),
+main .mantine-Paper-root,
+.mantine-Modal-content,
+.mantine-Modal-header,
+.mantine-Drawer-content,
+.mantine-Drawer-header {
+  background-color: var(--gg-card);
+}
+
+main .mantine-Table-table,
+:where(main) :where(table:not([class])) {
+  box-shadow: 0 0 0 1px var(--mantine-color-default-border);
+  /* Sizes, counts and dates line up in their columns. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Shared building blocks (visual plan, phase 3) ------------------------------------------ */
+
+/* Data table: a quiet caption-style header that stays in view while the page scrolls, and numbers
+   that line up on the right. A cell or heading with class gg-num holds a number, size or date. */
+main .mantine-Table-thead .mantine-Table-th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--gg-panel);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--mantine-color-dimmed);
+  white-space: nowrap;
+}
+
+main .mantine-Table-td,
+main .mantine-Table-th {
+  padding-block: 8px;
+}
+
+.gg-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Status chip: one quiet style for review, publish, task, source and tag states. The word and glyph
+   carry the meaning, the tint only supports it. */
+.mantine-Badge-root {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Empty state: an icon, one sentence, at most one action, centred in a quiet card. */
+.gg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 520px;
+  margin: 24px auto;
+  padding: 24px 20px;
+  text-align: center;
+  background: var(--gg-card);
+  border: 1px dashed var(--mantine-color-default-border);
+  border-radius: 8px;
+}
+
+.gg-empty-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.gg-empty-action {
+  margin-top: 4px;
+}
+
+/* The checkerboard behind pictures that may be transparent: pale in the light theme, dark in the dark one. */
+.gg-checker {
+  background: repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 50% / 16px 16px;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-checker {
+  background: repeating-conic-gradient(#2c3345 0% 25%, #1f2431 0% 50%) 50% / 16px 16px;
+}
+
+/* Settings: a menu of groups on the left that stays in view, and the page in groups of cards on the right. */
+.gg-settings {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+
+.gg-settings-nav {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - var(--gg-chrome, 32px));
+  overflow-y: auto;
+  padding: 4px 0 16px;
+}
+
+.gg-settings-navgroup + .gg-settings-navgroup {
+  margin-top: 14px;
+}
+
+.gg-settings-navgroup ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gg-settings-navhead {
+  display: block;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
+  text-decoration: none;
+}
+
+.gg-settings-navhead-on {
+  color: var(--mantine-color-text);
+  background: var(--mantine-color-default-hover);
+}
+
+.gg-settings-navlink {
+  display: block;
+  padding: 4px 10px 4px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--mantine-color-text);
+  text-decoration: none;
+}
+
+.gg-settings-navlink:hover,
+.gg-settings-navhead:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.gg-set-group {
+  scroll-margin-top: 8px;
+}
+
+.gg-set-grouphead h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.gg-set-grouphead p {
+  margin: 2px 0 12px;
+  font-size: 13px;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-set-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Each section is a card. */
+.gg-set-cards > section {
+  padding: 16px 18px;
+  background: var(--gg-card);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+}
+
+:where(main) [id^='h-'] {
+  scroll-margin-top: 16px;
+}
+
+/* In a narrow window the menu goes above the page, as a wrapped row. */
+@media (max-width: 900px) {
+  .gg-settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .gg-settings-nav {
+    position: static;
+    max-height: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+
+  .gg-settings-navgroup + .gg-settings-navgroup {
+    margin-top: 0;
+  }
+
+  .gg-settings-navgroup ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+
+/* A small file preview on a quiet tile (Assets and Versions). */
+.gg-thumb {
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  vertical-align: middle;
+  background: var(--mantine-color-default-hover);
+  border-radius: 4px;
+}
+
+.gg-thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* ---- Task page: sync state of fields and the floating Send button ---------------------------- */
+:root[data-mantine-color-scheme='light'] {
+  --gg-warn: #9a3412;
+  --gg-warn-bg: #fff1e6;
+  --gg-warn-bd: #f4b183;
+  --gg-bad: #b42318;
+  --gg-bad-bg: #fdecea;
+  --gg-bad-bd: #f1a49c;
+  --gg-ok: #17663a;
+  --gg-ok-bg: #e6f5ec;
+  --gg-tint: #e7edff;
+}
+
+:root[data-mantine-color-scheme='dark'] {
+  --gg-warn: #fdba74;
+  --gg-warn-bg: #3a2a1c;
+  --gg-warn-bd: #6b4a2a;
+  --gg-bad: #ff9b91;
+  --gg-bad-bg: #3a1f22;
+  --gg-bad-bd: #7a3a3f;
+  --gg-ok: #7ddba3;
+  --gg-ok-bg: #1c3326;
+  --gg-tint: #26304d;
+}
+
+/* The task page: the fields in a main column, and a Properties card beside it. */
+.gg-card {
+  padding: 14px 16px;
+  background: var(--gg-card);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+}
+
+.gg-taskpage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  align-items: start;
+}
+
+.gg-task-main {
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .gg-taskpage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.gg-task-syncline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+
+/* A link only a keyboard user sees: it appears when it takes the focus. */
+.gg-skip {
+  position: absolute;
+  left: 8px;
+  top: -40px;
+  z-index: 5;
+  padding: 6px 12px;
+  border: 2px solid var(--mantine-primary-color-filled);
+  border-radius: 6px;
+  background: var(--gg-card);
+  color: var(--mantine-color-text);
+}
+
+.gg-skip:focus {
+  top: 8px;
+}
+
+.gg-linkbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mantine-color-anchor);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.gg-fnote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-fnote-changed {
+  color: var(--gg-warn);
+  font-weight: 600;
+}
+
+.gg-fdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gg-warn);
+}
+
+/* A field edited here and not sent yet: its control is tinted. */
+.gg-field-changed :is(input, textarea, select, .mantine-Input-input) {
+  border-color: var(--gg-warn-bd);
+  background: var(--gg-warn-bg);
+}
+
+.gg-fconflict {
+  margin-top: 6px;
+}
+
+.gg-fboth {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.gg-fboth > div {
+  padding: 6px 8px;
+  border: 1px solid var(--gg-bad-bd);
+  border-radius: 6px;
+  background: var(--gg-bad-bg);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.gg-fboth b {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gg-bad);
+}
+
+.gg-fbtns {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.gg-minibtn {
+  padding: 3px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 6px;
+  background: var(--gg-card);
+  color: var(--mantine-color-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gg-minibtn-primary {
+  border-color: transparent;
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-contrast);
+}
+
+/* The floating Send button: sticky at the bottom of the scrolling pane, so it is always in view and stays
+   the last tab stop of the page. */
+.gg-send-dock {
+  position: sticky;
+  bottom: 16px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  margin: 16px 0 0 auto;
+}
+
+.gg-send-summary {
+  max-width: 340px;
+  padding: 8px 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+  background: var(--gg-card);
+  box-shadow: 0 6px 24px rgba(20, 30, 60, 0.18);
+  font-size: 12px;
+}
+
+.gg-send-summary b {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.gg-send-notice {
+  max-width: 340px;
+  padding: 6px 10px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+  background: var(--gg-card);
+  text-align: right;
+}
+
+.gg-send-summary-bad {
+  border-color: var(--gg-bad-bd);
+}
+
+.gg-send-summary-bad b {
+  color: var(--gg-bad);
+}
+
+.gg-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-contrast);
+  box-shadow: 0 6px 24px rgba(20, 30, 60, 0.18);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gg-send-n {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  font-size: 12px;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-send-n {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.gg-send[aria-disabled='true'] {
+  cursor: default;
+}
+
+.gg-send-idle {
+  border-color: var(--mantine-color-default-border);
+  background: var(--gg-card);
+  color: var(--mantine-color-dimmed);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.gg-send-offline {
+  border-color: var(--gg-warn-bd);
+  background: var(--gg-warn-bg);
+  color: var(--gg-warn);
+}
+
+.gg-send-sending {
+  border-color: var(--mantine-color-default-border);
+  background: var(--gg-tint);
+  color: var(--mantine-color-text);
+}
+
+.gg-send-conflict {
+  border-color: var(--gg-bad-bd);
+  background: var(--gg-bad-bg);
+  color: var(--gg-bad);
+}
+
+/* Inside a card the grouped controls need no box of their own. */
+.gg-card fieldset {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+.gg-card legend {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.gg-send-failed {
+  border-color: var(--gg-bad-bd);
+  background: var(--gg-card);
+  color: var(--gg-bad);
+}
+
+.gg-send-sent {
+  background: var(--gg-ok-bg);
+  color: var(--gg-ok);
+}
+
+.gg-send-spin {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gg-send-spin {
+    animation: gg-spin 0.9s linear infinite;
+  }
+}
+
+@keyframes gg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .gg-send,
+  .gg-send-summary,
+  .gg-minibtn {
+    border-color: ButtonText;
+  }
+}
+
+/* Number tiles (Overview): the count above its label. The label stays first in the page's text, so a screen
+   reader says "Overdue: 1". */
+.gg-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.gg-tile {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 6px;
+  background: var(--gg-panel);
+}
+
+.gg-tile-label {
+  font-size: 12px;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-tile-count {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-mantine-color-scheme='light'] .gg-tile-alert .gg-tile-count {
+  color: #b42318;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-tile-alert .gg-tile-count {
+  color: #ff9b91;
+}
+
+/* Due dates: overdue and due-soon stand out. The words "Overdue" and "Due soon" are always in the text. */
+.gg-due-overdue,
+.gg-due-soon {
+  font-weight: 600;
+}
+
+:root[data-mantine-color-scheme='light'] .gg-due-overdue {
+  color: #b42318;
+}
+
+:root[data-mantine-color-scheme='light'] .gg-due-soon {
+  color: #9a3412;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-due-overdue {
+  color: #ff9b91;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-due-soon {
+  color: #fdba74;
+}
+
+/* A long path is cut in the middle: its start shrinks with an ellipsis, its last two parts stay. */
+.gg-path {
+  display: flex;
+  max-width: 460px;
+  min-width: 0;
+}
+
+.gg-path-head {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gg-path-tail {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* A destructive action reads as red text, set apart from the buttons beside it. */
+.gg-danger {
+  color: var(--mantine-color-red-text);
+}
+
 /* ---- Shared look (UX pass) ------------------------------------------------------------------ */
 .gg-icon {
   display: inline-block;
   vertical-align: middle;
+}
+
+/* Each icon file is a white shape on a black square. Blending drops the square without changing or
+   inlining the file: on dark, "screen" makes black disappear; on light, the inverted picture's white does
+   under "multiply". */
+:root[data-mantine-color-scheme='light'] .gg-icon {
+  filter: invert(1);
+  mix-blend-mode: multiply;
+  opacity: 0.72;
+}
+
+:root[data-mantine-color-scheme='dark'] .gg-icon {
+  mix-blend-mode: screen;
+  opacity: 0.72;
+}
+
+:root[data-mantine-color-scheme] [aria-current='page'] .gg-icon {
+  opacity: 1;
+}
+
+/* The 3D viewport's controls sit on a dark overlay in both themes: their icons are drawn as the files are. */
+:root[data-mantine-color-scheme] [class*='gg-vp'] .gg-icon {
+  filter: none;
+  mix-blend-mode: normal;
+  opacity: 1;
   border-radius: 4px;
+}
+
+/* Windows contrast themes choose the backgrounds, so blending can make an icon vanish: draw the files as
+   they are, white on black, which shows on any background. */
+@media (forced-colors: active) {
+  :root:root[data-mantine-color-scheme] .gg-icon {
+    filter: none;
+    mix-blend-mode: normal;
+    opacity: 1;
+  }
+}
+
+/* ---- Sidebar -------------------------------------------------------------------------------- */
+.gg-navgroup {
+  margin-top: 12px;
+}
+
+.gg-navlabel {
+  padding: 0 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-dimmed);
+}
+
+.gg-navlink {
+  border-radius: 6px;
+  min-height: 32px;
+  padding-block: 5px;
 }
 
 .gg-page-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
@@ -173,15 +886,16 @@ body {
 
 .gg-page-header h1 {
   margin: 0;
-  font-size: 1.6rem;
+  font-size: 22px;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
 .gg-page-hint {
-  margin: 4px 0 0;
-  max-width: 75ch;
-  line-height: 1.5;
+  margin: 2px 0 0;
+  max-width: 90ch;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--mantine-color-dimmed);
 }
 
@@ -214,7 +928,7 @@ body {
   min-height: 30px;
   padding: 4px 10px;
   color: var(--mantine-color-text);
-  background: var(--mantine-color-body);
+  background: var(--mantine-color-default);
   border: 1px solid var(--mantine-color-default-border);
   border-radius: 6px;
 }

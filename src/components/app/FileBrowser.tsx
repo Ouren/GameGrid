@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Group, NativeSelect, SegmentedControl, Stack, Switch, Text, TextInput } from '@mantine/core'
+import { Button, Group, NativeSelect, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { useDebouncedValue, useElementSize } from '@mantine/hooks'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import Link from 'next/link'
@@ -34,7 +34,7 @@ type Row = BrowserPage['rows'][number]
 const PAGE = 60
 const SORT_LABELS: Record<(typeof SORT_KEYS)[number], string> = { name: 'Name', relPath: 'Path', size: 'Size', assetType: 'Type', mtimeMs: 'Modified' }
 const ROW_H = { compact: 28, comfortable: 36, spacious: 44 } as const
-const LIST_COLS = '24px 28px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(160px,3fr)'
+const LIST_COLS = '24px 36px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(240px,3fr)'
 /** Space at both sides of the header and every row, so checkboxes and group arrows do not touch the list's edge. */
 const EDGE = { paddingInline: 10, boxSizing: 'border-box' } as const
 const CHECK_STYLE: React.CSSProperties = { width: 20, height: 20, margin: 2, cursor: 'pointer' }
@@ -348,7 +348,7 @@ export function FileBrowser() {
     const outline = isActive ? '2px solid var(--mantine-primary-color-filled)' : '2px solid transparent'
     if (card) {
       return (
-        <div key={r.id} role="gridcell" data-testid="file-row" data-file-id={r.id} {...common} style={{ width: thumb + 8, outline, borderRadius: 6, padding: 4 }}>
+        <div key={r.id} role="gridcell" data-testid="file-row" data-file-id={r.id} {...common} style={{ width: thumb + 8, outline, borderRadius: 6, padding: 4, background: 'var(--gg-card)', border: '1px solid var(--mantine-color-default-border)', boxSizing: 'content-box' }}>
           <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
             <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
             <span className="gg-sr">Select</span>
@@ -383,7 +383,7 @@ export function FileBrowser() {
           <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
         </span>
         <span role="gridcell">
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(24, rowH - 4)} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(32, rowH - 4)} />
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1}>
@@ -521,7 +521,11 @@ export function FileBrowser() {
             </Button>
           </>
         ) : null}
-        <Switch label="Folders" checked={fb.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
+        <Tip label={fb.showTree ? 'Hide the folder tree' : 'Show the folder tree'}>
+          <Button variant={fb.showTree ? 'light' : 'default'} aria-pressed={fb.showTree} data-testid="files-folders-toggle" onClick={() => set('fileBrowser', { showTree: !fb.showTree })}>
+            Folders
+          </Button>
+        </Tip>
         <SavedViews
           views={fileViews(fb.savedViews)}
           otherCount={taskViews(fb.savedViews).length}

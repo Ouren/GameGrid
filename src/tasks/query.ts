@@ -73,7 +73,7 @@ function positive(c: TaskFilterClause, ctx: TaskFilterContext): SQL {
       return c.value === 'none' ? sql`t.milestone_id IS NULL` : sql`coalesce(t.milestone_id = ${Number(c.value)}, 0)`
     case 'due':
       if (c.value === 'none') return sql`t.due_date IS NULL`
-      if (c.value === 'overdue') return sql`coalesce(t.due_date < ${ctx.today} AND t.status != 'done', 0)`
+      if (c.value === 'overdue') return sql`coalesce(t.due_date < ${ctx.today} AND t.status NOT IN ('done', 'cancelled'), 0)`
       if (c.value === 'this-week') return sql`coalesce(t.due_date >= ${ctx.today} AND t.due_date <= ${addDays(ctx.today, DUE_SOON_DAYS)}, 0)`
       return sql`coalesce(t.due_date = ${c.value}, 0)`
     case 'linked': {
@@ -376,7 +376,8 @@ export async function myTasks(payload: Payload, profile: number, today: string, 
   )
   await pause()
   const soonEnd = addDays(today, DUE_SOON_DAYS)
-  const open = rows.filter((r) => r.status !== 'done')
+  // Done and cancelled work is over.
+  const open = rows.filter((r) => r.status !== 'done' && r.status !== 'cancelled')
   const lists = {
     open,
     dueSoon: open.filter((r) => r.due_date !== null && r.due_date >= today && r.due_date <= soonEnd),
@@ -409,8 +410,10 @@ export async function milestoneProgress(payload: Payload, milestoneId: number, t
     sql`SELECT t.id, t.status, t.due_date FROM ${T.tasks} t WHERE t.milestone_id = ${milestoneId} ORDER BY coalesce(t.due_date, '9999-12-31~'), t.id`,
   )
   await pause()
-  const overdueRows = tasks.filter((t) => t.status !== 'done' && t.due_date !== null && t.due_date < today)
+  const overdueRows = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled' && t.due_date !== null && t.due_date < today)
   const overdue: TaskBucket = { count: overdueRows.length, tasks: await hydrate(payload, overdueRows.slice(0, MY_TASKS_PER_BUCKET).map((t) => t.id)) }
   const done = tasks.filter((t) => t.status === 'done').length
-  return { id: m.id, title: m.title, project: m.project_id, dueOn: m.due_on, state: m.state, total: tasks.length, done, overdue }
+  // A cancelled task is no part of the milestone's work.
+  const total = tasks.filter((t) => t.status !== 'cancelled').length
+  return { id: m.id, title: m.title, project: m.project_id, dueOn: m.due_on, state: m.state, total, done, overdue }
 }

@@ -7,7 +7,8 @@ import { bundlesDir } from './third-party-notices.mjs'
 
 const { metafile } = await build({
   metafile: true,
-  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts' },
+  // github-content.worker: main's content check on a GitHub write, run off its event loop.
+  entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts', 'github-content.worker': 'src/jobs/workers/githubContent.worker.ts', 'confirm-preload': 'electron/confirm-preload.ts' },
   outdir: 'dist-electron',
   outExtension: { '.js': '.cjs' },
   bundle: true,
@@ -18,6 +19,8 @@ const { metafile } = await build({
   sourcemap: true,
   logLevel: 'info',
 })
+// The GitHub confirmation window's page: static files, loaded from beside main.cjs.
+fs.cpSync('electron/confirm', 'dist-electron/confirm', { recursive: true })
 // Which packages went in, for the third-party notices.
 fs.mkdirSync(bundlesDir(process.cwd()), { recursive: true })
 fs.writeFileSync(path.join(bundlesDir(process.cwd()), 'electron.json'), JSON.stringify(metafile))

@@ -6,7 +6,7 @@ import { GameIcon, type GameIconName } from './GameIcon'
 export function PageHeader({ icon, title, hint, children }: { icon: GameIconName; title: React.ReactNode; hint?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <header className="gg-page-header">
-      <GameIcon name={icon} size={40} />
+      <GameIcon name={icon} size={28} />
       <div className="gg-page-header-text">
         <h1>{title}</h1>
         {hint ? <p className="gg-page-hint">{hint}</p> : null}

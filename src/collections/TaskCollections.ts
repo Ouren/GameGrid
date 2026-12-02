@@ -138,8 +138,11 @@ export const TaskEvents: CollectionConfig = {
     // Any value: a status is a bare string, which the default JSON check refuses. Only the server writes.
     { name: 'from', type: 'json', validate: () => true },
     { name: 'to', type: 'json', validate: () => true },
-    /** Where the change came from. A synced change ('github') has no profile. */
-    { name: 'source', type: 'select', options: ['local', 'github'], defaultValue: 'local' },
+    /**
+     * Where the change came from. A synced change ('github') has no profile. 'sent': a recovery copy
+     * of the tracker's value a write replaced (design revision 7 §3.1), field 'remote:<field>'.
+     */
+    { name: 'source', type: 'select', options: ['local', 'github', 'sent'], defaultValue: 'local' },
   ],
 }
 

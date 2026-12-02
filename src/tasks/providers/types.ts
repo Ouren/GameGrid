@@ -78,6 +78,8 @@ export interface RemoteItemData {
   stateReason: string | null
   title: string
   bodyMarkdown: string
+  /** The body was longer than GitHub's 65,536 characters and is stored cut: never edited from GameGrid (two-way design §2.4). */
+  bodyTruncated?: boolean
   labels: string[]
   assignees: string[]
   milestone: string | null
@@ -113,7 +115,41 @@ export interface RepoPage {
   more: boolean
 }
 
-export type GetResult = { item: RemoteItemData } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
+/**
+ * An issue's fields exactly as GitHub returned them: not cleaned or cut (a null body is ''). Only
+ * for a write's `expected`, which main compares with its own raw read (design §4). Never
+ * stored and never shown.
+ */
+/** An Issue Field the tracker defines (GitHub Issue Fields, on the repository's owner). */
+export interface IssueFieldDef {
+  id: number
+  name: string
+  type: 'text' | 'date' | 'single_select' | 'multi_select' | 'number'
+  /** Option names of a select field, in the tracker's order. */
+  options: string[]
+}
+
+/** One Issue Field's value on an issue: text, a number, a date (YYYY-MM-DD) or an option name. */
+export interface IssueFieldValue {
+  name: string
+  type: IssueFieldDef['type']
+  value: string | number | null
+}
+
+export interface RawIssueFields {
+  title: string
+  body: string
+  state: 'open' | 'closed'
+  stateReason: string | null
+  labels: string[]
+  assignees: string[]
+  /** The milestone's title, or null. */
+  milestone?: string | null
+  /** Issue Field values by field id, as read with the issue (when read). */
+  fields?: Record<string, string | number | null>
+}
+
+export type GetResult = { item: RemoteItemData; raw?: RawIssueFields } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
 
 export interface RemoteRepo {
   fullName: string
@@ -122,6 +158,91 @@ export interface RemoteRepo {
 
 /** movedToId: GitHub's redirect for a renamed repo names its id (/repositories/{id}), not its new name. */
 export type RepoResolution = { repo: RemoteRepo } | { movedTo: string } | { movedToId: number } | { missing: true }
+
+// ---- writes: tracker-neutral (docs/integrations/adding-a-tracker.md) -------------------------------------
+
+/** What a write targets: the account, the container (a repo) and, for an update, the item. */
+export interface WriteTarget {
+  accountId: string
+  repo: string
+  repoId: number
+  number?: number
+}
+
+/** Why a write was not sent: one closed list, the same for every tracker. */
+export const TRACKER_NOT_SENT = [
+  'offline',
+  'signed-out',
+  'stopped',
+  'no-grant',
+  'no-permission',
+  'not-found',
+  'moved',
+  'locked',
+  'label-gone',
+  'invalid',
+  'cancelled',
+  'expired',
+  'busy',
+  'rate-limited',
+  // GameGrid's own refusal, never main's: the tracker's description is longer than the mirror keeps whole.
+  'too-long',
+] as const
+/** The mirror keeps at most this many characters of a description; a longer one is stored cut, and flagged. */
+export const MIRROR_BODY_MAX = 65_536
+export type TrackerNotSentReason = (typeof TRACKER_NOT_SENT)[number]
+
+/**
+ * A write's outcome. `current` is the tracker's value in the edit's own terms: text for a title or
+ * description, { state, stateReason } for a state, present or not for one label or assignee. `before`
+ * is the tracker's replaced value as it gave it, kept opaque for the change log.
+ */
+/**
+ * Every unsent change of one linked item, sent together in one confirmation (the hybrid task's Send,
+ * docs/integrations/github-hybrid-tasks.md). Sets go as adds and removes; a milestone is one the
+ * tracker already has (`id`), or none.
+ */
+export interface TrackerChanges {
+  title?: string
+  body?: import('../../model/noteBody').NoteDoc | null
+  state?: { value: 'open' | 'closed'; reason?: 'completed' | 'not_planned' }
+  milestone?: { title: string; id: number } | null
+  labelsAdd: string[]
+  labelsRemove: string[]
+  assigneesAdd: string[]
+  assigneesRemove: string[]
+  /** Custom field values (GitHub Issue Fields): an option name, a date, text or a number; null clears it. */
+  fields?: { fieldId: number; value: string | number | null }[]
+}
+
+export type TrackerOutcome =
+  | { kind: 'saved'; before: unknown; number?: number }
+  | { kind: 'conflict'; current: unknown }
+  | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
+  | { kind: 'unknown'; current?: unknown }
+
+/**
+ * Writes to a tracker. Each call waits for the person's confirmation in Electron main's window, and is
+ * never resent by itself. `raw` is the item as the tracker returned it just before (TaskProvider.get):
+ * the write carries the changed fields' values from it, so a change since is refused as a conflict.
+ */
+export interface TaskWriter {
+  /**
+   * Whether `send` and `create` may carry custom field values. Off until the tracker's writes of them
+   * are proven: those fields are then held, never sent by surprise.
+   */
+  readonly customFields: boolean
+  /** Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked out from. */
+  send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields): Promise<TrackerOutcome>
+  create(
+    target: WriteTarget,
+    fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[]; custom?: { fieldId: number; value: string | number | null }[] },
+  ): Promise<TrackerOutcome>
+  requestGrant(accountId: string, repoIds: number[]): Promise<{ granted: boolean }>
+  revoke(accountId: string, repoId?: number): Promise<void>
+  /** A link to an item, or to the container's list of items (for "this may already exist"). */
+  issueUrl(repo: string, number?: number): string
+}
 
 /** A read-mode task provider (contract §3). Writes arrive in T3. */
 export interface TaskProvider {
@@ -134,4 +255,19 @@ export interface TaskProvider {
   listRepos(accountId: string): Promise<RemoteRepo[]>
   /** A repo by name: detects renames (a 301/307 points elsewhere). */
   resolveRepo(accountId: string, fullName: string): Promise<RepoResolution>
+  /** Issue writes (design revision 7, §2): who can see the repo, and whether the signed-in person can push. */
+  repoInfo?(accountId: string, fullName: string): Promise<{ visibility: 'public' | 'internal' | 'private'; push: boolean } | null>
+  /** The people GitHub lets be assigned in a repo (§1, T3c): logins only, at most `max`. */
+  assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
+  /** The repo's milestones (open and closed), for sending a task's milestone by title. */
+  milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
+  /**
+   * The signed-in person's own Issue Field definitions (a personal account's fields), or null when
+   * they can't be read (no permission, or not offered).
+   */
+  issueFieldDefs?(accountId: string): Promise<IssueFieldDef[] | null>
+  /** One issue's Issue Field values, by field id. Throws as other reads do. */
+  issueFieldValues?(accountId: string, fullName: string, number: number): Promise<Record<string, IssueFieldValue>>
+  /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */
+  appCanWriteIssues?(accountId: string): Promise<boolean | null>
 }

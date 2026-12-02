@@ -1,5 +1,7 @@
 # FBX plan (open question A11: ufbx WASM or Three.js FBXLoader in v1)
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/engine.md](../architecture/engine.md), [docs/architecture/analysis.md](../architecture/analysis.md), [docs/architecture/preview.md](../architecture/preview.md). Where they differ, the code and the architecture page win.
+
 Status: plan only, nothing built. Written after running the real pipeline on the owner's samples
 (`tests/int/samples.int.spec.ts`, run with `GG_SAMPLES_DIR`). Builds on `docs/areas/3d-files.md` §3.2
 (bone-count caveat) and §6 (hardening).

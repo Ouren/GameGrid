@@ -16,6 +16,8 @@ export interface MockIssue {
   labels?: string[]
   assignees?: string[]
   milestone?: string | null
+  /** Issue Field values by field id (GitHub Issue Fields). */
+  fields?: Record<string, string | number | null>
   pull?: boolean
   updated_at: string
   /** 'gone' answers 410, 'moved' answers 301 for this issue. */
@@ -28,6 +30,18 @@ export interface MockRepo {
   issues: MockIssue[]
   /** When set, /repos/<fullName>... answers 301 pointing here. */
   renamedTo?: string
+  /** For the fake writer (fakeGithubWriter.ts): the repo's labels (default: those used on its issues). */
+  labels?: string[]
+  /** For the fake writer: the repo's milestones. */
+  milestones?: { number: number; title: string }[]
+  /** For the fake writer: the signed-in person lacks push access, so labels, milestone and assignees are silently dropped (§6.1). */
+  noPush?: boolean
+  /** For the fake writer: logins that can be assigned (default: any). */
+  assignable?: string[]
+  /** Who can see the repo (default private). */
+  visibility?: 'public' | 'internal' | 'private'
+  /** For the fake writer: issue numbers whose conversation is locked. */
+  locked?: number[]
 }
 
 const API = 'https://api.github.com'
@@ -42,6 +56,8 @@ export class FakeGithubBroker implements GithubBrokerLike {
   /** The next responses to force, consumed first: a status with headers, or a thrown error kind. */
   forced: ((Partial<BrokerResponse> & { status: number }) | { throw: string })[] = []
   installations = [{ id: 7, repos: [] as string[] }]
+  /** The App's Issues permission, as GET /user/installations reports it. */
+  issuesPermission: 'read' | 'write' = 'write'
   /** Runs before each request is answered, e.g. to change things in the middle of a sync pass. */
   onRequest?: (path: string) => Promise<void> | void
   /** Optional delay per request, to make passes overlap in tests. */
@@ -118,10 +134,14 @@ export class FakeGithubBroker implements GithubBrokerLike {
     }
   }
 
+  /** The signed-in person's Issue Field definitions (GET /user/issue-fields); null answers 404. */
+  issueFields: { id: number; name: string; data_type: 'text' | 'date' | 'single_select' | 'multi_select' | 'number'; options?: { id: number; name: string }[] }[] | null = null
+
   private route(r: BrokerRequest): BrokerResponse {
     const url = new URL(API + r.path)
     const p = url.pathname
-    if (p === '/user/installations') return this.ok({ total_count: this.installations.length, installations: this.installations.map((i) => ({ id: i.id })) })
+    if (p === '/user/issue-fields') return this.issueFields ? this.ok(this.issueFields) : this.status(404)
+    if (p === '/user/installations') return this.ok({ total_count: this.installations.length, installations: this.installations.map((i) => ({ id: i.id, permissions: { issues: this.issuesPermission, metadata: 'read' } })) })
     let m = /^\/user\/installations\/(\d+)\/repositories$/.exec(p)
     if (m) {
       const id = Number(m[1])
@@ -137,7 +157,12 @@ export class FakeGithubBroker implements GithubBrokerLike {
     // As GitHub does: a renamed repo redirects to /repositories/{id}/..., not to its new name.
     if (repo.renamedTo) return this.status(301, { movedTo: `/repositories/${repo.id}${m[2] ?? ''}` })
     const rest = m[2] ?? ''
-    if (rest === '') return this.ok({ id: repo.id, full_name: repo.fullName })
+    if (rest === '') {
+      const visibility = repo.visibility ?? 'private'
+      return this.ok({ id: repo.id, full_name: repo.fullName, private: visibility !== 'public', visibility, permissions: { push: !repo.noPush } })
+    }
+    if (rest === '/assignees') return this.page(r.path, (repo.assignable ?? []).map((login) => ({ login })))
+    if (rest === '/milestones') return this.page(r.path, (repo.milestones ?? []).map((x) => ({ number: x.number, title: x.title })))
     if (rest === '/issues') {
       const since = url.searchParams.get('since')
       const list = repo.issues
@@ -146,6 +171,20 @@ export class FakeGithubBroker implements GithubBrokerLike {
         .map((i) => this.issueJson(repo, i))
       const base = r.path.replace(/[?&]page=\d+/, '')
       return this.page(r.path, list, JSON.stringify([base, list]), r.etag)
+    }
+    const values = /^\/issues\/(\d+)\/issue-field-values$/.exec(rest)
+    if (values) {
+      const issue = repo.issues.find((i) => i.number === Number(values[1]))
+      if (!issue) return this.status(404)
+      return this.ok(
+        Object.entries(issue.fields ?? {})
+          .filter(([, v]) => v !== null)
+          .map(([id, value]) => {
+            const def = (this.issueFields ?? []).find((d) => d.id === Number(id))
+            const select = def?.data_type === 'single_select' ? (def.options ?? []).find((o) => o.name === value) : undefined
+            return { issue_field_id: Number(id), issue_field_name: def?.name ?? '', node_id: `IFV_${id}`, data_type: def?.data_type ?? 'text', value, single_select_option: select ? { ...select, color: 'gray' } : null }
+          }),
+      )
     }
     m = /^\/issues\/(\d+)$/.exec(rest)
     if (m) {

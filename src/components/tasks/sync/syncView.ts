@@ -1,0 +1,215 @@
+/**
+ * What the task page needs to know about one task and its tracker, whichever tracker it is (GitHub today).
+ * Plain data and pure functions only, so server and client code can both use it and tests need no browser.
+ * The data side (one merged record per task, pending changes, conflicts) is Task Tracking's, served as
+ * TaskSyncView (src/tasks/sync/screenTypes.ts); this is the page's reading of it.
+ */
+import type { HeldWhy, HybridField, HybridFieldView } from '@/tasks/sync/screenTypes'
+
+/** The fields kept in step with the tracker, and the ones that never leave GameGrid. */
+export type FieldKey = HybridField | 'version' | 'project' | 'files'
+
+/** Words for each field, as the page and the confirmation name it. */
+export const FIELD_LABEL: Record<FieldKey, string> = {
+  title: 'Title',
+  description: 'Description',
+  status: 'Status',
+  labels: 'Labels',
+  assignees: 'Assignees',
+  milestone: 'Milestone',
+  priority: 'Priority',
+  startDate: 'Start date',
+  dueDate: 'Due date',
+  effort: 'Effort',
+  asset: 'Asset',
+  version: 'Version',
+  project: 'Project',
+  files: 'Linked files',
+}
+
+/**
+ * same: equal to the tracker. changed: edited here, not sent yet. conflict: the tracker changed it too.
+ * local: stays in GameGrid (GameGrid-only data, or a field the tracker has no place for), with `note` saying why.
+ */
+export type FieldState = 'same' | 'changed' | 'conflict' | 'local'
+
+/** One field's state. The texts are already readable ("To do", "12/04/2026"), never raw ids. */
+export interface FieldSync {
+  state: FieldState
+  /** For changed: what the tracker holds now, so the page can say "was: To do". */
+  was?: string
+  /** For a conflict: both values. */
+  mine?: string
+  theirs?: string
+  /** For local: why this field is not sent, when it matters. */
+  note?: HeldWhy
+}
+
+export type SendPhase = 'idle' | 'sending' | 'failed' | 'sent'
+
+export interface SendView {
+  /** The tracker's name for this task: "e2e-org/fields" for a linked task, or the repo it would be created in. */
+  tracker: string
+  /** Whether the task is linked to an issue. An unlinked task is "created" instead of "updated". */
+  linked: boolean
+  online: boolean
+  phase: SendPhase
+  /** Fields with changes that would be sent (for a create: everything the new issue will carry). */
+  pending: FieldKey[]
+  /** Fields in conflict: held back from a send until chosen. */
+  conflicts: FieldKey[]
+  /** For a failed send: the reason, in words. */
+  error?: string
+  /** How many changes the last good send carried, for the short "Sent" word. */
+  sentCount?: number
+  /** Why a send cannot go now, in words (not signed in, writing stopped...). Offline is only learned on Send. */
+  blocked?: string
+}
+
+export type SendKind = 'idle' | 'ready' | 'conflict' | 'create' | 'offline' | 'blocked' | 'sending' | 'failed' | 'sent'
+
+export interface SendButtonState {
+  kind: SendKind
+  /** The button's words. */
+  text: string
+  /** The count shown in the small badge, if any. */
+  badge: string | null
+  /** True when pressing it does nothing (it still can be reached by keyboard). */
+  inactive: boolean
+  /** A line above the button, when there is more to say (held-back conflict, the changed fields). */
+  summaryTitle: string | null
+  summary: string | null
+  /** True when the summary is about a conflict (drawn in red). */
+  summaryIsConflict: boolean
+  /** What a screen reader hears when the state changes. */
+  announce: string
+}
+
+// ---- from the tracker's view to the page ------------------------------------------------------------------
+
+const STATUS_WORDS: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled', open: 'Open' }
+const PRIORITY_WORDS: Record<string, string> = { none: 'No priority', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }
+
+const nameOf = (x: unknown): string => {
+  if (typeof x === 'string') return x
+  if (x && typeof x === 'object') {
+    const o = x as { name?: unknown; title?: unknown; login?: unknown }
+    if (typeof o.name === 'string') return o.name
+    if (typeof o.title === 'string') return o.title
+    if (typeof o.login === 'string') return o.login
+  }
+  return String(x)
+}
+
+/** A value for showing, in words. Text may be GitHub's: it is only ever drawn as React text. */
+export function valueText(field: HybridField, v: unknown): string {
+  if (Array.isArray(v)) {
+    if (!v.length) return 'none'
+    // A profile with no GitHub match stays local: say so.
+    return v.map((x) => (field === 'assignees' && x && typeof x === 'object' && (x as { login?: unknown }).login === null ? `${nameOf(x)} (no GitHub match)` : nameOf(x))).join(', ')
+  }
+  if (v === null || v === undefined || v === '') return field === 'description' || field === 'title' ? '(empty)' : 'none'
+  if (field === 'status') return STATUS_WORDS[String(v)] ?? String(v)
+  if (field === 'priority') return PRIORITY_WORDS[String(v)] ?? String(v)
+  if (typeof v === 'object') return nameOf(v)
+  return String(v)
+}
+
+const HELD_WHY: Record<HeldWhy, string> = {
+  conflict: 'GitHub changed it too: choose which value to keep',
+  'only-here': 'only in GameGrid: the repository has no such milestone',
+  'no-field': 'GitHub has no field of this name yet',
+  'not-read': 'its values on GitHub have not been read yet',
+  'no-option': 'GitHub’s field has no option for this value',
+  'not-yet': 'GameGrid will send this once Issue Fields are switched on',
+  'does-not-round-trip': 'it has formatting GameGrid would lose: edit it on GitHub',
+  cut: 'it is too long to send from here: edit it on GitHub',
+  'not-read-yet': 'GitHub has not been read in full yet',
+}
+
+/** What the line under a field says about a field that stays in GameGrid. */
+export function localNoteText(label: string, note: HeldWhy | undefined): string {
+  if (!note) return 'Stays in GameGrid.'
+  if (note === 'no-field') return `Stays in GameGrid: GitHub has no “${label}” field yet.`
+  if (note === 'no-option') return `Stays in GameGrid: GitHub’s “${label}” field has no option for this value.`
+  if (note === 'only-here') return 'Only in GameGrid: the repository has no such milestone.'
+  if (note === 'not-read') return 'Not sent yet: GitHub’s values for this field have not been read.'
+  if (note === 'not-yet') return 'Not sent yet: GameGrid will send this once Issue Fields are switched on.'
+  return `Not sent: ${HELD_WHY[note]}.`
+}
+
+/** What each page field says about itself, from the fields of the sync view that are not in step. */
+export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>): Partial<Record<FieldKey, FieldSync>> {
+  const out: Partial<Record<FieldKey, FieldSync>> = {}
+  for (const [key, f] of Object.entries(fields) as [HybridField, HybridFieldView][]) {
+    if (f.state === 'conflict') out[key] = { state: 'conflict', mine: valueText(key, f.local), theirs: valueText(key, f.remote) }
+    else if (f.state === 'changed') out[key] = { state: 'changed', was: valueText(key, f.remote), ...(f.note ? { note: f.note } : {}) }
+    else if (f.state === 'local-only') out[key] = { state: 'local', ...(f.note ? { note: f.note } : {}) }
+  }
+  return out
+}
+
+/** "Not sent: Milestone (only in GameGrid: …)": what a send left out, and why. */
+export function heldText(held: readonly { field: HybridField; why: HeldWhy }[]): string | null {
+  if (!held.length) return null
+  return `Not sent: ${held.map((h) => `${FIELD_LABEL[h.field]} (${HELD_WHY[h.why]})`).join('; ')}.`
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const names = (keys: FieldKey[]) => keys.map((k) => FIELD_LABEL[k]).join(', ')
+
+/** The one function that decides what the floating button says and does. */
+export function sendButtonState(v: SendView): SendButtonState {
+  const n = v.pending.length
+  const c = v.conflicts.length
+  const base = { summaryTitle: null, summary: null, summaryIsConflict: false } as const
+
+  if (v.phase === 'sending') {
+    const text = v.linked ? `Sending ${plural(n, 'change')}…` : 'Creating the issue…'
+    return { ...base, kind: 'sending', text, badge: null, inactive: true, announce: text }
+  }
+  if (v.phase === 'sent') {
+    const k = v.sentCount ?? n
+    const text = `✓ Sent ${plural(k, 'change')}`
+    return { ...base, kind: 'sent', text, badge: null, inactive: true, announce: `Sent ${plural(k, 'change')} to ${v.tracker}` }
+  }
+  if (v.phase === 'failed') {
+    const text = `Could not send · ${plural(n, 'change')} kept. Try again`
+    return { ...base, kind: 'failed', text, badge: null, inactive: false, summaryTitle: v.error ?? 'The change was not sent.', summary: 'Your changes are kept on this computer.', announce: `Could not send. ${plural(n, 'change')} kept.` }
+  }
+  if (!v.linked) {
+    if (!v.online) {
+      const text = 'Offline · this task is kept until you create it'
+      return { ...base, kind: 'offline', text, badge: null, inactive: true, announce: text }
+    }
+    const text = 'Create on GitHub…'
+    const what = n ? { summaryTitle: `Create will send: ${plural(n, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
+    return { ...what, kind: 'create', text, badge: `in ${v.tracker}`, inactive: false, announce: `Create this task on ${v.tracker}. Opens a confirmation first.` }
+  }
+  if (n === 0 && c === 0) {
+    const text = `● Up to date with ${v.tracker}`
+    return { ...base, kind: 'idle', text, badge: null, inactive: true, announce: `Up to date with ${v.tracker}` }
+  }
+  if (!v.online) {
+    const text = `Offline · ${plural(n + c, 'change')} kept until you Send`
+    return { ...base, kind: 'offline', text, badge: null, inactive: true, announce: `Offline. ${plural(n + c, 'change')} kept until you Send.` }
+  }
+  if (v.blocked) {
+    const text = `Can’t send now · ${plural(n + c, 'change')} kept`
+    return { ...base, kind: 'blocked', text, badge: null, inactive: true, summaryTitle: v.blocked, summary: 'Your changes are kept on this computer.', announce: `Can’t send now. ${v.blocked}` }
+  }
+  const conflict = c > 0 ? { summaryTitle: `${plural(c, 'conflict')} held back: ${names(v.conflicts)}`, summary: n > 0 ? `Sending now sends ${names(v.pending)} only.` : 'Choose which value to keep, then send.', summaryIsConflict: true } : null
+  if (n === 0) {
+    const text = `Resolve ${plural(c, 'conflict')} first`
+    return { kind: 'conflict', text, badge: null, inactive: false, ...(conflict ?? base), announce: text }
+  }
+  const text = `Send to ${v.tracker}`
+  return {
+    kind: 'ready',
+    text,
+    badge: plural(n, 'change'),
+    inactive: false,
+    ...(conflict ?? { summaryTitle: `Ready to send: ${plural(n, 'change')}`, summary: names(v.pending), summaryIsConflict: false }),
+    announce: `${plural(n, 'change')} ready to send to ${v.tracker}${c ? `, ${plural(c, 'conflict')} held back` : ''}`,
+  }
+}

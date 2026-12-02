@@ -53,7 +53,7 @@ describe('choosing what to run', () => {
   it('runs the task areas for a change under src/tasks', () => {
     const s = run('src/tasks/actions.ts')
     expect(s.mode).toBe('changed-only')
-    expect(s.e2e.specs).toEqual(['review', 'tasks-github', 'tasks-t1', 'v1-complete'])
+    expect(s.e2e.specs).toEqual(['github-hybrid', 'review', 'tasks-github', 'tasks-t1', 'v1-complete'])
     // Beside the changed file, the test that scans every source file.
     expect(s.unit.files).toEqual(['src/tasks/actions.ts', 'tests/int/third-party-notices.int.spec.ts'])
     expect(s.package).toBe(true)
@@ -134,7 +134,7 @@ describe('choosing what to run', () => {
 })
 
 describe('suites by part of the product', () => {
-  const TASKS = ['git', 'git-root', 'github-signin', 'review', 'tasks-github', 'tasks-t1']
+  const TASKS = ['git', 'git-root', 'github-hybrid', 'github-signin', 'github-write', 'review', 'tasks-github', 'tasks-t1']
   const one = (file: string) => [{ status: 'M', file }]
 
   it('puts every spec in a suite, and says when one is missing or a name is wrong', () => {
@@ -312,8 +312,10 @@ describe('narrowed rules', () => {
     ['electron/windowKeys.ts', ['shell-keys']],
     ['electron/startup.ts', ['shell-keys', 'ux']],
     ['electron/openable.ts', ['browse-extras']],
-    ['electron/preload.ts', ['browse-extras', 'github-signin', 'tasks-github', 'top5', 'v1-complete']],
-    ['electron/origin.ts', ['browse-extras', 'github-signin', 'tasks-github', 'top5', 'v1-complete']],
+    ['electron/preload.ts', ['browse-extras', 'github-hybrid', 'github-signin', 'github-write', 'tasks-github', 'top5', 'v1-complete']],
+    ['electron/origin.ts', ['browse-extras', 'github-hybrid', 'github-signin', 'github-write', 'tasks-github', 'top5', 'v1-complete']],
+    ['electron/writeWindows.ts', ['github-hybrid', 'github-write']],
+    ['electron/confirm/confirm.js', ['github-hybrid', 'github-write']],
     ['src/storage/appLog.ts', ['top5']],
     ['src/storage/appNotices.ts', ['third-party-notices']],
     ['src/storage/gitFs.ts', ['git', 'git-root']],
@@ -688,7 +690,8 @@ describe('sharing a pass between worktrees', () => {
 })
 
 describe('two e2e workers', () => {
-  const alone = ['render-idle', 'viewport', 'shell-keys', 'quake-viewer', 'layout', 'ux', 'preview', 'samples']
+  // The GitHub write specs: main accepts Send only while its window has the system's focus.
+  const alone = ['github-hybrid', 'github-write', 'layout', 'preview', 'quake-viewer', 'render-idle', 'samples', 'shell-keys', 'ux', 'viewport']
 
   it('never runs a spec that shares focus, the window, the clipboard, held keys or drawing times with another', () => {
     const named = listSpecs().map((f) => f.split('/').pop())

@@ -16,7 +16,8 @@ import { changeText } from '@/components/app/taskDetailView'
 import { taskRef } from '@/components/app/tasksView'
 import { ReplacedDescription } from '@/components/tasks/github/ReplacedDescription'
 import { TaskGithubPanel } from '@/components/tasks/github/TaskGithubPanel'
-import { loadGithubLock } from '@/components/tasks/github/loadGithubLock'
+import { SendDock, TaskSyncProvider } from '@/components/tasks/sync/TaskSync'
+import { TaskSyncHeader } from '@/components/tasks/sync/TaskSyncHeader'
 import config from '@/payload.config'
 
 export const dynamic = 'force-dynamic'
@@ -31,14 +32,14 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const data = await loadTaskDetail(payload, id)
   if (!data) notFound()
   const notes = await loadNotes(payload, 'tasks', id)
-  const lock = await loadGithubLock(payload, id)
 
   return (
+    <TaskSyncProvider taskId={id} projectId={data.task.projectId}>
     <SplitPane
       region="aside"
       side="right"
       label="Comments and changes"
-      height="calc(100vh - 110px)"
+      height="calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))"
       sideChildren={
         <Stack gap="lg">
           <section aria-labelledby="tc-h">
@@ -97,11 +98,15 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </Text>
             <CopyText text={taskRef(data.task.ref)} label="Copy ref" testId="task-copy-ref" ariaLabel={`Copy the reference ${taskRef(data.task.ref)}`} />
           </Group>
+          <TaskSyncHeader />
         </div>
-        <TaskDetail task={data.task} options={data.options} defs={data.defs} lock={lock} />
+        <TaskDetail task={data.task} options={data.options} defs={data.defs} />
         {/* Below the form: it loads after the page, and must not push the form down as it appears. */}
-        <TaskGithubPanel taskId={id} projectId={data.task.projectId} profiles={data.options.profiles} />
+        <TaskGithubPanel taskId={id} profiles={data.options.profiles} />
+        {/* Last in the pane: sticky at its bottom right, and the last tab stop of the page. */}
+        <SendDock />
       </Stack>
     </SplitPane>
+    </TaskSyncProvider>
   )
 }

@@ -1,5 +1,7 @@
 # Contract: review status, stacked filters, saved views, published outputs
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/data-model.md](../architecture/data-model.md), [docs/architecture/frontend.md](../architecture/frontend.md). Where they differ, the code and the architecture page win.
+
 Owner request 2026-11-24: build the top four proposals from `docs/research/shotgrid-gaps.md` (our own design; nothing copied from ShotGrid). The lead owns this file. Branch: `v1/shotgrid-top4`. No new dependencies.
 
 ## Who writes what

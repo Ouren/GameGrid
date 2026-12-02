@@ -356,6 +356,16 @@ export interface GitRepo {
     | null;
   truncated?: boolean | null;
   lastScanAt?: string | null;
+  linkedRepoKey?: string | null;
+  scanFailure?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   githubRepo?: string | null;
   originSuggestion?: string | null;
   githubEtag?: string | null;
@@ -647,7 +657,7 @@ export interface TaskEvent {
     | number
     | boolean
     | null;
-  source?: ('local' | 'github') | null;
+  source?: ('local' | 'github' | 'sent') | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -670,9 +680,27 @@ export interface TaskConnection {
     | number
     | boolean
     | null;
-  mode: 'read';
+  mode: 'read' | 'two-way';
   pollSec: number;
   loginMap?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  pendingCreates?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  issueFields?:
     | {
         [k: string]: unknown;
       }
@@ -720,6 +748,7 @@ export interface RemoteItem {
     | number
     | boolean
     | null;
+  bodyTruncated?: boolean | null;
   labels?:
     | {
         [k: string]: unknown;
@@ -739,6 +768,15 @@ export interface RemoteItem {
     | boolean
     | null;
   milestone?: string | null;
+  fieldValues?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   url?: string | null;
   remoteUpdatedAt?: string | null;
   missing?: boolean | null;
@@ -794,9 +832,11 @@ export interface Task {
     | null;
   descriptionText?: string | null;
   owner?: string | null;
-  status: 'todo' | 'in-progress' | 'blocked' | 'done';
+  status: 'todo' | 'in-progress' | 'blocked' | 'done' | 'cancelled';
   priority: 'none' | 'low' | 'medium' | 'high' | 'urgent';
   dueDate?: string | null;
+  startDate?: string | null;
+  effort?: string | null;
   assignees?: (number | Profile)[] | null;
   labels?: (number | TaskLabel)[] | null;
   milestone?: (number | null) | Milestone;
@@ -1269,6 +1309,8 @@ export interface GitReposSelect<T extends boolean = true> {
   tags?: T;
   truncated?: T;
   lastScanAt?: T;
+  linkedRepoKey?: T;
+  scanFailure?: T;
   githubRepo?: T;
   originSuggestion?: T;
   githubEtag?: T;
@@ -1425,6 +1467,8 @@ export interface TaskConnectionsSelect<T extends boolean = true> {
   mode?: T;
   pollSec?: T;
   loginMap?: T;
+  pendingCreates?: T;
+  issueFields?: T;
   cursor?: T;
   state?: T;
   lastPolledAt?: T;
@@ -1447,9 +1491,11 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   title?: T;
   bodyMarkdown?: T;
   bodyDoc?: T;
+  bodyTruncated?: T;
   labels?: T;
   assignees?: T;
   milestone?: T;
+  fieldValues?: T;
   url?: T;
   remoteUpdatedAt?: T;
   missing?: T;
@@ -1533,6 +1579,8 @@ export interface TasksSelect<T extends boolean = true> {
   status?: T;
   priority?: T;
   dueDate?: T;
+  startDate?: T;
+  effort?: T;
   assignees?: T;
   labels?: T;
   milestone?: T;

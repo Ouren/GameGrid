@@ -1,0 +1,121 @@
+/**
+ * What the GitHub issue-write screens read and post (docs/integrations/github-two-way-sync.md,
+ * revision 7). Shared by the /runtime routes (Task Tracking) and the components (UX/UI): types only,
+ * importing no server code, so client components can use them. Nothing GitHub wrote is ever HTML here.
+ */
+import type { TrackerNotSentReason } from '../providers/types'
+
+/** Why a write was not sent: one closed list, the same for every tracker. */
+export type NotSentReason = TrackerNotSentReason
+
+/** The fields a linked task writes to its issue. */
+export type SyncedField = 'title' | 'body' | 'state' | 'labels' | 'assignees'
+
+/** One side's value in a prompt. A label or assignee change is one element: present or not. */
+export type SideValue =
+  | { kind: 'text'; text: string }
+  | { kind: 'present'; present: boolean }
+  | { kind: 'state'; state: 'open' | 'closed'; stateReason: 'completed' | 'not_planned' | 'duplicate' | null }
+
+/** GET /runtime/tasks/:id/github: what the task's GitHub section shows. */
+export interface TaskGithubView {
+  /** The linked issue, or null for an unlinked task (which may be created on GitHub). */
+  link: { repo: string; number: number; url: string } | null
+  repo: { fullName: string; visibility: 'public' | 'internal' | 'private' } | null
+  /** Whether edits can go to GitHub now, and if not, why (the same reasons a save would give). */
+  canWrite: { ok: true } | { ok: false; why: NotSentReason }
+  bodyEditable: { ok: true } | { ok: false; why: 'does-not-round-trip' | 'cut' | 'not-read-yet' }
+  /**
+   * A create was started and never answered (the app stopped mid-create): "This issue may already exist".
+   * With `number`, the issue was created and only its link is left: "Link it".
+   */
+  createPending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string } | null
+}
+
+/**
+ * The answer to a save of a synced field (or a create), after main's window. The task is changed
+ * only on 'saved' (to what GitHub holds), and on 'unknown' for an update (to what GitHub holds now,
+ * with the person's value kept in the form and the change log).
+ */
+export type SaveAnswer =
+  | { kind: 'saved'; github: Partial<Record<SyncedField, SideValue>>; issue?: { number: number; url: string }; partly?: SyncedField[] }
+  | { kind: 'conflict'; field: SyncedField; element?: string; mine: SideValue; github: SideValue; githubBy?: { login: string; at: string } | null }
+  | { kind: 'not-sent'; reason: NotSentReason; retryAt?: string }
+  | { kind: 'unknown'; github?: SideValue; create?: { issuesUrl: string } }
+
+/** POST /runtime/tasks/:id/github/conflict: the person's answer to the conflict prompt. */
+export interface ConflictChoice {
+  field: SyncedField
+  element?: string
+  choice: 'send-mine' | 'use-github' | 'cancel'
+  /** The GitHub value the prompt showed: Send mine goes with it as the value edited from. */
+  seenGithub: SideValue
+}
+
+/** GET /runtime/task-connections/:id/assignable?repo= */
+export interface AssignableAnswer {
+  people: { login: string; profile?: { id: number; name: string } }[]
+  fetchedAt: string
+  /** GitHub's list was longer than GameGrid reads. */
+  capped: boolean
+}
+
+// ---- one task, one issue (docs/integrations/github-hybrid-tasks.md) -------------------------------------
+
+/** A task field kept in step with its issue. */
+export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'labels' | 'milestone' | 'priority' | 'startDate' | 'dueDate' | 'effort' | 'asset'
+
+/**
+ * Why a field can't be kept in step or sent: 'conflict' (choose first), 'only-here' (a milestone the
+ * repository lacks), 'no-field' (the tracker has no custom field of that name), 'not-read' (its values
+ * weren't read yet), 'no-option' (the field has no option for the task's value), 'not-yet' (this copy
+ * of GameGrid doesn't send custom field values yet: kept for a later Send), or why the description
+ * can't be sent ('does-not-round-trip', 'cut', 'not-read-yet').
+ */
+export type HeldWhy = 'conflict' | 'only-here' | 'no-field' | 'not-read' | 'no-option' | 'not-yet' | 'does-not-round-trip' | 'cut' | 'not-read-yet'
+
+/**
+ * One field on the page. `local` is the task's value, `remote` the issue's as last read (null when it
+ * has none). Values: title text; description Markdown text; status 'todo' | 'in-progress' | 'blocked' |
+ * 'done' | 'cancelled' (the remote one may also be 'open', with no stage); assignees `[{ profile, name,
+ * login | null }]` vs logins; labels `[{ id, name }]` vs names; milestone `{ id, title } | null` vs a
+ * title; priority 'none'…'urgent' vs an option name; startDate and dueDate 'YYYY-MM-DD'; effort text;
+ * asset `{ id, name } | null` vs text (only the asset's name is ever sent).
+ */
+export interface HybridFieldView {
+  local: unknown
+  remote: unknown
+  state: 'same' | 'changed' | 'conflict' | 'local-only'
+  note?: HeldWhy
+  /** A select field's options, from the tracker's definitions. */
+  options?: string[]
+}
+
+/** GET /runtime/tasks/:id/github `sync`: one field set, and what the Send button needs. */
+export interface TaskSyncView {
+  /** The linked issue; null for a task not linked yet (Send creates it). */
+  tracker: { kind: 'github'; label: string; repo: string; number: number; url: string } | null
+  /** When GameGrid last read the issue. */
+  lastRead: string | null
+  /** false when the last read failed for the network; null when not known. */
+  reachable: boolean | null
+  fields: Partial<Record<HybridField, HybridFieldView>>
+  /** Fields changed here and not sent yet (state 'changed'). */
+  pending: HybridField[]
+  /** Fields changed on both sides (state 'conflict'). */
+  conflicts: HybridField[]
+  canSend: { ok: true } | { ok: false; why: NotSentReason }
+  /** For a task not linked yet: the repositories it can be created in, and a create left unanswered. */
+  create?: { repos: string[]; pending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string } | null }
+}
+
+/**
+ * The answer to POST /runtime/tasks/:id/github/send, after main's window. `held`: fields left out of
+ * this Send, with why. After any answer the page reads the view again: what didn't land is still pending.
+ */
+export type SendAnswer =
+  | { kind: 'sent'; sent: HybridField[]; held: { field: HybridField; why: HeldWhy }[]; issue?: { number: number; url: string } }
+  | { kind: 'nothing'; held: { field: HybridField; why: HeldWhy }[] }
+  | { kind: 'conflict'; held: { field: HybridField; why: HeldWhy }[] }
+  | { kind: 'not-sent'; reason: NotSentReason; retryAt?: string; held: { field: HybridField; why: HeldWhy }[] }
+  | { kind: 'unknown'; held: { field: HybridField; why: HeldWhy }[]; create?: { issuesUrl: string } }

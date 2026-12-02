@@ -97,3 +97,8 @@ export interface StorageAdapter {
   readonly capabilities: { watch: boolean; fileIds: boolean; rangeReads: boolean }
   mount(source: FolderSource): Promise<MountedRoot>
 }
+
+/** Why a linked worktree's pointer was not followed (gitFs.linkWorktree). */
+export type WorktreeRefusal = 'not-local' | 'missing' | 'shape' | 'back-pointer' | 'commondir'
+
+export type WorktreeLink = { ok: true; gitdir: string; commondir: string; repoKey: string } | { ok: false; refused: WorktreeRefusal }

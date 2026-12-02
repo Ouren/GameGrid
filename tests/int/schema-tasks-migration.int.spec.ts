@@ -11,6 +11,7 @@ import { down as refDown, up as refUp } from '@/migrations/20261125_062447_task_
 import { up as assignFromOwner } from '@/migrations/20261125_070000_task_assignees_from_owner'
 import { down as searchDown, up as searchUp } from '@/migrations/20261125_080000_task_search'
 import { down as t2Down, up as t2Up } from '@/migrations/20261126_012229_tasks_t2'
+import { down as twoWayDown, up as twoWayUp } from '@/migrations/20261201_120000_two_way_sync'
 
 import { boot, mkAsset, tempDb } from '../helpers/reviewFixtures'
 
@@ -71,6 +72,7 @@ describe('the tasks_t1 migration', () => {
     expect(before.targets).toHaveLength(2)
 
     // Newest first, as a real rollback goes: the later indexes sit on columns this one drops.
+    await migrate(twoWayDown) // the newest first: it adds remote_items.body_truncated
     await migrate(t2Down)
     await migrate(searchDown)
     await migrate(down)
@@ -84,6 +86,7 @@ describe('the tasks_t1 migration', () => {
     await migrate(assignFromOwner)
     await migrate(searchUp)
     await migrate(t2Up)
+    await migrate(twoWayUp)
     expect(await snapshot()).toEqual(before)
     // The assignee comes back from `owner`; the new fields start at their defaults.
     expect(await db().all(sql`SELECT profiles_id FROM tasks_rels WHERE parent_id = ${task.id} AND path = 'assignees'`)).toEqual([{ profiles_id: who.id }])

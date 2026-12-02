@@ -182,7 +182,7 @@ test('connects the project through the repo picker, syncs, and matches a GitHub 
   expect(conns.connections[0].loginMap).toHaveLength(1)
 })
 
-test('links a task after a preview of what it replaces, then locks the GitHub fields', async () => {
+test('links a task after a preview of what it replaces, then keeps every field editable', async () => {
   await page.goto(`${base}/tasks/${taskId}`)
   const panel = page.getByTestId('tgh-panel')
   await expect(panel).toBeVisible()
@@ -205,8 +205,8 @@ test('links a task after a preview of what it replaces, then locks the GitHub fi
   await panel.getByTestId('tgh-link-confirm').click()
   await expect(panel.getByTestId('tgh-linked')).toBeVisible()
   await expect(page.getByTestId('task-heading')).toHaveText('Walk cycle stutters')
-  await expect(panel.getByTestId('tgh-issue-state')).toContainText('open')
-  await expect(panel.getByTestId('tgh-issue-label')).toHaveText('anim')
+  // The issue's state is in the header, beside the title.
+  await expect(page.getByTestId('tgh-issue-state')).toContainText('open')
   await expect(panel.getByTestId('tgh-pulls')).toContainText(`${REPO}#4`)
   await expect(panel.getByTestId('tgh-pulls')).toContainText('will close it')
   // The local commit that names the task's ref is listed with the issue's pull requests.
@@ -215,14 +215,14 @@ test('links a task after a preview of what it replaces, then locks the GitHub fi
   await expect(panel.getByTestId('tgh-commits')).toContainText(`Smooth the left foot (${taskRefToken})`)
   await expect(panel.getByTestId('tgh-commits')).toContainText('E2E Dev')
 
-  // The remote text, as formatted text and never HTML; the fields that come from GitHub are locked.
+  // The remote text, as formatted text and never HTML. A linked task is not locked: one set of fields, edited
+  // here and sent only by the Send button.
   await expect(page.getByTestId('task-description').locator('strong')).toHaveText('left foot')
-  await expect(page.getByTestId('task-title')).toHaveAttribute('readonly', '')
-  await expect(page.getByTestId('task-description-edit')).toHaveCount(0)
-  await expect(page.getByTestId('task-edit-on-github').first()).toHaveAttribute('href', `${WEB}/${REPO}/issues/1`)
-  await expect(page.getByTestId('task-edit-on-github').first()).toHaveAttribute('target', '_blank')
-  await expect(page.getByTestId('task-status').locator('option[value="done"]')).toHaveCount(0)
-  await expect(page.getByTestId('task-assignees').getByRole('checkbox').first()).toBeDisabled()
+  await expect(page.getByTestId('task-title')).not.toHaveAttribute('readonly', '')
+  await expect(page.getByTestId('task-description-edit')).toBeVisible()
+  await expect(page.getByTestId('task-status').locator('option[value="done"]')).toHaveCount(1)
+  await expect(page.getByTestId('task-assignees').getByRole('checkbox').first()).toBeEnabled()
+  await expect(page.getByTestId('send-button')).toContainText(`Up to date with ${REPO}`)
 })
 
 test('the change log keeps the replaced description, shown on request', async () => {
@@ -263,7 +263,7 @@ test('a close on GitHub arrives with the next sync, and the status follows it', 
   expect(synced).toBe(200)
   await page.goto(`${base}/tasks/${taskId}`)
   await expect(page.getByTestId('tgh-issue-state')).toContainText('closed')
-  await expect(page.getByTestId('task-status')).toBeDisabled()
+  await expect(page.getByTestId('task-status')).toBeEnabled()
   await expect(page.getByTestId('task-status')).toHaveValue('done')
 })
 

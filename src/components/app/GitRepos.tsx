@@ -32,7 +32,30 @@ interface Repo {
   branches?: unknown[] | null
   tags?: unknown[] | null
   truncated?: boolean | null
+  scanFailure?: { reason?: string; link?: string } | null
 }
+
+const FAILURE_TEXT: Record<string, string> = {
+  time: 'reading took too long',
+  memory: 'reading needed too much memory',
+  crashed: 'the reader stopped',
+  corrupt: 'the repository data is damaged or too large',
+}
+/** Why a worktree's `.git` file was not followed out of the added folder. */
+const LINK_TEXT: Record<string, string> = {
+  'not-local': 'it leads to a network or device path, or to another drive',
+  missing: 'what it points to is not there',
+  shape: 'it does not lead straight to a git worktree folder',
+  'back-pointer': 'that worktree does not point back to this folder',
+  commondir: 'that worktree does not belong to its repository',
+}
+
+function failureText(repo: Repo): string {
+  const f = repo.scanFailure
+  if (f?.reason === 'link-refused') return `Git link not followed: ${LINK_TEXT[f.link ?? ''] ?? 'it could not be checked'}`
+  return `${repo.lastScanAt ? 'History not updated' : 'History not read'}: ${FAILURE_TEXT[f?.reason ?? ''] ?? 'it could not be read'}`
+}
+
 interface Commit {
   id: number | string
   oid: string
@@ -117,7 +140,12 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
     <Stack gap="xs" data-testid="git-repo" p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4 }}>
       <Group gap="xs">
         <Text fw={600}>{place}</Text>
-        {!repo.lastScanAt ? (
+        {repo.scanFailure ? (
+          <Badge variant="light" color="red" data-testid="git-read-failed">
+            {failureText(repo)}
+          </Badge>
+        ) : null}
+        {!repo.lastScanAt && !repo.scanFailure ? (
           <Badge variant="light" color={scanning ? 'blue' : 'orange'} data-testid="git-history-state">
             {scanning ? 'Reading history…' : 'History not read yet'}
           </Badge>

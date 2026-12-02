@@ -1,5 +1,7 @@
 # GameGrid v1: open questions from the 13 area briefs
 
+> **Status (2026-11-30): historical.** These questions were gathered before the code; most were answered while building 1.0. For what was built, see [docs/architecture/](../architecture/README.md).
+
 Gathered on 2026-11-23. The first section covers questions that come up in several briefs, so one answer settles all of them. The second section lists questions that belong to one area only, with a pointer to the brief that raised them.
 
 ## A. Decide once (they affect several areas)

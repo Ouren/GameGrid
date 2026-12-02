@@ -8,6 +8,7 @@ import { z } from 'zod'
 
 import { DEFAULT_ACCOUNT_ID, RESPONSE_HEADERS } from '../github/broker'
 import type { BrokerRequest, BrokerResponse, GitHubAccount, GitHubBroker, SignInPoll, SignInStart } from '../github/broker'
+import { ISSUE_FIELDS_API_VERSION } from '../github/issueFields'
 import { GitHubError } from '../github/types'
 import type { AccountStore, AccountTokens, StoredAccount } from './githubAccountStore'
 import type { ClientIdSetting } from './githubClientId'
@@ -34,6 +35,9 @@ const ROUTES = [
   `${REPO}(?:/(?:commits|issues|pulls|labels|milestones|assignees))?`,
   `${REPO}/issues/comments`,
   `${REPO}/issues/\\d+(?:/comments)?`,
+  // Issue Fields (API version 2026-03-10): the owner's definitions and one issue's values. Reads only.
+  '/user/issue-fields',
+  `${REPO}/issues/\\d+/issue-field-values`,
 ].map((r) => new RegExp(`^${r}$`))
 
 const deviceCodeSchema = z.object({
@@ -82,6 +86,48 @@ export interface MainGithubBroker extends GitHubBroker {
   flush(): Promise<boolean>
 }
 
+/** Why what an account was allowed to write must go ('replaced': suspend, until the user id is proven the same). */
+export type RevocationReason = 'signed-out' | 'client-id-changed' | 'client-id-dropped' | 'refresh-rejected' | 'user-changed' | 'replaced'
+
+export interface WriterSession {
+  accessToken: string
+  expiresAt?: string
+  /** Bumped when the account is signed out or replaced. */
+  generation: number
+  clientId?: string
+  /** The account has not been signed out or replaced since. Synchronous. */
+  sameSignIn(): boolean
+  /** Still the same sign-in and the same token. Synchronous, for the last check before a fetch. */
+  isCurrent(): boolean
+}
+
+/**
+ * What main's writer (./githubWrites.ts) needs from the broker. It hands out tokens, so it is not
+ * part of MainGithubBroker: nothing that is given the broker (the IPC layer) can reach it.
+ */
+export interface GithubWriterPort {
+  mockBase?: string
+  /** null: signed out. */
+  session(accountId: string): Promise<WriterSession | null>
+  /** The user id as GET /user gave it to a token of the current generation. */
+  identity(accountId: string): Promise<{ userId: number; generation: number } | 'signed_out' | 'unavailable'>
+  /** Replaces `used`, unless that has happened already. Only 'rejected' means GitHub said no. */
+  refresh(accountId: string, used: string): Promise<'ok' | 'rejected' | 'transient' | 'signed_out'>
+  /** GitHub answered 401 to a token that had just been refreshed. */
+  reject(accountId: string, used: string): Promise<void>
+  onRevocation(listener: (accountId: string, reason: RevocationReason) => void): void
+  /** GET /user has said who the current sign-in is, by whichever path asked. */
+  onIdentified(listener: (accountId: string, userId: number) => void): void
+}
+
+const writerPorts = new WeakMap<object, GithubWriterPort>()
+
+export function writerPortOf(broker: MainGithubBroker): GithubWriterPort {
+  const port = writerPorts.get(broker)
+  if (!port) throw new Error('not a main GitHub broker')
+  return port
+}
+
 export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
   const now = deps.now ?? Date.now
   const timeoutMs = deps.timeoutMs ?? FETCH_TIMEOUT_MS
@@ -103,6 +149,29 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
   const bump = (id: string) => {
     generations.set(id, gen(id) + 1)
     identified.delete(id)
+    verified.delete(id)
+  }
+  /** User ids that GET /user gave to the current generation. */
+  const verified = new Map<string, { userId: number; generation: number }>()
+  const listeners: ((accountId: string, reason: RevocationReason) => void)[] = []
+  const identityListeners: ((accountId: string, userId: number) => void)[] = []
+  const isWho = (id: string, userId: number) => {
+    for (const listener of identityListeners) {
+      try {
+        listener(id, userId)
+      } catch {
+        // the writer checks the user id again before any send
+      }
+    }
+  }
+  const revoked = (id: string, reason: RevocationReason) => {
+    for (const listener of listeners) {
+      try {
+        listener(id, reason)
+      } catch {
+        // the writer keeps what it couldn't save, and refuses until it can
+      }
+    }
   }
 
   /** v1 has one account; the personal-board account (T4) adds an id here. */
@@ -171,9 +240,11 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
   }
 
   /** GitHub has rejected the account's tokens: keep who it was, drop what it held. */
-  async function needsSignIn(account: StoredAccount, keepTokens = false): Promise<void> {
+  async function needsSignIn(id: string, account: StoredAccount, keepTokens = false, reason: RevocationReason = 'refresh-rejected'): Promise<void> {
     account.state = 'needs-signin'
     if (!keepTokens) delete account.tokens
+    verified.delete(id)
+    revoked(id, reason)
     await store.save()
   }
 
@@ -202,11 +273,11 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     }
     const failure = oauthErrorSchema.safeParse(body)
     if (failure.success && failure.data.error === 'bad_refresh_token') {
-      await needsSignIn(account)
+      await needsSignIn(id, account)
       throw new GitHubError('unauthorized')
     }
     if (failure.success && failure.data.error === 'incorrect_client_credentials') {
-      await needsSignIn(account, true)
+      await needsSignIn(id, account, true)
       throw new GitHubError('unauthorized')
     }
     throw new GitHubError('network')
@@ -237,7 +308,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
           await store.save()
         } else if (a.clientId && a.clientId !== current && (a.tokens || a.state === 'signed-in')) {
           bump(id)
-          await needsSignIn(a)
+          await needsSignIn(id, a, false, 'client-id-dropped')
         }
       }
     }
@@ -313,7 +384,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     const send = async (accessToken: string) => {
       const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
+        'X-GitHub-Api-Version': /\/issue-field/.test(url.pathname) ? ISSUE_FIELDS_API_VERSION : '2022-11-28',
         'User-Agent': 'GameGrid',
         Authorization: `Bearer ${accessToken}`,
       }
@@ -330,7 +401,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       // If another request already replaced the token, retry with that one: don't rotate again.
       if (account.tokens.accessToken === used) {
         if (!account.tokens.refreshToken) {
-          await needsSignIn(account)
+          await needsSignIn(id, account)
           throw new GitHubError('unauthorized')
         }
         await refresh(id)
@@ -341,7 +412,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       result = await send(used)
       if (result.res.status === 401) {
         const latest = await signedIn(id)
-        if (latest.tokens.accessToken === used) await needsSignIn(latest)
+        if (latest.tokens.accessToken === used) await needsSignIn(id, latest)
         throw new GitHubError('unauthorized')
       }
     }
@@ -363,6 +434,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       }
       account.login = user.data.login
       account.userId = user.data.id
+      isWho(id, user.data.id)
       await store.save()
     } catch {
       identified.delete(id)
@@ -392,6 +464,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
       const accounts = await store.recover()
       if (gen(id) !== startedGen || starts.get(id) !== startedStart) return { status: 'none' }
       bump(id)
+      revoked(id, 'replaced') // at once: who signed in is not yet known
       const mine = gen(id)
       const previous = accounts.get(id)
       accounts.set(id, { kind: 'github-app', state: 'signed-in', clientId: flow.clientId, tokens: toTokens(grant.data) })
@@ -410,6 +483,8 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
         return { status: 'none' }
       }
       await identify(id)
+      const signedInId = accounts.get(id)?.userId
+      if (previous?.userId !== undefined && signedInId !== undefined && signedInId !== previous.userId) revoked(id, 'user-changed')
       return { status: 'authorized' }
     }
     const failure = oauthErrorSchema.safeParse(reply.body)
@@ -439,6 +514,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     flows.delete(id)
     starts.set(id, (starts.get(id) ?? 0) + 1)
     bump(id)
+    revoked(id, 'signed-out')
     let accounts: Map<string, StoredAccount>
     try {
       accounts = await store.recover()
@@ -554,6 +630,7 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     // Old sign-ins go first. The new id is saved only once none of them can survive on disk; if
     // that fails, this throws and the old id stays.
     changing = true
+    revoked(DEFAULT_ACCOUNT_ID, 'client-id-changed')
     try {
       flows.clear()
       starts.set(DEFAULT_ACCOUNT_ID, (starts.get(DEFAULT_ACCOUNT_ID) ?? 0) + 1)
@@ -584,5 +661,90 @@ export function createGithubBroker(deps: GithubBrokerDeps): MainGithubBroker {
     }
   }
 
+  function writerPort(): GithubWriterPort {
+    const signedInNow = async (id: string) => {
+      const account = (await usableAccounts()).get(id)
+      return account?.tokens && account.state === 'signed-in' ? { account, tokens: account.tokens } : null
+    }
+    return {
+      mockBase: deps.mockBase,
+      async session(accountId) {
+        const id = known(accountId)
+        await store.flush()
+        const found = await signedInNow(id)
+        if (!found) return null
+        const { account, tokens } = found
+        const generation = gen(id)
+        const clientId = account.clientId
+        return {
+          accessToken: tokens.accessToken,
+          expiresAt: tokens.expiresAt,
+          generation,
+          clientId,
+          sameSignIn: () => gen(id) === generation,
+          isCurrent: () => {
+            const configured = deps.clientId.get()
+            if (changing || gen(id) !== generation || (configured && configured !== clientId)) return false
+            return account.state === 'signed-in' && account.tokens?.accessToken === tokens.accessToken
+          },
+        }
+      },
+      async identity(accountId) {
+        const id = known(accountId)
+        const started = gen(id)
+        const have = verified.get(id)
+        if (have?.generation === started) return have
+        try {
+          const res = await request({ accountId: id, method: 'GET', path: '/user' })
+          const user = userSchema.safeParse(res.status === 200 ? res.json : undefined)
+          if (gen(id) !== started) return 'signed_out'
+          if (!user.success) return 'unavailable'
+          const account = (await store.load()).get(id)
+          if (!account) return 'signed_out'
+          if (account.userId !== user.data.id) {
+            if (account.userId !== undefined) revoked(id, 'user-changed')
+            account.userId = user.data.id
+            account.login = user.data.login
+            await store.save()
+          }
+          if (gen(id) !== started) return 'signed_out'
+          const proven = { userId: user.data.id, generation: started }
+          verified.set(id, proven)
+          isWho(id, proven.userId)
+          return proven
+        } catch (e) {
+          return e instanceof GitHubError && e.kind === 'unauthorized' ? 'signed_out' : 'unavailable'
+        }
+      },
+      async refresh(accountId, used) {
+        const id = known(accountId)
+        const found = await signedInNow(id)
+        if (!found) return 'signed_out'
+        if (found.tokens.accessToken !== used) return 'ok'
+        if (!found.tokens.refreshToken) {
+          await needsSignIn(id, found.account)
+          return 'rejected'
+        }
+        const started = gen(id)
+        try {
+          await refresh(id)
+        } catch {
+          if (gen(id) !== started) return 'signed_out'
+          // Only an answer from GitHub that rejects the refresh marks the account.
+          return found.account.state === 'needs-signin' ? 'rejected' : 'transient'
+        }
+        return gen(id) === started ? 'ok' : 'signed_out'
+      },
+      async reject(accountId, used) {
+        const id = known(accountId)
+        const found = await signedInNow(id)
+        if (found && found.tokens.accessToken === used) await needsSignIn(id, found.account)
+      },
+      onRevocation: (listener) => void listeners.push(listener),
+      onIdentified: (listener) => void identityListeners.push(listener),
+    }
+  }
+
+  writerPorts.set(api, writerPort())
   return api
 }

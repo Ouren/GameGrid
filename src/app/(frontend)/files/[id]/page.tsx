@@ -76,7 +76,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       region="meta"
       side="right"
       label="Details"
-      height="calc(100vh - 110px)"
+      height="calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))"
       sideChildren={
         <Stack gap="lg">
       <section aria-labelledby="ver-h">

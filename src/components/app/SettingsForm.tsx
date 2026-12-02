@@ -1,7 +1,7 @@
 'use client'
 
 import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
-import React, { useReducer, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useReducer, useState, useSyncExternalStore } from 'react'
 
 import { AppVersion } from './AppVersion'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
@@ -14,6 +14,7 @@ import { TaskSettings } from './TaskSettings'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
+import { readSettingsImport } from '@/prefs/importSettings'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { LENGTH_UNITS } from '@/prefs/schema'
 import type { PrefsSection } from '@/prefs/schema'
@@ -39,55 +40,136 @@ function Section({ id, title, onReset, children }: { id: PrefsSection; title: st
   )
 }
 
+/**
+ * The settings, grouped by what they are for. Each item is [the id of the section's heading, its name]: the
+ * left menu lists them, and the page keeps them in the same order, one card per section.
+ */
+const GROUPS = [
+  {
+    id: 'g-you',
+    title: 'You',
+    hint: 'How GameGrid looks and behaves for you. Saved for the profile you are using.',
+    items: [
+      ['h-prof', 'Profiles'],
+      ['h-appearance', 'Appearance'],
+      ['h-density', 'Density'],
+      ['h-motion', 'Motion'],
+      ['h-units', 'Units'],
+    ],
+  },
+  {
+    id: 'g-viewing',
+    title: 'Files and 3D view',
+    hint: 'How files are listed and how models are shown.',
+    items: [
+      ['h-fileBrowser', 'File browser'],
+      ['h-viewport', '3D viewport'],
+    ],
+  },
+  {
+    id: 'g-project',
+    title: 'This project',
+    hint: 'Rules, fields and palettes that belong to the current project.',
+    items: [
+      ['h-tasks', 'Tasks'],
+      ['h-naming', 'Naming'],
+      ['h-quake-palette', 'Quake palette'],
+      ['h-cf', 'Custom fields'],
+      ['h-hl', 'Highlights'],
+    ],
+  },
+  {
+    id: 'g-connect',
+    title: 'Connections',
+    hint: 'Other services GameGrid can talk to.',
+    items: [['h-gh', 'GitHub']],
+  },
+  {
+    id: 'g-app',
+    title: 'About and data',
+    hint: 'Logs, your settings as a file, and credits.',
+    items: [
+      ['h-diag', 'Diagnostics'],
+      ['h-io', 'Export and import'],
+      ['h-credits', 'Credits'],
+    ],
+  },
+] as const
+
+function SettingsGroup({ id, title, hint, children }: { id: string; title: string; hint: string; children: React.ReactNode }) {
+  return (
+    <section className="gg-set-group" id={id} aria-labelledby={`${id}-h`}>
+      <header className="gg-set-grouphead">
+        <h2 id={`${id}-h`}>{title}</h2>
+        <p>{hint}</p>
+      </header>
+      <div className="gg-set-cards">{children}</div>
+    </section>
+  )
+}
+
 const seg = (values: readonly string[], labels?: Record<string, string>) =>
   values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
 
 export function SettingsForm({ debugForced = false, project }: { debugForced?: boolean; project?: { id: number; name: string; hasFolders?: boolean } }) {
-  const { prefs, set, reset, replaceAll, saveError, ready, profileId } = usePrefs()
+  const { prefs, set, reset, replaceAll, saveError, ready } = usePrefs()
   const [importText, setImportText] = useState('')
   const [note, setNote] = useState<string | null>(null)
+  const [refused, setRefused] = useState<string | null>(null)
+  const [confirmingReset, setConfirmingReset] = useState(false)
   const v = prefs.viewport
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const skipPicker = useSyncExternalStore(() => () => undefined, getSkipPicker, () => false)
+  // The menu marks the group that is in view.
+  const [active, setActive] = useState<string>(GROUPS[0].id)
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return
+    const seen = new Map<string, number>()
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) seen.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0)
+        let best = ''
+        let top = 0
+        for (const [id, r] of seen) {
+          if (r > top) {
+            top = r
+            best = id
+          }
+        }
+        if (best) setActive(best)
+      },
+      { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
+    )
+    document.querySelectorAll('.gg-set-group').forEach((el) => io.observe(el))
+    return () => io.disconnect()
+  }, [])
 
   const setVp = (patch: Record<string, unknown>) => set('viewport', patch as never)
   const setLight = (patch: Record<string, unknown>) => set('viewport', { lighting: { ...v.lighting, ...patch } } as never)
 
   return (
-    <Stack gap="xl">
-      <nav aria-label="On this page" data-testid="settings-jump">
-        <Group gap="md">
-          <Text size="sm" fw={600}>
-            Jump to:
-          </Text>
-          {(
-            [
-              ['h-prof', 'Profiles'],
-              ['h-appearance', 'Appearance'],
-              ['h-density', 'Density'],
-              ['h-motion', 'Motion'],
-              ['h-units', 'Units'],
-              ['h-fileBrowser', 'File browser'],
-              ['h-viewport', '3D viewport'],
-              ['h-tasks', 'Tasks'],
-              ['h-naming', 'Naming'],
-              ['h-quake-palette', 'Quake palette'],
-              ['h-cf', 'Custom fields'],
-              ['h-hl', 'Highlights'],
-              ['h-gh', 'GitHub'],
-              ['h-diag', 'Diagnostics'],
-              ['h-io', 'Export and import'],
-              ['h-credits', 'Credits'],
-            ] as const
-          ).map(([id, label]) => (
-            <a key={id} className="gg-link" href={`#${id}`}>
-              {label}
+    <div className="gg-settings">
+      <nav aria-label="Settings sections" data-testid="settings-jump" className="gg-settings-nav">
+        {GROUPS.map((g) => (
+          <div key={g.id} className="gg-settings-navgroup">
+            <a className={`gg-settings-navhead${active === g.id ? ' gg-settings-navhead-on' : ''}`} href={`#${g.id}`} aria-current={active === g.id ? 'true' : undefined}>
+              {g.title}
             </a>
-          ))}
-        </Group>
+            <ul>
+              {g.items.map(([id, label]) => (
+                <li key={id}>
+                  <a className="gg-settings-navlink" href={`#${id}`}>
+                    {label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </nav>
+    <Stack gap="xl" className="gg-settings-body">
       <Text size="sm" c="dimmed">
-        Saved for profile &ldquo;{profileId}&rdquo;. Changes apply immediately.
+        Changes apply immediately.
       </Text>
       {!ready ? <Text role="status">Loading your settings&hellip;</Text> : null}
       {saveError ? (
@@ -96,6 +178,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Alert>
       ) : null}
 
+      <SettingsGroup id="g-you" title="You" hint="How GameGrid looks and behaves for you. Saved for the profile you are using.">
       <section aria-labelledby="h-prof" data-testid="settings-profiles">
         <Title order={2} size="h3" id="h-prof" mb="xs">
           Profiles
@@ -183,7 +266,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           onChange={(e) => set('units', { fileSize: e.currentTarget.value as 'iec' | 'si' })}
         />
       </Section>
+      </SettingsGroup>
 
+      <SettingsGroup id="g-viewing" title="Files and 3D view" hint="How files are listed and how models are shown.">
       <Section id="fileBrowser" title="File browser" onReset={() => reset('fileBrowser')}>
         <SegmentedControl aria-label="Default layout" value={prefs.fileBrowser.layout} onChange={(x) => set('fileBrowser', { layout: x as 'grid' | 'list' })} data={seg(['list', 'grid'])} />
         <div>
@@ -236,7 +321,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>
+      </SettingsGroup>
 
+      <SettingsGroup id="g-project" title="This project" hint="Rules, fields and palettes that belong to the current project.">
       {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
@@ -246,7 +333,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       <FieldDefinitionsSettings />
 
       <HighlightsSettings />
+      </SettingsGroup>
 
+      <SettingsGroup id="g-connect" title="Connections" hint="Other services GameGrid can talk to.">
       <section aria-labelledby="h-gh" data-testid="settings-github">
         <Title order={2} size="h3" id="h-gh" mb="xs">
           GitHub
@@ -260,8 +349,86 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Text>
         <GithubConnect />
       </section>
+      </SettingsGroup>
 
+      <SettingsGroup id="g-app" title="About and data" hint="Logs, your settings as a file, and credits.">
       <DiagnosticsSettings debugForced={debugForced} />
+
+      <section aria-labelledby="h-io">
+        <Title order={2} size="h3" id="h-io" mb="xs">
+          Export and import
+        </Title>
+        <Stack gap="sm" maw={560}>
+          <Textarea label="Settings as JSON" description="Your current preferences. Copy this text to keep it or move it to another profile." readOnly autosize minRows={3} maxRows={8} value={JSON.stringify(prefs, null, 2)} />
+          <Textarea label="Paste settings to import" description="Importing replaces your current preferences." autosize minRows={3} maxRows={8} value={importText} onChange={(e) => {
+            setImportText(e.currentTarget.value)
+            setRefused(null)
+          }} />
+          {refused ? (
+            <Alert color="red" role="alert" title="Not imported" data-testid="import-refused">
+              {refused} Nothing was changed.
+            </Alert>
+          ) : null}
+          <Group>
+            <Button
+              disabled={!importText.trim()}
+              onClick={() => {
+                const read = readSettingsImport(importText)
+                setNote(null)
+                if (!read.ok) {
+                  setRefused(read.reason)
+                  return
+                }
+                replaceAll(read.prefs)
+                setImportText('')
+                setNote('Imported. Anything invalid was replaced by its default.')
+              }}
+            >
+              Import
+            </Button>
+            <Tip label="Puts all your preferences back to their defaults, after asking you to confirm">
+              <Button
+                variant="default"
+                color="red"
+                onClick={() => {
+                  setNote(null)
+                  setConfirmingReset(true)
+                }}
+              >
+                Reset everything
+              </Button>
+            </Tip>
+          </Group>
+          {confirmingReset ? (
+            <Alert color="red" role="alertdialog" aria-label="Confirm reset of all settings" title="Reset all your settings?" data-testid="reset-confirm">
+              <Text size="sm" mb="xs">
+                All preferences of this profile go back to their defaults, including saved views, naming presets and highlights. This cannot be undone. To keep a copy, first copy the text in &ldquo;Settings as JSON&rdquo;.
+              </Text>
+              <Group>
+                <Button
+                  size="compact-sm"
+                  color="red"
+                  onClick={() => {
+                    replaceAll({})
+                    setConfirmingReset(false)
+                    setNote('All settings reset to defaults.')
+                  }}
+                >
+                  Yes, reset everything
+                </Button>
+                <Button size="compact-sm" variant="default" onClick={() => setConfirmingReset(false)}>
+                  Cancel
+                </Button>
+              </Group>
+            </Alert>
+          ) : null}
+          {note ? (
+            <Text size="sm" role="status">
+              {note}
+            </Text>
+          ) : null}
+        </Stack>
+      </section>
 
       <section aria-labelledby="h-credits" data-testid="settings-credits">
         <Title order={2} size="h3" id="h-credits" mb="xs">
@@ -284,45 +451,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Text>
         <ThirdPartyNotices />
       </section>
-
-      <section aria-labelledby="h-io">
-        <Title order={2} size="h3" id="h-io" mb="xs">
-          Export and import
-        </Title>
-        <Stack gap="sm" maw={560}>
-          <Textarea label="Settings as JSON" description="Your current preferences. Copy this text to keep it or move it to another profile." readOnly autosize minRows={3} maxRows={8} value={JSON.stringify(prefs, null, 2)} />
-          <Textarea label="Paste settings to import" description="Importing replaces your current preferences." autosize minRows={3} maxRows={8} value={importText} onChange={(e) => setImportText(e.currentTarget.value)} />
-          <Group>
-            <Button
-              disabled={!importText.trim()}
-              onClick={() => {
-                replaceAll(importText.length > 200_000 ? {} : importText)
-                setImportText('')
-                setNote('Imported. Anything invalid was replaced by its default.')
-              }}
-            >
-              Import
-            </Button>
-            <Tip label="Puts all your preferences back to their defaults, without asking first">
-              <Button
-                variant="default"
-                color="red"
-                onClick={() => {
-                  replaceAll({})
-                  setNote('All settings reset to defaults.')
-                }}
-              >
-                Reset everything
-              </Button>
-            </Tip>
-          </Group>
-          {note ? (
-            <Text size="sm" role="status">
-              {note}
-            </Text>
-          ) : null}
-        </Stack>
-      </section>
+      </SettingsGroup>
     </Stack>
+    </div>
   )
 }

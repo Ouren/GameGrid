@@ -118,7 +118,7 @@ export function VersionForm({ id, description, customFields, defs }: { id: numbe
           </Alert>
         ) : null}
         <Group>
-          <Button type="submit" loading={pending} data-testid="version-save">
+          <Button type="submit" variant="default" loading={pending} data-testid="version-save">
             Save version
           </Button>
         </Group>

@@ -13,18 +13,45 @@ import { useShellPauseGuard, useUserActivity } from './runtimeActivity'
 import { SplitPane, useLayoutShortcuts } from './SplitPane'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
-const NAV: { href: string; label: string; icon: GameIconName; hint: string }[] = [
-  { href: '/', label: 'Overview', icon: 'home', hint: 'Your library at a glance' },
+interface NavItem {
+  href: string
+  label: string
+  icon: GameIconName
+  hint: string
+}
+
+const OVERVIEW: NavItem = { href: '/', label: 'Overview', icon: 'home', hint: 'Your library at a glance' }
+/** Settings sits apart, below the project and profile it applies to. */
+const SETTINGS: NavItem = { href: '/settings', label: 'Settings', icon: 'settings', hint: 'Appearance, viewport, tasks and more' }
+
+const GROUPS: { id: string; label: string; items: NavItem[] }[] = [
+  {
+    id: 'library',
+    label: 'Library',
+    items: [
   { href: '/sources', label: 'Sources', icon: 'source', hint: 'The folders GameGrid indexes' },
   { href: '/files', label: 'Files', icon: 'files', hint: 'Browse and search every indexed file' },
   { href: '/assets', label: 'Assets', icon: 'asset', hint: 'The things your game is made of' },
   { href: '/versions', label: 'Versions', icon: 'version', hint: 'All versions and their review status' },
+    ],
+  },
+  {
+    id: 'plan',
+    label: 'Plan',
+    items: [
   { href: '/tasks', label: 'Tasks', icon: 'tasks', hint: 'All tasks, as a list or a board' },
   { href: '/tasks/mine', label: 'My tasks', icon: 'person', hint: 'Open, due and blocked tasks assigned to you' },
   { href: '/milestones', label: 'Milestones', icon: 'milestone', hint: 'Goals, due dates and progress' },
+    ],
+  },
+  {
+    id: 'check',
+    label: 'Check',
+    items: [
   { href: '/audits', label: 'Audits', icon: 'audit', hint: 'Check naming, portability, duplicates and file sizes' },
   { href: '/history', label: 'Recent changes', icon: 'history', hint: 'What changed, newest first' },
-  { href: '/settings', label: 'Settings', icon: 'settings', hint: 'Appearance, viewport, tasks and more' },
+    ],
+  },
 ]
 
 export function AppFrame({ children, debugForced = false }: { children: React.ReactNode; debugForced?: boolean }) {
@@ -40,17 +67,30 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   // The hidden poster window gets no shell, profile gate or navigation.
   if (pathname.startsWith('/posters/')) return <>{children}</>
 
+  const link = (n: NavItem) => (
+    <NavLink key={n.href} className="gg-navlink" component={Link} href={n.href} label={n.label} title={n.hint} leftSection={<GameIcon name={n.icon} size={18} />} active={active(n.href)} aria-current={active(n.href) ? 'page' : undefined} />
+  )
+
   const nav = (
-    <nav aria-label="Main" style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
+    <nav aria-label="Main" style={{ display: 'flex', flexDirection: 'column', flex: '1 0 auto' }}>
       <Title order={3} mb="md">
         <Wordmark />
       </Title>
-      {NAV.map((n) => (
-        <NavLink key={n.href} component={Link} href={n.href} label={n.label} title={n.hint} leftSection={<GameIcon name={n.icon} size={20} />} active={active(n.href)} aria-current={active(n.href) ? 'page' : undefined} />
+      {link(OVERVIEW)}
+      {GROUPS.map((g) => (
+        <div key={g.id} className="gg-navgroup" role="group" aria-labelledby={'gg-nav-' + g.id}>
+          <div className="gg-navlabel" id={'gg-nav-' + g.id}>
+            {g.label}
+          </div>
+          {g.items.map(link)}
+        </div>
       ))}
-      <ProjectSelector />
-      <ProfileBar />
-      <Text size="xs" c="dimmed" mt="auto">
+      <div style={{ marginTop: 'auto', paddingTop: 12 }}>
+        <ProjectSelector />
+        <ProfileBar />
+        <div className="gg-navgroup">{link(SETTINGS)}</div>
+      </div>
+      <Text size="xs" c="dimmed" mt="xs">
         Single user, runs on this machine.
       </Text>
     </nav>
@@ -67,7 +107,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
         </Link>
       ) : null}
       <SplitPane region="sidebar" side="left" label="Sidebar" sideChildren={nav} railMark={<Mark />}>
-        <main id="main" tabIndex={-1} style={{ padding: 16, paddingBottom: debugOn ? 56 : 16, outline: 'none' }}>
+        <main id="main" tabIndex={-1} style={{ padding: 16, paddingBottom: debugOn ? 56 : 16, outline: 'none', '--gg-chrome': debugOn ? '72px' : '32px' } as React.CSSProperties}>
           <ProfileGate>{children}</ProfileGate>
         </main>
       </SplitPane>

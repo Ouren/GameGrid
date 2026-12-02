@@ -4,7 +4,9 @@ import { getPayload } from 'payload'
 import type { Where } from 'payload'
 import React from 'react'
 
+import { EmptyState } from '@/components/app/EmptyState'
 import { ExportSummary } from '@/components/app/ExportSummary'
+import { FileThumb, firstFileId } from '@/components/app/FileThumb'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { currentProjectId } from '@/components/app/serverHelpers'
@@ -48,7 +50,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
       </Text>
       {res.docs.length === 0 ? (
         <>
-          <Text>No versions yet. A version groups the files of one revision of an asset.</Text>
+          <EmptyState icon="version">No versions yet. A version groups the files of one revision of an asset.</EmptyState>
           <Hint>
             {q || review
               ? 'A filter is on. To see everything, clear the asset name, choose Any review status and press Filter.'
@@ -59,6 +61,9 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
         <Table aria-label="Versions" data-testid="versions-table">
           <TableThead>
             <TableTr>
+              <TableTh scope="col" w={52}>
+                Preview
+              </TableTh>
               <TableTh scope="col">Asset</TableTh>
               <TableTh scope="col">Version</TableTh>
               <TableTh scope="col">Review</TableTh>
@@ -68,6 +73,9 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
           <TableTbody>
             {res.docs.map((v) => (
               <TableTr key={v.id} data-testid="version-row" data-version-id={v.id}>
+                <TableTd>
+                  <FileThumb id={firstFileId(v.files)} />
+                </TableTd>
                 <TableTd>{typeof v.asset === 'object' && v.asset ? v.asset.name : `Asset ${v.asset}`}</TableTd>
                 <TableTd>
                   <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">

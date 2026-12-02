@@ -68,6 +68,7 @@
     "mdast-util-gfm": "3.1.0",
     "micromark-extension-gfm": "3.0.0",
     "next": "16.4.6",
+    "pako": "1.0.11",
     "payload": "3.94.1",
     "pixi.js": "^8.23.0",
     "react": "19.3.1",
@@ -123,6 +124,7 @@
       "artifactName": "GameGrid-Setup-${version}.${ext}"
     },
     "asar": true,
+    "asarUnpack": ["dist-electron/github-content.worker.cjs"],
     "npmRebuild": false,
     "afterPack": "scripts/after-pack.mjs"
   },

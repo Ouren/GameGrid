@@ -1,5 +1,7 @@
 # Contract: task tracking T2, the connector framework and GitHub read and link
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/task-sync.md](../architecture/task-sync.md) (read mode only; two-way sync is not in 1.0). Where they differ, the code and the architecture page win.
+
 **Accepted by the lead with changes (2026-11-26); the lead owns this file.** Drafted by Task Tracking. Branch: `v1/tasks-t2`, worktree `../gamegrid-t2`, cut from `main` 5c0d7ce. It lands in the merge steps of §9. Nothing is pushed.
 
 Plan: `.claude/plans/task-tracking-plan.md` §3 (framework), §4.1–4.4 (sync rules in **read** mode), §5.1 (Issues), §5.3 (budget), §5.5 (refs), §7 (security) and §9 (T2 row).

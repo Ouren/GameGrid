@@ -71,6 +71,8 @@ export async function loadTaskDetail(payload: Payload, id: number): Promise<{ ta
       status: t.status,
       priority: t.priority ?? 'none',
       dueDate: t.dueDate ?? '',
+      startDate: (t as { startDate?: string | null }).startDate ?? '',
+      effort: (t as { effort?: string | null }).effort ?? '',
       owner: t.owner ?? '',
       assignees: idsOf(t.assignees),
       labels: idsOf(t.labels),

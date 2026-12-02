@@ -1,5 +1,7 @@
 # Area: File IO
 
+> **Status (2026-11-30): built in 1.0.** This page is the original design, written before the code; the as-built description is [docs/architecture/storage.md](../architecture/storage.md), [docs/architecture/indexer.md](../architecture/indexer.md). Where they differ, the code and the architecture page win.
+
 Owner area for how GameGrid v1 sees files on disk: the storage adapter, per-OS path mapping, traversal, watching, checksums, the file-record index in SQLite, rename/move detection, ignore rules and the code-vs-asset classifier.
 
 Sources: `gamegrid-context-package.md` (sections 2, 3, 5, 6 T4, 8, 9) and `.claude/plans/v1-loop-runbook.md` (steps 2 and 3). Related: `docs/areas/shader-files.md` (shader extension table, hashing of shader files). Status: design draft, 2026-11-23. No code exists yet.

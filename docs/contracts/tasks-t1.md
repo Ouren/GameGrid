@@ -1,5 +1,7 @@
 # Contract: task tracking T1, local producer tasks
 
+> **Status (2026-11-30): built.** This contract is the build order written before the code; the as-built description is [docs/architecture/tasks.md](../architecture/tasks.md). Where they differ, the code and the architecture page win.
+
 The lead owns this file; propose changes to the lead, don't edit it. Branch: `v1/tasks-t1`, cut from `main` after `v1/test-hygiene` merges. **Don't start editing source until the lead says "go".**
 
 Plan: `.claude/plans/task-tracking-plan.md` §2 (fields, views, review-to-task and links) and §9 (T1 row). Owner decisions (2026-11-24/25):

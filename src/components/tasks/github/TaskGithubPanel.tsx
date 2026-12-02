@@ -1,32 +1,24 @@
 'use client'
 
 /**
- * A task's GitHub link (T2 S3; contract §4.5, §5 and §7): the linked issue with its state, labels,
- * pull requests and commits, and Unlink; or, for a task with no link, Link with a preview of every
- * field the issue would replace. Remote text is shown as plain text only; links open in the
- * system browser (target _blank, which the desktop app hands to the OS).
+ * What is left of a task's GitHub section once the fields are merged into the page: for a linked task, the
+ * pull requests and commits that mention the issue and Unlink; for a task with no link, the form that links
+ * an existing issue (creating one is the floating Send button's job). Remote text is shown as plain text
+ * only; links open in the system browser (target _blank, which the desktop app hands to the OS).
  */
-import { Alert, Badge, Button, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
 
+import { useTaskSync } from '../sync/TaskSync'
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
-import { changeLine, commitLine, issueRef, syncStateText, type LinkPreview, type TaskConnection, type TaskGithubData } from './githubTasksView'
+import { changeLine, commitLine, issueRef, type LinkPreview, type TaskConnection, type TaskGithubData } from './githubTasksView'
 
 type Named = { id: number; name: string }
-
-async function getJson<T>(url: string): Promise<T | null> {
-  try {
-    const r = await fetch(url, { cache: 'no-store' })
-    return r.ok ? ((await r.json()) as T) : null
-  } catch {
-    return null
-  }
-}
 
 /** A link to GitHub: always the system browser, never inside the app. */
 function Outside({ href, children, testId }: { href: string; children: React.ReactNode; testId?: string }) {
@@ -44,9 +36,7 @@ function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: num
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const unlinkButton = useReturnFocus(confirming)
-  const { link, item } = data
-  if (!link) return null
-  const state = syncStateText(link, item)
+  if (!data.link) return null
   const unlink = async () => {
     setBusy(true)
     const r = await apiSend(`/runtime/tasks/${taskId}/unlink`, 'POST', undefined, 'Could not unlink.')
@@ -56,43 +46,6 @@ function Linked({ data, taskId, onChanged }: { data: TaskGithubData; taskId: num
   }
   return (
     <Stack gap="xs" data-testid="tgh-linked">
-      {item ? (
-        <Group gap="xs" align="center">
-          <Badge variant="light" color={item.state === 'closed' ? 'grape' : 'green'} data-testid="tgh-issue-state">
-            {item.kind === 'pull' ? 'Pull request' : 'Issue'} {item.state === 'closed' ? 'closed' : 'open'}
-          </Badge>
-          <Outside href={item.url} testId="tgh-issue-link">
-            {issueRef(item.repo, item.number)}
-          </Outside>
-          <Text size="sm" style={{ overflowWrap: 'anywhere' }} data-testid="tgh-issue-title">
-            {item.title}
-          </Text>
-        </Group>
-      ) : null}
-      {state.attention ? (
-        <Alert color="orange" role="status" data-testid="tgh-link-state">
-          {state.text}
-        </Alert>
-      ) : (
-        <Text size="sm" c="dimmed" role="status" data-testid="tgh-link-state">
-          {state.text}
-        </Text>
-      )}
-      {item && (item.labels.length || item.milestone) ? (
-        <Group gap={4} aria-label="On GitHub">
-          {item.labels.map((l) => (
-            <Badge key={l} variant="outline" size="sm" data-testid="tgh-issue-label">
-              {l}
-            </Badge>
-          ))}
-          {item.milestone ? (
-            <Badge variant="outline" size="sm" color="gray">
-              Milestone: {item.milestone}
-            </Badge>
-          ) : null}
-        </Group>
-      ) : null}
-      <Hint>The title, description, open or closed state and matched assignees come from GitHub. Priority, due date, labels, milestone and linked files stay yours.</Hint>
       {data.willClose.length ? (
         <Text size="sm" data-testid="tgh-will-close">
           Will close: {data.willClose.join(', ')}
@@ -248,35 +201,26 @@ function LinkForm({ taskId, connections, profiles, onChanged }: { taskId: number
   )
 }
 
-export function TaskGithubPanel({ taskId, projectId, profiles }: { taskId: number; projectId: number; profiles: Named[] }) {
+export function TaskGithubPanel({ taskId, profiles }: { taskId: number; profiles: Named[] }) {
+  const t = useTaskSync()
   const router = useRouter()
-  const [data, setData] = useState<TaskGithubData | null | undefined>(undefined)
-  const [connections, setConnections] = useState<TaskConnection[]>([])
-  const load = useCallback(async () => {
-    const [d, c] = await Promise.all([getJson<TaskGithubData>(`/runtime/tasks/${taskId}/github`), getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)])
-    setData(d)
-    setConnections((c?.connections ?? []).filter((x) => x.repos.length))
-  }, [taskId, projectId])
-  useEffect(() => {
-    const t = setTimeout(() => void load(), 0)
-    return () => clearTimeout(t)
-  }, [load])
+  const data = t.data
+  // A link or an unlink changes the task itself (its title, its fields), so the page is read again too.
   const changed = () => {
-    void load()
+    void t.reload()
     router.refresh()
   }
-
   // Nothing to say for a project that never connected GitHub and a task with no link.
-  if (data === undefined || (data && !data.link && !connections.length)) return null
+  if (data === undefined || (data && !data.link && !t.connections.length)) return null
   return (
-    <section aria-labelledby="tgh-panel-h" data-testid="tgh-panel">
+    <section aria-labelledby="tgh-panel-h" data-testid="tgh-panel" className="gg-card">
       <Title order={2} size="h3" id="tgh-panel-h" mb="xs">
         GitHub
       </Title>
       {data === null ? (
         <Alert color="orange" role="status" data-testid="tgh-panel-error">
           GameGrid could not load this task’s GitHub link.{' '}
-          <Button type="button" size="compact-sm" variant="default" onClick={() => void load()}>
+          <Button type="button" size="compact-sm" variant="default" onClick={() => void t.reload()}>
             Try again
           </Button>
         </Alert>
@@ -284,9 +228,9 @@ export function TaskGithubPanel({ taskId, projectId, profiles }: { taskId: numbe
         <Linked data={data} taskId={taskId} onChanged={changed} />
       ) : (
         <>
-          <LinkForm taskId={taskId} connections={connections} profiles={profiles} onChanged={changed} />
+          <LinkForm taskId={taskId} connections={t.connections} profiles={profiles} onChanged={changed} />
           <Hint>
-            Linked issues keep this task up to date. Connections are in{' '}
+            To create a new issue from this task, use the button at the bottom right. Connections are in{' '}
             <Link className="gg-link" href="/settings#h-tasks">
               Settings, Tasks
             </Link>

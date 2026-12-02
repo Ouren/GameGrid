@@ -1,0 +1,345 @@
+/**
+ * One task, one issue (docs/integrations/github-hybrid-tasks.md) end to end in the PACKAGED app, against
+ * a mock GitHub on loopback (never the real one): a linked task is edited with the task's own saves,
+ * its changes are pending, and one Send carries them all in ONE confirmation in main's window, a label
+ * GitHub makes and a milestone included. A conflict is held for the person, and offline sends nothing.
+ */
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import fs from 'fs'
+import http from 'http'
+import os from 'os'
+import path from 'path'
+
+import { decideMockBase } from '../../src/desktop/githubMockBase'
+import { launchApp } from '../helpers/e2eApp'
+import { postJson } from '../helpers/reviewApi'
+
+test.describe.configure({ mode: 'serial' })
+
+const ACCESS = 'e2e-hybrid-access-7d2e'
+const REPO = 'e2e-org/hybrid'
+const REPO_ID = 903
+const WEB = ['https://github', 'com'].join('.')
+
+type MockIssue = { number: number; title: string; body: string; state: 'open' | 'closed'; state_reason: string | null; labels: string[]; assignees: string[]; milestone: string | null; updated_at: string }
+const issues: MockIssue[] = [{ number: 1, title: 'Jump feels floaty', body: 'Gravity is too low.', state: 'open', state_reason: null, labels: ['bug'], assignees: [], milestone: null, updated_at: '2026-11-20T10:00:00Z' }]
+const REPO_LABELS = ['bug', 'feel']
+const MILESTONES = [{ number: 1, title: 'Alpha' }]
+const ASSIGNABLE = ['e2e-user']
+const issueJson = (i: MockIssue) => ({
+  node_id: `I_${REPO_ID}_${i.number}`,
+  number: i.number,
+  title: i.title,
+  body: i.body,
+  state: i.state,
+  state_reason: i.state_reason,
+  locked: false,
+  labels: i.labels.map((name) => ({ name })),
+  assignees: i.assignees.map((login) => ({ login })),
+  milestone: i.milestone ? { title: i.milestone } : null,
+  html_url: `${WEB}/${REPO}/issues/${i.number}`,
+  updated_at: i.updated_at,
+})
+const repoJson = { id: REPO_ID, full_name: REPO, visibility: 'private', private: true, permissions: { push: true }, owner: { type: 'Organization' } }
+
+let server: http.Server
+let mockBase: string
+/** Every request that could change something. */
+const writes: { method: string; path: string; body: string }[] = []
+/** Every request to the mock, timed: printed when a test fails. */
+const seen: string[] = []
+/** The next write answers nothing: the connection drops after GitHub has applied it. */
+let dropNext = false
+/** GitHub can't be reached: every connection to the mock drops. */
+let offline = false
+let userData: string
+let app: ElectronApplication
+let page: Page
+let base: string
+let projectId: number
+let taskId: number
+let connectionId: number
+
+const env = () => ({ GG_E2E: '1', GG_GITHUB_MOCK_BASE: mockBase, GG_GITHUB_CLIENT_ID: '' })
+const post = (action: string) => page.evaluate(async (a) => (await (await fetch(`/git/github/${a}`, { method: 'POST' })).json()) as Record<string, unknown>, action)
+const getJson = (url: string) => page.evaluate(async (u) => (await (await fetch(u, { cache: 'no-store' })).json()) as Record<string, unknown>, url)
+
+async function start(method: string, url: string, body: unknown): Promise<void> {
+  await page.evaluate(
+    ({ method, url, body }) => {
+      ;(window as unknown as { __gg: Promise<unknown> }).__gg = fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }))
+    },
+    { method, url, body },
+  )
+}
+const answer = () => page.evaluate(() => (window as unknown as { __gg: Promise<{ status: number; body: Record<string, unknown> }> }).__gg)
+
+/** A real click on the app window, then the request it asks for (a write must follow real input). */
+async function clickThenStart(method: string, url: string, body: unknown): Promise<void> {
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await start(method, url, body)
+}
+
+/** Starts a write and resolves with main's window once its buttons are there. */
+async function openWindow(method: string, url: string, body: unknown): Promise<Page> {
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await clickThenStart(method, url, body)
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  // Windows may not give a new window the system's focus, and Send stays inactive without it: ask for it.
+  await win.bringToFront()
+  return win
+}
+
+/**
+ * Clicks Send (or Allow) in main's window. Main takes it only while that window has the system's focus
+ * and has had it for a moment, as for a person. (So this spec never runs beside another app: areas.json
+ * keeps it out of twoWorkers.) A window that hasn't got the focus fails here, by name, never as a hang.
+ */
+async function press(win: Page, name: 'Send' | 'Allow'): Promise<void> {
+  const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getParentWindow())?.isFocused() ?? false)
+  await expect.poll(focused, { message: `main's ${name} window has the system's focus`, timeout: 15_000 }).toBe(true)
+  const button = win.getByRole('button', { name, exact: true })
+  await expect(button).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 })
+  await button.click()
+}
+
+/** Opens main's window for one edit, clicks Send, and returns the route's answer. */
+async function send(url: string, body: unknown): Promise<Record<string, unknown>> {
+  const win = await openWindow('POST', url, body)
+  await press(win, 'Send')
+  const got = (await answer()).body
+  // What a failure needs to say: the reason, not only that it wasn't saved.
+  if (got.kind !== 'saved' && got.kind !== 'sent') console.log(`[github-hybrid] ${url}: ${JSON.stringify(got)}`)
+  return got
+}
+
+const changing = () => writes.filter((w) => w.method !== 'GET')
+
+test.beforeAll(async () => {
+  test.setTimeout(600_000)
+  server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const route = url.pathname
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      if (offline) {
+        req.socket.destroy()
+        return
+      }
+      const sent = Buffer.concat(chunks).toString('utf8')
+      seen.push(`${new Date().toISOString()} ${req.method} ${route}${offline ? ' (offline)' : ''}${dropNext && req.method !== 'GET' ? ' (drop)' : ''}`)
+      const send = (code: number, body: unknown) => {
+        if (req.method !== 'GET' && dropNext) {
+          // GitHub applied it, then the answer was lost.
+          dropNext = false
+          req.socket.destroy()
+          return
+        }
+        res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      }
+      if (route === '/login/device/code') return send(200, { device_code: 'e2e-device-f1', user_code: 'TEST-0001', verification_uri: `${WEB}/login/device`, expires_in: 900, interval: 1 })
+      if (route === '/login/oauth/access_token') return send(200, { access_token: ACCESS, refresh_token: 'e2e-refresh-f1', expires_in: 28800 })
+      if (req.method !== 'GET') writes.push({ method: req.method ?? '', path: route, body: sent })
+      if (req.headers.authorization !== `Bearer ${ACCESS}`) return send(401, {})
+      if (route === '/user') return send(200, { login: 'e2e-user', id: 42 })
+      if (route === '/user/installations') return send(200, { total_count: 1, installations: [{ id: 7, account: { login: 'e2e-org' }, permissions: { issues: 'write' } }] })
+      if (route === '/user/installations/7/repositories') return send(200, { total_count: 1, repositories: [{ id: REPO_ID, full_name: REPO }] })
+      if (route === `/repositories/${REPO_ID}` || route === `/repos/${REPO}`) return send(200, repoJson)
+      if (route === `/repos/${REPO}/labels`) return send(200, REPO_LABELS.map((name) => ({ name })))
+      if (route === `/repos/${REPO}/assignees`) return send(200, ASSIGNABLE.map((login) => ({ login })))
+      if (route === `/repos/${REPO}/milestones`) return send(200, MILESTONES)
+      if (route === `/repos/${REPO}/issues`) {
+        if (req.method === 'POST') {
+          const a = JSON.parse(sent) as { title: string; body: string; labels?: string[]; assignees?: string[] }
+          const made: MockIssue = { number: issues.length + 1, title: a.title, body: a.body, state: 'open', state_reason: null, labels: a.labels ?? [], assignees: a.assignees ?? [], milestone: null, updated_at: new Date().toISOString() }
+          issues.push(made)
+          return send(201, issueJson(made))
+        }
+        return send(200, issues.map(issueJson))
+      }
+      const m = new RegExp(`^/repos/${REPO}/issues/(\\d+)(/labels(?:/(.+))?|/assignees)?$`).exec(route)
+      const i = m ? issues.find((x) => x.number === Number(m[1])) : undefined
+      if (!m || !i) return send(404, {})
+      const touch = () => (i.updated_at = new Date().toISOString())
+      if (!m[2]) {
+        if (req.method === 'PATCH') {
+          const { milestone, ...rest } = JSON.parse(sent) as Partial<MockIssue> & { milestone?: number | null }
+          Object.assign(i, rest)
+          if (milestone !== undefined) i.milestone = milestone === null ? null : (MILESTONES.find((x) => x.number === milestone)?.title ?? null)
+          touch()
+        }
+        return send(200, issueJson(i))
+      }
+      if (m[2] === '/labels' && req.method === 'POST') {
+        for (const l of (JSON.parse(sent) as { labels: string[] }).labels) {
+          // GitHub makes a label the repository lacks.
+          if (!REPO_LABELS.some((x) => x.toLowerCase() === l.toLowerCase())) REPO_LABELS.push(l)
+          if (!i.labels.includes(l)) i.labels.push(l)
+        }
+        touch()
+        return send(200, i.labels.map((name) => ({ name })))
+      }
+      if (m[3] && req.method === 'DELETE') {
+        i.labels = i.labels.filter((l) => l !== decodeURIComponent(m[3]!))
+        touch()
+        return send(200, i.labels.map((name) => ({ name })))
+      }
+      if (m[2] === '/assignees') {
+        const logins = (JSON.parse(sent || '{}') as { assignees?: string[] }).assignees ?? []
+        if (req.method === 'POST') i.assignees = [...new Set([...i.assignees, ...logins])]
+        if (req.method === 'DELETE') i.assignees = i.assignees.filter((l) => !logins.includes(l))
+        touch()
+        return send(req.method === 'POST' ? 201 : 200, issueJson(i))
+      }
+      return send(404, {})
+    })
+  })
+  // Idle connections stay open well past the client's own keep-alive, as GitHub's do: with Node's 5 s
+  // default the mock could close a socket just as main reuses it, and a write then fails or hangs.
+  server.keepAliveTimeout = 120_000
+  server.headersTimeout = 125_000
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  mockBase = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-github-hybrid-e2e-'))
+  fs.writeFileSync(path.join(userData, 'github-config.json'), JSON.stringify({ clientId: 'e2e-client-id' }))
+  ;({ app, page, base } = await launchApp(userData, env()))
+  const dirs = await app.evaluate(({ app: a }) => ({ userData: a.getPath('userData'), temp: a.getPath('temp') }))
+  const decision = decideMockBase({ env: { ...env(), GG_USER_DATA: userData }, userDataDir: fs.realpathSync.native(dirs.userData), tempDir: fs.realpathSync.native(dirs.temp) })
+  expect(decision, 'the mock must be accepted before any GitHub call').toEqual({ base: mockBase })
+
+  await expect.poll(async () => getJson('/git/github/status'), { timeout: 60_000 }).toMatchObject({ available: true, configured: true })
+  expect(await post('sign-in')).toMatchObject({ userCode: 'TEST-0001' })
+  await expect.poll(async () => (await post('sign-in-poll')).status, { timeout: 30_000, intervals: [1200] }).toBe('authorized')
+  const projects = (await getJson('/api/projects?limit=1&depth=0&sort=id')) as { docs: { id: number }[] }
+  projectId = projects.docs[0]!.id
+
+  await page.goto(`${base}/settings`)
+  const section = page.getByTestId('tgh-settings')
+  await section.scrollIntoViewIfNeeded()
+  await section.getByTestId('tgh-connect').click()
+  await section.getByRole('checkbox', { name: REPO }).check()
+  await section.getByTestId('tgh-repos-save').click()
+  await expect(section.getByTestId('tgh-connected-repo')).toHaveText(REPO)
+  await section.getByTestId('tgh-sync-now').click()
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced:')
+  const conns = (await getJson(`/runtime/task-connections?project=${projectId}`)) as { connections: { id: number }[] }
+  connectionId = conns.connections[0]!.id
+
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Local jump' })
+  taskId = Number((made.body.doc as { id: number }).id)
+  expect((await postJson(page, `/runtime/tasks/${taskId}/link`, { connection: connectionId, ref: '#1', dryRun: false })).status).toBe(200)
+
+  // Edits on: main's grant window, Allow.
+  const grant = await openWindow('PATCH', `/runtime/task-connections/${connectionId}`, { edits: true })
+  await press(grant, 'Allow')
+  expect((await answer()).body).toMatchObject({ edits: { on: true, granted: true } })
+  expect(changing(), 'nothing but reads so far').toEqual([])
+})
+
+test.afterEach(async ({}, info) => {
+  if (info.status === info.expectedStatus) return
+  // What GitHub was asked, and what main and the server logged, before the temporary folder goes.
+  const NL = String.fromCharCode(10)
+  console.log(['[github-hybrid] mock requests:', ...seen.slice(-40)].join(NL))
+  const logs = path.join(userData, 'logs')
+  for (const f of fs.existsSync(logs) ? fs.readdirSync(logs) : []) {
+    console.log([`[github-hybrid] ${f}:`, ...fs.readFileSync(path.join(logs, f), 'utf8').split(NL).slice(-60)].join(NL))
+  }
+})
+
+test.afterAll(async () => {
+  await app?.close().catch(() => undefined)
+  server?.close()
+  fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+})
+
+
+type SyncView = { pending: string[]; conflicts: string[]; fields: Record<string, { local: unknown; remote: unknown; state: string; note?: string }> }
+const view = async () => ((await getJson(`/runtime/tasks/${taskId}/github`)) as { sync: SyncView }).sync
+/** The task's own save, as the page makes it (online or offline). */
+const patchTask = (data: Record<string, unknown>) =>
+  page.evaluate(
+    async ({ id, data }) => (await fetch(`/api/tasks/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) })).status,
+    { id: taskId, data },
+  )
+const sendUrl = () => `/runtime/tasks/${taskId}/github/send`
+
+test('a linked task is edited with its own saves; its changes are pending, and GitHub is untouched', async () => {
+  expect(await patchTask({ title: 'Jump feels heavy' })).toBe(200)
+  const v = await view()
+  expect(v.pending).toEqual(['title'])
+  expect(v.fields.title).toMatchObject({ local: 'Jump feels heavy', remote: 'Jump feels floaty', state: 'changed' })
+  expect(changing()).toEqual([])
+})
+
+test('one Send: title, done, a new label and a milestone in ONE confirmation; GitHub holds them, and nothing is left', async () => {
+  const label = await postJson(page, '/api/task-labels', { project: projectId, name: 'needs-art' })
+  const milestone = await postJson(page, '/api/milestones', { project: projectId, title: 'Alpha' })
+  const bug = ((await getJson(`/api/task-labels?where[project][equals]=${projectId}&where[name][equals]=bug&depth=0`)) as { docs: { id: number }[] }).docs[0]!
+  expect(await patchTask({ status: 'done', labels: [bug.id, (label.body.doc as { id: number }).id], milestone: (milestone.body.doc as { id: number }).id })).toBe(200)
+  expect((await view()).pending).toEqual(['title', 'status', 'labels', 'milestone'])
+  const windows = app.windows().length
+  expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', sent: ['title', 'status', 'labels', 'milestone'], held: [] })
+  expect(app.windows().length).toBeLessThanOrEqual(windows) // the one window is gone again
+  expect(issues[0]).toMatchObject({ title: 'Jump feels heavy', state: 'closed', state_reason: 'completed', milestone: 'Alpha' })
+  expect(issues[0]!.labels).toEqual(['bug', 'needs-art'])
+  expect(REPO_LABELS).toContain('needs-art')
+  expect((await view()).pending).toEqual([])
+})
+
+test('changed on both sides: the Send holds the conflict and opens no window; "theirs" takes GitHub’s value', async () => {
+  expect(await patchTask({ title: 'Mine' })).toBe(200)
+  Object.assign(issues[0]!, { title: 'Theirs', updated_at: new Date().toISOString() })
+  const windows = app.windows().length
+  const before = changing().length
+  await clickThenStart('POST', sendUrl(), {})
+  expect((await answer()).body).toEqual({ kind: 'conflict', held: [{ field: 'title', why: 'conflict' }] })
+  expect(app.windows()).toHaveLength(windows)
+  expect(changing()).toHaveLength(before)
+  expect((await view()).fields.title).toMatchObject({ local: 'Mine', remote: 'Theirs', state: 'conflict' })
+  expect((await postJson(page, `/runtime/tasks/${taskId}/github/resolve`, { field: 'title', choice: 'theirs' })).body).toEqual({ ok: true })
+  expect(((await getJson(`/api/tasks/${taskId}?depth=0`)) as { title: string }).title).toBe('Theirs')
+  expect((await view()).conflicts).toEqual([])
+})
+
+test('offline: Send is refused at once, nothing is sent, and the change stays pending', async () => {
+  expect(await patchTask({ title: 'Offline edit' })).toBe(200)
+  const before = changing().length
+  const windows = app.windows().length
+  offline = true
+  try {
+    await clickThenStart('POST', sendUrl(), {})
+    expect((await answer()).body).toMatchObject({ kind: 'not-sent', reason: 'offline' })
+  } finally {
+    offline = false
+  }
+  expect(app.windows()).toHaveLength(windows)
+  expect(changing()).toHaveLength(before)
+  expect((await view()).pending).toEqual(['title'])
+})
+
+test('the setup check reads the App’s Issues permission, the repo’s visibility and push access', async () => {
+  expect(await getJson(`/runtime/task-connections/${connectionId}/check`)).toMatchObject({ issuesWrite: true, repos: [{ fullName: REPO, visibility: 'private', push: true }], canWrite: true })
+})
+
+test('an unlinked task: Send creates its issue and links it; a create whose answer is lost warns before it can be sent again', async () => {
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Wall jump' })
+  const fresh = Number((made.body.doc as { id: number }).id)
+  const number = issues.length + 1
+  expect(await send(`/runtime/tasks/${fresh}/github/send`, { repo: REPO })).toMatchObject({ kind: 'sent', issue: { number, url: `${WEB}/${REPO}/issues/${number}` } })
+  expect(((await getJson(`/runtime/tasks/${fresh}/github`)) as { item: { number: number } | null }).item).toMatchObject({ number })
+
+  const lost = Number(((await postJson(page, '/api/tasks', { project: projectId, title: 'Ledge grab' })).body.doc as { id: number }).id)
+  dropNext = true
+  expect(await send(`/runtime/tasks/${lost}/github/send`, { repo: REPO })).toMatchObject({ kind: 'unknown', create: { issuesUrl: `${WEB}/${REPO}/issues` } })
+  const count = issues.length // it did land
+  // The next Send of that task warns, and opens no window.
+  const windows = app.windows().length
+  await clickThenStart('POST', `/runtime/tasks/${lost}/github/send`, { repo: REPO })
+  expect((await answer()).body).toMatchObject({ kind: 'unknown', create: { issuesUrl: `${WEB}/${REPO}/issues` } })
+  expect(app.windows()).toHaveLength(windows)
+  expect(issues).toHaveLength(count)
+})
