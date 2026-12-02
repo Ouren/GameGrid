@@ -6,7 +6,7 @@ All notable changes to GameGrid. Dates are release dates.
 
 ### Engine files out of the way
 - Files an engine writes by itself, such as Godot's `.import` and `.uid` and Unity's `.meta`, `Library`, `Temp` and `obj`, are hidden by default from Files, its counts and search, the Overview numbers, Recent changes and audits. Files says how many it hid (“1,443 engine files hidden · Show”).
-- **Show engine files**, under the filters in Files and in Settings, brings them back. It is saved on your profile.
+- **Show engine files**, in the Files toolbar and in Settings, brings them back. It is saved on your profile. Saved views don't store it, and audits always leave engine files out.
 - They stay indexed and tracked: links, tags, tasks and versions on them still work. A file you attached a task, asset, version or tag to is never hidden. Content such as scenes, resources and prefabs is never touched, and only files inside a Godot or Unity project folder count.
 
 ### One task, one issue

@@ -541,6 +541,15 @@ export function FileBrowser() {
             })
           }}
         />
+        <Tip label="Files the engine writes by itself, such as Godot .import and .uid or Unity .meta. Hidden, not removed.">
+          <Checkbox
+            size="sm"
+            label="Show engine files"
+            data-testid="files-show-engine"
+            checked={fb.showEngineFiles}
+            onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
+          />
+        </Tip>
         <Tip label="Reload the list now. It also updates when files change on disk.">
           <Button variant="default" onClick={refresh} data-testid="files-refresh">
             Refresh
@@ -556,14 +565,6 @@ export function FileBrowser() {
         {folder ? ' in the selected folder' : ''}. Code files are not listed.
       </Text>
       <Group gap="xs" mb="xs" align="center" data-testid="files-engine">
-        <Checkbox
-          size="xs"
-          label="Show engine files"
-          description="Files the engine writes by itself, such as Godot .import and .uid or Unity .meta. Hidden, not removed."
-          data-testid="files-show-engine"
-          checked={fb.showEngineFiles}
-          onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
-        />
         {!fb.showEngineFiles && engineHidden > 0 ? (
           <Group gap={4} role="status" data-testid="files-engine-hidden" data-count={engineHidden}>
             <Text size="sm">
