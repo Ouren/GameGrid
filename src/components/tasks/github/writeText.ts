@@ -29,9 +29,9 @@ const REFUSED: Partial<Record<NotSentReason, string>> = {
 
 const STOPPED: Partial<Record<NotSentReason, string>> = {
   offline: 'you’re offline',
-  'signed-out': 'you’re signed out of GitHub',
+  'signed-out': 'you’re signed out of GitHub. Sign in under Settings, Connections, GitHub',
   stopped: 'all writing to GitHub is stopped',
-  'no-grant': 'GameGrid isn’t allowed to write to this repository. You can allow it in Settings',
+  'no-grant': 'GameGrid isn’t allowed to write to this repository. Allow it under Settings, Connections, GitHub',
   'grant-unknown': 'GameGrid couldn’t check whether it may write to this repository. Try again',
   'too-long': 'the description on GitHub is too long to edit here. Edit it on GitHub',
 }

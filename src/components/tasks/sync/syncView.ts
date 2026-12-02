@@ -218,8 +218,8 @@ export function sendButtonState(v: SendView): SendButtonState {
     const text = v.linked ? `Offline · ${kept(n + c)} kept until you Send${again ? '. Try again' : ''}` : `Offline · this task is kept until you create it${again ? '. Try again' : ''}`
     return { ...base, kind: 'offline', text, badge: null, inactive: !again, announce: text }
   }
-  if (v.linked && v.blocked) {
-    const text = `Can’t send now · ${kept(n + c)} kept`
+  if (v.blocked) {
+    const text = v.linked ? `Can’t send now · ${kept(n + c)} kept` : 'Can’t create now · this task is kept'
     return { ...base, kind: 'blocked', text, badge: null, inactive: true, summaryTitle: v.blocked, summary: 'Your changes are kept on this computer.', announce: `Can’t send now. ${v.blocked}` }
   }
   if (v.phase === 'failed') {

@@ -3,6 +3,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
+import { cannotWriteText } from '@/components/tasks/github/writeText'
 import { FieldNote } from '@/components/tasks/sync/FieldNote'
 import { SendButton } from '@/components/tasks/sync/SendButton'
 import { fieldSyncs, heldText, localNoteText, missingFieldKeys, missingFieldsText, sendButtonState, valueText } from '@/components/tasks/sync/syncView'
@@ -206,5 +207,17 @@ describe('what is true now outranks the last failure, and an offline answer can 
 
   it('a task that could not be created says so in its own words', () => {
     expect(sendButtonState(view({ linked: false, phase: 'failed', error: 'x' }))).toMatchObject({ kind: 'failed', text: 'Could not create the issue. Try again' })
+  })
+})
+
+describe('Create on a task that cannot be written to now (signed out, no grant)', () => {
+  it('stays on screen, blocked, with the reason and where to fix it', () => {
+    const blocked = cannotWriteText('signed-out')
+    const s = sendButtonState(view({ linked: false, pending: ['title'], blocked }))
+    expect(s).toMatchObject({ kind: 'blocked', inactive: true, text: 'Can’t create now · this task is kept' })
+    expect(s.summaryTitle).toContain('signed out of GitHub')
+    expect(s.summaryTitle).toContain('Settings, Connections, GitHub')
+    expect(cannotWriteText('no-grant')).toContain('Allow it under Settings, Connections, GitHub')
+    expect(cannotWriteText('grant-unknown')).toContain('couldn’t check')
   })
 })

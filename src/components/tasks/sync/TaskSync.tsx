@@ -234,8 +234,10 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
       const blocked = !sync.canSend.ok ? cannotWriteText(sync.canSend.why) : undefined
       return { tracker: sync.tracker?.repo ?? item.repo, linked: true, ...common, ...(blocked ? { blocked } : {}) }
     }
-    if (!sync.create || !sync.canSend.ok || !repos.length) return null
-    return { tracker: chosen, linked: false, ...common, conflicts: [] }
+    if (!sync.create || !repos.length) return null
+    // Not allowed to write (signed out, no grant): the button stays, blocked, with the reason and where to fix it.
+    const blocked = !sync.canSend.ok ? cannotWriteText(sync.canSend.why) : undefined
+    return { tracker: chosen, linked: false, ...common, conflicts: [], ...(blocked ? { blocked } : {}) }
   }, [data, sync, repos.length, chosen, online, learnedOffline, phase, error, sentCount])
 
   const description = sync?.fields.description
