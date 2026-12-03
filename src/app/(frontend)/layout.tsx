@@ -7,6 +7,7 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { AppFrame } from '@/components/app/AppFrame'
+import { ColumnResizer } from '@/components/app/ColumnResizer'
 import { MARK_SRC } from '@/components/app/Logo'
 import config from '@/payload.config'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
@@ -51,6 +52,7 @@ export default async function RootLayout(props: { children: React.ReactNode }) {
       <body>
         <PrefsProvider initialPrefs={prefs} profileId={profileId}>
           <AppFrame debugForced={debug.forced}>{props.children}</AppFrame>
+          <ColumnResizer />
         </PrefsProvider>
       </body>
     </html>

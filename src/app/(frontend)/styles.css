@@ -1446,3 +1446,37 @@ main .mantine-Table-th {
   font-weight: 600;
   font-size: 13px;
 }
+
+/* Column resizing: a thin edge on each heading except the last, found by pointer or keyboard. */
+.gg-colresize-th {
+  position: relative;
+}
+.gg-colresize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.gg-colresize::after {
+  content: '';
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  right: 4px;
+  width: 1px;
+  background: var(--mantine-color-default-border);
+}
+.gg-colresize:hover::after,
+.gg-colresize.is-dragging::after,
+.gg-colresize:focus-visible::after {
+  width: 2px;
+  right: 3px;
+  background: var(--mantine-primary-color-filled);
+}
+.gg-colresize:focus-visible {
+  outline: none;
+}
