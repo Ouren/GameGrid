@@ -38,6 +38,7 @@ export function SavedViews<V extends Named>({
   snapshot,
   onApply,
   onChange,
+  onRefresh,
 }: {
   views: V[]
   /** Views of other kinds kept in the same list: they count against the same limit. */
@@ -46,6 +47,8 @@ export function SavedViews<V extends Named>({
   snapshot: () => Omit<NoInfer<V>, 'id' | 'name'>
   onApply: (v: V) => void
   onChange: (next: V[]) => void
+  /** A way to read the list again (the list also updates by itself): shown in the menu when given. */
+  onRefresh?: () => void
 }) {
   const [opened, setOpened] = useState(false)
   const [find, setFind] = useState('')
@@ -274,6 +277,20 @@ export function SavedViews<V extends Named>({
           )}
 
           <div style={{ paddingTop: 8 }}>
+            {onRefresh ? (
+              <Button
+                variant="subtle"
+                size="compact-md"
+                mb={6}
+                data-testid="view-refresh"
+                onClick={() => {
+                  onRefresh()
+                  close()
+                }}
+              >
+                Refresh the list
+              </Button>
+            ) : null}
             <Button
               variant="default"
               size="compact-md"

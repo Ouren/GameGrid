@@ -18,7 +18,6 @@ import { TaskFilterBar } from './TaskFilterBar'
 import type { TaskOptions } from './taskDetailView'
 import { countText, groupLabel, groupRows, loadedText, queryUrl, rowKeys } from './taskQueryView'
 import type { GroupCount, QueryPage, QueryRow } from './taskQueryView'
-import { Tip } from './Tip'
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueState, dueText, safeColor, statusWord } from './tasksView'
 
 type SortKey = (typeof TASK_SORT_KEYS)[number]
@@ -243,12 +242,7 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
         ) : (
           <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={TASK_BOARD_BYS.map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
         )}
-        <SavedViews<TaskView> views={views} otherCount={fileViews(all).length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...next] })} />
-        <Tip label="Load the list again to pick up changes made elsewhere">
-          <Button variant="default" data-testid="tasks-refresh" onClick={reload}>
-            Refresh
-          </Button>
-        </Tip>
+        <SavedViews<TaskView> views={views} otherCount={fileViews(all).length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...next] })} onRefresh={reload} />
       </Group>
       <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
 
@@ -273,12 +267,17 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
       ) : !fresh ? null : state.layout === 'board' ? (
         <TaskBoard by={state.boardBy} rows={fresh.rows} counts={fresh.groups} capped={fresh.capped} options={options} onMoved={moved} onStale={reload} />
       ) : !fresh.rows.length ? (
-        <>
-          <Text size="sm" data-testid="task-empty">
-            {state.filter.clauses.length ? 'No tasks match these filters.' : 'No tasks yet.'}
+        <div className={state.filter.clauses.length ? undefined : 'gg-card'} style={state.filter.clauses.length ? undefined : { textAlign: 'center', padding: '32px 10px' }}>
+          <Text size={state.filter.clauses.length ? 'sm' : 'lg'} fw={state.filter.clauses.length ? undefined : 700} data-testid="task-empty">
+            {state.filter.clauses.length ? 'No tasks match these filters.' : 'No tasks yet'}
           </Text>
-          <Hint>{state.filter.clauses.length ? 'Change or remove a filter to see more of this project\u2019s tasks.' : 'Use the New task button above to add the first one.'}</Hint>
-        </>
+          <Hint>{state.filter.clauses.length ? 'Change or remove a filter to see more of this project\u2019s tasks.' : 'Type a title above and press Enter. Tasks you assign to yourself also show up in My tasks.'}</Hint>
+          {state.filter.clauses.length ? null : (
+            <Button mt="xs" data-testid="task-empty-add" onClick={() => document.querySelector<HTMLInputElement>('[data-testid="task-title"]')?.focus()}>
+              Add your first task
+            </Button>
+          )}
+        </div>
       ) : (
         <div style={{ overflowX: 'auto' }}>
           <Table aria-label="Tasks" data-testid="task-table">

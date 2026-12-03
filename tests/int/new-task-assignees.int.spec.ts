@@ -13,6 +13,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const apiSend = vi.fn()
 vi.mock('@/components/app/taskApi', () => ({ apiSend: (...a: unknown[]) => apiSend(...a) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }))
+vi.mock('@/prefs/PrefsProvider', async () => {
+  const { DEFAULT_PREFS } = await import('@/prefs/schema')
+  return { usePrefs: () => ({ prefs: DEFAULT_PREFS, set: () => {} }) }
+})
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 
 import { NewTask } from '@/components/app/TaskList'
@@ -55,16 +59,14 @@ const box = (name: string) => {
 describe('New task: assignees', () => {
   it('offers the project’s profiles as a labelled group of tick boxes', async () => {
     await draw()
-    await click(byId('task-new'))
     const group = byId('task-assignees')!
     expect(group.tagName).toBe('FIELDSET')
-    expect(group.querySelector('legend')!.textContent).toBe('Assignees')
+    expect(group.querySelector('legend')!.textContent).toBe('Assign to')
     expect([...group.querySelectorAll('label')].map((l) => l.textContent)).toEqual(['Default', 'Sam'])
   })
 
   it('sends the ticked profiles with the new task, and keeps them ticked for the next one', async () => {
     await draw()
-    await click(byId('task-new'))
     await click(box('Sam'))
     await typeInto(byId('task-title') as HTMLInputElement, 'Roll dodge')
     await click(byId('task-create'))
@@ -80,7 +82,6 @@ describe('New task: assignees', () => {
 
   it('sends no assignees when none is ticked', async () => {
     await draw()
-    await click(byId('task-new'))
     await typeInto(byId('task-title') as HTMLInputElement, 'No one yet')
     await click(byId('task-create'))
     expect(apiSend.mock.calls[0]![2]).not.toHaveProperty('assignees')
@@ -88,7 +89,6 @@ describe('New task: assignees', () => {
 
   it('has no picker where no profiles are passed (the asset and version panels)', async () => {
     await draw(false)
-    await click(byId('task-new'))
     expect(byId('task-assignees')).toBeNull()
   })
 })
