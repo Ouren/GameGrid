@@ -37,7 +37,7 @@ Access is one of two patterns. **Open**: read, create, update and delete all ret
 | `file-references`, `file-keys` | read-only | `file-references` is indexed on `sourceFileId`, `targetFileId` and `(sourceFileId, analyzer)`; `file-keys` on `writerFileId`, `key`, `ownerFileId` and `(writerFileId, analyzer)`; nothing is unique |
 | `git-repos`, `git-commits` | read-only | No email addresses stored (comment in `Git.ts`). `git-repos.scanFailure` (JSON `{ reason, key, failures }`, written by `src/git/sync.ts`) records why the last read failed; null once a read succeeds. A refused worktree link is `{ reason: 'link-refused', link }`. `git-repos.linkedRepoKey` says which repository the row was read from: `in-folder`, or a hash naming a worktree's outside repository |
 | `assets` | open | `customFieldsHook('assets')` |
-| `versions` | open | `number` counts up per asset on create, never renumbered; `reviewStatus` has field access create/update false |
+| `versions` | open | `number` counts up per asset on create, never renumbered and never reused (the asset keeps its hidden `lastVersionNumber`, raised in the creating transaction, so a deleted version's number stays taken); `reviewStatus` has field access create/update false |
 | `tasks` | open | `taskHooks` (from `src/tasks/hooks`), `customFieldsHook('tasks')`, `assignTaskRef`; `ref`, `descriptionText`, `owner` are not writable by requests; `maxRows` from `TASK_LIMITS` |
 | `notes` | open | `notesBeforeValidate`, `notesBeforeDelete` (`src/model/notes.ts`) |
 | `field-definitions` | open | `fieldDefinitionHook`; unique `(entity, key)` |
@@ -74,7 +74,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## Invariants and limits
 
-- History is append-only: `version-reviews`, `task-events` and `file-events` cannot be edited over REST; the first two also refuse on the local API. `publishes` are never deleted.
+- History is append-only: `version-reviews`, `task-events` and `file-events` cannot be edited over REST; the first two also refuse on the local API. `publishes` are never deleted while their version exists; deleting a version or an asset (the user asks, after a confirmation that counts what goes) removes its review changes, publish records, notes and tags, clears the link on tasks (they stay), and never deletes file records or touches a folder (`deleteAsset`, `deleteVersion` in `entityActions.tsx`). The confirmation's counts are passed back and recomputed in the same transaction, and a difference refuses the delete; a failed task update fails it with nothing changed.
 - A note with replies is never removed (`has-replies`); deleting it means a tombstone. With a cookie, only the author may change or remove a note. Local API calls carry no cookie, so server actions must check the author themselves (comment in `notes.ts`).
 - `noteBody.ts` `NOTE_LIMITS`: `maxBytes` 200 KB, `maxDepth` 20, `maxNodes` 5000, `maxTextChars` 20,000, `maxHrefChars` 2048. Links must be absolute `http:`, `https:` or `mailto:`. It rejects; it never repairs.
 - Filters: `MAX_FILTER_CLAUSES` = 20, `MAX_FILTER_VALUE` = 200 characters, one level only. `parseFilterGroup()` throws `FilterLimitError` over the limit.

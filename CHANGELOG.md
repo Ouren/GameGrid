@@ -45,6 +45,13 @@ All notable changes to GameGrid. Dates are release dates.
 ### Linked folders on Sources
 - A folder whose Git repository you linked to GitHub now shows **linked** beside its status on Sources, with the repository's name on hover and for screen readers, and a link to its entry in Git repositories below. With several linked repositories it reads **linked (2)**. A folder with nothing linked shows nothing, and a suggestion taken from the Git remote doesn't count until you confirm it. The badge follows linking and unlinking at once.
 
+### Deleting assets and versions
+
+- You can delete an asset or a version from its page. GameGrid first counts what goes with it (versions, review changes, publish records, notes, tags) and what stays (tasks, unlinked; every file). It removes only GameGrid's own record: no file on your computer is deleted or changed.
+- If something changes between the question and the answer, the delete refuses and asks you to check again.
+- A version number is never used twice, so deleting the newest version does not free its name.
+- Each file on an asset page has a Remove button that takes it out of the asset and leaves the file in your library.
+
 ### A refreshed look
 - New colours, surfaces and type in light and dark, plain icons, and a sidebar grouped by area.
 - Bigger thumbnails, with a preview column on Assets and Versions and grid cards on their own surface. Transparent images sit on a checkerboard that suits dark mode.

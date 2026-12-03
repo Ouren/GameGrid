@@ -527,6 +527,7 @@ export interface Asset {
   assetType: 'character' | 'environment' | 'prop' | 'vfx' | 'ui' | 'audio' | 'animation' | 'other';
   status: 'todo' | 'in-progress' | 'review' | 'approved' | 'final';
   files?: (number | File)[] | null;
+  lastVersionNumber?: number | null;
   customFields?:
     | {
         [k: string]: unknown;
@@ -1671,6 +1672,7 @@ export interface AssetsSelect<T extends boolean = true> {
   assetType?: T;
   status?: T;
   files?: T;
+  lastVersionNumber?: T;
   customFields?: T;
   updatedAt?: T;
   createdAt?: T;

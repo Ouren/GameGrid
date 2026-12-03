@@ -5,6 +5,7 @@ import { getPayload } from 'payload'
 import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
+import { DeleteEntity, RemoveAssetFile } from '@/components/app/DeleteEntity'
 import { AssetForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
 import { NoteThread } from '@/components/app/NoteThread'
@@ -96,6 +97,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
                 <TableTh scope="col">Version</TableTh>
                 <TableTh scope="col">Review</TableTh>
                 <TableTh scope="col">Files</TableTh>
+                <TableTh scope="col">Actions</TableTh>
               </TableTr>
             </TableThead>
             <TableTbody>
@@ -111,6 +113,9 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
                     <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
                   </TableTd>
                   <TableTd>{(v.files ?? []).length}</TableTd>
+                  <TableTd>
+                    <DeleteEntity kind="version" id={Number(v.id)} name={`${asset.name} v${v.number}`} compact />
+                  </TableTd>
                 </TableTr>
               ))}
             </TableTbody>
@@ -133,11 +138,19 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
                 </Link>{' '}
                 <Text span size="xs" c="dimmed">
                   {f.relPath}
-                </Text>
+                </Text>{' '}
+                <RemoveAssetFile assetId={id} fileId={Number(f.id)} name={f.name} />
               </li>
             ))}
           </ul>
         )}
+      </section>
+
+      <section aria-labelledby="ad-h">
+        <Title order={2} size="h3" id="ad-h" mb="xs">
+          Delete
+        </Title>
+        <DeleteEntity kind="asset" id={id} name={asset.name} />
       </section>
 
       </Stack>

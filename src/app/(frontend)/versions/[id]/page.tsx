@@ -6,6 +6,7 @@ import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
 import { CompareAction } from '@/components/app/CompareAction'
+import { DeleteEntity } from '@/components/app/DeleteEntity'
 import { VersionForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
 import { Hint } from '@/components/app/PageHeader'
@@ -217,6 +218,13 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
             ))}
           </ul>
         )}
+      </section>
+
+      <section aria-labelledby="vdel-h">
+        <Title order={2} size="h3" id="vdel-h" mb="xs">
+          Delete
+        </Title>
+        <DeleteEntity kind="version" id={id} name={`${asset} v${version.number}`} />
       </section>
       </Stack>
     </SplitPane>
