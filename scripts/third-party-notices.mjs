@@ -288,6 +288,9 @@ export function copyleftComponents(readme, versions, sources) {
   return found
 }
 
+/** The only address the FFmpeg source is fetched from: Chromium's own ffmpeg repository. */
+export const FFMPEG_REPO = 'https://chromium.googlesource.com/chromium/third_party/ffmpeg.git'
+
 /** The version of Electron the build uses: package.json pins it exactly. */
 export function electronVersion(root) {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
@@ -308,8 +311,8 @@ export function electronSources(sources, version) {
     throw new Error(`${SOURCES_FILE}: "electron" needs chromium, a 40-digit ffmpegRevision and a dllSha256`)
   }
   const ffmpeg = e.items?.find((i) => i.key === 'ffmpeg')
-  if (!ffmpeg || !ffmpeg.url.includes(e.ffmpegRevision) || !ffmpeg.file.includes(e.ffmpegRevision.slice(0, 12))) {
-    throw new Error(`${SOURCES_FILE}: the ffmpeg archive must be the commit ffmpegRevision names`)
+  if (!ffmpeg || ffmpeg.commit !== e.ffmpegRevision || ffmpeg.git !== FFMPEG_REPO || !ffmpeg.file.includes(e.ffmpegRevision.slice(0, 12))) {
+    throw new Error(`${SOURCES_FILE}: the ffmpeg source must be the commit ffmpegRevision names, from ${FFMPEG_REPO}`)
   }
   for (const key of ['electron-patch', 'electron-args', 'electron-deps', 'chromium-deps']) {
     if (!e.items.some((i) => i.key === key)) throw new Error(`${SOURCES_FILE}: "electron" lists no ${key} file`)
@@ -329,11 +332,11 @@ function electronText(sources, version) {
     'in LICENSES.chromium.html in the same folder. You may replace ffmpeg.dll with your own build of the same',
     'interface: the application loads it as a separate file.',
     '',
-    `Source code. It is Chromium ${e.chromium}'s third_party/ffmpeg at commit ${e.ffmpegRevision}, with the`,
+    `Source code. It is Chromium ${e.chromium}'s third_party/ffmpeg at commit ${e.ffmpegRevision} (from ${FFMPEG_REPO}), with the`,
     "patches and build settings that Electron applies to it. The source archive, those patches and settings,",
     'and the files that name these versions are attached to the same GitHub Release as the GameGrid installer',
     '(file, SHA-256):',
-    ...e.items.map((i) => `  ${i.file}  ${i.sha256 || '(checksum not recorded yet)'}`),
+    ...e.items.map((i) => `  ${i.file}  ${i.key === 'ffmpeg' ? "(made by the release from that commit: its SHA-256 is in the release's SHA256SUMS.txt)" : i.sha256}`),
   ].join('\n')
 }
 
