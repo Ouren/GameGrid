@@ -369,6 +369,13 @@ test('My tasks and the home card count the task assigned to me: open and overdue
   await expect(overdue.getByTestId('task-row-title')).toHaveText(TITLE)
   await expect(page.getByTestId('quick-overdue')).toHaveText(/^1s+Overdue$/)
   await expect(page.locator('body')).not.toContainText(OTHER)
+  // The board offers the same tasks by status, or by When, where nothing moves.
+  await page.getByTestId('task-layout').getByText('Board').click()
+  await page.getByTestId('board-by').selectOption('when')
+  const overdueColumn = page.locator('[data-testid="board-column"][data-column="overdue"]')
+  await expect(overdueColumn.getByTestId('board-card')).toHaveCount(1, { timeout: 30_000 })
+  await expect(overdueColumn).toContainText(TITLE)
+  await expect(page.getByTestId('board-move')).toHaveCount(0)
 })
 
 test('the milestone is listed with its due date and progress, and its page names the overdue task', async () => {

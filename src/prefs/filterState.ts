@@ -99,7 +99,11 @@ export const TASK_FIELD_LABEL: Record<TaskFilterField, string> = { status: 'Stat
 export const TASK_SORT_KEYS = TASK_SORTS
 /** The browser's group menu. The server also groups by `when` and `project` (My tasks); UX/UI adds them here with their labels. */
 export const TASK_GROUP_BYS = ['status', 'assignee', 'milestone', 'label', 'priority', 'when', 'project'] as const satisfies readonly (typeof TASK_GROUPS)[number][]
-export const TASK_BOARD_BYS = ['status', 'assignee', 'milestone'] as const
+/** Board columns. `when` (the due-date groups of My tasks) is read-only: a card does not move between them. */
+export const TASK_BOARD_BYS = ['status', 'assignee', 'milestone', 'when'] as const
+/** The columns each page offers. */
+export const PROJECT_BOARD_BYS = ['status', 'assignee', 'milestone'] as const
+export const MINE_BOARD_BYS = ['status', 'when'] as const
 
 export const taskViewSchema = z.strictObject({
   scope: z.literal('tasks'),

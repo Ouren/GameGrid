@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import { TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, fileViews, readTaskFilter, taskViews, writeTaskFilter } from '@/prefs/filterState'
+import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, fileViews, readTaskFilter, taskViews, writeTaskFilter } from '@/prefs/filterState'
 import type { TaskFilterClause, TaskFilterGroup, TaskView } from '@/prefs/filterState'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
@@ -133,7 +133,10 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
   const { prefs, set } = usePrefs()
   const read = readTaskState(new URLSearchParams(search.toString()))
   // Until My tasks has been changed, the URL says nothing and the defaults apply; after the first change the URL says it all.
-  const state: TaskUrlState = mine ? (search.has('v') ? { ...read, layout: 'list' } : { ...read, layout: 'list', filter: MINE_DEFAULT_FILTER, groupBy: read.groupBy ?? 'when' }) : read
+  const picked: TaskUrlState = mine ? (search.has('v') ? read : { ...read, filter: MINE_DEFAULT_FILTER, groupBy: read.groupBy ?? 'when' }) : read
+  // A column choice the page does not offer (an old link) falls back to status.
+  const offered: readonly string[] = mine ? MINE_BOARD_BYS : PROJECT_BOARD_BYS
+  const state: TaskUrlState = offered.includes(picked.boardBy) ? picked : { ...picked, boardBy: 'status' }
   const go = (patch: Partial<TaskUrlState>) => {
     const written = writeTaskState({ ...state, ...patch })
     const q = mine ? (written ? `${written}&v=1` : 'v=1') : written
@@ -266,7 +269,6 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
   return (
     <div data-testid="task-browser">
       <Group gap="xs" align="flex-end" mb="xs">
-        {mine ? null : (
         <SegmentedControl
           size="sm"
           aria-label="Show tasks as"
@@ -278,11 +280,10 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
             { value: 'board', label: 'Board' },
           ]}
         />
-        )}
         {state.layout === 'list' ? (
-          <NativeSelect aria-label="Group by" data-testid="task-group" value={state.groupBy ?? ''} onChange={(e) => go({ groupBy: oneOf(e.currentTarget.value, TASK_GROUP_BYS) })} data={[{ value: '', label: 'No grouping' }, ...TASK_GROUP_BYS.map((g) => ({ value: g, label: `Group by ${GROUP_WORD[g]!.toLowerCase()}` }))]} />
+          <NativeSelect aria-label="Group by" data-testid="task-group" value={state.groupBy ?? ''} onChange={(e) => go({ groupBy: oneOf(e.currentTarget.value, TASK_GROUP_BYS) })} data={[{ value: '', label: 'No grouping' }, ...TASK_GROUP_BYS.filter((g) => mine || g !== 'project').map((g) => ({ value: g, label: `Group by ${GROUP_WORD[g]!.toLowerCase()}` }))]} />
         ) : (
-          <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={TASK_BOARD_BYS.map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
+          <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={(mine ? MINE_BOARD_BYS : PROJECT_BOARD_BYS).map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
         )}
         <SavedViews<TaskView> views={views} otherCount={all.length - views.length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...taskViews(all).filter((v) => Boolean(v.allProjects) !== mine), ...next] })} onRefresh={reload} />
       </Group>
@@ -328,7 +329,7 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
           </Button>
         </Group>
       ) : !fresh ? null : state.layout === 'board' ? (
-        <TaskBoard by={state.boardBy} rows={fresh.rows} counts={fresh.groups} capped={fresh.capped} options={options} onMoved={moved} onStale={reload} />
+        <TaskBoard showProject={mine} by={state.boardBy} rows={fresh.rows} counts={fresh.groups} capped={fresh.capped} options={options} onMoved={moved} onStale={reload} />
       ) : !fresh.rows.length ? (
         <div className={state.filter.clauses.length ? undefined : 'gg-card'} style={state.filter.clauses.length ? undefined : { textAlign: 'center', padding: '32px 10px' }}>
           <Text size={state.filter.clauses.length ? 'sm' : 'lg'} fw={state.filter.clauses.length ? undefined : 700} data-testid="task-empty">
