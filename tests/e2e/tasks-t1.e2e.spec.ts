@@ -365,9 +365,9 @@ test('My tasks and the home card count the task assigned to me: open and overdue
   // The page groups my open tasks by when: the task is listed once, under Overdue, and the Overdue chip counts it.
   const mine = page.getByTestId('task-row').filter({ hasText: TITLE })
   await expect(mine).toHaveCount(1, { timeout: 60_000 })
-  const overdue = page.locator('tbody').filter({ has: page.getByTestId('task-group-row').filter({ hasText: /^Overdue (1)/ }) })
+  const overdue = page.locator('tbody').filter({ has: page.getByTestId('task-group-row').filter({ hasText: 'Overdue (1)' }) })
   await expect(overdue.getByTestId('task-row-title')).toHaveText(TITLE)
-  await expect(page.getByTestId('quick-overdue')).toHaveText(/^1s+Overdue$/)
+  await expect(page.getByTestId('quick-overdue')).toHaveText(/^1\s+Overdue$/)
   await expect(page.locator('body')).not.toContainText(OTHER)
   // The board offers the same tasks by status, or by When, where nothing moves.
   await page.getByTestId('task-layout').getByText('Board').click()
