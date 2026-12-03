@@ -7,6 +7,7 @@
  */
 import type { Payload, Where } from 'payload'
 
+import { withoutFolding } from '../lib/engineFiles'
 import { engineHiddenIds, loadEngineClassifier } from '../model/engineFiles'
 
 export const HISTORY_TYPES = ['added', 'changed', 'moved', 'removed', 'restored'] as const
@@ -152,7 +153,8 @@ export function handleRecentHistory(payload: Payload, req: Request): Promise<Res
     // Without it every event is returned, so a client that does not know the switch sees no change.
     const engine = q.get('engine')
     if (engine !== null && engine !== 'hide' && engine !== 'show') throw new BadQuery('engine must be hide or show')
-    const classifier = engine === 'hide' ? await loadEngineClassifier(payload) : null
+    // A sprite's frame images are folded into the sprite in the Files list; a change to one still shows here.
+    const classifier = engine === 'hide' ? withoutFolding(await loadEngineClassifier(payload)) : null
 
     const out: RecentEvent[] = []
     let cursor = before

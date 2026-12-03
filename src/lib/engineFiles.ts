@@ -76,6 +76,20 @@ export interface EngineClassifier {
   readonly any: boolean
 }
 
+/**
+ * The same classifier without the folding rules (a sprite's images are hidden from the Files list because the sprite
+ * shows them, but a change to one is still a change: lists of changes keep it).
+ */
+export function withoutFolding(c: EngineClassifier): EngineClassifier {
+  return {
+    any: c.any,
+    reasonFor(sourceId, relPath) {
+      const r = c.reasonFor(sourceId, relPath)
+      return r && r.rule === 'gm-sprite-image' ? null : r
+    },
+  }
+}
+
 /** The files given must include the marker files; every other file in the list is ignored here. */
 export function createEngineClassifier(files: Iterable<{ sourceId: string; relPath: string }>): EngineClassifier {
   // sourceId -> project folder (lower case; '' = the source root) -> engines

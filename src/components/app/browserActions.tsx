@@ -9,6 +9,7 @@
 import { getPayload } from 'payload'
 
 import { createEngineClassifier } from '@/lib/engineFiles'
+import { gmIdeTreePaths } from '@/lib/gamemakerView'
 import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
 import config from '@/payload.config'
@@ -132,26 +133,17 @@ async function loadRows(payload: P, force: boolean): Promise<Loaded> {
   return inflight
 }
 
-/**
- * Where GameMaker resources sit in the IDE's own folder tree. The folder is read from each resource's
- * stored analysis (`folder`), so nothing is opened here. A resource whose analysis is missing or has no
- * folder keeps its disk path. Skipped when no GameMaker project is in the index.
- */
+/** Where GameMaker files sit in the IDE's own folder tree: see `gmIdeTreePaths`. Skipped when no GameMaker project is in the index. */
 async function loadIdePaths(payload: P, rows: BrowserRow[]): Promise<Map<number, string>> {
-  const out = new Map<number, string>()
-  if (!rows.some((r) => r.ext === 'yyp')) return out
-  const byId = new Map(rows.map((r) => [String(r.id), r]))
+  if (!rows.some((r) => r.ext === 'yyp')) return new Map()
+  const known = new Set(rows.map((r) => String(r.id)))
   const res = await payload.find({ collection: 'file-metadata', where: { analyzer: { equals: 'gamemaker' } }, select: { fileRecordId: true, data: true }, limit: 0, pagination: false, depth: 0 })
+  const folders = new Map<number, string>()
   for (const m of res.docs) {
-    const r = byId.get(String(m.fileRecordId))
     const folder = (m.data as { folder?: unknown } | null)?.folder
-    if (!r || typeof folder !== 'string' || !folder) continue
-    const parts = r.relPath.split('/')
-    // <project>/<type>/<name>/<name>.yy: the project folder is everything above the last three parts.
-    if (parts.length < 3 || parts[parts.length - 2] + '.yy' !== parts[parts.length - 1]) continue
-    out.set(r.id, [...parts.slice(0, -3), folder, r.name].join('/'))
+    if (known.has(String(m.fileRecordId)) && typeof folder === 'string') folders.set(Number(m.fileRecordId), folder)
   }
-  return out
+  return gmIdeTreePaths(rows, folders)
 }
 
 const fileIdOf = (t: { relationTo: string; value: unknown }): number | null =>

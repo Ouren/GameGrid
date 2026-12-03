@@ -329,3 +329,18 @@ describe('references (gamemaker)', () => {
     expect((await run('g/sprites/s/s.yy', '{"resourceType":"GMSprite","name":"s","frames":[]}')).references).toEqual([])
   })
 })
+
+describe('IDE root and odd parents (gamemaker)', () => {
+  const folderOf = async (parentPath: string) => {
+    const path = 'g/sprites/s/s.yy'
+    const { access, docOf } = fakeAccess({ [path]: `{"resourceType":"GMSprite","name":"s","frames":[],"parent":{"name":"x","path":${JSON.stringify(parentPath)}}}` })
+    return (await gamemakerAnalyzer.analyze({ file: docOf(path), access })).metadata.folder
+  }
+  it('treats the project file as the parent of a resource at the IDE root', async () => {
+    expect(await folderOf('Game.yyp')).toBe('')
+    expect(await folderOf('My Game (2).yyp')).toBe('')
+  })
+  it('refuses any other parent that is not under folders/', async () => {
+    for (const bad of ['../Game.yyp', 'a/Game.yyp', '/Game.yyp', 'C:/Game.yyp', 'Game.yy', '.yyp', 'Game.yyp/../x', 'folders/../Game.yyp']) expect(await folderOf(bad), bad).toBeUndefined()
+  })
+})

@@ -25,13 +25,16 @@ export function gmSpeedText(speed: unknown, type: unknown): string | null {
   return `${speed}`
 }
 
-const EVENT_NAMES: Record<number, string> = { 0: 'Create', 1: 'Destroy', 2: 'Alarm', 3: 'Step', 4: 'Collision', 5: 'Keyboard', 6: 'Mouse', 7: 'Other', 8: 'Draw' }
-const STEP_PARTS = ['', 'Begin step', 'End step']
+const EVENT_NAMES = new Map<number, string>([[0, 'Create'], [1, 'Destroy'], [2, 'Alarm'], [3, 'Step'], [4, 'Collision'], [5, 'Keyboard'], [6, 'Mouse'], [7, 'Other'], [8, 'Draw']])
+const STEP_PARTS = new Map<number, string>([[1, 'Begin step'], [2, 'End step']])
+/** Draw events (type 8) by their number. */
+const DRAW_PARTS = new Map<number, string>([[0, 'Draw'], [64, 'Draw GUI'], [65, 'Window resize'], [72, 'Draw begin'], [73, 'Draw end'], [74, 'Draw GUI begin'], [75, 'Draw GUI end'], [76, 'Pre-draw'], [77, 'Post-draw']])
 
-/** "Create", "Alarm 3", "Begin step", "Collision with o_wall". Types GameGrid is not sure of are shown as "Event 12". */
+/** "Create", "Alarm 3", "Begin step", "Draw GUI", "Collision with o_wall". Numbers GameGrid is not sure of are shown as "Event 12". */
 export function gmEventText(e: { type: number; num: number; collision?: string }): string {
-  if (e.type === 3 && STEP_PARTS[e.num]) return STEP_PARTS[e.num]!
-  const name = EVENT_NAMES[e.type]
+  if (e.type === 3) return STEP_PARTS.get(e.num) ?? 'Step'
+  if (e.type === 8) return DRAW_PARTS.get(e.num) ?? `Event 8 (${e.num})`
+  const name = EVENT_NAMES.get(e.type)
   if (!name) return `Event ${e.type}`
   if (e.type === 4) return e.collision ? `Collision with ${e.collision}` : 'Collision'
   return e.type === 2 || e.type === 5 || e.type === 6 || e.type === 7 ? `${name} ${e.num}` : name
@@ -50,4 +53,48 @@ export function gmResolveProjectPath(fileRelPath: string, ref: unknown): string 
   const own = fileRelPath.split('/')
   if (own.length < 3) return null
   return [...own.slice(0, -3), ...parts].join('/')
+}
+
+const dirName = (rel: string): string => {
+  const i = rel.lastIndexOf('/')
+  return i < 0 ? '' : rel.slice(0, i)
+}
+
+/**
+ * Where GameMaker files sit in the IDE's own folder tree. The IDE folder is read from each resource's stored
+ * analysis (`folder`; '' for a resource at the IDE root), so nothing is opened here. The resource's `.yy`
+ * goes straight into its IDE folder ("<project>/<IDE folder>/<name>.yy"); everything else in the resource's
+ * disk folder (sound files, font and tileset images, a sprite's images when engine files are shown) goes
+ * under "<project>/<IDE folder>/<name>/<rest>", so the resource and its data are in the same IDE folder.
+ * A resource without analysis keeps its disk path.
+ */
+export function gmIdeTreePaths(rows: { id: number; sourceId: string; relPath: string }[], folders: Map<number, string>): Map<number, string> {
+  const out = new Map<number, string>()
+  if (folders.size === 0) return out
+  // "<source>:<resource folder>" -> its folder in the IDE tree, for each resource's .yy that has a folder
+  const dirs = new Map<string, { project: string; folder: string; name: string }>()
+  for (const r of rows) {
+    const folder = folders.get(r.id)
+    if (folder === undefined) continue
+    const parts = r.relPath.split('/')
+    // <project>/<type>/<name>/<name>.yy: the project folder is everything above the last three parts.
+    if (parts.length < 3 || parts[parts.length - 2] + '.yy' !== parts[parts.length - 1]) continue
+    dirs.set(`${r.sourceId}:${parts.slice(0, -1).join('/')}`, { project: parts.slice(0, -3).join('/'), folder, name: parts[parts.length - 2]! })
+  }
+  if (dirs.size === 0) return out
+  const join = (...segs: string[]) => segs.filter(Boolean).join('/')
+  for (const r of rows) {
+    // Walk up from the file's own folder to the first resource folder; a resource folder never sits in another.
+    let dir = dirName(r.relPath)
+    while (dir) {
+      const d = dirs.get(`${r.sourceId}:${dir}`)
+      if (d) {
+        const rest = r.relPath.slice(dir.length + 1)
+        out.set(r.id, rest === `${d.name}.yy` ? join(d.project, d.folder, rest) : join(d.project, d.folder, d.name, rest))
+        break
+      }
+      dir = dirName(dir)
+    }
+  }
+  return out
 }

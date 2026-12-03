@@ -150,10 +150,12 @@ function countLayers(root: unknown[]): { layers: number; instances: number; laye
   return { layers, instances, layerKinds: { ...kinds }, objectsUsed, objectsTruncated, refs: [...refs.values()] }
 }
 
-/** The IDE folder a resource sits in ("Sprites/tilesets/backgrounds"), from its `parent.path` ("folders/Sprites/tilesets/backgrounds.yy"). */
+/** The IDE folder a resource sits in ("Sprites/tilesets/backgrounds"), from its `parent.path` ("folders/Sprites/tilesets/backgrounds.yy"); '' at the IDE root. */
 export function ideFolderOf(root: Record<string, unknown>): string | undefined {
   const parent = root.parent
   const path = isObj(parent) && typeof parent.path === 'string' ? parent.path.replace(/\\/g, '/') : null
+  // A resource at the IDE root names the project file as its parent ("Game.yyp"): the root, shown as ''.
+  if (path !== null && /^[A-Za-z0-9 _()-][A-Za-z0-9 ._()-]{0,120}\.yyp$/.test(path)) return ''
   if (path === null || !path.startsWith('folders/') || !path.endsWith('.yy')) return undefined
   const folder = path.slice('folders/'.length, -'.yy'.length)
   return folder && folder.length <= 400 && !folder.split('/').some((seg) => seg === '' || seg === '..' || seg === '.') ? folder : undefined

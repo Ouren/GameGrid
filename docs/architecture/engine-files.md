@@ -37,7 +37,7 @@ A matching file is **not** hidden when something of the user's is attached to it
 
 1. **Files list.** `browserActions.tsx` `loadRows()` builds the classifier from the rows it already holds (markers are among them, so no extra query) and keeps a set of hidden ids beside the cached rows. `browserQuery()` runs search, folder and stacked filters over all rows, then removes hidden ones and returns `engineHidden`, the number it left out. `browserTree()` leaves them out of the folder counts. `showEngine: true` skips the removal.
 2. **Overview.** For each source it subtracts `engineHiddenCounts()` from the class counts and shows how many it left out. It reads the profile's switch on the server.
-3. **Recent changes.** `GET /runtime/history?engine=hide` leaves out events of engine files. The page sends it unless the switch is on. Without the parameter every event is returned, so other clients see no change. A page that would come back short is filled from older events, up to 20 pages.
+3. **Recent changes.** `GET /runtime/history?engine=hide` leaves out events of engine files, except sprite images (`gm-sprite-image`): the Files list folds them into the sprite, but a change to one still is a change (`withoutFolding`). The page sends it unless the switch is on. Without the parameter every event is returned, so other clients see no change. A page that would come back short is filled from older events, up to 20 pages.
 4. **Audits.** `loadFiles()` in `src/audits/run.ts` drops engine files before any audit sees the list. Audits run for the project, not for a profile, so the profile's switch does not apply to them **(decision to confirm)**.
 
 ## Invariants and limits

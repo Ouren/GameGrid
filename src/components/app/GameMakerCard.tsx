@@ -6,11 +6,17 @@ import type { GmView } from '@/model/gamemakerView'
 
 import { Hint } from './PageHeader'
 
-const KIND_TITLE: Record<string, string> = { sprite: 'GameMaker sprite', object: 'GameMaker object', room: 'GameMaker room', project: 'GameMaker project' }
+// A Map: the resource type is text from the .yy, and a plain object would answer "__proto__" or "constructor".
+const KIND_TITLE = new Map<string, string>([
+  ['sprite', 'GameMaker sprite'],
+  ['object', 'GameMaker object'],
+  ['room', 'GameMaker room'],
+  ['project', 'GameMaker project'],
+])
 
 /** A GameMaker resource in plain words: its facts, where it sits in the IDE, and links to what it uses. */
 export function GameMakerCard({ view }: { view: GmView }) {
-  const title = KIND_TITLE[view.resourceType] ?? 'GameMaker resource'
+  const title = KIND_TITLE.get(view.resourceType) ?? 'GameMaker resource'
   return (
     <div data-testid="gm-card">
       <Text fw={600}>{title}</Text>

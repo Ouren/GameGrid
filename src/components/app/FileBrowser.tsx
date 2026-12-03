@@ -580,10 +580,11 @@ export function FileBrowser() {
           views={fileViews(fb.savedViews)}
           otherCount={taskViews(fb.savedViews).length}
           activeId={activeView && fileViews(fb.savedViews).some((v) => v.id === activeView && sameFilter(group, v.filters)) ? activeView : null}
-          snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined, groupBy: groupBy !== 'none' ? groupBy : undefined })}
+          snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined, gmIde: folder && fb.gmIdeFolders ? true : undefined, groupBy: groupBy !== 'none' ? groupBy : undefined })}
           onChange={(next) => set('fileBrowser', { savedViews: [...next, ...taskViews(fb.savedViews)] })}
           onApply={(v: SavedView) => {
-            set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir })
+            // A folder only means something in the tree it was picked in: views saved before the IDE tree are on disk.
+            set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir, ...(v.folder ? { gmIdeFolders: v.gmIde === true } : {}) })
             urlWith((p) => {
               writeFilter(p, v.filters)
               if (v.folder) p.set('folder', v.folder)
