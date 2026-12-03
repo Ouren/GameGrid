@@ -1,40 +1,60 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { useEffect, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+
+import { usePrefs } from '@/prefs/PrefsProvider'
+import { MAX_COLUMNS_PER_KEY, MAX_COLUMN_KEYS, MAX_COLUMN_KEY_LENGTH } from '@/prefs/schema'
 
 /**
  * Every data table in the app gets draggable column edges, without each table knowing about it.
  * Mounted once in the root layout. It watches `main` for tables with a header row of two or more headings and
  * adds a keyboard-reachable separator to each heading except the last. Dragging trades width between the two
- * neighbours, so the table never grows past its container. Widths are kept per page and per table in this
- * browser's local storage, as percentages, so they follow the window. Double-click or Home on a handle puts the
- * table back to automatic widths. Nothing here reads files or the network.
+ * neighbours, so the table never grows past its container.
+ *
+ * Widths live in the profile's preferences (`columns`), per page and per table, as percentages. The server
+ * renders them as a style rule on the first paint, so a table never jumps: this component writes the rule
+ * during render from the stored preferences, and the browser applies it to the table whenever it appears.
+ * Nothing is saved while the pointer moves, only when it is let go after a real drag; a click saves nothing.
+ * Double-click or Home on a handle puts the table back to automatic widths. Nothing here reads files or the network.
  */
 
 const MIN = 48
 const STEP = 16
-const KEY = 'gg.columns.v1'
+/** Pointer movement, in pixels, below which a press is a click and not a drag. */
+const SLOP = 3
 
-type Saved = Record<string, number[]>
+type Columns = Record<string, number[]>
 
-const read = (): Saved => {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    return typeof v === 'object' && v !== null ? (v as Saved) : {}
-  } catch {
-    return {}
-  }
+/** A table's name for the saved widths: its label, or its test id. Tables with neither are resizable but not remembered. */
+const tableName = (t: Element): string | null => {
+  const label = t.getAttribute('aria-label')
+  if (label) return `a:${label}`
+  const id = t.getAttribute('data-testid')
+  return id ? `t:${id}` : null
 }
-const write = (key: string, widths: number[] | null) => {
-  try {
-    const all = read()
-    if (widths) all[key] = widths
-    else delete all[key]
-    localStorage.setItem(KEY, JSON.stringify(all))
-  } catch {
-    // Storage can be full or blocked: the widths then last for this page view only.
+const pageOf = (path: string | null) => (path ?? '').replace(/\d+/g, '#')
+const keyOf = (page: string, name: string) => `${page}|${name}`.slice(0, MAX_COLUMN_KEY_LENGTH)
+
+/** One CSS string for a value from the preferences: nothing in it can end the string or the style element. */
+const cssString = (s: string) => s.replace(/[\\"<>&\u0000-\u001f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `)
+
+/** The style rules for the saved widths of one page. Empty when nothing is saved for it. */
+export function columnsCss(page: string, columns: Columns): string {
+  const prefix = `${page}|`
+  let css = ''
+  for (const [key, widths] of Object.entries(columns)) {
+    if (!key.startsWith(prefix) || !Array.isArray(widths)) continue
+    const name = key.slice(prefix.length)
+    const attr = name.startsWith('a:') ? 'aria-label' : name.startsWith('t:') ? 'data-testid' : null
+    if (!attr) continue
+    const table = `main table[${attr}="${cssString(name.slice(2))}"]`
+    css += `${table}{table-layout:fixed}\n`
+    widths.slice(0, MAX_COLUMNS_PER_KEY).forEach((w, i) => {
+      if (Number.isFinite(w) && w > 0) css += `${table}>thead>tr:first-child>:nth-child(${i + 1}){width:${w}% !important}\n`
+    })
   }
+  return css
 }
 
 const headings = (table: HTMLTableElement): HTMLTableCellElement[] => {
@@ -44,103 +64,168 @@ const headings = (table: HTMLTableElement): HTMLTableCellElement[] => {
   return cells.every((c) => c.colSpan === 1) ? cells : []
 }
 
-function apply(table: HTMLTableElement, cells: HTMLTableCellElement[], pct: number[]) {
+/** The heading's words, without arrows and other decoration hidden from a screen reader, and without our own handle. */
+const headingText = (cell: HTMLElement) => {
+  const copy = cell.cloneNode(true) as HTMLElement
+  copy.querySelectorAll('[aria-hidden="true"], .gg-colresize').forEach((n) => n.remove())
+  return (copy.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+
+const apply = (table: HTMLTableElement, cells: HTMLTableCellElement[], pct: number[]) => {
   table.style.tableLayout = 'fixed'
-  cells.forEach((c, i) => (c.style.width = `${pct[i]!.toFixed(2)}%`))
+  cells.forEach((c, i) => {
+    c.style.setProperty('width', `${pct[i]!.toFixed(2)}%`, 'important')
+  })
 }
-
-function clear(table: HTMLTableElement, cells: HTMLTableCellElement[]) {
+const clearInline = (table: HTMLTableElement) => {
   table.style.tableLayout = ''
-  cells.forEach((c) => (c.style.width = ''))
+  delete table.dataset.ggSaved
+  table.querySelectorAll<HTMLElement>(':scope > thead > tr:first-child > *').forEach((c) => c.style.removeProperty('width'))
 }
-
 const percents = (table: HTMLTableElement, cells: HTMLTableCellElement[]) => {
   const total = table.getBoundingClientRect().width || 1
   return cells.map((c) => (c.getBoundingClientRect().width / total) * 100)
 }
 
-function enhance(table: HTMLTableElement, key: string) {
-  const cells = headings(table)
-  if (cells.length < 2) return
-  const saved = read()[key]
-  if (!table.dataset.ggCols) {
-    table.dataset.ggCols = '1'
-    if (Array.isArray(saved) && saved.length === cells.length && saved.every((n) => typeof n === 'number' && n > 0)) apply(table, cells, saved)
-  }
-  cells.forEach((cell, i) => {
-    if (i === cells.length - 1 || cell.querySelector(':scope > .gg-colresize')) return
-    cell.classList.add('gg-colresize-th')
-    const handle = document.createElement('span')
-    handle.className = 'gg-colresize'
-    handle.tabIndex = 0
-    handle.setAttribute('role', 'separator')
-    handle.setAttribute('aria-orientation', 'vertical')
-    handle.setAttribute('aria-label', `Resize column ${cell.textContent?.trim() || i + 1}`)
-    handle.setAttribute('data-testid', 'column-resize')
+const round2 = (n: number) => Math.round(n * 100) / 100
 
-    // Move width between this column and the next one.
-    const move = (start: number[], dxPx: number) => {
-      const total = table.getBoundingClientRect().width || 1
-      const a = (start[i]! / 100) * total
-      const b = (start[i + 1]! / 100) * total
-      const dx = Math.max(MIN - a, Math.min(b - MIN, dxPx))
-      const next = [...start]
-      next[i] = ((a + dx) / total) * 100
-      next[i + 1] = ((b - dx) / total) * 100
-      apply(table, cells, next)
-      return next
-    }
-    handle.addEventListener('pointerdown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      handle.setPointerCapture(e.pointerId)
-      const origin = percents(table, cells)
-      apply(table, cells, origin)
-      const x0 = e.clientX
-      let last = origin
-      const onMove = (m: PointerEvent) => void (last = move(origin, m.clientX - x0))
-      const onUp = () => {
-        handle.removeEventListener('pointermove', onMove)
-        handle.removeEventListener('pointerup', onUp)
-        handle.removeEventListener('pointercancel', onUp)
-        handle.classList.remove('is-dragging')
-        write(key, last)
-      }
-      handle.classList.add('is-dragging')
-      handle.addEventListener('pointermove', onMove)
-      handle.addEventListener('pointerup', onUp)
-      handle.addEventListener('pointercancel', onUp)
-    })
-    handle.addEventListener('click', (e) => e.stopPropagation())
-    handle.addEventListener('dblclick', (e) => {
-      e.stopPropagation()
-      clear(table, cells)
-      write(key, null)
-    })
-    handle.addEventListener('keydown', (e) => {
-      if (e.key === 'Home') {
-        e.preventDefault()
-        clear(table, cells)
-        write(key, null)
-        return
-      }
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-      e.preventDefault()
-      write(key, move(percents(table, cells), e.key === 'ArrowRight' ? STEP : -STEP))
-    })
-    cell.appendChild(handle)
-  })
-}
-
-/** Adds column resizing to every table inside `main`. Renders nothing. */
+/** Adds column resizing to every table inside `main`, and the style rule that restores saved widths. */
 export function ColumnResizer() {
   const path = usePathname()
+  const { prefs, setColumns } = usePrefs()
+  const page = pageOf(path)
+  const columns = prefs.columns
+  const columnsKey = JSON.stringify(columns)
+  const columnsRef = useRef(columns)
+
+  /** Saves one table's widths (or forgets them), keeping the newest keys. */
+  const save = useCallback(
+    (key: string, widths: number[] | null) => {
+      const next: Columns = { ...columnsRef.current }
+      delete next[key]
+      if (widths) next[key] = widths.map(round2)
+      const keys = Object.keys(next)
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_COLUMN_KEYS))) delete next[old]
+      setColumns(next)
+    },
+    [setColumns],
+  )
+  const saveRef = useRef(save)
+  // Handlers made earlier read the newest values from these, set after each render.
   useEffect(() => {
-    const page = (path ?? '').replace(/\d+/g, '#')
+    columnsRef.current = columns
+    saveRef.current = save
+  })
+
+  // The saved rule takes over from widths set while dragging.
+  useEffect(() => {
+    document.querySelectorAll<HTMLTableElement>('main table[data-gg-saved]').forEach(clearInline)
+  }, [columnsKey])
+
+  useEffect(() => {
     let frame = 0
+    const enhance = (table: HTMLTableElement) => {
+      const cells = headings(table)
+      if (cells.length < 2) return
+      const name = tableName(table)
+      const key = name ? keyOf(page, name) : null
+      cells.forEach((cell, i) => {
+        if (i === cells.length - 1 || cell.querySelector(':scope > .gg-colresize')) return
+        const text = headingText(cell)
+        // The handle sits inside the heading, so the heading keeps its own name instead of gaining the handle's.
+        if (!cell.hasAttribute('aria-label') && text) cell.setAttribute('aria-label', text)
+        cell.classList.add('gg-colresize-th')
+        const handle = document.createElement('span')
+        handle.className = 'gg-colresize'
+        handle.tabIndex = 0
+        handle.setAttribute('role', 'separator')
+        handle.setAttribute('aria-orientation', 'vertical')
+        handle.setAttribute('aria-valuetext', '')
+        handle.setAttribute('aria-label', `Resize column ${text || i + 1}`)
+        handle.setAttribute('data-testid', 'column-resize')
+
+        const values = (pct: number[]) => {
+          const total = table.getBoundingClientRect().width || 1
+          const min = Math.round((MIN / total) * 100)
+          handle.setAttribute('aria-valuemin', String(min))
+          handle.setAttribute('aria-valuemax', String(Math.max(min, Math.round(((pct[i]! + pct[i + 1]! - (MIN / total) * 100) / 100) * 100))))
+          handle.setAttribute('aria-valuenow', String(Math.round(pct[i]!)))
+        }
+        // Move width between this column and the next one; none goes below the minimum.
+        const move = (start: number[], dxPx: number) => {
+          const total = table.getBoundingClientRect().width || 1
+          const a = (start[i]! / 100) * total
+          const b = (start[i + 1]! / 100) * total
+          const dx = Math.max(MIN - a, Math.min(b - MIN, dxPx))
+          const next = [...start]
+          next[i] = ((a + dx) / total) * 100
+          next[i + 1] = ((b - dx) / total) * 100
+          apply(table, cells, next)
+          values(next)
+          return next
+        }
+        const reset = () => {
+          clearInline(table)
+          if (key) saveRef.current(key, null)
+          values(percents(table, cells))
+        }
+        handle.addEventListener('focus', () => values(percents(table, cells)))
+        handle.addEventListener('pointerenter', () => values(percents(table, cells)))
+        handle.addEventListener('pointerdown', (e) => {
+          // The handle never starts a sort or any click behind it; only the primary button resizes.
+          e.stopPropagation()
+          if (e.button !== 0) return
+          e.preventDefault()
+          handle.setPointerCapture?.(e.pointerId)
+          const x0 = e.clientX
+          const origin = percents(table, cells)
+          let last: number[] | null = null
+          const onMove = (m: PointerEvent) => {
+            const dx = m.clientX - x0
+            if (last === null && Math.abs(dx) < SLOP) return
+            if (last === null) handle.classList.add('is-dragging')
+            last = move(origin, dx)
+          }
+          const onUp = () => {
+            handle.removeEventListener('pointermove', onMove)
+            handle.removeEventListener('pointerup', onUp)
+            handle.removeEventListener('pointercancel', onUp)
+            handle.classList.remove('is-dragging')
+            // A press with no real movement is a click: nothing is applied and nothing is saved.
+            if (last && key) {
+              table.dataset.ggSaved = '1'
+              saveRef.current(key, last)
+            }
+          }
+          handle.addEventListener('pointermove', onMove)
+          handle.addEventListener('pointerup', onUp)
+          handle.addEventListener('pointercancel', onUp)
+        })
+        handle.addEventListener('click', (e) => e.stopPropagation())
+        handle.addEventListener('dblclick', (e) => {
+          e.stopPropagation()
+          reset()
+        })
+        handle.addEventListener('keydown', (e) => {
+          if (e.key === 'Home') {
+            e.preventDefault()
+            reset()
+            return
+          }
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+          e.preventDefault()
+          const next = move(percents(table, cells), e.key === 'ArrowRight' ? STEP : -STEP)
+          if (key) {
+            table.dataset.ggSaved = '1'
+            saveRef.current(key, next)
+          }
+        })
+        cell.appendChild(handle)
+      })
+    }
     const scan = () => {
       frame = 0
-      document.querySelectorAll<HTMLTableElement>('main table').forEach((t, n) => enhance(t, `${page}|${t.getAttribute('aria-label') ?? n}`))
+      document.querySelectorAll<HTMLTableElement>('main table').forEach(enhance)
     }
     const queue = () => {
       if (!frame) frame = requestAnimationFrame(scan)
@@ -152,41 +237,49 @@ export function ColumnResizer() {
       watch.disconnect()
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [path])
-  return null
+  }, [page])
+
+  const css = columnsCss(page, columns)
+  return css ? <style data-testid="column-widths" dangerouslySetInnerHTML={{ __html: css }} /> : null
 }
 
 /**
  * The same idea for a list drawn as a CSS grid (the Files list): the widths of the resizable tracks, remembered under
- * `key` in this browser. `null` means the automatic widths. Tracks are written as fr values, so they follow the window.
+ * `key` in the profile's preferences. `null` means the automatic widths. Tracks are written as fr values, so they follow
+ * the window. The server renders the saved widths in the first paint. While a column is being dragged the new widths
+ * are held here and saved only when the pointer is let go.
  */
-const listeners = new Set<() => void>()
-const subscribe = (fn: () => void) => {
-  listeners.add(fn)
-  return () => void listeners.delete(fn)
-}
-
 export function useGridColumns(key: string, count: number) {
-  // The stored text is the snapshot, so React sees a stable value; the server and the first paint see none.
-  const raw = useSyncExternalStore(
-    subscribe,
-    () => JSON.stringify(read()[key] ?? null),
-    () => 'null',
-  )
-  const parsed: unknown = JSON.parse(raw)
-  const widths = Array.isArray(parsed) && parsed.length === count && parsed.every((n) => typeof n === 'number' && n > 0) ? (parsed as number[]) : null
-  const setWidths = (next: number[] | null) => {
-    write(key, next)
-    listeners.forEach((fn) => fn())
+  const { prefs, setColumns } = usePrefs()
+  const [dragging, setDragging] = useState<number[] | null>(null)
+  const saved = prefs.columns[key]
+  const stored = Array.isArray(saved) && saved.length === count ? saved : null
+  const commit = (next: number[] | null) => {
+    setDragging(null)
+    const columns: Columns = { ...prefs.columns }
+    delete columns[key]
+    if (next) columns[key] = next.map(round2)
+    const keys = Object.keys(columns)
+    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_COLUMN_KEYS))) delete columns[old]
+    setColumns(columns)
   }
-  return { widths, setWidths }
+  return { widths: dragging ?? stored, saved: stored, preview: setDragging, commit }
 }
 
 /**
  * A separator at the right edge of grid column `index`. `measure` returns the current pixel widths of the resizable
- * tracks, so the first drag starts from what is on screen. Width moves between this column and the next.
+ * tracks, so the first drag starts from what is on screen. Width moves between this column and the next. Nothing is
+ * changed by a press without movement, and only the primary button drags.
  */
-export function GridColumnHandle({ index, label, measure, widths, onChange }: { index: number; label: string; measure: () => number[]; widths: number[] | null; onChange: (next: number[] | null) => void }) {
+export function GridColumnHandle({ index, label, measure, widths, onPreview, onCommit }: { index: number; label: string; measure: () => number[]; widths: number[] | null; onPreview: (next: number[]) => void; onCommit: (next: number[] | null) => void }) {
+  // Measured when the handle is reached, never during render, so the server and the first paint agree.
+  const [info, setInfo] = useState<number[] | null>(null)
+  const values = (w: number[]) => {
+    const sum = w.reduce((x, y) => x + y, 0) || 1
+    const min = Math.round((MIN / sum) * 100)
+    return { 'aria-valuenow': Math.round((w[index]! / sum) * 100), 'aria-valuemin': min, 'aria-valuemax': Math.max(min, Math.round(((w[index]! + w[index + 1]! - MIN) / sum) * 100)) }
+  }
+  const current = widths ?? info
   const shift = (start: number[], dx: number) => {
     const a = start[index]!
     const b = start[index + 1]!
@@ -202,31 +295,43 @@ export function GridColumnHandle({ index, label, measure, widths, onChange }: { 
       role="separator"
       aria-orientation="vertical"
       aria-label={`Resize column ${label}`}
+      aria-valuetext=""
+      {...(current ? values(current) : {})}
       data-testid="column-resize"
       tabIndex={0}
+      onFocus={() => setInfo(measure())}
+      onPointerEnter={() => setInfo(measure())}
       onClick={(e) => e.stopPropagation()}
-      onDoubleClick={() => onChange(null)}
+      onDoubleClick={() => onCommit(null)}
       onKeyDown={(e) => {
         if (e.key === 'Home') {
           e.preventDefault()
-          onChange(null)
+          onCommit(null)
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
           e.preventDefault()
-          onChange(shift(widths ?? measure(), e.key === 'ArrowRight' ? STEP : -STEP))
+          onCommit(shift(widths ?? measure(), e.key === 'ArrowRight' ? STEP : -STEP))
         }
       }}
       onPointerDown={(e) => {
-        e.preventDefault()
         e.stopPropagation()
+        if (e.button !== 0) return
+        e.preventDefault()
         const handle = e.currentTarget
-        handle.setPointerCapture(e.pointerId)
+        handle.setPointerCapture?.(e.pointerId)
         const start = measure()
         const x0 = e.clientX
-        const onMove = (m: PointerEvent) => onChange(shift(start, m.clientX - x0))
+        let last: number[] | null = null
+        const onMove = (m: PointerEvent) => {
+          const dx = m.clientX - x0
+          if (last === null && Math.abs(dx) < SLOP) return
+          last = shift(start, dx)
+          onPreview(last)
+        }
         const onUp = () => {
           handle.removeEventListener('pointermove', onMove)
           handle.removeEventListener('pointerup', onUp)
           handle.removeEventListener('pointercancel', onUp)
+          if (last) onCommit(last)
         }
         handle.addEventListener('pointermove', onMove)
         handle.addEventListener('pointerup', onUp)
@@ -235,3 +340,4 @@ export function GridColumnHandle({ index, label, measure, widths, onChange }: { 
     />
   )
 }
+

@@ -146,6 +146,23 @@ const naming = z.object({ presets: z.unknown().optional().transform((v) => clean
 /** The New task form: whether its extra fields (asset, version, custom fields) are open. Folded away until opened. */
 const taskForm = z.object({ moreOpen: z.boolean().catch(false) }).catch({ moreOpen: false })
 
+/** Column widths the user dragged: a table or list name (at most 200 characters) to at most 20 positive numbers. */
+export const MAX_COLUMN_KEYS = 100
+export const MAX_COLUMN_KEY_LENGTH = 200
+export const MAX_COLUMNS_PER_KEY = 20
+const columnWidths = z.number().positive().finite().max(100_000).transform((n) => Math.round(n * 100) / 100)
+/** Keeps the valid entries, and of those the last 100 (the most recently saved), so the profile stays small. */
+function cleanColumns(raw: unknown): Record<string, number[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const entries: [string, number[]][] = []
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key.length === 0 || key.length > MAX_COLUMN_KEY_LENGTH) continue
+    const p = z.array(columnWidths).min(2).max(MAX_COLUMNS_PER_KEY).safeParse(value)
+    if (p.success) entries.push([key, p.data])
+  }
+  return Object.fromEntries(entries.slice(-MAX_COLUMN_KEYS))
+}
+
 export const prefsSchema = z.object({
   version: z.number().catch(1),
   appearance,
@@ -157,6 +174,8 @@ export const prefsSchema = z.object({
   diagnostics,
   naming,
   taskForm,
+  /** Widths of the columns the user dragged, per page and table (see the frontend map). Replaced whole on save, so a reset sticks. */
+  columns: z.unknown().optional().transform((v) => cleanColumns(v)).catch({}),
   fileBrowser,
   layout,
   /** Conditional highlights (contract section 8): evaluated in order, the first match wins. */

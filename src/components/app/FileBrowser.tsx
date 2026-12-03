@@ -499,7 +499,7 @@ export function FileBrowser() {
                 {text}
                 {on ? <span aria-hidden="true">{fb.sortDir === 'asc' ? '\u25B2' : '\u25BC'}</span> : null}
               </button>
-              <GridColumnHandle index={col} label={text} measure={measureCols} widths={colW.widths} onChange={colW.setWidths} />
+              <GridColumnHandle index={col} label={text} measure={measureCols} widths={colW.widths} onPreview={colW.preview} onCommit={colW.commit} />
               </div>
             )
           })}

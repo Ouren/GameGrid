@@ -19,6 +19,8 @@ interface PrefsApi {
   set: <K extends PrefsSection>(section: K, value: Prefs[K] extends object ? Partial<Prefs[K]> : Prefs[K]) => void
   reset: (section: PrefsSection) => void
   replaceAll: (raw: unknown) => void
+  /** Replaces the whole column-widths record (never merges, so deleting a key sticks). */
+  setColumns: (columns: Record<string, number[]>) => void
 }
 
 const Ctx = createContext<PrefsApi | null>(null)
@@ -85,6 +87,7 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
       set: (section, value) => commit(setPref(latest.current, section, value)),
       reset: (section) => commit(resetSection(latest.current, section)),
       replaceAll: (raw) => commit(parsePrefs(raw)),
+      setColumns: (columns) => commit(parsePrefs({ ...latest.current, columns })),
     }),
     [prefs, profileId, saveError, commit],
   )
