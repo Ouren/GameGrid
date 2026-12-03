@@ -55,7 +55,7 @@ export interface WrongType {
   is: IssueFieldDef['type']
   needs: IssueFieldDef['type']
 }
-const isCustom = (f: string): f is CustomField => f in CUSTOM_FIELDS
+export const isCustom = (f: string): f is CustomField => f in CUSTOM_FIELDS
 
 /** The last agreement, per field, in each side's terms. */
 export interface SyncBase {
