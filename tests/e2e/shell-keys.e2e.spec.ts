@@ -125,7 +125,7 @@ async function editingWorks(field: Locator, text: () => Promise<string>, where: 
 
 test('text editing works in an input', async () => {
   await page.goto(`${base}/sources`)
-  const input = page.getByTestId('add-source-name').or(page.getByLabel(/name/i)).first()
+  const input = page.getByTestId('add-source-name')
   await input.fill('')
   await editingWorks(input, () => input.inputValue(), 'input')
 })

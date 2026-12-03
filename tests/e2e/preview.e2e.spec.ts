@@ -116,8 +116,8 @@ test.beforeAll(async () => {
   // Add the folder through the /sources form.
   await page.goto(`${base}/sources`)
   const name = 'e2e-preview-fixture'
-  await page.getByTestId('add-source-name').or(page.getByLabel(/name/i)).first().fill(name)
-  await page.getByTestId('add-source-path').or(page.getByLabel(/path/i)).first().fill(projectRoot)
+  await page.getByTestId('add-source-name').fill(name)
+  await page.getByTestId('add-source-path').fill(projectRoot)
   await page.getByTestId('add-source-submit').or(page.getByRole('button', { name: /add folder/i })).first().click()
   await expect(page.getByTestId('source-row').filter({ hasText: name }).or(page.getByText(name)).first()).toBeVisible()
 

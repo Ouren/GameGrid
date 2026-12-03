@@ -107,8 +107,8 @@ test.describe('real samples in the packaged app', () => {
 
     await page.goto(`${base}/sources`)
     const name = 'samples-real-models'
-    await page.getByTestId('add-source-name').or(page.getByLabel(/name/i)).first().fill(name)
-    await page.getByTestId('add-source-path').or(page.getByLabel(/path/i)).first().fill(SAMPLES)
+    await page.getByTestId('add-source-name').fill(name)
+    await page.getByTestId('add-source-path').fill(SAMPLES)
     const tSubmit = Date.now()
     await page.getByTestId('add-source-submit').or(page.getByRole('button', { name: /add folder/i })).first().click()
     await expect(page.getByTestId('source-row').filter({ hasText: name }).or(page.getByText(name)).first()).toBeVisible()

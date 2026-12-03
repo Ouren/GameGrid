@@ -63,8 +63,8 @@ export async function launchApp(userData: string, extraEnv: Record<string, strin
 /** Adds a folder through the /sources form. */
 export async function addFolder(page: Page, base: string, name: string, folder: string): Promise<void> {
   await page.goto(`${base}/sources`)
-  await page.getByTestId('add-source-name').or(page.getByLabel(/name/i)).first().fill(name)
-  await page.getByTestId('add-source-path').or(page.getByLabel(/path/i)).first().fill(folder)
+  await page.getByTestId('add-source-name').fill(name)
+  await page.getByTestId('add-source-path').fill(folder)
   await page.getByTestId('add-source-submit').or(page.getByRole('button', { name: /add folder/i })).first().click()
   await expect(page.getByTestId('source-row').filter({ hasText: name }).or(page.getByText(name)).first()).toBeVisible()
 }
