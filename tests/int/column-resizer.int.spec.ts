@@ -155,15 +155,27 @@ describe('dragging', () => {
   })
 })
 
+const HAS3 = ':has(>thead>tr:first-child>:nth-child(3):last-child)'
+
 describe('the first paint', () => {
   it('writes the saved widths as a rule for this page, with nothing for another page', () => {
     const saved = { [KEY]: [20, 30, 50], '/tasks|a:Tasks': [60, 40] }
     const css = columnsCss('/files/#', saved)
-    expect(css).toContain('main table[aria-label="Things"]{table-layout:fixed}')
-    expect(css).toContain('main table[aria-label="Things"]>thead>tr:first-child>:nth-child(2){width:30% !important}')
+    expect(css).toContain(`main table[aria-label="Things"]${HAS3}{table-layout:fixed}`)
+    expect(css).toContain(`main table[aria-label="Things"]${HAS3}>thead>tr:first-child>:nth-child(2){width:30% !important}`)
     expect(css).not.toContain('Tasks')
     const html = renderToStaticMarkup(React.createElement(TestPrefs.Provider, { value: { prefs: { columns: saved }, setColumns: () => {} } }, React.createElement(ColumnResizer)))
     expect(html).toContain('width:20% !important')
+  })
+
+  it('gates every rule on the table having exactly as many headings as widths were saved', () => {
+    // jsdom cannot evaluate :has() with a child combinator, so the rule text is checked (a browser run covers the match).
+    const gate = (n: number) => `:has(>thead>tr:first-child>:nth-child(${n}):last-child)`
+    const three = columnsCss('/files/#', { [KEY]: [20, 30, 50] }).trim().split(String.fromCharCode(10))
+    expect(three).toHaveLength(4)
+    expect(three.every((rule) => rule.includes(gate(3)))).toBe(true)
+    const two = columnsCss('/files/#', { [KEY]: [40, 60] }).trim().split(String.fromCharCode(10))
+    expect(two.every((rule) => rule.includes(gate(2)) && !rule.includes(gate(3)))).toBe(true)
   })
 
   it('cannot be broken out of by a name from the preferences', () => {
