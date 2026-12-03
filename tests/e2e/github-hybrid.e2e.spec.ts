@@ -89,8 +89,16 @@ async function clickThenStart(method: string, url: string, body: unknown): Promi
 /** Starts a write and resolves with main's window once its buttons are there. */
 async function openWindow(method: string, url: string, body: unknown): Promise<Page> {
   const opened = app.waitForEvent('window', { timeout: 60_000 })
+  const asked = new Date().toISOString()
   await clickThenStart(method, url, body)
-  const win = await opened
+  // A route that answers without asking main fails here with its answer, never as a bare 60 s wait for a window.
+  const early = answer().then((a) => {
+    throw new Error(`${method} ${url} answered without main's window: ${JSON.stringify(a)}`)
+  })
+  early.catch(() => undefined)
+  const win = await Promise.race([opened, early]).catch((e: unknown) => {
+    throw new Error(`${e instanceof Error ? e.message : String(e)} (asked ${asked}, now ${new Date().toISOString()})`)
+  })
   await win.getByRole('button', { name: 'Cancel' }).waitFor()
   // Windows may not give a new window the system's focus, and Send stays inactive without it: ask for it.
   await win.bringToFront()
