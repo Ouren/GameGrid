@@ -3,6 +3,7 @@
 import { Badge, Button, Text } from '@mantine/core'
 import React, { useState } from 'react'
 
+import { TrackerMark } from '@/components/app/TrackerMark'
 import { apiSend } from '@/components/app/taskApi'
 
 import { issueRef, syncStateText } from '../github/githubTasksView'
@@ -51,6 +52,7 @@ export function TaskSyncHeader() {
               <Badge variant="light" color={item.missing ? 'gray' : item.state === 'closed' ? 'grape' : 'green'} data-testid="tgh-issue-state">
                 {item.kind === 'pull' ? 'Pull request' : 'Issue'} {item.missing ? 'missing' : item.state === 'closed' ? 'closed' : 'open'}
               </Badge>
+              <TrackerMark size={16} />
               {item.url.startsWith('https://') ? (
                 <a className="gg-link" href={item.url} target="_blank" rel="noreferrer noopener" data-testid="tgh-issue-link">
                   {issueRef(item.repo, item.number)}

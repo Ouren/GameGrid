@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
 import { connectState, sourcesLine } from '@/components/app/githubView'
+import { TrackerMark } from '@/components/app/TrackerMark'
 import { refreshGithubStatus, useGithubStatus } from '@/components/app/useGithubStatus'
 import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
@@ -492,7 +493,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
   return (
     <section aria-labelledby="tgh-h" data-testid="tgh-settings">
       <Title ref={heading} tabIndex={-1} order={3} size="h4" id="tgh-h" mb="xs" data-testid="tgh-heading">
-        GitHub issues for {projectName}
+        <TrackerMark size={16} /> GitHub issues for {projectName}
       </Title>
       <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It changes an issue only if you allow edits, and only after you confirm each change.</Hint>
       {error ? (

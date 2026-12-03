@@ -10,6 +10,7 @@ import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { LocalProfiles } from './LocalProfiles'
 import { LocalProjects } from './LocalProjects'
+import { TrackerMark } from './TrackerMark'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
 import Link from 'next/link'
@@ -164,6 +165,11 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
               {g.items.map(([id, label]) => (
                 <li key={id}>
                   <a className="gg-settings-navlink" href={`#${id}`}>
+                    {id === 'h-gh' ? (
+                      <>
+                        <TrackerMark size={14} />{' '}
+                      </>
+                    ) : null}
                     {label}
                   </a>
                 </li>
@@ -358,7 +364,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       <SettingsGroup id="g-connect" title="Connections" hint="Other services GameGrid can talk to.">
       <section aria-labelledby="h-gh" data-testid="settings-github">
         <Title order={2} size="h3" id="h-gh" mb="xs">
-          GitHub
+          <TrackerMark size={20} /> GitHub
         </Title>
         <Text size="sm" c="dimmed" mb="xs" maw={560}>
           Lets GameGrid check linked repositories on GitHub for new commits. You link a folder to a repository on the{' '}
@@ -484,6 +490,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
             Creative Commons Attribution 3.0
           </a>
           .
+        </Text>
+        <Text size="sm" maw={560} mt="xs" data-testid="credits-github-mark">
+          The GitHub mark is from GitHub’s Octicons, used under the MIT license, © GitHub Inc. The GitHub name and mark are GitHub’s trademarks; GameGrid is not affiliated with, endorsed by or sponsored by GitHub.
         </Text>
         <ThirdPartyNotices />
       </section>
