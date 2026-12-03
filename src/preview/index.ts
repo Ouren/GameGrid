@@ -6,6 +6,7 @@
  */
 import type { Payload } from 'payload'
 
+import { audioSource } from './audio'
 import { quakeMapSource, quakeWadSource, type QuakePreviewDeps } from './quake'
 import type { PreviewSource } from './types'
 
@@ -32,6 +33,7 @@ const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply'])
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const MESH_EXTS = new Set(['glb', 'gltf'])
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov'])
+const AUDIO_EXTS = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a'])
 const DEFAULT_GM_FPS = 15
 const DEFAULT_GODOT_FPS = 5
 const MAX_FRAMES = 1024
@@ -171,6 +173,12 @@ async function video(payload: Payload, file: FileRow): Promise<PreviewSource> {
   return out
 }
 
+/** Audio, like video: the browser's own player over /raw; the analyzer's facts are hints only. */
+async function audio(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  const meta = await getMetadata(payload, file.id, 'audio').catch(() => null)
+  return audioSource(rawUrl(file.id), extOf(file), meta)
+}
+
 /** OBJ, STL and PLY: raw units and axes (these formats carry none), loaded with the matching three.js loader. */
 function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply'): PreviewSource {
   if (typeof file.size === 'number' && file.size > MODEL_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
@@ -188,6 +196,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
   if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
   try {
     if (VIDEO_EXTS.has(ext)) return await video(payload, file)
+    if (AUDIO_EXTS.has(ext)) return await audio(payload, file)
     if (ext === 'fbx') return await fbx(payload, file)
     if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply')
     if (ext === 'yy') return await gamemaker(payload, file)

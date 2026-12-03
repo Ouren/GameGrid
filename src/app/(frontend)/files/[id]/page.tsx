@@ -176,6 +176,15 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                         {stored}
                       </details>
                     </>
+                  ) : m.analyzer === 'audio' && !m.error ? (
+                    // The player lists the facts; the stored data holds 256 waveform values, so it is folded away.
+                    <>
+                      <Text fw={600}>audio</Text>
+                      <details>
+                        <summary>Stored data</summary>
+                        {stored}
+                      </details>
+                    </>
                   ) : (
                     <>
                       <Text fw={600}>{m.analyzer}</Text>

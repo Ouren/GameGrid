@@ -1,0 +1,289 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+
+import { Hint } from '@/components/app/PageHeader'
+import { usePrefs } from '@/prefs/PrefsProvider'
+import { audioFactRows, type AudioSource } from '@/preview/audio'
+import { clampVolume, keySeek, loopJump, spokenPosition } from '@/preview/audioPlayback'
+import type { PlayState, SyncBus } from '@/preview/sync'
+import { formatTime } from '@/preview/videoTime'
+
+export const UNPLAYABLE_AUDIO = "this audio format can't be played here"
+/** While playing, positions closer than this are left alone, so two synced players do not keep seeking. */
+const SYNC_TOLERANCE_S = 0.08
+/** Read by screen readers, not shown. */
+const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }
+
+/**
+ * The saved volume from the profile's preferences, so it carries from file to file. Outside the
+ * provider (tests, posters) it is the quiet default and is not saved.
+ */
+function useAudioVolume(): { saved: number; save: ((v: number) => void) | undefined } {
+  try {
+    // usePrefs reads a context and throws when there is no provider; the hook order stays the same either way.
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- a try/catch around one context read; see above
+    const { prefs, set } = usePrefs()
+    return { saved: clampVolume(prefs.audio?.volume), save: (volume) => set('audio', { volume }) }
+  } catch {
+    return { saved: clampVolume(undefined), save: undefined }
+  }
+}
+
+function applyPlayState(el: HTMLAudioElement, state: PlayState): void {
+  const end = Number.isFinite(el.duration) ? el.duration : state.time
+  const time = Math.min(state.time, end)
+  if (Math.abs(el.currentTime - time) > (state.playing ? SYNC_TOLERANCE_S : 0.001)) el.currentTime = time
+  if (state.playing) void el.play().catch(() => {})
+  else el.pause()
+}
+
+/** The facts the analyzer read. `changed`: row keys to mark (compare). */
+export function AudioFactsList({ source, changed }: { source: AudioSource; changed?: Set<string> }) {
+  const rows = source.facts ? audioFactRows(source.facts) : []
+  if (!rows.length) return null
+  return (
+    <dl data-testid="audio-facts" style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '2px 12px', margin: '8px 0 0' }}>
+      {rows.map((r) => {
+        const differs = changed?.has(r.key) ?? false
+        return (
+          <div key={r.key} data-testid="audio-fact" data-key={r.key} data-changed={differs ? 'true' : undefined} style={{ display: 'contents', fontWeight: differs ? 600 : undefined }}>
+            <dt>{r.label}</dt>
+            <dd style={{ margin: 0 }}>
+              {r.value}
+              {differs ? <span style={HIDDEN}> (differs)</span> : null}
+            </dd>
+          </div>
+        )
+      })}
+    </dl>
+  )
+}
+
+/** The analyzer's peaks as bars, the played part and the loop region marked. Decoration only. */
+function Waveform({ peaks, progress, loop }: { peaks: number[]; progress: number; loop?: { from: number; to: number } }) {
+  const n = peaks.length
+  return (
+    <svg aria-hidden="true" data-testid="audio-waveform" viewBox={`0 0 ${n} 64`} preserveAspectRatio="none" style={{ display: 'block', width: '100%', height: 64 }}>
+      {loop ? <rect x={loop.from * n} y={0} width={(loop.to - loop.from) * n} height={64} fill="currentColor" opacity={0.1} /> : null}
+      {peaks.map((p, i) => {
+        const h = Math.max(1, (p / 255) * 30)
+        const played = i / n < progress
+        return <rect key={i} x={i + 0.1} y={32 - h} width={0.8} height={h * 2} fill={played ? 'var(--mantine-primary-color-filled, #3b6fd6)' : 'currentColor'} opacity={played ? 1 : 0.45} />
+      })}
+    </svg>
+  )
+}
+
+/**
+ * The browser's own <audio>, with our controls: play/pause, a scrubber, a time readout, loop, a loop
+ * region when the file states one, sound on/off and volume. It never plays by itself: only a click, a
+ * key, or (compare) the other pane's user action starts it. The volume starts at the profile's saved
+ * value (25% on first use) and only the user's slider changes it. `audible: false` (compare's A/B
+ * listen) keeps it playing in step but silent.
+ */
+export function AudioPlayer({
+  source,
+  onRendered,
+  sync,
+  audible = true,
+  changedFacts,
+}: {
+  source: AudioSource
+  onRendered: () => void
+  sync?: SyncBus<PlayState>
+  audible?: boolean
+  /** Compare: the fact rows that differ from the other version. */
+  changedFacts?: Set<string>
+}) {
+  const ref = useRef<HTMLAudioElement>(null)
+  const [id] = useState(() => Symbol('audio'))
+  const volumePref = useAudioVolume()
+  const [failed, setFailed] = useState(source.playable === false)
+  const [playing, setPlaying] = useState(false)
+  const [loop, setLoop] = useState(false)
+  const [loopRegion, setLoopRegion] = useState(false)
+  const [sound, setSound] = useState(true)
+  const [volume, setVolume] = useState(volumePref.saved)
+  const [time, setTime] = useState(0)
+  const [duration, setDuration] = useState(source.durationS ?? 0)
+
+  // The element's volume is set before anything can play, and follows the slider.
+  useEffect(() => {
+    if (ref.current) ref.current.volume = volume
+  }, [volume, failed])
+  useEffect(() => {
+    if (ref.current) ref.current.muted = !sound || !audible
+  }, [sound, audible, failed])
+  // What `audible` was at the last commit. React runs every effect cleanup before any new effect, so
+  // the sync cleanup below still sees the value from before the change that removed the channel.
+  const wasAudible = useRef(audible)
+  useEffect(() => {
+    wasAudible.current = audible
+  }, [audible])
+
+  const loaded = useCallback(() => {
+    const el = ref.current
+    if (!el) return
+    if (Number.isFinite(el.duration)) setDuration(el.duration)
+    onRendered()
+  }, [onRendered])
+
+  // The element can load or fail before React attaches its handlers.
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (el.error) queueMicrotask(() => setFailed(true))
+    else if (el.readyState >= 1) queueMicrotask(loaded)
+  }, [loaded])
+
+  // While playing: follow the position every frame, and keep to the loop region.
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !playing) return
+    let handle = 0
+    const tick = () => {
+      const back = loopJump(el.currentTime, source.loop, loopRegion)
+      if (back !== undefined) el.currentTime = back
+      setTime(el.currentTime)
+      handle = requestAnimationFrame(tick)
+    }
+    handle = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(handle)
+  }, [playing, loopRegion, source.loop])
+
+  useEffect(() => {
+    if (!sync) return
+    // The first player to subscribe sets the shared starting point.
+    const start = ref.current
+    if (!sync.last() && start) sync.publish(id, { playing: !start.paused, time: start.currentTime })
+    const waiting = new AbortController()
+    const unsubscribe = sync.subscribe(id, (state) => {
+      const el = ref.current
+      if (!el) return
+      // Not ready to seek yet: apply once the metadata is in.
+      if (el.readyState === 0) el.addEventListener('loadedmetadata', () => applyPlayState(el, sync.last() ?? state), { once: true, signal: waiting.signal })
+      else applyPlayState(el, state)
+    })
+    return () => {
+      waiting.abort()
+      unsubscribe()
+      // A pane kept silent by compare's A / B listen was only playing to stay in step. Once the
+      // channel goes (Synced views off), it stops: it must never become audible by itself.
+      if (!wasAudible.current) start?.pause()
+    }
+  }, [sync, id])
+
+  const publish = (next: PlayState) => sync?.publish(id, next)
+
+  const toggle = () => {
+    const el = ref.current
+    if (!el) return
+    const next = el.paused
+    if (next) void el.play().catch(() => {})
+    else el.pause()
+    publish({ playing: next, time: el.currentTime })
+  }
+  const seek = (to: number) => {
+    const el = ref.current
+    if (!el) return
+    el.currentTime = to
+    setTime(to)
+    publish({ playing: !el.paused, time: to })
+  }
+  const changeVolume = (v: number) => {
+    const next = clampVolume(v)
+    setVolume(next)
+    volumePref.save?.(next)
+  }
+
+  /** Space plays and pauses while focus is in the player, except on its buttons and checkboxes, which take Space themselves. */
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== ' ') return
+    const t = e.target as HTMLElement
+    if (t.tagName === 'BUTTON' || (t instanceof HTMLInputElement && t.type === 'checkbox')) return
+    e.preventDefault()
+    toggle()
+  }
+  const onScrubKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    const to = keySeek(e.key, time, duration)
+    if (to === undefined) return
+    e.preventDefault()
+    seek(to)
+  }
+
+  if (failed)
+    return (
+      <div data-testid="audio-player" data-failed="true">
+        <p role="alert">Sorry, {UNPLAYABLE_AUDIO}.</p>
+        <AudioFactsList source={source} changed={changedFacts} />
+      </div>
+    )
+  const progress = duration > 0 ? Math.min(1, time / duration) : 0
+  const loopMark = source.loop && duration > 0 ? { from: source.loop.startS / duration, to: Math.min(1, source.loop.endS / duration) } : undefined
+  return (
+    <div data-testid="audio-player" role="group" aria-label="Audio player" onKeyDown={onKeyDown}>
+      <audio
+        ref={ref}
+        src={source.url}
+        preload="metadata"
+        loop={loop && !loopRegion}
+        onLoadedMetadata={loaded}
+        onError={() => setFailed(true)}
+        onDurationChange={(e) => {
+          const d = e.currentTarget.duration
+          if (Number.isFinite(d)) setDuration(d)
+        }}
+        onPlay={() => setPlaying(true)}
+        onPause={(e) => {
+          setPlaying(false)
+          setTime(e.currentTarget.currentTime)
+        }}
+        onSeeked={(e) => setTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+      />
+      {source.peaks ? <Waveform peaks={source.peaks} progress={progress} loop={loopMark} /> : null}
+      <input
+        type="range"
+        min={0}
+        max={duration || 0}
+        step="any"
+        value={Math.min(time, duration || 0)}
+        onChange={(e) => seek(Number(e.target.value))}
+        onKeyDown={onScrubKey}
+        aria-label="Audio position"
+        aria-valuetext={spokenPosition(time, duration)}
+        style={{ width: '100%' }}
+      />
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" onClick={toggle} aria-label={playing ? 'Pause audio' : 'Play audio'}>
+          {playing ? 'Pause' : 'Play'}
+        </button>
+        <span data-testid="audio-readout">
+          {formatTime(time)} / {formatTime(duration)}
+        </span>
+        <label>
+          <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop
+        </label>
+        {source.loop ? (
+          <label>
+            <input type="checkbox" checked={loopRegion} onChange={(e) => setLoopRegion(e.target.checked)} /> Loop region
+          </label>
+        ) : null}
+        <label>
+          <input type="checkbox" checked={sound} onChange={(e) => setSound(e.target.checked)} /> Sound
+        </label>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          Volume
+          <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => changeVolume(Number(e.target.value))} aria-valuetext={`${Math.round(volume * 100)}%`} data-testid="audio-volume" />
+        </label>
+      </div>
+      <Hint>
+        Press Space to play or pause while the player has focus. On the position slider, arrow keys move 1 second and Page Up and Page Down move 10.
+        {source.loop ? ' Loop region repeats the loop the file states: close to how an engine loops it, not exact.' : ''}
+        {source.facts?.durationEstimated ? ' The length is estimated: this MP3 has no length header.' : ''}
+      </Hint>
+      <AudioFactsList source={source} changed={changedFacts} />
+    </div>
+  )
+}

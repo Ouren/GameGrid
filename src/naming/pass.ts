@@ -22,7 +22,11 @@ import { evaluateName, type NamingProblem } from './evaluate'
 import { emptySchema, type NamingSchema, type Severity } from './schema'
 
 export const NAMING_ANALYZER = 'naming'
-export const NAMING_VERSION = 1
+/**
+ * Part of every stored result's key: bump it when a file's verdict can change without its schema,
+ * class or path changing. 2: 1.1.1 moved wave, opus, aif, aiff, aifc and m4a into the audio class.
+ */
+export const NAMING_VERSION = 2
 export const NAMING_TAGS = { error: 'naming-error', warning: 'naming-warning' } as const
 /**
  * Files written in one transaction. Each costs a result row, a column update and sometimes a tag,

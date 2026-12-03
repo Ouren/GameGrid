@@ -27,6 +27,17 @@ const TYPES: Record<string, string> = {
   m4v: 'video/mp4',
   webm: 'video/webm',
   mov: 'video/quicktime',
+  // The <audio> player likewise (docs/areas/audio.md §5).
+  wav: 'audio/wav',
+  wave: 'audio/wav',
+  ogg: 'audio/ogg',
+  opus: 'audio/ogg',
+  mp3: 'audio/mpeg',
+  flac: 'audio/flac',
+  m4a: 'audio/mp4',
+  aif: 'audio/aiff',
+  aiff: 'audio/aiff',
+  aifc: 'audio/aiff',
 }
 
 /** Anything not listed (SVG, HTML, scripts, ...) is served as opaque bytes so a browser never runs it. */

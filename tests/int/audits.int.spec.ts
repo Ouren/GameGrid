@@ -643,6 +643,14 @@ describe('the large-files and duplicates audits', () => {
     expect(folders[2].data).toEqual({ bytes: 100 * MB + 1, files: 2 })
   })
 
+  it('has an audio kind with a 100 MB default, for every audio extension', async () => {
+    expect(DEFAULT_LIMITS.audio).toBe(100)
+    const files = ['s/a.wav', 's/b.flac', 's/c.aiff', 's/d.m4a', 's/e.opus'].map((relPath) => ({ relPath, size: 100 * MB + 1 }))
+    const large = async (params = {}) => (await audit(largeFilesAudit, [...files, { relPath: 's/ok.ogg', size: 100 * MB }], params)).filter((f) => f.code === 'large-file').map((f) => f.path)
+    expect(await large()).toEqual(files.map((f) => f.relPath))
+    expect(await large({ audio: 200 })).toEqual([])
+  })
+
   it('groups identical non-empty files, the most wasteful first', async () => {
     const found = await audit(duplicatesAudit, [
       { relPath: 'a', checksum: 's:1', size: 10 }, { relPath: 'b', checksum: 's:1', size: 10 },
