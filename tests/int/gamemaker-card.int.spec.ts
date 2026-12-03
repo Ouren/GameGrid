@@ -8,12 +8,16 @@ import { GameMakerCard } from '@/components/app/GameMakerCard'
 import type { GmView } from '@/model/gamemakerView'
 import { savedViewSchema } from '@/prefs/filterState'
 
-const render = (resourceType: string) => {
-  const view: GmView = { resourceType, folder: null, facts: [{ label: 'Size', value: '1 × 1 px' }], sections: [] }
+const render = (resourceType: string, notes: string[] = []) => {
+  const view: GmView = { resourceType, folder: null, facts: [{ label: 'Size', value: '1 × 1 px' }], sections: [], notes }
   return renderToStaticMarkup(React.createElement(MantineProvider, null, React.createElement(GameMakerCard, { view })))
 }
 
 describe('GameMakerCard', () => {
+  it('shows a note under the facts', () => {
+    expect(render('room', ['A note about this room.'])).toContain('A note about this room.')
+  })
+
   it('titles known types and falls back for anything else, "__proto__" and "constructor" included', () => {
     expect(render('sprite')).toContain('GameMaker sprite')
     for (const odd of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', '']) expect(render(odd), odd).toContain('GameMaker resource')

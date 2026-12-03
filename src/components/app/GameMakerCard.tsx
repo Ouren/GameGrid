@@ -1,5 +1,4 @@
 import { Table, TableTbody, TableTd, TableTh, TableTr, Text } from '@mantine/core'
-import Link from 'next/link'
 import React from 'react'
 
 import type { GmView } from '@/model/gamemakerView'
@@ -14,7 +13,7 @@ const KIND_TITLE = new Map<string, string>([
   ['project', 'GameMaker project'],
 ])
 
-/** A GameMaker resource in plain words: its facts, where it sits in the IDE, and links to what it uses. */
+/** A GameMaker resource in plain words: its facts, where it sits in the IDE, and what it holds (what it links to is in the Uses panel). */
 export function GameMakerCard({ view }: { view: GmView }) {
   const title = KIND_TITLE.get(view.resourceType) ?? 'GameMaker resource'
   return (
@@ -37,29 +36,15 @@ export function GameMakerCard({ view }: { view: GmView }) {
           </TableTbody>
         </Table>
       ) : null}
+      {view.notes.map((n) => (
+        <Hint key={n}>{n}</Hint>
+      ))}
       {view.sections.map((s) => (
         <div key={s.heading} data-testid="gm-section">
           <Text size="sm" fw={500} mt="xs">
             {s.heading}
           </Text>
           <ul aria-label={s.heading} style={{ margin: 0, paddingLeft: 18, maxHeight: 240, overflowY: 'auto' }}>
-            {(s.refs ?? []).map((r) => (
-              <li key={r.name}>
-                {r.fileId !== null ? (
-                  <Link className="gg-link" href={`/files/${r.fileId}`} data-testid="gm-ref">
-                    {r.name}
-                  </Link>
-                ) : (
-                  <span title="This file is not in the index">{r.name}</span>
-                )}
-                {r.note ? (
-                  <Text span size="sm" c="dimmed">
-                    {' '}
-                    {r.note}
-                  </Text>
-                ) : null}
-              </li>
-            ))}
             {(s.items ?? []).map((it, i) => (
               <li key={`${i}-${it}`}>
                 <Text size="sm">{it}</Text>

@@ -15,6 +15,9 @@ import { pause, rowReader } from '../lib/pagedRows'
 import { identityKey } from '../storage/paths'
 import { CHUNK, chunked, inTransaction } from './tx'
 
+/** How many Uses rows a file page fetches (and says it lists). Matches the GameMaker analyzer's per-file cap. */
+export const USES_LIMIT = 1000
+
 export const REFERENCE_LIMITS = { perFile: 5000, keysPerFile: 50, path: 1024, key: 200, kind: 32 } as const
 export const REFERENCE_KIND_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
 /** Reference rows `usedBy` looks at in one call; beyond this the total is a lower bound. */

@@ -30,8 +30,8 @@ import { UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
 import { quakeFacts } from '@/components/app/quakeFactsView'
 import { effectiveTags, versionsForFile } from '@/model'
-import { loadGameMakerView } from '@/model/gamemakerView'
-import { usedBy, usesOf } from '@/model/references'
+import { describeGameMakerView } from '@/model/gamemakerView'
+import { USES_LIMIT, usedBy, usesOf } from '@/model/references'
 import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import config from '@/payload.config'
@@ -68,7 +68,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
     getFilePageWithLinks(payload, file),
     // Index lookups only: nothing is read from the file, so code files get them too.
-    usesOf(payload, String(id)),
+    usesOf(payload, String(id), { limit: USES_LIMIT }),
     usedBy(payload, String(id), { excludeKinds: SIDECAR_KINDS, limit: 50 }),
     usedBy(payload, String(id), { kinds: ['import-of'], limit: 1 }),
   ])
@@ -89,7 +89,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   // Links and naming have their own sections; the other analyzers' output is shown as data.
   const analysis = metadata.docs.filter((m) => m !== linksRow && m !== namingRow)
   const gmRow = analysis.find((m) => m.analyzer === 'gamemaker' && !m.error)
-  const gmView = gmRow ? await loadGameMakerView(payload, file, gmRow.data).catch(() => null) : null
+  const gmView = gmRow ? describeGameMakerView(file.relPath, gmRow.data) : null
   const isStale = tags.some((t) => t.name === STALE_TAG)
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
 
