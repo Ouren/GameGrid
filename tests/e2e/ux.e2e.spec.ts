@@ -11,7 +11,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { addFolder, colorScheme, ensureProfile, launchApp, setWindowWidth, waitSettled } from '../helpers/e2eApp'
+import { addFolder, colorScheme, currentProfileName, ensureProfile, launchApp, setWindowWidth, switchProfile, waitSettled } from '../helpers/e2eApp'
 import { REL, writePreviewProject } from '../helpers/fixturesPreview'
 
 test.describe.configure({ mode: 'serial' })
@@ -25,7 +25,7 @@ let base: string
 
 const rows = () => page.getByTestId('file-row')
 const count = async () => Number(/(\d+)/.exec(await page.getByTestId('files-count').innerText())![1])
-const currentProfile = () => page.getByTestId('profile-select').locator('option:checked').innerText().catch(() => '')
+const currentProfile = () => currentProfileName(page)
 
 /** The Default profile's theme as the server has it stored (not as the page shows it). */
 async function storedTheme(): Promise<unknown> {
@@ -68,7 +68,7 @@ test.describe('B2 profiles', () => {
   test('first run has a usable Default profile and no blocking gate', async () => {
     await page.goto(base)
     await expect(page.getByTestId('profile-gate')).toBeHidden()
-    await expect(page.getByTestId('profile-select')).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByTestId('profile-foot')).toBeVisible({ timeout: 60_000 })
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
   })
 
@@ -78,11 +78,11 @@ test.describe('B2 profiles', () => {
     const status = await page.evaluate(async () => (await fetch('/api/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Sam' }) })).status)
     expect(status, 'creating a second profile from the page').toBe(201)
     await page.reload()
-    await page.getByTestId('profile-select').selectOption({ label: 'Sam' })
+    await switchProfile(page, 'Sam')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Sam')
     await page.reload()
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Sam')
-    await page.getByTestId('profile-select').selectOption({ label: 'Default' })
+    await switchProfile(page, 'Default')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
   })
 
@@ -108,7 +108,7 @@ test.describe('B2 profiles', () => {
     await choice('Sam').click()
     await expect(gate()).toBeHidden({ timeout: 30_000 })
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Sam')
-    await page.getByTestId('profile-select').selectOption({ label: 'Default' })
+    await switchProfile(page, 'Default')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
     await expect(gate()).toBeHidden()
     await page.reload()
@@ -416,12 +416,12 @@ test.describe('B1 preferences', () => {
 
   test('preferences are per profile: another profile still has the default theme', async () => {
     await page.goto(base)
-    await page.getByTestId('profile-select').selectOption({ label: 'Sam' })
+    await switchProfile(page, 'Sam')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Sam')
     await page.goto(`${base}/settings`)
     await expect.poll(() => colorScheme(page), { timeout: 15_000, message: "Sam never chose dark: the Default profile's preference must not follow the machine" }).not.toBe('dark')
     await page.goto(base)
-    await page.getByTestId('profile-select').selectOption({ label: 'Default' })
+    await switchProfile(page, 'Default')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
     await page.goto(`${base}/settings`)
     await expect.poll(() => colorScheme(page), { timeout: 15_000 }).toBe('dark')

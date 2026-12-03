@@ -7,6 +7,8 @@ export interface Named {
 }
 export interface TaskOptions {
   profiles: Named[]
+  /** Deleted ones: never offered, only named in what happened before. */
+  formerProfiles?: Named[]
   labels: (Named & { color: string })[]
   milestones: Named[]
   assets: Named[]
@@ -55,14 +57,15 @@ export interface ChangeEntry {
 
 const FIELD_WORD: Record<string, string> = { dueDate: 'due date', startDate: 'start date', files: 'linked files', customFields: 'custom fields' }
 
-const LIST_OF: Record<string, keyof TaskOptions> = { assignees: 'profiles', labels: 'labels', milestone: 'milestones', asset: 'assets', version: 'versions', project: 'projects' }
+const LIST_OF: Record<string, Exclude<keyof TaskOptions, 'formerProfiles'>> = { assignees: 'profiles', labels: 'labels', milestone: 'milestones', asset: 'assets', version: 'versions', project: 'projects' }
 
 /** A logged value as words: ids become names where they still exist. */
 function valueWord(field: string, v: unknown, options: TaskOptions): string {
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return 'nothing'
   if (Array.isArray(v)) return v.map((x) => valueWord(field, x, options)).join(', ')
   const list = LIST_OF[field]
-  if (list) return options[list].find((o) => o.id === Number(v))?.name ?? `#${String(v)}`
+  const named: Named[] = field === 'assignees' ? [...options.profiles, ...(options.formerProfiles ?? [])] : list ? options[list] : []
+  if (list) return named.find((o) => o.id === Number(v))?.name ?? `#${String(v)}`
   if (field === 'status') return statusWord(String(v))
   if (field === 'priority') return PRIORITY_LABEL[String(v)] ?? String(v)
   if (field === 'files') return `file #${String(v)}`

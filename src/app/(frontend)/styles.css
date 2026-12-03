@@ -1334,6 +1334,23 @@ main .mantine-Table-th {
   flex-basis: 100%;
 }
 
+/* The profile in use, small, at the foot of the sidebar. */
+.gg-profilefoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 6px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  color: var(--mantine-color-dimmed);
+  font-size: 13px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.gg-profilefoot:hover {
+
 /* "Back to <list>": a quiet real link with an arrow, a focus ring and room to hit. */
 .gg-back {
   display: inline-flex;
@@ -1352,6 +1369,8 @@ main .mantine-Table-th {
   background: var(--mantine-color-default-hover);
   color: inherit;
 }
+
+.gg-profilefoot:focus-visible {
 
 .gg-back:focus-visible {
   outline: 2px solid var(--mantine-primary-color-filled);

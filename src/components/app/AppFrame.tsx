@@ -8,7 +8,7 @@ import React from 'react'
 import { type GameIconName } from './GameIcon'
 import { Mark, Wordmark } from './Logo'
 import { NavItemLink } from './NavItemLink'
-import { ProfileBar, ProfileGate } from './ProfileGate'
+import { ProfileFoot, ProfileGate } from './ProfileGate'
 import { ProjectSelector } from './ProjectSelector'
 import { useShellPauseGuard, useUserActivity } from './runtimeActivity'
 import { SplitPane, useLayoutShortcuts } from './SplitPane'
@@ -88,7 +88,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
       ))}
       <div style={{ marginTop: 'auto', paddingTop: 12 }}>
         <ProjectSelector />
-        <ProfileBar />
+        <ProfileFoot />
         <div className="gg-navgroup">{link(SETTINGS)}</div>
       </div>
       <Text size="xs" c="dimmed" mt="xs">

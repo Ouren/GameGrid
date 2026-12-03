@@ -97,3 +97,27 @@ export async function ensureProfile(page: Page, base: string, name: string): Pro
 
 /** The Mantine colour scheme currently applied to <html>. */
 export const colorScheme = (page: Page) => page.evaluate(() => document.documentElement.getAttribute('data-mantine-color-scheme'))
+
+/** The name of the profile in use, read from the server (the sidebar only shows it as text now). */
+export async function currentProfileName(page: Page): Promise<string> {
+  return page
+    .evaluate(async () => {
+      const r = await fetch('/profiles/current', { cache: 'no-store' })
+      const b = (await r.json().catch(() => null)) as { profile?: { name?: string } | null } | null
+      return b?.profile?.name ?? ''
+    })
+    .catch(() => '')
+}
+
+/** Switches to the profile of that name, as Settings > Local Profiles does, and reloads the page. */
+export async function switchProfile(page: Page, name: string): Promise<void> {
+  await page.evaluate(async (n) => {
+    const r = await fetch('/profiles/current', { cache: 'no-store' })
+    const b = (await r.json()) as { profiles: { id: number | string; name: string }[] }
+    const p = b.profiles.find((x) => x.name === n)
+    if (!p) throw new Error('no profile named ' + n)
+    await fetch('/profiles/current', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p.id }) })
+    sessionStorage.setItem('gg.picked', '1')
+  }, name)
+  await page.reload()
+}

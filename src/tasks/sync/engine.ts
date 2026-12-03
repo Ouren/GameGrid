@@ -135,11 +135,11 @@ export function targetFields(item: Record<string, unknown>, task: Record<string,
   }
 }
 
-/** The login map's profiles that still exist. */
+/** The login map's profiles that are in use. */
 export async function knownProfiles(payload: Payload, loginMap: LoginMapEntry[], req?: PayloadRequest): Promise<Set<number>> {
   const ids = [...new Set(loginMap.map((e) => Number(e.profile)).filter((n) => Number.isInteger(n) && n > 0))]
   if (!ids.length) return new Set()
-  return new Set((await find(payload, 'profiles', { id: { in: ids } }, req)).map((p) => p.id))
+  return new Set((await find(payload, 'profiles', { and: [{ id: { in: ids } }, { deletedAt: { exists: false } }] }, req)).map((p) => p.id))
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
