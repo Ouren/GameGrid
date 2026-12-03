@@ -7,7 +7,8 @@ import { TASK_FIELD_LABEL } from '@/prefs/filterState'
 
 import type { Move } from './taskApi'
 import type { Named, TaskOptions } from './taskDetailView'
-import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, statusWord } from './tasksView'
+import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, localDay, statusWord } from './tasksView'
+import { taskWhen } from '@/tasks/taskFilter'
 
 /** One row as /runtime/tasks/query sends it: people, labels and the milestone are ids. */
 export interface QueryRow {
@@ -23,6 +24,18 @@ export interface QueryRow {
   labels: number[]
   fileCount: number
   updatedAt: string
+  /** With every project searched (My tasks): which project the task is in. */
+  project?: number
+  projectName?: string
+}
+/** The My tasks chips: how many rows each quick filter would show. */
+export interface QuickCounts {
+  overdue: number
+  today: number
+  next7Days: number
+  inProgress: number
+  inReview: number
+  blocked: number
 }
 export interface GroupCount {
   key: string | number | null
@@ -38,7 +51,10 @@ export interface QueryPage {
   /** A 1 or 2 character search looks at titles only. */
   titleOnly?: boolean
   groups?: GroupCount[]
+  quick?: QuickCounts
 }
+
+export const WHEN_WORD: Record<string, string> = { overdue: 'Overdue', today: 'Today', 'next-7-days': 'Next 7 days', later: 'Later', none: 'No due date', earlier: 'Earlier (finished)' }
 
 const opt = (list: Named[]) => list.map((x) => ({ value: String(x.id), label: x.name }))
 
@@ -56,7 +72,7 @@ export function valueChoices(field: TaskFilterField, o: TaskOptions): { value: s
     case 'milestone':
       return [{ value: 'none', label: 'No milestone' }, ...opt(o.milestones)]
     case 'due':
-      return [{ value: 'overdue', label: 'Overdue' }, { value: 'this-week', label: 'In the next 7 days' }, { value: 'none', label: 'No date' }, { value: 'day', label: 'On a day…' }]
+      return [{ value: 'overdue', label: 'Overdue' }, { value: 'today', label: 'Today' }, { value: 'next-7-days', label: 'Next 7 days' }, { value: 'this-week', label: 'In the next 7 days' }, { value: 'none', label: 'No date' }, { value: 'day', label: 'On a day…' }]
     case 'linked':
       return [...o.assets.map((a) => ({ value: `asset:${a.id}`, label: `Asset: ${a.name}` })), ...o.versions.map((v) => ({ value: `version:${v.id}`, label: `Version: ${v.name}` }))]
     default:
@@ -69,9 +85,10 @@ export function describeTaskClause(c: TaskFilterClause, o: TaskOptions, opLabel:
   return `${TASK_FIELD_LABEL[c.field]} ${opLabel[c.op] ?? c.op} ${said ?? c.value}`
 }
 
-export function queryUrl(project: number, filter: TaskFilterGroup, opts: { sort: string; dir: 'asc' | 'desc'; group?: string; cursor?: string | null; limit?: number }): string {
+export function queryUrl(project: number | 'all', filter: TaskFilterGroup, opts: { sort: string; dir: 'asc' | 'desc'; group?: string; cursor?: string | null; limit?: number; quick?: boolean }): string {
   const p = new URLSearchParams({ project: String(project), filter: JSON.stringify(filter), sort: (opts.dir === 'desc' ? '-' : '') + opts.sort, limit: String(opts.limit ?? 100) })
   if (opts.group) p.set('group', opts.group)
+  if (opts.quick) p.set('quick', '1')
   if (opts.cursor) p.set('cursor', opts.cursor)
   return `/runtime/tasks/query?${p}`
 }
@@ -80,13 +97,17 @@ export function queryUrl(project: number, filter: TaskFilterGroup, opts: { sort:
 export function groupLabel(by: string, key: string | number | null, o: TaskOptions): string {
   if (by === 'status') return statusWord(String(key))
   if (by === 'priority') return PRIORITY_LABEL[String(key ?? 'none')] ?? String(key)
+  if (by === 'when') return WHEN_WORD[String(key)] ?? String(key)
+  if (by === 'project') return o.projects.find((x) => x.id === Number(key))?.name ?? `Project ${key}`
   const list = by === 'assignee' ? o.profiles : by === 'milestone' ? o.milestones : o.labels
   if (key === null) return by === 'assignee' ? 'Unassigned' : by === 'milestone' ? 'No milestone' : 'No label'
   return list.find((x) => x.id === Number(key))?.name ?? `#${key}`
 }
 
 /** The keys a row sits under: a task with two assignees (or labels) is in both. */
-export function rowKeys(by: string, r: QueryRow): (string | number | null)[] {
+export function rowKeys(by: string, r: QueryRow, today = localDay()): (string | number | null)[] {
+  if (by === 'when') return [taskWhen({ dueDate: r.dueDate, status: r.status } as never, today)]
+  if (by === 'project') return [r.project ?? null]
   if (by === 'status') return [r.status]
   if (by === 'priority') return [r.priority]
   if (by === 'milestone') return [r.milestone]

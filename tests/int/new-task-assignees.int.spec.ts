@@ -42,9 +42,14 @@ afterEach(() => {
 })
 
 const profiles = [{ id: 1, label: 'Default' }, { id: 2, label: 'Sam' }]
-const draw = (withProfiles = true) =>
-  act(async () => root.render(React.createElement(MantineProvider, null, React.createElement(NewTask, { projectId: 7, assets: [], versions: [], profiles: withProfiles ? profiles : undefined, defs: [] }))))
-const byId = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+const draw = (withProfiles = true, mine = false) =>
+  act(async () => root.render(React.createElement(MantineProvider, { env: 'test' } as React.ComponentProps<typeof MantineProvider>, React.createElement(NewTask, { projectId: 7, assets: [], versions: [], profiles: withProfiles ? profiles : undefined, defs: [], defaultAssignees: mine ? [1] : undefined }))))
+const byId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
+const openList = async () => {
+  await click(byId('assign-to-open'))
+  await tick()
+}
 const click = (el: Element | null) => act(async () => void (el as HTMLElement).click())
 const typeInto = (el: HTMLInputElement, value: string) =>
   act(async () => {
@@ -52,13 +57,16 @@ const typeInto = (el: HTMLInputElement, value: string) =>
     el.dispatchEvent(new Event('input', { bubbles: true }))
   })
 const box = (name: string) => {
-  const label = [...host.querySelectorAll<HTMLLabelElement>('[data-testid="task-assignees"] label')].find((l) => l.textContent === name)!
+  const label = [...document.querySelectorAll<HTMLLabelElement>('[data-testid="task-assignees"] label')].find((l) => l.textContent === name)!
   return document.getElementById(label.htmlFor) as HTMLInputElement
 }
 
 describe('New task: assignees', () => {
-  it('offers the project’s profiles as a labelled group of tick boxes', async () => {
+  it('shows who it is for in one compact control, and offers the project’s profiles as tick boxes behind “+ add”', async () => {
     await draw()
+    expect(byId('assign-to-value')!.textContent).toBe('Nobody')
+    expect(byId('assign-to-open')!.textContent).toContain('+ add')
+    await openList()
     const group = byId('task-assignees')!
     expect(group.tagName).toBe('FIELDSET')
     expect(group.querySelector('legend')!.textContent).toBe('Assign to')
@@ -67,7 +75,9 @@ describe('New task: assignees', () => {
 
   it('sends the ticked profiles with the new task, and keeps them ticked for the next one', async () => {
     await draw()
+    await openList()
     await click(box('Sam'))
+    expect(byId('assign-to-value')!.textContent).toBe('Sam')
     await typeInto(byId('task-title') as HTMLInputElement, 'Roll dodge')
     await click(byId('task-create'))
     expect(apiSend).toHaveBeenCalledTimes(1)
@@ -76,8 +86,7 @@ describe('New task: assignees', () => {
     expect(body).toMatchObject({ title: 'Roll dodge', project: 7, assignees: [2] })
     // The next task: an empty title, the same assignee.
     expect((byId('task-title') as HTMLInputElement).value).toBe('')
-    expect(box('Sam').checked).toBe(true)
-    expect(box('Default').checked).toBe(false)
+    expect(byId('assign-to-value')!.textContent).toBe('Sam')
   })
 
   it('sends no assignees when none is ticked', async () => {
@@ -87,8 +96,18 @@ describe('New task: assignees', () => {
     expect(apiSend.mock.calls[0]![2]).not.toHaveProperty('assignees')
   })
 
+  it('starts with the profile it is given (My tasks: me) and sends it', async () => {
+    await draw(true, true)
+    expect(byId('assign-to-value')!.textContent).toBe('Default')
+    expect(byId('assign-to')!.querySelector('.gg-av')!.textContent).toBe('D')
+    await typeInto(byId('task-title') as HTMLInputElement, 'Mine')
+    await click(byId('task-create'))
+    expect(apiSend.mock.calls[0]![2]).toMatchObject({ assignees: [1] })
+  })
+
   it('has no picker where no profiles are passed (the asset and version panels)', async () => {
     await draw(false)
+    expect(byId('assign-to')).toBeNull()
     expect(byId('task-assignees')).toBeNull()
   })
 })

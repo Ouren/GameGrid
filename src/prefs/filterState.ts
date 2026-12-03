@@ -98,7 +98,7 @@ export const TASK_FIELD_LABEL: Record<TaskFilterField, string> = { status: 'Stat
 /** The server's own sort and group keys. */
 export const TASK_SORT_KEYS = TASK_SORTS
 /** The browser's group menu. The server also groups by `when` and `project` (My tasks); UX/UI adds them here with their labels. */
-export const TASK_GROUP_BYS = ['status', 'assignee', 'milestone', 'label', 'priority'] as const satisfies readonly (typeof TASK_GROUPS)[number][]
+export const TASK_GROUP_BYS = ['status', 'assignee', 'milestone', 'label', 'priority', 'when', 'project'] as const satisfies readonly (typeof TASK_GROUPS)[number][]
 export const TASK_BOARD_BYS = ['status', 'assignee', 'milestone'] as const
 
 export const taskViewSchema = z.strictObject({

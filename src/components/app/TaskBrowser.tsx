@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, fileViews, readTaskFilter, taskViews, writeTaskFilter } from '@/prefs/filterState'
-import type { TaskFilterGroup, TaskView } from '@/prefs/filterState'
+import type { TaskFilterClause, TaskFilterGroup, TaskView } from '@/prefs/filterState'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
 import { useListMemory } from './BackLink'
@@ -17,11 +17,40 @@ import type { BoardBy } from './TaskBoard'
 import { TaskFilterBar } from './TaskFilterBar'
 import type { TaskOptions } from './taskDetailView'
 import { countText, groupLabel, groupRows, loadedText, queryUrl, rowKeys } from './taskQueryView'
-import type { GroupCount, QueryPage, QueryRow } from './taskQueryView'
+import type { GroupCount, QueryPage, QueryRow, QuickCounts } from './taskQueryView'
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueState, dueText, safeColor, statusWord } from './tasksView'
 
 type SortKey = (typeof TASK_SORT_KEYS)[number]
-const GROUP_WORD: Record<string, string> = { status: 'Status', assignee: 'Assignee', milestone: 'Milestone', label: 'Label', priority: 'Priority' }
+const GROUP_WORD: Record<string, string> = { status: 'Status', assignee: 'Assignee', milestone: 'Milestone', label: 'Label', priority: 'Priority', when: 'When', project: 'Project' }
+/** My tasks: the columns it shows (a task's milestone and labels belong to its project, so they stay on its page). */
+const MINE_COLUMNS: { title: string; sort?: SortKey }[] = [
+  { title: 'Title', sort: 'title' },
+  { title: 'Status', sort: 'status' },
+  { title: 'Project', sort: 'project' },
+  { title: 'Assignees' },
+  { title: 'Priority', sort: 'priority' },
+  { title: 'Due', sort: 'due' },
+  { title: 'Updated', sort: 'updated' },
+]
+/** What My tasks shows until a filter is chosen: the tasks assigned to me that are not finished, grouped by when they are due. */
+export const MINE_DEFAULT_FILTER: TaskFilterGroup = {
+  mode: 'all',
+  clauses: [
+    { field: 'assignee', op: 'is', value: 'me' },
+    { field: 'status', op: 'is-not', value: 'done' },
+    { field: 'status', op: 'is-not', value: 'cancelled' },
+  ],
+}
+/** The chips over My tasks: each one is a plain filter clause. */
+export const QUICK_CHIPS: { key: keyof QuickCounts; label: string; clause: TaskFilterClause }[] = [
+  { key: 'overdue', label: 'Overdue', clause: { field: 'due', op: 'is', value: 'overdue' } },
+  { key: 'today', label: 'Today', clause: { field: 'due', op: 'is', value: 'today' } },
+  { key: 'next7Days', label: 'Next 7 days', clause: { field: 'due', op: 'is', value: 'next-7-days' } },
+  { key: 'inProgress', label: 'In progress', clause: { field: 'status', op: 'is', value: 'in-progress' } },
+  { key: 'inReview', label: 'In review', clause: { field: 'status', op: 'is', value: 'in-review' } },
+  { key: 'blocked', label: 'Blocked', clause: { field: 'status', op: 'is', value: 'blocked' } },
+]
+const sameClause = (a: TaskFilterClause, b: TaskFilterClause) => a.field === b.field && a.op === b.op && a.value === b.value
 /** The table's columns, and the server sort each one offers (some have none). */
 const COLUMNS: { title: string; sort?: SortKey }[] = [
   { title: 'Title', sort: 'title' },
@@ -92,24 +121,28 @@ interface Loaded {
   capped: boolean
   titleOnly: boolean
   groups: GroupCount[]
+  quick?: QuickCounts
   failed: boolean
 }
 
 /** The tasks of one project: filtered, sorted and grouped on the server and read a page at a time, as a list or a board. */
-export function TaskBrowser({ projectId, options }: { projectId: number; options: TaskOptions }) {
+export function TaskBrowser({ projectId, options, mine = false }: { projectId: number; options: TaskOptions; /** My tasks: every project, the tasks assigned to me, with quick filters. */ mine?: boolean }) {
   const pathname = usePathname()
   const search = useSearchParams()
-  useListMemory('/tasks')
+  useListMemory(mine ? '/tasks/mine' : '/tasks')
   const { prefs, set } = usePrefs()
-  const state = readTaskState(new URLSearchParams(search.toString()))
+  const read = readTaskState(new URLSearchParams(search.toString()))
+  // Until My tasks has been changed, the URL says nothing and the defaults apply; after the first change the URL says it all.
+  const state: TaskUrlState = mine ? (search.has('v') ? { ...read, layout: 'list' } : { ...read, layout: 'list', filter: MINE_DEFAULT_FILTER, groupBy: read.groupBy ?? 'when' }) : read
   const go = (patch: Partial<TaskUrlState>) => {
-    const q = writeTaskState({ ...state, ...patch })
+    const written = writeTaskState({ ...state, ...patch })
+    const q = mine ? (written ? `${written}&v=1` : 'v=1') : written
     // The list reads itself from the client, so the URL changes at once, with no trip to the server:
     // a second change made right after builds on the first. Next keeps useSearchParams in step.
     window.history.replaceState(null, '', q ? `${pathname}?${q}` : pathname)
   }
   const group = state.layout === 'board' ? state.boardBy : state.groupBy
-  const base = queryUrl(projectId, state.filter, { sort: state.sort.key, dir: state.sort.dir, group })
+  const base = queryUrl(mine ? 'all' : projectId, state.filter, { sort: state.sort.key, dir: state.sort.dir, group, quick: mine })
   const [data, setData] = useState<Loaded | null>(null)
   const [round, setRound] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -122,7 +155,7 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
     void fetchPage(base).then((page) => {
       if (stale) return
       setMoreFailed(false)
-      setData({ query: base, rows: page?.rows ?? [], nextCursor: page?.nextCursor ?? null, total: page?.total ?? 0, capped: page?.capped === true, titleOnly: page?.titleOnly === true, groups: page?.groups ?? [], failed: !page })
+      setData({ query: base, rows: page?.rows ?? [], nextCursor: page?.nextCursor ?? null, total: page?.total ?? 0, capped: page?.capped === true, titleOnly: page?.titleOnly === true, groups: page?.groups ?? [], quick: page?.quick, failed: !page })
     })
     return () => {
       stale = true
@@ -171,8 +204,8 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
   }
 
   const all = prefs.fileBrowser.savedViews
-  const views = taskViews(all)
-  const snapshot = (): Omit<TaskView, 'id' | 'name'> => ({ scope: 'tasks', layout: state.layout, sort: state.sort, filters: state.filter, ...(state.groupBy ? { groupBy: state.groupBy } : {}), boardBy: state.boardBy })
+  const views = taskViews(all).filter((v) => Boolean(v.allProjects) === mine)
+  const snapshot = (): Omit<TaskView, 'id' | 'name'> => ({ scope: 'tasks', layout: state.layout, sort: state.sort, filters: state.filter, ...(state.groupBy ? { groupBy: state.groupBy } : {}), boardBy: state.boardBy, ...(mine ? { allProjects: true as const } : {}) })
   const applyView = (v: TaskView) => {
     setActiveView(v.id)
     go({ filter: v.filters, layout: v.layout, sort: v.sort, groupBy: v.groupBy, boardBy: v.boardBy ?? 'status' })
@@ -196,6 +229,11 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
           {statusWord(r.status)}
         </span>
       </TableTd>
+      {mine ? (
+        <TableTd data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
+          {r.projectName || (r.project ? name(options.projects, r.project) : '')}
+        </TableTd>
+      ) : null}
       <TableTd>{r.assignees.map((a) => name(options.profiles, a)).join(', ')}</TableTd>
       <TableTd style={{ whiteSpace: 'nowrap' }}>
         {r.priority === 'none' ? null : (
@@ -208,7 +246,8 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
       <TableTd style={{ whiteSpace: 'nowrap' }}>
         <span className={`gg-due-${dueState(r.dueDate, r.status)}`}>{dueText(r.dueDate, r.status)}</span>
       </TableTd>
-      <TableTd>{r.milestone === null ? '' : name(options.milestones, r.milestone)}</TableTd>
+      {mine ? null : <TableTd>{r.milestone === null ? '' : name(options.milestones, r.milestone)}</TableTd>}
+      {mine ? null : (
       <TableTd>
         {r.labels.map((id) => (
           <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 8, whiteSpace: 'nowrap' }}>
@@ -217,6 +256,7 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
           </span>
         ))}
       </TableTd>
+      )}
       <TableTd style={{ whiteSpace: 'nowrap' }}>{new Date(r.updatedAt).toLocaleDateString()}</TableTd>
     </TableTr>
   )
@@ -226,6 +266,7 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
   return (
     <div data-testid="task-browser">
       <Group gap="xs" align="flex-end" mb="xs">
+        {mine ? null : (
         <SegmentedControl
           size="sm"
           aria-label="Show tasks as"
@@ -237,14 +278,36 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
             { value: 'board', label: 'Board' },
           ]}
         />
+        )}
         {state.layout === 'list' ? (
           <NativeSelect aria-label="Group by" data-testid="task-group" value={state.groupBy ?? ''} onChange={(e) => go({ groupBy: oneOf(e.currentTarget.value, TASK_GROUP_BYS) })} data={[{ value: '', label: 'No grouping' }, ...TASK_GROUP_BYS.map((g) => ({ value: g, label: `Group by ${GROUP_WORD[g]!.toLowerCase()}` }))]} />
         ) : (
           <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={TASK_BOARD_BYS.map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
         )}
-        <SavedViews<TaskView> views={views} otherCount={fileViews(all).length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...next] })} onRefresh={reload} />
+        <SavedViews<TaskView> views={views} otherCount={all.length - views.length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...taskViews(all).filter((v) => Boolean(v.allProjects) !== mine), ...next] })} onRefresh={reload} />
       </Group>
       <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
+      {mine ? (
+        <Group gap="xs" mt="xs" role="group" aria-label="Quick filters" data-testid="quick-filters">
+          {QUICK_CHIPS.map((c) => {
+            const on = state.filter.clauses.some((x) => sameClause(x, c.clause))
+            const n = fresh?.quick?.[c.key]
+            return (
+              <Button
+                key={c.key}
+                size="compact-md"
+                radius="xl"
+                variant={on ? 'filled' : 'default'}
+                aria-pressed={on}
+                data-testid={`quick-${c.key}`}
+                onClick={() => go({ filter: { ...state.filter, clauses: on ? state.filter.clauses.filter((x) => !sameClause(x, c.clause)) : [...state.filter.clauses, c.clause] } })}
+              >
+                <b>{n ?? '…'}</b>&nbsp;{c.label}
+              </Button>
+            )
+          })}
+        </Group>
+      ) : null}
 
       <Text size="sm" my="xs" role="status" data-testid="tasks-count" ref={count} tabIndex={-1}>
         {!fresh ? 'Loading tasks…' : fresh.failed ? '' : `${countText(fresh.total, fresh.capped)} task${fresh.total === 1 && !fresh.capped ? '' : 's'}${fresh.nextCursor ? `, ${loadedCount} loaded` : ''}`}
@@ -283,7 +346,7 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
           <Table aria-label="Tasks" data-testid="task-table">
             <TableThead>
               <TableTr>
-                {COLUMNS.map((c) => {
+                {(mine ? MINE_COLUMNS : COLUMNS).map((c) => {
                   const sorted = c.sort === state.sort.key
                   return (
                     <TableTh key={c.title} scope="col" aria-sort={sorted ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
@@ -304,7 +367,7 @@ export function TaskBrowser({ projectId, options }: { projectId: number; options
               groups.map((g) => (
                 <TableTbody key={String(g.key)}>
                   <TableTr data-testid="task-group-row" data-key={g.key ?? ''}>
-                    <TableTh colSpan={COLUMNS.length} scope="colgroup">
+                    <TableTh colSpan={(mine ? MINE_COLUMNS : COLUMNS).length} scope="colgroup">
                       {groupLabel(state.groupBy!, g.key, options)} ({loadedText(g.rows.length, g.count, fresh!.capped)})
                     </TableTh>
                   </TableTr>
