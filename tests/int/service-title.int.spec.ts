@@ -12,7 +12,7 @@ import { WriteSetup } from '@/components/tasks/github/WriteSetup'
 
 describe('service headers', () => {
   it('draws the GitHub mark before the text, hidden from readers', () => {
-    const html = renderToStaticMarkup(React.createElement(ServiceTitle, { tracker: 'github', children: 'GitHub issues' }))
+    const html = renderToStaticMarkup(ServiceTitle({ tracker: 'github', children: 'GitHub issues' }))
     expect(html).toContain('data-tracker="github"')
     expect(html).toContain('aria-hidden="true"')
     expect(html).toContain('fill="currentColor"')
