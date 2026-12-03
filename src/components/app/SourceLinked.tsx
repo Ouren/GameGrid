@@ -3,6 +3,7 @@
 import { Badge } from '@mantine/core'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
+import { TrackerMark } from './TrackerMark'
 import { GIT_SECTION_ID, LINKS_CHANGED, linksUrl, summariseLinks } from './sourceLinks'
 import type { LinkedSummary, LinkRow } from './sourceLinks'
 import { useRuntimeEvents } from './useRuntimeEvents'
@@ -20,6 +21,7 @@ export function LinkedBadge({ summary }: { summary: LinkedSummary | null }) {
       title={summary.label}
       data-testid="source-linked"
       ml="xs"
+      leftSection={<TrackerMark size={12} />}
       style={{ whiteSpace: 'nowrap', textDecoration: 'none' }}
       onClick={(e) => {
         // The list below fills in after its own load: until the card is there, go to the heading.
