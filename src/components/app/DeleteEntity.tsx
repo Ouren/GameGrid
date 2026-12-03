@@ -2,7 +2,7 @@
 
 import { Button, Group, Stack, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
-import React, { useState, useTransition } from 'react'
+import React, { useEffect, useRef, useState, useTransition } from 'react'
 
 import { deleteAsset, deleteFacts, deleteVersion, removeFileFromAsset } from './entityActions'
 import type { DeleteFacts } from './entityActions'
@@ -17,6 +17,7 @@ export function deleteSentence(kind: 'asset' | 'version', name: string, f: Delet
   if (f.reviews) goes.push(plural(f.reviews, 'review change'))
   if (f.publishes) goes.push(plural(f.publishes, 'publish record'))
   if (f.notes) goes.push(plural(f.notes, 'note'))
+  if (f.tags) goes.push(plural(f.tags, 'tag'))
   const head = `Delete the ${kind} ${name}${goes.length ? ` with ${goes.join(', ')}` : ''} from GameGrid? This cannot be undone.`
   const stays = `${f.tasks ? `${plural(f.tasks, 'task')} ${f.tasks === 1 ? 'stays' : 'stay'}, no longer linked to it. ` : ''}This only removes GameGrid's own record. No file on your computer is deleted or changed, and the files stay in your library.`
   return `${head} ${stays}`
@@ -29,6 +30,16 @@ export function DeleteEntity({ kind, id, name, compact }: { kind: 'asset' | 'ver
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
+  const panel = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  // The question takes focus when it opens, and the Delete button gets it back when it closes.
+  useEffect(() => {
+    if (asking) panel.current?.focus()
+  }, [asking])
+  const keep = () => {
+    setAsking(false)
+    setTimeout(() => opener.current?.focus(), 0)
+  }
 
   const ask = () =>
     start(async () => {
@@ -40,7 +51,7 @@ export function DeleteEntity({ kind, id, name, compact }: { kind: 'asset' | 'ver
     })
   const confirm = () =>
     start(async () => {
-      const r = kind === 'asset' ? await deleteAsset(id) : await deleteVersion(id)
+      const r = kind === 'asset' ? await deleteAsset(id, facts ?? undefined) : await deleteVersion(id, facts ?? undefined)
       if (!r.ok) return setError(r.error)
       router.push(r.assetId ? `/assets/${r.assetId}` : '/assets')
       router.refresh()
@@ -48,13 +59,13 @@ export function DeleteEntity({ kind, id, name, compact }: { kind: 'asset' | 'ver
 
   if (asking && facts) {
     return (
-      <Stack gap="xs" role="alert" data-testid={`${kind}-delete-ask`} style={{ maxWidth: 560 }}>
+      <Stack gap="xs" role="alert" tabIndex={-1} ref={panel} data-testid={`${kind}-delete-ask`} style={{ maxWidth: 560, outline: 'none' }}>
         <Text size="sm">{deleteSentence(kind, name, facts)}</Text>
         <Group gap="xs">
           <Button color="red" size={compact ? 'compact-sm' : 'sm'} loading={pending} data-testid={`${kind}-delete-confirm`} onClick={confirm}>
             Yes, delete {kind}
           </Button>
-          <Button variant="default" size={compact ? 'compact-sm' : 'sm'} onClick={() => setAsking(false)}>
+          <Button variant="default" size={compact ? 'compact-sm' : 'sm'} disabled={pending} data-testid={`${kind}-delete-keep`} onClick={keep}>
             Keep
           </Button>
         </Group>
@@ -68,7 +79,7 @@ export function DeleteEntity({ kind, id, name, compact }: { kind: 'asset' | 'ver
   }
   return (
     <>
-      <Button variant={compact ? 'subtle' : 'default'} color="red" size={compact ? 'compact-sm' : 'sm'} loading={pending} data-testid={`${kind}-delete`} aria-label={`Delete ${kind} ${name}`} onClick={ask}>
+      <Button ref={opener} variant={compact ? 'subtle' : 'default'} color="red" size={compact ? 'compact-sm' : 'sm'} loading={pending} data-testid={`${kind}-delete`} aria-label={`Delete ${kind} ${name}`} onClick={ask}>
         {compact ? 'Delete' : `Delete ${kind}…`}
       </Button>
       {error ? (
@@ -80,37 +91,58 @@ export function DeleteEntity({ kind, id, name, compact }: { kind: 'asset' | 'ver
   )
 }
 
-/** Takes one file out of an asset. The file itself is not deleted. */
+/** Takes one file out of an asset. Asks first; the file itself is not deleted. */
 export function RemoveAssetFile({ assetId, fileId, name }: { assetId: number; fileId: number; name: string }) {
   const router = useRouter()
+  const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
+  const panel = useRef<HTMLDivElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (asking) panel.current?.focus()
+  }, [asking])
+  const keep = () => {
+    setAsking(false)
+    setTimeout(() => opener.current?.focus(), 0)
+  }
+  if (asking) {
+    return (
+      <Stack gap="xs" role="alert" tabIndex={-1} ref={panel} data-testid="asset-file-ask" style={{ maxWidth: 560, outline: 'none' }}>
+        <Text size="sm">Take {name} out of this asset? The file stays in your library, and no file on your computer is changed.</Text>
+        <Group gap="xs">
+          <Button
+            color="red"
+            size="compact-sm"
+            loading={pending}
+            data-testid="asset-file-confirm"
+            onClick={() =>
+              start(async () => {
+                const r = await removeFileFromAsset(assetId, fileId)
+                if (r.ok) router.refresh()
+                else setError(r.error)
+              })
+            }
+          >
+            Yes, take it out
+          </Button>
+          <Button variant="default" size="compact-sm" disabled={pending} data-testid="asset-file-keep" onClick={keep}>
+            Keep
+          </Button>
+        </Group>
+        {error ? (
+          <Text size="sm" c="red" role="alert">
+            {error}
+          </Text>
+        ) : null}
+      </Stack>
+    )
+  }
   return (
-    <>
-      <Tip label="Takes the file out of this asset; the file itself is not deleted.">
-        <Button
-          size="compact-sm"
-          variant="subtle"
-          color="red"
-          loading={pending}
-          data-testid="asset-file-remove"
-          aria-label={`Remove ${name} from this asset`}
-          onClick={() =>
-            start(async () => {
-              const r = await removeFileFromAsset(assetId, fileId)
-              if (r.ok) router.refresh()
-              else setError(r.error)
-            })
-          }
-        >
-          Remove
-        </Button>
-      </Tip>
-      {error ? (
-        <Text size="xs" c="red" role="alert">
-          {error}
-        </Text>
-      ) : null}
-    </>
+    <Tip label="Takes the file out of this asset; the file itself is not deleted.">
+      <Button ref={opener} size="compact-sm" variant="subtle" color="red" data-testid="asset-file-remove" aria-label={`Remove ${name} from this asset`} onClick={() => setAsking(true)}>
+        Remove
+      </Button>
+    </Tip>
   )
 }

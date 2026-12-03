@@ -83,6 +83,8 @@ export const Assets: CollectionConfig = {
     },
     { name: 'status', type: 'select', options: ['todo', 'in-progress', 'review', 'approved', 'final'], defaultValue: 'todo', required: true },
     { name: 'files', type: 'relationship', relationTo: 'files', hasMany: true },
+    /** The highest version number this asset has ever had. A number is never given out twice, even after the newest version is deleted. */
+    { name: 'lastVersionNumber', type: 'number', defaultValue: 0, admin: { hidden: true, readOnly: true }, access: { create: () => false, update: () => false } },
     customFields,
   ],
 }
@@ -108,7 +110,10 @@ export const Versions: CollectionConfig = {
               depth: 0,
               req,
             })
-            data.number = (last.docs[0]?.number ?? 0) + 1
+            const asset_ = await req.payload.findByID({ collection: 'assets', id: asset, depth: 0, select: { lastVersionNumber: true }, req }).catch(() => null)
+            // Never reuse a number: the asset remembers the highest it has given out, and a version deleted since still counts.
+            data.number = Math.max(last.docs[0]?.number ?? 0, asset_?.lastVersionNumber ?? 0) + 1
+            await req.payload.update({ collection: 'assets', id: asset, data: { lastVersionNumber: data.number }, depth: 0, req })
           }
         } else if (originalDoc) {
           data.number = originalDoc.number // never renumbered
