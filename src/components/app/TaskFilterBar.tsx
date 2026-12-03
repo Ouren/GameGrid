@@ -50,8 +50,9 @@ export function TaskFilterBar({ group, onChange, options }: { group: TaskFilterG
   }
 
   return (
-    <div role="group" aria-label="Task filters" data-testid="task-filter-bar">
-      <Group gap="xs" align={open ? 'flex-end' : 'center'}>
+    // `display: contents`: Add filter, the form and the chips sit in the toolbar's own row and wrap with it, instead of starting a row of their own.
+    <div role="group" aria-label="Task filters" data-testid="task-filter-bar" style={{ display: 'contents' }}>
+      <Group gap="xs" align={open ? 'flex-end' : 'center'} style={{ display: 'contents' }}>
         <Button ref={add} variant="default" size="compact-md" aria-expanded={open} disabled={full} data-testid="task-filter-add" onClick={() => setOpen((o) => !o)}>
           Add filter
         </Button>
