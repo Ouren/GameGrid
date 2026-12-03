@@ -8,6 +8,9 @@ All notable changes to GameGrid. Dates are release dates.
 - A Godot scene's page has a readable card: root node type (or inherited scene), node count, resource type, uid, and the most common node types. A `.import` file's facts show on the file it imports.
 - File pages list what a file **uses** and what it is **used by** (instanced by, inherited by, used as a script by) when anything is indexed; Godot files always show Used by. The Uses list notes a link found by its Godot id after the file moved. Links survive moves and renames. Scripts are never read, so a file with nothing listed is never called unused.
 
+### GameMaker
+- A GameMaker object's or room's page lists its sprite, parent, collision mask, placed objects, backgrounds and tilesets once, in the Uses panel, with moved, renamed and missing links marked. The card above keeps the facts (size, events, "12 instances of 3 objects").
+
 ### Engine files out of the way
 - Files an engine writes by itself, such as Godot's `.import` and `.uid` and Unity's `.meta`, `Library`, `Temp` and `obj`, are hidden by default from Files, its counts and search, the Overview numbers, Recent changes and audits. Files says how many it hid (“1,443 engine files hidden · Show”).
 - **Show engine files**, in the Files toolbar and in Settings, brings them back. It is saved on your profile. Saved views don't store it, and audits always leave engine files out.

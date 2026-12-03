@@ -9,7 +9,7 @@ import type { GmView } from '@/model/gamemakerView'
 import { savedViewSchema } from '@/prefs/filterState'
 
 const render = (resourceType: string) => {
-  const view: GmView = { resourceType, folder: null, facts: [{ label: 'Size', value: '1 × 1 px' }], sections: [] }
+  const view: GmView = { resourceType, folder: null, facts: [{ label: 'Size', value: '1 × 1 px' }], sections: [], notes: [] }
   return renderToStaticMarkup(React.createElement(MantineProvider, null, React.createElement(GameMakerCard, { view })))
 }
 

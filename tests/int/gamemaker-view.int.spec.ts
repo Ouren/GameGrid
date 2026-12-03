@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { gmEventText, gmIdeTreePaths, gmOriginText, gmResolveProjectPath, gmSpeedText } from '@/lib/gamemakerView'
+import { describeGameMakerView } from '@/model/gamemakerView'
 
 describe('gamemaker view labels', () => {
   it('names the origin and shows the stored pixel position', () => {
@@ -73,5 +74,27 @@ describe('gamemaker view: event names and the IDE tree', () => {
     expect(m.get(1)).toBe('p/Sounds/a.yy')
     expect(m.has(2)).toBe(false) // another source's file is not in this resource's folder
     expect(m.has(3)).toBe(false) // not <name>/<name>.yy
+  })
+})
+
+describe('describeGameMakerView: facts only, no links', () => {
+  it('says "No sprite" and "No parent" as facts, and has no link sections for an object', () => {
+    const v = describeGameMakerView({ resourceType: 'object', events: 1, eventList: [{ type: 0, num: 0 }] })!
+    expect(v.facts).toEqual([{ label: 'Sprite', value: 'No sprite' }, { label: 'Parent object', value: 'No parent' }])
+    expect(v.sections.map((s) => s.heading)).toEqual(['Events (1)'])
+    const linked = describeGameMakerView({ resourceType: 'object', sprite: 's_a', spritePath: 'sprites/s_a/s_a.yy', parent: 'o_b', parentPath: 'objects/o_b/o_b.yy', mask: 's_m', events: 0 })!
+    expect(linked.facts).toEqual([])
+    expect(linked.sections.map((s) => s.heading)).toEqual(['Events (0)'])
+  })
+
+  it('counts a room in a fact line and notes a cut-short list', () => {
+    const base = { resourceType: 'room', width: 8, height: 4, instances: 5, layers: 2, objectsUsed: [{ name: 'o_a', path: 'objects/o_a/o_a.yy', count: 5 }] }
+    const v = describeGameMakerView(base)!
+    expect(v.facts.find((f) => f.label === 'Instances')?.value).toBe('5 instances of 1 object')
+    expect(v.sections).toEqual([])
+    expect(v.notes).toEqual([])
+    const cut = describeGameMakerView({ ...base, objectsTruncated: true })!
+    expect(cut.facts.find((f) => f.label === 'Instances')?.value).toBe('5 instances of more than 1 object')
+    expect(cut.notes).toHaveLength(1)
   })
 })
