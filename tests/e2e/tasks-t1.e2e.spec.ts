@@ -362,8 +362,12 @@ test('My tasks and the home card count the task assigned to me: open and overdue
   await expect(home.getByTestId('my-tasks-count-dueSoon')).toContainText(/: 0$/)
 
   await page.goto(`${base}/tasks/mine`)
-  await expect(page.getByTestId('mine-list-open')).toContainText(TITLE, { timeout: 60_000 })
-  await expect(page.getByTestId('mine-list-overdue')).toContainText(TITLE)
+  // The page groups my open tasks by when: the task is listed once, under Overdue, and the Overdue chip counts it.
+  const mine = page.getByTestId('task-row').filter({ hasText: TITLE })
+  await expect(mine).toHaveCount(1, { timeout: 60_000 })
+  const overdue = page.locator('tbody').filter({ has: page.getByTestId('task-group-row').filter({ hasText: /^Overdue (1)/ }) })
+  await expect(overdue.getByTestId('task-row-title')).toHaveText(TITLE)
+  await expect(page.getByTestId('quick-overdue')).toHaveText(/^1s+Overdue$/)
   await expect(page.locator('body')).not.toContainText(OTHER)
 })
 
