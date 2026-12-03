@@ -2,7 +2,7 @@
 
 An engine-neutral store for "this file refers to that file, of this kind", so that any analyzer can report references and any file page can show "Used by". Engines (Godot, GameMaker, others) only provide strings. Nothing in the tables, the module or the panel names an engine.
 
-Checked against the code on the branch `v1.1/godot-links`, made from 9112dea (2026-12-03). The Godot and sidecar analyzers and the file-page panel are not built yet.
+Checked against the code on the branch `v1.1/godot-links`, made from 9112dea (2026-12-03). The Godot analyzer (version 3) and the `godot-sidecar` analyzer report into it; the file-page panels and the used-by route are built; the e2e spec is written but not run.
 
 ## Main files
 
@@ -74,9 +74,15 @@ A key row's owner is its `ownerPath` resolved like a path, or the writer file it
 
 Call `registerReferenceKind('scene-instance', { uses: 'Instances', usedBy: 'Instanced by' })` once at start-up. `referenceKindLabels(kind)` returns the wording, or the kind capitalised ("sub-resource" gives "Sub resource") for both when none is registered. The panel groups by kind and takes its headings from there, so an engine adds wording without touching the panel.
 
-## What the panel will show
+## The panels
 
-On a file page, "Used by" (the files that refer to it, grouped by kind, with the count, a "more" control past the first page, and "at least N" when `totalIsLowerBound`) and "Uses" (what the file refers to, with a badge for `case`, `moved`, `ambiguous` and `missing`). Not built yet.
+`src/components/app/ReferencePanels.tsx` (server-rendered, engine-neutral) shows two lists on every file page, code files included (index data only; nothing is read).
+
+- **Uses** (`usesOf`, up to 200): grouped by kind with `referenceKindLabels(kind).uses`, 20 per group and the rest under "Show all N". Each row is a link, the path, and a state as words plus a shape: `moved (found by id)`, `case differs`, `ambiguous`, `missing`. A target that is not there is text (its name and its path or key), never a link. Nothing is shown when the file refers to nothing.
+- **Used by** (`usedBy`, kinds `import-of` and `uid-of` left out): grouped by kind with `.usedBy` wording, counts from `byKind`, 50 rows, `at least N` when `totalIsLowerBound`. "Show more" (`UsedByMore`) asks `GET /files/:id/used-by?after=<reference id>&limit=<1..100, default 50>`, which answers `{ rows, nextAfterId, total, totalIsLowerBound, byKind }` or a fixed error sentence (404 not found, 400 bad request, 500). The panel shows when the file has rows, refers to something, or has a Godot analysis row; otherwise it is left out (there is no cheap indexed test for "sits in an engine project"). With no rows it says: "Nothing indexed refers to this file. Code files are never read, so a script may still load it." It never says "unused".
+- The Godot wording is registered once in `src/components/app/godotReferenceKinds.ts`. A source file with an `import-of` row gets an "Imported by Godot" card from its sidecar's `godot-sidecar` result.
+
+The Godot card (`godotFactsView.ts`, `GodotFactsCard.tsx`) words the stored `godot` and `godot-sidecar` results, checked and capped like the Quake card; the scene analyzer stores `rootInstancesScene` for the "Inherited scene" row.
 
 ## Tests
 

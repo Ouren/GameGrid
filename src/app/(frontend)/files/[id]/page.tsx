@@ -22,9 +22,14 @@ import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { QuakeLinks } from '@/components/preview/quake/QuakeLinks'
 import { QuakeLinksLoader } from '@/components/preview/quake/QuakeLinksLoader'
 import { linksRevision } from '@/preview/quakeLinks'
+import { GodotFactsCard } from '@/components/app/GodotFactsCard'
+import { godotFacts } from '@/components/app/godotFactsView'
+import { SIDECAR_KINDS } from '@/components/app/godotReferenceKinds'
+import { UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
 import { quakeFacts } from '@/components/app/quakeFactsView'
 import { effectiveTags, versionsForFile } from '@/model'
+import { usedBy, usesOf } from '@/model/references'
 import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import config from '@/payload.config'
@@ -48,7 +53,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const tasks = await loadTaskData(payload, { fileId: id })
   const isCode = file.class === 'code'
 
-  const [versions, tags, hiddenOverrides, metadata, { source, links }] = await Promise.all([
+  const [versions, tags, hiddenOverrides, metadata, { source, links }, uses, used, importOf] = await Promise.all([
     versionsForFile(payload, id),
     effectiveTags(payload, { relationTo: 'files', value: id }),
     payload.find({
@@ -60,9 +65,21 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     }),
     payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
     getFilePageWithLinks(payload, file),
+    // Index lookups only: nothing is read from the file, so code files get them too.
+    usesOf(payload, String(id)),
+    usedBy(payload, String(id), { excludeKinds: SIDECAR_KINDS, limit: 50 }),
+    usedBy(payload, String(id), { kinds: ['import-of'], limit: 1 }),
   ])
   const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
   const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
+  // The Godot import record beside this file, when there is one.
+  const sidecarId = importOf.rows[0]?.source.id
+  const importRow = sidecarId
+    ? (await payload.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: sidecarId } }, { analyzer: { equals: 'godot-sidecar' } }] }, limit: 1, pagination: false, depth: 0 })).docs[0]
+    : undefined
+  const importFacts = importRow && !importRow.error ? godotFacts('godot-sidecar', importRow.data) : null
+  // Used by is shown when something refers to the file, or when the file is itself a Godot file (so "nothing refers to it" can be said).
+  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-sidecar')
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
   const namingRow = metadata.docs.find((m) => m.analyzer === 'naming')
@@ -114,6 +131,17 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
 
       <LinkedFiles madeFrom={linked.madeFrom} exports={linked.exports} exportsTotal={linked.exportsTotal} />
 
+      <UsesPanel rows={uses} />
+      {showUsedBy ? <UsedByPanel fileId={id} used={used} /> : null}
+      {importFacts ? (
+        <section aria-labelledby="imp-h" data-testid="godot-import-card">
+          <Title order={2} size="h3" id="imp-h" mb="xs">
+            Imported by Godot
+          </Title>
+          <GodotFactsCard facts={importFacts} />
+        </section>
+      ) : null}
+
       <section aria-labelledby="tags-h">
         <Title order={2} size="h3" id="tags-h" mb="xs">
           Tags
@@ -160,7 +188,9 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           <Stack gap="sm">
             {analysis.map((m) => {
               // Analyzers with a card show it, with the stored data folded away under it.
-              const facts = m.error ? null : quakeFacts(m.analyzer, m.data)
+              const qFacts = m.error ? null : quakeFacts(m.analyzer, m.data)
+              const gFacts = m.error || qFacts ? null : godotFacts(m.analyzer, m.data)
+              const facts = qFacts ?? gFacts
               const stored = (
                 <Code block aria-label={`${m.analyzer} metadata`}>
                   {JSON.stringify(m.data ?? {}, null, 2)}
@@ -170,7 +200,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                 <div key={m.id} data-testid="metadata-block">
                   {facts ? (
                     <>
-                      <QuakeFactsCard facts={facts} />
+                      {qFacts ? <QuakeFactsCard facts={qFacts} /> : <GodotFactsCard facts={gFacts!} />}
                       <details>
                         <summary>Stored data</summary>
                         {stored}

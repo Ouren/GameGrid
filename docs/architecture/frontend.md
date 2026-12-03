@@ -28,7 +28,8 @@ All pages are server components with `dynamic = 'force-dynamic'`. Nav order come
 | `/` Overview | `page.tsx` | Per-source counts by class (Payload `count`), `RuntimeStatus`, `HealthSummary` (audits), `MyTasksCard`, `OverviewRefresh` (refreshes when scans or audits change) |
 | `/sources` | `sources/page.tsx` | Folder list, `AddSourceForm` (POST `/api/folder-sources`), `SourceProject`, `RuntimeStatus` with Rescan and the `SourceLinked` badge, `GitRepos`, `GithubSignInState` |
 | `/files` | `files/page.tsx` | `FileBrowser`: virtualized list (`@tanstack/react-virtual`), `FilterBar`, `FolderTree`, `SavedViews`, `SelectionBar`; data from the `browserActions.tsx` server actions |
-| `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, Quake links, `TaskList`, `FocusReporter` |
+| `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, `GodotFactsCard`, `UsesPanel` and `UsedByPanel` (`ReferencePanels`), Quake links, `TaskList`, `FocusReporter` |
+| `/files/[id]/used-by` | `files/[id]/used-by/route.ts` (GET `?after=&limit=`, handler in `src/preview/usedBy.ts`) | `UsedByMore`: the next page of the Used by list |
 | `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NoteThread`, `TaskList` |
 | `/versions`, `/versions/[id]` | `versions/...` | Version list with `ExportSummary`; detail with `ReviewPanel`, `PublishPanel`, `VersionFiles`, `NoteThread` |
 | `/compare` | `compare/page.tsx` | Two previews (`CompareWithPrefs`) and a metadata diff (`metadataDiff.ts`) |

@@ -6,10 +6,11 @@
 import { EngineParseError } from '@/engine/errors'
 import { parseGodotText, type GodotDoc, type GodotExtResource, type GodotMapString, type GodotNode } from '@/engine/godot/parse'
 import { capText, LIMITS } from '@/engine/limits'
-import { isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
+import { isGodotUid, isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
+import { REFERENCE_LIMITS } from '@/model/references'
 import { CodeFileExcludedError, OffLimitsRefError, type FileAccess } from '@/storage/fileAccess'
 
-import type { Analyzer, FileDoc } from './types'
+import type { Analyzer, FileDoc, ReferenceOut } from './types'
 
 const EXTS = new Set(['tscn', 'tres'])
 const MAX_RESOLVED = 500 // distinct paths resolved per file (each is an index lookup)
@@ -43,6 +44,75 @@ function resRemainder(path: string): string | null {
     } else out.push(seg)
   }
   return out.length ? out.join('/') : null
+}
+
+// ------------------------------------------------------------------ references (docs/architecture/references.md)
+
+const SCRIPT_PATH = /\.(gd|cs)$/i
+const BAD_IN_PATH = /[\u0000-\u001f\u007f-\u009f\\:]/
+
+/**
+ * `res://a/b.glb` as a path relative to the folder source's root: the project folder (the scene's folder
+ * minus `up` folders) plus the rest of the path. '.', empty and '..' segments are handled as in
+ * `resRemainder`, but a '%' stays: a res:// path is not percent-encoded. Null for a path that leaves the
+ * project, another scheme, or a name the store would refuse (a control character, a backslash, a colon).
+ */
+function projectRelativePath(file: FileDoc, up: number, path: string): string | null {
+  if (!path.startsWith('res://')) return null
+  const out: string[] = []
+  for (const seg of path.slice(6).split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (out.pop() === undefined) return null
+    } else out.push(seg)
+  }
+  if (out.length === 0) return null
+  const folders = file.relPath.split('/').slice(0, -1)
+  const base = folders.slice(0, Math.max(0, folders.length - up))
+  const full = [...base, ...out].join('/')
+  return BAD_IN_PATH.test(out.join('/')) || full.length > REFERENCE_LIMITS.path ? null : full
+}
+
+type RefKind = 'inherits' | 'instances' | 'script' | 'uses'
+
+/**
+ * What the scene's ext resources refer to, one entry per distinct (kind, path, key). Nothing is opened:
+ * a script is only a path and an id.
+ */
+function referencesOf(doc: GodotDoc, file: FileDoc, up: number | null): { refs: ReferenceOut[]; cut: boolean } {
+  const byId = extResourcesById(doc.extResources)
+  const root = doc.nodes[0]
+  const inherited = root && root.parent === undefined && root.instance !== undefined ? root.instance : undefined
+  const instanced = new Set<string>()
+  for (const [i, n] of doc.nodes.entries()) if (i > 0 && n.instance !== undefined) instanced.add(n.instance)
+  const seen = new Set<string>()
+  const refs: ReferenceOut[] = []
+  let cut = false
+  for (const e of doc.extResources) {
+    const key = e.uid !== undefined && isGodotUid(e.uid) ? e.uid : undefined
+    const rest = up === null ? null : projectRelativePath(file, up, e.path)
+    const targetPath = rest ?? undefined
+    if (targetPath === undefined && key === undefined) continue
+    // An id that is not unique names no one resource: no node can be said to instance it.
+    const unique = byId.get(e.id) === e
+    let kind: RefKind
+    if (unique && inherited === e.id) kind = 'inherits'
+    else if (unique && instanced.has(e.id)) kind = 'instances'
+    else if (e.type === 'Script' || e.type === 'CSharpScript' || SCRIPT_PATH.test(e.path)) kind = 'script'
+    else kind = 'uses'
+    const id = JSON.stringify([kind, targetPath ?? null, key ?? null])
+    if (seen.has(id)) continue
+    if (refs.length >= REFERENCE_LIMITS.perFile) {
+      cut = true
+      break
+    }
+    seen.add(id)
+    const ref: ReferenceOut = { kind }
+    if (targetPath !== undefined) ref.targetPath = targetPath
+    if (key !== undefined) ref.targetKey = key
+    refs.push(ref)
+  }
+  return { refs, cut }
 }
 
 // ------------------------------------------------------------------ FuncGodot (docs/engines/quake.md §2.9)
@@ -143,8 +213,8 @@ const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprit
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  /** 2: FuncGodot's map properties, settings folders and script_class. */
-  version: 2,
+  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. */
+  version: 3,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -165,7 +235,7 @@ export const godotAnalyzer: Analyzer = {
     }
     const resolved = new Map<string, string | number | null>()
     let truncated = false
-    const extResources: { type: string; path: string; fileRecordId: string | number | null }[] = []
+    const extResources: { type: string; path: string; fileRecordId: string | number | null; uid?: string }[] = []
     for (const e of doc.extResources.slice(0, MAX_LISTED)) {
       let id: string | number | null = null
       const rest = up === null ? null : resRemainder(e.path)
@@ -178,7 +248,9 @@ export const godotAnalyzer: Analyzer = {
         }
       }
       if (e.type.length > LIMITS.storedString || e.path.length > LIMITS.storedString) truncated = true
-      extResources.push({ type: capText(e.type), path: capText(e.path), fileRecordId: id })
+      const entry: (typeof extResources)[number] = { type: capText(e.type), path: capText(e.path), fileRecordId: id }
+      if (e.uid !== undefined && isGodotUid(e.uid)) entry.uid = e.uid
+      extResources.push(entry)
     }
 
     // Settings are looked up apart: from any ext resource, however far down the list, and by their
@@ -201,6 +273,8 @@ export const godotAnalyzer: Analyzer = {
     const funcGodot = funcGodotDirs(doc)
     const scriptClassCut = (doc.scriptClass ?? '').length > LIMITS.storedString
     if (mapNodes.cut || funcGodot.cut || scriptClassCut) truncated = true
+    const links = referencesOf(doc, file, up)
+    if (links.cut) truncated = true
 
     // A Map: node types are untrusted keys (`constructor`, `__proto__`, ...).
     const counts = new Map<string, number>()
@@ -224,6 +298,7 @@ export const godotAnalyzer: Analyzer = {
       embeddedCodeSkipped: doc.embeddedCodeSkipped,
     }
     if (doc.extResources.length > MAX_LISTED) metadata.extResourcesTotal = doc.extResources.length
+    if (doc.nodes[0] && doc.nodes[0].parent === undefined && doc.nodes[0].instance !== undefined) metadata.rootInstancesScene = true
     if (doc.format !== undefined) metadata.format = doc.format
     if (doc.uid) metadata.uid = capText(doc.uid)
     if (doc.resourceType) metadata.resourceType = capText(doc.resourceType)
@@ -242,6 +317,7 @@ export const godotAnalyzer: Analyzer = {
       tags.push('animated')
     }
     if (/Material(2D|3D)?$/.test(resType)) tags.push('material')
-    return { tags, metadata }
+    const keys = doc.uid !== undefined && isGodotUid(doc.uid) ? [{ key: doc.uid }] : []
+    return { tags, metadata, references: links.refs, keys }
   },
 }
