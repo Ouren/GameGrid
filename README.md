@@ -58,7 +58,7 @@ It turns this into searchable tags (`animated`, `skinned`, `high-poly` for over 
 - Five studio lighting presets: Neutral, Studio softbox, Outdoor sun and sky, Rim / back light and Dark turntable.
 - Sprite and flipbook playback.
 - **Video review:** play captures and cutscenes with frame stepping, a scrubber, a time and frame readout, and loop.
-- **Audio preview** (1.1.1): WAV, Ogg Vorbis and Opus, MP3, FLAC and M4A play in the app; AIFF shows its facts. Each file lists its length, sample rate, channels, bit depth or bitrate, and the loop points and cue points it states. Tags such as *looping*, *mono* and *long* work in filters. The player never starts by itself, and its volume starts low and is remembered. Uncompressed files get a waveform.
+- **Audio preview** (1.1): WAV, Ogg Vorbis and Opus, MP3, FLAC and M4A play in the app; AIFF shows its facts. Each file lists its length, sample rate, channels, bit depth or bitrate, and the loop points and cue points it states. Tags such as *looping*, *mono* and *long* work in filters. The player never starts by itself, and its volume starts low and is remembered. Uncompressed files get a waveform.
 - **Side-by-side compare:** two files, or two versions of an asset. *Synced views* keeps the two sides in step, and two images of the same size get a split slider.
 - Thumbnails in the file browser for PNG, JPEG, WebP and GIF images, and rendered ones for 3D models (up to a size limit).
 

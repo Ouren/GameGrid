@@ -46,6 +46,7 @@
     { "paths": [".github/workflows/**", ".github/actions/**"], "why": "CI only; unit tests check the workflows" },
     { "paths": ["tests/e2e/areas.json"], "why": "the map: its unit tests check it, and the earlier map still applies" },
     { "paths": ["src/collections/Users.ts"], "package": true, "why": "the Payload admin login; no spec signs in to the admin pages" },
+    { "paths": ["src/app/(frontend)/not-found.tsx"], "package": true, "why": "the Not found page: part of the Next build; no spec visits a missing page or asserts the not-found test id" },
     { "paths": ["src/payload-types.ts"], "package": true, "why": "part of the Next build; no spec asserts types" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/custom.scss"], "package": true, "why": "part of the Next build; no spec visits the admin pages" },
     { "paths": ["assets/brand/**"], "package": true, "why": "the app icon ships in the package; no spec asserts it" },

@@ -1,6 +1,6 @@
-# Area: Audio (1.1.1)
+# Area: Audio (1.1; planned as 1.1.1)
 
-Status: built on branch `claude/v1-1-1-audio-516577`, for 1.1.1; merges after 1.1 ships and a review.
+Status: built on branch `claude/v1-1-1-audio-516577`. The owner moved it into 1.1 on 2026-12-02, and it merges through the lead's gate.
 The lead's decisions on §10 are in §11. Model: the video support shipped in 1.0
 (`src/analysis/video.ts`, `src/preview/index.ts`, `src/runtime/fileResponse.ts`,
 `src/components/preview/VideoPlayer.tsx`).
