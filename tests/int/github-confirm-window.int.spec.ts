@@ -4,6 +4,7 @@
  * (src/desktop/confirmGate.ts), and the bundled page that shows the window's content as text only
  * (electron/confirm/). A simulated page only: no Electron.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -368,5 +369,70 @@ describe('the page', () => {
     expect(document.body.textContent).toContain('some-org/game')
     expect(document.body.textContent).toContain('INTERNAL')
     expect(document.title).toBe('Allow GameGrid to write')
+  })
+
+  describe('the GitHub mark (Octicons, MIT)', () => {
+    const file = read('github-mark/mark-github-24.svg')
+    const filePath = /<path d="([^"]+)"/.exec(file)![1]
+    const grant = grantModel({
+      accountId: 'a',
+      login: 'test-user',
+      repos: [
+        { id: 1, fullName: 'some-org/game', visibility: 'internal', ownerType: 'Organization' },
+        { id: 2, fullName: 'some-org/art', visibility: 'private', ownerType: 'Organization' },
+      ],
+    })
+
+    it('ships with its licence and credits, and the file is the one that was given', () => {
+      expect(createHash('sha256').update(fs.readFileSync('electron/confirm/github-mark/mark-github-24.svg')).digest('hex')).toBe('bce494189797623c34e39a41c2c38a132bdca23ce4e6ac06b70116ed7e91ce26')
+      expect(read('github-mark/LICENSE')).toMatch(/^MIT License[\s\S]*GitHub Inc\./)
+      expect(read('github-mark/CREDITS.md')).toContain('not affiliated with')
+    })
+
+    it('is drawn inline beside the repository name: the file’s own path, in the text colour, hidden from screen readers', async () => {
+      await show(write)
+      const marks = [...document.querySelectorAll('svg')]
+      expect(marks).toHaveLength(1)
+      const svg = marks[0]!
+      expect(svg.getAttribute('aria-hidden')).toBe('true')
+      expect(svg.getAttribute('viewBox')).toBe('0 0 24 24')
+      expect(svg.parentElement?.tagName).toBe('H1')
+      expect(svg.parentElement?.textContent).toBe('some-org/game')
+      const path = svg.querySelector('path')!
+      expect(path.getAttribute('d')).toBe(filePath)
+      expect(path.getAttribute('fill')).toBe('currentColor')
+      expect(svg.getAttribute('style')).toBeNull()
+    })
+
+    it('is beside each repository in the grant window', async () => {
+      await show(grant)
+      const rows = [...document.querySelectorAll('ul.repos li')]
+      expect(rows).toHaveLength(2)
+      for (const row of rows) {
+        const svg = row.querySelector('svg')!
+        expect(svg.getAttribute('aria-hidden')).toBe('true')
+        expect(svg.querySelector('path')!.getAttribute('d')).toBe(filePath)
+        expect(row.firstElementChild).toBe(svg)
+      }
+    })
+
+    it('credits it in the window’s footer, and the window still says whose it is', async () => {
+      await show(write)
+      expect(document.getElementById('mark-credit')!.textContent).toBe('GitHub mark from Octicons, MIT, © GitHub Inc.; not affiliated with GitHub')
+      expect(document.title).toBe('Confirm sending to GitHub')
+      expect(document.querySelector('footer')!.contains(document.getElementById('mark-credit'))).toBe(true)
+    })
+
+    it('loads nothing: no image, no external file, and the same strict content policy', () => {
+      const html = read('confirm.html')
+      expect(html).toContain("default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'")
+      expect(html).not.toMatch(/<img|<object|<embed|<use|xlink:href|https?:/i)
+      expect(read('confirm.js')).not.toMatch(/url\(|fetch\(|XMLHttpRequest|new Image|createElement\('(img|link|object|embed)'\)/)
+      expect(read('confirm.css')).not.toMatch(/url\(|@import/)
+    })
+
+    it('takes no room of its own beyond a fixed size, so nothing around it moves', () => {
+      expect(read('confirm.css')).toMatch(/\.mark \{[^}]*width: 20px; height: 20px;[^}]*\}/)
+    })
   })
 })
