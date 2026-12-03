@@ -14,11 +14,11 @@ import { cpus } from 'node:os'
 
 import { debugLog } from '../runtime/logs'
 
-export type JobKind = 'analysis' | 'analysis-small' | 'analysis-big' | 'poster' | 'git-poll' | 'audit'
+export type JobKind = 'analysis' | 'analysis-small' | 'analysis-big' | 'git-poll' | 'audit'
 export type JobPriority = 0 | 1 | 2
 export type PauseReason = 'busy' | 'modal' | 'manual'
 
-export const JOB_KINDS: readonly JobKind[] = ['analysis', 'analysis-small', 'analysis-big', 'poster', 'git-poll', 'audit']
+export const JOB_KINDS: readonly JobKind[] = ['analysis', 'analysis-small', 'analysis-big', 'git-poll', 'audit']
 
 export interface KindConfig {
   /** How many jobs of this kind may run at once. */
@@ -42,7 +42,6 @@ export const DEFAULT_KINDS: Record<JobKind, KindConfig> = {
   'analysis-small': { limit: 4, cpu: true },
   // The runner's one-at-a-time slot for files over BIG_FILE_BYTES.
   'analysis-big': { limit: 1, cpu: true },
-  poster: { limit: 1, cpu: true },
   'git-poll': { limit: 1, cpu: false },
   // Audit runs and full naming passes: one at a time; at priority 2 they wait while the app is busy.
   audit: { limit: 1, cpu: true },

@@ -45,7 +45,7 @@ describe('debug lines', () => {
       setDebugLogging(false)
       lines.length = 0
       await indexer.reconcile()
-      await getJobQueue().enqueue('poster', { key: 'off' }, async () => 1).promise
+      await getJobQueue().enqueue('audit', { key: 'off' }, async () => 1).promise
       expect(lines).toEqual([])
     } finally {
       await indexer.stop()
@@ -112,15 +112,15 @@ describe('debug lines', () => {
     setDebugLogging(true)
     lines.length = 0
     const queue = getJobQueue()
-    await queue.enqueue('poster', { key: 'good' }, async () => 1).promise
+    await queue.enqueue('audit', { key: 'good' }, async () => 1).promise
     await expect(
-      queue.enqueue('poster', { key: 'bad' }, async () => {
+      queue.enqueue('audit', { key: 'bad' }, async () => {
         throw new TypeError(SECRET_CONTENT)
       }).promise,
     ).rejects.toThrow()
-    has(/\[jobs\] poster good started/)
-    has(/poster good finished after \d+ ms/)
-    has(/poster bad failed \(TypeError\) after \d+ ms/)
+    has(/\[jobs\] audit good started/)
+    has(/audit good finished after \d+ ms/)
+    has(/audit bad failed \(TypeError\) after \d+ ms/)
     expect(lines.join('\n')).not.toContain(SECRET_CONTENT)
   })
 

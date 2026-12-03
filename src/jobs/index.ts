@@ -6,7 +6,6 @@
  *   - File IO / runtime:  enqueueAnalysis, enqueueAnalysisPending (analysis.ts), getJobQueue().focus(id)
  *     when the user opens a file, getJobQueue().setVisible(ids) for the on-screen list,
  *     getJobQueue().subscribe(...) for a status feed, pause('modal') / noteUserActivity().
- *   - Rendering:          getJobQueue().enqueue('poster', { key, priority }, ({ signal }) => render(...)).
  *   - Connections:        getJobQueue().enqueue('git-poll', { key }, ...).
  *   - 2D Files:           in the FBX analyzer, `await offloadFbxScan(bytes, signal)` instead of scanFbx(bytes).
  */
@@ -22,7 +21,7 @@ const G = globalThis as unknown as { __ggJobQueue?: JobQueue }
 
 export const getJobQueue = (): JobQueue => (G.__ggJobQueue ??= new JobQueue())
 
-/** For shutdown and tests: cancels everything and forgets the queue. */
+/** For tests: cancels everything and forgets the queue. Shutdown does not call it. */
 export function resetJobQueue(): void {
   G.__ggJobQueue?.dispose()
   G.__ggJobQueue = undefined
