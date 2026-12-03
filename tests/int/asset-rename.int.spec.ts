@@ -32,18 +32,27 @@ beforeAll(() => {
 })
 
 describe('the words of a rename', () => {
-  const some = { tasks: 3, linked: 2, versions: 4 }
+  const some = { tasks: 3, linked: 2, linkedNoField: 0, versions: 4 }
   it('counts what uses the asset and says linked tasks show a change waiting that goes only with Send', () => {
     const lines = renameWarning('Barrel', 'Barrel Large', some)
     expect(lines[0]).toBe('Rename “Barrel” to “Barrel Large”? The name is what tasks, versions and GitHub’s Asset field show.')
     expect(lines[1]).toBe('It is used by 3 tasks and 4 versions, which show the new name at once.')
-    expect(lines[2]).toBe('2 linked tasks will show the new name as a change waiting; it goes to GitHub only when you press Send, and GitHub keeps the old name until then.')
+    expect(lines[2]).toBe('2 linked tasks have an Asset field on GitHub and will show the new name as a change waiting. It goes to GitHub only when you press Send (not while sending Issue Fields is switched off), and GitHub keeps the old name until then.')
+    expect(lines).toHaveLength(3)
+  })
+  it('counts only the linked tasks whose Asset can wait, and says the others keep the name in GameGrid', () => {
+    const lines = renameWarning('Barrel', 'Barrel Large', { tasks: 3, linked: 1, linkedNoField: 2, versions: 0 })
+    expect(lines[2]).toContain('1 linked task has an Asset field on GitHub and will show the new name as a change waiting.')
+    expect(lines[3]).toBe('2 more tasks are linked, but GitHub has no Asset field GameGrid can send to (a text field named Asset), so they keep the name in GameGrid.')
+    const only = renameWarning('Barrel', 'Barrel Large', { tasks: 1, linked: 0, linkedNoField: 1, versions: 0 })
+    expect(only).toHaveLength(3)
+    expect(only[2]).toBe('1 task is linked, but GitHub has no Asset field GameGrid can send to (a text field named Asset), so it keeps the name in GameGrid.')
   })
   it('says nothing is waiting for a change of letter case only, and nothing uses a new asset', () => {
     expect(caseOnly('Barrel', 'barrel')).toBe(true)
     expect(caseOnly('Barrel', 'Barrel ')).toBe(false)
-    expect(renameWarning('Barrel', 'barrel', { tasks: 1, linked: 1, versions: 0 }).join(' ')).toContain('Only the letter case changes, so nothing is waiting to send.')
-    expect(renameWarning('A', 'B', { tasks: 0, linked: 0, versions: 0 })).toEqual(['Rename “A” to “B”? The name is what tasks, versions and GitHub’s Asset field show.', 'Nothing uses it yet.'])
+    expect(renameWarning('Barrel', 'barrel', { tasks: 2, linked: 1, linkedNoField: 1, versions: 0 }).join(' ')).toContain('2 tasks of them are linked to GitHub. Only the letter case changes, so nothing is waiting to send.')
+    expect(renameWarning('A', 'B', { tasks: 0, linked: 0, linkedNoField: 0, versions: 0 })).toEqual(['Rename “A” to “B”? The name is what tasks, versions and GitHub’s Asset field show.', 'Nothing uses it yet.'])
   })
 })
 
@@ -54,7 +63,7 @@ beforeEach(() => {
   facts.mockReset()
   refresh.mockReset()
   updateAsset.mockResolvedValue({ ok: true, id: 5 })
-  facts.mockResolvedValue({ tasks: 3, linked: 2, versions: 4 })
+  facts.mockResolvedValue({ tasks: 3, linked: 2, linkedNoField: 0, versions: 4 })
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
 })
@@ -101,7 +110,7 @@ describe('the asset form', () => {
     expect(updateAsset).not.toHaveBeenCalled()
     const lines = [...host.querySelectorAll('[data-testid="asset-rename-line"]')].map((e) => e.textContent)
     expect(lines[1]).toBe('It is used by 3 tasks and 4 versions, which show the new name at once.')
-    expect(lines[2]).toContain('2 linked tasks will show the new name as a change waiting; it goes to GitHub only when you press Send')
+    expect(lines[2]).toContain('2 linked tasks have an Asset field on GitHub and will show the new name as a change waiting. It goes to GitHub only when you press Send')
     await click(byId('asset-rename-yes'))
     await settle()
     expect(updateAsset).toHaveBeenCalledTimes(1)
