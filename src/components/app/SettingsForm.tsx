@@ -10,7 +10,7 @@ import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { LocalProfiles } from './LocalProfiles'
 import { LocalProjects } from './LocalProjects'
-import { TrackerMark } from './TrackerMark'
+import { ServiceTitle, TrackerMark } from './TrackerMark'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
 import Link from 'next/link'
@@ -364,7 +364,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       <SettingsGroup id="g-connect" title="Connections" hint="Other services GameGrid can talk to.">
       <section aria-labelledby="h-gh" data-testid="settings-github">
         <Title order={2} size="h3" id="h-gh" mb="xs">
-          <TrackerMark size={20} /> GitHub
+          <ServiceTitle>GitHub</ServiceTitle>
         </Title>
         <Text size="sm" c="dimmed" mb="xs" maw={560}>
           Lets GameGrid check linked repositories on GitHub for new commits. You link a folder to a repository on the{' '}

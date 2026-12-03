@@ -12,6 +12,7 @@ import { useRouter } from 'next/navigation'
 import React, { useRef, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
+import { ServiceTitle } from '@/components/app/TrackerMark'
 import { apiSend } from '@/components/app/taskApi'
 
 import { useTaskSync } from '../sync/TaskSync'
@@ -215,7 +216,7 @@ export function TaskGithubPanel({ taskId, profiles }: { taskId: number; profiles
   return (
     <section aria-labelledby="tgh-panel-h" data-testid="tgh-panel" className="gg-card">
       <Title order={2} size="h3" id="tgh-panel-h" mb="xs">
-        GitHub
+        <ServiceTitle>GitHub</ServiceTitle>
       </Title>
       {data === null ? (
         <Alert color="orange" role="status" data-testid="tgh-panel-error">

@@ -7,7 +7,7 @@ import { Hint } from './PageHeader'
 import { useModalPause } from './runtimeActivity'
 import { LINKS_CHANGED, repoCardId } from './sourceLinks'
 import { Tip } from './Tip'
-import { TrackerMark } from './TrackerMark'
+import { ServiceTitle, TrackerMark } from './TrackerMark'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
 /** How often the list is reloaded while a scan can still add to it. */
@@ -177,7 +177,7 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
       </Group>
 
       {confirming ? (
-        <Alert role="alertdialog" aria-label="Confirm GitHub link" title={confirming.kind === 'link' ? `Link this folder to ${confirming.value}?` : `Remove the link to ${repo.githubRepo}?`} data-testid="git-confirm">
+        <Alert role="alertdialog" aria-label="Confirm GitHub link" title={<ServiceTitle>{confirming.kind === 'link' ? `Link this folder to ${confirming.value}?` : `Remove the link to ${repo.githubRepo}?`}</ServiceTitle>} data-testid="git-confirm">
           <Text size="sm" mb="xs">
             {confirming.kind === 'link' ? 'GameGrid will then check that repository on GitHub for new commits. You can unlink it at any time.' : 'GameGrid will stop checking GitHub for this folder. Local commits stay.'}
           </Text>

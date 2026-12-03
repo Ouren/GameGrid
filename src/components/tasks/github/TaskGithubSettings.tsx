@@ -11,7 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
 import { connectState, sourcesLine } from '@/components/app/githubView'
-import { TrackerMark } from '@/components/app/TrackerMark'
+import { ServiceTitle } from '@/components/app/TrackerMark'
 import { refreshGithubStatus, useGithubStatus } from '@/components/app/useGithubStatus'
 import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
@@ -67,7 +67,7 @@ function RepoPicker({ chosen, onSave, onCancel, saveLabel, removing }: { chosen:
   const dropped = chosen.filter((c) => !picked.some((p) => p.repoId === c.repoId))
   return (
     <fieldset data-testid="tgh-repo-picker" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
-      <legend style={{ fontSize: 14, fontWeight: 500 }}>Repos for this project</legend>
+      <legend style={{ fontSize: 14, fontWeight: 500 }}><ServiceTitle>Repos for this project</ServiceTitle></legend>
       {error ? (
         <Group gap="xs" align="center">
           <Text size="sm" c="red" role="alert" data-testid="tgh-repos-error">
@@ -175,7 +175,7 @@ function LoginMatches({ conn, onSaved }: { conn: TaskConnection; onSaved: (c: Ta
   }
   return (
     <fieldset data-testid="tgh-logins" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
-      <legend style={{ fontSize: 14, fontWeight: 500 }}>GitHub users and profiles</legend>
+      <legend style={{ fontSize: 14, fontWeight: 500 }}><ServiceTitle>GitHub users and profiles</ServiceTitle></legend>
       <Hint>An issue’s assignees become the task’s assignees only for the GitHub users matched here. Others are left out.</Hint>
       {profilesError ? (
         <Group gap="xs" align="center">
@@ -299,7 +299,7 @@ function ImportIssues({ conn, request, onImported, onRequestDone }: { conn: Task
   }, [seq])
   return (
     <fieldset ref={box} data-testid="tgh-import" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
-      <legend style={{ fontSize: 14, fontWeight: 500 }}>Import issues as tasks</legend>
+      <legend style={{ fontSize: 14, fontWeight: 500 }}><ServiceTitle>Import issues as tasks</ServiceTitle></legend>
       <Hint>From what the last sync brought in. Issues already linked to a task are left out; pull requests are never imported.</Hint>
       <Group gap="xs" align="flex-end">
         <NativeSelect size="xs" label="Repo" data-testid="tgh-import-repo" value={repo} onChange={(e) => (setRepo(e.currentTarget.value), changed())} data={[{ value: '', label: 'All connected repos' }, ...conn.repos.map((r) => ({ value: r.fullName, label: r.fullName }))]} />
@@ -595,7 +595,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
   return (
     <section aria-labelledby="tgh-h" data-testid="tgh-settings">
       <Title ref={heading} tabIndex={-1} order={3} size="h4" id="tgh-h" mb="xs" data-testid="tgh-heading">
-        <TrackerMark size={16} /> GitHub issues for {projectName}
+        <ServiceTitle>GitHub issues for {projectName}</ServiceTitle>
       </Title>
       <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It changes an issue only if you allow edits, and only after you confirm each change.</Hint>
       {error ? (

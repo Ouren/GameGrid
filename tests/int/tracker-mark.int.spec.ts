@@ -86,10 +86,10 @@ describe('the mark on screen', () => {
 
 describe('where it is used', () => {
   it('sits with the GitHub settings, the task header chip, the Send button and the sign-in line, and its notice is in Credits', () => {
-    expect(read('src/components/app/SettingsForm.tsx')).toMatch(/<TrackerMark size=\{20\} \/> GitHub/)
+    expect(read('src/components/app/SettingsForm.tsx')).toContain('<ServiceTitle>GitHub</ServiceTitle>')
     expect(read('src/components/app/SettingsForm.tsx')).toContain('credits-github-mark')
     expect(read('src/components/app/SettingsForm.tsx')).toContain('GameGrid is not affiliated with, endorsed by or sponsored by GitHub')
-    expect(read('src/components/tasks/github/TaskGithubSettings.tsx')).toContain('<TrackerMark size={16} /> GitHub issues for')
+    expect(read('src/components/tasks/github/TaskGithubSettings.tsx')).toContain('<ServiceTitle>GitHub issues for')
     expect(read('src/components/tasks/sync/TaskSyncHeader.tsx')).toContain('<TrackerMark')
     expect(read('src/components/tasks/sync/SendButton.tsx')).toContain('<TrackerMark')
     expect(read('src/components/app/GithubSignInState.tsx')).toContain('<TrackerMark')

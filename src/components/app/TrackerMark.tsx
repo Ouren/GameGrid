@@ -18,7 +18,7 @@ const MARKS: Record<Tracker, { path: string; name: string }> = {
   github: { path: GITHUB_MARK_PATH, name: 'GitHub' },
 }
 
-export function TrackerMark({ tracker = 'github', size = 16, label, testId }: { tracker?: Tracker; size?: number; /** Set when the mark stands alone (no text beside it): it is then named. */ label?: boolean; testId?: string }) {
+export function TrackerMark({ tracker = 'github', size = 16, label, testId }: { tracker?: Tracker; size?: number | string; /** Set when the mark stands alone (no text beside it): it is then named. */ label?: boolean; testId?: string }) {
   const mark = MARKS[tracker]
   return (
     <svg
@@ -34,5 +34,21 @@ export function TrackerMark({ tracker = 'github', size = 16, label, testId }: { 
     >
       <path d={mark.path} />
     </svg>
+  )
+}
+
+/** The tracker a service name stands for ('GitHub' gives 'github'), or undefined for a service with no mark. */
+export const trackerOf = (name: string): Tracker | undefined => (name.trim().toLowerCase() === 'github' ? 'github' : undefined)
+
+/**
+ * The text of a header about an outside service, with that service's mark before it at the heading's own size. The
+ * mark is decorative: the heading text already names the service.
+ */
+export function ServiceTitle({ tracker = 'github', children }: { tracker?: Tracker; children: React.ReactNode }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4em' }} data-testid="service-title">
+      <TrackerMark tracker={tracker} size="1em" />
+      <span>{children}</span>
+    </span>
   )
 }
