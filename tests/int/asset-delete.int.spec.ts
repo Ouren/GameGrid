@@ -91,6 +91,6 @@ describe('deleting an asset or a version', () => {
 describe('the confirmation sentence', () => {
   it('names what goes and what stays', async () => {
     const { deleteSentence } = await import('@/components/app/DeleteEntity')
-    expect(deleteSentence('asset', 'Grunt', { versions: 2, reviews: 1, publishes: 0, tasks: 1, notes: 2 })).toBe('Delete the asset Grunt with 2 versions, 1 review change, 2 notes? This cannot be undone. 1 task stays, no longer linked to it. The files stay in your library, and nothing in your folders is touched.')
+    expect(deleteSentence('asset', 'Grunt', { versions: 2, reviews: 1, publishes: 0, tasks: 1, notes: 2 })).toBe("Delete the asset Grunt with 2 versions, 1 review change, 2 notes from GameGrid? This cannot be undone. 1 task stays, no longer linked to it. This only removes GameGrid's own record. No file on your computer is deleted or changed, and the files stay in your library.")
   })
 })

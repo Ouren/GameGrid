@@ -17,8 +17,8 @@ export function deleteSentence(kind: 'asset' | 'version', name: string, f: Delet
   if (f.reviews) goes.push(plural(f.reviews, 'review change'))
   if (f.publishes) goes.push(plural(f.publishes, 'publish record'))
   if (f.notes) goes.push(plural(f.notes, 'note'))
-  const head = `Delete the ${kind} ${name}${goes.length ? ` with ${goes.join(', ')}` : ''}? This cannot be undone.`
-  const stays = `${f.tasks ? `${plural(f.tasks, 'task')} ${f.tasks === 1 ? 'stays' : 'stay'}, no longer linked to it. ` : ''}The files stay in your library, and nothing in your folders is touched.`
+  const head = `Delete the ${kind} ${name}${goes.length ? ` with ${goes.join(', ')}` : ''} from GameGrid? This cannot be undone.`
+  const stays = `${f.tasks ? `${plural(f.tasks, 'task')} ${f.tasks === 1 ? 'stays' : 'stay'}, no longer linked to it. ` : ''}This only removes GameGrid's own record. No file on your computer is deleted or changed, and the files stay in your library.`
   return `${head} ${stays}`
 }
 
