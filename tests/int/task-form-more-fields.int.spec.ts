@@ -92,7 +92,7 @@ describe('the quick-add card', () => {
     state.moreOpen = true
     await draw(newTask())
     expect(byId('task-new')).toBeNull()
-    for (const id of ['task-title', 'task-status', 'task-assignees', 'task-create', 'task-more']) expect(byId(id), id).not.toBeNull()
+    for (const id of ['task-title', 'task-status', 'assign-to', 'task-create', 'task-more']) expect(byId(id), id).not.toBeNull()
     for (const id of ['task-asset', 'task-version', 'task-milestone', 'task-due', 'task-labels']) expect(byId(id), id).not.toBeNull()
   })
 
@@ -111,7 +111,7 @@ describe('the quick-add card', () => {
     await set(byId('task-due') as HTMLInputElement, '2026-12-10')
     await click(byId('task-labels')!.querySelector('input'))
     await click(byId('task-create'))
-    expect(apiSend).toHaveBeenCalledWith('/api/tasks', 'POST', expect.objectContaining({ title: 'Rig the hero', milestone: 4, dueOn: '2026-12-10', labels: [5], project: 7 }), expect.any(String))
+    expect(apiSend).toHaveBeenCalledWith('/api/tasks', 'POST', expect.objectContaining({ title: 'Rig the hero', milestone: 4, dueDate: '2026-12-10', labels: [5], project: 7 }), expect.any(String))
     expect((byId('task-title') as HTMLInputElement).value).toBe('')
   })
 })

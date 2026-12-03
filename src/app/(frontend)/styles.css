@@ -1350,6 +1350,9 @@ main .mantine-Table-th {
 }
 
 .gg-profilefoot:hover {
+  background: var(--mantine-color-default-hover);
+  color: inherit;
+}
 
 /* "Back to <list>": a quiet real link with an arrow, a focus ring and room to hit. */
 .gg-back {
@@ -1370,8 +1373,7 @@ main .mantine-Table-th {
   color: inherit;
 }
 
-.gg-profilefoot:focus-visible {
-
+.gg-profilefoot:focus-visible,
 .gg-back:focus-visible {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: 2px;
@@ -1402,4 +1404,45 @@ main .mantine-Table-th {
 .gg-vp-lib-kind {
   opacity: 0.8;
   font-size: 0.85em;
+}
+
+/* Assign to: the chosen people as round initials and a "+ add". */
+.gg-assign {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px dashed var(--mantine-color-default-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.gg-assign:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+.gg-avs {
+  display: inline-flex;
+}
+.gg-av {
+  width: 22px;
+  height: 22px;
+  margin-right: -6px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: #3b5bdb;
+  border: 2px solid var(--gg-card);
+}
+.gg-assign-add {
+  color: var(--mantine-primary-color-filled);
+  font-weight: 600;
+  font-size: 13px;
 }

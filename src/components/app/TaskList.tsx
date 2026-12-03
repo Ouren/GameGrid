@@ -7,6 +7,7 @@ import React, { useRef, useState, useTransition } from 'react'
 
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { CustomValues, FieldDef } from './CustomFieldsForm'
+import { AssignTo } from './AssignTo'
 import { Checks } from './Checks'
 import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
@@ -51,7 +52,7 @@ interface Draft {
   assignees: number[]
 }
 
-const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }): Draft => ({
+const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }, assignees: number[] = []): Draft => ({
   title: t?.title ?? '',
   status: t?.status ?? 'todo',
   assetId: String(t?.assetId ?? fixed?.assetId ?? ''),
@@ -60,11 +61,11 @@ const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }):
   dueOn: '',
   labels: [],
   cf: t?.customFields ?? {},
-  assignees: [],
+  assignees,
 })
 
-function TaskForm({ projectId, task, assets, versions, profiles, milestones, labels, defs, fixed, onDone, onCancel }: { profiles?: LinkOption[]; milestones?: LinkOption[]; labels?: (LinkOption & { color?: string })[]; projectId: number; task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink; onDone: () => void; onCancel?: () => void }) {
-  const [d, setD] = useState<Draft>(() => toDraft(task, task ? undefined : fixed))
+function TaskForm({ projectId, task, assets, versions, profiles, milestones, labels, defs, fixed, defaultAssignees, onDone, onCancel }: { defaultAssignees?: number[]; profiles?: LinkOption[]; milestones?: LinkOption[]; labels?: (LinkOption & { color?: string })[]; projectId: number; task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink; onDone: () => void; onCancel?: () => void }) {
+  const [d, setD] = useState<Draft>(() => toDraft(task, task ? undefined : fixed, defaultAssignees))
   /** The task as it was when this form opened: an edit sends only what differs from it. */
   const [opened] = useState(d)
   const [error, setError] = useState<string | null>(null)
@@ -89,7 +90,7 @@ function TaskForm({ projectId, task, assets, versions, profiles, milestones, lab
         version: d.versionId ? Number(d.versionId) : null,
         ...(!task && d.assignees.length ? { assignees: d.assignees } : {}),
         ...(!task && d.milestoneId ? { milestone: Number(d.milestoneId) } : {}),
-        ...(!task && d.dueOn ? { dueOn: d.dueOn } : {}),
+        ...(!task && d.dueOn ? { dueDate: d.dueOn } : {}),
         ...(!task && d.labels.length ? { labels: d.labels } : {}),
         ...(customFields ? { customFields } : {}),
       }
@@ -119,7 +120,8 @@ function TaskForm({ projectId, task, assets, versions, profiles, milestones, lab
 
   const statusSelect = <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => setD({ ...d, status: e.currentTarget.value })} data={Object.entries(TASK_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
   const titleInput = <TextInput ref={titleBox} label="Title" required={foldable} style={foldable ? { flex: 1, minWidth: 220 } : undefined} data-testid="task-title" value={d.title} maxLength={256} error={fieldErrors.title} placeholder={foldable ? 'Add a task, then press Enter to add the next' : undefined} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
-  const assignees = profiles && !editing ? <Checks legend={foldable ? 'Assign to' : 'Assignees'} testId="task-assignees" items={profiles.map((p) => ({ id: p.id, name: p.label }))} chosen={d.assignees} onChange={(assignees) => setD({ ...d, assignees })} /> : null
+  const people = profiles?.map((p) => ({ id: p.id, name: p.label }))
+  const assignees = people && !editing ? foldable ? <AssignTo people={people} chosen={d.assignees} onChange={(next) => setD({ ...d, assignees: next })} /> : <Checks legend="Assignees" testId="task-assignees" items={people} chosen={d.assignees} onChange={(next) => setD({ ...d, assignees: next })} /> : null
   const submitRow = (
     <Group>
       <Tip label="Type a title first" disabled={Boolean(d.title.trim())}>
@@ -186,7 +188,7 @@ function TaskForm({ projectId, task, assets, versions, profiles, milestones, lab
               {assetVersion}
               <Group align="flex-end" gap="xs">
                 {milestones ? link('task-milestone', d.milestoneId, milestones, 'milestoneId') : null}
-                <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueOn} error={fieldErrors.dueOn} onChange={(e) => setD({ ...d, dueOn: e.currentTarget.value })} />
+                <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueOn} error={fieldErrors.dueDate} onChange={(e) => setD({ ...d, dueOn: e.currentTarget.value })} />
               </Group>
               {labels ? <Checks legend="Labels" testId="task-labels" items={labels.map((l) => ({ id: l.id, name: l.label, color: l.color }))} chosen={d.labels} onChange={(next) => setD({ ...d, labels: next })} color /> : null}
               {customFields}
@@ -223,8 +225,8 @@ function TaskForm({ projectId, task, assets, versions, profiles, milestones, lab
 }
 
 /** /tasks: the quick-add card, always there. The list is told to read itself again after each task. */
-export function NewTask({ projectId, assets, versions, profiles, milestones, labels, defs }: { projectId: number; assets: LinkOption[]; versions: LinkOption[]; profiles?: LinkOption[]; milestones?: LinkOption[]; labels?: (LinkOption & { color?: string })[]; defs: FieldDef[] }) {
-  return <TaskForm projectId={projectId} assets={assets} versions={versions} profiles={profiles} milestones={milestones} labels={labels} defs={defs} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} />
+export function NewTask({ projectId, assets, versions, profiles, milestones, labels, defs, defaultAssignees }: { defaultAssignees?: number[]; projectId: number; assets: LinkOption[]; versions: LinkOption[]; profiles?: LinkOption[]; milestones?: LinkOption[]; labels?: (LinkOption & { color?: string })[]; defs: FieldDef[] }) {
+  return <TaskForm projectId={projectId} assets={assets} versions={versions} profiles={profiles} milestones={milestones} labels={labels} defs={defs} defaultAssignees={defaultAssignees} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} />
 }
 
 /**
