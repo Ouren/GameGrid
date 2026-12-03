@@ -41,6 +41,7 @@ A matching file is **not** hidden when something of the user's is attached to it
 ## Invariants and limits
 
 - Nothing here writes: no record, tag or link is changed, and the indexer is untouched.
+- Hidden is not skipped: Godot's `.import` and `.uid` files are still analyzed (analyzer `godot-sidecar`, [analysis](analysis.md)). The uid they hold is the key that finds a moved file again ([references](references.md)); a `.uid` names a script or shader that is itself never read.
 - The result is computed at query time, so adding a `project.godot` hides its `.import` files at once and removing it shows them again. There is no stored class and no migration.
 - The Files list reads the rows once per two seconds; a task attached to an engine file shows within that time.
 - Pickers that attach files (version files, asset files) still list everything, so an engine file can be attached.

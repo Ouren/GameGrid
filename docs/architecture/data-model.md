@@ -11,6 +11,7 @@ What each entity means to a user is in [../agents/concepts.md](../agents/concept
 | `src/payload.config.ts` | Registers every collection, the SQLite adapter (WAL on, `busyTimeout`, transactions on, `push: false`), GraphQL off, and `onInit` (database wrappers, then `migrate()`, then the runtime) | Payload, the Next.js server |
 | `src/collections/Projects.ts` | `projects`; refuses delete while tasks, milestones or labels point at it (`refuseWhileTracked`) | Payload |
 | `src/collections/Files.ts`, `FileEvents.ts`, `FileMetadata.ts` | The file index, its append-only history, analyzer output | Written by the indexer, the analysis runner and `src/naming/pass.ts` |
+| `src/collections/References.ts` | `file-references`, `file-keys`: engine-neutral references between files and the keys that identify files (see [references.md](references.md)) | Written by `src/model/references.ts`, through the analysis runner |
 | `src/collections/Git.ts` | `git-repos`, `git-commits` | Written by `src/git` |
 | `src/collections/Model.ts` | `folder-sources`, `assets`, `versions`, `tasks`, `notes`, `field-definitions`, `tags`, `tag-assignments`, `tag-overrides` | Payload; hooks call `src/model/*` and `src/tasks/hooks` |
 | `src/collections/Review.ts` | `version-reviews`, `publishes` | Written by `src/model/review.ts`, `publish.ts` |
@@ -33,6 +34,7 @@ Access is one of two patterns. **Open**: read, create, update and delete all ret
 | `files` | read-only | Unique `(sourceId, identityKey)`; `namingStatus`/`namingSeverity` copied from the naming result |
 | `file-events` | read-only | Append-only by access; types `added`, `changed`, `moved`, `removed`, `restored` |
 | `file-metadata` | read-only | Unique `(fileRecordId, analyzer)` |
+| `file-references`, `file-keys` | read-only | `file-references` is indexed on `sourceFileId`, `targetFileId` and `(sourceFileId, analyzer)`; `file-keys` on `writerFileId`, `key`, `ownerFileId` and `(writerFileId, analyzer)`; nothing is unique |
 | `git-repos`, `git-commits` | read-only | No email addresses stored (comment in `Git.ts`). `git-repos.scanFailure` (JSON `{ reason, key, failures }`, written by `src/git/sync.ts`) records why the last read failed; null once a read succeeds. A refused worktree link is `{ reason: 'link-refused', link }`. `git-repos.linkedRepoKey` says which repository the row was read from: `in-folder`, or a hash naming a worktree's outside repository |
 | `assets` | open | `customFieldsHook('assets')` |
 | `versions` | open | `number` counts up per asset on create, never renumbered; `reviewStatus` has field access create/update false |

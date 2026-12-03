@@ -37,6 +37,20 @@ export function enqueueAnalysis(deps: AnalysisDeps, fileRecordId: string | numbe
 }
 
 /**
+ * Queues the retirement of a file that is gone (or now has a code name): its references and keys go. Its own
+ * key, not the analysis key: queueing by the record id would be merged into an analysis of the same file that
+ * is running, and never run. runAnalysis does the work for such a file and writes nothing else.
+ */
+export function enqueueRetire(deps: AnalysisDeps, fileRecordId: string | number, opts: { priority?: JobPriority; queue?: JobQueue } = {}): JobHandle<RunReport> {
+  const queue = opts.queue ?? getJobQueue()
+  return queue.enqueue(analysisKindFor(null), { key: `retire:${fileRecordId}`, priority: opts.priority ?? 2 }, async ({ signal }) => {
+    const report = await runAnalysis(deps, fileRecordId, { signal })
+    if (signal.aborted) throw new Error('retire cancelled')
+    return report
+  })
+}
+
+/**
  * Queues every present, non-code file (like analyzePending, but nothing runs here). Resolves with
  * the handles once all are queued; `await Promise.allSettled(handles.map(h => h.promise))` to wait.
  */

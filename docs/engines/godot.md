@@ -29,6 +29,14 @@ Other files share the text format (`.theme`, `.material`, `.anim`, all `gd_resou
 - An `ext_resource` with only `uid` and no `path` may occur in hand-edited files **(unverified)**; handle as unresolved.
 - Godot paths are case-sensitive in packs (the Windows editor is lenient). Try exact match first; do not silently case-fold.
 
+### As built (references, uids, sidecars; analyzer version 3 and `godot-sidecar`)
+
+- **res:// to a reference.** The analyzer reports each ext resource as a reference with `targetPath` relative to the folder source's root (the scene's folder minus the `up` folders of the nearest `project.godot`, plus the `res://` remainder) and `targetKey` = the ext resource `uid`. The store resolves by path, then case, then key ([references](../architecture/references.md)); a file moved outside the editor is therefore found by its uid when its `.import` or `.uid` carries it. A literal `%` stays in the path (res:// is not percent-encoded; the older `fileRecordId` lookup still refuses it). Without a `project.godot` only the key is reported.
+- **uid keys.** A scene or resource declares its own header uid; an `.import` declares the uid of the file beside it; a `.uid` declares the uid of the script or shader beside it (`ownerPath` = the sidecar's path without its last extension). Verified against the owner's repos (read-only, 2026-12): `.import` has `[remap]` with `importer`, `type`, `uid` and `[deps]` `source_file`, with `path=` pointing into `.godot/`; `.gd.uid`, `.cs.uid`, `.gdshader.uid` and `.gdextension.uid` hold one `uid://` line plus a newline; `ext_resource` lines carry `uid` before `path`; uids seen are lowercase letters and digits, 12 to 13 characters; an inherited scene's root is `[node name="X" instance=ExtResource(...)]` without `parent` (a `unique_id` attribute may sit between; the reader accepts it). Not verified: a `.uid` without a trailing newline, or with a byte order mark (both are tolerated).
+- **Godot 3 has no uids.** Its `.import` files and scene ext resources carry none, so links in a Godot 3 project resolve by path only and the moved-by-id state never applies.
+- **Kinds.** `inherits` (root node instances it), `instances` (another node does), `script` (ext type `Script` or `CSharpScript`, or a `.gd` or `.cs` path; never opened; shaders stay `uses`), `uses`. `import-of` and `uid-of` come from sidecars.
+- **Sidecars are analyzed although hidden.** `.import` and `.uid` stay out of the Files list, but their analyzer runs: they are the only place a moved file's uid is written. `foo.gd.uid` is not code (`isCodeFile` looks at the last extension, `.uid`), so classification, the runner and FileAccess let it through; `foo.gd` itself is still never read.
+
 ## 3. Text format details
 
 ### Lines and sections
@@ -119,7 +127,7 @@ Hostile structure: 10k nested `[`/`(`/`{`; 300k sections; one line over `lineCha
 ## 7. Open questions for the owner
 
 1. Support Godot 3 (`format=2`, `config_version=4`) in v1, or Godot 4 only? Tolerating it is cheap.
-2. Resolve `uid://` in v1 via headers, `.import` and `.uid`? The contract says no, so moved-but-valid references show as unresolved.
+2. Resolve `uid://` in v1 via headers, `.import` and `.uid`? Done in 1.1 through the reference store (see the as-built note in section 2); the analyzer's own `fileRecordId` still resolves by path only.
 3. Exclude `.godot/` from scanning entirely? Show `.import` and `.uid` as plain tracked Files, or hide them?
 4. List `.scn`/`.res` as tracked Files with an "unsupported binary" note and no tags?
 5. A9: Godot is MIT, so a tiny real project from your own install is probably fine to commit once the assets are yours. Can you provide one? It would settle every unverified point above (format numbers, typed-array forms, `load_steps` in 4.4+).

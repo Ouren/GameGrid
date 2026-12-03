@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url'
 
 import { FileEvents } from './collections/FileEvents'
 import { ClipLinks } from './collections/ClipLinks'
+import { FileKeys, FileReferences } from './collections/References'
 import { FileMetadata } from './collections/FileMetadata'
 import { Files } from './collections/Files'
 import { GitCommits, GitRepos } from './collections/Git'
@@ -58,7 +59,7 @@ export default buildConfig({
     // route answer 400 before it gets there, and admin pages stop linking to it. The build checks this line.
     meta: { defaultOGImageType: 'off' },
   },
-  collections: [Users, Projects, Files, FileEvents, FileMetadata, ClipLinks, Profiles, GitRepos, GitCommits, ...reviewCollections, ...auditCollections, ...taskCollections, ...modelCollections.map(withRuntimeHooks)],
+  collections: [Users, Projects, Files, FileEvents, FileMetadata, ClipLinks, FileReferences, FileKeys, Profiles, GitRepos, GitCommits, ...reviewCollections, ...auditCollections, ...taskCollections, ...modelCollections.map(withRuntimeHooks)],
   // Nothing in the app uses GraphQL, and it would be a second, open way to every collection.
   graphQL: { disable: true },
   editor: lexicalEditor(),

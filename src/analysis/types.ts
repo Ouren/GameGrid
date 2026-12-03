@@ -6,9 +6,42 @@ import type { FileAccess } from '@/storage/fileAccess'
 
 export type { FileDoc }
 
+/**
+ * One file referring to another, as an analyzer states it. Strings only, no engine type: `kind` is a short
+ * lowercase name (/^[a-z][a-z0-9-]{0,31}$/); `targetPath` is relative to the folder source's root (forward
+ * slashes, no leading slash, no ".."); `targetKey` is a stable id such as an engine uid. At least one of the
+ * two. Invalid entries are dropped, never repaired (src/model/references.ts).
+ */
+export interface ReferenceOut {
+  kind: string
+  targetPath?: string
+  targetKey?: string
+  /**
+   * Optional: the folder (relative to the source's root, same rules as `targetPath`) inside which `targetKey`
+   * is unique, such as an engine project folder. A key resolves only to an owner declared with the same scope.
+   * Absent: the whole source.
+   */
+  scope?: string
+}
+
+/** A key a file declares. `ownerPath`: the file the key identifies when that is not this one (a sidecar naming its source). */
+export interface KeyOut {
+  key: string
+  ownerPath?: string
+  /** Like `ReferenceOut.scope`: the folder this key is unique in. */
+  scope?: string
+}
+
 export interface AnalysisResult {
   tags: string[]
   metadata: Record<string, unknown>
+  /**
+   * undefined: this analyzer does not emit references, its rows are left alone. An array, even an empty
+   * one, replaces every reference row of this file and analyzer. A failed run keeps the old rows.
+   */
+  references?: ReferenceOut[]
+  /** Like `references`, for the keys this file declares. */
+  keys?: KeyOut[]
   /** WebP bytes, fit inside 256x256. */
   thumbnail?: Uint8Array
   /** Making the thumbnail failed: that is an error, so the row keeps the thumbnail it had. */
