@@ -74,7 +74,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## Invariants and limits
 
-- History is append-only: `version-reviews`, `task-events` and `file-events` cannot be edited over REST; the first two also refuse on the local API. `publishes` are never deleted.
+- History is append-only: `version-reviews`, `task-events` and `file-events` cannot be edited over REST; the first two also refuse on the local API. `publishes` are never deleted while their version exists; deleting a version or an asset (the user asks, after a confirmation that counts what goes) removes its review changes, publish records, notes and tags, clears the link on tasks (they stay), and never deletes file records or touches a folder (`deleteAsset`, `deleteVersion` in `entityActions.tsx`).
 - A note with replies is never removed (`has-replies`); deleting it means a tombstone. With a cookie, only the author may change or remove a note. Local API calls carry no cookie, so server actions must check the author themselves (comment in `notes.ts`).
 - `noteBody.ts` `NOTE_LIMITS`: `maxBytes` 200 KB, `maxDepth` 20, `maxNodes` 5000, `maxTextChars` 20,000, `maxHrefChars` 2048. Links must be absolute `http:`, `https:` or `mailto:`. It rejects; it never repairs.
 - Filters: `MAX_FILTER_CLAUSES` = 20, `MAX_FILTER_VALUE` = 200 characters, one level only. `parseFilterGroup()` throws `FilterLimitError` over the limit.

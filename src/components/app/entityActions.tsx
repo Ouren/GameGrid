@@ -9,9 +9,11 @@
  */
 import { revalidatePath } from 'next/cache'
 import { getPayload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 
 import config from '@/payload.config'
 
+import { inTransaction } from '@/model/tx'
 import { fieldDefsOf } from '@/tasks/sync/hybrid'
 
 import { explain } from './serverHelpers'
@@ -98,5 +100,127 @@ export async function updateVersion(id: number, input: { description: string; cu
   } catch (e) {
     const x = explain(e, 'Could not save the version.')
     return bad(x.error, x.fieldErrors)
+  }
+}
+
+// ---- Delete --------------------------------------------------------------------------------------------------
+
+export interface DeleteFacts {
+  versions: number
+  reviews: number
+  publishes: number
+  notes: number
+  tasks: number
+}
+export type DeleteResult = { ok: true; assetId: number | null } | { ok: false; error: string }
+
+/** The ids of the notes on these targets, and every reply under them. */
+async function noteIdsOn(payload: Payload, req: PayloadRequest | undefined, relationTo: 'assets' | 'versions', ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return []
+  const found = new Set<number>()
+  let level = (await payload.find({ collection: 'notes', where: { and: [{ 'target.relationTo': { equals: relationTo } }, { 'target.value': { in: ids } }] }, limit: 0, pagination: false, depth: 0, select: {}, req })).docs.map((n) => Number(n.id))
+  while (level.length) {
+    level = level.filter((n) => !found.has(n))
+    level.forEach((n) => found.add(n))
+    if (level.length === 0) break
+    level = (await payload.find({ collection: 'notes', where: { parent: { in: level } }, limit: 0, pagination: false, depth: 0, select: {}, req })).docs.map((n) => Number(n.id))
+  }
+  return [...found]
+}
+
+async function factsFor(payload: Payload, req: PayloadRequest | undefined, versionIds: number[], asset: number | null): Promise<DeleteFacts> {
+  const some = versionIds.length > 0
+  const [reviews, publishes, tasks, notes] = await Promise.all([
+    some ? payload.count({ collection: 'version-reviews', where: { version: { in: versionIds } }, req }) : { totalDocs: 0 },
+    some ? payload.count({ collection: 'publishes', where: { version: { in: versionIds } }, req }) : { totalDocs: 0 },
+    payload.count({ collection: 'tasks', where: { or: [...(asset !== null ? [{ asset: { equals: asset } }] : []), ...(some ? [{ version: { in: versionIds } }] : [])] }, req }),
+    Promise.all([asset !== null ? noteIdsOn(payload, req, 'assets', [asset]) : [], noteIdsOn(payload, req, 'versions', versionIds)]).then((l) => l.flat().length),
+  ])
+  return { versions: versionIds.length, reviews: reviews.totalDocs, publishes: publishes.totalDocs, tasks: tasks.totalDocs, notes }
+}
+
+/** What deleting this asset or version removes, counted, so the page can say so before asking. */
+export async function deleteFacts(kind: 'asset' | 'version', id: number): Promise<DeleteFacts | null> {
+  const n = asId(id)
+  if (n === null) return null
+  try {
+    const payload = await getPayload({ config: await config })
+    if (kind === 'version') return await factsFor(payload, undefined, [n], null)
+    const versions = await payload.find({ collection: 'versions', where: { asset: { equals: n } }, limit: 0, pagination: false, depth: 0, select: {} })
+    return await factsFor(payload, undefined, versions.docs.map((v) => Number(v.id)), n)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Removes versions and what hangs on them: their notes, tags, review history and publish records (kept as append-only
+ * history while the version lives, gone with it), and the link from tasks, which stay. The files stay: the file records
+ * belong to the folders, and nothing here touches a folder.
+ */
+async function removeVersions(payload: Payload, req: PayloadRequest, ids: number[]) {
+  if (ids.length === 0) return
+  const noteIds = await noteIdsOn(payload, req, 'versions', ids)
+  if (noteIds.length) await payload.db.deleteMany({ collection: 'notes', where: { id: { in: noteIds } }, req })
+  const keys = ids.map((v) => `versions:${v}`)
+  for (const collection of ['tag-assignments', 'tag-overrides'] as const) await payload.db.deleteMany({ collection, where: { targetKey: { in: keys } }, req })
+  for (const collection of ['version-reviews', 'publishes'] as const) await payload.db.deleteMany({ collection, where: { version: { in: ids } }, req })
+  await payload.update({ collection: 'tasks', where: { version: { in: ids } }, data: { version: null }, depth: 0, req })
+  await payload.db.deleteMany({ collection: 'versions', where: { id: { in: ids } }, req })
+}
+
+export async function deleteVersion(id: number): Promise<DeleteResult> {
+  const vid = asId(id)
+  if (vid === null) return { ok: false, error: 'That version does not exist.' }
+  try {
+    const payload = await getPayload({ config: await config })
+    const version = await payload.findByID({ collection: 'versions', id: vid, depth: 0, select: { asset: true } }).catch(() => null)
+    if (!version) return { ok: false, error: 'That version does not exist.' }
+    await inTransaction(payload, (req) => removeVersions(payload, req, [vid]))
+    revalidatePath('/', 'layout')
+    return { ok: true, assetId: Number(version.asset) }
+  } catch {
+    return { ok: false, error: 'Could not delete the version.' }
+  }
+}
+
+export async function deleteAsset(id: number): Promise<DeleteResult> {
+  const aid = asId(id)
+  if (aid === null) return { ok: false, error: 'That asset does not exist.' }
+  try {
+    const payload = await getPayload({ config: await config })
+    const asset = await payload.findByID({ collection: 'assets', id: aid, depth: 0, select: {} }).catch(() => null)
+    if (!asset) return { ok: false, error: 'That asset does not exist.' }
+    await inTransaction(payload, async (req) => {
+      const versions = await payload.find({ collection: 'versions', where: { asset: { equals: aid } }, limit: 0, pagination: false, depth: 0, select: {}, req })
+      await removeVersions(payload, req, versions.docs.map((v) => Number(v.id)))
+      const noteIds = await noteIdsOn(payload, req, 'assets', [aid])
+      if (noteIds.length) await payload.db.deleteMany({ collection: 'notes', where: { id: { in: noteIds } }, req })
+      for (const collection of ['tag-assignments', 'tag-overrides'] as const) await payload.db.deleteMany({ collection, where: { targetKey: { equals: `assets:${aid}` } }, req })
+      await payload.update({ collection: 'tasks', where: { asset: { equals: aid } }, data: { asset: null }, depth: 0, req })
+      await payload.db.deleteMany({ collection: 'assets', where: { id: { equals: aid } }, req })
+    })
+    revalidatePath('/', 'layout')
+    return { ok: true, assetId: null }
+  } catch {
+    return { ok: false, error: 'Could not delete the asset.' }
+  }
+}
+
+/** Takes one file out of an asset. The file record and the file on disk are not touched. */
+export async function removeFileFromAsset(assetId: number, fileId: number): Promise<DeleteResult> {
+  const aid = asId(assetId)
+  const fid = asId(fileId)
+  if (aid === null || fid === null) return { ok: false, error: 'That file is not part of this asset.' }
+  try {
+    const payload = await getPayload({ config: await config })
+    const asset = await payload.findByID({ collection: 'assets', id: aid, depth: 0, select: { files: true } })
+    const have = ((asset.files ?? []) as unknown[]).map((f) => Number(typeof f === 'object' && f ? (f as { id: number }).id : f))
+    if (!have.includes(fid)) return { ok: false, error: 'That file is not part of this asset.' }
+    await payload.update({ collection: 'assets', id: aid, data: { files: have.filter((n) => n !== fid) }, depth: 0 })
+    revalidatePath(`/assets/${aid}`)
+    return { ok: true, assetId: aid }
+  } catch {
+    return { ok: false, error: 'Could not remove the file.' }
   }
 }
