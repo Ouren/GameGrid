@@ -15,6 +15,7 @@ import { syncSourceDoc } from '../git'
 import { createIndexer } from '../indexer'
 import { linkExports } from '../indexer/exportLinks'
 import { announceNaming, namingPass } from '../naming/pass'
+import { relinkUnresolved } from '../model/references'
 import { getJobQueue } from '../jobs'
 import { enqueueAnalysisPending } from '../jobs/analysis'
 import type { JobHandle } from '../jobs'
@@ -218,6 +219,19 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
           const { updated } = await linkExports(rt.payload, id, { signal: linkAbort.signal })
           // Open file pages and the stale filter refetch.
           if (updated && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: updated } })
+          // References left unresolved, or whose target went away, are looked at again: a background job at
+          // the lowest priority (it waits while the app is busy), cancelled with the source. Not awaited here,
+          // so that a long relink never holds back the next export pass.
+          const relink = getJobQueue().enqueue('audit', { key: 'references:relink', priority: 2 }, ({ signal }) => relinkUnresolved(rt.payload, { signal }))
+          outstanding.add(relink)
+          void relink.promise
+            .then((relinked) => {
+              if (relinked.relinked && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: relinked.relinked } })
+            })
+            .catch((e: unknown) => {
+              if (!stopped) log('relinking references', e)
+            })
+            .finally(() => outstanding.delete(relink))
         } while (linkAgain && !stopped)
       } catch (e) {
         if (!stopped) log('linking exports', e)

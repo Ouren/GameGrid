@@ -1,4 +1,5 @@
 import { applyDerivedTags } from '@/model/tags'
+import { deleteForAnalyzer, replaceKeys, replaceReferences, resolveKeysOf, resolveReferencesOf } from '@/model/references'
 import { isCodeFile } from '@/lib/codeFiles'
 
 import type { Where } from 'payload'
@@ -118,8 +119,10 @@ async function runOne(
     storing = true
     if (result.notApplicable) {
       // Tags first: if that or the delete fails, the row is still there and the next pass tries again.
+      // Its references and keys go before the row, for the same reason.
       if (existingId !== undefined) {
         await applyDerivedTags(payload, { relationTo: 'files', value: file.id }, analyzer.id, [])
+        await deleteForAnalyzer(payload, fileRecordId, analyzer.id)
         await payload.delete({ collection: 'file-metadata', id: existingId, depth: 0 })
         ;(report.removed ??= []).push(analyzer.id)
         if (existing?.thumbnailKey && !signal?.aborted) await releaseThumbnail(deps, existing.thumbnailKey)
@@ -154,6 +157,16 @@ async function runOne(
       await writeRow()
     }
     await applyDerivedTags(payload, { relationTo: 'files', value: file.id }, analyzer.id, result.tags)
+    // References and keys (undefined: this analyzer does not emit them; rows stay). Keys first, so that a
+    // reference to a key of this very file resolves.
+    if (result.keys !== undefined) {
+      await replaceKeys(payload, { writerFileId: fileRecordId, analyzer: analyzer.id, keys: result.keys })
+      await resolveKeysOf(payload, fileRecordId)
+    }
+    if (result.references !== undefined) {
+      await replaceReferences(payload, { sourceFileId: fileRecordId, analyzer: analyzer.id, refs: result.references })
+      await resolveReferencesOf(payload, fileRecordId, analyzer.id)
+    }
     report.ran.push(analyzer.id)
     // Last, so that nothing is deleted after any failure. Only a stored result without a thumbnail
     // gives one up; an error keeps the row's old data and key.

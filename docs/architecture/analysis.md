@@ -10,6 +10,7 @@ Checked against the code at commit 07211b7 (2026-11-30).
 |---|---|---|
 | `src/analysis/index.ts` | Exports every analyzer and `defaultAnalyzers`, the registry, in run order: image, gltf, fbx, obj, stl, ply, godot, gamemaker, unreal, video, quake-map, quake-wad. | `src/runtime/index.ts` builds `rt.analysis` from it (each analyzer wrapped by `withDebugTiming`). |
 | `src/analysis/types.ts` | `Analyzer`, `AnalysisResult` (`tags`, `metadata`, `thumbnail?`, `thumbnailFailed?`, `notApplicable?`), `RunReport`, `UnjudgedFileError`. | Every analyzer, the runner, `src/jobs/analysis.ts`. |
+| `src/model/references.ts` | Not an analyzer. Stores the `references` and `keys` an analyzer returns, resolves them and answers Used by (see [references.md](references.md)). The runner replaces them after the metadata row and deletes them on `notApplicable`. | The runner; the runtime after each scan. |
 | `src/analysis/runner.ts` | `runAnalysis()` for one file record, `analyzePending()` for many, thumbnail key handling, `BIG_FILE_BYTES`. | `src/jobs/analysis.ts` `enqueueAnalysis()`; tests. |
 | `src/jobs/analysis.ts` | Puts `runAnalysis()` behind the job queue. Lane by size: `analysis-small` up to `SMALL_FILE_BYTES` (8 MiB), `analysis`, or `analysis-big` over `BIG_FILE_BYTES`. | The runtime (see [runtime.md](./runtime.md)). |
 | `src/analysis/image.ts` | sharp metadata, selected EXIF via exifr, WebP thumbnail. | Runner. |

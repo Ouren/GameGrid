@@ -34,6 +34,7 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-12-
 
 ## Known limits
 
+- References between files (`file-references`, `file-keys`, [references.md](architecture/references.md)): the store, resolver and read API are on the `v1.1/godot-links` branch; no analyzer emits references yet and the file page has no Used by panel.
 - Windows only. It's tested on Windows 11; Windows 10 isn't tested.
 - The installer isn't code-signed, so SmartScreen warns on first run.
 - Maps saved in TrenchBroom's older Standard format show approximate texture alignment.
