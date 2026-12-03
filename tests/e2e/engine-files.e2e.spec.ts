@@ -70,8 +70,12 @@ test('the switch is kept on the profile across a reload, and the Overview counts
   await expect(page.getByTestId('overview-engine-hidden')).toHaveCount(0)
 
   await page.goto(`${base}/files`)
+  // The switch is saved to the profile in the background; the Overview is rendered on the server from the saved
+  // value, so wait for that save before opening it (otherwise a busy server can render the old value).
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && r.ok(), { timeout: 60_000 })
   await page.getByTestId('files-show-engine').uncheck()
   await expect(rowFor('icon.png.import')).toHaveCount(0, { timeout: 30_000 })
+  await saved
   await page.goto(base)
   await expect(page.getByTestId('overview-engine-hidden')).toHaveAttribute('data-count', '2', { timeout: 60_000 })
 })
