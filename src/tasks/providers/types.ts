@@ -243,7 +243,7 @@ export interface TrackerChanges {
 }
 
 export type TrackerOutcome =
-  | { kind: 'saved'; before: unknown; number?: number; stepUnsent?: boolean }
+  | { kind: 'saved'; before: unknown; number?: number; stepUnsent?: boolean; /** A create's custom field values didn't land (or couldn't be read back). */ fieldsUnsent?: boolean }
   | { kind: 'conflict'; current: unknown }
   | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
   | { kind: 'unknown'; current?: unknown }

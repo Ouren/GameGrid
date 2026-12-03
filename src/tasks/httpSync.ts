@@ -14,7 +14,7 @@ import { mirrorBodyDoc } from './markdownBody'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, linkTask, readFieldDefs, refreshItem, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, linkTask, readFieldDefs, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
@@ -22,9 +22,8 @@ import { forgetLogins } from './sync/forget'
 import { inTransaction } from '../model/tx'
 import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
 import { resolveMilestone } from './sync/milestones'
-import { contextFor, customToSend, optionsOf, shownLocal, stepName, SYNC_FIELDS, wrongTypeOf, type SyncField } from './sync/hybrid'
-import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
-import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
+import { SYNC_FIELDS } from './sync/hybrid'
+import { createSyncView, grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -414,8 +413,7 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
     const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
     const commits = await commitsForTask(payload, taskId)
     if (!link) {
-      const writes = await createView(payload, task as unknown as Doc)
-      return json({ link: null, item: null, pulls: [], commits, willClose: [], sync: writes ? await createSyncView(payload, task as unknown as Doc, writes) : null })
+      return json({ link: null, item: null, pulls: [], commits, willClose: [], sync: await createSyncView(payload, getTaskSyncRuntime()?.writer, task as unknown as Doc) })
     }
     const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
     const pulls = await pullsForTask(payload, taskId)
@@ -452,66 +450,6 @@ function writeDeps(payload: Payload): WriteDeps {
   return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
 }
 
-/**
- * `sync` for a task not linked yet: nothing is "changed here" (there is no issue to differ from, so no
- * Undo), and `pending` is exactly what Create sends (createIssue in ./sync/writes.ts). A Done or Cancelled
- * status isn't sent by Create: once linked it shows unsent, and the next Send closes the issue.
- */
-async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<Awaited<ReturnType<typeof createView>>>): Promise<TaskSyncView> {
-  const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc
-  const ctx = await contextFor(payload, undefined, conn, task)
-  const customOn = getTaskSyncRuntime()?.writer?.customFields === true
-  const loginMap = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
-  const profiles = new Set((Array.isArray(task.assignees) ? task.assignees : []).map((p) => Number(typeof p === 'object' && p ? (p as Doc).id : p)))
-  const fields: TaskSyncView['fields'] = {}
-  const pending: SyncField[] = []
-  for (const f of SYNC_FIELDS) {
-    const local = shownLocal(f, task, ctx)
-    const custom = f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset' ? customToSend(f, task, ctx) : null
-    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
-    let sends = false
-    if (!note) {
-      if (f === 'title' || f === 'description' || f === 'labels') sends = !(local === null || local === '' || (Array.isArray(local) && !local.length))
-      else if (f === 'assignees') sends = loginMap.some((e) => profiles.has(Number(e.profile)))
-      else if (f === 'status') sends = stepName(task.status) !== null
-      else if (custom && !('none' in custom) && custom.value !== null) {
-        if (customOn) sends = true
-        else note = 'not-yet'
-      }
-    }
-    if (sends) pending.push(f)
-    const options = optionsOf(f, ctx)
-    const localOnly = note !== undefined && note !== 'not-yet'
-    fields[f] = { local, remote: null, state: localOnly ? 'local-only' : 'same', ...(note ? { note } : {}), ...(note === 'wrong-type' ? { fieldType: wrongTypeOf(f, ctx) } : {}), ...(options ? { options } : {}) }
-  }
-  return {
-    tracker: null,
-    lastRead: null,
-    reachable: null,
-    fields,
-    pending,
-    held: [],
-    conflicts: [],
-    canSend: writes.canWrite as TaskSyncView['canSend'],
-    create: { repos: writes.repos, pending: writes.createPending },
-  }
-}
-
-async function createView(payload: Payload, task: Doc) {
-  const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
-  if (!conn) return null
-  const pending = (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as { task: number; repo: string; at: string; number?: number }[]) : []).find((p) => p.task === task.id)
-  const rt = getTaskSyncRuntime()
-  const can = await writability(rt?.writer, conn)
-  const granted = can.repos.filter((r) => !r.noGrant).map((r) => r.fullName)
-  return {
-    canWrite: can.edits === 'off' || !granted.length ? { ok: false, why: 'no-grant' } : can.edits === 'stopped' ? { ok: false, why: 'stopped' } : can.edits === 'unknown' ? { ok: false, why: 'grant-unknown' } : { ok: true },
-    repos: granted,
-    // With a number the issue exists and only its link is left (Create links it); without, it may exist.
-    createPending: pending && rt?.writer ? { repo: pending.repo, at: pending.at, issuesUrl: rt.writer.issueUrl(pending.repo), ...(pending.number !== undefined ? { number: pending.number, issueUrl: rt.writer.issueUrl(pending.repo, pending.number) } : {}) } : null,
-  }
-}
-
 /** POST /runtime/milestones/:id/remote — { field, choice: 'mine' | 'theirs' }: the person's choice where a milestone differs. No network. */
 export function handleResolveMilestone(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
@@ -528,21 +466,23 @@ export function handleResolveMilestone(payload: Payload, rawId: string, req: Req
 
 const HYBRID_FIELDS: ReadonlySet<string> = new Set(SYNC_FIELDS)
 
-/** POST /runtime/tasks/:id/github/send — { repo?, anyway?, closeReason? }: every unsent change, in one confirmation (github-hybrid-tasks.md). */
+/**
+ * POST /runtime/tasks/:id/github/send — { repo?, anyway? }: every unsent change, in one confirmation
+ * (github-hybrid-tasks.md). How an issue closes comes from the task's status (Done: completed, Cancelled:
+ * not planned), so the request carries no close reason.
+ */
 export function handleGithubSend(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
     const refused = assertSameOrigin(req)
     if (refused) return refused
     const taskId = idParam(rawId, 'task')
     const body = (await readBody(req)) ?? {}
-    if (!isObj(body)) throw new HttpError('expected { repo?, anyway?, closeReason? }')
+    if (!isObj(body)) throw new HttpError('expected { repo?, anyway? }')
     if (body.repo !== undefined && (typeof body.repo !== 'string' || !isRepoName(body.repo))) throw new HttpError('repo is owner/name')
     if (body.anyway !== undefined && typeof body.anyway !== 'boolean') throw new HttpError('anyway is true or false')
-    if (body.closeReason !== undefined && body.closeReason !== 'completed' && body.closeReason !== 'not_planned') throw new HttpError('a close is completed or not planned')
     const answer = await sendTask(writeDeps(payload), taskId, {
       ...(body.repo ? { repo: body.repo as string } : {}),
       anyway: body.anyway === true,
-      ...(body.closeReason ? { closeReason: body.closeReason as 'completed' | 'not_planned' } : {}),
       profileId: await profileId(payload, req),
     })
     return json(answer)

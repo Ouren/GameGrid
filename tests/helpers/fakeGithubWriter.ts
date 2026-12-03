@@ -217,13 +217,16 @@ export class FakeGithubWriter implements GitHubWriterLike {
         state: 'open',
         // Without push access these are silently dropped.
         labels: repo.noPush ? [] : labels.map((l) => findLabel(l) ?? l),
-        fields: Object.fromEntries(((a.fields as { fieldId: number; value: string | number | null }[] | undefined) ?? []).map((f) => [String(f.fieldId), f.value])),
+        fields: repo.fieldsIgnored ? {} : Object.fromEntries(((a.fields as { fieldId: number; value: string | number | null }[] | undefined) ?? []).map((f) => [String(f.fieldId), f.value])),
         assignees: repo.noPush ? [] : (a.assignees as string[]).filter(canAssign),
         updated_at: this.now(),
         ...(repo.statuses ? { status: STATUS[(!repo.statusIgnored && (a.status as keyof typeof STATUS)) || 'Backlog'] } : {}),
       }
       repo.issues.push(issue)
-      return { kind: 'sent', applied: this.applied(issue), before: null }
+      // As main reads a create back: a status not taken, and field values not there, are unsent.
+      const setFields = ((a.fields as { value: unknown }[] | undefined) ?? []).some((f) => f.value !== null)
+      const statusUnsent = a.status !== undefined && (!repo.statuses || !!repo.statusIgnored)
+      return { kind: 'sent', applied: { ...this.applied(issue), ...(statusUnsent ? { statusUnsent: true } : {}), ...(setFields && repo.fieldsIgnored ? { fieldsUnsent: true } : {}) }, before: null }
     }
   }
 }
