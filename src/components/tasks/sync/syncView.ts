@@ -45,6 +45,8 @@ export interface FieldSync {
   note?: HeldWhy
   /** For the note 'wrong-type': the tracker's field, the type it is and the type GameGrid needs. */
   fieldType?: HybridFieldView['fieldType']
+  /** On status: the task's own label named blocked stays in GameGrid, whatever state the status is in. */
+  labelStays?: true
 }
 
 export type SendPhase = 'idle' | 'sending' | 'failed' | 'sent'
@@ -152,6 +154,9 @@ export function localNoteText(label: string, note: HeldWhy | undefined, fieldTyp
   return `Not sent: ${HELD_WHY[note]}.`
 }
 
+/** The line under Status when a label named blocked is on the task: GitHub's status is the tracker's, the label is not. */
+export const LABEL_STAYS_TEXT = 'A label named blocked on this task stays in GameGrid: GitHub keeps its own status for blocked.'
+
 /** What each page field says about itself, from the fields of the sync view that are not in step. */
 export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>): Partial<Record<FieldKey, FieldSync>> {
   const out: Partial<Record<FieldKey, FieldSync>> = {}
@@ -159,6 +164,8 @@ export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>
     if (f.state === 'conflict') out[key] = { state: 'conflict', mine: valueText(key, f.local), theirs: valueText(key, f.remote) }
     else if (f.state === 'changed') out[key] = { state: 'changed', was: valueText(key, f.remote), ...(f.note ? { note: f.note } : {}) }
     else if (f.state === 'local-only') out[key] = { state: 'local', ...(f.note ? { note: f.note } : {}), ...(f.fieldType ? { fieldType: f.fieldType } : {}) }
+    else if (f.labelStays) out[key] = { state: 'same' }
+    if (f.labelStays && out[key]) out[key] = { ...out[key]!, labelStays: true }
   }
   return out
 }
