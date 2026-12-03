@@ -48,9 +48,12 @@ export function columnsCss(page: string, columns: Columns): string {
     const name = key.slice(prefix.length)
     const attr = name.startsWith('a:') ? 'aria-label' : name.startsWith('t:') ? 'data-testid' : null
     if (!attr) continue
-    const table = `main table[${attr}="${cssString(name.slice(2))}"]`
+    const list = widths.slice(0, MAX_COLUMNS_PER_KEY)
+    // Only a table with exactly this many headings: a column that came or went (one shown only when connected)
+    // must not shift the widths onto the wrong headings.
+    const table = `main table[${attr}="${cssString(name.slice(2))}"]:has(>thead>tr:first-child>:nth-child(${list.length}):last-child)`
     css += `${table}{table-layout:fixed}\n`
-    widths.slice(0, MAX_COLUMNS_PER_KEY).forEach((w, i) => {
+    list.forEach((w, i) => {
       if (Number.isFinite(w) && w > 0) css += `${table}>thead>tr:first-child>:nth-child(${i + 1}){width:${w}% !important}\n`
     })
   }

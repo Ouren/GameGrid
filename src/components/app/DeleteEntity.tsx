@@ -52,7 +52,13 @@ export function DeleteEntity({ kind, id, name, compact }: { kind: 'asset' | 'ver
   const confirm = () =>
     start(async () => {
       const r = kind === 'asset' ? await deleteAsset(id, facts ?? undefined) : await deleteVersion(id, facts ?? undefined)
-      if (!r.ok) return setError(r.error)
+      if (!r.ok) {
+        setError(r.error)
+        // Show what is there now, so the next "Yes" is for the counts the user can see.
+        const fresh = await deleteFacts(kind, id)
+        if (fresh) setFacts(fresh)
+        return
+      }
       router.push(r.assetId ? `/assets/${r.assetId}` : '/assets')
       router.refresh()
     })

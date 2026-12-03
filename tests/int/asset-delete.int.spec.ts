@@ -99,7 +99,7 @@ describe('what a delete counts and removes', () => {
     const s = await scene()
     const seen = (await actions.deleteFacts('asset', s.asset))!
     await create('notes', { body, target: { relationTo: 'assets', value: s.asset } })
-    expect(await actions.deleteAsset(s.asset, seen)).toEqual({ ok: false, error: actions.CHANGED })
+    expect(await actions.deleteAsset(s.asset, seen)).toEqual({ ok: false, error: 'This changed since you looked: check again.' })
     expect(await count('assets', { id: { equals: s.asset } })).toBe(1)
     expect(await count('versions', { asset: { equals: s.asset } })).toBe(2)
     expect(await count('publishes', { version: { equals: s.v1 } })).toBe(1)
