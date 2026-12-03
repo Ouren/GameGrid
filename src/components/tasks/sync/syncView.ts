@@ -7,7 +7,7 @@
 import type { HeldWhy, HybridField, HybridFieldView } from '@/tasks/sync/screenTypes'
 
 /** The fields kept in step with the tracker, and the ones that never leave GameGrid. */
-export type FieldKey = HybridField | 'version' | 'project' | 'files'
+export type FieldKey = HybridField | 'project' | 'files'
 
 /** Words for each field, as the page and the confirmation name it. */
 export const FIELD_LABEL: Record<FieldKey, string> = {
@@ -23,6 +23,7 @@ export const FIELD_LABEL: Record<FieldKey, string> = {
   effort: 'Effort',
   asset: 'Asset',
   version: 'Version',
+  artReview: 'Art Review',
   project: 'Project',
   files: 'Linked files',
 }

@@ -678,7 +678,8 @@ describe('whether edits are allowed is what main grants now', () => {
     try {
       const repos = [{ fullName: w.repoName, repoId: w.repoId }, { fullName: 'fake-org/other', repoId: 9999 }]
       await update('task-connections', w.conn.id, { repos })
-      expect((await conn()).repos).toEqual([repos[0], { ...repos[1], noGrant: true }])
+      // Each repo's last read comes too: left out here (toEqual takes an undefined key as missing).
+      expect((await conn()).repos.map((r) => ({ ...r, sync: undefined }))).toEqual([repos[0], { ...repos[1], noGrant: true }])
       await update('task-connections', w.conn.id, { repos: [{ ...repos[0], noGrant: true }, repos[1]] })
       expect((await conn()).repos.map((r) => r.noGrant)).toEqual([true, true])
       expect((await get('task-connections', w.conn.id)).repos).toEqual([{ ...repos[0], noGrant: true }, repos[1]])

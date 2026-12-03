@@ -28,6 +28,8 @@ const HELD_NAMES: Record<HeldField, string> = {
   dueDate: 'Due date',
   effort: 'Effort',
   asset: 'Asset',
+  version: 'Version',
+  artReview: 'Art Review',
 }
 const HELD_WHY_WORDS: Record<HeldWhy, string> = { conflict: 'changed on GitHub too', 'cannot-send': 'can’t be sent' }
 

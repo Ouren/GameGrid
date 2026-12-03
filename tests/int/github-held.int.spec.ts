@@ -19,8 +19,8 @@ const none = { labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemov
 const update = (extra: Record<string, unknown> = {}) => ({ accountId: 'github-app:default', op: 'issue.update', args: { repoId: 1, number: 2, title: 'x', ...none }, expected: { snapshot: { title: 'old' } }, ...extra })
 
 describe('the contract', () => {
-  it('has twelve fixed field names', () => {
-    expect([...HELD_FIELDS]).toEqual(['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset'])
+  it('has fourteen fixed field names', () => {
+    expect([...HELD_FIELDS]).toEqual(['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview'])
   })
 
   it('accepts a held list, and none', () => {

@@ -14,15 +14,16 @@ import { mirrorBodyDoc } from './markdownBody'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, linkTask, readFieldDefs, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
-import type { ConnectionRepo, ImportFilter } from './sync/engine'
+import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, importableCounts, linkTask, readFieldDefs, repoSyncStatus, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import type { ConnectionRepo, ImportFilter, SyncResult } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
 import { forgetLogins } from './sync/forget'
 import { inTransaction } from '../model/tx'
 import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
 import { resolveMilestone } from './sync/milestones'
-import { SYNC_FIELDS } from './sync/hybrid'
+import { SYNC_FIELDS, issueFieldsStatus } from './sync/hybrid'
+import { versionTasks } from './sync/versionTasks'
 import { createSyncView, grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
 
@@ -84,10 +85,15 @@ async function connection(payload: Payload, id: number): Promise<Doc> {
   return doc
 }
 
-/** What a connection looks like to the browser: no cursor internals, and its edits as main has them now. */
-async function connectionOut(c: Doc) {
+/**
+ * What a connection looks like to the browser: no cursor internals, its edits as main has them now, each
+ * repo's last read and last error (from the cursor), and how many of the mirror's issues an import would
+ * bring in (importItems' own rules).
+ */
+async function connectionOut(payload: Payload, c: Doc) {
   const { edits, repos } = await writability(getTaskSyncRuntime()?.writer, c)
-  return { ...connectionRow(c), repos, edits }
+  const importable = await importableCounts(payload, c)
+  return { ...connectionRow(c), repos: repos.map((r) => ({ ...r, sync: repoSyncStatus(c, r.fullName) })), edits, importable, fieldsOnGithub: issueFieldsStatus(c) }
 }
 const connectionRow = (c: Doc) => ({
   id: c.id,
@@ -135,7 +141,7 @@ const profileId = async (payload: Payload, req: Request) => Number((await getCur
 export function handleListConnections(payload: Payload, req: Request): Promise<Response> {
   return guard(async () => {
     const project = idParam(query(req).get('project') ?? '', 'project')
-    return json({ connections: await Promise.all((await connectionsOf(payload, project)).map(connectionOut)) })
+    return json({ connections: await Promise.all((await connectionsOf(payload, project)).map((c) => connectionOut(payload, c))) })
   })
 }
 
@@ -160,7 +166,10 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
       data: { project, provider: 'github', accountId: account.accountId, ...(account.userId !== undefined ? { accountUserId: account.userId } : {}), repos } as never,
       depth: 0,
     })) as unknown as Doc
-    return json({ connection: await connectionOut(created) }, 201)
+    // Connecting adds repos: they are read at once, as a save that adds repos is, and nothing is imported by itself.
+    const added = repos.map((r) => r.fullName)
+    const sync = added.length ? await syncAfterSave(payload, created.id) : undefined
+    return json({ connection: await connectionOut(payload, await connection(payload, created.id)), ...(added.length ? { added, sync } : {}) }, 201)
   })
 }
 
@@ -180,6 +189,7 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     }
     if (body.loginMap !== undefined) data.loginMap = await parseLoginMap(payload, body.loginMap)
     let unlinked = 0
+    let added: string[] = []
     let grants: { granted: boolean } | undefined
     if (body.repos !== undefined) {
       const before = await connection(payload, id)
@@ -187,13 +197,15 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       const twoWay = before.mode === 'two-way'
       // A repo added while edits are on has no grant yet: it is marked so until main grants it.
       const next = parseRepos(body.repos).map((r) => (!had.has(r.repoId) ? (twoWay ? { ...r, noGrant: true as const } : r) : had.get(r.repoId)!.noGrant ? { ...r, noGrant: true as const } : r))
-      unlinked = (await setRepos(payload, id, next, await profileId(payload, req))).unlinked
+      const set = await setRepos(payload, id, next, await profileId(payload, req))
+      unlinked = set.unlinked
+      added = set.added
       // Repos removed: main's grant for them goes too, unless another connection with edits on uses them.
       const kept = new Set(next.map((r) => r.repoId))
       if (getTaskSyncRuntime()?.writer) await revokeFor(writeDeps(payload), before, reposOf(before).map((r) => r.repoId).filter((r) => !kept.has(r)))
       // Then main's grant window for the added ones (it waits for the person).
-      const added = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
-      if (twoWay && added.length && getTaskSyncRuntime()?.writer) grants = await grantAdded(writeDeps(payload), id, added)
+      const addedIds = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
+      if (twoWay && addedIds.length && getTaskSyncRuntime()?.writer) grants = await grantAdded(writeDeps(payload), id, addedIds)
     }
     // "Allow edits for this repo": main's grant window for one repo it holds no grant for (added while edits were
     // on, or lost at a sign-out).
@@ -221,8 +233,31 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
         }
         await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0, req })
       })
-    return json({ connection: await connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}), ...(grants ? { addedGranted: grants.granted } : {}) })
+    // A repo added: it is read at once, through the same queue as Sync now, so the page can offer its issues.
+    // Nothing becomes a task here: that waits for the person's Import.
+    const sync = added.length ? await syncAfterSave(payload, id) : undefined
+    return json({
+      connection: await connectionOut(payload, await connection(payload, id)),
+      unlinked,
+      ...(added.length ? { added, sync } : {}),
+      ...(edits ? { edits } : {}),
+      ...(grants ? { addedGranted: grants.granted } : {}),
+    })
   })
+}
+
+/**
+ * The read after a save that added repos. The save already stands: a read that fails is told in the answer
+ * (and on each repo's line), never as a failed save.
+ */
+async function syncAfterSave(payload: Payload, id: number): Promise<SyncResult | { state: 'error'; error: string } | null> {
+  const rt = getTaskSyncRuntime()
+  if (!rt) return null
+  try {
+    return (rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id, { forceFields: true })) ?? null
+  } catch (e) {
+    return { state: 'error', error: e instanceof ProviderError ? e.kind : 'internal' }
+  }
 }
 
 /** DELETE /runtime/task-connections/:id — disconnect (§4.4). */
@@ -270,7 +305,7 @@ export function handleSyncNow(payload: Payload, rawId: string, req: Request): Pr
     await connection(payload, id)
     const rt = runtime()
     const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id, { forceFields: true })
-    return json({ result: result ?? null, connection: await connectionOut(await connection(payload, id)) })
+    return json({ result: result ?? null, connection: await connectionOut(payload, await connection(payload, id)) })
   })
 }
 
@@ -442,6 +477,16 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
   })
 }
 
+/** GET /runtime/versions/:id/tasks — the version's linked tasks, each with its issue and Send state (read only). */
+export function handleVersionTasks(payload: Payload, rawId: string): Promise<Response> {
+  return guard(async () => {
+    const id = idParam(rawId, 'version')
+    const out = await versionTasks(payload, getTaskSyncRuntime()?.writer, id)
+    if (!out) throw new HttpError('no such version', 404)
+    return json(out)
+  })
+}
+
 // ---- GitHub issue writes (design revision 7) ------------------------------------------------------------
 
 /** The write pieces: the sync runtime's provider and main's writer. */
@@ -555,6 +600,6 @@ export function handleWriteCheck(payload: Payload, rawId: string, req: Request):
       const info = p.repoInfo ? await p.repoInfo(String(conn.accountId), r.fullName) : null
       repos.push({ fullName: r.fullName, visibility: info?.visibility ?? null, push: info?.push ?? null })
     }
-    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer), connection: await connectionOut(await connection(payload, conn.id)) })
+    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer), connection: await connectionOut(payload, await connection(payload, conn.id)) })
   })
 }

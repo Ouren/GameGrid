@@ -47,6 +47,8 @@ GitHub issue sync (T2) builds on this and is described in [task-sync.md](task-sy
 
 **Review to task.** `src/model/review.ts` calls `createReviewTask()` inside the review's transaction when it writes a new needs-changes row with `createTask`, and `openTasksForVersion()` on approval (ids only; nothing is closed). The title is "Changes: <asset> v<n>"; the note becomes one paragraph per line (`docFromPlainText()`); the assignee is the last publisher from `publishes.profile`, if any. The per-project default is `projects.settings.tasks.reviewToTask` (default on), saved with `src/storage` `updateProjectSetting()`.
 
+**Versions on GitHub.** In a project connected to GitHub, the version page's **Linked tasks** (`src/components/app/VersionLinkedTasks.tsx`, from `GET /runtime/versions/:id/tasks`, `src/tasks/sync/versionTasks.ts`) lists each task with its status, its issue and its Send state from the Send plan, read only, and says what GitHub holds: the Version and Art Review Issue Fields ([../integrations/github-hybrid-tasks.md](../integrations/github-hybrid-tasks.md)). The page never sends. When every linked task is Done and the version isn't approved, it asks "Approve this version?"; the person clicks. A review's new task offers **Create on GitHub…**, which opens the task, whose own Create shows what goes and asks to confirm.
+
 **Remote issue body to description.** `markdownBody.ts` `bodyToDocSafe()`:
 1. Cut to `MARKDOWN_MAX` on a whole character. Empty gives null.
 2. `markdownGuard.ts` `markdownIsTame()`: a linear count against `GUARD_LIMITS`. Text past any limit gets the plain fallback `remoteText.ts` `bodyToDoc()`.

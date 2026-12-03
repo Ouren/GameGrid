@@ -169,8 +169,14 @@ test('connects the project through the repo picker, syncs, and matches a GitHub 
   await expect(section.getByTestId('tgh-heading')).toBeFocused() // the Connect button is gone
   await page.unroute('**/runtime/task-connections')
 
+  // Connecting read the repo at once: the answer says what came in, the repo's line when, and the
+  // issues are offered for import, never imported by themselves.
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Connected. Synced: 5 issues read')
+  await expect(section.getByTestId('tgh-repo-synced')).toContainText('Last synced')
+  await expect(section.getByTestId('tgh-repo-unread')).toHaveCount(0)
+  await expect(section.getByTestId('tgh-import-offer')).toContainText('issues as tasks')
   await section.getByTestId('tgh-sync-now').click()
-  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced: 5 issues read')
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced:')
 
   await section.getByTestId('tgh-login-add').click()
   await section.getByTestId('tgh-login').fill('e2e-dev')
@@ -270,15 +276,20 @@ test('a close on GitHub arrives with the next sync, and the status follows it', 
 test('imports issues after a count and a preview, leaving linked issues and pull requests out', async () => {
   await page.goto(`${base}/settings`)
   const imp = page.getByTestId('tgh-import')
-  await imp.scrollIntoViewIfNeeded()
-  await imp.getByTestId('tgh-import-state').selectOption('all')
-  await imp.getByTestId('tgh-import-preview').click()
+  // The offer counts what the import would bring in, open and closed, and opens the import's preview.
+  const offer = page.getByTestId('tgh-import-offer')
+  await offer.scrollIntoViewIfNeeded()
+  await expect(offer).toHaveText('Import 2 issues as tasks')
+  await offer.click()
+  await expect(imp.getByTestId('tgh-import-state')).toHaveValue('all')
+  await expect(imp.getByTestId('tgh-import-preview')).toBeFocused()
   const result = imp.getByTestId('tgh-import-preview-result')
   await expect(result).toContainText('2 issues would become tasks')
   await expect(result).toContainText('1 already linked, left out')
   await expect(result).not.toContainText('Fix the walk cycle')
   await imp.getByTestId('tgh-import-run').click()
   await expect(imp.getByTestId('tgh-import-ok')).toContainText('Imported 2 issues as tasks.')
+  await expect(offer).toHaveCount(0)
   const tasks = (await getJson(`/api/tasks?where[project][equals]=${projectId}&limit=50&depth=0`)) as { docs: { title: string }[] }
   expect(tasks.docs.map((t) => t.title)).toEqual(expect.arrayContaining(['Shader glow too strong', 'Old crash']))
 })

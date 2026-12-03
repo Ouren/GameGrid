@@ -14,6 +14,7 @@ import { NoteThread } from '@/components/app/NoteThread'
 import { TaskList } from '@/components/app/TaskList'
 import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
 import { PublishPanel, ReviewPanel } from '@/components/app/VersionPanels'
+import { VersionLinkedTasks } from '@/components/app/VersionLinkedTasks'
 import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
 import { SplitPane } from '@/components/app/SplitPane'
@@ -54,6 +55,8 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
   const status = version.reviewStatus ?? 'pending'
   const projectOfTasks = await payload.findByID({ collection: 'projects', id: tasks.projectId, depth: 0 }).catch(() => null)
   const createTaskDefault = taskSettings(projectOfTasks).reviewToTask
+  // A project connected to GitHub: the review's new task offers Create on GitHub (on the task, with its confirmation).
+  const onGithub = (await payload.count({ collection: 'task-connections' as never, where: { project: { equals: tasks.projectId } } as never })).totalDocs > 0
 
   return (
     <SplitPane
@@ -105,7 +108,8 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           </Title>
           <ReviewBadge status={status} />
         </Group>
-        <ReviewPanel versionId={id} status={status} createTaskDefault={createTaskDefault} />
+        <ReviewPanel versionId={id} status={status} createTaskDefault={createTaskDefault} onGithub={onGithub} />
+        <VersionLinkedTasks versionId={id} reviewStatus={status} />
         <Title order={3} size="h4" mt="md" mb={4}>
           Review history
         </Title>
