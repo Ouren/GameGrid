@@ -2,12 +2,12 @@ name: build
 
 # Every push, pull request and manual run: the blocking Windows jobs, testing what changed since the last
 # successful run on the branch (docs/ci.md). Only the @smoke e2e tests run here. The whole e2e suite runs on a
-# pushed major version tag (v1.0.0, v2.0.0), where it blocks, or on a manual run with full_e2e, where it does not.
+# pushed release tag (v1.0.0, v1.0.1, v2.0.0), where it blocks, or on a manual run with full_e2e, where it does not.
 on:
   push:
     branches: [main, 'v1/*']
-    # This pattern also matches tags such as v1.2.0.0. The plan job's "release" output is the strict check.
-    tags: ['v*.0.0']
+    # This pattern also matches tags such as v1.2.0.0 or v1.0.0-rc.1. The plan job's "release" output is the strict check.
+    tags: ['v*.*.*']
   pull_request:
     branches: [main, 'v1/*']
   workflow_dispatch:
@@ -241,7 +241,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-  # A release only (a pushed vN.0.0 tag): the installer, attached to a DRAFT release that the owner publishes by
+  # A release only (a pushed vN.M.P tag): the installer, attached to a DRAFT release that the owner publishes by
   # hand. Neither job has a status function in its "if", so each runs only when every job before it succeeded.
   # The installer is built with a read-only token; the job that may write runs no code from the repo or npm.
   windows-installer:
