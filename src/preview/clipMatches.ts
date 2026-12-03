@@ -26,6 +26,8 @@ export interface ClipMatchInfo {
   used: boolean
   choice: LinkState | null
   clips: { name: string; length: number }[]
+  /** Names the project's Godot import gave the clips (clip name to name). */
+  godotNames: Record<string, string>
   /** The route that serves the file's bytes. */
   url: string
 }
@@ -34,6 +36,8 @@ export interface ClipMatchesResult {
   autoUse: boolean
   /** The project the model's folder belongs to; null when none (nothing can be saved then). */
   projectId: number | null
+  /** The model's own clips, by the name Godot gave them. */
+  ownNames: Record<string, string>
   matches: ClipMatchInfo[]
   /** Clip files a choice points at that are no longer in the index. */
   missing: { fileId: string; name: string; relPath: string; choice: LinkState }[]
@@ -46,7 +50,9 @@ function asRig(data: unknown): RigIndex | null {
   if (!rig || typeof rig !== 'object') return null
   const r = rig as Partial<RigIndex>
   if (!Array.isArray(r.joints) || !Array.isArray(r.animated) || !Array.isArray(r.clips)) return null
-  return { joints: r.joints.filter((s) => typeof s === 'string'), animated: r.animated.filter((s) => typeof s === 'string'), clips: r.clips, hasMesh: r.hasMesh === true }
+  const names: Record<string, string> = {}
+  for (const [k, v] of Object.entries(plain(r.godotNames)).slice(0, 64)) if (typeof v === 'string') names[k] = v
+  return { joints: r.joints.filter((s) => typeof s === 'string'), animated: r.animated.filter((s) => typeof s === 'string'), clips: r.clips, hasMesh: r.hasMesh === true, godotNames: names }
 }
 
 const folderOf = (relPath: string): string => relPath.slice(0, Math.max(0, relPath.lastIndexOf('/')))
@@ -107,12 +113,13 @@ export async function clipMatchesFor(payload: Payload, fileId: number): Promise<
     const clips = m.file.rig.clips.map((x) => ({ name: x.name, length: x.length }))
     return {
       fileId: m.file.id,
-      label: clipFileLabel(m.file.name, tag, clips[0]?.name ?? '', clips.length),
+      label: clips.length === 1 && m.file.rig.godotNames?.[clips[0].name] ? m.file.rig.godotNames[clips[0].name] : clipFileLabel(m.file.name, tag, clips[0]?.name ?? '', clips.length),
       relPath: pathOf.get(m.file.id) ?? m.file.name,
       kind: m.kind,
       used: isUsed(m, c, autoUse),
       choice: c ?? null,
       clips,
+      godotNames: m.file.rig.godotNames ?? {},
       url: `/files/${m.file.id}/raw`,
     }
   })
@@ -121,7 +128,7 @@ export async function clipMatchesFor(payload: Payload, fileId: number): Promise<
   const missing = links.docs
     .filter((l) => !shown.has(l.clipFileId) && !pathOf.has(l.clipFileId))
     .map((l) => ({ fileId: l.clipFileId, name: l.clipFileName ?? '', relPath: l.clipFilePath ?? '', choice: l.state as LinkState }))
-  return { autoUse, projectId, matches: out, missing }
+  return { autoUse, projectId, ownNames: model.rig.godotNames ?? {}, matches: out, missing }
 }
 
 export type ClipChoiceBody = { clipFileId: string; state: LinkState | 'clear' } | { autoUse: boolean }

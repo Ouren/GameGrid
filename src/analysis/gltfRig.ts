@@ -25,6 +25,8 @@ export interface RigIndex {
   clips: RigClip[]
   /** The file draws something itself. */
   hasMesh: boolean
+  /** Names a Godot project gave the clips (clip name to name), from the .import file beside the model. */
+  godotNames?: Record<string, string>
   /** A list reached its limit. */
   truncated?: true
 }

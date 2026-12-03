@@ -145,6 +145,11 @@ function watchVisibility(el: Element, onChange: (visible: boolean) => void): () 
 }
 
 /** The local transform of every object now, so a model can be put back to what the file says after a clip. */
+/** The name a clip of another file shows: the file's, or "file: clip" when the file holds several. */
+function extraName(e: { label: string; many: boolean; names: Record<string, string> }, c: THREE.AnimationClip): string {
+  return e.many ? `${e.label}: ${e.names[c.name] ?? c.name}` : e.label
+}
+
 function snapshotPose(root: THREE.Object3D): () => void {
   const saved: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = []
   root.traverse((o) => saved.push({ o, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }))
@@ -343,7 +348,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   const modelId = source.kind === 'mesh' ? source.fileRecordId : null
   const [library, setLibrary] = useState<ClipMatchesResult | null>(null)
   const [libTick, setLibTick] = useState(0)
-  const [extras, setExtras] = useState<{ label: string; many: boolean; clips: THREE.AnimationClip[] }[]>([])
+  const [extras, setExtras] = useState<{ label: string; many: boolean; names: Record<string, string>; clips: THREE.AnimationClip[] }[]>([])
   const [failedFiles, setFailedFiles] = useState<string[]>([])
   const loadedExtras = useRef(new Map<string, THREE.AnimationClip[] | null>())
   const touched = useRef(false)
@@ -414,7 +419,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
     if (!loaded || !library) return
     const abort = new AbortController()
     void (async () => {
-      const out: { label: string; many: boolean; clips: THREE.AnimationClip[] }[] = []
+      const out: { label: string; many: boolean; names: Record<string, string>; clips: THREE.AnimationClip[] }[] = []
       const bad: string[] = []
       for (const m of library.matches.filter((x) => x.used)) {
         let clips = loadedExtras.current.get(m.fileId)
@@ -423,14 +428,14 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
           if (abort.signal.aborted) return
           loadedExtras.current.set(m.fileId, clips)
         }
-        if (clips && clips.length > 0) out.push({ label: m.label, many: m.clips.length > 1, clips })
+        if (clips && clips.length > 0) out.push({ label: m.label, many: m.clips.length > 1, names: m.godotNames, clips })
         else bad.push(m.fileId)
       }
       setExtras(out)
       setFailedFiles(bad)
       // A clip of another file the user had chosen earlier comes back once its file has loaded.
       const wanted = readChoice(fileKey)?.clip
-      const names = [...loaded.clips.map((c) => c.name), ...out.flatMap((e) => e.clips.map((c) => (e.many ? `${e.label}: ${c.name}` : e.label)))]
+      const names = [...loaded.clips.map((c) => c.name), ...out.flatMap((e) => e.clips.map((c) => extraName(e, c)))]
       const at = wanted ? names.indexOf(wanted) : -1
       if (!touched.current && at >= loaded.clips.length) {
         setClip(at)
@@ -443,19 +448,21 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   const clipObjects = useMemo(() => [...(loaded?.clips ?? []), ...extras.flatMap((e) => e.clips)], [loaded, extras])
   const clipInfos = useMemo<ClipInfo[]>(
     () => [
-      ...(loaded?.clips ?? []).map((c, i) => ({ name: c.name, duration: c.duration, isStatic: loaded?.staticClips[i] ?? false })),
-      ...extras.flatMap((e) => e.clips.map((c) => ({ name: e.many ? `${e.label}: ${c.name}` : e.label, duration: c.duration, isStatic: isStaticClip(c), group: 'From other files' }))),
+      ...(loaded?.clips ?? []).map((c, i) => ({ name: library?.ownNames[c.name] ?? c.name, duration: c.duration, isStatic: loaded?.staticClips[i] ?? false })),
+      ...extras.flatMap((e) => e.clips.map((c) => ({ name: extraName(e, c), duration: c.duration, isStatic: isStaticClip(c), group: 'From other files' }))),
     ],
-    [loaded, extras],
+    [loaded, extras, library],
   )
   /** The clip in use: a clip of another file that was switched off leaves the list, and this falls back. */
   const activeClip = Math.min(clip, Math.max(0, clipInfos.length - 1))
 
   // Kept for this file while the app is open: the clip (by name), loop and speed.
   useEffect(() => {
-    const current = clipInfos[activeClip]
-    if (current) saveChoice(fileKey, { clip: current.name, loop, speed })
-  }, [fileKey, clipInfos, activeClip, loop, speed])
+    // The model's own clips are kept by the name in the file (the list may show Godot's name); others by their shown name.
+    const own = loaded?.clips[activeClip]
+    const name = own ? own.name : clipInfos[activeClip]?.name
+    if (name) saveChoice(fileKey, { clip: name, loop, speed })
+  }, [fileKey, loaded, clipInfos, activeClip, loop, speed])
 
   const post = async (bodies: object[]) => {
     for (const body of bodies) await fetch(`/files/${modelId}/clip-matches`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => undefined)

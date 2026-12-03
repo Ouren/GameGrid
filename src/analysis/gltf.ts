@@ -7,6 +7,8 @@
 // are loaded only to verify they exist and are long enough, and to recompute POSITION bounds when
 // an accessor has no min/max. Any failure throws a plain Error.
 
+import { glbImportClipNames, MAX_IMPORT_BYTES } from '@/engine/godot/glbImport'
+
 import { rigIndex } from './gltfRig'
 
 // Structural stand-ins for the contract's FileDoc / FileAccess / Analyzer (src/analysis/types.ts and
@@ -14,6 +16,7 @@ import { rigIndex } from './gltfRig'
 export interface GltfFileDoc {
   id: string | number
   ext?: string | null
+  name?: string | null
 }
 export interface GltfFileAccess {
   readBytes(fileRecordId: string | number, maxBytes?: number): Promise<Uint8Array>
@@ -314,7 +317,21 @@ export const gltfAnalyzer = {
     }
     if (missingImages.length) metadata.missingImages = missingImages
     const rig = rigIndex(json)
-    if (rig) metadata.rig = rig
+    if (rig) {
+      // Godot's names for the clips, from the .import file beside the model (best effort: a missing or odd file says nothing).
+      if (rig.clips.length > 0 && file.name) {
+        try {
+          const sibling = await access.resolveSibling(file.id, `${file.name}.import`)
+          if (sibling) {
+            const names = glbImportClipNames(new TextDecoder().decode(await access.readBytes(sibling.id, MAX_IMPORT_BYTES)))
+            if (Object.keys(names).length > 0) rig.godotNames = names
+          }
+        } catch {
+          /* no names, not a failure */
+        }
+      }
+      metadata.rig = rig
+    }
 
     const tags = ['gltf']
     if (animationList.length > 0) tags.push('animated')
