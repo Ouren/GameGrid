@@ -63,7 +63,9 @@ export interface AssignableAnswer {
 // ---- one task, one issue (docs/integrations/github-hybrid-tasks.md) -------------------------------------
 
 /** A task field kept in step with its issue. */
-export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'labels' | 'milestone' | 'priority' | 'startDate' | 'dueDate' | 'effort' | 'asset'
+export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'labels' | 'milestone' | 'priority' | 'startDate' | 'dueDate' | 'effort' | 'asset' | 'version' | 'artReview'
+/** Fields the tracker never changes here: its value is shown and agreed, never taken (Art Review is the version's). No Undo: the change is made where the value lives. */
+export const ONE_WAY_FIELDS: ReadonlySet<HybridField> = new Set<HybridField>(['artReview'])
 
 /**
  * Why a field can't be kept in step or sent: 'conflict' (choose first), 'only-here' (a milestone the

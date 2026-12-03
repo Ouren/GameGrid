@@ -24,6 +24,8 @@ const text = (max: number, min = 0) =>
     .min(min)
     .max(max)
     .refine(sendable, 'contains a character GameGrid never sends')
+/** The longest Issue Field text value main sends; a longer one is refused, so the server holds it instead. */
+export const FIELD_TEXT_MAX = 256
 const oneLine = (max: number) => text(max, 1).refine((s) => !/[\r\n]/.test(s), 'must be one line')
 
 /** GitHub's login rule: letters, digits and single hyphens, not at either end, 1–39 characters. */
@@ -38,7 +40,7 @@ const issueNumber = z.number().int().positive()
  * reads the owner's definitions itself and refuses an id or option it doesn't find there.
  */
 const fieldValue = z
-  .object({ fieldId: z.number().int().positive(), value: z.union([oneLine(256), z.number().finite()]).nullable() })
+  .object({ fieldId: z.number().int().positive(), value: z.union([oneLine(FIELD_TEXT_MAX), z.number().finite()]).nullable() })
   .strict()
 const fieldValues = z
   .array(fieldValue)
@@ -191,7 +193,7 @@ const fold = (s: string) => s.toLowerCase()
  * fixed reasons: never a value, never text from GitHub or the server. Main shows them in its own words and they do
  * not enable, block or change anything that is sent (they are outside the envelope hash).
  */
-export const HELD_FIELDS = ['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset'] as const
+export const HELD_FIELDS = ['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview'] as const
 export type HeldField = (typeof HELD_FIELDS)[number]
 /** 'conflict': changed on GitHub too. 'cannot-send': GameGrid can't send this field (not read, no such field or option, and the like). */
 export const HELD_WHY = ['conflict', 'cannot-send'] as const
