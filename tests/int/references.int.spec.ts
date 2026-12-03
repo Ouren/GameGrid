@@ -492,6 +492,22 @@ describe('keeping references fresh (items 1 to 7)', () => {
     expect((await refs(scene))[0]).toMatchObject({ targetFileId: owner })
   })
 
+  it('arrived: a reference resolved by case moves to the exact file when it arrives (a row that already has a target)', async () => {
+    const mkCs = (relPath: string) => mk(relPath, { identityKey: identityKey(relPath, true) })
+    const scene = await mkCs('arc/s.scn')
+    const lower = await mkCs('arc/player.tscn')
+    await replaceReferences(payload, { sourceFileId: scene, analyzer: 'a', refs: [{ kind: 'instances', targetPath: 'arc/Player.tscn' }] })
+    await resolveReferencesOf(payload, scene)
+    expect((await refs(scene))[0]).toMatchObject({ targetFileId: lower, via: 'case' })
+    // The exact file arrives. relinkUnresolved only visits rows with no target, so the targeted pass is what fixes this.
+    const exact = await mkCs('arc/Player.tscn')
+    await relinkUnresolved(payload, {})
+    expect((await refs(scene))[0]).toMatchObject({ targetFileId: lower })
+    await resolveWaitingOn(payload, { fileIds: [exact] })
+    expect((await refs(scene))[0]).toMatchObject({ targetFileId: exact, via: 'path' })
+    expect((await usesOf(payload, scene))[0]).toMatchObject({ state: 'ok' })
+  })
+
   it('3: usesOf reads "case" and "moved" from the target path it has now', async () => {
     const scene = await mk('fr3b/s.scn')
     const target = await mk('fr3b/Hero.png')

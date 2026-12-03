@@ -102,42 +102,6 @@ describe('relink scheduler (runtime)', () => {
   })
 })
 
-describe('relink scheduler coverage', () => {
-  it('covers what had arrived when a pass started, not what arrived for a queued rerun', async () => {
-    const queue = new JobQueue()
-    const arrived = new Set(['A'])
-    let runs = 0
-    let release!: () => void
-    const gate = new Promise<void>((r) => (release = r))
-    const outstanding = new Set<JobHandle<unknown>>()
-    const resolved: string[][] = []
-    const schedule = createRelinkScheduler({
-      payload,
-      sourceId: 'S',
-      isStopped: () => false,
-      onRelinked: () => {},
-      log: () => {},
-      outstanding,
-      queue,
-      relink: async () => (++runs === 1 ? (await gate, report()) : { ...report(), truncated: true }),
-      onStart: () => [...arrived],
-      onDone: (r, started) => {
-        if (!r.truncated) for (const a of started as string[]) arrived.delete(a)
-        else resolved.push([...arrived])
-      },
-    })
-    schedule()
-    await tick()
-    arrived.add('X') // arrives during pass 1, which does not cover it
-    schedule()
-    release()
-    await tick(150)
-    expect(runs).toBe(2)
-    expect(resolved).toEqual([['X']]) // pass 1 left X for the rerun; the truncated rerun hands it to the targeted pass
-    queue.dispose()
-  })
-})
-
 describe('resolveArrived', () => {
   it('keeps the ids when the lookup fails, and drops them once it worked', async () => {
     const arrived = new Set(['1', '2'])

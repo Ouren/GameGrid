@@ -18,12 +18,6 @@ export interface RelinkSchedulerOptions {
   outstanding: Set<JobHandle<unknown>>
   queue?: JobQueue
   relink?: (payload: Payload, opts: { signal: AbortSignal; sourceId: string }) => Promise<RelinkReport>
-  /** Called when a pass starts; what it returns is handed back to onDone/onFailed (what that pass covers). */
-  onStart?: () => unknown
-  /** Called after a pass that finished, with its report and what onStart returned. */
-  onDone?: (report: RelinkReport, started: unknown) => void
-  /** Called after a pass that threw (not when it was stopped), with what onStart returned. */
-  onFailed?: (started: unknown) => void
 }
 
 /** What a scan report counts. */
@@ -58,23 +52,17 @@ export function createRelinkScheduler(o: RelinkSchedulerOptions): () => void {
       return
     }
     const run = o.relink ?? ((p, opts) => relinkUnresolved(p, opts))
-    let started: unknown
-    const job = (o.queue ?? getJobQueue()).enqueue('audit', { key: `references:relink:${o.sourceId}`, priority: 2 }, ({ signal }) => {
-      started = o.onStart?.()
-      return run(o.payload, { signal, sourceId: o.sourceId })
-    })
+    const job = (o.queue ?? getJobQueue()).enqueue('audit', { key: `references:relink:${o.sourceId}`, priority: 2 }, ({ signal }) => run(o.payload, { signal, sourceId: o.sourceId }))
     handle = job
     o.outstanding.add(job)
     void job.promise
       .then((report) => {
         const n = (report as RelinkReport).relinked
-        o.onDone?.(report as RelinkReport, started)
         if (n && !o.isStopped()) o.onRelinked(n)
       })
       .catch((e: unknown) => {
         if (!o.isStopped()) {
           o.log('relinking references', e)
-          o.onFailed?.(started)
         }
       })
       .finally(() => {

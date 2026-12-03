@@ -222,14 +222,6 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     onRelinked: (count) => publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count } }),
     log,
     outstanding,
-    // A full pass covers the files that had arrived when that pass started (not those of a rerun queued
-    // behind it), unless it ran out of budget or failed: then the targeted pass takes them.
-    onStart: () => [...arrived],
-    onDone: (r, started) => {
-      if (!r.truncated) for (const a of started as string[]) arrived.delete(a)
-      else scheduleArrived()
-    },
-    onFailed: () => scheduleArrived(),
   })
   const scheduleArrived = createArrivedResolver({
     payload: rt.payload,
@@ -256,14 +248,14 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
           // Open file pages and the stale filter refetch.
           if (updated && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: updated } })
           if (stopped) break
+          // The full pass only visits rows with no target or a gone one (and resumes from saved cursors); the
+          // arrived files can also change rows that already point at a present file (a reference resolved by
+          // case moves to the exact file). So the targeted pass always runs for the arrived ids, pass or not.
           if (relinkDue) {
-            // The full pass looks at what the arrived files could resolve, too: no separate pass for them.
             relinkDue = false
             scheduleRelink()
-          } else {
-            // What may now resolve to the files that arrived: targeted, in the background, not a pass over every row.
-            scheduleArrived()
           }
+          scheduleArrived()
         } while (linkAgain && !stopped)
       } catch (e) {
         if (!stopped) log('linking exports', e)
