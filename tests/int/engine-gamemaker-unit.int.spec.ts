@@ -289,3 +289,43 @@ describe('display metadata (gamemaker)', () => {
     expect((await analyze('g.yyp', '{"$GMProject":"v1","resourceType":"GMProject","name":"g","MetaData":{"IDEVersion":"2026.0.0.16",},"resources":[],}')).ideVersion).toBe('2026.0.0.16')
   })
 })
+
+describe('references (gamemaker)', () => {
+  const run = async (path: string, text: string) => {
+    const { access, docOf } = fakeAccess({ [path]: text })
+    return gamemakerAnalyzer.analyze({ file: docOf(path), access })
+  }
+
+  it('an object refers to its sprite, mask, parent and collision targets, in the same source folder', async () => {
+    const r = await run(
+      'src/Game.yyp/objects/o/o.yy',
+      `{"$GMObject":"","resourceType":"GMObject","name":"o","spriteId":{"name":"s_a","path":"sprites/s_a/s_a.yy",},"spriteMaskId":{"name":"s_m","path":"sprites/s_m/s_m.yy",},"parentObjectId":{"name":"o_p","path":"objects/o_p/o_p.yy",},"eventList":[{"eventType":4,"eventNum":0,"collisionObjectId":{"name":"o_w","path":"objects/o_w/o_w.yy",},},{"eventType":4,"eventNum":0,"collisionObjectId":{"name":"o_w","path":"objects/o_w/o_w.yy",},},],}`,
+    )
+    expect(r.references).toEqual([
+      { kind: 'sprite', targetPath: 'src/Game.yyp/sprites/s_a/s_a.yy' },
+      { kind: 'mask', targetPath: 'src/Game.yyp/sprites/s_m/s_m.yy' },
+      { kind: 'parent-object', targetPath: 'src/Game.yyp/objects/o_p/o_p.yy' },
+      { kind: 'collision', targetPath: 'src/Game.yyp/objects/o_w/o_w.yy' },
+    ])
+  })
+
+  it('a room refers to each object once, plus background sprites and tilesets; null references are skipped', async () => {
+    const inst = (n: string) => `{"objectId":{"name":"${n}","path":"objects/${n}/${n}.yy",},}`
+    const r = await run(
+      'g/rooms/r/r.yy',
+      `{"resourceType":"GMRoom","name":"r","layers":[{"resourceType":"GMRInstanceLayer","instances":[${inst('o_a')},${inst('o_a')},${inst('o_b')}],},{"resourceType":"GMRBackgroundLayer","spriteId":{"name":"bg","path":"sprites/bg/bg.yy",},},{"resourceType":"GMRBackgroundLayer","spriteId":null,},{"resourceType":"GMRTileLayer","tilesetId":{"name":"t","path":"tilesets/t/t.yy",},},],}`,
+    )
+    expect(r.references).toEqual([
+      { kind: 'instance', targetPath: 'g/objects/o_a/o_a.yy' },
+      { kind: 'instance', targetPath: 'g/objects/o_b/o_b.yy' },
+      { kind: 'background', targetPath: 'g/sprites/bg/bg.yy' },
+      { kind: 'tileset', targetPath: 'g/tilesets/t/t.yy' },
+    ])
+  })
+
+  it('refuses reference paths that leave the project, and returns an empty list for other resources', async () => {
+    const r = await run('g/objects/o/o.yy', '{"resourceType":"GMObject","name":"o","spriteId":{"name":"x","path":"../../etc/x.yy"},"parentObjectId":{"name":"y","path":"C:/y.yy"}}')
+    expect(r.references).toEqual([])
+    expect((await run('g/sprites/s/s.yy', '{"resourceType":"GMSprite","name":"s","frames":[]}')).references).toEqual([])
+  })
+})

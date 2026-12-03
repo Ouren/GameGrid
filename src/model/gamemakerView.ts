@@ -6,6 +6,7 @@
  */
 import type { Payload } from 'payload'
 
+import '../analysis/gamemakerKinds' // the wording of GameMaker's reference kinds, for the panels
 import { gmEventText, gmOriginText, gmResolveProjectPath, gmSpeedText } from '../lib/gamemakerView'
 
 export interface GmRefView {
