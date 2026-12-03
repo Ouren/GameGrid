@@ -14,14 +14,14 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 | `src/naming/suggest.ts` | `rebuildName()`, `toStyle()`, `ruleSeparator()`: a mechanical fix, or none | `evaluate.ts` `checkName()` |
 | `src/naming/classes.ts` | `classesOf()`, `extensionOf()`: scope classes from extension and indexer class; no file is opened | `evaluate.ts`, `src/audits/largeFiles.ts` |
 | `src/naming/active.ts` | `getActiveSchema()`: repo file or app schema. Also `findProject()`, `projectSources()` | `pass.ts`, `http.ts`, `src/audits/*`, `src/components/app/loadNamingView.ts` |
-| `src/naming/pass.ts` | `namingPass()` over one folder source; `requestNamingPass()` after a schema change; `announceNaming()` | `src/runtime/index.ts` `checkNaming()`, `http.ts`, `src/audits/projectMove.ts` |
+| `src/naming/pass.ts` | `namingPass()` over one folder source; `requestNamingPass()` after a schema change; `announceNaming()` | `src/runtime/sourceLifecycle.ts` `checkNaming()`, `http.ts`, `src/audits/projectMove.ts` |
 | `src/naming/facts.ts` | `namingFactsFor()`, `namingFactsAll()`: stored verdicts for filters | `src/model/filters.ts` (`naming` filter field) |
 | `src/naming/propose.ts` | `proposeRule()`: "learn from my files", one proposed rule | `http.ts` `handlePropose()` |
 | `src/naming/http.ts` | Route handlers for `/naming/schema`, `/naming/preview`, `/naming/propose` | `src/app/(frontend)/naming/*/route.ts` |
 | `src/storage/projectConfig.ts` | `readRepoNaming()`: reads `.gamegrid/naming.json` through a mounted root | `active.ts` |
 | `src/audits/types.ts` | `Audit`, `Finding`, `AuditContext`, run shapes | all of `src/audits` |
 | `src/audits/registry.ts` | `AUDITS` = naming, portability, duplicates, large-files; `findAudit()` | `run.ts`, `waivers.ts`, `export.ts` |
-| `src/audits/run.ts` | `startAudit()`, `execute()`, compare with last run, `loadRun()`, `runPage()`, `listAudits()`, `runAfterScan()`, `markRunsStale()` | `http.ts`, `src/runtime/index.ts`, `projectMove.ts` |
+| `src/audits/run.ts` | `startAudit()`, `execute()`, compare with last run, `loadRun()`, `runPage()`, `listAudits()`, `runAfterScan()`, `markRunsStale()` | `http.ts`, `src/runtime/sourceLifecycle.ts`, `projectMove.ts` |
 | `src/audits/store.ts` | Plain-SQL chunked storage of a run's lists: `saveResult()`, `readRunList()`, `deleteRuns()`, `setRunsStale()` | `run.ts` |
 | `src/audits/waivers.ts` | `addWaiver()`, `removeWaiver()`, `listWaivers()`, `waiversFor()`, `fingerprint()` | `http.ts`, `run.ts` |
 | `src/audits/export.ts` | `exportRun()` to Markdown or CSV; `csvCell()` | `http.ts` `handleExport()` |
@@ -42,7 +42,7 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 **Evaluating one name** (`evaluate.ts`): the first rule whose scope covers the path decides (folder globs via `buildIgnoreMatcher()`, then extensions, then classes). `checkName()` reports `pattern`, `case`, `separator`, `padding`, `choice`, `chars`, `length` problems by re-matching with loosened rules (`Relax`). `rebuildName()` (`suggest.ts`) offers a name only when case, separators or padding fix it, and only if the result passes the whole rule.
 
 **The naming pass** (`pass.ts` `namingPass()`):
-1. Triggered after every reconcile by `src/runtime/index.ts` `checkNaming()` (changed files only, if the schema hash is the same; else all), after a schema save by `requestNamingPass()`, and after a project move.
+1. Triggered after every reconcile by `src/runtime/sourceLifecycle.ts` `checkNaming()` (changed files only, if the schema hash is the same; else all), after a schema save by `requestNamingPass()`, and after a project move.
 2. Runs as a job of kind `audit`, priority 2, in the job queue (`src/jobs/queue.ts`: limit 1, CPU job). One pass per source at a time.
 3. Reads `files` rows a page at a time with plain SQL and pauses between pages and every `CHECK_SLICE = 500` names.
 4. A cache key (sha1 of schema hash, class, path) skips files whose result is unchanged.
