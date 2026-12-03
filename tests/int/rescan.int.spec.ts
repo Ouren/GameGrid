@@ -161,18 +161,26 @@ describe('POST /runtime/sources/:id/rescan', () => {
     expect(s.analysisDone).toBe(s.analysisTotal)
   }, 240000)
 
-  /** Rescans, and returns the file ids of the analysis jobs queued (a watcher scan may add its own). */
-  async function analysisQueuedByARescan(): Promise<string[]> {
+  /**
+   * Rescans, and returns the file ids of the analysis jobs queued (a watcher scan may add its own). `change` runs after
+   * the spy is in place. With `owed`, it waits for a pass to be queued: the scan reports idle just before its pass is
+   * queued, so a slow machine can show idle with the pass still to come. A pass that must not happen can only be
+   * waited for in time.
+   */
+  async function analysisQueuedByARescan(opts: { change?: () => void; owed?: boolean } = {}): Promise<string[]> {
     const { getJobQueue } = await import('@/jobs')
     const spy = vi.spyOn(getJobQueue(), 'enqueue')
+    const queued = () => spy.mock.calls.filter(([kind]) => kind.startsWith('analysis')).map(([, o]) => o.key)
     try {
+      opts.change?.()
       const before = status().lastReconcile
       await post(sourceId)
       await waitFor(() => idle() && status().lastReconcile !== before, 'the rescan to finish')
+      if (opts.owed) await waitFor(() => queued().length > 0, 'the analysis the scan owes to be queued', 60_000)
       // A pass is queued just after the scan reports; give a wrong one time to show itself.
       await new Promise((r) => setTimeout(r, 1000))
       await waitFor(idle, 'analysis to finish')
-      return spy.mock.calls.filter(([kind]) => kind.startsWith('analysis')).map(([, o]) => o.key)
+      return queued()
     } finally {
       spy.mockRestore()
     }
@@ -201,10 +209,9 @@ describe('POST /runtime/sources/:id/rescan', () => {
 
   it('after a failed analysis, the next scan tries again even when nothing changed', async () => {
     const broken = path.join(root, 'broken.png')
-    fs.writeFileSync(broken, 'not a png')
-    expect((await analysisQueuedByARescan()).length).toBeGreaterThan(0) // the new file
+    expect((await analysisQueuedByARescan({ change: () => fs.writeFileSync(broken, 'not a png'), owed: true })).length).toBeGreaterThan(0) // the new file
     const rec = (await payload.find({ collection: 'files', where: { and: [{ sourceId: { equals: sourceId } }, { name: { equals: 'broken.png' } }] }, depth: 0 })).docs[0]!
-    expect([...new Set(await analysisQueuedByARescan())]).toEqual([String(rec.id)]) // it failed, so it alone is tried again
+    expect([...new Set(await analysisQueuedByARescan({ owed: true }))]).toEqual([String(rec.id)]) // it failed, so it alone is tried again
     fs.rmSync(broken)
     await analysisQueuedByARescan() // lets the removal settle: nothing is left to retry
     expect(await analysisQueuedByARescan()).toEqual([])
