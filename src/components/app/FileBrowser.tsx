@@ -15,6 +15,7 @@ import { SORT_KEYS } from '@/prefs/schema'
 
 import { browserInvalidate, browserQuery, browserTree } from './browserActions'
 import type { BrowserGroup, BrowserPage, BrowserQuery, TreeDir } from './browserActions'
+import { GridColumnHandle, useGridColumns } from './ColumnResizer'
 import { FilterBar } from './FilterBar'
 import { HighlightBadge } from './HighlightBadge'
 import { PublishBadge, ReviewBadge } from './ReviewBadge'
@@ -37,6 +38,9 @@ const PAGE = 60
 const SORT_LABELS: Record<(typeof SORT_KEYS)[number], string> = { name: 'Name', relPath: 'Path', size: 'Size', assetType: 'Type', mtimeMs: 'Modified' }
 const ROW_H = { compact: 28, comfortable: 36, spacious: 44 } as const
 const LIST_COLS = '24px 36px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(240px,3fr)'
+const LEAD_COLS = '24px 36px'
+/** The track list once the user has dragged a column edge: fr widths, none below 48px. */
+const listCols = (w: number[] | null) => (w ? `${LEAD_COLS} ${w.map((x) => `minmax(48px,${x.toFixed(1)}fr)`).join(' ')}` : LIST_COLS)
 /** Space at both sides of the header and every row, so checkboxes and group arrows do not touch the list's edge. */
 const EDGE = { paddingInline: 10, boxSizing: 'border-box' } as const
 const CHECK_STYLE: React.CSSProperties = { width: 20, height: 20, margin: 2, cursor: 'pointer' }
@@ -157,6 +161,9 @@ export function FileBrowser() {
   const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[]; gameMaker: boolean }>({ sources: [], dirs: [], gameMaker: false })
   const [error, setError] = useState(false)
   const [active, setActive] = useState(0)
+  const colW = useGridColumns('files-list', 5)
+  const headerRef = useRef<HTMLDivElement>(null)
+  const measureCols = () => [...(headerRef.current?.children ?? [])].slice(2).map((c) => c.getBoundingClientRect().width)
   const [, bump] = useReducer((n: number) => n + 1, 0)
 
   const pages = useRef(new Map<number, Row[]>())
@@ -432,7 +439,7 @@ export function FileBrowser() {
         data-testid="file-row"
         data-file-id={r.id}
         {...common}
-        style={{ ...EDGE, display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
+        style={{ ...EDGE, display: 'grid', gridTemplateColumns: listCols(colW.widths), gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
       >
         <span role="gridcell">
           <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
@@ -468,7 +475,7 @@ export function FileBrowser() {
   const listArea = (
     <div ref={sizeRef} style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       {fb.layout === 'list' ? (
-        <div role="toolbar" aria-label="Sort the list by column" data-testid="files-header" style={{ ...EDGE, display: 'grid', gridTemplateColumns: LIST_COLS, gap: 'var(--gg-gap)', alignItems: 'center', height: 32, overflow: 'hidden', scrollbarGutter: 'stable', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+        <div role="toolbar" aria-label="Sort the list by column" data-testid="files-header" ref={headerRef} style={{ ...EDGE, display: 'grid', gridTemplateColumns: listCols(colW.widths), gap: 'var(--gg-gap)', alignItems: 'center', height: 32, overflow: 'hidden', scrollbarGutter: 'stable', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
           <span />
           <span />
           {(
@@ -478,11 +485,11 @@ export function FileBrowser() {
               ['assetType', 'Type'],
               ['size', 'Size'],
             ] as const
-          ).map(([key, text]) => {
+          ).map(([key, text], col) => {
             const on = fb.sortKey === key
             return (
+              <div key={key} style={{ position: 'relative', minWidth: 0 }}>
               <button
-                key={key}
                 type="button"
                 data-testid={`sort-${key}`}
                 aria-label={`Sort by ${text}${on ? `, now ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}` : ''}`}
@@ -492,6 +499,8 @@ export function FileBrowser() {
                 {text}
                 {on ? <span aria-hidden="true">{fb.sortDir === 'asc' ? '\u25B2' : '\u25BC'}</span> : null}
               </button>
+              <GridColumnHandle index={col} label={text} measure={measureCols} widths={colW.widths} onPreview={colW.preview} onCommit={colW.commit} />
+              </div>
             )
           })}
           <span style={{ fontWeight: 600, fontSize: 13 }}>Review and tags</span>

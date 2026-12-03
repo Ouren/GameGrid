@@ -51,6 +51,7 @@ All notable changes to GameGrid. Dates are release dates.
 - Clearer empty states and table headers, plain tag chips, shortened source paths, and due dates that stand out.
 - Overview shows task counts as number tiles. Settings keeps its section list in view as you scroll, and no longer shows an internal profile number.
 - A page that doesn't exist now shows GameGrid's own Not found page.
+- Drag the edge of any table heading, or of the Files list header, to resize a column (arrow keys work too; double-click resets). Widths are kept with your profile.
 
 ## 1.0.0 (unreleased)
 
