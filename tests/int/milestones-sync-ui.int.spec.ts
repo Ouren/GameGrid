@@ -36,7 +36,7 @@ describe('where a milestone comes from', () => {
   })
 
   it('links to GitHub only for a plain owner/name and a real number', () => {
-    expect(remoteMilestoneUrl('studio/game', 3)).toBe('https://github.com/studio/game/milestone/3')
+    expect(remoteMilestoneUrl('example-owner/game', 3)).toBe('https://github.com/example-owner/game/milestone/3')
     for (const bad of ['studio', 'a/b/c', 'javascript:alert(1)//x', 'a b/c', '../x/y', '']) expect(remoteMilestoneUrl(bad, 3), bad).toBeNull()
     expect(remoteMilestoneUrl('studio/game', 0)).toBeNull()
   })
