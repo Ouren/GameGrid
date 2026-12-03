@@ -288,6 +288,55 @@ export function copyleftComponents(readme, versions, sources) {
   return found
 }
 
+/** The version of Electron the build uses: package.json pins it exactly. */
+export function electronVersion(root) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+  const v = pkg.devDependencies?.electron ?? pkg.dependencies?.electron
+  if (!/^\d+\.\d+\.\d+$/.test(v ?? '')) throw new Error(`package.json must pin electron to an exact version, not "${v}"`)
+  return v
+}
+
+/**
+ * The source of Electron's FFmpeg, from the source list: stops unless it is for the Electron version the build uses
+ * (an upgrade must update the list), and the pinned commit is named in the archive's file and address.
+ */
+export function electronSources(sources, version) {
+  const e = sources.electron
+  if (!e) throw new Error(`${SOURCES_FILE} has no "electron" section: the source of Electron's FFmpeg must be listed`)
+  if (e.version !== version) throw new Error(`${SOURCES_FILE} is for Electron ${e.version}, but package.json has ${version}: update its "electron" section`)
+  if (!/^[0-9a-f]{40}$/.test(e.ffmpegRevision ?? '') || !/^[0-9a-f]{64}$/.test(e.dllSha256 ?? '') || !/^\d+(\.\d+){3}$/.test(e.chromium ?? '')) {
+    throw new Error(`${SOURCES_FILE}: "electron" needs chromium, a 40-digit ffmpegRevision and a dllSha256`)
+  }
+  const ffmpeg = e.items?.find((i) => i.key === 'ffmpeg')
+  if (!ffmpeg || !ffmpeg.url.includes(e.ffmpegRevision) || !ffmpeg.file.includes(e.ffmpegRevision.slice(0, 12))) {
+    throw new Error(`${SOURCES_FILE}: the ffmpeg archive must be the commit ffmpegRevision names`)
+  }
+  for (const key of ['electron-patch', 'electron-args', 'electron-deps', 'chromium-deps']) {
+    if (!e.items.some((i) => i.key === key)) throw new Error(`${SOURCES_FILE}: "electron" lists no ${key} file`)
+  }
+  return e
+}
+
+/** The FFmpeg inside Electron: LGPL, shipped as the separate ffmpeg.dll that Electron builds. */
+function electronText(sources, version) {
+  const e = electronSources(sources, version)
+  return [
+    '#### FFmpeg inside Electron ####',
+    '',
+    `GameGrid ships the ffmpeg.dll of Electron ${e.version}, unchanged, as a separate shared library next to`,
+    `the executable (SHA-256 ${e.dllSha256}, the one in Electron's official win32-x64 download).`,
+    'FFmpeg as a whole is used under the GNU Lesser General Public License version 2.1 or later; its text is',
+    'in LICENSES.chromium.html in the same folder. You may replace ffmpeg.dll with your own build of the same',
+    'interface: the application loads it as a separate file.',
+    '',
+    `Source code. It is Chromium ${e.chromium}'s third_party/ffmpeg at commit ${e.ffmpegRevision}, with the`,
+    "patches and build settings that Electron applies to it. The source archive, those patches and settings,",
+    'and the files that name these versions are attached to the same GitHub Release as the GameGrid installer',
+    '(file, SHA-256):',
+    ...e.items.map((i) => `  ${i.file}  ${i.sha256 || '(checksum not recorded yet)'}`),
+  ].join('\n')
+}
+
 /** libvips and the libraries inside it: LGPL (which builds on the GPL) and MPL. */
 function libvipsText(sharp, sources) {
   const read = (name) => {
@@ -347,6 +396,9 @@ export function render(entries, root) {
   for (const sharp of entries.filter((e) => SHARP_BINARY.test(e.name))) {
     const sources = JSON.parse(fs.readFileSync(path.join(root, SOURCES_FILE), 'utf8'))
     out.push('', '', libvipsText(sharp, sources))
+  }
+  if (fs.existsSync(path.join(root, SOURCES_FILE))) {
+    out.push('', '', electronText(JSON.parse(fs.readFileSync(path.join(root, SOURCES_FILE), 'utf8')), electronVersion(root)))
   }
   out.push('', '', '#### Packages ####')
   for (const e of entries) out.push('', '', entryText(e))

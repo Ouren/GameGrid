@@ -27,6 +27,13 @@ describe('release notes', () => {
     expect(WARNING).toContain('SmartScreen')
   })
 
+  it('takes a patch or minor tag: the notes are the section of its own version', () => {
+    const log = ['## 1.0.1', '', 'Two fixes.', '', '## 1.0.0', '', 'The first release.'].join('\n')
+    expect(releaseNotes({ tag: 'v1.0.1', packageVersion: '1.0.1', changelog: log }).startsWith('Two fixes.')).toBe(true)
+    expect(() => releaseNotes({ tag: 'v1.0.1', packageVersion: '1.0.0', changelog: log })).toThrow('package.json has version 1.0.0')
+    expect(() => releaseNotes({ tag: 'v1.1.0', packageVersion: '1.1.0', changelog: log })).toThrow('no text under')
+  })
+
   it.each([
     [{ tag: 'main', packageVersion: '1.0.0', changelog }, 'not a version tag'],
     [{ tag: 'v1.0.0', packageVersion: '0.1.0', changelog }, 'package.json has version 0.1.0'],

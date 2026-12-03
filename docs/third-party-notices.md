@@ -86,5 +86,15 @@ These record what ships. They are not a licensing opinion; any decision is the o
   analysed for which codecs it contains.
 - The same tag has `build/args/ffmpeg.gn`, which configures an FFmpeg with `proprietary_codecs = false` and
   `ffmpeg_branding = "Chromium"`. Whether the release publishes that build as a download was not confirmed.
-- The sources the release attaches (`.github/lgpl-sources.json`) cover only the libraries inside sharp's libvips, not
-  FFmpeg or anything else of Electron's.
+- Electron patches its FFmpeg: `patches/ffmpeg` at that tag holds four cherry-picks and `link_with_loader_path.patch`.
+  So the corresponding source is Chromium's `third_party/ffmpeg` at its pinned commit **plus** those patches and the
+  build settings, not the upstream FFmpeg alone.
+- **The pin** (read from the files, 2026-12-02): Electron `v45.4.1`'s `DEPS` sets `chromium_version` to `156.0.8078.100`;
+  that Chromium's `DEPS` sets `ffmpeg_revision` to `9db86ce5b5b454dfc96c435f9f0723012980c37f` and takes
+  `src/third_party/ffmpeg` from it. `.github/lgpl-sources.json` ("electron") lists that archive, the five patches, the two
+  build-argument files and the two `DEPS` files, with checksums, and the release attaches them like the libvips sources.
+  The checksum of the ffmpeg archive is not recorded yet (googlesource generates it; run **verify LGPL sources** twice, check
+  that both runs agree, then record it). The release fails while it is empty.
+- A different Electron version in `package.json` stops the build and the release until that section is updated:
+  `scripts/third-party-notices.mjs` (`electronSources`) checks it. The notices name the version, the commit, every file's
+  checksum and the right to replace `ffmpeg.dll`.
