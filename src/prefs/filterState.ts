@@ -97,7 +97,8 @@ export const TASK_FIELD_LABEL: Record<TaskFilterField, string> = { status: 'Stat
 
 /** The server's own sort and group keys. */
 export const TASK_SORT_KEYS = TASK_SORTS
-export const TASK_GROUP_BYS = TASK_GROUPS
+/** The browser's group menu. The server also groups by `when` and `project` (My tasks); UX/UI adds them here with their labels. */
+export const TASK_GROUP_BYS = ['status', 'assignee', 'milestone', 'label', 'priority'] as const satisfies readonly (typeof TASK_GROUPS)[number][]
 export const TASK_BOARD_BYS = ['status', 'assignee', 'milestone'] as const
 
 export const taskViewSchema = z.strictObject({
@@ -109,6 +110,8 @@ export const taskViewSchema = z.strictObject({
   filters: taskFilterGroupSchema,
   groupBy: z.enum(TASK_GROUP_BYS).optional(),
   boardBy: z.enum(TASK_BOARD_BYS).optional(),
+  /** Every project (My tasks) rather than the current one. */
+  allProjects: z.literal(true).optional(),
 })
 export type TaskView = z.infer<typeof taskViewSchema>
 /** Both kinds are kept in one list: 50 in all, names unique within a kind. */

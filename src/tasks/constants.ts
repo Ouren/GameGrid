@@ -32,12 +32,22 @@ export const DUE_SOON_DAYS = 6
 export const MY_TASKS_PER_BUCKET = 20
 
 /** Sort keys of /runtime/tasks/query (`sort=key` ascending, `sort=-key` descending; default `-updated`). */
-export const TASK_SORTS = ['title', 'status', 'priority', 'due', 'milestone', 'updated', 'created', 'id'] as const
+export const TASK_SORTS = ['title', 'status', 'priority', 'due', 'milestone', 'project', 'updated', 'created', 'id'] as const
 export type TaskSort = (typeof TASK_SORTS)[number]
 
 /** Group keys of /runtime/tasks/query (`group=key`). */
-export const TASK_GROUPS = ['status', 'assignee', 'milestone', 'label', 'priority'] as const
+export const TASK_GROUPS = ['status', 'assignee', 'milestone', 'label', 'priority', 'when', 'project'] as const
 export type TaskGroupBy = (typeof TASK_GROUPS)[number]
+
+/** "Next 7 days" (My tasks' When group and the `next-7-days` due filter): tomorrow through today + 7. */
+export const NEXT_DAYS = 7
+
+/**
+ * The When groups, in order: each task falls in exactly one. Overdue is open work due before today;
+ * closed work due before today is `earlier`. Today, next 7 days and later hold any status.
+ */
+export const TASK_WHEN_KEYS = ['overdue', 'today', 'next-7-days', 'later', 'none', 'earlier'] as const
+export type TaskWhen = (typeof TASK_WHEN_KEYS)[number]
 
 export const MAX_QUERY_LIMIT = 200
 
