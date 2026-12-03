@@ -226,6 +226,15 @@ function syncedText(res: SyncAnswer, conn: TaskConnection): Msg {
   return { text: connectionStateText(conn).text, bad: true }
 }
 type SyncAnswer = { state: string; items: number; tasksChanged: number; error?: string } | null
+/** A connect's or a save's answer when it added repos: the read it ran at once. */
+type AddedAnswer = { connection: TaskConnection; added?: string[]; sync?: SyncAnswer | { state: 'error'; error: string } }
+
+/** What the read after a connect or a save said, after `saved`; null when it added no repo. */
+function readAfterSave(saved: string, doc: AddedAnswer): Msg {
+  if (!doc.added?.length) return null
+  const read = doc.sync && 'items' in doc.sync ? syncedText(doc.sync, doc.connection) : doc.sync === undefined ? null : { text: 'The new repos couldn’t be read. Each repo’s line says why; Sync now tries again.', bad: true }
+  return read ? { text: `${saved} ${read.text}`, bad: read.bad } : { text: saved, bad: false }
+}
 
 /**
  * Bring issues in as tasks: a count and a preview first, always (contract §4.5). `request` is the import
@@ -338,14 +347,14 @@ function ImportIssues({ conn, request, onImported }: { conn: TaskConnection; req
   )
 }
 
-function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange: (c: TaskConnection) => void; onGone: () => void }) {
+function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onChange: (c: TaskConnection) => void; onGone: () => void; note?: { msg: Msg; added: string[] } }) {
   const [editing, setEditing] = useState(false)
-  const [msg, setMsg] = useState<Msg>(null)
+  const [msg, setMsg] = useState<Msg>(note?.msg ?? null)
   const [syncing, setSyncing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [leaving, setLeaving] = useState(false)
   /** The repos the last save added: the import offer is for them first. */
-  const [added, setAdded] = useState<string[]>([])
+  const [added, setAdded] = useState<string[]>(note?.added ?? [])
   const [importRequest, setImportRequest] = useState<{ repo: string; seq: number } | null>(null)
   const offer = importOffer(conn.importable, added)
   /** After an import: the connection again, so the offer counts what is left. */
@@ -416,7 +425,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
       setSyncing(true)
       setMsg({ text: 'Saving, and reading the new repos from GitHub…', bad: false })
     }
-    const r = await apiSend<{ connection: TaskConnection; unlinked: number; added?: string[]; sync?: SyncAnswer | { state: 'error'; error: string } }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { repos }, 'Could not save the repos.')
+    const r = await apiSend<AddedAnswer & { unlinked: number }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { repos }, 'Could not save the repos.')
     setSyncing(false)
     if (!r.ok) {
       setMsg(null)
@@ -426,10 +435,8 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
     setEditing(false)
     setAdded(r.doc.added ?? [])
     const saved = r.doc.unlinked ? `Repos saved. ${r.doc.unlinked} task${r.doc.unlinked === 1 ? ' was' : 's were'} unlinked and kept as local tasks.` : 'Repos saved.'
-    if (!r.doc.added?.length) return setMsg({ text: saved, bad: false })
-    void refreshGithubStatus()
-    const read = r.doc.sync && 'items' in r.doc.sync ? syncedText(r.doc.sync, r.doc.connection) : r.doc.sync === undefined ? null : { text: 'The new repos couldn’t be read. Each repo’s line says why; Sync now tries again.', bad: true }
-    setMsg(read ? { text: `${saved} ${read.text}`, bad: read.bad } : { text: saved, bad: false })
+    if (r.doc.added?.length) void refreshGithubStatus()
+    setMsg(readAfterSave(saved, r.doc) ?? { text: saved, bad: false })
   }
 
   const disconnect = async () => {
@@ -549,6 +556,8 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
   const [conn, setConn] = useState<TaskConnection | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
+  /** What the read that connecting ran said, for the connection's message. */
+  const [connectNote, setConnectNote] = useState<{ msg: Msg; added: string[] } | undefined>(undefined)
   const connectButton = useReturnFocus(connecting)
   // After a connect or a disconnect the button that was pressed is gone: the focus goes to the heading.
   const heading = useRef<HTMLHeadingElement>(null)
@@ -597,7 +606,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
               {sourcesLine(status).text} The GitHub account is above.
             </Alert>
           ) : null}
-          <Connected conn={conn} onChange={setConn} onGone={() => (setConn(null), focusHeading())} />
+          <Connected conn={conn} note={connectNote} onChange={setConn} onGone={() => (setConn(null), setConnectNote(undefined), focusHeading())} />
         </>
       ) : failed || !status ? (
         failed ? (
@@ -625,9 +634,12 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
           saveLabel="Connect"
           onCancel={() => setConnecting(false)}
           onSave={async (repos) => {
-            const r = await apiSend<{ connection: TaskConnection }>('/runtime/task-connections', 'POST', { project: projectId, accountId: DEFAULT_ACCOUNT_ID, repos }, 'Could not connect.')
+            // Connecting reads the repos at once (the request waits for it); nothing is imported by itself.
+            const r = await apiSend<AddedAnswer>('/runtime/task-connections', 'POST', { project: projectId, accountId: DEFAULT_ACCOUNT_ID, repos }, 'Could not connect.')
             // Shown inside the picker, which stays usable: Connect again is the retry.
             if (!r.ok) return r.error
+            if (r.doc.added?.length) void refreshGithubStatus()
+            setConnectNote({ msg: readAfterSave('Connected.', r.doc), added: r.doc.added ?? [] })
             setConn(r.doc.connection)
             setConnecting(false)
             focusHeading()

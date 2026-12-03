@@ -169,12 +169,14 @@ test('connects the project through the repo picker, syncs, and matches a GitHub 
   await expect(section.getByTestId('tgh-heading')).toBeFocused() // the Connect button is gone
   await page.unroute('**/runtime/task-connections')
 
-  // Not read yet: the repo's own line says so, with Sync now beside it.
-  await expect(section.getByTestId('tgh-repo-unread')).toContainText('Not read yet')
-  await expect(section.getByRole('button', { name: `Sync now to read ${REPO}` })).toBeVisible()
-  await section.getByTestId('tgh-sync-now').click()
-  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced: 5 issues read')
+  // Connecting read the repo at once: the answer says what came in, the repo's line when, and the
+  // issues are offered for import, never imported by themselves.
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Connected. Synced: 5 issues read')
   await expect(section.getByTestId('tgh-repo-synced')).toContainText('Last synced')
+  await expect(section.getByTestId('tgh-repo-unread')).toHaveCount(0)
+  await expect(section.getByTestId('tgh-import-offer')).toContainText('issues as tasks')
+  await section.getByTestId('tgh-sync-now').click()
+  await expect(section.getByTestId('tgh-msg-ok')).toContainText('Synced:')
 
   await section.getByTestId('tgh-login-add').click()
   await section.getByTestId('tgh-login').fill('e2e-dev')

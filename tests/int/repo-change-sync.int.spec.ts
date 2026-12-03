@@ -42,8 +42,8 @@ describe('changing a connection’s repositories', () => {
   const connect = async (broker: FakeGithubBroker, name: string, repos: { fullName: string; repoId: number }[]) => {
     RT.setTaskSyncRuntime({ provider: P.createGithubProvider({ broker }), accounts: () => broker.accounts() })
     const project = (await payload.create({ collection: 'projects', data: { name: `${name}-${Date.now()}` }, depth: 0 } as never)) as unknown as Doc
-    const id = (await out(await H.handleCreateConnection(payload, send('POST', '/runtime/task-connections', { project: project.id, accountId: ACC, repos })))).json.connection.id as number
-    return { project, id }
+    const created = (await out(await H.handleCreateConnection(payload, send('POST', '/runtime/task-connections', { project: project.id, accountId: ACC, repos })))).json
+    return { project, id: created.connection.id as number, created }
   }
   const syncNow = async (id: number) => out(await H.handleSyncNow(payload, String(id), send('POST', `/runtime/task-connections/${id}/sync`)))
   const importDry = async (id: number, filter: Record<string, unknown> = {}) =>
@@ -59,8 +59,12 @@ describe('changing a connection’s repositories', () => {
       { number: 1, title: 'New bug', updated_at: at(2) },
       { number: 2, title: 'New feature', updated_at: at(3), state: 'closed' },
     ])
-    const { project, id } = await connect(broker, 'repo-change', [{ fullName: 'studio/old-game', repoId: 701 }])
-    await syncNow(id)
+    const { project, id, created } = await connect(broker, 'repo-change', [{ fullName: 'studio/old-game', repoId: 701 }])
+    // Connecting adds the repo: it is read at once, and its issue is offered, not imported.
+    expect(created.added).toEqual(['studio/old-game'])
+    expect(created.sync).toMatchObject({ state: 'idle', items: 1 })
+    expect(created.connection.importable).toEqual({ count: 1, capped: false, byRepo: { 'studio/old-game': 1 } })
+    expect(await all('tasks', { project: { equals: project.id } })).toHaveLength(0)
     await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: {}, dryRun: false }))
     const oldTask = (await all('tasks', { project: { equals: project.id } }))[0]!
     expect(oldTask.title).toBe('Old bug')

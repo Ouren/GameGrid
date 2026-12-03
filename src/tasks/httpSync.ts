@@ -165,7 +165,10 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
       data: { project, provider: 'github', accountId: account.accountId, ...(account.userId !== undefined ? { accountUserId: account.userId } : {}), repos } as never,
       depth: 0,
     })) as unknown as Doc
-    return json({ connection: await connectionOut(payload, created) }, 201)
+    // Connecting adds repos: they are read at once, as a save that adds repos is, and nothing is imported by itself.
+    const added = repos.map((r) => r.fullName)
+    const sync = added.length ? await syncAfterSave(payload, created.id) : undefined
+    return json({ connection: await connectionOut(payload, await connection(payload, created.id)), ...(added.length ? { added, sync } : {}) }, 201)
   })
 }
 

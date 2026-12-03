@@ -24,7 +24,7 @@ Setup: [register your App and sign in](github-sign-in.md), then [connect your re
 - On a linked task, the title, description, open or closed state and matched assignees come from GitHub.
 - Mention **`GGT-42`** in a commit to link it to GameGrid task 42; `GG-42` keeps meaning *version* 42. A linked task also lists pull requests and commits that mention its issue.
 - GameGrid looks for changes about every 5 minutes while it is open (less often if GitHub's limits run low), or when you click **Sync now**.
-- **Change repos:** a repository you add is read at once, open and closed issues alike. Its issues don't become tasks by themselves: **Import N issues as tasks** appears beside **Sync now** whenever issues read from GitHub aren't tasks yet, and opens the import with a preview. A repository you remove takes its links with it, after a warning: its tasks stay, as local tasks, with a note in their history.
+- **Connect** and **Change repos:** a repository you add is read at once, open and closed issues alike. Its issues don't become tasks by themselves: **Import N issues as tasks** appears beside **Sync now** whenever issues read from GitHub aren't tasks yet, and opens the import with a preview. A repository you remove takes its links with it, after a warning: its tasks stay, as local tasks, with a note in their history.
 - Each repository says when it was last synced, or why its last sync failed, in words. One not read yet says **Not read yet**, with **Sync now** beside it.
 - If an issue is deleted, moved or no longer visible to you, the task stays, marked "missing on GitHub". Unlinking changes nothing on GitHub.
 - Issue text is rebuilt from a short list of allowed formatting and never inserted as web page code. Pictures aren't loaded.
