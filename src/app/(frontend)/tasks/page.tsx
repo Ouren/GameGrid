@@ -19,7 +19,7 @@ export default async function TasksPage() {
   return (
     <>
       <PageHeader icon="tasks" title="Tasks" hint="Plan and track the work in the current project, as a list or a board." />
-      <NewTask projectId={projectId} assets={options.assets.map((a) => ({ id: a.id, label: a.name }))} versions={options.versions.map((v) => ({ id: v.id, label: v.name }))} defs={defs} />
+      <NewTask projectId={projectId} assets={options.assets.map((a) => ({ id: a.id, label: a.name }))} versions={options.versions.map((v) => ({ id: v.id, label: v.name }))} profiles={options.profiles.map((p) => ({ id: p.id, label: p.name }))} milestones={options.milestones.map((m) => ({ id: m.id, label: m.name }))} labels={options.labels.map((l) => ({ id: l.id, label: l.name, color: l.color }))} defs={defs} />
       <Suspense fallback={null}>
         <TaskBrowser key={projectId} projectId={projectId} options={options} />
       </Suspense>

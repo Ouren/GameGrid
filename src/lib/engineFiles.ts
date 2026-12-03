@@ -1,0 +1,103 @@
+/**
+ * Files a game engine writes by itself (import records, uid sidecars, editor caches). The Files list,
+ * its counts and search, the Overview, Recent changes and audits leave them out by default; a profile
+ * switch ("Show engine files") brings them back. Hidden, not dropped: they stay indexed and tracked.
+ *
+ * This is the ONE place the rules live. Pure: names and locations only, no file is opened or parsed.
+ * A rule applies only to files inside an engine's project folder, found by that engine's marker file
+ * above them, so an unrelated `.meta` or `Library/` folder elsewhere is never touched.
+ *
+ * Already out of the index by default (src/storage/ignore.ts DEFAULT_IGNORE), so not repeated here:
+ * `.godot/`, `.import/`, and Unreal's `Intermediate/`, `Saved/`, `DerivedDataCache/`, `Binaries/`.
+ * GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache), so
+ * it has no rule. Content files (scenes, resources, assets, prefabs) are never listed here.
+ */
+
+export type EngineName = 'godot' | 'unity'
+
+export interface EngineFileRule {
+  id: string
+  engine: EngineName
+  /** One line for the docs and the tooltip: why this file is not the user's content. */
+  why: string
+  /** `rel` is the path inside the project folder, forward slashes, original case. */
+  test(rel: string): boolean
+}
+
+const lastDot = (name: string) => name.slice(name.lastIndexOf('.')).toLowerCase()
+const baseName = (rel: string) => rel.slice(rel.lastIndexOf('/') + 1)
+const firstSegment = (rel: string) => {
+  const i = rel.indexOf('/')
+  return i < 0 ? '' : rel.slice(0, i).toLowerCase()
+}
+
+export const ENGINE_FILE_RULES: readonly EngineFileRule[] = [
+  { id: 'godot-import', engine: 'godot', why: 'Godot writes a .import record beside every imported file', test: (rel) => lastDot(baseName(rel)) === '.import' },
+  { id: 'godot-uid', engine: 'godot', why: 'Godot writes a .uid sidecar that holds a resource id', test: (rel) => lastDot(baseName(rel)) === '.uid' },
+  { id: 'unity-meta', engine: 'unity', why: 'Unity writes a .meta file (guid and import settings) beside every asset', test: (rel) => lastDot(baseName(rel)) === '.meta' && ['assets', 'packages'].includes(firstSegment(rel)) },
+  { id: 'unity-library', engine: 'unity', why: 'Unity Library/ is the import cache', test: (rel) => firstSegment(rel) === 'library' },
+  { id: 'unity-temp', engine: 'unity', why: 'Unity Temp/ is a scratch folder', test: (rel) => firstSegment(rel) === 'temp' },
+  { id: 'unity-obj', engine: 'unity', why: 'Unity obj/ is C# build output', test: (rel) => firstSegment(rel) === 'obj' },
+]
+
+const UNITY_MARKER = 'projectsettings/projectversion.txt'
+
+/** Lower-case marker file names, for a query that finds the markers without reading every row. */
+export const MARKER_NAMES = ['project.godot', 'projectversion.txt'] as const
+
+/** The project folder a marker file stands in, or null when the file is not a marker. */
+export function engineMarker(relPath: string): { engine: EngineName; dir: string } | null {
+  const lower = relPath.toLowerCase()
+  if (baseName(lower) === 'project.godot') return { engine: 'godot', dir: relPath.slice(0, Math.max(0, relPath.length - 'project.godot'.length - 1)) }
+  if (lower === UNITY_MARKER || lower.endsWith(`/${UNITY_MARKER}`)) return { engine: 'unity', dir: relPath.slice(0, Math.max(0, relPath.length - UNITY_MARKER.length - 1)) }
+  return null
+}
+
+export interface EngineFileReason {
+  engine: EngineName
+  rule: string
+  why: string
+}
+
+export interface EngineClassifier {
+  /** Why the file is an engine file, or null (user content, or no engine project above it). */
+  reasonFor(sourceId: string, relPath: string): EngineFileReason | null
+  /** False when no source has an engine project folder: then nothing needs classifying. */
+  readonly any: boolean
+}
+
+/** The files given must include the marker files; every other file in the list is ignored here. */
+export function createEngineClassifier(files: Iterable<{ sourceId: string; relPath: string }>): EngineClassifier {
+  // sourceId -> project folder (lower case; '' = the source root) -> engines
+  const roots = new Map<string, Map<string, Set<EngineName>>>()
+  for (const f of files) {
+    const m = engineMarker(f.relPath)
+    if (!m) continue
+    let dirs = roots.get(f.sourceId)
+    if (!dirs) roots.set(f.sourceId, (dirs = new Map()))
+    const key = m.dir.toLowerCase()
+    const engines = dirs.get(key)
+    if (engines) engines.add(m.engine)
+    else dirs.set(key, new Set([m.engine]))
+  }
+  return {
+    any: roots.size > 0,
+    reasonFor(sourceId, relPath) {
+      const dirs = roots.get(sourceId)
+      if (!dirs) return null
+      const lower = relPath.toLowerCase()
+      // Walk up from the file's own folder to the source root; every project folder on the way counts.
+      let end = lower.lastIndexOf('/')
+      for (;;) {
+        const dir = end < 0 ? '' : lower.slice(0, end)
+        const engines = dirs.get(dir)
+        if (engines) {
+          const rel = dir ? relPath.slice(dir.length + 1) : relPath
+          for (const rule of ENGINE_FILE_RULES) if (engines.has(rule.engine) && rule.test(rel)) return { engine: rule.engine, rule: rule.id, why: rule.why }
+        }
+        if (end < 0) return null
+        end = end === 0 ? -1 : lower.lastIndexOf('/', end - 1)
+      }
+    },
+  }
+}

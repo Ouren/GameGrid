@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { isAppOrigin } from '../../electron/origin'
+import { isAppOrigin, mayArmSend } from '../../electron/origin'
 
 const BASE = 'http://127.0.0.1:5123'
 
@@ -65,5 +65,28 @@ describe('isAppOrigin', () => {
   it('refuses everything while there is no server base', () => {
     expect(isAppOrigin(`${BASE}/`, '')).toBe(false)
     expect(isAppOrigin('', '')).toBe(false)
+  })
+})
+
+describe('mayArmSend', () => {
+  const page = { isAppWindow: true, isMainFrame: true, url: `${BASE}/tasks/3` }
+
+  it('lets the GameGrid window’s own main frame arm', () => {
+    expect(mayArmSend(page, BASE)).toBe(true)
+  })
+
+  it.each([
+    ['another window', { ...page, isAppWindow: false }],
+    ['an iframe in the page', { ...page, isMainFrame: false }],
+    ['a page of another origin', { ...page, url: 'http://127.0.0.1:9999/tasks/3' }],
+    ['a page of another host', { ...page, url: 'https://example.test/' }],
+    ['a URL that only starts like ours', { ...page, url: `${BASE}@evil.host/` }],
+    ['no page at all', { ...page, url: '' }],
+  ])('refuses %s', (_name, sender) => {
+    expect(mayArmSend(sender, BASE)).toBe(false)
+  })
+
+  it('refuses while there is no server base', () => {
+    expect(mayArmSend(page, '')).toBe(false)
   })
 })

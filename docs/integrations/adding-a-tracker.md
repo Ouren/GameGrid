@@ -10,17 +10,19 @@ Both live in `src/tasks/providers/types.ts`. The sync engine (`src/tasks/sync/en
 - `changes(accountId, repo, cursor)`: everything changed since the cursor, oldest first, in pages.
 - `get(accountId, repo, number)`: one item, plus its fields exactly as the tracker returned them (`raw`), which a write compares against.
 - `listRepos`, `resolveRepo`: the containers the account can reach, and renames.
-- Optional, for writes: `repoInfo` (who can see a container, whether the person can push), `assignees` (who can be assigned), `appCanWriteIssues` (whether the app's own permission allows writes).
+- Optional, for writes: `repoInfo` (who can see a container, whether the person can push), `assignees` (who can be assigned), `appCanWriteIssues` (whether the app's own permission allows writes), `milestones` (to send a milestone by title).
+- Optional, for custom fields: `issueFieldDefs` (the tracker's field definitions: id, name, type, options) and `issueFieldValues` (one item's values). Without them, priority, dates, effort, the stage and the asset name stay local.
 
-**`TaskWriter`: writes.** Every write is one call that waits for the person's confirmation and answers one of four outcomes:
+**`TaskWriter`: writes.** A linked task's fields are edited locally and synced by state ([github-hybrid-tasks.md](github-hybrid-tasks.md)); the writer only sends what the person pressed Send for. Every write is one call that waits for the person's confirmation and answers one of four outcomes:
 - `saved`: written; with the value it replaced (for the change log).
 - `conflict`: the tracker's value is no longer the one the person edited from; nothing written.
 - `not_sent`: nothing written, with one reason from a closed list (offline, signed out, cancelled, expired, no permission, …).
 - `unknown`: the answer was lost; it may or may not have been written.
 
 Its methods:
-- `save(target, edit, raw)`: one field (title, description, state, one label, one assignee).
-- `create(target, fields)`: a new item from a task (title, description, assignees). A create answers `saved` with the new item's number.
+- `send(target, changes, raw)`: every unsent change of one item, in one confirmation (`TrackerChanges`: title, description, state, a milestone the tracker has, labels and assignees to add and remove, custom field values).
+- `create(target, fields)`: a new item from a task (title, description, assignees, labels, custom field values). A create answers `saved` with the new item's number.
+- `customFields`: whether `send` and `create` may carry custom field values. Off until the tracker's writes of them are proven; the fields are then held, never sent by surprise.
 - `requestGrant(accountId, containerIds)` and `revoke(accountId, containerId?)`: the person's permission to write, given in main's window.
 - `issueUrl(container, number?)`: a link to an item, or to the container's list of items (shown when a create may already exist).
 

@@ -15,8 +15,8 @@ import { createWorkerContentCheck } from '@/desktop/githubContentCheck'
 import type { WriteRequest } from '@/github/writeOps'
 
 const cp = (...codes: number[]) => String.fromCodePoint(...codes)
-const body = (text: string): WriteRequest => ({ accountId: 'a', op: 'issue.setBody', args: { repoId: 1, number: 2, body: text }, expected: { body: '' } }) as WriteRequest
-const titled = (title: string): WriteRequest => ({ accountId: 'a', op: 'issue.setTitle', args: { repoId: 1, number: 2, title }, expected: { title: 'x' } }) as WriteRequest
+const body = (text: string): WriteRequest => ({ accountId: 'a', op: 'issue.update', args: { repoId: 1, number: 2, body: text, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, expected: { snapshot: { body: '' } } }) as WriteRequest
+const titled = (title: string): WriteRequest => ({ accountId: 'a', op: 'issue.update', args: { repoId: 1, number: 2, title, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, expected: { snapshot: { title: 'x' } } }) as WriteRequest
 const warningsFor = (text: string) => {
   const out = checkContent(body(text))
   if (!out.ok) throw new Error('refused')
@@ -54,7 +54,7 @@ describe('refused', () => {
   it('hidden characters in a title, a label and every part of a new issue', () => {
     const hidden = `a${cp(0xe0041)}`
     expect(checkContent(titled(hidden))).toEqual({ ok: false })
-    expect(checkContent({ accountId: 'a', op: 'issue.labels.add', args: { repoId: 1, number: 2, label: hidden }, expected: { labels: [] } } as WriteRequest)).toEqual({ ok: false })
+    expect(checkContent({ accountId: 'a', op: 'issue.update', args: { repoId: 1, number: 2, labelsAdd: [hidden], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }, expected: { snapshot: { labels: [] } } } as WriteRequest)).toEqual({ ok: false })
     for (const part of [{ title: hidden }, { body: '<b>x</b>' }, { labels: [hidden] }]) {
       const args = { repoId: 1, title: 't', body: '', labels: [], assignees: [], ...part }
       expect(checkContent({ accountId: 'a', op: 'issue.create', args, expected: null } as WriteRequest)).toEqual({ ok: false })

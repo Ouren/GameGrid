@@ -12,6 +12,7 @@ import net from 'node:net'
 import path from 'node:path'
 
 import { createAccountStore } from '../src/desktop/githubAccountStore'
+import { ISSUE_FIELD_WRITES_ENV, issueFieldWritesOn } from '../src/desktop/fieldWrites'
 import { createGithubBroker, type MainGithubBroker } from '../src/desktop/githubBroker'
 import type { GithubWriter } from '../src/desktop/githubWrites'
 import { createInputRecency } from '../src/desktop/inputRecency'
@@ -22,7 +23,7 @@ import { SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import { createGithubWriting } from './githubWriting'
 import { isOpenable } from './openable'
-import { isAppOrigin } from './origin'
+import { isAppOrigin, mayArmSend } from './origin'
 import { plainText } from './plainLog'
 import { stopServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
@@ -82,14 +83,18 @@ function githubBroker(): MainGithubBroker {
     broker: github,
     userData,
     e2e: process.env.GG_E2E === '1',
+    fieldWrites: issueFieldWrites,
     appWindow: () => appWindow,
     inputRecently: input.recent,
+    takeInput: input.take,
     icon: APP_ICON,
     devTools: !app.isPackaged,
   })
   return github
 }
 let githubWriter: GithubWriter | undefined
+/** Whether GitHub Issue Field values are sent: main's own environment, read once (src/desktop/fieldWrites.ts). */
+const issueFieldWrites = issueFieldWritesOn(process.env)
 /** The GameGrid window: GitHub's confirmation windows belong to it, and only input in it counts. */
 let appWindow: BrowserWindow | undefined
 const input = createInputRecency()
@@ -171,6 +176,8 @@ async function startServer(): Promise<string> {
       GG_AUTOSTART: '1',
       // Worker-thread bundles (FBX scan) built by scripts/prepare-standalone.mjs.
       GG_WORKER_DIR: path.join(dir, 'workers'),
+      // Main's decision, always set: whatever the shell held, the server follows main.
+      [ISSUE_FIELD_WRITES_ENV]: issueFieldWrites ? '1' : '0',
       NEXT_TELEMETRY_DISABLED: '1',
     },
   })
@@ -461,8 +468,15 @@ function createWindow(base: string): void {
   if (app.isPackaged) addWindowKeys(win)
   appWindow = win
   win.webContents.on('input-event', (_event, e) => input.saw(e.type))
+  // A Send click's arm does not outlive the page it was made on, or the window.
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) githubWriter?.disarm()
+  })
   // Closing this window quits. "window-all-closed" alone never fires while the hidden poster window is open.
-  win.on('closed', () => app.quit())
+  win.on('closed', () => {
+    githubWriter?.disarm()
+    app.quit()
+  })
   // Keep the window on the local server; open anything else in the user's browser.
   win.webContents.on('will-navigate', (e, url) => {
     if (!isAppOrigin(url, base)) {
@@ -546,6 +560,14 @@ if (!app.requestSingleInstanceLock()) {
     }
     const err = await shell.openPath(dir)
     return err ? { ok: false, reason: 'no-app' } : { ok: true }
+  })
+
+  // The Send / Create click arms the next GitHub write before its own save and the server's reads, which can outlast
+  // the 2 s a click counts for. Only the app's own page, in its main frame, and only for real input (src/desktop/githubWrites.ts arm()).
+  ipcMain.handle('gamegrid:arm-github-send', (event) => {
+    const from = { isAppWindow: BrowserWindow.fromWebContents(event.sender) === appWindow && appWindow !== undefined, isMainFrame: event.senderFrame === event.sender.mainFrame, url: event.senderFrame?.url ?? '' }
+    if (!mayArmSend(from, serverBase)) return { ok: false, reason: 'no-input' }
+    return githubWriter?.arm() ?? { ok: true }
   })
 
   // The GitHub App's client id decides where sign-ins go, so a page can only ask: this process

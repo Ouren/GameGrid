@@ -89,6 +89,27 @@ export function defaultViewport(): ViewportPrefs {
   }
 }
 
+/**
+ * The controls in the 3D viewer's Lighting and Camera and tone panel, and nothing else: not the view
+ * mode, grid, axes, background or speeds. Their defaults come from `defaultViewport()`, so there is one
+ * list of values, shared with Settings > 3D viewport.
+ */
+export function panelControls(p: ViewportPrefs): Pick<ViewportPrefs, 'lighting' | 'exposure' | 'fov' | 'toneMapping'> {
+  return { lighting: { ...p.lighting }, exposure: p.exposure, fov: p.fov, toneMapping: p.toneMapping }
+}
+
+/** `prefs` with the panel's controls back at their defaults and everything else as it was. */
+export function resetPanelControls(prefs: ViewportPrefs): ViewportPrefs {
+  return { ...prefs, ...panelControls(defaultViewport()) }
+}
+
+/** True when every control in the panel is already at its default. */
+export function panelIsDefault(prefs: ViewportPrefs): boolean {
+  const a = panelControls(prefs)
+  const d = panelControls(defaultViewport())
+  return a.exposure === d.exposure && a.fov === d.fov && a.toneMapping === d.toneMapping && (Object.keys(d.lighting) as (keyof ViewportPrefs['lighting'])[]).every((k) => a.lighting[k] === d.lighting[k])
+}
+
 const asObj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 
 /** Keeps `raw[key]` when it passes `schema`, else the default. */

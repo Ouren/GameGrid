@@ -12,6 +12,8 @@ import { getPayload } from 'payload'
 
 import config from '@/payload.config'
 
+import { fieldDefsOf } from '@/tasks/sync/hybrid'
+
 import { explain } from './serverHelpers'
 import type { FieldErrors } from './serverHelpers'
 
@@ -49,6 +51,34 @@ export async function updateAsset(id: number, input: { name: string; assetType: 
   } catch (e) {
     const x = explain(e, 'Could not save the asset.')
     return bad(x.error, x.fieldErrors)
+  }
+}
+
+/** What renaming this asset touches, counted: the tasks that use it, those linked to GitHub, its versions. */
+export async function assetRenameFacts(id: number): Promise<{ tasks: number; linked: number; linkedNoField: number; versions: number } | null> {
+  const aid = asId(id)
+  if (aid === null) return null
+  try {
+    const payload = await getPayload({ config: await config })
+    const [tasks, links, versions] = await Promise.all([
+      payload.count({ collection: 'tasks', where: { asset: { equals: aid } } }),
+      payload.find({ collection: 'task-links', where: { 'task.asset': { equals: aid } }, limit: 0, pagination: false, depth: 0, select: { connection: true } }),
+      payload.count({ collection: 'versions', where: { asset: { equals: aid } } }),
+    ])
+    // A linked task's Asset goes to GitHub only where the connection has an Asset field of a type GameGrid can send to.
+    const connectionOf = (l: { connection?: unknown }) => Number(typeof l.connection === 'object' && l.connection ? (l.connection as { id: number }).id : l.connection)
+    const connectionIds = [...new Set(links.docs.map(connectionOf).filter((n) => Number.isInteger(n) && n > 0))]
+    const connections = connectionIds.length ? (await payload.find({ collection: 'task-connections', where: { id: { in: connectionIds } }, limit: 0, pagination: false, depth: 0 })).docs : []
+    const hasField = new Map(connections.map((c) => [Number(c.id), Boolean(fieldDefsOf(c as unknown as Record<string, unknown>).defs.asset)]))
+    let linked = 0
+    let linkedNoField = 0
+    for (const l of links.docs) {
+      if (hasField.get(connectionOf(l))) linked += 1
+      else linkedNoField += 1
+    }
+    return { tasks: tasks.totalDocs, linked, linkedNoField, versions: versions.totalDocs }
+  } catch {
+    return null
   }
 }
 

@@ -14,7 +14,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { addFolder, ensureProfile, launchApp, setWindowWidth, waitSettled } from '../helpers/e2eApp'
+import { addFolder, currentProfileName, ensureProfile, launchApp, setWindowWidth, switchProfile, waitSettled } from '../helpers/e2eApp'
 import { writePreviewProject } from '../helpers/fixturesPreview'
 import { createVersion, fileByPath } from '../helpers/reviewApi'
 
@@ -136,7 +136,7 @@ async function relaunch() {
 }
 
 async function currentProfile() {
-  return page.getByTestId('profile-select').locator('option:checked').innerText().catch(() => '')
+  return currentProfileName(page)
 }
 
 test.beforeAll(async () => {
@@ -395,7 +395,7 @@ test.describe('4. reset layout', () => {
 
 test.describe('5. sizes are kept per profile', () => {
   async function switchTo(name: string) {
-    await page.getByTestId('profile-select').selectOption({ label: name })
+    await switchProfile(page, name)
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe(name)
   }
 

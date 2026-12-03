@@ -26,8 +26,10 @@ export function sinceIso(since: SinceChoice, from: string, now: number): string 
   return null
 }
 
-export function recentUrl(f: RecentFilters, now: number): string {
+/** `hideEngine` asks the route to leave out files an engine writes by itself (.import, .uid ...). */
+export function recentUrl(f: RecentFilters, now: number, hideEngine = false): string {
   const q = new URLSearchParams({ limit: '50' })
+  if (hideEngine) q.set('engine', 'hide')
   if (f.source) q.set('source', f.source)
   if (f.type) q.set('type', f.type)
   const since = sinceIso(f.since, f.from, now)

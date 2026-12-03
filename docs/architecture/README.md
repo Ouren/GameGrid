@@ -26,6 +26,7 @@ Scope is in [../context.md](../context.md). Current release, blockers and what w
 |---|---|
 | [storage.md](storage.md) | `src/storage/`: the only code that touches the filesystem; read-only folder sources, cache, app data |
 | [indexer.md](indexer.md) | `src/indexer/`: walking, hashing, rename and move detection, reconcile |
+| [engine-files.md](engine-files.md) | `src/lib/engineFiles.ts`, `src/model/engineFiles.ts`: engine-written files (`.import`, `.uid`, Unity `.meta`) hidden from lists, counts, Recent changes and audits, not dropped |
 | [jobs.md](jobs.md) | `src/jobs/`: the job queue, worker threads, offload helpers, the git reader process |
 
 ## Analysis and preview

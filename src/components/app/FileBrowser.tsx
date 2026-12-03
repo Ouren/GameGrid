@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Group, NativeSelect, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
+import { Button, Checkbox, Group, NativeSelect, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { useDebouncedValue, useElementSize } from '@mantine/hooks'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import Link from 'next/link'
@@ -19,6 +19,8 @@ import { FilterBar } from './FilterBar'
 import { HighlightBadge } from './HighlightBadge'
 import { PublishBadge, ReviewBadge } from './ReviewBadge'
 import { SavedViews } from './SavedViews'
+import { useListMemory } from './BackLink'
+import { consumeRestore, rememberList } from './listMemory'
 import { SelectionBar } from './SelectionBar'
 import { SplitPane } from './SplitPane'
 import { TypeIcon } from './TypeIcon'
@@ -126,8 +128,31 @@ export function FileBrowser() {
   }
   const setGroup = (g: FilterGroup) => urlWith((p) => { writeFilter(p, g); p.delete('view') })
   const [dq] = useDebouncedValue(q, 250)
+  // What the list showed last is remembered for this window: Back to files and the sidebar's link return to it.
+  const { scope } = useListMemory('/files')
+  // The search text is part of the URL too (replace, not a new history entry), so a reload, a link and the memory keep it.
+  const lastUrlQ = useRef(sp.get('q') ?? '')
+  useEffect(() => {
+    const inUrl = sp.get('q') ?? ''
+    if (inUrl !== lastUrlQ.current) {
+      // Changed by the URL itself (Back, a link): the box follows it.
+      lastUrlQ.current = inUrl
+      setQ(inUrl)
+      return
+    }
+    if (dq === inUrl) return
+    lastUrlQ.current = dq
+    urlWith((p) => {
+      if (dq) p.set('q', dq)
+      else p.delete('q')
+      p.delete('view')
+    })
+    // urlWith changes with the URL; this runs when the typed text settles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dq, sp])
 
   const [total, setTotal] = useState<number | null>(null)
+  const [engineHidden, setEngineHidden] = useState(0)
   const [selected, setSelected] = useState<number[]>([])
   const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[] }>({ sources: [], dirs: [] })
   const [error, setError] = useState(false)
@@ -141,8 +166,8 @@ export function FileBrowser() {
   const { ref: sizeRef, width } = useElementSize()
 
   const query = useCallback(
-    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, offset: page * PAGE, limit: PAGE }),
-    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir],
+    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, showEngine: fb.showEngineFiles, offset: page * PAGE, limit: PAGE }),
+    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir, fb.showEngineFiles],
   )
 
   const fetchPage = useCallback(
@@ -155,6 +180,7 @@ export function FileBrowser() {
         if (g !== gen.current) return
         pages.current.set(page, res.rows)
         setTotal(res.total)
+        setEngineHidden(res.engineHidden)
         setGroups(res.groups)
         setError(false)
         bump()
@@ -174,8 +200,8 @@ export function FileBrowser() {
     asked.current = new Set()
     setActive(0)
     void fetchPage(0)
-    void browserTree().then(setTree).catch(() => undefined)
-  }, [fetchPage])
+    void browserTree({ showEngine: fb.showEngineFiles }).then(setTree).catch(() => undefined)
+  }, [fetchPage, fb.showEngineFiles])
 
   // Live updates (B7): file events refresh the list after a short quiet period, so a burst is one refresh.
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -188,7 +214,7 @@ export function FileBrowser() {
         pages.current = new Map()
         asked.current = new Set()
         void fetchPage(0)
-        void browserTree().then(setTree).catch(() => undefined)
+        void browserTree({ showEngine: fb.showEngineFiles }).then(setTree).catch(() => undefined)
         bump()
       })
     }, 750)
@@ -262,6 +288,29 @@ export function FileBrowser() {
   }
   const toggleGroup = (key: string) => setCollapsed((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
 
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current || total === null) return
+    restored.current = true
+    const mem = consumeRestore('/files', scope)
+    if (!mem) return
+    const area = scroller.current
+    if (area && mem.scroll) area.scrollTop = mem.scroll
+    // The row is found among the pages loaded once the list has drawn at that place; keyboard focus goes to it.
+    const focusRow = () => {
+      if (mem.openedId === undefined) return
+      for (const [page, rows] of pages.current) {
+        const at = rows.findIndex((r) => r.id === mem.openedId)
+        if (at >= 0) {
+          setActive(page * PAGE + at)
+          area?.focus({ preventScroll: true })
+          return
+        }
+      }
+    }
+    for (const ms of [150, 500, 1200]) setTimeout(focusRow, ms)
+  }, [total, scope])
+
   const rowAt = (i: number): Row | undefined => pages.current.get(Math.floor(i / PAGE))?.[i % PAGE]
 
   const visibleIds =
@@ -272,6 +321,9 @@ export function FileBrowser() {
           return 'h' in e ? [] : Array.from({ length: e.n }, (_, c) => rowAt(e.f + c)?.id).filter((x): x is number => x !== undefined)
         })
   useVisibleFiles(visibleIds)
+
+  /** A file is opened from the list: where the list was, and which row, for Back to files. */
+  const opened = (id: number) => rememberList('/files', scope, { search: sp.toString() ? `?${sp.toString()}` : '', openedId: id, scroll: scroller.current?.scrollTop ?? 0 })
 
   const toggle = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
 
@@ -323,7 +375,10 @@ export function FileBrowser() {
       }
       case 'Enter': {
         const r = rowAt(active)
-        if (r) router.push(`/files/${r.id}`)
+        if (r) {
+          opened(r.id)
+          router.push(`/files/${r.id}`)
+        }
         break
       }
       default:
@@ -354,7 +409,7 @@ export function FileBrowser() {
             <span className="gg-sr">Select</span>
           </label>
           <Thumb id={r.id} ext={r.ext} type={r.assetType} size={thumb} />
-          <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.name}
           </Link>
           <Text size="xs" c="dimmed">
@@ -386,7 +441,7 @@ export function FileBrowser() {
           <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(32, rowH - 4)} />
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          <Link className="gg-link" href={`/files/${r.id}`} data-testid="file-link" tabIndex={-1}>
+          <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1}>
             {r.name}
           </Link>
           {r.status !== 'present' ? <Text span size="xs"> ({r.status})</Text> : null}
@@ -521,11 +576,6 @@ export function FileBrowser() {
             </Button>
           </>
         ) : null}
-        <Tip label={fb.showTree ? 'Hide the folder tree' : 'Show the folder tree'}>
-          <Button variant={fb.showTree ? 'light' : 'default'} aria-pressed={fb.showTree} data-testid="files-folders-toggle" onClick={() => set('fileBrowser', { showTree: !fb.showTree })}>
-            Folders
-          </Button>
-        </Tip>
         <SavedViews
           views={fileViews(fb.savedViews)}
           otherCount={taskViews(fb.savedViews).length}
@@ -544,6 +594,15 @@ export function FileBrowser() {
             })
           }}
         />
+        <Tip label="Files the engine writes by itself, such as Godot .import and .uid or Unity .meta. Hidden, not removed.">
+          <Checkbox
+            size="sm"
+            label="Show engine files"
+            data-testid="files-show-engine"
+            checked={fb.showEngineFiles}
+            onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
+          />
+        </Tip>
         <Tip label="Reload the list now. It also updates when files change on disk.">
           <Button variant="default" onClick={refresh} data-testid="files-refresh">
             Refresh
@@ -558,6 +617,18 @@ export function FileBrowser() {
         {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
         {folder ? ' in the selected folder' : ''}. Code files are not listed.
       </Text>
+      <Group gap="xs" mb="xs" align="center" data-testid="files-engine">
+        {!fb.showEngineFiles && engineHidden > 0 ? (
+          <Group gap={4} role="status" data-testid="files-engine-hidden" data-count={engineHidden}>
+            <Text size="sm">
+              {engineHidden.toLocaleString('en-US')} engine file{engineHidden === 1 ? '' : 's'} hidden ·
+            </Text>
+            <Button variant="subtle" size="compact-sm" data-testid="files-engine-show" onClick={() => set('fileBrowser', { showEngineFiles: true })}>
+              Show
+            </Button>
+          </Group>
+        ) : null}
+      </Group>
 
       <div style={{ height: 'calc(100vh - 245px)', minHeight: 360 }}>
         {fb.showTree ? (

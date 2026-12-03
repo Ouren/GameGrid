@@ -69,7 +69,7 @@ describe('tasks follow the project of their asset, and the status filter works',
 })
 
 describe('the status words a server page reads', () => {
-  it('are a real object with the five task statuses (not a client-module stub)', () => {
-    expect(Object.keys(TASK_STATUS_LABEL)).toEqual(['todo', 'in-progress', 'blocked', 'done', 'cancelled'])
+  it('are a real object with the seven task statuses (not a client-module stub)', () => {
+    expect(Object.keys(TASK_STATUS_LABEL)).toEqual(['backlog', 'todo', 'in-progress', 'in-review', 'blocked', 'done', 'cancelled'])
   })
 })

@@ -123,8 +123,23 @@ function classify(file, map) {
     }
   }
   if (noE2e.length) return { ...nothing, packaging: noE2e.some((n) => n.package), why: `no e2e: ${noE2e[0].why}` }
-  if (matches(file, map.fallback.paths)) return { ...nothing, appChanged: true, allSpecs: true, why: `e2e: every spec (${map.fallback.why})` }
+  if (matches(file, map.fallback.paths)) return { ...nothing, appChanged: true, allSpecs: true, unmapped: true, why: `e2e: every spec (${map.fallback.why})` }
   return null
+}
+
+/**
+ * One problem for each file a change ADDS under src/ that no area, no-e2e rule or run-everything list names: it would
+ * select every e2e spec for as long as it exists. Docs and tests are not held to this. Naming the spec list ["*"] in
+ * an area says it on purpose.
+ * @param changes [{ status, file }] since the baseline (null when there is none)
+ */
+export function newFileProblems(changes, map) {
+  return (changes ?? [])
+    .filter(({ status, file }) => status === 'A' && file.startsWith('src/') && !matches(file, map.runAll) && !matches(file, map.none) && classify(file, map)?.unmapped)
+    .map(
+      ({ file }) =>
+        `${file} was added with no area in ${MAP_FILE}, so every later change to it would run every e2e spec. Add a rule under "areas" that names the specs able to notice it (or "specs": ["*"] if it needs them all).`,
+    )
 }
 
 /**
@@ -150,7 +165,9 @@ export function select({ changes, map, oldMap = null, targetMap = null, full = f
   if (full) return everything(['a full run was asked for'])
   if (changes === null) return everything([noBaselineReason])
 
-  const maps = oldMap ? [map, oldMap] : [map]
+  const bothMaps = oldMap ? [map, oldMap] : [map]
+  const everySpecFrom = []
+  const extraSpecs = []
   const current = new Set(map.areas.flatMap((a) => areaSpecs(a, map)))
   const files = []
   const runAll = []
@@ -165,6 +182,9 @@ export function select({ changes, map, oldMap = null, targetMap = null, full = f
   let allLint = false
 
   for (const { status, file } of changes) {
+    // A file added since the baseline did not exist under the earlier map, which can only call it "unknown": the
+    // current map alone judges it (newFileProblems stops one it does not cover).
+    const maps = status === 'A' ? [map] : bothMaps
     const note = (why) => files.push({ file, why })
     const everythingFor = (why) => {
       runAll.push(why)
@@ -215,9 +235,9 @@ export function select({ changes, map, oldMap = null, targetMap = null, full = f
     }
 
     const mine = classify(file, map)
-    const theirs = oldMap ? classify(file, oldMap) : null
+    const theirs = oldMap && status !== 'A' ? classify(file, oldMap) : null
     // Unknown to either version of the map runs everything: the new one cannot make a path known by itself.
-    if (!mine || (oldMap && !theirs && !matches(file, oldMap.none))) {
+    if (!mine || (oldMap && status !== 'A' && !theirs && !matches(file, oldMap.none))) {
       everythingFor(`${file} is not covered by ${MAP_FILE}${mine ? ' as it was at the baseline' : ''}`)
       continue
     }
@@ -232,7 +252,13 @@ export function select({ changes, map, oldMap = null, targetMap = null, full = f
       // A spec that is gone cannot be run.
       for (const s of found.specs) if (current.has(s)) specs.add(s)
     }
-    note(mine.why)
+    if (mine.allSpecs) everySpecFrom.push(file)
+    else if (theirs?.allSpecs) everySpecFrom.push(`${file} (the map at the baseline)`)
+    else {
+      const more = (theirs?.specs ?? []).filter((s) => current.has(s) && !mine.specs.includes(s))
+      if (more.length) extraSpecs.push(`${file}: ${more.join(', ')} (the map at the baseline)`)
+    }
+    note(theirs?.allSpecs && !mine.allSpecs ? `${mine.why}; the map at the baseline says every spec` : mine.why)
   }
 
   if (runAll.length) return everything(runAll, files)
@@ -246,7 +272,11 @@ export function select({ changes, map, oldMap = null, targetMap = null, full = f
         : { mode: 'none', files: [] }
   return {
     mode: 'changed-only',
-    why: [`${changes.length} changed file(s), none on the run-everything list`],
+    why: [
+      `${changes.length} changed file(s), none on the run-everything list`,
+      ...(allSpecs && everySpecFrom.length ? [`every e2e spec because of: ${everySpecFrom.join(', ')}`] : []),
+      ...(extraSpecs.length ? [`specs added only by the map at the baseline: ${extraSpecs.join('; ')}`] : []),
+    ],
     unit,
     e2e: allSpecs ? { mode: 'all', specs: [] } : specs.size ? { mode: 'selected', specs: [...specs].sort() } : { mode: 'none', specs: [] },
     // e2e runs against the packaged app, so an edited spec needs a package too.
@@ -432,10 +462,13 @@ async function ciMain() {
   if (problems.length) throw new Error(problems.join('\n'))
   const target = full ? null : targetBranch(env)
   const against = target ? targetMapAt(target) : { map: null }
+  const changes = full ? [] : changesSince(picked.base)
+  const added = newFileProblems(changes, map)
+  if (added.length) throw new Error(added.join('\n'))
   // Without the target's map, a path taken off the run-everything lists earlier on this branch could not be seen.
   const sel = against.why
     ? select({ changes: null, map, noBaselineReason: against.why })
-    : select({ changes: full ? [] : changesSince(picked.base), map, oldMap: mapAt(picked.base), targetMap: against.map, full, ci: true, noBaselineReason: picked.why })
+    : select({ changes, map, oldMap: mapAt(picked.base), targetMap: against.map, full, ci: true, noBaselineReason: picked.why })
 
   const e2eNote = release
     ? 'A major version tag: the whole e2e suite runs here, and it blocks.'

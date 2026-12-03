@@ -14,8 +14,8 @@ GitHub issue sync (T2) builds on this and is described in [task-sync.md](task-sy
 | `src/tasks/validate.ts` | `validateTask()`, `validateLabel()`, `validateMilestone()`, the read-mode locks `assertNotLocked()`, `descriptionTextOf()`, `docFromPlainText()`, `idOf()`/`idsOf()` | hooks; sync engine |
 | `src/tasks/events.ts` | `diffTask()`, `writeTaskEvents()`, `profileOf()`, `keptDescription()`, `taskEvents()` | hooks; `src/tasks/sync/engine.ts` |
 | `src/tasks/actions.ts` | `taskSettings()`/`setTaskSettings()`, `createReviewTask()`, `openTasksForVersion()`, `parseMove()`/`moveTask()` | `src/model/review.ts`, `src/components/app/taskSettingsActions.ts`, `src/tasks/http.ts` |
-| `src/tasks/taskFilter.ts` | The filter schema (`parseTaskFilter()`), and the reference evaluator `matchesTask()` | `http.ts`, `query.ts`, browser filter bar |
-| `src/tasks/query.ts` | `compileTaskFilter()` to SQL, `queryTasks()` (keyset paging, counts, groups), `myTasks()`, `milestoneProgress()`, `loadTaskFacts()` (tests only) | `http.ts` |
+| `src/tasks/taskFilter.ts` | The filter schema (`parseTaskFilter()`), the reference evaluator `matchesTask()` and `taskWhen()` (My tasks' When group) | `http.ts`, `query.ts`, browser filter bar |
+| `src/tasks/query.ts` | `compileTaskFilter()` to SQL, `queryTasks()` (keyset paging, counts, groups, quick counts; one project or all), `myTasks()`, `milestoneProgress()`, `loadTaskFacts()` (tests only) | `http.ts` |
 | `src/tasks/http.ts` | `handleQueryTasks()`, `handleMoveTask()`, `handleMyTasks()`, `handleMilestoneProgress()` | `src/app/(frontend)/runtime/tasks/{query,mine,[id]/move}/route.ts`, `src/app/(frontend)/runtime/milestones/[id]/progress/route.ts` |
 | `src/tasks/constants.ts`, `src/tasks/dates.ts` | Values and limits; `YYYY-MM-DD` day helpers `isYmd()`, `localYmd()`, `addDays()` (pure, browser-safe) | everything above |
 | `src/tasks/refs.ts` | Pure parsing of `GGT-<ref>`, `#n`, `owner/repo#n` and issue URLs: `taskRefsIn()`, `parseIssueRef()`, `mentionsIn()`, `isRepoName()` | sync engine, `sync/links.ts`, GitHub provider, `httpSync.ts` |
@@ -34,12 +34,12 @@ GitHub issue sync (T2) builds on this and is described in [task-sync.md](task-sy
 
 **Deleting a task.** `tasksBeforeDelete()` sets `req.context.ggTaskDelete`, tombstones the task's notes and their replies (`deleted: true`; `src/model/notes.ts` lets only this context do it), restores the context, then deletes the task's `task-links` row if the collection exists. `tasksAfterDelete()` writes the `delete` row.
 
-**Listing tasks.** `GET /runtime/tasks/query` (`http.ts` `handleQueryTasks()`) checks `project`, parses `filter` with `parseTaskFilter()`, checks `sort`, `group`, `limit` (1 to `MAX_QUERY_LIMIT`) and the cursor, then calls `query.ts` `queryTasks()`:
+**Listing tasks.** `GET /runtime/tasks/query` (`http.ts` `handleQueryTasks()`) checks `project` (an id, or `all` for every project: My tasks), parses `filter` with `parseTaskFilter()`, checks `sort`, `group`, `limit` (1 to `MAX_QUERY_LIMIT`) and the cursor, then calls `query.ts` `queryTasks()`:
 1. `compileTaskFilter()` turns the clause group into one SQL predicate over `tasks t`. Text "contains" uses an escaped `LIKE`; for 3+ characters the `tasks_fts` trigram table pre-filters first and the `LIKE` decides.
 2. One page: `SELECT id, sortkey ... ORDER BY k, id LIMIT limit+1` with a keyset cursor (`encodeCursor()`/`decodeCursor()`, base64url JSON).
 3. The total: exact `count(*)`, or, under a text filter, a count of at most `TASK_COUNT_CAP` + 1 rows, with `capped: true`.
 4. Optional group counts (`groupCountsWhere()`, `COUNT ... GROUP BY`), then `hydrate()` loads only list columns, assignees, labels and file counts for the page ids. Each statement is followed by `pause()` (`src/lib/pagedRows.ts`).
-5. The reply is `{ rows, nextCursor, total, capped, titleOnly, groups? }`.
+5. The reply is `{ rows, nextCursor, total, capped, titleOnly, groups?, quick? }`. Each row carries `project` and `projectName`. `group=when` gives `TASK_WHEN_KEYS` in order (overdue: open and due before today; today; next-7-days: tomorrow to today + `NEXT_DAYS`; later; none; earlier: closed and due before today), one per task; `group=project` gives project ids. `quick=1` adds the chips' counts (overdue, today, next 7 days, in progress, in review, blocked) over the same scope and filter, each equal to the total that adding its clause would give. The due filter also takes `today` and `next-7-days`.
 
 **Board move.** `POST /runtime/tasks/:id/move` checks the origin (`assertSameOrigin()`), `parseMove()` checks the body, and `moveTask()` compares `expectedUpdatedAt` (409 with the current doc on mismatch), replaces `from` with `value` for assignees, and saves through `payload.update()`, so validation, locks and the change log all run. A `ValidationError` becomes 400.
 
@@ -72,7 +72,7 @@ GitHub issue sync (T2) builds on this and is described in [task-sync.md](task-sy
 ## How it is tested
 
 - `tests/int/tasks-rules.int.spec.ts`: validation, limits, labels and milestones, the change log, deleting a task with someone else's comment.
-- `tests/int/tasks-filter.int.spec.ts`: schema; SQL against `matchesTask()` on 320 random filters; group counts; paging every sort both ways; linked asset; 1, 2 and 3+ character text; capped counts; FTS kept in step; early years; forged cursors.
+- `tests/int/tasks-filter.int.spec.ts`: schema; SQL against `matchesTask()` on 320 random filters; group counts (When against `taskWhen()`); My tasks across projects, quick counts and deleted profiles; paging every sort both ways; linked asset; 1, 2 and 3+ character text; capped counts; FTS kept in step; early years; forged cursors.
 - `tests/int/task-fuzz-filter.int.spec.ts` and `tests/int/task-fuzz-description.int.spec.ts`: seeded fuzz of hostile filters and hostile descriptions.
 - `tests/int/tasks-flow.int.spec.ts`: review-to-task (on, off, approval, rollback in the same transaction), my tasks and milestone buckets, the `/runtime` routes (validation, cursor, move with same origin and 409), task settings.
 - `tests/int/schema-tasks.int.spec.ts`, `schema-tasks-search.int.spec.ts`, `schema-tasks-migration.int.spec.ts`: fields, unique names, append-only log, `tasks_fts` triggers, migrations up and down with data.

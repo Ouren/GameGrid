@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { BackLink } from '@/components/app/BackLink'
 import { FileTabs } from '@/components/app/FileTabs'
 import { GameIcon } from '@/components/app/GameIcon'
 import { Hint } from '@/components/app/PageHeader'
@@ -202,9 +203,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       <Stack gap="lg">
       <FocusReporter fileId={id} />
       <div>
-        <Link className="gg-link" href="/files">
-          Back to files
-        </Link>
+        <BackLink list="/files" label="Back to files" />
         <Group gap="sm" mt="xs" wrap="nowrap" align="center">
           <GameIcon name="files" size={36} />
           <Title order={1} data-testid="file-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>

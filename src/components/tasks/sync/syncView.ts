@@ -43,6 +43,10 @@ export interface FieldSync {
   theirs?: string
   /** For local: why this field is not sent, when it matters. */
   note?: HeldWhy
+  /** For the note 'wrong-type': the tracker's field, the type it is and the type GameGrid needs. */
+  fieldType?: HybridFieldView['fieldType']
+  /** On status: the task's own label named blocked stays in GameGrid, whatever state the status is in. */
+  labelStays?: true
 }
 
 export type SendPhase = 'idle' | 'sending' | 'failed' | 'sent'
@@ -64,6 +68,10 @@ export interface SendView {
   sentCount?: number
   /** Why a send cannot go now, in words (not signed in, writing stopped...). Offline is only learned on Send. */
   blocked?: string
+  /** Changed here but held back (it stays in GameGrid): not counted, said apart from "up to date". */
+  held?: FieldKey[]
+  /** Offline as a Send learned it, not as the computer reports it: the button can be pressed to try again. */
+  retryable?: boolean
 }
 
 export type SendKind = 'idle' | 'ready' | 'conflict' | 'create' | 'offline' | 'blocked' | 'sending' | 'failed' | 'sent'
@@ -87,7 +95,7 @@ export interface SendButtonState {
 
 // ---- from the tracker's view to the page ------------------------------------------------------------------
 
-const STATUS_WORDS: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled', open: 'Open' }
+const STATUS_WORDS: Record<string, string> = { backlog: 'Backlog', todo: 'To do', 'in-progress': 'In progress', 'in-review': 'In review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled', open: 'Open' }
 const PRIORITY_WORDS: Record<string, string> = { none: 'No priority', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }
 
 const nameOf = (x: unknown): string => {
@@ -118,7 +126,10 @@ export function valueText(field: HybridField, v: unknown): string {
 const HELD_WHY: Record<HeldWhy, string> = {
   conflict: 'GitHub changed it too: choose which value to keep',
   'only-here': 'only in GameGrid: the repository has no such milestone',
+  'no-status': 'GitHub’s issue status isn’t available here, or GitHub didn’t take it',
   'no-field': 'GitHub has no field of this name yet',
+  'fields-not-read': 'GameGrid could not read your GitHub fields',
+  'wrong-type': 'GitHub’s field has a type GameGrid can’t use',
   'not-read': 'its values on GitHub have not been read yet',
   'no-option': 'GitHub’s field has no option for this value',
   'not-yet': 'GameGrid will send this once Issue Fields are switched on',
@@ -127,10 +138,15 @@ const HELD_WHY: Record<HeldWhy, string> = {
   'not-read-yet': 'GitHub has not been read in full yet',
 }
 
+const TYPE_WORDS: Record<string, string> = { text: 'a text field', date: 'a date', single_select: 'a single select', multi_select: 'a multi-select', number: 'a number' }
+
 /** What the line under a field says about a field that stays in GameGrid. */
-export function localNoteText(label: string, note: HeldWhy | undefined): string {
+export function localNoteText(label: string, note: HeldWhy | undefined, fieldType?: FieldSync['fieldType']): string {
   if (!note) return 'Stays in GameGrid.'
+  if (note === 'no-status') return 'Stays in GameGrid: GitHub’s issue status isn’t available here. Open and closed still sync.'
   if (note === 'no-field') return `Stays in GameGrid: GitHub has no “${label}” field yet.`
+  if (note === 'fields-not-read') return 'Stays in GameGrid: GameGrid couldn’t read your GitHub fields. See Settings > Connections > GitHub.'
+  if (note === 'wrong-type') return fieldType ? `Stays in GameGrid: GitHub’s ${fieldType.name} field is ${TYPE_WORDS[fieldType.is] ?? 'of another type'}; GameGrid needs ${TYPE_WORDS[fieldType.needs] ?? 'another type'}.` : `Stays in GameGrid: ${HELD_WHY[note]}.`
   if (note === 'no-option') return `Stays in GameGrid: GitHub’s “${label}” field has no option for this value.`
   if (note === 'only-here') return 'Only in GameGrid: the repository has no such milestone.'
   if (note === 'not-read') return 'Not sent yet: GitHub’s values for this field have not been read.'
@@ -138,15 +154,40 @@ export function localNoteText(label: string, note: HeldWhy | undefined): string 
   return `Not sent: ${HELD_WHY[note]}.`
 }
 
+/** The line under Status when a label named blocked is on the task: GitHub's status is the tracker's, the label is not. */
+export const LABEL_STAYS_TEXT = 'A label named blocked on this task stays in GameGrid: GitHub keeps its own status for blocked.'
+
 /** What each page field says about itself, from the fields of the sync view that are not in step. */
 export function fieldSyncs(fields: Partial<Record<HybridField, HybridFieldView>>): Partial<Record<FieldKey, FieldSync>> {
   const out: Partial<Record<FieldKey, FieldSync>> = {}
   for (const [key, f] of Object.entries(fields) as [HybridField, HybridFieldView][]) {
     if (f.state === 'conflict') out[key] = { state: 'conflict', mine: valueText(key, f.local), theirs: valueText(key, f.remote) }
     else if (f.state === 'changed') out[key] = { state: 'changed', was: valueText(key, f.remote), ...(f.note ? { note: f.note } : {}) }
-    else if (f.state === 'local-only') out[key] = { state: 'local', ...(f.note ? { note: f.note } : {}) }
+    else if (f.state === 'local-only') out[key] = { state: 'local', ...(f.note ? { note: f.note } : {}), ...(f.fieldType ? { fieldType: f.fieldType } : {}) }
+    else if (f.labelStays) out[key] = { state: 'same' }
+    if (f.labelStays && out[key]) out[key] = { ...out[key]!, labelStays: true }
   }
   return out
+}
+
+/** The fields with no GitHub field, as far as GameGrid could read, in the page's order: they are told once, not under each field. */
+export function missingFieldKeys(notes: Partial<Record<FieldKey, FieldSync>>, order: readonly FieldKey[]): FieldKey[] {
+  return order.filter((k) => notes[k]?.state === 'local' && (notes[k]?.note === 'no-field' || notes[k]?.note === 'fields-not-read'))
+}
+
+/**
+ * One line for all of them: "GitHub has no Priority, Start date or Effort field yet, so they stay in
+ * GameGrid." `unread`: GameGrid couldn't read the fields, so it doesn't know what GitHub has.
+ */
+export function missingFieldsText(keys: readonly FieldKey[], unread = false): string | null {
+  if (!keys.length) return null
+  const names = keys.map((k) => FIELD_LABEL[k])
+  if (unread) {
+    const all = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`
+    return `GameGrid couldn’t read your GitHub fields, so ${all} ${names.length === 1 ? 'stays' : 'stay'} in GameGrid. See Settings > Connections > GitHub.`
+  }
+  const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]!}`
+  return `GitHub has no ${list} ${names.length === 1 ? 'field' : 'fields'} yet, so ${names.length === 1 ? 'it stays' : 'they stay'} in GameGrid.`
 }
 
 /** "Not sent: Milestone (only in GameGrid: …)": what a send left out, and why. */
@@ -158,45 +199,53 @@ export function heldText(held: readonly { field: HybridField; why: HeldWhy }[]):
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const names = (keys: FieldKey[]) => keys.map((k) => FIELD_LABEL[k]).join(', ')
 
-/** The one function that decides what the floating button says and does. */
+/**
+ * The one function that decides what the floating button says and does. Most important first: a send
+ * that is running or just finished, then what is true now (nothing to send, offline, blocked), and only
+ * then the last failure, which is stale once any of those is true.
+ */
 export function sendButtonState(v: SendView): SendButtonState {
   const n = v.pending.length
   const c = v.conflicts.length
   const base = { summaryTitle: null, summary: null, summaryIsConflict: false } as const
+  const kept = (k: number) => plural(k, 'change')
 
   if (v.phase === 'sending') {
-    const text = v.linked ? `Sending ${plural(n, 'change')}…` : 'Creating the issue…'
+    const text = v.linked ? `Sending ${kept(n)}…` : 'Creating the issue…'
     return { ...base, kind: 'sending', text, badge: null, inactive: true, announce: text }
   }
   if (v.phase === 'sent') {
     const k = v.sentCount ?? n
-    const text = `✓ Sent ${plural(k, 'change')}`
-    return { ...base, kind: 'sent', text, badge: null, inactive: true, announce: `Sent ${plural(k, 'change')} to ${v.tracker}` }
+    const text = `✓ Sent ${kept(k)}`
+    return { ...base, kind: 'sent', text, badge: null, inactive: true, announce: `Sent ${kept(k)} to ${v.tracker}` }
   }
-  if (v.phase === 'failed') {
-    const text = `Could not send · ${plural(n, 'change')} kept. Try again`
-    return { ...base, kind: 'failed', text, badge: null, inactive: false, summaryTitle: v.error ?? 'The change was not sent.', summary: 'Your changes are kept on this computer.', announce: `Could not send. ${plural(n, 'change')} kept.` }
+  if (v.linked && n === 0 && c === 0 && v.held?.length) {
+    const h = v.held.length
+    const text = `Nothing to send · ${plural(h, 'change')} ${h === 1 ? 'stays' : 'stay'} here`
+    return { ...base, kind: 'idle', text, badge: null, inactive: true, summaryTitle: `Stays in GameGrid: ${names(v.held)}`, summary: 'The reason is under each field.', announce: `${text}. ${names(v.held)}` }
   }
-  if (!v.linked) {
-    if (!v.online) {
-      const text = 'Offline · this task is kept until you create it'
-      return { ...base, kind: 'offline', text, badge: null, inactive: true, announce: text }
-    }
-    const text = 'Create on GitHub…'
-    const what = n ? { summaryTitle: `Create will send: ${plural(n, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
-    return { ...what, kind: 'create', text, badge: `in ${v.tracker}`, inactive: false, announce: `Create this task on ${v.tracker}. Opens a confirmation first.` }
-  }
-  if (n === 0 && c === 0) {
+  if (v.linked && n === 0 && c === 0) {
     const text = `● Up to date with ${v.tracker}`
     return { ...base, kind: 'idle', text, badge: null, inactive: true, announce: `Up to date with ${v.tracker}` }
   }
   if (!v.online) {
-    const text = `Offline · ${plural(n + c, 'change')} kept until you Send`
-    return { ...base, kind: 'offline', text, badge: null, inactive: true, announce: `Offline. ${plural(n + c, 'change')} kept until you Send.` }
+    // Offline as the computer says it is: nothing to press. Offline as a Send learned it: pressing it tries again.
+    const again = v.retryable === true
+    const text = v.linked ? `Offline · ${kept(n + c)} kept until you Send${again ? '. Try again' : ''}` : `Offline · this task is kept until you create it${again ? '. Try again' : ''}`
+    return { ...base, kind: 'offline', text, badge: null, inactive: !again, announce: text }
   }
   if (v.blocked) {
-    const text = `Can’t send now · ${plural(n + c, 'change')} kept`
+    const text = v.linked ? `Can’t send now · ${kept(n + c)} kept` : 'Can’t create now · this task is kept'
     return { ...base, kind: 'blocked', text, badge: null, inactive: true, summaryTitle: v.blocked, summary: 'Your changes are kept on this computer.', announce: `Can’t send now. ${v.blocked}` }
+  }
+  if (v.phase === 'failed') {
+    const text = v.linked ? `Could not send · ${kept(n)} kept. Try again` : 'Could not create the issue. Try again'
+    return { ...base, kind: 'failed', text, badge: null, inactive: false, summaryTitle: v.error ?? 'The change was not sent.', summary: 'Your changes are kept on this computer.', announce: v.linked ? `Could not send. ${kept(n)} kept.` : 'Could not create the issue.' }
+  }
+  if (!v.linked) {
+    const text = 'Create on GitHub…'
+    const what = n ? { summaryTitle: `Create will send: ${plural(n, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
+    return { ...what, kind: 'create', text, badge: `in ${v.tracker}`, inactive: false, announce: `Create this task on ${v.tracker}. Opens a confirmation first.` }
   }
   const conflict = c > 0 ? { summaryTitle: `${plural(c, 'conflict')} held back: ${names(v.conflicts)}`, summary: n > 0 ? `Sending now sends ${names(v.pending)} only.` : 'Choose which value to keep, then send.', summaryIsConflict: true } : null
   if (n === 0) {
@@ -210,6 +259,35 @@ export function sendButtonState(v: SendView): SendButtonState {
     badge: plural(n, 'change'),
     inactive: false,
     ...(conflict ?? { summaryTitle: `Ready to send: ${plural(n, 'change')}`, summary: names(v.pending), summaryIsConflict: false }),
-    announce: `${plural(n, 'change')} ready to send to ${v.tracker}${c ? `, ${plural(c, 'conflict')} held back` : ''}`,
+    announce: `${kept(n)} ready to send to ${v.tracker}${c ? `, ${plural(c, 'conflict')} held back` : ''}`,
   }
+}
+
+/** The ticked profiles that no GitHub user is matched to: the sync view lists each with its login, null when unmatched. */
+export function unmatchedAssignees(fields: Partial<Record<HybridField, { local: unknown }>> | undefined): string[] {
+  const local = fields?.assignees?.local
+  if (!Array.isArray(local)) return []
+  return local.filter((p): p is { name: string; login: null } => Boolean(p) && typeof p === 'object' && (p as { login?: unknown }).login === null && typeof (p as { name?: unknown }).name === 'string').map((p) => p.name)
+}
+
+/** What is said under Assignees about them. */
+export function unmatchedText(unmatched: readonly string[]): string | null {
+  if (!unmatched.length) return null
+  const list = unmatched.length === 1 ? unmatched[0]! : `${unmatched.slice(0, -1).join(', ')} and ${unmatched[unmatched.length - 1]!}`
+  return unmatched.length === 1 ? `${list} isn’t matched to a GitHub user, so this stays in GameGrid.` : `${list} aren’t matched to GitHub users, so they stay in GameGrid.`
+}
+
+const CONFLICT_NOTICE = 'GitHub changed some of these fields too. Choose which value to keep for each, then send again.'
+
+/**
+ * What the last Send held back or found in conflict, said for now: a field that is settled since (a conflict
+ * resolved, a change undone) drops out of the line, and the line is gone when none is left.
+ */
+export function liveNoticeText(
+  last: { held: readonly { field: HybridField; why: HeldWhy }[]; conflict: boolean },
+  now: { pending: readonly HybridField[]; conflicts: readonly HybridField[]; held: readonly { field: HybridField }[] },
+): string | null {
+  const open = (f: HybridField) => now.pending.includes(f) || now.conflicts.includes(f) || now.held.some((h) => h.field === f)
+  const parts = [last.conflict && now.conflicts.length ? CONFLICT_NOTICE : null, heldText(last.held.filter((h) => open(h.field)))]
+  return parts.filter(Boolean).join(' ') || null
 }

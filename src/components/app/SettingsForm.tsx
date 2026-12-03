@@ -8,9 +8,14 @@ import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
+import { LocalProfiles } from './LocalProfiles'
+import { LocalProjects } from './LocalProjects'
+import { TrackerMark } from './TrackerMark'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
+import Link from 'next/link'
 import { TaskSettings } from './TaskSettings'
+import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
@@ -50,7 +55,7 @@ const GROUPS = [
     title: 'You',
     hint: 'How GameGrid looks and behaves for you. Saved for the profile you are using.',
     items: [
-      ['h-prof', 'Profiles'],
+      ['h-prof', 'Local Profiles'],
       ['h-appearance', 'Appearance'],
       ['h-density', 'Density'],
       ['h-motion', 'Motion'],
@@ -71,6 +76,7 @@ const GROUPS = [
     title: 'This project',
     hint: 'Rules, fields and palettes that belong to the current project.',
     items: [
+      ['h-projects', 'Local projects'],
       ['h-tasks', 'Tasks'],
       ['h-naming', 'Naming'],
       ['h-quake-palette', 'Quake palette'],
@@ -159,6 +165,11 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
               {g.items.map(([id, label]) => (
                 <li key={id}>
                   <a className="gg-settings-navlink" href={`#${id}`}>
+                    {id === 'h-gh' ? (
+                      <>
+                        <TrackerMark size={14} />{' '}
+                      </>
+                    ) : null}
                     {label}
                   </a>
                 </li>
@@ -181,9 +192,11 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       <SettingsGroup id="g-you" title="You" hint="How GameGrid looks and behaves for you. Saved for the profile you are using.">
       <section aria-labelledby="h-prof" data-testid="settings-profiles">
         <Title order={2} size="h3" id="h-prof" mb="xs">
-          Profiles
+          Local Profiles
         </Title>
+        <LocalProfiles />
         <Switch
+          mt="md"
           label="Ask who is using GameGrid at launch"
           description="Only asks when there are two or more profiles."
           checked={!skipPicker}
@@ -278,6 +291,12 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           <Slider aria-labelledby="lbl-thumb" min={96} max={320} step={16} value={prefs.fileBrowser.thumbSize} onChange={(n) => set('fileBrowser', { thumbSize: n })} />
         </div>
         <Switch label="Show the folder tree" checked={prefs.fileBrowser.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
+        <Switch
+          label="Show engine files"
+          description="Files an engine writes by itself (Godot .import and .uid, Unity .meta and its Library folder) are left out of Files, counts, Overview, Recent changes and audits. They stay indexed."
+          checked={prefs.fileBrowser.showEngineFiles}
+          onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
+        />
       </Section>
 
       <Section id="viewport" title="3D viewport" onReset={() => reset('viewport')}>
@@ -324,6 +343,13 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       </SettingsGroup>
 
       <SettingsGroup id="g-project" title="This project" hint="Rules, fields and palettes that belong to the current project.">
+      <section aria-labelledby="h-projects" data-testid="settings-projects">
+        <Title order={2} size="h3" id="h-projects" mb="xs">
+          Local projects
+        </Title>
+        <LocalProjects />
+      </section>
+
       {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
@@ -338,7 +364,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       <SettingsGroup id="g-connect" title="Connections" hint="Other services GameGrid can talk to.">
       <section aria-labelledby="h-gh" data-testid="settings-github">
         <Title order={2} size="h3" id="h-gh" mb="xs">
-          GitHub
+          <TrackerMark size={20} /> GitHub
         </Title>
         <Text size="sm" c="dimmed" mb="xs" maw={560}>
           Lets GameGrid check linked repositories on GitHub for new commits. You link a folder to a repository on the{' '}
@@ -348,6 +374,22 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           .
         </Text>
         <GithubConnect />
+        <div className="gg-set-sub">
+          {project ? (
+            <TaskGithubSettings key={`gh-${project.id}`} projectId={project.id} projectName={project.name} />
+          ) : (
+            <Text size="sm" c="dimmed" maw={560} data-testid="tgh-no-project">
+              Open a project to connect it to GitHub issues.
+            </Text>
+          )}
+          <Text size="sm" c="dimmed" mt="sm" maw={560} data-testid="tgh-labels-link">
+            Labels are added on a task’s page, in its Labels box: open a task from the{' '}
+            <Link className="gg-link" href="/tasks">
+              Tasks page
+            </Link>
+            . A label the repository doesn’t have yet is created on GitHub when you press Send.
+          </Text>
+        </div>
       </section>
       </SettingsGroup>
 
@@ -448,6 +490,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
             Creative Commons Attribution 3.0
           </a>
           .
+        </Text>
+        <Text size="sm" maw={560} mt="xs" data-testid="credits-github-mark">
+          The GitHub mark is from GitHub’s Octicons, used under the MIT license, © GitHub Inc. The GitHub name and mark are GitHub’s trademarks; GameGrid is not affiliated with, endorsed by or sponsored by GitHub.
         </Text>
         <ThirdPartyNotices />
       </section>

@@ -231,8 +231,8 @@ export function TaskGithubPanel({ taskId, profiles }: { taskId: number; profiles
           <LinkForm taskId={taskId} connections={t.connections} profiles={profiles} onChanged={changed} />
           <Hint>
             To create a new issue from this task, use the button at the bottom right. Connections are in{' '}
-            <Link className="gg-link" href="/settings#h-tasks">
-              Settings, Tasks
+            <Link className="gg-link" href="/settings#h-gh">
+              Settings, Connections, GitHub
             </Link>
             .
           </Hint>

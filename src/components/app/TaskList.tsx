@@ -3,17 +3,19 @@
 import { Alert, Badge, Button, Group, NativeSelect, Stack, Text, TextInput } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useState, useTransition } from 'react'
+import React, { useRef, useState, useTransition } from 'react'
 
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { CustomValues, FieldDef } from './CustomFieldsForm'
+import { Checks } from './Checks'
 import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
 import { TASK_STATUS_LABEL } from './taskStatus'
+import { STATUS_COLOR, STATUS_GLYPH } from './tasksView'
+import { usePrefs } from '@/prefs/PrefsProvider'
+
 import { Tip } from './Tip'
 
-const STATUS_GLYPH: Record<string, string> = { todo: '○', 'in-progress': '◑', blocked: '■', done: '✓', cancelled: '⊘' }
-const STATUS_COLOR: Record<string, string> = { todo: 'gray', 'in-progress': 'blue', blocked: 'red', done: 'green', cancelled: 'gray' }
 
 export interface TaskRow {
   id: number
@@ -41,7 +43,12 @@ interface Draft {
   status: string
   assetId: string
   versionId: string
+  milestoneId: string
+  dueOn: string
+  labels: number[]
   cf: CustomValues
+  /** Who a new task is assigned to (profile ids). */
+  assignees: number[]
 }
 
 const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }): Draft => ({
@@ -49,10 +56,14 @@ const toDraft = (t?: TaskRow, fixed?: { assetId?: number; versionId?: number }):
   status: t?.status ?? 'todo',
   assetId: String(t?.assetId ?? fixed?.assetId ?? ''),
   versionId: String(t?.versionId ?? fixed?.versionId ?? ''),
+  milestoneId: '',
+  dueOn: '',
+  labels: [],
   cf: t?.customFields ?? {},
+  assignees: [],
 })
 
-function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCancel }: { projectId: number; task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink; onDone: () => void; onCancel?: () => void }) {
+function TaskForm({ projectId, task, assets, versions, profiles, milestones, labels, defs, fixed, onDone, onCancel }: { profiles?: LinkOption[]; milestones?: LinkOption[]; labels?: (LinkOption & { color?: string })[]; projectId: number; task?: TaskRow; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink; onDone: () => void; onCancel?: () => void }) {
   const [d, setD] = useState<Draft>(() => toDraft(task, task ? undefined : fixed))
   /** The task as it was when this form opened: an edit sends only what differs from it. */
   const [opened] = useState(d)
@@ -60,6 +71,11 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [pending, start] = useTransition()
   const editing = Boolean(task)
+  const titleBox = useRef<HTMLInputElement>(null)
+  const { prefs, set } = usePrefs()
+  // A new task on /tasks keeps its extra fields folded away until asked for; the choice is kept per profile.
+  const foldable = !editing && !fixed
+  const moreOpen = !foldable || prefs.taskForm.moreOpen || Object.keys(fieldErrors).some((k) => k !== 'title')
 
   const submit = () =>
     start(async () => {
@@ -71,6 +87,10 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
         status: d.status,
         asset: d.assetId ? Number(d.assetId) : null,
         version: d.versionId ? Number(d.versionId) : null,
+        ...(!task && d.assignees.length ? { assignees: d.assignees } : {}),
+        ...(!task && d.milestoneId ? { milestone: Number(d.milestoneId) } : {}),
+        ...(!task && d.dueOn ? { dueOn: d.dueOn } : {}),
+        ...(!task && d.labels.length ? { labels: d.labels } : {}),
         ...(customFields ? { customFields } : {}),
       }
       // So that saving a typo never puts back a status that was changed in the meantime.
@@ -86,13 +106,97 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
         ? await apiSend(`/api/tasks/${task.id}`, 'PATCH', changed, 'Could not save the task.')
         : await apiSend('/api/tasks', 'POST', { ...input, project: projectId, ...(fixed?.fileId ? { files: [fixed.fileId] } : {}) }, 'Could not create the task.')
       if (r.ok) {
-        if (!task) setD(toDraft(undefined, fixed))
+        // The next new task starts empty, except for who it is for: that usually stays the same.
+        if (!task) setD({ ...toDraft(undefined, fixed), assignees: d.assignees })
         onDone()
+        // Enter adds the task and the form stays ready for the next one.
+        if (foldable) titleBox.current?.focus()
       } else {
         setError(r.error)
         setFieldErrors(Object.fromEntries(Object.entries(r.fieldErrors).map(([k, v]) => [k.replace(/^customFields./, ''), v])))
       }
     })
+
+  const statusSelect = <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => setD({ ...d, status: e.currentTarget.value })} data={Object.entries(TASK_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
+  const titleInput = <TextInput ref={titleBox} label="Title" required={foldable} style={foldable ? { flex: 1, minWidth: 220 } : undefined} data-testid="task-title" value={d.title} maxLength={256} error={fieldErrors.title} placeholder={foldable ? 'Add a task, then press Enter to add the next' : undefined} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
+  const assignees = profiles && !editing ? <Checks legend={foldable ? 'Assign to' : 'Assignees'} testId="task-assignees" items={profiles.map((p) => ({ id: p.id, name: p.label }))} chosen={d.assignees} onChange={(assignees) => setD({ ...d, assignees })} /> : null
+  const submitRow = (
+    <Group>
+      <Tip label="Type a title first" disabled={Boolean(d.title.trim())}>
+        <span>
+          <Button type="submit" loading={pending} disabled={!d.title.trim()} data-testid={editing ? 'task-save' : 'task-create'}>
+            {editing ? 'Save task' : 'Add task'}
+          </Button>
+        </span>
+      </Tip>
+      {onCancel ? (
+        <Button type="button" variant="subtle" onClick={onCancel} data-testid="task-cancel">
+          Cancel
+        </Button>
+      ) : null}
+    </Group>
+  )
+  const errorAlert = error ? (
+    <Alert color="red" role="alert" data-testid="task-error">
+      {error}
+    </Alert>
+  ) : null
+  const link = (id: string, value: string, items: LinkOption[], key: 'milestoneId') => (
+    <NativeSelect label="Milestone" data-testid={id} value={value} onChange={(e) => setD({ ...d, [key]: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...items.map((m) => ({ value: String(m.id), label: m.label }))]} />
+  )
+
+  const assetVersion = fixed ? null : (
+    <Group align="flex-end" gap="xs">
+      <NativeSelect label="Asset" data-testid="task-asset" value={d.assetId} onChange={(e) => setD({ ...d, assetId: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...assets.map((a) => ({ value: String(a.id), label: a.label }))]} />
+      <NativeSelect label="Version" data-testid="task-version" value={d.versionId} onChange={(e) => setD({ ...d, versionId: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...versions.map((v) => ({ value: String(v.id), label: v.label }))]} />
+    </Group>
+  )
+  const customFields = <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => setD({ ...d, cf })} errors={fieldErrors} idPrefix="task-cf" />
+
+  if (foldable) {
+    return (
+      <form
+        aria-label="New task"
+        data-testid="task-form"
+        className="gg-card"
+        style={{ padding: 12, marginBottom: 12 }}
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <Stack gap="xs">
+          <Group align="flex-end" gap="xs" wrap="wrap">
+            {titleInput}
+            {statusSelect}
+            {assignees}
+            {submitRow}
+          </Group>
+          <Group justify="space-between" gap="xs">
+            <Text size="xs" c="dimmed">
+              Enter adds the task and keeps this open for the next one. The assignee stays as you set it.
+            </Text>
+            <Button type="button" variant="subtle" size="compact-sm" aria-expanded={moreOpen} data-testid="task-more" onClick={() => set('taskForm', { moreOpen: !moreOpen })}>
+              {moreOpen ? 'Fewer fields' : 'More fields'}
+              {moreOpen ? '' : ' (asset, version, labels, milestone, due date…)'}
+            </Button>
+          </Group>
+          {moreOpen ? (
+            <Stack gap="xs" data-testid="task-more-fields">
+              {assetVersion}
+              <Group align="flex-end" gap="xs">
+                {milestones ? link('task-milestone', d.milestoneId, milestones, 'milestoneId') : null}
+                <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueOn} error={fieldErrors.dueOn} onChange={(e) => setD({ ...d, dueOn: e.currentTarget.value })} />
+              </Group>
+              {labels ? <Checks legend="Labels" testId="task-labels" items={labels.map((l) => ({ id: l.id, name: l.label, color: l.color }))} chosen={d.labels} onChange={(next) => setD({ ...d, labels: next })} color /> : null}
+              {customFields}
+            </Stack>
+          ) : null}
+          {errorAlert}
+        </Stack>
+      </form>
+    )
+  }
 
   return (
     <form
@@ -105,51 +209,22 @@ function TaskForm({ projectId, task, assets, versions, defs, fixed, onDone, onCa
     >
       <Stack gap="xs" maw={640}>
         <Group align="flex-end" gap="xs">
-          <TextInput label="Title" data-testid="task-title" value={d.title} maxLength={256} error={fieldErrors.title} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
-          <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => setD({ ...d, status: e.currentTarget.value })} data={Object.entries(TASK_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
+          {titleInput}
+          {statusSelect}
         </Group>
-        {fixed ? null : (
-          <Group align="flex-end" gap="xs">
-            <NativeSelect label="Asset" data-testid="task-asset" value={d.assetId} onChange={(e) => setD({ ...d, assetId: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...assets.map((a) => ({ value: String(a.id), label: a.label }))]} />
-            <NativeSelect label="Version" data-testid="task-version" value={d.versionId} onChange={(e) => setD({ ...d, versionId: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...versions.map((v) => ({ value: String(v.id), label: v.label }))]} />
-          </Group>
-        )}
-        <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => setD({ ...d, cf })} errors={fieldErrors} idPrefix="task-cf" />
-        {error ? (
-          <Alert color="red" role="alert" data-testid="task-error">
-            {error}
-          </Alert>
-        ) : null}
-        <Group>
-          <Tip label="Type a title first" disabled={Boolean(d.title.trim())}>
-            <span>
-              <Button type="submit" loading={pending} disabled={!d.title.trim()} data-testid={editing ? 'task-save' : 'task-create'}>
-                {editing ? 'Save task' : 'Add task'}
-              </Button>
-            </span>
-          </Tip>
-          {onCancel ? (
-            <Button type="button" variant="subtle" onClick={onCancel} data-testid="task-cancel">
-              Cancel
-            </Button>
-          ) : null}
-        </Group>
+        {assetVersion}
+        {assignees}
+        {customFields}
+        {errorAlert}
+        {submitRow}
       </Stack>
     </form>
   )
 }
 
-/** /tasks: the full form for a new task, behind a button. The list is told to read itself again. */
-export function NewTask({ projectId, assets, versions, defs }: { projectId: number; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[] }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div>
-      <Button aria-expanded={open} data-testid="task-new" onClick={() => setOpen((o) => !o)} mb="xs">
-        New task
-      </Button>
-      {open ? <TaskForm projectId={projectId} assets={assets} versions={versions} defs={defs} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} /> : null}
-    </div>
-  )
+/** /tasks: the quick-add card, always there. The list is told to read itself again after each task. */
+export function NewTask({ projectId, assets, versions, profiles, milestones, labels, defs }: { projectId: number; assets: LinkOption[]; versions: LinkOption[]; profiles?: LinkOption[]; milestones?: LinkOption[]; labels?: (LinkOption & { color?: string })[]; defs: FieldDef[] }) {
+  return <TaskForm projectId={projectId} assets={assets} versions={versions} profiles={profiles} milestones={milestones} labels={labels} defs={defs} onDone={() => window.dispatchEvent(new Event('gg:tasks-changed'))} />
 }
 
 /**

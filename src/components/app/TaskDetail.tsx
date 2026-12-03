@@ -1,6 +1,6 @@
 'use client'
 
-import { Alert, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Button, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useEffect, useRef, useState } from 'react'
@@ -8,6 +8,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { FieldDef } from './CustomFieldsForm'
 import { searchFilesToAdd } from './assetActions'
+import { NewTaskLabel } from './NewTaskLabel'
+import { Checks } from './Checks'
 import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
@@ -15,14 +17,17 @@ import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailV
 import { BODY_READ_ONLY } from '../tasks/github/writeText'
 import { FieldNote } from '../tasks/sync/FieldNote'
 import { useTaskSync } from '../tasks/sync/TaskSync'
-import { FIELD_LABEL } from '../tasks/sync/syncView'
+import { FIELD_LABEL, missingFieldKeys, missingFieldsText, unmatchedText } from '../tasks/sync/syncView'
 import type { FieldKey } from '../tasks/sync/syncView'
 import type { HybridField } from '@/tasks/sync/screenTypes'
 
 /** The fields that never leave GameGrid have no field of the tracker to choose a side of. */
 const isSynced = (key: FieldKey): key is HybridField => key !== 'version' && key !== 'project' && key !== 'files'
 
-import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, safeColor, statusWord } from './tasksView'
+/** The Properties card's fields that live in a custom field of the tracker, in the order the card shows them. */
+const MISSING_ORDER: FieldKey[] = ['priority', 'startDate', 'dueDate', 'effort', 'asset']
+
+import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, statusWord } from './tasksView'
 
 const TITLE_MAX = 256
 
@@ -69,9 +74,11 @@ function rebase(was: Draft, mine: Draft, now: Draft): Draft {
   return out as unknown as Draft
 }
 
-/** Only what changed is sent, so a save never undoes an edit made elsewhere to another field. */
-export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[]): Record<string, unknown> {
-  const was = draftOf(before)
+/**
+ * Only what changed is sent, so a save never undoes an edit made elsewhere to another field. `was` is what
+ * the task held when the draft was last in step with it: the server's copy, or what was just saved.
+ */
+export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[], was: Draft = draftOf(before)): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (d.title.trim() !== was.title) out.title = d.title.trim()
   if (d.status !== was.status) out.status = d.status
@@ -91,36 +98,6 @@ export function changesOf(before: TaskDetailData, d: Draft, defs: FieldDef[]): R
     Object.assign(out, { project: d.projectId, milestone: null, labels: [] })
   }
   return out
-}
-
-function Checks({ legend, items, chosen, onChange, testId, color, emptyHint, disabled }: { emptyHint?: React.ReactNode; legend: string; items: (Named & { color?: string })[]; chosen: number[]; onChange: (next: number[]) => void; testId: string; color?: boolean; disabled?: boolean }) {
-  return (
-    <fieldset data-testid={testId} disabled={disabled} style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
-      <legend style={{ fontSize: 14, fontWeight: 500 }}>{legend}</legend>
-      {items.length ? (
-        <Group gap="sm" style={{ maxHeight: 140, overflowY: 'auto' }}>
-          {items.map((i) => (
-            <Checkbox
-              key={i.id}
-              label={
-                <>
-                  {color ? <span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, marginRight: 4, background: safeColor(i.color) ?? 'transparent', border: '1px solid var(--mantine-color-default-border)' }} /> : null}
-                  {i.name}
-                </>
-              }
-              checked={chosen.includes(i.id)}
-              onChange={(e) => onChange(e.currentTarget.checked ? [...chosen, i.id] : chosen.filter((x) => x !== i.id))}
-            />
-          ))}
-        </Group>
-      ) : (
-        <>
-          <Text size="sm">None yet.</Text>
-          {emptyHint ? <Hint>{emptyHint}</Hint> : null}
-        </>
-      )}
-    </fieldset>
-  )
 }
 
 const pick = (label: string, testId: string, value: number | null, items: Named[], onChange: (v: number | null) => void, error?: string) => (
@@ -204,6 +181,13 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const router = useRouter()
   const [d, setD] = useState<Draft>(() => draftOf(task))
   const [base, setBase] = useState(task)
+  // What the task holds as far as this page knows: the server's copy, and after a save the draft that was just
+  // saved. The `task` prop only catches up when the page has been read again, and a draft measured against it
+  // looks unsaved until then, which saved the same change again and again on a slow page.
+  const [saved, setSaved] = useState<Draft>(() => draftOf(task))
+  // Labels made on this page, shown at once; the served list catches up after the next refresh.
+  const [madeLabels, setMadeLabels] = useState<TaskOptions['labels']>([])
+  const allLabels = [...options.labels, ...madeLabels.filter((m) => !options.labels.some((o) => o.id === m.id))].sort((a, b) => a.name.localeCompare(b.name))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -213,23 +197,35 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   // not touched; what they are still editing stays.
   if (base.updatedAt !== task.updatedAt) {
     setBase(task)
+    setSaved(draftOf(task))
     setD(rebase(draftOf(base), d, draftOf(task)))
   }
-  const changes = changesOf(task, d, defs)
+  const changes = changesOf(task, d, defs, saved)
   const dirty = Object.keys(changes).length > 0
   const moved = d.projectId !== task.projectId
   const set = (patch: Partial<Draft>) => {
     setD((x) => ({ ...x, ...patch }))
     setMsg(null)
+    sync.clearNotice()
+  }
+  /** Ticks a label on the draft as it is now: a tick or untick made while a label was being added is kept. */
+  const tickLabel = (id: number) => {
+    setD((x) => (x.labels.includes(id) ? x : { ...x, labels: [...x.labels, id] }))
+    setMsg(null)
+    sync.clearNotice()
   }
   const failedFor = useRef('')
 
-  const save = async () => {
-    if (busy || !dirty) return
+  /** Saves what changed. true: nothing is waiting any more (saved, or nothing to save); false: refused or in flight. */
+  const run = async (): Promise<boolean> => {
+    if (busy) return false
+    if (!dirty) return true
     if (!d.title.trim()) {
       failedFor.current = JSON.stringify(d)
-      return setErrors({ title: 'Give the task a title.' })
+      setErrors({ title: 'Give the task a title.' })
+      return false
     }
+    const sent = d
     setBusy(true)
     setErrors({})
     const r = await apiSend(`/api/tasks/${task.id}`, 'PATCH', changes, 'Could not save the task.')
@@ -237,17 +233,56 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
     if (!r.ok) {
       failedFor.current = JSON.stringify(d)
       setErrors(Object.fromEntries(Object.entries(r.fieldErrors).map(([k, v]) => [k.replace(/^customFields\./, ''), v])))
-      return setMsg({ text: r.error, bad: true })
+      setMsg({ text: r.error, bad: true })
+      return false
     }
+    // What was sent is saved: from here on only a further edit is a change, however long the page takes to
+    // be read again.
+    setSaved({ ...sent, title: sent.title.trim(), effort: sent.effort.trim() })
     setMsg({ text: 'Saved on this computer.', bad: false })
     void sync.reload()
     router.refresh()
+    return true
   }
-  // The latest save, for the timer below: it must not run a stale copy of the draft.
+  // The save that is running, so a Send can wait for it.
+  const inflight = useRef<Promise<boolean> | null>(null)
+  const save = () => {
+    const p = run()
+    inflight.current = p
+    void p.finally(() => {
+      if (inflight.current === p) inflight.current = null
+    })
+    return p
+  }
+  // The latest save and whether anything waits to be saved, for the timer below and for Send: they must not
+  // run a stale copy of the draft.
   const latestSave = useRef(save)
+  const latestDirty = useRef(dirty)
   useEffect(() => {
     latestSave.current = save
+    latestDirty.current = dirty
   })
+  // Send first saves what was just typed, so it carries what the screen shows (the timer below would only
+  // have saved it a moment later). A refused value stops the Send.
+  const { registerBeforeSend } = sync
+  useEffect(
+    () =>
+      registerBeforeSend(async () => {
+        for (let round = 0; round < 3; round++) {
+          // Nothing running and nothing to save: no waiting at all, so a Send follows the click at once (the
+          // confirmation needs the person's click to be recent).
+          if (!inflight.current && !latestDirty.current) return true
+          if (inflight.current) await inflight.current
+          // Let the screen catch up with the save that just finished.
+          await new Promise((r) => setTimeout(r, 50))
+          if (!latestDirty.current) return true
+          if (!(await latestSave.current())) return !latestDirty.current
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        return !latestDirty.current
+      }),
+    [registerBeforeSend],
+  )
   // Saved a moment after the last edit; a change the server refused is not tried again until it changes.
   useEffect(() => {
     if (!dirty || busy || failedFor.current === JSON.stringify(d)) return
@@ -275,7 +310,11 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
 
   // How a field stands against the tracker: tinted when changed here, with its note under it.
   const tint = (key: FieldKey) => (sync.notes[key]?.state === 'changed' ? 'gg-field-changed' : undefined)
+  // GitHub having no field of that name is the same for several fields: it is said once, under the Properties
+  // card, and a field keeps its own line only when it has something different to say.
+  const missing = missingFieldKeys(sync.notes, MISSING_ORDER)
   const note = (key: FieldKey) => {
+    if (missing.includes(key)) return null
     const h = isSynced(key) ? key : null
     return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
   }
@@ -283,6 +322,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const bodyLocked = sync.bodyLocked
   const issueUrl = sync.data?.item?.url
   const effortOptions = sync.optionsOf('effort')
+  const unmatchedLine = unmatchedText(sync.unmatched)
 
   return (
     <div className="gg-taskpage" role="group" aria-label="Task fields" data-testid="task-detail-form">
@@ -363,7 +403,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => set({ status: e.currentTarget.value })} data={TASK_STATUSES.map((s) => ({ value: s, label: statusWord(s) }))} />
             {sync.sync ? (
               <Text size="xs" c="dimmed" mt={4} data-testid="task-status-hint">
-                Done closes the issue as completed and Cancelled closes it as not planned. To do, In progress and Blocked keep it open.
+                Done closes the issue as completed and Cancelled closes it as not planned. Backlog, To do, In progress, In review and Blocked keep it open. Blocked shows on GitHub as In progress with a “blocked” label.
               </Text>
             ) : null}
             {note('status')}
@@ -376,10 +416,31 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
               </Text>
             ) : null}
             {note('assignees')}
+            {unmatchedLine ? (
+              <p className="gg-fnote" data-testid="note-assignees-unmatched">
+                {unmatchedLine} Match them in <Link className="gg-link" href="/settings#h-gh">GitHub users and profiles</Link>.
+              </p>
+            ) : null}
           </div>
           {moved ? null : (
             <div className={tint('labels')}>
-              <Checks legend="Labels" testId="task-labels" items={options.labels} chosen={d.labels} onChange={(labels) => set({ labels })} color emptyHint={<>Add labels for this project in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.</>} />
+              <Checks
+                legend="Labels"
+                testId="task-labels"
+                items={allLabels}
+                chosen={d.labels}
+                onChange={(labels) => set({ labels })}
+                color
+                emptyHint="Add the first one below."
+                footer={
+                  <>
+                    <NewTaskLabel projectId={d.projectId} labels={allLabels} chosen={d.labels} sendable={sync.view !== null} onTick={tickLabel} onMade={(l) => (setMadeLabels((m) => [...m, l]), tickLabel(l.id))} />
+                    <Hint>
+                      Rename, recolour or delete labels in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.
+                    </Hint>
+                  </>
+                }
+              />
               {note('labels')}
             </div>
           )}
@@ -438,6 +499,11 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             <Text size="sm" data-testid="task-owner-text" title="An older free-text owner field. It is read-only.">
               Owner (text): {task.owner}
             </Text>
+          ) : null}
+          {missing.length ? (
+            <p className="gg-fnote" data-testid="note-missing-fields">
+              {missingFieldsText(missing, missing.some((k) => sync.notes[k]?.note === 'fields-not-read'))}
+            </p>
           ) : null}
         </Stack>
       </aside>

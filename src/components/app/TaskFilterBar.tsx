@@ -1,7 +1,7 @@
 'use client'
 
 import { Button, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core'
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import { MAX_FILTER_CLAUSES } from '@/model/filterSchema'
 import { OP_LABEL, TASK_FIELD_LABEL, TASK_FILTER_FIELDS, isNegated, negate, taskFilterGroupSchema } from '@/prefs/filterState'
@@ -26,6 +26,11 @@ export function TaskFilterBar({ group, onChange, options }: { group: TaskFilterG
   const [not, setNot] = useState('is')
   const [error, setError] = useState<string | null>(null)
   const add = useRef<HTMLButtonElement>(null)
+  const fieldSelect = useRef<HTMLSelectElement>(null)
+  // Opening it puts the focus on the first field.
+  useEffect(() => {
+    if (open) fieldSelect.current?.focus()
+  }, [open])
   const choices = valueChoices(field, options)
   const full = group.clauses.length >= MAX_FILTER_CLAUSES
 
@@ -46,10 +51,61 @@ export function TaskFilterBar({ group, onChange, options }: { group: TaskFilterG
 
   return (
     <div role="group" aria-label="Task filters" data-testid="task-filter-bar">
-      <Group gap="xs" align="center" mb={open ? 'xs' : 0}>
+      <Group gap="xs" align={open ? 'flex-end' : 'center'}>
         <Button ref={add} variant="default" size="compact-md" aria-expanded={open} disabled={full} data-testid="task-filter-add" onClick={() => setOpen((o) => !o)}>
           Add filter
         </Button>
+        {open ? (
+          <form
+            className="gg-filter-form"
+            aria-label="New task filter"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                setOpen(false)
+                add.current?.focus()
+              }
+            }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              apply()
+            }}
+          >
+              <NativeSelect
+                ref={fieldSelect}
+                label="Field"
+                data-testid="task-filter-field"
+                value={field}
+                onChange={(e) => {
+                  setField(e.currentTarget.value as TaskFilterField)
+                  setValue('')
+                  setError(null)
+                }}
+                data={TASK_FILTER_FIELDS.map((f) => ({ value: f, label: TASK_FIELD_LABEL[f] }))}
+              />
+              <NativeSelect
+                label="Test"
+                data-testid="task-filter-op"
+                value={not}
+                onChange={(e) => setNot(e.currentTarget.value)}
+                data={SEARCHABLE.includes(field) ? [{ value: 'is', label: 'contains' }, { value: 'not', label: 'does not contain' }] : [{ value: 'is', label: 'is' }, { value: 'not', label: 'is not' }]}
+              />
+              {choices ? (
+                <NativeSelect label="Value" data-testid="task-filter-value" value={value || choices[0]?.value || ''} onChange={(e) => setValue(e.currentTarget.value)} data={choices} />
+              ) : (
+                <TextInput label="Value" description={field === 'text' ? 'Titles and descriptions; 1 or 2 letters search titles only' : undefined} data-testid="task-filter-value" value={value} maxLength={200} onChange={(e) => setValue(e.currentTarget.value)} />
+              )}
+              {field === 'due' && value === 'day' ? <TextInput label="Day" type="date" data-testid="task-filter-day" value={day} onChange={(e) => setDay(e.currentTarget.value)} /> : null}
+              <Button type="submit" data-testid="task-filter-apply">
+                Apply
+              </Button>
+            {error ? (
+              <Text size="sm" c="red" role="alert" style={{ flexBasis: '100%' }}>
+                {error}
+              </Text>
+            ) : null}
+          </form>
+        ) : null}
         {group.clauses.length > 1 ? (
           <SegmentedControl
             size="xs"
@@ -99,50 +155,6 @@ export function TaskFilterBar({ group, onChange, options }: { group: TaskFilterG
         ) : null}
         {full ? <Text size="xs">Up to {MAX_FILTER_CLAUSES} filters</Text> : null}
       </Group>
-      {open ? (
-        <form
-          aria-label="New task filter"
-          onSubmit={(e) => {
-            e.preventDefault()
-            apply()
-          }}
-        >
-          <Group align="flex-end" gap="xs">
-            <NativeSelect
-              label="Field"
-              data-testid="task-filter-field"
-              value={field}
-              onChange={(e) => {
-                setField(e.currentTarget.value as TaskFilterField)
-                setValue('')
-                setError(null)
-              }}
-              data={TASK_FILTER_FIELDS.map((f) => ({ value: f, label: TASK_FIELD_LABEL[f] }))}
-            />
-            <NativeSelect
-              label="Test"
-              data-testid="task-filter-op"
-              value={not}
-              onChange={(e) => setNot(e.currentTarget.value)}
-              data={SEARCHABLE.includes(field) ? [{ value: 'is', label: 'contains' }, { value: 'not', label: 'does not contain' }] : [{ value: 'is', label: 'is' }, { value: 'not', label: 'is not' }]}
-            />
-            {choices ? (
-              <NativeSelect label="Value" data-testid="task-filter-value" value={value || choices[0]?.value || ''} onChange={(e) => setValue(e.currentTarget.value)} data={choices} />
-            ) : (
-              <TextInput label="Value" description={field === 'text' ? 'Titles and descriptions; 1 or 2 letters search titles only' : undefined} data-testid="task-filter-value" value={value} maxLength={200} onChange={(e) => setValue(e.currentTarget.value)} />
-            )}
-            {field === 'due' && value === 'day' ? <TextInput label="Day" type="date" data-testid="task-filter-day" value={day} onChange={(e) => setDay(e.currentTarget.value)} /> : null}
-            <Button type="submit" data-testid="task-filter-apply">
-              Apply
-            </Button>
-          </Group>
-          {error ? (
-            <Text size="sm" c="red" role="alert">
-              {error}
-            </Text>
-          ) : null}
-        </form>
-      ) : null}
     </div>
   )
 }

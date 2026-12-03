@@ -48,7 +48,7 @@ Guard key:
 | `/runtime/activity` | POST | `src/jobs` queue `pause()`, `resume()`, `noteUserActivity()` | SO (route) |
 | `/runtime/posters/pending?limit=` | GET | `src/runtime/posters.ts` `handlePostersPending()` | refuses a mismatched `Origin`; no `Origin` is allowed (Electron main sends none) |
 | `/runtime/posters/failed` | POST | `posters.ts` `handlePosterFailed()` | SO (in handler) |
-| `/runtime/history` | GET | `history.ts` `handleRecentHistory()` | read |
+| `/runtime/history` | GET | `history.ts` `handleRecentHistory()`; `engine=hide` leaves out engine-written files, `engine=show` or nothing returns all | read |
 | `/runtime/logs?part=&lines=` | GET | `src/runtime/logs.ts` `readLogTail()` | read (output redacted) |
 | `/runtime/third-party-notices` | GET | `src/runtime/notices.ts` `handleThirdPartyNotices()` | read |
 | `/health` | GET | `src/lib/dbPragmas.ts` `readDbPragmas()`, `src/lib/singleWriter.ts` `writerStats()` | read |

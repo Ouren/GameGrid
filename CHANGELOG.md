@@ -4,16 +4,26 @@ All notable changes to GameGrid. Dates are release dates.
 
 ## 1.1 (unreleased)
 
-### Edit GitHub issues from GameGrid
-- Change a linked issue's title, description, open or closed state (done or won't do), labels and assignees from its task.
-- Create a GitHub issue from a task: its title, description and matched assignees are sent, and the task is linked to the new issue.
-- Every change is shown in full in GameGrid's own window first, and nothing is sent until you press **Send** there. **Cancel** is the default, and the window closes by itself after 10 minutes.
-- Turn this on per project with **Allow edits to GitHub** in Settings. GameGrid asks once for the project's repositories, and marks public ones. Turning it off takes that permission back. Your GitHub App needs **Issues: Read and write**.
-- If someone changed the issue on GitHub since you started editing, GameGrid shows both versions and lets you choose: send yours, or keep GitHub's. It never overwrites a change without asking.
-- Changes are sent online only, one at a time. When you're offline nothing is queued: the change stays in the form for you to send later. If the answer from GitHub is lost, GameGrid shows what GitHub has now and never sends it again by itself.
-- The task's change log keeps the value each change replaced, so you can see what was there before.
-- A description is editable only when GameGrid can write it back without losing formatting. A very long one is edited on GitHub instead.
-- A people picker shows who can be assigned in the repository, with your matched profiles first.
+### Engine files out of the way
+- Files an engine writes by itself, such as Godot's `.import` and `.uid` and Unity's `.meta`, `Library`, `Temp` and `obj`, are hidden by default from Files, its counts and search, the Overview numbers, Recent changes and audits. Files says how many it hid (“1,443 engine files hidden · Show”).
+- **Show engine files**, in the Files toolbar and in Settings, brings them back. It is saved on your profile. Saved views don't store it, and audits always leave engine files out.
+- They stay indexed and tracked: links, tags, tasks and versions on them still work. A file you attached a task, asset, version or tag to is never hidden. Content such as scenes, resources and prefabs is never touched, and only files inside a Godot or Unity project folder count.
+
+### One task, one issue
+- A task linked to a GitHub issue has one set of fields: title, description, status, assignees, labels, milestone, priority, start date, due date, effort and asset. Edit them on the task, as with any task. There is no separate GitHub copy to keep in step.
+- Edits are saved at once, online or offline, and kept until you press **Send to GitHub**, the button that floats on the task. It sends every change in one confirmation in GameGrid's own window, and only when you press it, never by itself on reconnect.
+- A task not linked yet has **Create on GitHub…**, which creates the issue with the task's fields.
+- Changes made on GitHub come in by themselves, where you haven't changed the same field. If both sides changed a field, GameGrid shows both and you choose **Keep mine** or **Use GitHub’s**; the other changes can still be sent. Before you send, **Undo** puts GitHub's value back.
+- A connected project's GitHub milestones come in by themselves: title, description, due date, open or closed, and issue counts. Changes you make to them stay in GameGrid in 1.1; where both sides changed a value, you choose.
+- Two new task statuses, **Backlog** and **In review**. The step of open work goes into GitHub's built-in issue status (Backlog, Todo, In progress, In review); **Blocked** is In progress with the label “blocked”.
+- Priority, start date, due date, effort and the linked asset's name go into GitHub Issue Fields, found by name (Priority, Start date, Due date, Effort, Asset). A field GitHub doesn't have stays in GameGrid, and says so. If GameGrid can't read your fields, Settings says why. In 1.1, GameGrid shows these fields' GitHub values but doesn't send its own yet.
+- A new status, **Cancelled**: it closes the issue as not planned. **Done** closes it as completed.
+- Turn edits on per project with **Allow edits to GitHub** in Settings. Your GitHub App needs **Issues: Read and write**, and **Issue fields: Read** for Issue Fields.
+- If GitHub's answer is lost, GameGrid reads the issue again and shows what landed. It never sends again by itself.
+- All the GitHub settings are in one place: **Settings, Connections, GitHub**. The account, and under it the project's issues (repositories, **Allow edits to GitHub**, import), no longer sit in Settings, Tasks. Labels and milestones stay under Tasks.
+
+### Linked folders on Sources
+- A folder whose Git repository you linked to GitHub now shows **linked** beside its status on Sources, with the repository's name on hover and for screen readers, and a link to its entry in Git repositories below. With several linked repositories it reads **linked (2)**. A folder with nothing linked shows nothing, and a suggestion taken from the Git remote doesn't count until you confirm it. The badge follows linking and unlinking at once.
 
 ### A refreshed look
 - New colours, surfaces and type in light and dark, plain icons, and a sidebar grouped by area.

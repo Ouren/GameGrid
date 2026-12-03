@@ -26,8 +26,9 @@ On GitHub: **Organisation settings → Developer settings → GitHub Apps → Ne
 | Repository → Contents | Read | Commit history, already used for linking commits to versions |
 | Repository → Issues | **Read and write** | Reading and linking issues, and the issue edits each person confirms ([what GameGrid writes](github-sign-in.md#what-gamegrid-writes)). **Read** is enough if nobody should change issues from GameGrid. |
 | Repository → Pull requests | **Read** | Showing which pull requests mention a task's issue |
+| Account → Issue fields | **Read** | Reading your own Issue Fields (Stage, Priority, Start date, Due date, Effort, Asset) so a task's fields can match them. Only for repositories under your own account |
 
-**Leave everything else at "No access"**, including all write permissions. In this version GameGrid only reads: it can't create, edit, close or delete anything on GitHub.
+**Leave everything else at "No access"**, including organisation permissions. The only write permission is **Issues**, and GameGrid uses it only for the changes a person sends with **Send to GitHub** and confirms in GameGrid's own window. It never deletes anything on GitHub.
 
 After creating it, copy the App's **Client ID** (not the client secret; GameGrid never needs a secret). Each person enters it under **Settings → GitHub → GitHub App Client ID** ([github-sign-in.md](github-sign-in.md) has the details, and the `github-config.json` alternative).
 
@@ -38,9 +39,9 @@ From the App's page: **Install App** → your organisation → **Only select rep
 ## 3. In GameGrid (each person)
 
 1. **Settings → GitHub:** enter the Client ID (above), then **Sign in**. GameGrid shows a short code; enter it on the GitHub page it opens.
-2. **With the project selected, Settings → Tasks → GitHub issues → Connect GitHub.** Tick the repos this project uses (at most 20). **None is ticked by default.**
+2. **With the project selected, Settings → Connections → GitHub → GitHub issues for the project → Connect GitHub.** Tick the repos this project uses (at most 20). **None is ticked by default.**
 3. **Optional:** under **GitHub users and profiles**, match GitHub users to GameGrid profiles, so assignees come across.
-4. **Link** a task to an issue from the task's page (the GitHub section under the form: paste `#123`, `owner/repo#123` or the issue link), or **Import** issues by repo, state, labels or milestone in Settings → Tasks. Both always show a preview first: what linking replaces, or how many issues an import makes into tasks.
+4. **Link** a task to an issue from the task's page (the GitHub section under the form: paste `#123`, `owner/repo#123` or the issue link), or **Import** issues by repo, state, labels or milestone in Settings → Connections → GitHub. Both always show a preview first: what linking replaces, or how many issues an import makes into tasks.
 
 ## What GameGrid does with GitHub
 

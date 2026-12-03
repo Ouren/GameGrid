@@ -7,8 +7,9 @@
  * Fields:
  *  - status, priority: is / is-not an exact value; contains / not-contains any text.
  *  - assignee: a profile id, `me` or `none`. label, milestone: an id or `none`. is / is-not only.
- *  - due: `overdue` (before today, not done), `this-week` (today to today + 6), `none`, or a
- *    YYYY-MM-DD day. is / is-not only.
+ *  - due: `overdue` (before today, not done), `today`, `this-week` (today to today + 6),
+ *    `next-7-days` (tomorrow to today + 7, My tasks' group), `none`, or a YYYY-MM-DD day.
+ *    is / is-not only.
  *  - linked: `asset:<id>` (the asset itself or any of its versions), `version:<id>` (exact) or
  *    `file:<id>`. is / is-not only.
  *  - text: contains / not-contains search the title and the description (1-2 characters: the
@@ -19,12 +20,12 @@
 import { z } from 'zod'
 
 import { FILTER_OPS, MAX_FILTER_CLAUSES, MAX_FILTER_VALUE } from '../model/filterSchema'
-import { DUE_SOON_DAYS, TASK_PRIORITIES, TASK_STATUSES, TEXT_DESCRIPTION_MIN_CHARS } from './constants'
+import { DUE_SOON_DAYS, NEXT_DAYS, TASK_PRIORITIES, TASK_STATUSES, TEXT_DESCRIPTION_MIN_CHARS, type TaskWhen } from './constants'
 import { addDays, isYmd } from './dates'
 
 export const TASK_FILTER_FIELDS = ['status', 'assignee', 'priority', 'label', 'milestone', 'due', 'linked', 'text'] as const
 export type TaskFilterField = (typeof TASK_FILTER_FIELDS)[number]
-export const TASK_DUE_VALUES = ['overdue', 'this-week', 'none'] as const
+export const TASK_DUE_VALUES = ['overdue', 'today', 'this-week', 'next-7-days', 'none'] as const
 
 const EXACT_ONLY: readonly TaskFilterField[] = ['assignee', 'label', 'milestone', 'due', 'linked']
 const ID = /^[1-9]\d{0,14}$/
@@ -58,7 +59,7 @@ const clauseSchema = z
     if (c.field === 'priority' && exact && !(TASK_PRIORITIES as readonly string[]).includes(c.value)) bad(`use ${TASK_PRIORITIES.join(', ')}`)
     if (c.field === 'assignee' && !(ID.test(c.value) || c.value === 'me' || c.value === 'none')) bad('use a profile id, me or none')
     if ((c.field === 'label' || c.field === 'milestone') && !(ID.test(c.value) || c.value === 'none')) bad('use an id or none')
-    if (c.field === 'due' && !((TASK_DUE_VALUES as readonly string[]).includes(c.value) || isYmd(c.value))) bad('use overdue, this-week, none or a YYYY-MM-DD day')
+    if (c.field === 'due' && !((TASK_DUE_VALUES as readonly string[]).includes(c.value) || isYmd(c.value))) bad('use overdue, today, this-week, next-7-days, none or a YYYY-MM-DD day')
     if (c.field === 'linked' && !LINKED.test(c.value)) bad('use asset:<id>, version:<id> or file:<id>')
   })
 
@@ -144,7 +145,9 @@ function positive(c: TaskFilterClause, t: TaskFacts, ctx: TaskFilterContext): bo
       if (c.value === 'none') return t.dueDate === null
       if (t.dueDate === null) return false
       if (c.value === 'overdue') return t.dueDate < ctx.today && t.status !== 'done' && t.status !== 'cancelled'
+      if (c.value === 'today') return t.dueDate === ctx.today
       if (c.value === 'this-week') return t.dueDate >= ctx.today && t.dueDate <= addDays(ctx.today, DUE_SOON_DAYS)
+      if (c.value === 'next-7-days') return t.dueDate > ctx.today && t.dueDate <= addDays(ctx.today, NEXT_DAYS)
       return t.dueDate === c.value
     case 'linked': {
       const [kind, id] = c.value.split(':')
@@ -157,6 +160,14 @@ function positive(c: TaskFilterClause, t: TaskFacts, ctx: TaskFilterContext): bo
       // 1-2 characters: titles only (contract, speed fixes 2).
       return has(t.title, c.value) || (!isTitleOnlyText(c.value) && has(t.descriptionText, c.value))
   }
+}
+
+/** The reference for My tasks' When group (TASK_WHEN_KEYS): exactly one per task. */
+export function taskWhen(t: Pick<TaskFacts, 'dueDate' | 'status'>, today: string): TaskWhen {
+  if (t.dueDate === null) return 'none'
+  if (t.dueDate < today) return t.status === 'done' || t.status === 'cancelled' ? 'earlier' : 'overdue'
+  if (t.dueDate === today) return 'today'
+  return t.dueDate <= addDays(today, NEXT_DAYS) ? 'next-7-days' : 'later'
 }
 
 /** The reference evaluator: whether a task matches a parsed filter group. An empty group matches everything. */

@@ -7,20 +7,24 @@ import { sql } from '@payloadcms/db-sqlite'
 import { ValidationError, type Payload } from 'payload'
 
 import { rowReader } from '../lib/pagedRows'
-import { getCurrentProfile } from '../profiles'
+import { getCurrentProfile, IN_USE } from '../profiles'
 import { assertSameOrigin } from '../runtime/http'
 import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
 import { mirrorBodyDoc } from './markdownBody'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, connectionsOf, disconnect, foldLabel, importItems, linkTask, refreshItem, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, linkTask, readFieldDefs, refreshItem, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
 import type { ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
 import { getTaskSyncRuntime } from './sync/runtime'
-import { contextFor, customToSend, optionsOf, shownLocal, SYNC_FIELDS } from './sync/hybrid'
+import { forgetLogins } from './sync/forget'
+import { inTransaction } from '../model/tx'
+import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
+import { resolveMilestone } from './sync/milestones'
+import { contextFor, customToSend, optionsOf, shownLocal, stepName, SYNC_FIELDS, wrongTypeOf, type SyncField } from './sync/hybrid'
 import type { HeldWhy, TaskSyncView } from './sync/screenTypes'
-import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, type WriteDeps } from './sync/writes'
+import { grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -81,19 +85,23 @@ async function connection(payload: Payload, id: number): Promise<Doc> {
   return doc
 }
 
-/** What a connection looks like to the browser: no cursor internals. */
-const connectionOut = (c: Doc) => ({
+/** What a connection looks like to the browser: no cursor internals, and its edits as main has them now. */
+async function connectionOut(c: Doc) {
+  const { edits, repos } = await writability(getTaskSyncRuntime()?.writer, c)
+  return { ...connectionRow(c), repos, edits }
+}
+const connectionRow = (c: Doc) => ({
   id: c.id,
   project: c.project,
   provider: c.provider,
   accountId: c.accountId,
-  repos: reposOf(c),
   mode: c.mode,
   pollSec: c.pollSec,
   loginMap: c.loginMap ?? [],
   state: c.state,
   lastPolledAt: c.lastPolledAt ?? null,
   lastError: c.lastError ?? null,
+  fieldsError: fieldReadError(c),
 })
 
 function parseRepos(v: unknown): ConnectionRepo[] {
@@ -114,7 +122,7 @@ async function parseLoginMap(payload: Payload, v: unknown): Promise<{ login: str
     if (!out.some((x) => x.login.toLowerCase() === (e.login as string).toLowerCase())) out.push({ login: e.login, profile: e.profile as number })
   }
   if (out.length) {
-    const found = await payload.find({ collection: 'profiles', where: { id: { in: out.map((e) => e.profile) } }, limit: 0, pagination: false, depth: 0 })
+    const found = await payload.find({ collection: 'profiles', where: { and: [{ id: { in: out.map((e) => e.profile) } }, IN_USE] }, limit: 0, pagination: false, depth: 0 })
     if (new Set(found.docs.map((d) => Number(d.id))).size !== new Set(out.map((e) => e.profile)).size) throw new HttpError('a profile in loginMap does not exist')
   }
   return out
@@ -128,7 +136,7 @@ const profileId = async (payload: Payload, req: Request) => Number((await getCur
 export function handleListConnections(payload: Payload, req: Request): Promise<Response> {
   return guard(async () => {
     const project = idParam(query(req).get('project') ?? '', 'project')
-    return json({ connections: (await connectionsOf(payload, project)).map(connectionOut) })
+    return json({ connections: await Promise.all((await connectionsOf(payload, project)).map(connectionOut)) })
   })
 }
 
@@ -153,7 +161,7 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
       data: { project, provider: 'github', accountId: account.accountId, ...(account.userId !== undefined ? { accountUserId: account.userId } : {}), repos } as never,
       depth: 0,
     })) as unknown as Doc
-    return json({ connection: connectionOut(created) }, 201)
+    return json({ connection: await connectionOut(created) }, 201)
   })
 }
 
@@ -188,11 +196,12 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       const added = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
       if (twoWay && added.length && getTaskSyncRuntime()?.writer) grants = await grantAdded(writeDeps(payload), id, added)
     }
-    // "Allow edits for this repo": main's grant window for one repo marked noGrant (one added while edits were on).
+    // "Allow edits for this repo": main's grant window for one repo it holds no grant for (added while edits were
+    // on, or lost at a sign-out).
     if (body.allowRepo !== undefined) {
       if (!Number.isInteger(body.allowRepo)) throw new HttpError('allowRepo is a repo id')
       const conn = await connection(payload, id)
-      if (!reposOf(conn).some((r) => r.repoId === body.allowRepo && r.noGrant)) throw new HttpError('That repo is not waiting for a grant.', 409)
+      if (!(await writability(getTaskSyncRuntime()?.writer, conn)).repos.some((r) => r.repoId === body.allowRepo && r.noGrant)) throw new HttpError('That repo is not waiting for a grant.', 409)
       grants = await grantAdded(writeDeps(payload), id, [body.allowRepo as number])
     }
     let edits: { on: boolean; granted?: boolean } | undefined
@@ -201,8 +210,19 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       // Turning on opens main's grant window and waits for the person.
       edits = await setEdits(writeDeps(payload), id, body.edits)
     }
-    if (Object.keys(data).length) await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0 })
-    return json({ connection: connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}), ...(grants ? { addedGranted: grants.granted } : {}) })
+    if (Object.keys(data).length)
+      await inTransaction(payload, async (req) => {
+        if (data.loginMap) {
+          // A login no longer matched, or matched to someone else: what the links last agreed on forgets it, so
+          // the change of match never looks as if the task had taken that person off.
+          const was = ((await payload.findByID({ collection: COLLECTIONS.connections as never, id, depth: 0, req })) as unknown as Doc).loginMap
+          const now = new Map((data.loginMap as { login: string; profile: number }[]).map((e) => [e.login.toLowerCase(), Number(e.profile)]))
+          const changed = (Array.isArray(was) ? (was as { login: string; profile: number }[]) : []).filter((e) => now.get(String(e.login).toLowerCase()) !== Number(e.profile))
+          if (changed.length) await forgetLogins(payload, req, id, changed.map((e) => String(e.login)))
+        }
+        await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0, req })
+      })
+    return json({ connection: await connectionOut(await connection(payload, id)), unlinked, ...(edits ? { edits } : {}), ...(grants ? { addedGranted: grants.granted } : {}) })
   })
 }
 
@@ -250,8 +270,8 @@ export function handleSyncNow(payload: Payload, rawId: string, req: Request): Pr
     const id = idParam(rawId, 'connection')
     await connection(payload, id)
     const rt = runtime()
-    const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id)
-    return json({ result: result ?? null, connection: connectionOut(await connection(payload, id)) })
+    const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id, { forceFields: true })
+    return json({ result: result ?? null, connection: await connectionOut(await connection(payload, id)) })
   })
 }
 
@@ -432,27 +452,45 @@ function writeDeps(payload: Payload): WriteDeps {
   return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
 }
 
-/** For an unlinked task: whether it can be created on GitHub, and a create left unanswered (§3.4). */
-/** `sync` for a task not linked yet: its fields as Create would send them (one task, one issue). */
+/**
+ * `sync` for a task not linked yet: nothing is "changed here" (there is no issue to differ from, so no
+ * Undo), and `pending` is exactly what Create sends (createIssue in ./sync/writes.ts). A Done or Cancelled
+ * status isn't sent by Create: once linked it shows unsent, and the next Send closes the issue.
+ */
 async function createSyncView(payload: Payload, task: Doc, writes: NonNullable<Awaited<ReturnType<typeof createView>>>): Promise<TaskSyncView> {
   const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: Number(task.project) } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc
   const ctx = await contextFor(payload, undefined, conn, task)
+  const customOn = getTaskSyncRuntime()?.writer?.customFields === true
+  const loginMap = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
+  const profiles = new Set((Array.isArray(task.assignees) ? task.assignees : []).map((p) => Number(typeof p === 'object' && p ? (p as Doc).id : p)))
   const fields: TaskSyncView['fields'] = {}
+  const pending: SyncField[] = []
   for (const f of SYNC_FIELDS) {
     const local = shownLocal(f, task, ctx)
-    // What Create sends: every field with a value, where the tracker has a place for it.
     const custom = f === 'priority' || f === 'startDate' || f === 'dueDate' || f === 'effort' || f === 'asset' ? customToSend(f, task, ctx) : null
-    const note = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
-    const empty = local === null || local === '' || local === 'none' || (Array.isArray(local) && !local.length) || (custom !== null && !('none' in custom) && custom.value === null)
+    let note: HeldWhy | undefined = custom && 'none' in custom ? custom.none : f === 'milestone' && local ? 'only-here' : undefined
+    let sends = false
+    if (!note) {
+      if (f === 'title' || f === 'description' || f === 'labels') sends = !(local === null || local === '' || (Array.isArray(local) && !local.length))
+      else if (f === 'assignees') sends = loginMap.some((e) => profiles.has(Number(e.profile)))
+      else if (f === 'status') sends = stepName(task.status) !== null
+      else if (custom && !('none' in custom) && custom.value !== null) {
+        if (customOn) sends = true
+        else note = 'not-yet'
+      }
+    }
+    if (sends) pending.push(f)
     const options = optionsOf(f, ctx)
-    fields[f] = { local, remote: null, state: note ? 'local-only' : empty ? 'same' : 'changed', ...(note ? { note: note as HeldWhy } : {}), ...(options ? { options } : {}) }
+    const localOnly = note !== undefined && note !== 'not-yet'
+    fields[f] = { local, remote: null, state: localOnly ? 'local-only' : 'same', ...(note ? { note } : {}), ...(note === 'wrong-type' ? { fieldType: wrongTypeOf(f, ctx) } : {}), ...(options ? { options } : {}) }
   }
   return {
     tracker: null,
     lastRead: null,
     reachable: null,
     fields,
-    pending: SYNC_FIELDS.filter((f) => fields[f]?.state === 'changed'),
+    pending,
+    held: [],
     conflicts: [],
     canSend: writes.canWrite as TaskSyncView['canSend'],
     create: { repos: writes.repos, pending: writes.createPending },
@@ -464,13 +502,28 @@ async function createView(payload: Payload, task: Doc) {
   if (!conn) return null
   const pending = (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as { task: number; repo: string; at: string; number?: number }[]) : []).find((p) => p.task === task.id)
   const rt = getTaskSyncRuntime()
-  const granted = reposOf(conn).filter((r) => !r.noGrant).map((r) => r.fullName)
+  const can = await writability(rt?.writer, conn)
+  const granted = can.repos.filter((r) => !r.noGrant).map((r) => r.fullName)
   return {
-    canWrite: conn.mode !== 'two-way' || !granted.length ? { ok: false, why: 'no-grant' } : !rt?.writer ? { ok: false, why: 'stopped' } : { ok: true },
+    canWrite: can.edits === 'off' || !granted.length ? { ok: false, why: 'no-grant' } : can.edits === 'stopped' ? { ok: false, why: 'stopped' } : can.edits === 'unknown' ? { ok: false, why: 'grant-unknown' } : { ok: true },
     repos: granted,
     // With a number the issue exists and only its link is left (Create links it); without, it may exist.
     createPending: pending && rt?.writer ? { repo: pending.repo, at: pending.at, issuesUrl: rt.writer.issueUrl(pending.repo), ...(pending.number !== undefined ? { number: pending.number, issueUrl: rt.writer.issueUrl(pending.repo, pending.number) } : {}) } : null,
   }
+}
+
+/** POST /runtime/milestones/:id/remote — { field, choice: 'mine' | 'theirs' }: the person's choice where a milestone differs. No network. */
+export function handleResolveMilestone(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'milestone')
+    const body = await readBody(req)
+    if (!isObj(body) || !(MILESTONE_FIELDS as readonly unknown[]).includes(body.field) || (body.choice !== 'mine' && body.choice !== 'theirs')) throw new HttpError('expected { field, choice: mine | theirs }')
+    const done = await resolveMilestone(payload, id, body.field as MilestoneField, body.choice)
+    if (!done.ok) throw done.why === 'title-taken' ? new HttpError('Another milestone of this project has that title.', 409) : new HttpError('This milestone is not on GitHub.', 404)
+    return json(done)
+  })
 }
 
 const HYBRID_FIELDS: ReadonlySet<string> = new Set(SYNC_FIELDS)
@@ -505,6 +558,7 @@ export function handleGithubResolve(payload: Payload, rawId: string, req: Reques
     const body = await readBody(req)
     if (!isObj(body) || typeof body.field !== 'string' || !HYBRID_FIELDS.has(body.field) || (body.choice !== 'mine' && body.choice !== 'theirs')) throw new HttpError('expected { field, choice: mine | theirs }')
     const done = await resolveConflict(writeDeps(payload), taskId, body.field as never, body.choice, await profileId(payload, req))
+    if (!done.ok && done.why === 'no-match') throw new HttpError('GameGrid has nothing matching GitHub’s value here: change it in GameGrid or on GitHub.', 409)
     if (!done.ok) throw new HttpError('This task is not linked.', 404)
     return json(done)
   })
@@ -532,7 +586,7 @@ export function handleAssignable(payload: Payload, rawId: string, req: Request):
       assignableCache.set(key, hit)
     }
     const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
-    const profiles = new Map((await payload.find({ collection: 'profiles', where: { id: { in: map.map((e) => e.profile) } }, limit: 0, depth: 0 })).docs.map((p) => [Number(p.id), String((p as { name?: unknown }).name ?? '')]))
+    const profiles = new Map((await payload.find({ collection: 'profiles', where: { and: [{ id: { in: map.map((e) => e.profile) } }, IN_USE] }, limit: 0, depth: 0 })).docs.map((p) => [Number(p.id), String((p as { name?: unknown }).name ?? '')]))
     const byLogin = new Map(map.map((e) => [e.login.toLowerCase(), e.profile]))
     const people = hit.logins.map((login) => {
       const id = byLogin.get(login.toLowerCase())
@@ -553,12 +607,14 @@ export function handleWriteCheck(payload: Payload, rawId: string, req: Request):
     const conn = await connection(payload, idParam(rawId, 'connection'))
     const rt = runtime()
     const p = rt.provider
+    // First, and never throws: why the fields can't be read is kept even when the checks below fail.
+    await readFieldDefs({ payload, provider: p }, conn, true)
     const issuesWrite = p.appCanWriteIssues ? await p.appCanWriteIssues(String(conn.accountId)) : null
     const repos = []
     for (const r of reposOf(conn)) {
       const info = p.repoInfo ? await p.repoInfo(String(conn.accountId), r.fullName) : null
       repos.push({ fullName: r.fullName, visibility: info?.visibility ?? null, push: info?.push ?? null })
     }
-    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer) })
+    return json({ issuesWrite, repos, canWrite: Boolean(rt.writer), connection: await connectionOut(await connection(payload, conn.id)) })
   })
 }

@@ -18,8 +18,10 @@ export interface LoginMapEntry {
 
 /** A connection as GET /runtime/task-connections answers it. */
 export interface TaskConnection {
-  /** 'two-way': edits to GitHub are allowed. */
+  /** 'two-way': edits to GitHub were turned on. Whether they are allowed now is `edits` and each repo's noGrant. */
   mode?: string
+  /** What main says now; 'unknown' when it could not be asked. */
+  edits?: 'off' | 'on' | 'stopped' | 'unknown'
   id: number
   project: number
   accountId: string
@@ -29,6 +31,8 @@ export interface TaskConnection {
   state: string
   lastPolledAt: string | null
   lastError: string | null
+  /** Why GameGrid's last read of the GitHub Issue Fields failed; null when it worked or none ran. */
+  fieldsError?: { kind: string; status?: number; needs?: string; at: string } | null
 }
 
 export interface RemoteItemView {
@@ -110,7 +114,34 @@ export function connectionStateText(c: TaskConnection): { text: string; attentio
   }
 }
 
-const STATUS_WORD: Record<string, string> = { todo: 'To do', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }
+/** The line that says whether edits to GitHub are allowed now, as main has it: never more than main grants. */
+export function editsText(c: TaskConnection): string {
+  if (c.mode !== 'two-way') return 'GameGrid only reads from GitHub.'
+  if (c.edits === 'stopped') return 'All writing to GitHub is stopped.'
+  if (c.edits === 'unknown') return 'GameGrid couldn’t check whether edits to GitHub are allowed. Reload the page to try again.'
+  const lost = c.repos.filter((r) => r.noGrant).length
+  if (!lost) return 'Edits to GitHub are allowed for this connection.'
+  if (lost < c.repos.length) return 'Edits to GitHub are allowed for some of these repositories. Allow the others above.'
+  return 'Edits to GitHub are on, but not allowed for any repository now. Signing out of GitHub ends the permission: allow them again above.'
+}
+
+/** What Settings says when the Issue Fields couldn't be read, and what to do about it. null: nothing to say. */
+export function fieldsErrorText(e: TaskConnection['fieldsError']): string | null {
+  if (!e) return null
+  const status = e.status !== undefined ? ` (${e.status})` : ''
+  const why: Record<string, string> = {
+    unauthorized: `GitHub needs you to sign in again${status}.`,
+    not_configured: 'GitHub sign-in isn’t set up.',
+    forbidden: `GitHub refused the read${status}.${e.needs ? ` It needs ${e.needs}.` : ''} Sign in again, or check the App’s Issue fields permission.`,
+    not_found: `GitHub answered “not found”${status}. Sign in again, or check the App’s Issue fields permission.`,
+    refused: 'GameGrid’s own GitHub connection didn’t allow the read. Update GameGrid.',
+    rate_limited: `GitHub asked GameGrid to wait${status}. Try again later.`,
+    network: `GitHub couldn’t be reached${status}. Try again.`,
+  }
+  return `GameGrid can’t read your Issue Fields: ${why[e.kind] ?? `something unexpected came back (${e.kind}${e.status !== undefined ? `, ${e.status}` : ''}). Try again.`}`
+}
+
+const STATUS_WORD: Record<string, string> = { backlog: 'Backlog', todo: 'To do', 'in-progress': 'In progress', 'in-review': 'In review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }
 
 /** One replaced field of the link preview, in words. Profile names come from `names`. */
 export function changeLine(c: FieldChange, names: Map<number, string>): string {

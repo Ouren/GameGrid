@@ -8,12 +8,35 @@
  *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
  *    characters written out. The page shows each isolated (dir=auto).
  */
-import type { FieldValue, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
+import type { HeldField, HeldWhy, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
 import type { GrantView, RepoShown, WriteView } from './githubWrites'
 import { showInvisible } from '../github/invisibleText'
 
 export const FOOTNOTE = "GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it."
 const NEW_ISSUE_NOTE = 'This issue is new to GameGrid: it has not written to it before. Check the number and title.'
+/** What the window calls each field this Send leaves out, and why: fixed words, never a value or text from anywhere. */
+const HELD_NAMES: Record<HeldField, string> = {
+  title: 'Title',
+  body: 'Description',
+  state: 'State',
+  labels: 'Labels',
+  assignees: 'Assignees',
+  milestone: 'Milestone',
+  status: 'Status',
+  priority: 'Priority',
+  startDate: 'Start date',
+  dueDate: 'Due date',
+  effort: 'Effort',
+  asset: 'Asset',
+}
+const HELD_WHY_WORDS: Record<HeldWhy, string> = { conflict: 'changed on GitHub too', 'cannot-send': 'can’t be sent' }
+
+/** "Not sent this time: Title (changed on GitHub too), Description (can’t be sent)". undefined: nothing is left out. */
+export function heldLine(held: { field: HeldField; why: HeldWhy }[] | undefined): string | undefined {
+  if (!held?.length) return undefined
+  return `Not sent this time: ${held.map((h) => `${HELD_NAMES[h.field]} (${HELD_WHY_WORDS[h.why]})`).join(', ')}`
+}
+
 /** Past this many line pairs, no diff is made; the current and new texts are still shown in full. */
 const MAX_DIFF_CELLS = 4_000_000
 
@@ -72,32 +95,12 @@ export function windowHeight(needed: unknown, kind: ConfirmModel['kind'], screen
 
 const inWords = (visibility: RepoShown['visibility']) => (visibility === 'private' ? 'private' : visibility.toUpperCase())
 
-const OPERATIONS: Record<Exclude<WriteOp, 'issue.setState'>, string> = {
+const OPERATIONS: Record<WriteOp, string> = {
   'issue.create': 'Create an issue',
-  'issue.setTitle': 'Change the title',
-  'issue.setBody': 'Change the description',
-  'issue.labels.add': 'Add a label',
-  'issue.labels.remove': 'Remove a label',
-  'issue.assignees.add': 'Assign someone',
-  'issue.assignees.remove': 'Unassign someone',
   'issue.update': 'Update the issue',
 }
 
-function operationOf(op: WriteOp, args: Record<string, unknown>): string {
-  if (op !== 'issue.setState') return OPERATIONS[op]
-  if (args.state === 'open') return 'Reopen the issue'
-  return args.stateReason === 'not_planned' ? 'Close the issue as not planned' : 'Close the issue as completed'
-}
-
 const stateWords = (state: unknown, reason: unknown) => (state === 'open' ? 'Open' : `Closed as ${reason === 'not_planned' ? 'not planned' : String(reason ?? 'completed')}`)
-
-function currentText(current: FieldValue | null): string | undefined {
-  if (!current) return undefined
-  if ('title' in current) return showInvisible(current.title)
-  if ('body' in current) return showInvisible(current.body)
-  if ('state' in current) return stateWords(current.state, current.stateReason)
-  return ('labels' in current ? current.labels : current.assignees).map(showInvisible).join('\n')
-}
 
 /** A line diff by longest common subsequence; undefined for texts too long to compare line by line. */
 function diffLines(before: string, after: string): DiffLine[] | undefined {
@@ -149,6 +152,7 @@ function updateBlocks(view: WriteView): Block[] {
   }
   if (u.state) out.push(block('State', stateWords(u.state.state, u.state.stateReason), cur.state ? stateWords(cur.state.state, cur.state.stateReason) : undefined))
   if (u.milestone !== undefined) out.push(block('Milestone', u.milestone === null ? 'none' : (milestoneTitle ?? String(u.milestone)), cur.milestone === undefined ? undefined : (cur.milestone === null ? 'none' : showInvisible(cur.milestone))))
+  if (u.status !== undefined) out.push(block('Status', u.status, cur.status === undefined ? undefined : (cur.status ?? 'none')))
   if (u.labelsAdd.length || u.labelsRemove.length) {
     const lines = [...u.labelsAdd.map((l) => '+ ' + l + (newLabels.includes(l) ? ' (new label)' : '')), ...u.labelsRemove.map((l) => '- ' + l)]
     out.push(block('Labels', lines.join('\n'), cur.labels?.map(showInvisible).join('\n')))
@@ -162,9 +166,8 @@ function updateBlocks(view: WriteView): Block[] {
 }
 
 function blocksOf(view: WriteView): Block[] {
-  const { op, args, current } = view
-  const a = args as { title?: string; body?: string; label?: string; login?: string; labels?: string[]; assignees?: string[]; state?: string; stateReason?: string | null }
-  const now = op === 'issue.update' ? undefined : currentText(current as FieldValue | null)
+  const { op, args } = view
+  const a = args as { title?: string; body?: string; labels?: string[]; assignees?: string[]; status?: string }
   switch (op) {
     case 'issue.create':
       return [
@@ -172,27 +175,11 @@ function blocksOf(view: WriteView): Block[] {
         block('Description', a.body!),
         block('Labels', a.labels!.map((l) => l + ((view.newLabels ?? []).includes(l) ? ' (new label)' : '')).join('\n')),
         block('Assignees', a.assignees!.join('\n')),
+        ...(a.status !== undefined ? [block('Status', a.status)] : []),
         ...fieldsBlock(view),
       ]
     case 'issue.update':
       return updateBlocks(view)
-    case 'issue.setTitle':
-      return [block('New title', a.title!, now)]
-    case 'issue.setBody': {
-      const made = block('New description', a.body!, now)
-      const diff = now === undefined ? undefined : diffLines(now, a.body!)
-      return [diff ? { ...made, diff } : made]
-    }
-    case 'issue.setState':
-      return [block('New state', stateWords(a.state, a.stateReason), now)]
-    case 'issue.labels.add':
-      return [block('Label to add', a.label!, now)]
-    case 'issue.labels.remove':
-      return [block('Label to remove', a.label!, now)]
-    case 'issue.assignees.add':
-      return [block('Person to assign', a.login!, now)]
-    case 'issue.assignees.remove':
-      return [block('Person to unassign', a.login!, now)]
   }
 }
 
@@ -203,10 +190,10 @@ export function writeModel(view: WriteView): WriteModel {
     repo: view.repo.fullName,
     visibility: inWords(view.repo.visibility),
     sendsAs: `Sends as @${showInvisible(view.login)}`,
-    operation: operationOf(view.op, view.args),
+    operation: OPERATIONS[view.op],
     target: view.issue ? `Issue #${view.issue.number} (${view.issue.state})` : 'New issue',
     githubTitle: view.issue ? showInvisible(view.issue.title) : undefined,
-    notes: view.newToGameGrid ? [NEW_ISSUE_NOTE] : [],
+    notes: [...(view.newToGameGrid ? [NEW_ISSUE_NOTE] : []), ...(heldLine(view.held) ? [heldLine(view.held)!] : [])],
     warnings: view.warnings.map(showInvisible),
     blocks: blocksOf(view),
     footnote: FOOTNOTE,

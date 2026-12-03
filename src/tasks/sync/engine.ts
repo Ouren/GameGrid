@@ -9,6 +9,7 @@
 import { ValidationError, type Payload, type PayloadRequest } from 'payload'
 
 import { chunked, inTransaction } from '../../model/tx'
+import { dropMilestoneEntries, syncMilestones } from './milestones'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
 import type { NoteDoc } from '../../model/noteBody'
@@ -16,7 +17,7 @@ import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBod
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
-import type { BrokerAccount, GetResult, ItemError, RemoteItemData, RepoCursor, TaskProvider } from '../providers/types'
+import type { BrokerAccount, GetResult, ItemError, RemoteItemData, ProviderErrorKind, RepoCursor, TaskProvider } from '../providers/types'
 import { reconcile as reconcileFields, type SyncField } from './hybrid'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -134,11 +135,11 @@ export function targetFields(item: Record<string, unknown>, task: Record<string,
   }
 }
 
-/** The login map's profiles that still exist. */
+/** The login map's profiles that are in use. */
 export async function knownProfiles(payload: Payload, loginMap: LoginMapEntry[], req?: PayloadRequest): Promise<Set<number>> {
   const ids = [...new Set(loginMap.map((e) => Number(e.profile)).filter((n) => Number.isInteger(n) && n > 0))]
   if (!ids.length) return new Set()
-  return new Set((await find(payload, 'profiles', { id: { in: ids } }, req)).map((p) => p.id))
+  return new Set((await find(payload, 'profiles', { and: [{ id: { in: ids } }, { deletedAt: { exists: false } }] }, req)).map((p) => p.id))
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
@@ -225,7 +226,7 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
  * update, and is recorded on its link as syncState 'error' (lead S1 verification, finding 5/12).
  * Returns how many tasks changed.
  */
-async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string, opts: { settle?: SyncField[] } = {}): Promise<number> {
+async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string, opts: { settle?: SyncField[]; keepUnsent?: SyncField[] } = {}): Promise<number> {
   if (!items.length) return 0
   const links = await find(payload, COLLECTIONS.links, { remoteItem: { in: items.map((i) => i.id) } })
   if (!links.length) return 0
@@ -241,7 +242,7 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
         const task = live ? await one(payload, 'tasks', { id: { equals: idOf(live.task) } }, req) : undefined
         if (!live || !task) return false
         // One task, one issue: the tracker's value where only it changed; unsent changes and conflicts stay.
-        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(), settle: opts.settle })
+        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(), settle: opts.settle, keepUnsent: opts.keepUnsent })
         await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
         return changed
       })
@@ -493,7 +494,7 @@ const ACCOUNT_LEVEL = new Set(['unauthorized', 'not_configured', 'rate_limited',
  *    errors and rate limits end the pass.
  *  - A rate limit returns state 'waiting' with retryAt and is never stored as an error (review 2).
  */
-export async function syncConnection(deps: EngineDeps, connectionId: number): Promise<SyncResult> {
+export async function syncConnection(deps: EngineDeps, connectionId: number, opts: { forceFields?: boolean } = {}): Promise<SyncResult> {
   const { payload, provider } = deps
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
@@ -555,6 +556,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
       if (status.state === 'ok') {
         await readFieldValues(deps, conn, status.docs)
         result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
+        await readMissingStatuses(deps, conn.id, repo.fullName, prepared, status.docs)
         const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
         const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
         await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, ...(itemErrors.length ? { itemErrors } : {}) })
@@ -582,9 +584,12 @@ export async function syncConnection(deps: EngineDeps, connectionId: number): Pr
   await completePendingCreates(deps, conn.id).catch(() => 0)
   // With edits on: descriptions still cut or unread become editable once read in full (§2.3).
   await rereadIfNeeded(deps, conn.id)
-  // The custom field definitions, at most hourly and only for a connection with linked tasks: after the
-  // feed, so a rate limit or a sign-out is met there first. This pass's values map with the last ones read.
-  if (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } })) await readFieldDefs(deps, conn)
+  // The custom field definitions, at most hourly (Sync now: always), for a connection with linked tasks or
+  // one that can create issues: after the feed, so a rate limit or a sign-out is met there first. This
+  // pass's values map with the last ones read.
+  if (opts.forceFields || conn.mode === 'two-way' || (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } }))) await readFieldDefs(deps, conn, opts.forceFields)
+  // The milestones, read only (at most every 15 minutes; Sync now: always).
+  await syncMilestones(deps, conn.id, opts.forceFields)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -883,6 +888,7 @@ export async function disconnect(payload: Payload, connectionId: number, profile
   if (!conn) throw new SyncError('no such connection', 404)
   return inTransaction(payload, async (req) => {
     const unlinked = await dropLinksAndMirror(payload, req, conn, null, profileId)
+    await dropMilestoneEntries(payload, req, conn, null)
     await payload.delete({ collection: COLLECTIONS.connections as never, id: conn.id, req })
     return { unlinked }
   })
@@ -897,10 +903,34 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
   return inTransaction(payload, async (req) => {
     let unlinked = 0
     for (const old of reposOf(conn)) if (!keep.has(old.fullName)) unlinked += await dropLinksAndMirror(payload, req, conn, old.fullName, profileId)
+    const removed = reposOf(conn).filter((r) => !keep.has(r.fullName)).map((r) => r.repoId)
+    if (removed.length) await dropMilestoneEntries(payload, req, conn, removed)
     const cursors = Object.fromEntries(Object.entries(cursorOf(conn)).filter(([k]) => keep.has(k)))
     await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { repos, cursor: cursors } as never, req, depth: 0 })
     return { unlinked }
   })
+}
+
+/**
+ * A list that doesn't carry the built-in status: a linked open issue known to have one is read on its own,
+ * so a step changed on the tracker still comes in. One that can't be read keeps its last.
+ */
+async function readMissingStatuses(deps: EngineDeps, connectionId: number, repo: string, items: readonly RemoteItemData[], docs: readonly Doc[]): Promise<void> {
+  const said = new Set(items.filter((i) => 'statusName' in i).map((i) => i.number))
+  const known = docs.filter((d) => d.statusName && d.state === 'open' && d.kind === 'issue' && !said.has(Number(d.number)))
+  if (!known.length) return
+  const linked = new Set((await find(deps.payload, COLLECTIONS.links, { remoteItem: { in: known.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
+  for (const d of known) if (linked.has(d.id)) await refreshItem(deps, connectionId, repo, Number(d.number)).catch(() => null)
+}
+
+/**
+ * An issue its own read says is gone (404, 410, moved): the mirror row and its link say so, and the task
+ * is kept. Only a read of that one issue says this; its absence from a list never does. A later read
+ * that finds it again clears both (upsertItems, applyToLinked).
+ */
+export async function markMissing(payload: Payload, itemId: number, reason: string, at: string, req?: PayloadRequest): Promise<void> {
+  await payload.update({ collection: COLLECTIONS.items as never, id: itemId, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
+  await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: itemId } } as never, data: { syncState: 'remote-missing', ...CLEAR_ERROR, lastError: reason } as never, req, depth: 0 })
 }
 
 /**
@@ -937,8 +967,7 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
         if ('item' in got) return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
         {
           missing++
-          await payload.update({ collection: COLLECTIONS.items as never, id: item.id, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
-          await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'remote-missing', ...CLEAR_ERROR, lastError: got.reason } as never, req, depth: 0 })
+          await markMissing(payload, item.id, got.reason, at, req)
         }
         return null
       })
@@ -972,7 +1001,7 @@ export async function refreshItem(
   connectionId: number,
   repo: string,
   number: number,
-  opts: { settle?: SyncField[]; got?: GetResult } = {},
+  opts: { settle?: SyncField[]; keepUnsent?: SyncField[]; got?: GetResult; values?: boolean } = {},
 ): Promise<{ item: Doc } | { missing: string } | null> {
   const { payload, provider } = deps
   const at = (deps.now ?? (() => new Date()))().toISOString()
@@ -980,7 +1009,11 @@ export async function refreshItem(
   if (!conn) return null
   // `got`: a read the caller has just made (Send needs its raw values), stored rather than read twice.
   const got = opts.got ?? (await provider.get(String(conn.accountId), repo, number))
-  if ('missing' in got) return { missing: got.reason }
+  if ('missing' in got) {
+    const row = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: repo } }, { number: { equals: number } }] })
+    if (row) await markMissing(payload, row.id, got.reason, at)
+    return { missing: got.reason }
+  }
   const [ready] = await prepareBodies(payload, conn.id, [got.item], 'user')
   const stored = await inTransaction(payload, async (req) => {
     const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
@@ -988,8 +1021,9 @@ export async function refreshItem(
     return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
   })
   if (!stored) return null
-  await readFieldValues(deps, stored.current, stored.docs)
-  await applyToLinked(payload, stored.current, stored.docs, at, { settle: opts.settle })
+  // `values`: read them even before a link (an issue just created, about to be linked from this read).
+  await readFieldValues(deps, stored.current, stored.docs, opts.values)
+  await applyToLinked(payload, stored.current, stored.docs, at, { settle: opts.settle, keepUnsent: opts.keepUnsent })
   return stored.docs[0] ? { item: stored.docs[0] } : null
 }
 
@@ -1021,9 +1055,11 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
     const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
     if (!task || !conn || idOf(task.project) !== idOf(conn.project)) return false
     if (await one(payload, COLLECTIONS.links, { or: [{ task: { equals: taskId } }, { remoteItem: { equals: itemId } }] }, req)) return false
-    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString() } as never, req, depth: 0 })) as unknown as Doc
+    // A v2 base from the start: the task is the issue's source, so the read-mode rule (the tracker
+    // wins) never applies to it. What GitHub doesn't hold yet (a Done task's close) is unsent.
+    const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString(), base: { v: 2, local: {}, remote: {} } } as never, req, depth: 0 })) as unknown as Doc
     const item = await one(payload, COLLECTIONS.items, { id: { equals: itemId } }, req)
-    if (item) await settleNewLink(payload, req, conn, link, taskId, item)
+    if (item) await settleNewLink(payload, req, conn, link, taskId, item, { preferLocal: true })
     return true
   })
 }
@@ -1032,9 +1068,9 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
  * A link just made starts from what both sides hold now (one task, one issue): the agreement is
  * recorded at once, so the task's first edit counts as unsent, never as a conflict.
  */
-async function settleNewLink(payload: Payload, req: PayloadRequest, conn: Doc, link: Doc, taskId: number, item: Doc): Promise<void> {
+async function settleNewLink(payload: Payload, req: PayloadRequest, conn: Doc, link: Doc, taskId: number, item: Doc, opts: { preferLocal?: boolean } = {}): Promise<void> {
   const task = await one(payload, 'tasks', { id: { equals: taskId } }, req)
-  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx() })
+  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx(), ...opts })
 }
 
 /**
@@ -1105,8 +1141,10 @@ export async function rereadIfNeeded(deps: EngineDeps, connectionId: number): Pr
 export const FIELD_DEFS_EVERY_MS = 60 * 60_000
 
 /**
- * Reads the Issue Field definitions onto the connection (`issueFields.defs`), at most once an hour.
- * Never throws: unread definitions leave the fields local, and the last ones read stay.
+ * Reads the Issue Field definitions onto the connection (`issueFields.defs`), at most once an hour; a
+ * failed read is tried again on the next pass. Never throws: unread definitions leave the fields local,
+ * the last ones read stay, and why it failed is kept (`issueFields.error`: an error kind, an HTTP status
+ * and the names of the permissions GitHub asked for, nothing else).
  */
 export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false): Promise<void> {
   const { payload, provider } = deps
@@ -1114,28 +1152,41 @@ export async function readFieldDefs(deps: EngineDeps, conn: Doc, force = false):
   const now = (deps.now ?? (() => new Date()))()
   const current = (conn.issueFields && typeof conn.issueFields === 'object' ? conn.issueFields : {}) as { readAt?: string }
   if (!force && current.readAt && now.getTime() - Date.parse(current.readAt) < FIELD_DEFS_EVERY_MS) return
+  let found: Record<string, unknown>
   try {
-    const defs = await provider.issueFieldDefs(String(conn.accountId))
-    if (defs === null) return
+    found = { defs: await provider.issueFieldDefs(String(conn.accountId)), readAt: now.toISOString(), error: null }
+  } catch (e) {
+    const { status, needs } = e instanceof ProviderError ? e : ({} as { status?: number; needs?: string })
+    found = { error: { kind: e instanceof ProviderError ? e.kind : 'internal', ...(status !== undefined ? { status } : {}), ...(needs ? { needs } : {}), at: now.toISOString() } satisfies FieldReadError }
+  }
+  try {
     const live = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })
     if (!live) return
     const was = (live.issueFields && typeof live.issueFields === 'object' ? live.issueFields : {}) as Record<string, unknown>
-    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { issueFields: { ...was, defs, readAt: now.toISOString() } } as never, depth: 0 })
+    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { issueFields: { ...was, ...found } } as never, depth: 0 })
   } catch {
-    // Signed out, rate limited, offline: the next pass reads them.
+    // Not stored (disconnected meanwhile, a busy database): the next pass reads them.
   }
+}
+
+/** Why the last definitions read failed, as stored and shown: never a token, a name or GitHub's text. */
+export type FieldReadError = { kind: ProviderErrorKind | 'internal'; status?: number; needs?: string; at: string }
+/** The connection's last failed definitions read, or null when the last one worked (or none ran). */
+export function fieldReadError(conn: Record<string, unknown>): FieldReadError | null {
+  const e = (conn.issueFields as { error?: FieldReadError | null } | null | undefined)?.error
+  return e && typeof e.kind === 'string' ? e : null
 }
 
 /**
  * Reads the Issue Field values of linked issues among `docs` into their mirror rows, before the sync
  * applies them. A value that can't be read leaves the row's last one. Pull requests have none.
  */
-async function readFieldValues(deps: EngineDeps, conn: Doc, docs: Doc[]): Promise<void> {
+async function readFieldValues(deps: EngineDeps, conn: Doc, docs: Doc[], unlinkedToo = false): Promise<void> {
   const { payload, provider } = deps
   if (!provider.issueFieldValues || !docs.length) return
   const linked = new Set((await find(payload, COLLECTIONS.links, { remoteItem: { in: docs.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
   for (const doc of docs) {
-    if (!linked.has(doc.id) || doc.kind === 'pull' || doc.missing) continue
+    if ((!unlinkedToo && !linked.has(doc.id)) || doc.kind === 'pull' || doc.missing) continue
     try {
       const values = await provider.issueFieldValues(String(conn.accountId), String(doc.repo), Number(doc.number))
       await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: { fieldValues: values } as never, depth: 0 })

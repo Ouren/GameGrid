@@ -16,8 +16,8 @@ const view = (over: Partial<WriteView> = {}): WriteView => ({
   accountId: 'a',
   login: 'test-user',
   repo: { id: 1, fullName: 'some-org/game', visibility: 'private', ownerType: 'Organization' },
-  op: 'issue.setTitle',
-  args: { repoId: 1, number: 12, title: 'New title' },
+  op: 'issue.update',
+  args: { repoId: 1, number: 12, title: 'New title', labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] },
   issue: { number: 12, title: 'Old title', state: 'open' },
   current: { title: 'Old title' },
   newToGameGrid: false,
@@ -26,7 +26,7 @@ const view = (over: Partial<WriteView> = {}): WriteView => ({
   ...over,
 })
 const of = (op: WriteView['op'], args: Record<string, unknown>, current: WriteView['current'] = null, over: Partial<WriteView> = {}) =>
-  writeModel(view({ op, args: { repoId: 1, number: 12, ...args }, current, ...over }))
+  writeModel(view({ op, args: { repoId: 1, number: 12, ...(op === 'issue.update' ? { labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] } : {}), ...args }, current, ...over }))
 
 describe('hidden characters are shown', () => {
   it.each([
@@ -49,7 +49,7 @@ describe('hidden characters are shown', () => {
 describe('the write window', () => {
   it("names the target in fixed words, with GitHub's text kept apart and made visible", () => {
     const m = writeModel(view({ issue: { number: 12, title: `Old ${cp(0x202e)}eltit`, state: 'closed' } }))
-    expect(m).toMatchObject({ title: 'Confirm sending to GitHub', repo: 'some-org/game', visibility: 'private', sendsAs: 'Sends as @test-user', operation: 'Change the title', target: 'Issue #12 (closed)', confirmLabel: 'Send' })
+    expect(m).toMatchObject({ title: 'Confirm sending to GitHub', repo: 'some-org/game', visibility: 'private', sendsAs: 'Sends as @test-user', operation: 'Update the issue', target: 'Issue #12 (closed)', confirmLabel: 'Send' })
     expect(m.githubTitle).toBe(`Old ${mark('202E')}eltit`)
     expect(m.footnote).toBe("GameGrid checks GitHub just before sending. If someone changes this on GitHub in the same moment, their change can be replaced; GitHub's history keeps it.")
   })
@@ -64,9 +64,9 @@ describe('the write window', () => {
 
   it('shows the whole new text exactly, with its size, beside what GitHub holds', () => {
     const body = 'one\ntwo changed\nthree\n'
-    const m = of('issue.setBody', { body }, { body: 'one\r\ntwo\r\nthree\r\n' })
+    const m = of('issue.update', { body }, { body: 'one\r\ntwo\r\nthree\r\n' })
     expect(m.blocks).toHaveLength(1)
-    expect(m.blocks[0]).toMatchObject({ label: 'New description', text: body, lines: 4, characters: body.length, current: 'one\ntwo\nthree\n' })
+    expect(m.blocks[0]).toMatchObject({ label: 'Description', text: body, lines: 4, characters: body.length, current: 'one\ntwo\nthree\n' })
     expect(m.blocks[0]!.diff).toEqual([
       { sign: ' ', text: 'one' },
       { sign: '-', text: 'two' },
@@ -78,27 +78,25 @@ describe('the write window', () => {
 
   it('leaves out the diff for very long texts, never the text', () => {
     const lines = (word: string) => Array.from({ length: 3000 }, (_, i) => `${word} ${i}`).join('\n')
-    const m = of('issue.setBody', { body: lines('new') }, { body: lines('old') })
+    const m = of('issue.update', { body: lines('new') }, { body: lines('old') })
     expect(m.blocks[0]!.diff).toBeUndefined()
     expect(m.blocks[0]!.text).toBe(lines('new'))
     expect(m.blocks[0]!.current).toBe(lines('old'))
   })
 
   it.each([
-    ['issue.setState', { state: 'closed', stateReason: 'not_planned' }, 'Close the issue as not planned'],
-    ['issue.setState', { state: 'closed', stateReason: 'completed' }, 'Close the issue as completed'],
-    ['issue.setState', { state: 'open', stateReason: null }, 'Reopen the issue'],
-    ['issue.labels.add', { label: 'art' }, 'Add a label'],
-    ['issue.labels.remove', { label: 'art' }, 'Remove a label'],
-    ['issue.assignees.add', { login: 'bo' }, 'Assign someone'],
-    ['issue.assignees.remove', { login: 'bo' }, 'Unassign someone'],
-  ] as const)('%s %o says what it does', (op, args, operation) => {
-    expect(of(op, args).operation).toBe(operation)
+    [{ state: 'closed', stateReason: 'not_planned' }, 'Closed as not planned'],
+    [{ state: 'closed', stateReason: 'completed' }, 'Closed as completed'],
+    [{ state: 'open', stateReason: null }, 'Open'],
+  ] as const)('an update to %o shows the state in words', (state, words) => {
+    const m = of('issue.update', { state })
+    expect(m.operation).toBe('Update the issue')
+    expect(m.blocks[0]).toMatchObject({ label: 'State', text: words })
   })
 
-  it('says what a set change adds or removes', () => {
-    expect(of('issue.labels.add', { label: 'art' }, { labels: ['bug'] }).blocks[0]).toMatchObject({ label: 'Label to add', text: 'art', current: 'bug' })
-    expect(of('issue.assignees.remove', { login: 'bo' }, { assignees: ['ada', 'bo'] }).blocks[0]).toMatchObject({ label: 'Person to unassign', text: 'bo', current: 'ada\nbo' })
+  it('says what a set change adds or removes, and which label is new', () => {
+    expect(of('issue.update', { labelsAdd: ['art'], labelsRemove: ['old'] }, { labels: ['bug'] }, { newLabels: ['art'] }).blocks[0]).toMatchObject({ label: 'Labels', text: '+ art (new label)\n- old', current: 'bug' })
+    expect(of('issue.update', { assigneesRemove: ['bo'] }, { assignees: ['ada', 'bo'] }).blocks[0]).toMatchObject({ label: 'Assignees', text: '- bo', current: 'ada\nbo' })
   })
 
   it('shows every part of a new issue', () => {

@@ -2,22 +2,22 @@
 
 /**
  * A project's GitHub issues (T2 S3; contract §4 and §7): connect, pick repos, sync now, match GitHub
- * users to profiles, import issues and disconnect. Shown in Settings → Tasks for the chosen project.
+ * users to profiles, import issues and disconnect. Shown in Settings → Connections → GitHub, under the account, for the chosen project.
  * Sign-in itself is the GitHub section of Settings (the Czar's), which this only points to.
  */
 import { Alert, Button, Checkbox, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core'
-import Link from 'next/link'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
 import { apiSend } from '@/components/app/taskApi'
 import { connectState, sourcesLine } from '@/components/app/githubView'
-import { useGithubStatus } from '@/components/app/useGithubStatus'
+import { TrackerMark } from '@/components/app/TrackerMark'
+import { refreshGithubStatus, useGithubStatus } from '@/components/app/useGithubStatus'
 import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
 import { WriteSetup } from './WriteSetup'
-import { REPO_MAX, connectionStateText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
+import { REPO_MAX, connectionStateText, editsText, fieldsErrorText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
 
@@ -150,7 +150,7 @@ function LoginMatches({ conn, onSaved }: { conn: TaskConnection; onSaved: (c: Ta
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let live = true
-    void getJson<{ docs: { id: number; name: string }[] }>('/api/profiles?limit=200&depth=0&sort=name').then((r) => {
+    void getJson<{ docs: { id: number; name: string }[] }>('/api/profiles?limit=200&depth=0&sort=name&where[deletedAt][exists]=false').then((r) => {
       if (!live) return
       if (r.ok) setProfiles(r.body.docs)
       else setProfilesError(r.error)
@@ -324,9 +324,10 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   const checkPermissions = async () => {
     setChecking(true)
     setAllowProblem(null)
-    const r = await getJson<{ issuesWrite: boolean | null; repos: { fullName: string; visibility: 'public' | 'internal' | 'private' | null; push: boolean | null }[]; canWrite: boolean }>(`/runtime/task-connections/${conn.id}/check`)
+    const r = await getJson<{ issuesWrite: boolean | null; repos: { fullName: string; visibility: 'public' | 'internal' | 'private' | null; push: boolean | null }[]; canWrite: boolean; connection: TaskConnection }>(`/runtime/task-connections/${conn.id}/check`)
     setChecking(false)
     if (!r.ok) return setAllowProblem(r.error)
+    onChange(r.body.connection)
     setCheck({ permission: r.body.issuesWrite === null ? 'unknown' : r.body.issuesWrite ? 'ok' : 'missing', repos: r.body.repos.map((x) => ({ fullName: x.fullName, visibility: x.visibility ?? undefined })) })
     const noPush = r.body.repos.filter((x) => x.push === false).map((x) => x.fullName)
     if (!r.body.canWrite) setAllowProblem('This copy of GameGrid can’t write to GitHub.')
@@ -361,6 +362,8 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
     setSyncing(false)
     if (!r.ok) return setMsg({ text: r.error, bad: true })
     onChange(r.doc.connection)
+    // A read that worked changes what the sign-in says (a "sign in again" clears): the card and this part follow.
+    void refreshGithubStatus()
     const res = r.doc.result
     if (!res) return setMsg({ text: 'A sync is already running. It finishes by itself.', bad: false })
     if (res.state === 'idle') return setMsg({ text: `Synced: ${res.items} issue${res.items === 1 ? '' : 's'} read, ${res.tasksChanged} task${res.tasksChanged === 1 ? '' : 's'} updated.`, bad: Boolean(res.error) })
@@ -430,7 +433,7 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
           </Button>
         </Group>
       )}
-      <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} busy={checking ? 'check' : allowing} problem={allowProblem} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
+      <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} stateText={editsText(conn)} busy={checking ? 'check' : allowing} problem={allowProblem} fieldProblem={fieldsErrorText(conn.fieldsError)} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
       <Group gap="xs">
         <Button type="button" size="compact-md" loading={syncing} disabled={!conn.repos.length} data-testid="tgh-sync-now" onClick={() => void syncNow()}>
           Sync now
@@ -480,16 +483,17 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
     setConn(undefined)
     void load()
   }
+  const signedIn = status ? connectState(status) === 'signed-in' : false
+  // Again when the sign-in changes: signing out ends main's permission to write.
   useEffect(() => {
     const t = setTimeout(() => void load(), 0)
     return () => clearTimeout(t)
-  }, [load])
+  }, [load, signedIn])
 
-  const signedIn = status ? connectState(status) === 'signed-in' : false
   return (
     <section aria-labelledby="tgh-h" data-testid="tgh-settings">
       <Title ref={heading} tabIndex={-1} order={3} size="h4" id="tgh-h" mb="xs" data-testid="tgh-heading">
-        GitHub issues for {projectName}
+        <TrackerMark size={16} /> GitHub issues for {projectName}
       </Title>
       <Hint>GameGrid reads issues and pull requests from the repos you choose and keeps linked tasks up to date. It changes an issue only if you allow edits, and only after you confirm each change.</Hint>
       {error ? (
@@ -509,10 +513,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
         <>
           {status && !signedIn ? (
             <Alert color="orange" role="status" data-testid="tgh-signin-note">
-              {sourcesLine(status).text}{' '}
-              <Link className="gg-link" href="/settings#h-gh">
-                GitHub settings
-              </Link>
+              {sourcesLine(status).text} The GitHub account is above.
             </Alert>
           ) : null}
           <Connected conn={conn} onChange={setConn} onGone={() => (setConn(null), focusHeading())} />
@@ -534,12 +535,8 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
         )
       ) : !signedIn ? (
         <Text size="sm" data-testid="tgh-signin-note">
-          {sourcesLine(status).text}{' '}
-          {sourcesLine(status).action ? (
-            <Link className="gg-link" href="/settings#h-gh">
-              {sourcesLine(status).action}
-            </Link>
-          ) : null}
+          {sourcesLine(status).text}
+          {sourcesLine(status).action ? ' Use the GitHub account above.' : ''}
         </Text>
       ) : connecting ? (
         <RepoPicker

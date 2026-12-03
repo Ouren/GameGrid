@@ -19,7 +19,7 @@ GameGrid keeps your tasks on your own computer. If your team uses GitHub, you ca
 
 Setup: [register your App and sign in](github-sign-in.md), then [connect your repositories](github-app-setup.md).
 
-- **Connect:** with the project selected, **Settings → Tasks → GitHub issues → Connect GitHub**, and tick the repositories (at most 20). None is ticked by default.
+- **Connect:** with the project selected, **Settings → Connections → GitHub → GitHub issues for the project → Connect GitHub**, and tick the repositories (at most 20). None is ticked by default.
 - **Link** a task to an issue (paste `#123`, `owner/repo#123` or the link) or **import** issues by repository, state, labels or milestone. Both show a preview first.
 - On a linked task, the title, description, open or closed state and matched assignees come from GitHub.
 - Mention **`GGT-42`** in a commit to link it to GameGrid task 42; `GG-42` keeps meaning *version* 42. A linked task also lists pull requests and commits that mention its issue.

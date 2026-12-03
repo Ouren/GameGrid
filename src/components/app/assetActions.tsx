@@ -10,6 +10,10 @@ import { getPayload } from 'payload'
 
 import config from '@/payload.config'
 
+import { getActiveSchema } from '@/naming/active'
+import { suggestAsset } from '@/naming/assetFromFiles'
+import { emptySchema } from '@/naming/schema'
+
 import { currentProjectId } from './serverHelpers'
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
@@ -36,6 +40,32 @@ export async function listAssets(): Promise<{ id: number; name: string }[]> {
   const payload = await getPayload({ config: await config })
   const res = await payload.find({ collection: 'assets', where: { project: { equals: await currentProjectId(payload) } }, sort: 'name', limit: 500, depth: 0, select: { name: true } })
   return res.docs.map((a) => ({ id: Number(a.id), name: String(a.name) }))
+}
+
+/**
+ * The name and type the Create asset form fills in for these files: their names, folders and classes in the index,
+ * and the project's naming schema. No file is opened or read.
+ */
+export async function suggestAssetFromFiles(fileIds: number[]): Promise<{ name: string; type: string; bySchema: boolean }> {
+  const none = { name: '', type: 'other', bySchema: false }
+  try {
+    const payload = await getPayload({ config: await config })
+    const ids = asIds(fileIds)
+    if (!ids.length) return none
+    const found = await payload.find({ collection: 'files', where: { and: [{ id: { in: ids } }, { class: { not_equals: 'code' } }] }, limit: 0, pagination: false, depth: 0, select: { name: true, relPath: true, class: true } })
+    const facts = found.docs
+      .sort((x, y) => ids.indexOf(Number(x.id)) - ids.indexOf(Number(y.id)))
+      .map((d) => ({ name: String(d.name), relPath: String(d.relPath), class: String(d.class) }))
+    let schema = emptySchema()
+    try {
+      schema = (await getActiveSchema(payload, await currentProjectId(payload))).active
+    } catch {
+      // No usable schema: the files' own names are used.
+    }
+    return suggestAsset(facts, schema)
+  } catch {
+    return none
+  }
 }
 
 /** A new asset holding these files, with its first version. */

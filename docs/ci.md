@@ -17,8 +17,13 @@ A changed-only run still runs **all unit tests** when a mapped source file was d
 would have to be traced.
 
 **Everything runs** for: the paths under `runAll` in the map (package files, TypeScript, Next, Playwright and Vitest
-config, the Payload config, migrations and the proxy), a path outside `src/` that nothing in the map knows (a new file
+config, the Payload config and the proxy), a path outside `src/` that nothing in the map knows (a new file
 under `electron/` or `.github/` included), a missing baseline, and a full run.
+
+**A migration does not run everything.** It selects the schema and migration unit tests, a package (the packaged
+smoke starts the app on a database that runs every migration), `v1-complete`, and, through their own rows, the suites
+of the collections changed in the same diff. On GitHub the target branch's map still counts, so a branch whose target
+has not got this rule yet still runs everything for one.
 
 **Narrower rules for some paths:**
 
@@ -59,6 +64,16 @@ only one that asserts something (history, compare and video in top5; OBJ, STL an
 that spec. Where every spec would hit the same break (the form that adds a folder), the area names the parts that look
 at it closely, not every spec.
 
+Every file under `src/tasks/` and `src/components/tasks/` has a narrow area (read side, write side, descriptions, the
+Send screens). `src/collections/Model.ts` holds nine collections in one file, so a path cannot say which one changed:
+it selects the `files`, `tasks` and `smoke` suites and `layout`, not the viewer and shell specs, which only add a
+folder. Splitting the file would narrow it further.
+
+**A new file must have an area.** A file a change adds under `src/` that no area, no-e2e rule or run-everything list
+names would select every spec for as long as it exists. The local gate, even for a dry run, and the CI plan stop and
+name it. Give it a rule in the same commit, or `"specs": ["*"]` to say on purpose that it needs them all. Docs, tests,
+scripts and files outside `src/` are not held to this.
+
 Every file in `src/collections/` has an area. A schema change comes with a migration, which runs everything, so those
 areas are for hooks, access and validation.
 
@@ -74,7 +89,10 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
 
 - `npm run ci:local`: changed-only. It prints what it skips and why. Add `-- --dry-run` to only list the selection, and
   `--since=<commit>` to preview from another starting point (dry run only).
-- `npm run ci:local:full`: everything.
+- `npm run ci:local:full`: everything. **It refuses to start unless `GG_RELEASE=1` is set**: it is for the commit that
+  will be tagged. In PowerShell: `$env:GG_RELEASE = "1"; npm run ci:local:full`. A dry run (`-- --full --dry-run`) is
+  always allowed, and `post-local-status` works because its child inherits the variable. If a changed-only run
+  selects everything, fix the map (see [testing.md](testing.md)) instead.
 - `npm run ci:local -- --suite=tasks` (several with commas): the usual checks and unit tests, a package, and the e2e of
   those suites **in place of** the selected specs. Use it to try one part of the product. It may leave out what your
   changes need, so it records no pass and keeps no result for `post-local-status`. It does not go with `--full`.
@@ -100,6 +118,10 @@ Run one gate at a time on a machine. Other heavy jobs (packaging, one spec) go t
 **Each session may have one job running and one waiting.** Many waiting runs have used up the machine's resources. A
 second waiting job from the same worktree gets a warning (the script cannot tell sessions apart, and does not refuse
 it). Start the job itself and let it queue: a script that waits for the lock to look free first holds no place.
+
+**Heavy jobs outside the gate:** `gate-lock run` prints one warning line, and goes ahead, when the command is a
+package build (`package:dir`, `package:installer`, electron-builder) or a Playwright run. Those belong to the lead's
+batch gate ([testing.md](testing.md)). The gate's own steps, which run under its lock, print nothing.
 
 **The queue is first come, first served.** Each waiting job has a ticket (process, worktree, branch, time) in
 `gg-gate.lock.queue/`, beside the lock, and only the oldest live ticket may take a free lock. A waiting job prints

@@ -4,10 +4,8 @@ import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef } from 'react'
 
 import { AUDIT_API } from './auditView'
-import { auditSignature, scanSignature, wantsRefresh, type AuditStatus, type ScanStatus } from './overviewSignature'
+import { auditSignature, POLL_MS, scanSignature, wantsRefresh, type AuditStatus, type ScanStatus } from './overviewSignature'
 import { useRuntimeEvents } from './useRuntimeEvents'
-
-const POLL_MS = 3000
 
 type Asked = { state: string; at: number }
 

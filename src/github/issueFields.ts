@@ -44,20 +44,35 @@ function dayOf(x: string): string {
   return /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(x) ? x.slice(0, 10) : x
 }
 
-/** An issue's values by field id (as a string): text, a number, a date or an option name. undefined: not a list. */
-export function parseValues(json: unknown): Record<string, FieldScalar> | undefined {
+/**
+ * An issue's values by field id (as a string): text, a number, a date or an option name; and how many
+ * values the issue holds that this could not read (a multi-select, an array, a value of an unknown kind).
+ * undefined: not a list. A PUT replaces the whole set, so `unread` above 0 means main must not PUT.
+ */
+export function parseValuesDetailed(json: unknown): { values: Record<string, FieldScalar>; unread: number } | undefined {
   if (!Array.isArray(json)) return undefined
-  const out: Record<string, FieldScalar> = {}
+  const values: Record<string, FieldScalar> = {}
+  let unread = 0
+  // More values than main looks at: whatever is past the cap is unread.
+  if (json.length > 200) unread += json.length - 200
   for (const item of json.slice(0, 200)) {
     const o = record(item)
     const id = positiveInt(o?.issue_field_id ?? o?.field_id ?? o?.id)
-    if (!o || id === undefined) continue
-    const option = record(o.single_select_option)?.name
-    const value = typeof option === 'string' ? option : o.value
-    if (typeof value === 'string') out[String(id)] = o.data_type === 'date' ? dayOf(value) : value
-    else if (typeof value === 'number' && Number.isFinite(value)) out[String(id)] = value
+    const option = record(o?.single_select_option)?.name
+    const value = typeof option === 'string' ? option : o?.value
+    const holds = value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0)
+    const multi = Array.isArray(o?.multi_select_options) && o.multi_select_options.length > 0
+    if (!o || id === undefined) {
+      if (o && (holds || multi)) unread++
+    } else if (typeof value === 'string') values[String(id)] = o.data_type === 'date' ? dayOf(value) : value
+    else if (typeof value === 'number' && Number.isFinite(value)) values[String(id)] = value
+    else if (holds || multi) unread++
   }
-  return out
+  return { values, unread }
+}
+
+export function parseValues(json: unknown): Record<string, FieldScalar> | undefined {
+  return parseValuesDetailed(json)?.values
 }
 
 export interface FieldSet {
@@ -107,7 +122,7 @@ function allowed(def: FieldDef, value: FieldScalar): boolean {
  * or option that isn't there, or a value of the wrong kind: nothing is sent.
  * A write never sends part of the set: `put` holds every value the issue will have.
  */
-export function planFields(defs: Map<number, FieldDef>, current: Record<string, FieldScalar>, sets: FieldSet[]): FieldPlan | undefined {
+export function planFields(defs: Map<number, FieldDef>, current: Record<string, FieldScalar>, sets: FieldSet[], unread = 0): FieldPlan | undefined {
   const merged: Record<string, FieldScalar> = {}
   for (const [k, v] of Object.entries(current)) if (defs.has(Number(k))) merged[k] = v
   const changes: FieldChange[] = []
@@ -130,6 +145,9 @@ export function planFields(defs: Map<number, FieldDef>, current: Record<string, 
       setsAny = true
     }
   }
+  // A PUT replaces every value. If the issue holds one main can't read or carry (another owner's field, a multi-select),
+  // the PUT would clear it without the window showing it: refuse. (A clear by DELETE touches only its own field.)
+  if (setsAny && (unread > 0 || Object.keys(current).some((k) => !defs.has(Number(k))))) return undefined
   const put = setsAny ? Object.entries(merged).map(([k, value]) => ({ field_id: Number(k), value })) : null
   return { changes, put, clears, before }
 }

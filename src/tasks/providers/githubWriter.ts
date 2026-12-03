@@ -3,16 +3,17 @@
  * (src/github/writeOps.ts). Everything GitHub-only lives here: the named ops, `expected` from GitHub's
  * raw values, state_reason, label and login case, and the Markdown a description is sent as. Server only.
  */
-import type { GitHubWriterLike, IssueSnapshot, WriteOutcome } from '../../github/writeOps'
+import type { GitHubWriterLike, Held, HeldField, IssueSnapshot, WriteOutcome } from '../../github/writeOps'
 import { normalState } from '../../github/writeOps'
 import { docToMarkdown } from '../markdownOut'
+import type { HeldWhy, HybridField } from '../sync/screenTypes'
 import type { RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteTarget } from './types'
 
 /** Main's answer in tracker-neutral terms. The page reads the item again after any answer, so values aren't mapped. */
 function outcome(o: WriteOutcome): TrackerOutcome {
   switch (o.kind) {
     case 'sent':
-      return { kind: 'saved', before: o.before, ...(o.applied.number !== undefined ? { number: o.applied.number } : {}) }
+      return { kind: 'saved', before: o.before, ...(o.applied.number !== undefined ? { number: o.applied.number } : {}), ...((o.applied as { statusUnsent?: boolean }).statusUnsent ? { stepUnsent: true } : {}) }
     case 'conflict':
       return { kind: 'conflict', current: o.current }
     case 'not_sent':
@@ -43,6 +44,10 @@ function updateOf(c: TrackerChanges, raw: RawIssueFields, repoId: number, number
     args.milestone = c.milestone ? c.milestone.id : null
     snapshot.milestone = raw.milestone ?? null
   }
+  if (c.step !== undefined) {
+    args.status = c.step
+    ;(snapshot as { status?: string | null }).status = raw.status ?? null
+  }
   if (c.fields?.length) {
     args.fields = c.fields
     snapshot.fields = Object.fromEntries(c.fields.map((f) => [String(f.fieldId), raw.fields?.[String(f.fieldId)] ?? null]))
@@ -50,6 +55,19 @@ function updateOf(c: TrackerChanges, raw: RawIssueFields, repoId: number, number
   if (c.labelsAdd.length || c.labelsRemove.length) snapshot.labels = [...raw.labels]
   if (c.assigneesAdd.length || c.assigneesRemove.length) snapshot.assignees = [...raw.assignees]
   return { args, snapshot }
+}
+
+/**
+ * The held fields in main's words (HELD_FIELDS): a held status is open or closed when it conflicts, and
+ * otherwise only its step. Main refuses a request that names a field twice, so each goes once.
+ */
+function heldOf(held: readonly { field: HybridField; why: HeldWhy }[]): Held[] {
+  const out = new Map<HeldField, Held['why']>()
+  for (const { field, why } of held) {
+    const key: HeldField = field === 'description' ? 'body' : field === 'status' ? (why === 'conflict' ? 'state' : 'status') : field
+    if (!out.has(key)) out.set(key, why === 'conflict' ? 'conflict' : 'cannot-send')
+  }
+  return [...out].map(([field, why]) => ({ field, why }))
 }
 
 async function call(run: () => Promise<WriteOutcome>): Promise<WriteOutcome> {
@@ -61,20 +79,21 @@ async function call(run: () => Promise<WriteOutcome>): Promise<WriteOutcome> {
   }
 }
 
-export function createGithubTaskWriter(w: GitHubWriterLike): TaskWriter {
+/** `customFields`: whether Issue Field values are sent (main's decision, src/desktop/fieldWrites.ts). Off unless said. */
+export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields?: boolean } = {}): TaskWriter {
   return {
-    // Off until main sends Issue Field values (the GitHub Czar: after a real read and write test).
-    customFields: false,
-    async send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields) {
+    customFields: opts.customFields === true,
+    async send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields, held = []) {
       const { args, snapshot } = updateOf(changes, raw, target.repoId, Number(target.number))
-      return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.update', args: args as never, expected: { snapshot } })))
+      return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.update', args: args as never, expected: { snapshot }, ...(held.length ? { held: heldOf(held) } : {}) })))
     },
     async create(target, fields) {
-      const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10), ...(fields.custom?.length ? { fields: fields.custom.filter((f) => f.value !== null).slice(0, 10) } : {}) }
+      const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10), ...(fields.step ? { status: fields.step } : {}), ...(fields.custom?.length ? { fields: fields.custom.filter((f) => f.value !== null).slice(0, 10) } : {}) }
       return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.create', args: args as never, expected: null })))
     },
     requestGrant: (accountId, repoIds) => w.requestGrant(accountId, repoIds),
     revoke: (accountId, repoId) => w.revoke(accountId, repoId),
+    grants: (accountId) => w.state(accountId),
     issueUrl: (repo, number) => `https://github.com/${repo}/issues${number === undefined ? '' : `/${number}`}`,
   }
 }

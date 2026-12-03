@@ -3,11 +3,13 @@
 /**
  * Server side of the file browser (B4). Filtering, sorting and folder selection run in memory over
  * a cached, lightweight row list (about 100 bytes per file, so 50k files is a few MB), and only the
- * requested window of rows is sent to the browser. Code files are never listed.
+ * requested window of rows is sent to the browser. Code files are never listed. Files the engine writes
+ * by itself (src/lib/engineFiles.ts) are left out unless the query asks for them; they stay indexed.
  */
 import { getPayload } from 'payload'
 
-import { effectiveTagsMany, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
+import { createEngineClassifier } from '@/lib/engineFiles'
+import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
 import config from '@/payload.config'
 import { GROUP_BYS } from '@/prefs/filterState'
@@ -47,6 +49,8 @@ export interface BrowserQuery {
   collapsed?: string[]
   /** The profile's highlight rules; invalid or over-limit rules are ignored here (the editor and File IO refuse them on save). */
   highlights?: unknown
+  /** Include the files the engine writes by itself (.import, .uid, Unity .meta ...). Off by default: they are hidden, not removed. */
+  showEngine?: boolean
   sortKey?: 'name' | 'relPath' | 'size' | 'assetType' | 'mtimeMs'
   sortDir?: 'asc' | 'desc'
   offset?: number
@@ -65,6 +69,8 @@ export interface BrowserPage {
   /** One entry per group when `groupBy` is set. */
   groups?: BrowserGroup[]
   total: number
+  /** Engine files that match this query but are left out (0 when they are shown). */
+  engineHidden: number
   offset: number
   rows: (BrowserRow & { tags: BrowserTag[]; review?: { status: string; versionId: number | string }; highlight?: Highlight; publish?: 'published' | 'changed' })[]
   facets: { types: string[]; statuses: string[] }
@@ -79,11 +85,16 @@ export interface TreeDir {
 type P = Awaited<ReturnType<typeof getPayload>>
 
 const TTL_MS = 2000
-let cache: { at: number; rows: BrowserRow[] } | null = null
-let inflight: Promise<BrowserRow[]> | null = null
+/** The row list, plus the ids of engine files among them (see src/lib/engineFiles.ts); those stay in `rows`. */
+interface Loaded {
+  rows: BrowserRow[]
+  hidden: Set<number>
+}
+let cache: ({ at: number } & Loaded) | null = null
+let inflight: Promise<Loaded> | null = null
 
-async function loadRows(payload: P, force: boolean): Promise<BrowserRow[]> {
-  if (!force && cache && Date.now() - cache.at < TTL_MS) return cache.rows
+async function loadRows(payload: P, force: boolean): Promise<Loaded> {
+  if (!force && cache && Date.now() - cache.at < TTL_MS) return cache
   if (inflight) return inflight
   inflight = (async () => {
     const res = await payload.find({
@@ -106,8 +117,11 @@ async function loadRows(payload: P, force: boolean): Promise<BrowserRow[]> {
       size: Number(d.size ?? 0),
       mtimeMs: Number(d.mtimeMs ?? 0),
     }))
-    cache = { at: Date.now(), rows }
-    return rows
+    // Markers (project.godot ...) are in the rows themselves, so no extra query finds them.
+    const classifier = createEngineClassifier(rows.filter((r) => r.status !== 'missing'))
+    const hidden = new Set([...(await engineHiddenIds(payload, rows, { classifier }))].map(Number))
+    cache = { at: Date.now(), rows, hidden }
+    return cache
   })().finally(() => {
     inflight = null
   })
@@ -192,7 +206,9 @@ async function groupLabeler(payload: P, by: Exclude<GroupBy, 'none'>, rows: Brow
 
 export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   const payload = await getPayload({ config: await config })
-  const all = await loadRows(payload, false)
+  const { rows: all, hidden } = await loadRows(payload, false)
+  const showEngine = query.showEngine === true
+  const visible = showEngine || hidden.size === 0 ? all : all.filter((r) => !hidden.has(r.id))
 
   const q = (query.q ?? '').trim().toLowerCase()
   const tagIds = query.tag?.trim() ? await idsWithTag(payload, query.tag) : null
@@ -219,6 +235,14 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   // Stacked filters: File IO's evaluator, with facts loaded in batches only for the fields in use.
   const group = filterGroupSchema.safeParse(query.filters)
   if (group.success && group.data.clauses.length > 0) rows = await filterFiles(payload, rows, group.data)
+
+  // Engine files stay indexed and tracked; this view leaves them out and says how many it left out.
+  let engineHidden = 0
+  if (!showEngine && hidden.size > 0) {
+    const shown = rows.filter((r) => !hidden.has(r.id))
+    engineHidden = rows.length - shown.length
+    rows = shown
+  }
 
   const key = query.sortKey ?? 'name'
   const dir = query.sortDir === 'desc' ? -1 : 1
@@ -270,6 +294,7 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   return {
     groups,
     total: rows.length,
+    engineHidden,
     offset,
     rows: slice.map((r) => ({
       ...r,
@@ -279,19 +304,20 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
       tags: (tagMap.get(targetKeyOf({ relationTo: 'files', value: r.id })) ?? []).map((t) => ({ name: t.name, source: t.source, overridden: t.overridden })),
     })),
     facets: {
-      types: [...new Set(all.map((r) => r.assetType))].sort(),
-      statuses: [...new Set(all.map((r) => r.status))].sort(),
+      types: [...new Set(visible.map((r) => r.assetType))].sort(),
+      statuses: [...new Set(visible.map((r) => r.status))].sort(),
     },
   }
 }
 
 /** Folders per source with the number of files at or below each. */
-export async function browserTree(): Promise<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[] }> {
+export async function browserTree(opts: { showEngine?: boolean } = {}): Promise<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[] }> {
   const payload = await getPayload({ config: await config })
-  const all = await loadRows(payload, false)
+  const { rows: all, hidden } = await loadRows(payload, false)
   const counts = new Map<string, number>()
   const perSource = new Map<string, number>()
   for (const r of all) {
+    if (opts.showEngine !== true && hidden.has(r.id)) continue
     perSource.set(r.sourceId, (perSource.get(r.sourceId) ?? 0) + 1)
     let d = dirOf(r.relPath)
     while (d) {

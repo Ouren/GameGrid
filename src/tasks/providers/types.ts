@@ -5,6 +5,7 @@
  * The broker types mirror the Github Czar's src/github/broker.ts (agreed 2026-11-26, contract §2).
  * They are kept here until that module lands (step S4), then re-exported from it.
  */
+import type { HeldWhy, HybridField } from '../sync/screenTypes'
 
 /** A signed-in account as main reports it. Never a token. */
 export interface BrokerAccount {
@@ -61,6 +62,10 @@ export class ProviderError extends Error {
     readonly kind: ProviderErrorKind,
     /** For rate_limited: when calls may resume. */
     readonly retryAt?: Date,
+    /** The HTTP status, where the tracker answered and the reader keeps it. */
+    readonly status?: number,
+    /** The permission names the tracker said the read needs (names only, cleaned by the broker). */
+    readonly needs?: string,
   ) {
     super(kind)
     this.name = 'ProviderError'
@@ -76,6 +81,9 @@ export interface RemoteItemData {
   kind: 'issue' | 'pull'
   state: 'open' | 'closed'
   stateReason: string | null
+  /** The built-in status's name and category: null when the item has none, left out when this read didn't say. */
+  statusName?: string | null
+  statusCategory?: string | null
   title: string
   bodyMarkdown: string
   /** The body was longer than GitHub's 65,536 characters and is stored cut: never edited from GameGrid (two-way design §2.4). */
@@ -120,6 +128,17 @@ export interface RepoPage {
  * for a write's `expected`, which main compares with its own raw read (design §4). Never
  * stored and never shown.
  */
+/** One of the tracker's milestones. Text fields are UNTRUSTED (cleaned and capped). */
+export interface RemoteMilestone {
+  number: number
+  title: string
+  description: string | null
+  /** A calendar day, YYYY-MM-DD. */
+  dueOn: string | null
+  state: 'open' | 'closed'
+  counts: { open: number; closed: number } | null
+}
+
 /** An Issue Field the tracker defines (GitHub Issue Fields, on the repository's owner). */
 export interface IssueFieldDef {
   id: number
@@ -145,6 +164,8 @@ export interface RawIssueFields {
   assignees: string[]
   /** The milestone's title, or null. */
   milestone?: string | null
+  /** The built-in status's name, or null; left out when the read didn't say. */
+  status?: string | null
   /** Issue Field values by field id, as read with the issue (when read). */
   fields?: Record<string, string | number | null>
 }
@@ -184,9 +205,13 @@ export const TRACKER_NOT_SENT = [
   'cancelled',
   'expired',
   'busy',
+  'no-input',
+  'cooling-down',
   'rate-limited',
   // GameGrid's own refusal, never main's: the tracker's description is longer than the mirror keeps whole.
   'too-long',
+  // GameGrid's own too: main could not be asked which repositories it may write to.
+  'grant-unknown',
 ] as const
 /** The mirror keeps at most this many characters of a description; a longer one is stored cut, and flagged. */
 export const MIRROR_BODY_MAX = 65_536
@@ -207,6 +232,8 @@ export interface TrackerChanges {
   body?: import('../../model/noteBody').NoteDoc | null
   state?: { value: 'open' | 'closed'; reason?: 'completed' | 'not_planned' }
   milestone?: { title: string; id: number } | null
+  /** The step of open work, as the tracker's built-in status names it. */
+  step?: import('../sync/hybrid').StepName
   labelsAdd: string[]
   labelsRemove: string[]
   assigneesAdd: string[]
@@ -216,7 +243,7 @@ export interface TrackerChanges {
 }
 
 export type TrackerOutcome =
-  | { kind: 'saved'; before: unknown; number?: number }
+  | { kind: 'saved'; before: unknown; number?: number; stepUnsent?: boolean }
   | { kind: 'conflict'; current: unknown }
   | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
   | { kind: 'unknown'; current?: unknown }
@@ -232,14 +259,19 @@ export interface TaskWriter {
    * are proven: those fields are then held, never sent by surprise.
    */
   readonly customFields: boolean
-  /** Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked out from. */
-  send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields): Promise<TrackerOutcome>
+  /**
+   * Every unsent change of one item, in one confirmation. `raw` is the tracker's read the changes were worked
+   * out from. `held`: the changed fields that stay behind, for the confirmation to say so; never sent.
+   */
+  send(target: WriteTarget, changes: TrackerChanges, raw: RawIssueFields, held?: readonly { field: HybridField; why: HeldWhy }[]): Promise<TrackerOutcome>
   create(
     target: WriteTarget,
-    fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[]; custom?: { fieldId: number; value: string | number | null }[] },
+    fields: { title: string; body: import('../../model/noteBody').NoteDoc | null; assignees: string[]; labels?: string[]; custom?: { fieldId: number; value: string | number | null }[]; step?: import('../sync/hybrid').StepName },
   ): Promise<TrackerOutcome>
   requestGrant(accountId: string, repoIds: number[]): Promise<{ granted: boolean }>
   revoke(accountId: string, repoId?: number): Promise<void>
+  /** What main holds now for the account: whether writing is stopped, and the repos granted. Throws when it can't be read. */
+  grants(accountId: string): Promise<{ stopped: boolean; repoIds: number[] }>
   /** A link to an item, or to the container's list of items (for "this may already exist"). */
   issueUrl(repo: string, number?: number): string
 }
@@ -261,11 +293,13 @@ export interface TaskProvider {
   assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
   /** The repo's milestones (open and closed), for sending a task's milestone by title. */
   milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
+  /** The repo's milestones with their values. `complete`: every page was read, so one that isn't here is gone. */
+  milestoneList?(accountId: string, fullName: string): Promise<{ items: RemoteMilestone[]; complete: boolean }>
   /**
-   * The signed-in person's own Issue Field definitions (a personal account's fields), or null when
-   * they can't be read (no permission, or not offered).
+   * The signed-in person's own Issue Field definitions (a personal account's fields). Throws as other
+   * reads do, with the HTTP status: an unreadable list is never an empty one.
    */
-  issueFieldDefs?(accountId: string): Promise<IssueFieldDef[] | null>
+  issueFieldDefs?(accountId: string): Promise<IssueFieldDef[]>
   /** One issue's Issue Field values, by field id. Throws as other reads do. */
   issueFieldValues?(accountId: string, fullName: string, number: number): Promise<Record<string, IssueFieldValue>>
   /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */

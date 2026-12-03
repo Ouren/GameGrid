@@ -29,9 +29,10 @@ const REFUSED: Partial<Record<NotSentReason, string>> = {
 
 const STOPPED: Partial<Record<NotSentReason, string>> = {
   offline: 'you’re offline',
-  'signed-out': 'you’re signed out of GitHub',
+  'signed-out': 'you’re signed out of GitHub. Sign in under Settings, Connections, GitHub',
   stopped: 'all writing to GitHub is stopped',
-  'no-grant': 'GameGrid isn’t allowed to write to this repository. You can allow it in Settings',
+  'no-grant': 'GameGrid isn’t allowed to write to this repository. Allow it under Settings, Connections, GitHub',
+  'grant-unknown': 'GameGrid couldn’t check whether it may write to this repository. Try again',
   'too-long': 'the description on GitHub is too long to edit here. Edit it on GitHub',
 }
 
@@ -43,6 +44,8 @@ export function sendFailText(reason: NotSentReason, retryAt?: string, time: (iso
   if (reason === 'cancelled') return null
   if (reason === 'expired') return 'The confirmation window closed after 10 minutes. Nothing was sent.'
   if (reason === 'busy') return 'Another GitHub change is waiting for its confirmation. Finish or cancel it first.'
+  if (reason === 'no-input') return 'GameGrid only asks you to confirm after you click or press a key in its window. Click Send again. Nothing was sent.'
+  if (reason === 'cooling-down') return `You cancelled three confirmations in a row, so GameGrid waits a minute${retryAt ? ` (until ${time(retryAt)})` : ''} before asking again. Nothing was sent.`
   if (reason === 'rate-limited') return `GitHub asked GameGrid to wait${retryAt ? ` until ${time(retryAt)}` : ' a while'}. Nothing was sent.`
   const refused = REFUSED[reason]
   if (refused) return `GitHub didn’t accept this: ${refused}. Nothing was sent.`

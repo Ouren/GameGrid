@@ -4,6 +4,7 @@ import { Text } from '@mantine/core'
 import React from 'react'
 
 import { sourcesLine } from './githubView'
+import { TrackerMark } from './TrackerMark'
 import { useGithubStatus } from './useGithubStatus'
 
 /** One line above the Git repositories on Sources: who is signed in to GitHub, or what to do about it. */
@@ -13,7 +14,7 @@ export function GithubSignInState() {
   const line = sourcesLine(status)
   return (
     <Text size="sm" mb="sm" fw={line.attention ? 600 : undefined} role="status" data-testid="github-sources-state">
-      {line.text}
+      <TrackerMark size={16} /> {line.text}
       {line.action ? (
         <>
           {' '}

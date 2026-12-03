@@ -2,7 +2,7 @@
 
 import { OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 
 import { fromRelativeCamera, toRelativeCamera, type CameraState, type SyncBus } from '@/preview/sync'
@@ -10,6 +10,11 @@ import type { ModelSource } from '@/preview/types'
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import { defaultViewport, type ToneMappingName, type ViewportPrefs } from '@/preview/viewport'
 
+import { pickClip, readChoice, saveChoice } from './clipChoice'
+import { isStaticClip } from './animationFit'
+import type { ClipInfo } from './ClipControls'
+import { loadClipFile } from './loadClipFiles'
+import type { ClipMatchesResult } from '@/preview/clipMatches'
 import { Lighting } from './Lighting'
 import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
 import { ViewportControls } from './ViewportControls'
@@ -139,12 +144,49 @@ function watchVisibility(el: Element, onChange: (visible: boolean) => void): () 
   }
 }
 
-function Model({ loaded,clip, playing, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; clip: number; playing: boolean; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
+/** The local transform of every object now, so a model can be put back to what the file says after a clip. */
+/** The name a clip of another file shows: the file's, or "file: clip" when the file holds several. */
+function extraName(e: { label: string; many: boolean; names: Record<string, string> }, c: THREE.AnimationClip): string {
+  return e.many ? `${e.label}: ${e.names[c.name] ?? c.name}` : e.label
+}
+
+function snapshotPose(root: THREE.Object3D): () => void {
+  const saved: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = []
+  root.traverse((o) => saved.push({ o, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }))
+  return () => {
+    for (const { o, p, q, s } of saved) {
+      o.position.copy(p)
+      o.quaternion.copy(q)
+      o.scale.copy(s)
+    }
+    root.updateMatrixWorld(true)
+  }
+}
+
+interface ModelPlayback {
+  /** The model's own clips, then those of other files. */
+  clips: THREE.AnimationClip[]
+  clip: number
+  playing: boolean
+  loop: boolean
+  speed: number
+  /** A request to jump to a time; `n` makes the same time asked twice count twice. */
+  seek: { t: number; n: number } | null
+  /** Written every frame with where the clip is, for the time slider. */
+  setTime: (seconds: number) => void
+  /** A clip that does not loop reached its end. */
+  onEnded: () => void
+}
+
+function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; playback: ModelPlayback; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
+  const { clips, clip, playing, loop, speed, seek, setTime, onEnded } = playback
+  const current = clips[clip]
   const { camera, gl, scene, clock, invalidate } = useThree()
   const settle = useRef(0)
   const visible = useRef(true)
   const controls = useRef<Orbit | null>(null)
   const mixer = useRef<THREE.AnimationMixer | null>(null)
+  const action = useRef<THREE.AnimationAction | null>(null)
   const drawn = useRef(false)
   const lift = loaded.radius * 0.002
 
@@ -181,16 +223,45 @@ function Model({ loaded,clip, playing, prefs, resetTick, onFirstFrame, sync }: {
   useEffect(() => {
     mixer.current?.stopAllAction()
     mixer.current = null
-    const c = loaded.clips[clip]
-    if (!c) return
+    action.current = null
+    setTime(0)
+    if (!current) return
+    const restore = snapshotPose(loaded.content) // the model as the file has it, before this clip moves it
     const m = new THREE.AnimationMixer(loaded.content)
-    m.clipAction(c).play()
+    const a = m.clipAction(current)
+    a.clampWhenFinished = true // a clip that does not loop stays on its last frame
+    a.play()
     mixer.current = m
+    action.current = a
     return () => {
       m.stopAllAction()
       m.uncacheRoot(loaded.content)
+      restore()
     }
-  }, [loaded, clip])
+  }, [loaded, current, setTime])
+
+  // Loop and speed: they change how the clip goes on, not what is on screen now.
+  useEffect(() => {
+    action.current?.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity)
+    if (mixer.current) mixer.current.timeScale = speed
+  }, [loaded, clip, loop, speed])
+
+  // Playing again after a clip that did not loop has ended starts it from the beginning.
+  useEffect(() => {
+    if (playing && action.current?.paused) action.current.reset().play()
+  }, [playing, loaded, clip])
+
+  // The time slider: jump there and show that pose, also while paused.
+  useEffect(() => {
+    const a = action.current
+    if (!seek || !a) return
+    a.paused = false
+    a.time = Math.min(Math.max(seek.t, 0), a.getClip().duration)
+    mixer.current?.update(0)
+    setTime(a.time)
+    settle.current = SETTLE_FRAMES
+    invalidate()
+  }, [seek, setTime, invalidate])
 
   /** Something changed: draw it. After idle time the next animation step must not jump ahead. */
   const redraw = useCallback(
@@ -225,6 +296,11 @@ function Model({ loaded,clip, playing, prefs, resetTick, onFirstFrame, sync }: {
     stampCanvas(gl, null)
     stampCamera(gl, camera, loaded.radius)
     if (playing) mixer.current?.update(dt)
+    const a = action.current
+    if (a) {
+      setTime(a.time)
+      if (playing && !loop && a.paused) onEnded()
+    }
     if (!drawn.current) {
       drawn.current = true
       onFirstFrame()
@@ -264,6 +340,19 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   const [error, setError] = useState<string | null>(null)
   const [clip, setClip] = useState(0)
   const [playing, setPlaying] = useState(true)
+  const [loop, setLoop] = useState(true)
+  const [speed, setSpeed] = useState(1)
+  const [seek, setSeek] = useState<{ t: number; n: number } | null>(null)
+  const time = useRef(0)
+  // Clips from other files that fit this model (src/preview/clipMatches.ts), and the ones loaded for the used matches.
+  const modelId = source.kind === 'mesh' ? source.fileRecordId : null
+  const [library, setLibrary] = useState<ClipMatchesResult | null>(null)
+  const [libTick, setLibTick] = useState(0)
+  const [extras, setExtras] = useState<{ label: string; many: boolean; names: Record<string, string>; clips: THREE.AnimationClip[] }[]>([])
+  const [failedFiles, setFailedFiles] = useState<string[]>([])
+  const loadedExtras = useRef(new Map<string, THREE.AnimationClip[] | null>())
+  const touched = useRef(false)
+  const fileKey = source.kind === 'mesh' ? source.glbUrl : source.url
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
@@ -289,7 +378,20 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
       .then((m) => {
         if (abort.signal.aborted) return disposeObject(m.scene)
         model = m
+        loadedExtras.current = new Map()
+        touched.current = false
+        setLibrary(null)
+        setExtras([])
         setLoaded(m)
+        // What the user chose for this file earlier in the session. A one-pose first clip would replace the
+        // rest pose (and can tip the model over), so a file opens at rest when that is the clip it opens on.
+        const choice = readChoice(fileKey)
+        const first = pickClip(m.clips.map((c) => c.name), choice)
+        setClip(first)
+        setLoop(choice?.loop ?? true)
+        setSpeed(choice?.speed ?? 1)
+        setPlaying(!m.staticClips[first])
+        setSeek(null)
         if (m.empty) onEmpty?.()
       })
       .catch(() => {
@@ -299,7 +401,94 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
       abort.abort()
       if (model) disposeObject(model.scene)
     }
-  }, [source, onEmpty])
+  }, [source, fileKey, onEmpty])
+
+  useEffect(() => {
+    if (!loaded || modelId === null) return
+    const abort = new AbortController()
+    fetch(`/files/${modelId}/clip-matches`, { signal: abort.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<ClipMatchesResult | null>) : null))
+      .then((r) => {
+        if (!abort.signal.aborted) setLibrary(r)
+      })
+      .catch(() => undefined) // no suggestions is not an error worth showing
+    return () => abort.abort()
+  }, [loaded, modelId, libTick])
+
+  useEffect(() => {
+    if (!loaded || !library) return
+    const abort = new AbortController()
+    void (async () => {
+      const out: { label: string; many: boolean; names: Record<string, string>; clips: THREE.AnimationClip[] }[] = []
+      const bad: string[] = []
+      for (const m of library.matches.filter((x) => x.used)) {
+        let clips = loadedExtras.current.get(m.fileId)
+        if (clips === undefined) {
+          clips = (await loadClipFile(m.fileId, m.url, loaded.content, abort.signal))?.clips ?? null
+          if (abort.signal.aborted) return
+          loadedExtras.current.set(m.fileId, clips)
+        }
+        if (clips && clips.length > 0) out.push({ label: m.label, many: m.clips.length > 1, names: m.godotNames, clips })
+        else bad.push(m.fileId)
+      }
+      setExtras(out)
+      setFailedFiles(bad)
+      // A clip of another file the user had chosen earlier comes back once its file has loaded.
+      const wanted = readChoice(fileKey)?.clip
+      const names = [...loaded.clips.map((c) => c.name), ...out.flatMap((e) => e.clips.map((c) => extraName(e, c)))]
+      const at = wanted ? names.indexOf(wanted) : -1
+      if (!touched.current && at >= loaded.clips.length) {
+        setClip(at)
+        setPlaying(true)
+      }
+    })()
+    return () => abort.abort()
+  }, [loaded, library, fileKey])
+
+  const clipObjects = useMemo(() => [...(loaded?.clips ?? []), ...extras.flatMap((e) => e.clips)], [loaded, extras])
+  const clipInfos = useMemo<ClipInfo[]>(
+    () => [
+      ...(loaded?.clips ?? []).map((c, i) => ({ name: library?.ownNames[c.name] ?? c.name, duration: c.duration, isStatic: loaded?.staticClips[i] ?? false })),
+      ...extras.flatMap((e) => e.clips.map((c) => ({ name: extraName(e, c), duration: c.duration, isStatic: isStaticClip(c), group: 'From other files' }))),
+    ],
+    [loaded, extras, library],
+  )
+  /** The clip in use: a clip of another file that was switched off leaves the list, and this falls back. */
+  const activeClip = Math.min(clip, Math.max(0, clipInfos.length - 1))
+
+  // Kept for this file while the app is open: the clip (by name), loop and speed.
+  useEffect(() => {
+    // The model's own clips are kept by the name in the file (the list may show Godot's name); others by their shown name.
+    const own = loaded?.clips[activeClip]
+    const name = own ? own.name : clipInfos[activeClip]?.name
+    if (name) saveChoice(fileKey, { clip: name, loop, speed })
+  }, [fileKey, loaded, clipInfos, activeClip, loop, speed])
+
+  const post = async (bodies: object[]) => {
+    for (const body of bodies) await fetch(`/files/${modelId}/clip-matches`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => undefined)
+    setLibTick((t) => t + 1)
+  }
+  const libraryView = library
+    ? {
+        autoUse: library.autoUse,
+        canSave: library.projectId !== null,
+        matches: library.matches.map((m) => ({ fileId: m.fileId, label: m.label, relPath: m.relPath, kind: m.kind, used: m.used, clipCount: m.clips.length, failed: failedFiles.includes(m.fileId) })),
+        missing: library.missing.map((m) => ({ name: m.name, relPath: m.relPath })),
+        onChoose: (fileId: string, state: 'use' | 'reject') => void post([{ clipFileId: fileId, state }]),
+        onUseAll: () => void post(library.matches.filter((m) => !m.used).map((m) => ({ clipFileId: m.fileId, state: 'use' }))),
+        onAutoUse: (on: boolean) => void post([{ autoUse: on }]),
+      }
+    : undefined
+
+  /** Picking a one-pose clip shows that pose and waits; any other clip plays. */
+  const pickClipAt = (index: number) => {
+    const still = clipInfos[index]?.isStatic ?? false
+    touched.current = true
+    setClip(index)
+    setPlaying(!still)
+    if (still) setSeek((s) => ({ t: 0, n: (s?.n ?? 0) + 1 }))
+  }
+  const playback: ModelPlayback = { clips: clipObjects, clip: activeClip, playing, loop, speed, seek, setTime: (t) => { time.current = t }, onEnded: () => setPlaying(false) }
 
   if (loaded?.empty) return <p role="status">This file has no geometry to preview (for example a skeleton or animation only).</p>
   if (error) return <p role="alert">{error}</p>
@@ -333,15 +522,37 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
               })
             }}
           >
-            {loaded && <Model loaded={loaded} clip={clip} playing={playing} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
+            {loaded && <Model loaded={loaded} playback={playback} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
           </Canvas>
         )}
         <ViewportControls
           prefs={prefs}
           onChange={change}
           onResetView={() => setResetTick((t) => t + 1)}
-          animation={loaded ? { clips: loaded.clips.map((c) => c.name), clip, playing, onClip: setClip, onPlaying: setPlaying } : undefined}
+          animation={
+            loaded
+              ? {
+                  clips: clipInfos,
+                  clip: activeClip,
+                  library: libraryView,
+                  playing,
+                  loop,
+                  speed,
+                  time,
+                  onClip: pickClipAt,
+                  onPlaying: setPlaying,
+                  onLoop: setLoop,
+                  onSpeed: setSpeed,
+                  onSeek: (t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 })),
+                }
+              : undefined
+          }
         />
+        {loaded && loaded.skippedInFit.length > 0 && (
+          <p className="gg-vp-hint gg-vp-note" role="status" data-testid="fit-note">
+            {`${loaded.skippedInFit.join(', ')} ${loaded.skippedInFit.length === 1 ? 'is' : 'are'} far larger than the rest of the model, so the view is fitted without ${loaded.skippedInFit.length === 1 ? 'it' : 'them'}.`}
+          </p>
+        )}
       </div>
     </div>
   )

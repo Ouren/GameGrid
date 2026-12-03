@@ -25,7 +25,7 @@ Offline editing and queued sends; background sending; automatic retries; comment
 
 ## 2. Turning it on
 
-Per connection, in Settings → Tasks → GitHub: **Allow edits to GitHub**.
+Per connection, in Settings → Connections → GitHub: **Allow edits to GitHub**.
 
 1. **Permissions.** The GitHub App must have Issues: read and write. GameGrid checks it with a read, and if not, says so and links the App's settings. (The owner changes the App; T2 needs only read.)
 2. **Grant, in main's window.** Main shows, from its own reads by repo id: the account, and each repo's full name, owner type and visibility (**PUBLIC** and **INTERNAL** marked). The person grants all of the connection's repos in one window, or none. The server can ask for a grant, never create one. The repo grant is the whole limit: there is no per-issue list.
@@ -92,12 +92,10 @@ GameGrid edits a description as its own document and sends Markdown written by i
 
 | Op | GitHub call |
 |---|---|
-| `issue.create` (title, body, labels, assignees) | `POST /repos/{o}/{r}/issues` |
-| `issue.setTitle` | `PATCH /repos/{o}/{r}/issues/{n}`, `title` only |
-| `issue.setBody` | `PATCH /repos/{o}/{r}/issues/{n}`, `body` only |
-| `issue.setState` (state, state_reason) | `PATCH /repos/{o}/{r}/issues/{n}` |
-| `issue.labels.add` / `.remove` | `POST …/issues/{n}/labels`, `DELETE …/labels/{name}` |
-| `issue.assignees.add` / `.remove` | `POST …/issues/{n}/assignees`, `DELETE …/assignees` |
+| `issue.create` (title, body, labels, assignees, Issue Field values) | `POST /repos/{o}/{r}/issues` |
+| `issue.update` (title, body, state, milestone, labels, assignees, Issue Field values of one issue, one window) | in this order: `PATCH …/issues/{n}`, `POST …/labels`, `DELETE …/labels/{name}`, `POST …/assignees`, `DELETE …/assignees`, then `PUT …/issue-field-values` and `DELETE …/issue-field-values/{id}` |
+
+The one-field ops (`issue.setTitle`, `issue.setBody`, `issue.setState`, `issue.labels.add` / `.remove`, `issue.assignees.add` / `.remove`) were removed once nothing called them; an update with one change does the same.
 
 - **Request:** `{ accountId, op, args, expected }`. `args` are validated strictly (closed keys; title 256, body 65,536, label 50 and at most 100, assignees at most 10; no control, bidi or zero-width characters; one-line titles; label names never `.` or `..`). `expected` is the field as the person edited from (`began`), as GitHub's raw value: null for a create.
 - **Outcome,** a closed set:

@@ -13,7 +13,7 @@ import os from 'os'
 import path from 'path'
 
 import { STALE_SOCKET_RETRY } from '../helpers/e2eCi'
-import { addFolder, ensureProfile, launchApp, waitSettled } from '../helpers/e2eApp'
+import { addFolder, currentProfileName, ensureProfile, launchApp, switchProfile, waitSettled } from '../helpers/e2eApp'
 import { pngBytes } from '../helpers/fixtures2d'
 import { writePreviewProject } from '../helpers/fixturesPreview'
 import { createVersion, fileByPath, listFiles, matches, postJson, type Clause } from '../helpers/reviewApi'
@@ -34,7 +34,7 @@ const CUBE = 'godot/models/cube.glb'
 
 const rows = () => page.getByTestId('file-row')
 const rowFor = (name: string) => rows().filter({ hasText: name })
-const currentProfile = () => page.getByTestId('profile-select').locator('option:checked').innerText().catch(() => '')
+const currentProfile = () => currentProfileName(page)
 /** The number in the files count; -1 while the label has no number yet (still loading), so polls simply retry. */
 const count = async () => Number(/(\d+)/.exec(await page.getByTestId('files-count').innerText())?.[1] ?? -1)
 
@@ -259,14 +259,14 @@ test.describe('3. saved views', () => {
     const created = await postJson(page, '/api/profiles', { name: 'Sam' })
     expect(created.status).toBe(201)
     await page.reload()
-    await page.getByTestId('profile-select').selectOption({ label: 'Sam' })
+    await switchProfile(page, 'Sam')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Sam')
     await openFiles()
     await openViews() // a closed menu would make the count 0 whatever Sam could see
     await expect(view('Mixed'), "Sam must not see Default's view").toHaveCount(0)
     await expect(page.getByTestId('filter-chip')).toHaveCount(0)
 
-    await page.getByTestId('profile-select').selectOption({ label: 'Default' })
+    await switchProfile(page, 'Default')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
     await openFiles()
     await openViews()
@@ -290,7 +290,7 @@ test.describe('3. saved views', () => {
       await gate.getByTestId('profile-choice').filter({ hasText: 'Default' }).click()
       await expect(gate).toBeHidden({ timeout: 30_000 }) // choosing reloads the page: let it finish before navigating
       await page.waitForLoadState('load')
-      await expect(page.getByTestId('profile-select')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByTestId('profile-foot')).toBeVisible({ timeout: 30_000 })
     }
     await openFiles()
     // Diagnostics for a failure: which profile is current, and do its stored preferences hold the view?
@@ -468,6 +468,9 @@ test.describe('6. creating assets and versions from the file browser', () => {
     await expect(page.getByTestId('selection-bar')).toBeVisible()
     await expect(page.getByTestId('selection-count')).toContainText('2 selected')
     await page.getByTestId('create-asset-open').click()
+    // The name comes from the files; changing it is a deliberate step.
+    await expect(page.getByTestId('asset-name-shown')).not.toHaveText('Reading the files…', { timeout: 30_000 })
+    await page.getByTestId('asset-name-change').click()
     await page.getByTestId('asset-name').fill('UI asset')
     await page.getByTestId('asset-type').selectOption({ index: 0 })
     await page.getByTestId('create-asset-confirm').click()

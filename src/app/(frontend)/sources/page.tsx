@@ -10,6 +10,8 @@ import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { currentProject } from '@/components/app/serverHelpers'
 import { ShortPath } from '@/components/app/ShortPath'
+import { SourceLinked } from '@/components/app/SourceLinked'
+import { GIT_SECTION_ID } from '@/components/app/sourceLinks'
 import { SourceProject } from '@/components/app/SourceProject'
 import config from '@/payload.config'
 import { currentOs } from '@/storage/paths'
@@ -57,7 +59,7 @@ export default async function SourcesPage() {
                     <SourceProject sourceId={String(s.id)} sourceName={s.name} projectId={projectOf(s.project)} projects={projects} />
                   </TableTd>
                   <TableTd>
-                    <RuntimeStatus sourceId={String(s.id)} />
+                    <RuntimeStatus sourceId={String(s.id)} beside={<SourceLinked sourceId={String(s.id)} />} />
                   </TableTd>
                 </TableTr>
               )
@@ -73,7 +75,7 @@ export default async function SourcesPage() {
         Add folder
       </Title>
       <AddSourceForm os={os} project={project} />
-      <Title order={2} size="h3" mt="xl" mb="sm">
+      <Title order={2} size="h3" mt="xl" mb="sm" id={GIT_SECTION_ID} style={{ scrollMarginTop: 72 }}>
         Git repositories
       </Title>
       <GithubSignInState />

@@ -4,8 +4,9 @@ import { ValidationError } from 'payload'
 import { customFieldsHook } from '../model/customFields'
 
 /**
- * A project with tasks, milestones or labels is not deleted: nothing cascades, and the database
- * would refuse anyway with an error nobody can read.
+ * A project with tasks, milestones, labels, assets, folder sources, a GitHub connection or a project tag is not
+ * deleted: nothing cascades. For the first three the database would refuse with an error nobody can read; for the
+ * rest it would set their project to nothing and orphan them (an asset or a folder with no project is in no list).
  */
 const refuseWhileTracked: CollectionBeforeDeleteHook = async ({ id, req }) => {
   const left: string[] = []
@@ -13,6 +14,10 @@ const refuseWhileTracked: CollectionBeforeDeleteHook = async ({ id, req }) => {
     ['tasks', 'task', 'tasks'],
     ['milestones', 'milestone', 'milestones'],
     ['task-labels', 'label', 'labels'],
+    ['assets', 'asset', 'assets'],
+    ['folder-sources', 'folder source', 'folder sources'],
+    ['task-connections', 'GitHub connection', 'GitHub connections'],
+    ['tags', 'project tag', 'project tags'],
   ] as const) {
     const { totalDocs } = await req.payload.count({ collection, where: { project: { equals: id } }, req })
     if (totalDocs) left.push(`${totalDocs} ${totalDocs === 1 ? one : many}`)

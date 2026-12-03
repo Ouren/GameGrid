@@ -21,11 +21,12 @@ const REPO = 'e2e-org/hybrid'
 const REPO_ID = 903
 const WEB = ['https://github', 'com'].join('.')
 
-type MockIssue = { number: number; title: string; body: string; state: 'open' | 'closed'; state_reason: string | null; labels: string[]; assignees: string[]; milestone: string | null; updated_at: string }
-const issues: MockIssue[] = [{ number: 1, title: 'Jump feels floaty', body: 'Gravity is too low.', state: 'open', state_reason: null, labels: ['bug'], assignees: [], milestone: null, updated_at: '2026-11-20T10:00:00Z' }]
+type MockIssue = { number: number; title: string; body: string; state: 'open' | 'closed'; state_reason: string | null; labels: string[]; assignees: string[]; milestone: string | null; status: string; updated_at: string }
+const issues: MockIssue[] = [{ number: 1, title: 'Jump feels floaty', body: 'Gravity is too low.', state: 'open', state_reason: null, labels: ['bug'], assignees: [], milestone: null, status: 'Todo', updated_at: '2026-11-20T10:00:00Z' }]
 const REPO_LABELS = ['bug', 'feel']
 const MILESTONES = [{ number: 1, title: 'Alpha' }]
 const ASSIGNABLE = ['e2e-user']
+const CATEGORY: Record<string, string> = { Backlog: 'backlog', Todo: 'planned', 'In progress': 'started', 'In review': 'started', Done: 'completed', 'Not planned': 'not_planned' }
 const issueJson = (i: MockIssue) => ({
   node_id: `I_${REPO_ID}_${i.number}`,
   number: i.number,
@@ -36,8 +37,10 @@ const issueJson = (i: MockIssue) => ({
   locked: false,
   labels: i.labels.map((name) => ({ name })),
   assignees: i.assignees.map((login) => ({ login })),
-  milestone: i.milestone ? { title: i.milestone } : null,
+  // As GitHub has it: a number and a title (main's writer reads both).
+  milestone: i.milestone ? { number: MILESTONES.find((m) => m.title === i.milestone)?.number ?? 1, title: i.milestone } : null,
   html_url: `${WEB}/${REPO}/issues/${i.number}`,
+  status: { id: 1, name: i.status, category: CATEGORY[i.status] },
   updated_at: i.updated_at,
 })
 const repoJson = { id: REPO_ID, full_name: REPO, visibility: 'private', private: true, permissions: { push: true }, owner: { type: 'Organization' } }
@@ -50,6 +53,8 @@ const writes: { method: string; path: string; body: string }[] = []
 const seen: string[] = []
 /** The next write answers nothing: the connection drops after GitHub has applied it. */
 let dropNext = false
+/** GitHub answers a status change and doesn't make it. */
+let statusIgnored = false
 /** GitHub can't be reached: every connection to the mock drops. */
 let offline = false
 let userData: string
@@ -102,7 +107,14 @@ async function press(win: Page, name: 'Send' | 'Allow'): Promise<void> {
   await expect.poll(focused, { message: `main's ${name} window has the system's focus`, timeout: 15_000 }).toBe(true)
   const button = win.getByRole('button', { name, exact: true })
   await expect(button).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 })
-  await button.click()
+  // Playwright tells a page it has focus before its window really does, so the page can show the button
+  // ready a few milliseconds before main's own second is over (measured: 2 to 38 ms to spare). Main ignores a
+  // click that comes too early, and the window stays: press again, as a person would. A press main takes
+  // closes the window at once.
+  await expect(async () => {
+    if (!win.isClosed()) await button.click({ timeout: 1000 })
+    await expect.poll(() => win.isClosed(), { timeout: 1000 }).toBe(true)
+  }).toPass({ timeout: 10_000 })
 }
 
 /** Opens main's window for one edit, clicks Send, and returns the route's answer. */
@@ -153,8 +165,8 @@ test.beforeAll(async () => {
       if (route === `/repos/${REPO}/milestones`) return send(200, MILESTONES)
       if (route === `/repos/${REPO}/issues`) {
         if (req.method === 'POST') {
-          const a = JSON.parse(sent) as { title: string; body: string; labels?: string[]; assignees?: string[] }
-          const made: MockIssue = { number: issues.length + 1, title: a.title, body: a.body, state: 'open', state_reason: null, labels: a.labels ?? [], assignees: a.assignees ?? [], milestone: null, updated_at: new Date().toISOString() }
+          const a = JSON.parse(sent) as { title: string; body: string; labels?: string[]; assignees?: string[]; status?: string }
+          const made: MockIssue = { number: issues.length + 1, title: a.title, body: a.body, state: 'open', state_reason: null, labels: a.labels ?? [], assignees: a.assignees ?? [], milestone: null, status: a.status ?? 'Backlog', updated_at: new Date().toISOString() }
           issues.push(made)
           return send(201, issueJson(made))
         }
@@ -166,8 +178,11 @@ test.beforeAll(async () => {
       const touch = () => (i.updated_at = new Date().toISOString())
       if (!m[2]) {
         if (req.method === 'PATCH') {
-          const { milestone, ...rest } = JSON.parse(sent) as Partial<MockIssue> & { milestone?: number | null }
+          const { milestone, status, ...rest } = JSON.parse(sent) as Partial<MockIssue> & { milestone?: number | null }
           Object.assign(i, rest)
+          // As GitHub: a close has the status of its reason, a reopen starts at Backlog.
+          if (rest.state) i.status = rest.state === 'open' ? 'Backlog' : rest.state_reason === 'not_planned' ? 'Not planned' : 'Done'
+          if (status && !statusIgnored) i.status = status
           if (milestone !== undefined) i.milestone = milestone === null ? null : (MILESTONES.find((x) => x.number === milestone)?.title ?? null)
           touch()
         }
@@ -275,6 +290,31 @@ test('a linked task is edited with its own saves; its changes are pending, and G
   expect(changing()).toEqual([])
 })
 
+/**
+ * Opens the confirmation by pressing the page's Send button, and presses Send in it (a real click, as a
+ * person's). `attempts` above 1 presses again when no window came, as a person does after "Offline": the
+ * first request after an outage can meet a connection that died with it.
+ */
+async function pressSendOnPage(attempts = 1): Promise<void> {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const opened = app.waitForEvent('window', { timeout: attempts > 1 ? 15_000 : 60_000 }).catch((e) => (attempt === attempts ? Promise.reject(e) : null))
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    await page.getByTestId('send-button').click()
+    const win = await opened
+    if (!win) continue
+    await win.getByRole('button', { name: 'Cancel' }).waitFor()
+    await win.bringToFront()
+    await press(win, 'Send')
+    return
+  }
+}
+
+/** The page tests send the title; the next test needs it unsent again, as the first test left it. */
+async function leaveTitleUnsent(): Promise<void> {
+  expect(await patchTask({ title: 'Jump feels heavy' })).toBe(200)
+}
+
 test('one Send: title, done, a new label and a milestone in ONE confirmation; GitHub holds them, and nothing is left', async () => {
   const label = await postJson(page, '/api/task-labels', { project: projectId, name: 'needs-art' })
   const milestone = await postJson(page, '/api/milestones', { project: projectId, title: 'Alpha' })
@@ -304,6 +344,278 @@ test('changed on both sides: the Send holds the conflict and opens no window; "t
   expect(((await getJson(`/api/tasks/${taskId}?depth=0`)) as { title: string }).title).toBe('Theirs')
   expect((await view()).conflicts).toEqual([])
 })
+
+test('a title conflict beside another change: the window says what stays behind, and only the other change goes', async () => {
+  expect(await patchTask({ title: 'Mine again', milestone: null })).toBe(200)
+  Object.assign(issues[0]!, { title: 'Theirs again', updated_at: new Date().toISOString() })
+  const win = await openWindow('POST', sendUrl(), {})
+  await expect(win.getByText('Not sent this time: Title (changed on GitHub too)')).toBeVisible()
+  // A field held back is named; its values are not.
+  expect(await win.locator('body').innerText()).not.toContain('Mine again')
+  await press(win, 'Send')
+  expect((await answer()).body).toMatchObject({ kind: 'sent', sent: ['milestone'], held: [{ field: 'title', why: 'conflict' }] })
+  expect(issues[0]).toMatchObject({ title: 'Theirs again', milestone: null })
+  expect((await postJson(page, `/runtime/tasks/${taskId}/github/resolve`, { field: 'title', choice: 'theirs' })).body).toEqual({ ok: true })
+  expect((await view()).pending).toEqual([])
+})
+
+test('GitHub’s status: Blocked reopens as In progress with its label; a status GitHub ignores stays one pending change', async () => {
+  expect(await patchTask({ status: 'blocked' })).toBe(200)
+  expect((await view()).pending).toEqual(['status'])
+  expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', sent: ['status'], held: [] })
+  expect(issues[0]).toMatchObject({ state: 'open', status: 'In progress' })
+  expect(issues[0]!.labels).toContain('blocked')
+  expect((await view()).pending).toEqual([])
+
+  statusIgnored = true
+  try {
+    expect(await patchTask({ status: 'in-review' })).toBe(200)
+    expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', held: [{ field: 'status', why: 'no-status' }] })
+  } finally {
+    statusIgnored = false
+  }
+  expect(issues[0]!.status).toBe('In progress')
+  expect(issues[0]!.labels).not.toContain('blocked')
+  expect((await view()).pending).toEqual(['status'])
+  // Nothing sends it again by itself.
+  const before = changing().length
+  expect((await postJson(page, `/runtime/task-connections/${connectionId}/sync`, {})).status).toBe(200)
+  expect(changing()).toHaveLength(before)
+  expect(((await getJson(`/api/tasks/${taskId}?depth=0`)) as { status: string }).status).toBe('in-review')
+  expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', sent: ['status'], held: [] })
+  expect(issues[0]!.status).toBe('In review')
+  expect((await view()).pending).toEqual([])
+  // As the tests after this one expect it.
+  expect(await patchTask({ status: 'done' })).toBe(200)
+  expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent' })
+})
+
+test('the page: an offline answer leaves Send usable, and the same button sends once the connection is back', async () => {
+  expect(await patchTask({ title: 'Jump feels heavy' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  offline = true
+  try {
+    await page.bringToFront()
+    await page.mouse.click(700, 8)
+    await button.click()
+    await expect(page.getByTestId('send-notice')).toContainText('Offline: nothing was sent', { timeout: 60_000 })
+  } finally {
+    offline = false
+  }
+  // Nothing was sent, and the button is not stuck: it can be pressed again without reloading the page.
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true')
+  await pressSendOnPage(3)
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Jump feels heavy')
+})
+
+test('the page: Send first saves what was typed a moment before, so GitHub gets what the screen shows', async () => {
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText('Up to date', { timeout: 30_000 })
+  await page.getByTestId('task-title').fill('Typed first')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  // Typed again and sent at once, before the page has saved it by itself.
+  await page.getByTestId('task-title').fill('Typed just before Send')
+  await pressSendOnPage()
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.title).toBe('Typed just before Send')
+  await leaveTitleUnsent()
+})
+
+test('the page: a label ticked and Send pressed at once is saved once, even when the page is slow to be read again, and the window opens at once', async () => {
+  await postJson(page, '/api/task-labels', { project: projectId, name: 'ticked-then-sent' })
+  expect(await patchTask({ title: 'Label then Send' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+
+  const saves: number[] = []
+  const sends: number[] = []
+  let clicked = 0
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().includes('/api/tasks/')) saves.push(Date.now() - clicked)
+    if (r.url().includes('/github/send')) sends.push(Date.now() - clicked)
+  })
+  // The page is read again slowly (a slow disk or a busy computer): the saved change must not look unsaved meanwhile.
+  await page.route(/_rsc=/, async (route) => {
+    await new Promise((r) => setTimeout(r, 1500))
+    await route.continue().catch(() => undefined)
+  })
+  await page.getByTestId('task-labels').getByLabel('ticked-then-sent').check()
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  clicked = Date.now()
+  await button.click()
+  const win = await opened
+  // The change was saved once, and the Send followed the click closely enough for main to count it as the person's.
+  await page.waitForTimeout(3000)
+  expect(saves).toHaveLength(1)
+  expect(sends).toHaveLength(1)
+  expect(sends[0]!).toBeLessThan(1500)
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  await page.unroute(/_rsc=/)
+  expect(issues[0]!.labels).toContain('ticked-then-sent')
+  await leaveTitleUnsent()
+})
+
+test('the page: a label made in the Labels box is ticked at once, saved with the task, refused when empty or a copy, and reaches GitHub with the next Send', async () => {
+  expect(await patchTask({ title: 'New label on the page' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  const labels = page.getByTestId('task-labels')
+  const message = page.getByTestId('task-label-message')
+
+  await labels.getByTestId('task-label-add').click()
+  await expect(message).toHaveText('Give the label a name.')
+  await labels.getByTestId('task-label-name').fill('x'.repeat(51))
+  await labels.getByTestId('task-label-add').click()
+  await expect(message).toContainText('at most 50')
+
+  await labels.getByTestId('task-label-name').fill('made-on-the-page')
+  await labels.getByTestId('task-label-name').press('Enter')
+  await expect(labels.getByLabel('made-on-the-page')).toBeChecked()
+  await expect(message).toContainText('goes to GitHub with the next Send')
+  // Saved with the task like any other edit.
+  await expect.poll(async () => ((await getJson(`/api/tasks/${taskId}?depth=1`)) as { labels: { name: string }[] }).labels.map((l) => l.name), { timeout: 15_000 }).toContain('made-on-the-page')
+
+  // The same name in another case makes no second label: the existing one is ticked.
+  await labels.getByLabel('made-on-the-page').uncheck()
+  await labels.getByTestId('task-label-name').fill('MADE-ON-THE-PAGE')
+  await labels.getByTestId('task-label-add').click()
+  await expect(labels.getByLabel('made-on-the-page')).toBeChecked()
+  await expect(message).toContainText('already exists')
+  const all = (await getJson(`/api/task-labels?where[project][equals]=${projectId}&limit=0&depth=0`)) as { docs: { name: string }[] }
+  expect(all.docs.filter((l) => l.name.toLowerCase() === 'made-on-the-page')).toHaveLength(1)
+
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await button.click()
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  expect(issues[0]!.labels).toContain('made-on-the-page')
+  await leaveTitleUnsent()
+})
+
+test('the page: a label tick made while a new label is still being added is kept', async () => {
+  await postJson(page, '/api/task-labels', { project: projectId, name: 'ticked-meanwhile' })
+  expect(await patchTask({ title: 'Tick during Add', labels: [] })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  await expect(page.getByTestId('send-button')).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  const labels = page.getByTestId('task-labels')
+  await page.route(/\/api\/task-labels$/, async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 2000))
+    await route.continue().catch(() => undefined)
+  })
+  await labels.getByTestId('task-label-name').fill('slow-made')
+  await labels.getByTestId('task-label-add').click()
+  await labels.getByLabel('ticked-meanwhile').check() // while the POST is still running
+  await expect(labels.getByLabel('slow-made')).toBeChecked({ timeout: 15_000 })
+  await expect(labels.getByLabel('ticked-meanwhile')).toBeChecked()
+  await page.unroute(/\/api\/task-labels$/)
+  await expect.poll(async () => ((await getJson(`/api/tasks/${taskId}?depth=1`)) as { labels: { name: string }[] }).labels.map((l) => l.name).sort(), { timeout: 15_000 }).toEqual(['slow-made', 'ticked-meanwhile'])
+  await leaveTitleUnsent()
+})
+
+test('the page: the notice of a Send that sent nothing goes when something is edited, a long note keeps its dot with the first line, and the floating stack leaves room to scroll', async () => {
+  expect(await patchTask({ title: 'Notice then edit' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+  await page.waitForTimeout(3000) // no click or key just before: main refuses to ask
+  await button.evaluate((el) => (el as HTMLElement).click())
+  const notice = page.getByTestId('send-notice')
+  await expect(notice).toBeVisible({ timeout: 15_000 })
+  await page.getByLabel('Title').first().fill('Notice then edit, edited')
+  await expect(notice).toHaveCount(0)
+
+  // The dot of a long note stays beside its first line.
+  const gap = await page.evaluate(() => {
+    const p = document.createElement('p')
+    p.className = 'gg-fnote gg-fnote-changed'
+    p.style.width = '260px'
+    p.innerHTML = '<span class="gg-fdot"></span><span>Changed here · was: ' + 'a long description with many words '.repeat(12) + ', not sent yet.</span><button type="button" class="gg-linkbtn">Undo</button>'
+    document.body.appendChild(p)
+    const dot = p.querySelector('.gg-fdot')!.getBoundingClientRect()
+    const text = p.querySelectorAll('span')[1]!.getBoundingClientRect()
+    p.remove()
+    return { dotTop: dot.top, textTop: text.top, textHeight: text.height }
+  })
+  expect(gap.textHeight).toBeGreaterThan(40) // it did wrap onto several lines
+  expect(Math.abs(gap.dotTop - gap.textTop)).toBeLessThan(10)
+
+  // Focus and scrolling keep fields clear of the floating stack: the pane's scroll padding is its height.
+  const padding = await page.evaluate(() => {
+    let el: HTMLElement | null = document.querySelector('.gg-send-dock')
+    while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement
+    return { pad: el ? parseFloat(getComputedStyle(el).scrollPaddingBottom) : 0, dock: document.querySelector('.gg-send-dock')!.getBoundingClientRect().height }
+  })
+  expect(padding.pad).toBeGreaterThanOrEqual(padding.dock)
+  await leaveTitleUnsent()
+})
+
+test('the page: a ticked profile with no GitHub user is named under Assignees, with a way to match it', async () => {
+  const profiles = (await getJson('/api/profiles?limit=1&depth=0&sort=id')) as { docs: { id: number; name: string }[] }
+  const profile = profiles.docs[0]!
+  expect(await patchTask({ title: 'Unmatched assignee', assignees: [profile.id] })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  await expect(page.getByTestId('send-button')).toContainText(`Send to ${REPO}`, { timeout: 30_000 }).catch(() => undefined)
+  const note = page.getByTestId('note-assignees-unmatched')
+  await expect(note).toContainText(`${profile.name} isn’t matched to a GitHub user, so this stays in GameGrid.`, { timeout: 30_000 })
+  await expect(note.getByRole('link', { name: 'GitHub users and profiles' })).toHaveAttribute('href', '/settings#h-gh')
+  expect(await patchTask({ assignees: [] })).toBe(200)
+  await leaveTitleUnsent()
+})
+
+test('the page: the save before a Send is slower than the 2 seconds main allows after a click, and the confirmation still opens (the click arms it first)', async () => {
+  await postJson(page, '/api/task-labels', { project: projectId, name: 'slow-save' })
+  expect(await patchTask({ title: 'Slow save then Send' })).toBe(200)
+  await page.goto(`${base}/tasks/${taskId}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText(`Send to ${REPO}`, { timeout: 30_000 })
+
+  const saves: number[] = []
+  const sends: number[] = []
+  let clicked = 0
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH' && r.url().includes('/api/tasks/')) saves.push(Date.now() - clicked)
+    if (r.url().includes('/github/send')) sends.push(Date.now() - clicked)
+  })
+  // Saving the task takes 2.5 s: past main's own 2 s rule for a click, so only the click's permit gets the Send through.
+  await page.route(/\/api\/tasks\/\d+$/, async (route) => {
+    if (route.request().method() === 'PATCH') await new Promise((r) => setTimeout(r, 2500))
+    await route.continue().catch(() => undefined)
+  })
+  await page.getByTestId('task-labels').getByLabel('slow-save').check()
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  clicked = Date.now()
+  await button.click()
+  const win = await opened
+  expect(saves).toHaveLength(1)
+  expect(sends).toHaveLength(1)
+  expect(sends[0]!).toBeGreaterThan(2200) // the Send really did come late
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(button).toContainText('Up to date', { timeout: 60_000 })
+  await page.unroute(/\/api\/tasks\/\d+$/)
+  expect(issues[0]!.labels).toContain('slow-save')
+  await leaveTitleUnsent()
+})
+
 
 test('offline: Send is refused at once, nothing is sent, and the change stays pending', async () => {
   expect(await patchTask({ title: 'Offline edit' })).toBe(200)
@@ -342,4 +654,28 @@ test('an unlinked task: Send creates its issue and links it; a create whose answ
   expect((await answer()).body).toMatchObject({ kind: 'unknown', create: { issuesUrl: `${WEB}/${REPO}/issues` } })
   expect(app.windows()).toHaveLength(windows)
   expect(issues).toHaveLength(count)
+})
+
+test('the page: while its own Create waits for the confirmation it does not say the issue may already exist', async () => {
+  const made = await postJson(page, '/api/tasks', { project: projectId, title: 'Roll dodge' })
+  const id = Number((made.body.doc as { id: number }).id)
+  await page.goto(`${base}/tasks/${id}`)
+  const button = page.getByTestId('send-button')
+  await expect(button).toContainText('Create on GitHub', { timeout: 30_000 })
+  const opened = app.waitForEvent('window', { timeout: 60_000 })
+  await page.bringToFront()
+  await page.mouse.click(700, 8)
+  await button.click()
+  const win = await opened
+  await win.getByRole('button', { name: 'Cancel' }).waitFor()
+  // The server noted the create as unanswered when it started. The page reads it again while it waits (a poll, a
+  // focus): it is not lost, only waiting for the person, and must not be called lost.
+  await page.evaluate(() => window.dispatchEvent(new Event('gg:tasks-changed')))
+  await page.waitForTimeout(2000)
+  await expect(page.getByTestId('tw-may-exist')).toHaveCount(0)
+  await expect(button).toContainText('Creating the issue')
+  await win.bringToFront()
+  await press(win, 'Send')
+  await expect(page.getByTestId('tgh-issue-link')).toContainText(`${REPO}#`, { timeout: 60_000 })
+  await expect(page.getByTestId('tw-may-exist')).toHaveCount(0)
 })

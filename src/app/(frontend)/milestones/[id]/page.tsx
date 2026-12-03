@@ -4,12 +4,17 @@ import { notFound } from 'next/navigation'
 import { getPayload } from 'payload'
 import React from 'react'
 
+import { BackLink } from '@/components/app/BackLink'
 import { GameIcon } from '@/components/app/GameIcon'
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
 import { Hint } from '@/components/app/PageHeader'
 import { TaskMiniList } from '@/components/app/TaskMiniList'
 import { dueText, localDay } from '@/components/app/tasksView'
+import { MilestoneChoice } from '@/components/app/MilestoneChoice'
+import { TrackerMark } from '@/components/app/TrackerMark'
+import { FIELD_WORD, clashText, conflictFields, countsText, originOf, originText, remoteMilestoneUrl, stayingFields } from '@/components/app/milestoneView'
 import config from '@/payload.config'
+import { projectMilestonesView } from '@/tasks/sync/milestones'
 import { milestoneProgress } from '@/tasks/query'
 
 export const dynamic = 'force-dynamic'
@@ -24,12 +29,18 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
   const m = await milestoneProgress(payload, Number(raw), today)
   if (!m) notFound()
   const closed = m.state === 'closed'
+  const remote = await projectMilestonesView(payload, m.project)
+  const view = remote.milestones[m.id]
+  const origin = originOf(view)
+  const url = origin.kind === 'github' ? remoteMilestoneUrl(origin.repo, origin.number) : null
+  const counts = countsText(view?.source?.counts)
+  const clash = clashText(view?.clashes ?? [])
+  const read = view?.source?.readAt ? new Date(view.source.readAt) : null
+  const words = remote.connection ? originText(view, remote.connection.repos.length).replace(/\.$/, '') : ''
 
   return (
     <>
-      <Link className="gg-link" href="/milestones">
-        Back to milestones
-      </Link>
+      <BackLink list="/milestones" label="Back to milestones" />
       <Group gap="sm" mt="xs" mb="xs" wrap="nowrap">
         <GameIcon name="milestone" size={32} />
         <Title order={1} data-testid="milestone-heading" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
@@ -43,6 +54,52 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
       <div style={{ maxWidth: 420, marginBottom: 12 }}>
         <MilestoneProgress done={m.done} total={m.total} label={m.title} />
       </div>
+      <section aria-labelledby="mg-h" data-testid="milestone-origin-section" style={{ marginBottom: 12 }}>
+        <Title order={2} size="h3" id="mg-h" mb="xs">
+          {origin.kind === 'github' ? <TrackerMark size={16} /> : null} Where it comes from
+        </Title>
+        {remote.connection ? (
+          <>
+            <Text size="sm" data-testid="milestone-origin-text">
+              {url ? (
+                <a className="gg-link" href={url} target="_blank" rel="noopener noreferrer">
+                  {words}
+                </a>
+              ) : (
+                words
+              )}
+              .{counts ? ` ${counts}.` : ''}
+              {read && Number.isFinite(read.getTime()) ? ` Read ${read.toLocaleString()}.` : ''}
+            </Text>
+            {origin.kind === 'gone' ? <Hint>It was deleted on GitHub. It stays here, with its tasks, and nothing is sent.</Hint> : null}
+            {clash ? (
+              <Text size="sm" mt={4} data-testid="milestone-clash">
+                {clash}
+              </Text>
+            ) : null}
+            {stayingFields(view).map(([f]) => (
+              <Text key={f} size="sm" mt={4} data-testid={`milestone-stays-${f}`}>
+                {FIELD_WORD[f]}: stays in GameGrid. Your value differs from GitHub’s and nothing is sent.
+              </Text>
+            ))}
+            {conflictFields(view).map(([f, v]) => (
+              <div key={f} style={{ marginTop: 8, maxWidth: 560 }}>
+                <Text size="sm" fw={600}>
+                  {FIELD_WORD[f]}: you and GitHub both changed it
+                </Text>
+                <MilestoneChoice milestoneId={m.id} field={f} mine={v.local} theirs={v.remote} />
+              </div>
+            ))}
+          </>
+        ) : (
+          <Text size="sm" data-testid="milestone-no-connection">
+            Only in GameGrid: there is no GitHub connection in this project.{' '}
+            <Link className="gg-link" href="/settings#h-gh">
+              Connect GitHub
+            </Link>
+          </Text>
+        )}
+      </section>
       <Link className="gg-link" href={`/tasks?c=${encodeURIComponent(`milestone:is:${m.id}`)}`} data-testid="milestone-all-tasks">
         Show all its tasks
       </Link>

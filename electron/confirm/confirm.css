@@ -20,7 +20,11 @@ p { margin: 4px 0; }
 .visibility.public::before, .visibility.internal::before { content: '\26A0\FE0E\00A0'; }
 .warnings { border-left: 4px solid var(--warn); padding: 4px 0 4px 24px; color: var(--warn); }
 .note { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
-.size, .reason, #footnote { font-size: 12px; opacity: 0.85; }
+.size, .reason, #footnote, .credit { font-size: 12px; opacity: 0.85; }
+/* The GitHub mark beside a repository name: the text colour, in line with the name, taking no room of its own. */
+.mark { display: inline-block; width: 20px; height: 20px; flex: none; vertical-align: -3px; margin-right: 8px; }
+/* Said to a screen reader and never drawn: it takes no room, so nothing moves. */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 pre { background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 8px; margin: 4px 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.4 ui-monospace, Consolas, monospace; }
 pre .added { background: var(--add); }
 pre .removed { background: var(--remove); }

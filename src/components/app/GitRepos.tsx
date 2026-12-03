@@ -5,7 +5,9 @@ import React, { useCallback, useEffect, useState } from 'react'
 
 import { Hint } from './PageHeader'
 import { useModalPause } from './runtimeActivity'
+import { LINKS_CHANGED, repoCardId } from './sourceLinks'
 import { Tip } from './Tip'
+import { TrackerMark } from './TrackerMark'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
 /** How often the list is reloaded while a scan can still add to it. */
@@ -130,6 +132,8 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
     const err = await setLink(repo.id, confirming.kind === 'link' ? confirming.value : null)
     setError(err)
     if (!err) {
+      // The "linked" badge in the Sources table above follows at once.
+      window.dispatchEvent(new Event(LINKS_CHANGED))
       setConfirming(null)
       setManual('')
       onChanged()
@@ -137,7 +141,7 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
   }
 
   return (
-    <Stack gap="xs" data-testid="git-repo" p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4 }}>
+    <Stack gap="xs" data-testid="git-repo" id={repoCardId(repo.id)} tabIndex={-1} p="sm" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, scrollMarginTop: 72 }}>
       <Group gap="xs">
         <Text fw={600}>{place}</Text>
         {repo.scanFailure ? (
@@ -162,7 +166,7 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
           </Badge>
         ) : null}
         {repo.githubRepo ? (
-          <Badge variant="light" color="green" aria-label={`Linked to GitHub repository ${repo.githubRepo}`}>
+          <Badge variant="light" color="green" leftSection={<TrackerMark size={12} />} aria-label={`Linked to GitHub repository ${repo.githubRepo}`}>
             GitHub: {repo.githubRepo}
           </Badge>
         ) : (

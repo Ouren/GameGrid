@@ -27,8 +27,12 @@ export interface GithubWritingDeps {
   userData: string
   /** GG_E2E=1: without the mock GitHub, nothing is ever written. */
   e2e: boolean
+  /** Whether Issue Field values may be written (src/desktop/fieldWrites.ts). */
+  fieldWrites: boolean
   appWindow(): BrowserWindow | undefined
   inputRecently(): boolean
+  /** True once per real click or key (src/desktop/inputRecency.ts take()): what lets the Send click arm main. */
+  takeInput(): boolean
   icon: string
   devTools: boolean
 }
@@ -45,6 +49,9 @@ export function createGithubWriting(deps: GithubWritingDeps): GithubWriter {
     contentCheck: createWorkerContentCheck(worker),
     windows: createWriteWindows({ parent: deps.appWindow, dir: __dirname, icon: deps.icon, devTools: deps.devTools }),
     inputRecently: deps.inputRecently,
+    takeInput: deps.takeInput,
     e2e: deps.e2e,
+    fieldWrites: deps.fieldWrites,
+    log: (line) => console.warn(line),
   })
 }

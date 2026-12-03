@@ -5,11 +5,11 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  countsAsPass, describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
+  countsAsPass, describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
 } from '../../scripts/gate.mjs'
 import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
-import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, targetBranch, targetMapAt, loadMap, pickBaseline, refPlan, runsPath, select, suiteSpecs } from '../../scripts/test-select.mjs'
+import { checkMap, findBaseline, globToRegExp, helperUsers, listSpecs, targetBranch, targetMapAt, loadMap, newFileProblems, pickBaseline, refPlan, runsPath, select, suiteSpecs } from '../../scripts/test-select.mjs'
 
 const map = loadMap()
 const run = (...files: string[]) => select({ changes: files.map((file) => ({ status: 'M', file })), map })
@@ -61,7 +61,7 @@ describe('choosing what to run', () => {
 
   it.each([
     'package.json', 'package-lock.json', 'tsconfig.json', 'next.config.ts', 'playwright.config.ts', 'vitest.config.mts',
-    'src/payload.config.ts', 'src/migrations/index.ts', 'src/proxy.ts', 'vitest.setup.ts',
+    'src/payload.config.ts', 'src/proxy.ts', 'vitest.setup.ts',
   ])('runs everything when %s changes', (file) => {
     expect(run(file, 'docs/ci.md')).toMatchObject({ mode: 'full', unit: { mode: 'all' }, e2e: { mode: 'all' }, package: true, lint: { mode: 'all' } })
   })
@@ -165,7 +165,7 @@ describe('suites by part of the product', () => {
     ['src/components/app/AppFrame.tsx', [...suiteSpecs(map, ['shell', 'smoke']), 'overview-counts', 'render-idle'].sort()],
     ['src/collections/Files.ts', [...suiteSpecs(map, ['files', 'viewer']), 'top5'].sort()],
     ['src/collections/FileMetadata.ts', suiteSpecs(map, ['files', 'viewer', 'smoke'])],
-    ['src/collections/Model.ts', suiteSpecs(map, ['files', 'viewer', 'shell', 'tasks', 'smoke'])],
+    ['src/collections/Model.ts', [...new Set([...suiteSpecs(map, ['files', 'tasks', 'smoke']), 'layout'])].sort()],
   ])('maps %s to the specs that use it', (file, specs) => {
     expect(run(file).e2e).toEqual({ mode: 'selected', specs })
   })
@@ -198,7 +198,7 @@ describe('suites by part of the product', () => {
   })
 
   it('still runs everything for migrations, the Payload config and unknown paths', () => {
-    for (const file of ['src/migrations/index.ts', 'src/payload.config.ts', 'brand-new/thing.ts']) {
+    for (const file of ['src/payload.config.ts', 'brand-new/thing.ts']) {
       expect(run(file, 'src/collections/TaskSync.ts').mode, file).toBe('full')
     }
   })
@@ -212,6 +212,151 @@ describe('suites by part of the product', () => {
   it('reads a suite as the version of the map that names it defines it', () => {
     const old = { ...map, suites: { ...map.suites, tasks: { specs: [...TASKS, 'ux'] } } }
     expect(select({ changes: one('src/collections/TaskSync.ts'), map, oldMap: old }).e2e.specs).toContain('ux')
+  })
+})
+
+describe('what no longer selects everything', () => {
+  const one = (file: string, status = 'M') => [{ status, file }]
+
+  it('lets a migration choose its own tests: the schema tests, the packaged app and v1-complete', () => {
+    for (const file of ['src/migrations/index.ts', 'src/migrations/20261202_150000_task_steps.ts', 'src/migrations/20261202_150000_task_steps.json']) {
+      const s = run(file)
+      expect(s, file).toMatchObject({ mode: 'changed-only', e2e: { mode: 'selected', specs: ['v1-complete'] }, package: true })
+      expect(s.unit.files, file).toEqual(expect.arrayContaining(['tests/int/schema-tasks.int.spec.ts', 'tests/int/notes-migration-down.int.spec.ts', 'tests/int/tasks-two-way-schema.int.spec.ts']))
+    }
+  })
+
+  it('adds the suites of the collections changed in the same diff, and nothing else', () => {
+    const s = run('src/migrations/20261202_150000_task_steps.ts', 'src/collections/TaskSync.ts')
+    expect(s.e2e.specs).toEqual([...new Set([...suiteSpecs(map, ['tasks']), 'v1-complete'])].sort())
+    expect(s.e2e.specs).not.toContain('viewport')
+  })
+
+  it('still runs everything for package files, configs and the Payload config, even beside a migration', () => {
+    for (const file of ['package.json', 'tsconfig.json', 'next.config.ts', 'src/payload.config.ts']) {
+      expect(run('src/migrations/index.ts', file).mode, file).toBe('full')
+    }
+  })
+
+  it('still runs everything on GitHub for a migration, until the target branch has this map', () => {
+    const old = { ...map, runAll: [...map.runAll, 'src/migrations/**'] }
+    expect(select({ changes: one('src/migrations/index.ts'), map, targetMap: old, ci: true }).mode).toBe('full')
+    expect(select({ changes: one('src/migrations/index.ts'), map, targetMap: map, ci: true }).mode).toBe('changed-only')
+  })
+
+  it('names a narrow area for every file under src/tasks and src/components/tasks', () => {
+    for (const dir of ['src/tasks', 'src/components/tasks']) {
+      for (const file of (fs.readdirSync(dir, { recursive: true }) as string[]).map((f) => `${dir}/${f.split('\\').join('/')}`).filter((f) => /\.(ts|tsx)$/.test(f))) {
+        const s = run(file)
+        expect(s.mode, file).toBe('changed-only')
+        expect(s.e2e.mode, file).toBe('selected')
+        expect(s.files[0].why, file).not.toContain(map.fallback.why)
+      }
+    }
+  })
+
+  it.each([
+    ['src/components/tasks/sync/syncView.ts', ['github-hybrid', 'github-write', 'tasks-github']],
+    ['src/tasks/sync/writes.ts', ['github-hybrid', 'github-write']],
+    ['src/tasks/sync/engine.ts', ['github-hybrid', 'tasks-github']],
+    ['src/tasks/markdownParse.ts', ['github-hybrid', 'tasks-github', 'tasks-t1']],
+    ['src/components/app/noteTime.ts', ['browse-extras', 'layout', 'review', 'tasks-t1', 'v1-complete']],
+  ])('gives %s only the specs that can notice it', (file, specs) => {
+    expect(run(file).e2e).toEqual({ mode: 'selected', specs })
+  })
+
+  it('keeps Model.ts to the files, tasks and smoke specs, plus layout, and says why it goes no further', () => {
+    const s = run('src/collections/Model.ts')
+    expect(s.e2e.specs).toEqual([...new Set([...suiteSpecs(map, ['files', 'tasks', 'smoke']), 'layout'])].sort())
+    expect(s.e2e.specs).not.toEqual(expect.arrayContaining(['viewport', 'preview', 'quake-viewer', 'ux']))
+    const why = map.areas.find((a: { paths: string[] }) => a.paths.includes('src/collections/Model.ts')).why
+    expect(why).toMatch(/path cannot say which changed/)
+  })
+})
+
+describe('a file the baseline never had is judged by the current map alone', () => {
+  const oldMap = { ...map, areas: [], noE2e: [] } // the baseline's map knows no area: only the fallback
+  const pick = (changes: { status: string; file: string }[]) => select({ changes, map, oldMap })
+
+  it('does not let the fallback of the earlier map turn an added file into every spec', () => {
+    const added = pick([{ status: 'A', file: 'src/components/tasks/sync/syncView.ts' }])
+    expect(added.mode).toBe('changed-only')
+    expect(added.e2e.mode).toBe('selected')
+    expect(added.e2e.specs).toEqual(run('src/components/tasks/sync/syncView.ts').e2e.specs)
+  })
+
+  it('still lets the earlier map widen a file that existed at the baseline', () => {
+    expect(pick([{ status: 'M', file: 'src/components/tasks/sync/syncView.ts' }]).e2e.mode).toBe('all')
+  })
+
+  it('names the file that made it every spec, and the specs only the earlier map added', () => {
+    const wide = pick([{ status: 'M', file: 'src/components/tasks/sync/syncView.ts' }])
+    expect(wide.why.join('\n')).toContain('every e2e spec because of: src/components/tasks/sync/syncView.ts (the map at the baseline)')
+    expect(wide.files[0].why).toMatch(/the map at the baseline says every spec/)
+    const earlier = { ...map, areas: [{ paths: ['src/components/app/noteTime.ts'], specs: ['git'], why: 'old' }], noE2e: [] }
+    const extra = select({ changes: [{ status: 'M', file: 'src/components/app/noteTime.ts' }], map, oldMap: earlier })
+    expect(extra.why.join('\n')).toMatch(/specs added only by the map at the baseline: src\/components\/app\/noteTime\.ts: .*git/)
+  })
+})
+
+describe('a file that a change adds must have an area', () => {
+  const added = (...files: string[]) => files.map((file) => ({ status: 'A', file }))
+
+  it('names each new file under src/ that no area covers, and how to fix it', () => {
+    const problems = newFileProblems(added('src/brand-new/thing.ts', 'src/lib/another.ts'), map)
+    expect(problems).toHaveLength(2)
+    expect(problems[0]).toMatch(/^src\/brand-new\/thing\.ts was added with no area in tests\/e2e\/areas\.json/)
+    expect(problems[0]).toContain('"specs": ["*"]')
+    expect(problems[1]).toContain('src/lib/another.ts')
+  })
+
+  it('lets through a new file that has an area, a noE2e rule or an explicit "*", and what is not source', () => {
+    expect(newFileProblems(added('src/components/tasks/sync/BrandNew.tsx', 'src/payload-types.ts', 'src/migrations/20270101_000000_x.ts'), map)).toEqual([])
+    expect(newFileProblems(added('docs/new.md', 'tests/int/new.int.spec.ts', 'tests/helpers/new.ts', 'scripts/new.mjs', 'src/readme.md'), map)).toEqual([])
+    const star = { ...map, areas: [...map.areas, { paths: ['src/lib/needs-all.ts'], specs: ['*'], why: 'on purpose' }] }
+    expect(newFileProblems(added('src/lib/needs-all.ts'), star)).toEqual([])
+  })
+
+  it('looks only at added files: a change, a deletion or no baseline is not held to it', () => {
+    expect(newFileProblems([{ status: 'M', file: 'src/lib/singleWriter.ts' }, { status: 'D', file: 'src/lib/old.ts' }], map)).toEqual([])
+    expect(newFileProblems(null, map)).toEqual([])
+  })
+
+  it('is part of the gate before it chooses anything, and of the plan on GitHub', () => {
+    const gate = fs.readFileSync('scripts/gate.mjs', 'utf8')
+    const plan = gate.slice(gate.indexOf('function plan('), gate.indexOf('async function localGate'))
+    expect(plan.indexOf('newFileProblems(')).toBeGreaterThan(plan.indexOf('changesSince('))
+    expect(plan.indexOf('newFileProblems(')).toBeLessThan(plan.indexOf('select({'))
+    const sel = fs.readFileSync('scripts/test-select.mjs', 'utf8')
+    const ci = sel.slice(sel.indexOf('async function ciMain'))
+    expect(ci.indexOf('newFileProblems(')).toBeGreaterThan(0)
+    expect(ci.indexOf('newFileProblems(')).toBeLessThan(ci.indexOf('select({'))
+  })
+})
+
+describe('the full gate', () => {
+  it('refuses to start without GG_RELEASE=1, and says where to read why', () => {
+    const why = refusesFull({ full: true, dryRun: false }, {})
+    expect(why).toMatch(/commit that will be tagged/)
+    expect(why).toContain('GG_RELEASE=1')
+    expect(why).toContain('docs/testing.md')
+    expect(refusesFull({ full: true, dryRun: false }, { GG_RELEASE: '0' })).not.toBeNull()
+    expect(refusesFull({ full: true, dryRun: false }, { GG_RELEASE: '1' })).toBeNull()
+  })
+
+  it('leaves the changed-only run, a dry run and the status report alone', () => {
+    expect(refusesFull({ full: false, dryRun: false }, {})).toBeNull()
+    expect(refusesFull({ full: true, dryRun: true }, {})).toBeNull()
+    // The report starts the same npm script, and the child inherits the variable.
+    expect(fs.readFileSync('scripts/post-local-status.mjs', 'utf8')).toContain("full ? 'ci:local:full' : 'ci:local'")
+    expect(fs.readFileSync('scripts/post-local-status.mjs', 'utf8')).not.toMatch(/env:\s*\{/)
+  })
+
+  it('is checked before the lock is asked for', () => {
+    const gate = fs.readFileSync('scripts/gate.mjs', 'utf8')
+    const main = gate.slice(gate.indexOf('async function main'))
+    expect(main.indexOf('refusesFull(')).toBeGreaterThan(0)
+    expect(main.indexOf('refusesFull(')).toBeLessThan(main.indexOf('localGate('))
   })
 })
 
@@ -418,8 +563,11 @@ describe('narrowed rules', () => {
 
   it('runs everything for a path the earlier map did not know, whatever the new map says', () => {
     const pr = { ...map, areas: [...map.areas, { paths: ['brand-new-root-file.toml'], specs: ['git'] }] }
-    const changes = ['brand-new-root-file.toml', 'tests/e2e/areas.json'].map((file) => ({ status: 'A', file }))
+    const changes = ['brand-new-root-file.toml', 'tests/e2e/areas.json'].map((file) => ({ status: 'M', file }))
     expect(select({ changes, map: pr, oldMap: map }).mode).toBe('full')
+    // A file the change ADDS did not exist at the baseline: the current map alone judges it.
+    const added = changes.map((c) => ({ ...c, status: 'A' }))
+    expect(select({ changes: added, map: pr, oldMap: map }).mode).toBe('changed-only')
     // A path the earlier map called docs is known.
     expect(select({ changes: [{ status: 'M', file: 'docs/ci.md' }], map, oldMap: map }).mode).toBe('changed-only')
   })

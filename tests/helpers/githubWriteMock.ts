@@ -9,7 +9,7 @@ import { createWriteStore, type WriteFs } from '../../src/desktop/githubWriteSto
 import { createGithubWriter, type GithubWriter, type GithubWriterDeps, type GrantView, type WriteView, type WriteWindows } from '../../src/desktop/githubWrites'
 import { writerPortOf } from '../../src/desktop/githubBroker'
 import { DEFAULT_ACCOUNT_ID } from '../../src/github/broker'
-import { fieldOf, normalState, type FieldValue, type WriteOp, type WriteRequest } from '../../src/github/writeOps'
+import { normalState, type IssueSnapshot, type WriteOp, type WriteRequest } from '../../src/github/writeOps'
 import { createTestBroker, testCipher, type TestBrokerOptions } from './githubBroker'
 import { FAKE_OWNER, FAKE_REPO, json } from './fixturesGit'
 
@@ -30,6 +30,10 @@ export interface WIssue {
   locked?: boolean
   /** Issue Field values by field id. */
   fields?: Record<string, string | number>
+  /** GitHub's built-in status (name); when unset, Backlog for an open issue and Done for a closed one. */
+  status?: string
+  /** Values of kinds main can't read (a multi-select, another owner's field), listed as they are; a PUT clears them, as GitHub's does. */
+  rawFieldItems?: unknown[]
 }
 
 /** The owner's Issue Field definitions, as the (unverified) real API is believed to list them. */
@@ -67,6 +71,8 @@ export function createWriteGithub() {
     issues: [] as WIssue[],
     /** false: the owner has no issue fields, so a create's field values are dropped. */
     fieldsEnabled: true,
+    /** false: statuses are not available in this repository: a status is ignored and the issue shows none. */
+    statuses: true,
   }
   const issue = (n: number, extra: Partial<WIssue> = {}): WIssue => ({
     number: n,
@@ -84,6 +90,9 @@ export function createWriteGithub() {
   const seen: Seen[] = []
   const intercepts: Intercept[] = []
 
+  /** The API version of the request being answered: the built-in status is in answers to 2026-03-10 only. */
+  let version = ''
+  const statusOf = (i: WIssue) => i.status ?? (i.state === 'open' ? 'Backlog' : i.state_reason === 'not_planned' ? 'Not planned' : 'Done')
   const shape = (i: WIssue) => ({
     number: i.number,
     title: i.title,
@@ -95,6 +104,7 @@ export function createWriteGithub() {
     labels: i.labels.map((name) => ({ name })),
     assignees: i.assignees.map((login) => ({ login })),
     ...(i.pull ? { pull_request: {} } : {}),
+    ...(version === '2026-03-10' && repo.statuses ? { status: { id: 1, name: statusOf(i), category: statusOf(i) === 'Backlog' ? 'backlog' : statusOf(i) === 'Todo' ? 'planned' : 'started' } } : {}),
   })
   const repoShape = () => ({
     id: repo.id,
@@ -107,6 +117,7 @@ export function createWriteGithub() {
   const notFound = () => json({ message: 'Not Found' }, { status: 404 })
 
   function route(r: Seen): Response {
+    version = r.headers['x-github-api-version'] ?? ''
     const url = new URL(r.url)
     const page = Number(url.searchParams.get('page') ?? 1)
     const list = <T>(all: T[]) => json(all.slice((page - 1) * 100, page * 100))
@@ -134,6 +145,8 @@ export function createWriteGithub() {
       })
       // Field values on a create are dropped silently when the owner has no issue fields.
       if (repo.fieldsEnabled && Array.isArray(sent.issue_field_values)) made.fields = Object.fromEntries((sent.issue_field_values as { field_id: number; value: string | number }[]).map((x) => [String(x.field_id), x.value]))
+      // A status on a create is dropped silently where statuses are not available.
+      if (repo.statuses && typeof sent.status === 'string') made.status = sent.status
       for (const n of made.labels) if (!repo.labels.includes(n)) repo.labels.push(n)
       repo.issues.push(made)
       return json(shape(made), { status: 201 })
@@ -144,12 +157,13 @@ export function createWriteGithub() {
       if (!fvIssue) return notFound()
       const held = (fvIssue.fields ??= {})
       if (r.method === 'GET') {
-        return json(
-          Object.entries(held).map(([id, value]) => {
+        return json([
+          ...Object.entries(held).map(([id, value]) => {
             const def = FIELD_DEFS.find((d) => d.id === Number(id))!
             return def.data_type === 'single_select' ? { issue_field_id: Number(id), data_type: def.data_type, single_select_option: { name: value } } : { issue_field_id: Number(id), data_type: def.data_type, value }
           }),
-        )
+          ...(fvIssue.rawFieldItems ?? []),
+        ])
       }
       if (!repo.push) return json({ message: 'Forbidden' }, { status: 403 })
       if (r.method === 'PUT') {
@@ -157,6 +171,7 @@ export function createWriteGithub() {
         const next: Record<string, string | number> = {}
         for (const x of (sent.issue_field_values as { field_id: number; value: string | number }[]) ?? []) next[String(x.field_id)] = x.value
         fvIssue.fields = next
+        fvIssue.rawFieldItems = []
         return json([])
       }
       if (r.method === 'DELETE' && fv[2]) {
@@ -172,8 +187,13 @@ export function createWriteGithub() {
     const [, , kind, name] = m
     if (!kind) {
       if (r.method === 'PATCH') {
-        const { milestone, ...other } = sent
+        const { milestone, status, ...other } = sent
+        const wasClosed = found.state === 'closed'
         Object.assign(found, other)
+        // As GitHub does: a close takes the status of its reason, and a reopen is Backlog again.
+        if (other.state === 'closed') found.status = other.state_reason === 'not_planned' ? 'Not planned' : 'Done'
+        if (other.state === 'open' && wasClosed) found.status = 'Backlog'
+        if (typeof status === 'string' && repo.statuses && repo.push) found.status = status
         if (milestone !== undefined && repo.push) found.milestone = milestone as number | null
       }
       return json(shape(found))
@@ -237,6 +257,8 @@ export function createWriteGithub() {
       })
     },
     issue: (n: number) => repo.issues.find((i) => i.number === n)!,
+    /** The built-in status the mock holds for an issue, as it would answer it. */
+    statusOf,
   }
 }
 
@@ -292,6 +314,8 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
       windows: ui.windows,
       inputRecently: () => input.recent,
       e2e: false,
+      // Issue Field values on, as main allows with GG_ISSUE_FIELD_WRITES=1; a test turns it off with { fieldWrites: false }.
+      fieldWrites: true,
       now: () => t.clock.t,
       monotonic: () => mono.t,
       ...(opts.allowText === false ? {} : { contentCheck: async () => ({ ok: true as const, warnings: [] }) }),
@@ -299,16 +323,23 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
       ...extra,
     })
   const writer = makeWriter()
-  /** GameGrid's read when the edit began: the op's field as the mock holds it now. */
-  const expectedFor = (op: WriteOp, number: unknown): FieldValue | null => {
-    const field = fieldOf(op)
-    if (field === null) return null
-    const i = gh.repo.issues.find((x) => x.number === number) ?? gh.repo.issues[0]!
-    if (field === 'state') return normalState(i.state, i.state_reason)
-    return structuredClone({ [field]: i[field] }) as FieldValue
+  /** A create (expected null). */
+  const req = (op: WriteOp, args: Record<string, unknown>): WriteRequest => ({ accountId: ID, op, args: { repoId: REPO_ID, ...args }, expected: null }) as WriteRequest
+  /** An update, as the server builds it: what GameGrid read when the edit began, for exactly the fields it changes. */
+  const update = (number: number, change: UpdateChange, snapshot?: IssueSnapshot): WriteRequest => {
+    const args = { repoId: REPO_ID, number, labelsAdd: [], labelsRemove: [], assigneesAdd: [], assigneesRemove: [], ...change }
+    const i = gh.issue(number)
+    const expected: IssueSnapshot = {}
+    if (args.title !== undefined) expected.title = i.title
+    if (args.body !== undefined) expected.body = i.body
+    if (args.state !== undefined) expected.state = normalState(i.state, i.state_reason)
+    if (args.milestone !== undefined) expected.milestone = i.milestone === null ? null : (gh.repo.milestones.find((m) => m.number === i.milestone)?.title ?? null)
+    if (args.labelsAdd.length || args.labelsRemove.length) expected.labels = [...i.labels]
+    if (args.assigneesAdd.length || args.assigneesRemove.length) expected.assignees = [...i.assignees]
+    if (args.status !== undefined) expected.status = gh.repo.statuses ? gh.statusOf(i) : null
+    if (args.fields?.length) expected.fields = Object.fromEntries(args.fields.map((f) => [String(f.fieldId), i.fields?.[String(f.fieldId)] ?? null]))
+    return { accountId: ID, op: 'issue.update', args, expected: { snapshot: { ...expected, ...snapshot } } } as WriteRequest
   }
-  const req = (op: WriteOp, args: Record<string, unknown>): WriteRequest =>
-    ({ accountId: ID, op, args: { repoId: REPO_ID, ...args }, expected: expectedFor(op, args.number) }) as WriteRequest
   const setup = async (w: GithubWriter = writer) => {
     const out = await w.requestGrant(ID, [REPO_ID])
     if (!out.granted) throw new Error('grant refused')
@@ -321,7 +352,20 @@ export function createWriteHarness(gh: WriteGithub = createWriteGithub(), opts: 
           .filter(Boolean)
           .map((l) => JSON.parse(l) as Record<string, unknown>)
       : []
-  return { ...t, gh, ui, input, mono, writer, makeWriter, writeStore: store, audit, auditLines, req, setup }
+  return { ...t, gh, ui, input, mono, writer, makeWriter, writeStore: store, audit, auditLines, req, update, setup }
 }
 
-export type WriteHarness = ReturnType<typeof createWriteHarness>
+export interface UpdateChange {
+  title?: string
+  body?: string
+  state?: { state: 'open' | 'closed'; stateReason: 'completed' | 'not_planned' | null }
+  milestone?: number | null
+  labelsAdd?: string[]
+  labelsRemove?: string[]
+  assigneesAdd?: string[]
+  assigneesRemove?: string[]
+  fields?: { fieldId: number; value: string | number | null }[]
+  status?: 'Backlog' | 'Todo' | 'In progress' | 'In review'
+}
+
+export type WriteHarness =ReturnType<typeof createWriteHarness>

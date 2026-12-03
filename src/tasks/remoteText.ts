@@ -29,6 +29,11 @@ export function cleanOneLine(s: string, max: number): string {
   return sliceWhole(flat.replace(/\s+/g, ' ').trim(), max).trim()
 }
 
+/** Several lines of remote plain text: controls and bidi characters removed (not tabs or newlines), capped. */
+export function cleanText(s: string, max: number): string {
+  return sliceWhole(wellFormed(String(s ?? '')).replace(/\r\n?/g, '\n').replace(LINE_BAD, '').trim(), max).trim()
+}
+
 /**
  * Caps text at `maxBytes` of UTF-8 (the mirror's 64 KB body cap, contract §1), cutting on a
  * character boundary so no half-character is ever stored. The result is well-formed.

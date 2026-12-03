@@ -72,6 +72,7 @@ export interface Config {
     files: File;
     'file-events': FileEvent;
     'file-metadata': FileMetadatum;
+    'clip-links': ClipLink;
     profiles: Profile;
     'git-repos': GitRepo;
     'git-commits': GitCommit;
@@ -107,6 +108,7 @@ export interface Config {
     files: FilesSelect<false> | FilesSelect<true>;
     'file-events': FileEventsSelect<false> | FileEventsSelect<true>;
     'file-metadata': FileMetadataSelect<false> | FileMetadataSelect<true>;
+    'clip-links': ClipLinksSelect<false> | ClipLinksSelect<true>;
     profiles: ProfilesSelect<false> | ProfilesSelect<true>;
     'git-repos': GitReposSelect<false> | GitReposSelect<true>;
     'git-commits': GitCommitsSelect<false> | GitCommitsSelect<true>;
@@ -298,6 +300,20 @@ export interface FileMetadatum {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "clip-links".
+ */
+export interface ClipLink {
+  id: number;
+  modelId: string;
+  clipFileId: string;
+  state: 'use' | 'reject';
+  clipFileName?: string | null;
+  clipFilePath?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "profiles".
  */
 export interface Profile {
@@ -322,6 +338,7 @@ export interface Profile {
     | number
     | boolean
     | null;
+  deletedAt?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -612,6 +629,16 @@ export interface Milestone {
   titleKey: string;
   dueOn?: string | null;
   state: 'open' | 'closed';
+  description?: string | null;
+  remote?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -777,6 +804,8 @@ export interface RemoteItem {
     | number
     | boolean
     | null;
+  statusName?: string | null;
+  statusCategory?: string | null;
   url?: string | null;
   remoteUpdatedAt?: string | null;
   missing?: boolean | null;
@@ -832,7 +861,7 @@ export interface Task {
     | null;
   descriptionText?: string | null;
   owner?: string | null;
-  status: 'todo' | 'in-progress' | 'blocked' | 'done' | 'cancelled';
+  status: 'backlog' | 'todo' | 'in-progress' | 'in-review' | 'blocked' | 'done' | 'cancelled';
   priority: 'none' | 'low' | 'medium' | 'high' | 'urgent';
   dueDate?: string | null;
   startDate?: string | null;
@@ -1052,6 +1081,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'file-metadata';
         value: number | FileMetadatum;
+      } | null)
+    | ({
+        relationTo: 'clip-links';
+        value: number | ClipLink;
       } | null)
     | ({
         relationTo: 'profiles';
@@ -1285,6 +1318,19 @@ export interface FileMetadataSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "clip-links_select".
+ */
+export interface ClipLinksSelect<T extends boolean = true> {
+  modelId?: T;
+  clipFileId?: T;
+  state?: T;
+  clipFileName?: T;
+  clipFilePath?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "profiles_select".
  */
 export interface ProfilesSelect<T extends boolean = true> {
@@ -1292,6 +1338,7 @@ export interface ProfilesSelect<T extends boolean = true> {
   color?: T;
   preferences?: T;
   recentItems?: T;
+  deletedAt?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1423,6 +1470,8 @@ export interface MilestonesSelect<T extends boolean = true> {
   titleKey?: T;
   dueOn?: T;
   state?: T;
+  description?: T;
+  remote?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1496,6 +1545,8 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   assignees?: T;
   milestone?: T;
   fieldValues?: T;
+  statusName?: T;
+  statusCategory?: T;
   url?: T;
   remoteUpdatedAt?: T;
   missing?: T;

@@ -72,8 +72,73 @@ describe('line endings and whitespace (lead review: CRLF from github.com)', () =
     expect(docToMarkdown(docOf(md), lineEndingOf(md))).toBe(md)
     expect(lineEndingOf('a\nb')).toBe('\n')
   })
-  it('normalisation changes only line endings, blank-line spaces and trailing newlines', () => {
-    expect(normaliseMarkdown('a  \r\n \t\r\nb\n\n')).toBe('a  \n\nb')
+  it('normalisation drops line-ending differences, spaces that mean nothing and trailing newlines', () => {
+    expect(normaliseMarkdown('a  \r\n \t\r\nb\n\n')).toBe('a\n\nb')
+  })
+})
+
+describe('spaces at the end of a line', () => {
+  const para = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+
+  it('what GameGrid writes has none at the end of a paragraph, heading or list item', () => {
+    const doc = {
+      type: 'doc' as const,
+      content: [
+        para('test '),
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Steps \t' }] },
+        { type: 'bulletList', content: [{ type: 'listItem', content: [para('one  ')] }, { type: 'listItem', content: [para('two ')] }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'bold ', marks: [{ type: 'bold' }] }] },
+      ],
+    }
+    expect(docToMarkdown(doc)).toBe('test\n\n## Steps\n\n- one\n- two\n\n**bold**')
+  })
+
+  it('code keeps its own', () => {
+    expect(docToMarkdown({ type: 'doc', content: [{ type: 'codeBlock', content: [{ type: 'text', text: 'x = 1  \n \ny ' }] }] })).toBe('```\nx = 1  \n \ny \n```')
+  })
+
+  it('the body GameGrid itself made, with a space at the end of each paragraph, is editable', () => {
+    expect(rt('test \n\ntest \n\ntest ')).toMatchObject({ ok: true })
+    expect(rt('test \r\n\r\ntest \r\n\r\ntest ')).toMatchObject({ ok: true })
+    expect(rt('test\t\n\ntest \t\n\ntest   ')).toMatchObject({ ok: true })
+  })
+
+  it.each([
+    ['one space before a line ending', 'a \nb', 'a\nb'],
+    ['a tab before a line ending', 'a  \t\nb', 'a\nb'],
+    ['the end of a heading', '# A  \nb', '# A\nb'],
+    ['the end of a list item', '- a  \n- b  ', '- a\n- b'],
+    ['the end of an ordered item', '1. a  \n2. b ', '1. a\n2. b'],
+    ['the end of a paragraph in a quote', '> a  \n>\n> b', '> a\n>\n> b'],
+    ['before a heading', 'a  \n# B', 'a\n# B'],
+    ['after a closing fence', '```\nx\n```  \n\na', '```\nx\n```\n\na'],
+  ])('%s: ignored, and the same document', (_name, md, want) => {
+    expect(normaliseMarkdown(md)).toBe(want)
+    expect(sameDoc(docOf(want), docOf(md))).toBe(true)
+  })
+
+  it.each([
+    ['a hard break', 'a  \nb'],
+    ['a longer hard break', 'a    \nb'],
+    ['a hard break in a quote', '> a  \n> b'],
+    ['a hard break in a list item', '- a  \n  b'],
+    ['a hard break before a lazy number', 'a  \n2. b'],
+    ['fenced code', '```\na \n  \nb  \n```'],
+    ['tilde-fenced code', '~~~\na  \n```\nb \n~~~'],
+    ['fenced code in a list', '- x\n\n  ```\n  a  \n  ```'],
+    ['indented code', 'x\n\n    a  \n    b \n\ny'],
+    ['indented code in a list item', '-     a  '],
+    ['a code span over a line ending', '`a \nb`'],
+    ['a backslash before the space', 'a\\ \nb'],
+  ])('%s: kept as it is', (_name, md) => {
+    expect(normaliseMarkdown(md)).toBe(md)
+  })
+
+  it('a hard break written with spaces and indented code are still read-only; a fence with spaces stays editable', () => {
+    expect(rt('a  \nb').ok).toBe(false)
+    expect(rt('    a  ').ok).toBe(false)
+    expect(rt('```\na  \n  \nb \n```')).toMatchObject({ ok: true })
+    expect(docToMarkdown(docOf('```\na  \n  \nb \n```'))).toBe('```\na  \n  \nb \n```')
   })
 })
 
