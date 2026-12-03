@@ -12,6 +12,8 @@ import { Hint } from './PageHeader'
 import { apiSend } from './taskApi'
 import { TASK_STATUS_LABEL } from './taskStatus'
 import { STATUS_COLOR, STATUS_GLYPH } from './tasksView'
+import { usePrefs } from '@/prefs/PrefsProvider'
+
 import { Tip } from './Tip'
 
 
@@ -63,6 +65,10 @@ function TaskForm({ projectId, task, assets, versions, profiles, defs, fixed, on
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [pending, start] = useTransition()
   const editing = Boolean(task)
+  const { prefs, set } = usePrefs()
+  // A new task on /tasks keeps its extra fields folded away until asked for; the choice is kept per profile.
+  const foldable = !editing && !fixed
+  const moreOpen = !foldable || prefs.taskForm.moreOpen || Object.keys(fieldErrors).some((k) => k !== 'title')
 
   const submit = () =>
     start(async () => {
@@ -113,14 +119,20 @@ function TaskForm({ projectId, task, assets, versions, profiles, defs, fixed, on
           <TextInput label="Title" data-testid="task-title" value={d.title} maxLength={256} error={fieldErrors.title} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
           <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => setD({ ...d, status: e.currentTarget.value })} data={Object.entries(TASK_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
         </Group>
-        {fixed ? null : (
+        {moreOpen && !fixed ? (
           <Group align="flex-end" gap="xs">
             <NativeSelect label="Asset" data-testid="task-asset" value={d.assetId} onChange={(e) => setD({ ...d, assetId: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...assets.map((a) => ({ value: String(a.id), label: a.label }))]} />
             <NativeSelect label="Version" data-testid="task-version" value={d.versionId} onChange={(e) => setD({ ...d, versionId: e.currentTarget.value })} data={[{ value: '', label: '(none)' }, ...versions.map((v) => ({ value: String(v.id), label: v.label }))]} />
           </Group>
-        )}
+        ) : null}
         {profiles && !editing ? <Checks legend="Assignees" testId="task-assignees" items={profiles.map((p) => ({ id: p.id, name: p.label }))} chosen={d.assignees} onChange={(assignees) => setD({ ...d, assignees })} /> : null}
-        <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => setD({ ...d, cf })} errors={fieldErrors} idPrefix="task-cf" />
+        {moreOpen ? <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => setD({ ...d, cf })} errors={fieldErrors} idPrefix="task-cf" /> : null}
+        {foldable ? (
+          <Button type="button" variant="subtle" size="compact-sm" style={{ alignSelf: 'flex-start' }} aria-expanded={moreOpen} data-testid="task-more" onClick={() => set('taskForm', { moreOpen: !moreOpen })}>
+            {moreOpen ? 'Fewer fields' : 'More fields'}
+            {moreOpen ? '' : ' (asset, version, custom fields)'}
+          </Button>
+        ) : null}
         {error ? (
           <Alert color="red" role="alert" data-testid="task-error">
             {error}

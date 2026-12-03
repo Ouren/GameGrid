@@ -178,6 +178,9 @@ test('a task with every field: created on /tasks, filled in on its page, and sti
   )
   const form = page.getByTestId('task-form')
   await form.getByTestId('task-title').fill(TITLE)
+  // The asset and version are folded away until More fields is opened.
+  await expect(form.getByTestId('task-asset')).toHaveCount(0)
+  await form.getByTestId('task-more').click()
   await form.getByTestId('task-asset').selectOption(String(assetId))
   await form.getByTestId('task-version').selectOption(String(versionId))
   await form.getByTestId('task-create').click()

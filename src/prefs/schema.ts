@@ -132,6 +132,9 @@ function cleanPresets(raw: unknown): NamingPreset[] {
 /** Naming presets (naming contract §4): the user's own, kept with the profile. The project's schema is not stored here. */
 const naming = z.object({ presets: z.unknown().optional().transform((v) => cleanPresets(v)) }).catch({ presets: [] })
 
+/** The New task form: whether its extra fields (asset, version, custom fields) are open. Folded away until opened. */
+const taskForm = z.object({ moreOpen: z.boolean().catch(false) }).catch({ moreOpen: false })
+
 export const prefsSchema = z.object({
   version: z.number().catch(1),
   appearance,
@@ -142,6 +145,7 @@ export const prefsSchema = z.object({
   units,
   diagnostics,
   naming,
+  taskForm,
   fileBrowser,
   layout,
   /** Conditional highlights (contract section 8): evaluated in order, the first match wins. */
