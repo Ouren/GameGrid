@@ -2,7 +2,7 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
-## 1.1 (unreleased)
+## 1.1.0 (unreleased)
 
 ### Godot links
 - A Godot scene's page has a readable card: root node type (or inherited scene), node count, resource type, uid, and the most common node types. A `.import` file's facts show on the file it imports.
@@ -23,7 +23,7 @@ All notable changes to GameGrid. Dates are release dates.
 - Changes made on GitHub come in by themselves, where you haven't changed the same field. If both sides changed a field, GameGrid shows both and you choose **Keep mine** or **Use GitHub’s**; the other changes can still be sent. Before you send, **Undo** puts GitHub's value back.
 - A connected project's GitHub milestones come in by themselves: title, description, due date, open or closed, and issue counts. Changes you make to them stay in GameGrid in 1.1; where both sides changed a value, you choose.
 - Two new task statuses, **Backlog** and **In review**. The step of open work goes into GitHub's built-in issue status (Backlog, Todo, In progress, In review); **Blocked** is In progress with the label “blocked”.
-- Priority, start date, due date, effort and the linked asset's name go into GitHub Issue Fields, found by name (Priority, Start date, Due date, Effort, Asset). A field GitHub doesn't have stays in GameGrid, and says so. If GameGrid can't read your fields, Settings says why. In 1.1, GameGrid shows these fields' GitHub values but doesn't send its own yet.
+- Priority, start date, due date, effort and the linked asset's name go into GitHub Issue Fields, found by name (Priority, Start date, Due date, Effort, Asset). A field GitHub doesn't have stays in GameGrid, and says so. If GameGrid can't read your fields, Settings says why. Their values are sent with the task's own Send, like any other field.
 - A new status, **Cancelled**: it closes the issue as not planned. **Done** closes it as completed.
 - Turn edits on per project with **Allow edits to GitHub** in Settings. Your GitHub App needs **Issues: Read and write**, and **Issue fields: Read** for Issue Fields.
 - If GitHub's answer is lost, GameGrid reads the issue again and shows what landed. It never sends again by itself.
@@ -60,7 +60,7 @@ All notable changes to GameGrid. Dates are release dates.
 - A page that doesn't exist now shows GameGrid's own Not found page.
 - Drag the edge of any table heading, or of the Files list header, to resize a column (arrow keys work too; double-click resets). Widths are kept with your profile.
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-11-30)
 
 The first release. GameGrid is a local production tracker for game projects: it indexes the folders you already have, understands game file formats, and tracks versions, reviews and tasks, all on your own machine. It reads your project folders and never writes into them.
 
