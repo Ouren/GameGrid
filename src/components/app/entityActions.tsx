@@ -52,6 +52,23 @@ export async function updateAsset(id: number, input: { name: string; assetType: 
   }
 }
 
+/** What renaming this asset touches, counted: the tasks that use it, those linked to GitHub, its versions. */
+export async function assetRenameFacts(id: number): Promise<{ tasks: number; linked: number; versions: number } | null> {
+  const aid = asId(id)
+  if (aid === null) return null
+  try {
+    const payload = await getPayload({ config: await config })
+    const [tasks, linked, versions] = await Promise.all([
+      payload.count({ collection: 'tasks', where: { asset: { equals: aid } } }),
+      payload.count({ collection: 'task-links', where: { 'task.asset': { equals: aid } } }),
+      payload.count({ collection: 'versions', where: { asset: { equals: aid } } }),
+    ])
+    return { tasks: tasks.totalDocs, linked: linked.totalDocs, versions: versions.totalDocs }
+  } catch {
+    return null
+  }
+}
+
 export async function updateVersion(id: number, input: { description: string; customFields?: Record<string, unknown> }): Promise<SaveResult> {
   const vid = asId(id)
   if (vid === null) return bad('That version does not exist.')
