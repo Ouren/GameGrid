@@ -170,12 +170,7 @@ test('settings: a label and a milestone; a second label with the same name in ot
 
 test('a task with every field: created on /tasks, filled in on its page, and still there after a reload', { tag: '@smoke' }, async () => {
   await page.goto(`${base}/tasks`)
-  await until(
-    async () => {
-      if (!(await page.getByTestId('task-form').isVisible())) await page.getByTestId('task-new').click()
-    },
-    () => expect(page.getByTestId('task-form')).toBeVisible({ timeout: 2000 }),
-  )
+  await expect(page.getByTestId('task-form')).toBeVisible({ timeout: 30_000 })
   const form = page.getByTestId('task-form')
   await form.getByTestId('task-title').fill(TITLE)
   // The asset and version are folded away until More fields is opened.
