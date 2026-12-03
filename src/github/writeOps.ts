@@ -191,7 +191,7 @@ const fold = (s: string) => s.toLowerCase()
  * fixed reasons: never a value, never text from GitHub or the server. Main shows them in its own words and they do
  * not enable, block or change anything that is sent (they are outside the envelope hash).
  */
-export const HELD_FIELDS = ['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset'] as const
+export const HELD_FIELDS = ['title', 'body', 'state', 'labels', 'assignees', 'milestone', 'status', 'priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview'] as const
 export type HeldField = (typeof HELD_FIELDS)[number]
 /** 'conflict': changed on GitHub too. 'cannot-send': GameGrid can't send this field (not read, no such field or option, and the like). */
 export const HELD_WHY = ['conflict', 'cannot-send'] as const

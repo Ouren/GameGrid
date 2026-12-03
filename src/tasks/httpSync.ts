@@ -22,7 +22,8 @@ import { forgetLogins } from './sync/forget'
 import { inTransaction } from '../model/tx'
 import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
 import { resolveMilestone } from './sync/milestones'
-import { SYNC_FIELDS } from './sync/hybrid'
+import { SYNC_FIELDS, issueFieldsStatus } from './sync/hybrid'
+import { versionTasks } from './sync/versionTasks'
 import { createSyncView, grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
 import type { AssignableAnswer } from './sync/screenTypes'
 
@@ -92,7 +93,7 @@ async function connection(payload: Payload, id: number): Promise<Doc> {
 async function connectionOut(payload: Payload, c: Doc) {
   const { edits, repos } = await writability(getTaskSyncRuntime()?.writer, c)
   const importable = await importableCounts(payload, c)
-  return { ...connectionRow(c), repos: repos.map((r) => ({ ...r, sync: repoSyncStatus(c, r.fullName) })), edits, importable }
+  return { ...connectionRow(c), repos: repos.map((r) => ({ ...r, sync: repoSyncStatus(c, r.fullName) })), edits, importable, fieldsOnGithub: issueFieldsStatus(c) }
 }
 const connectionRow = (c: Doc) => ({
   id: c.id,
@@ -473,6 +474,16 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
       commits,
       willClose: [...commits.filter((c) => c.closes).map((c) => `commit ${c.oid.slice(0, 7)}`), ...pulls.filter((p) => p.closes).map((p) => `${p.repo}#${p.number}`)],
     })
+  })
+}
+
+/** GET /runtime/versions/:id/tasks — the version's linked tasks, each with its issue and Send state (read only). */
+export function handleVersionTasks(payload: Payload, rawId: string): Promise<Response> {
+  return guard(async () => {
+    const id = idParam(rawId, 'version')
+    const out = await versionTasks(payload, getTaskSyncRuntime()?.writer, id)
+    if (!out) throw new HttpError('no such version', 404)
+    return json(out)
   })
 }
 

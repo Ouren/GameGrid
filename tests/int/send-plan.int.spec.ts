@@ -23,6 +23,8 @@ function ctx(over: Partial<SyncContext> = {}): SyncContext {
     milestoneIn: () => undefined,
     conn: { id: 1, loginMap: [{ login: 'ana', profile: 1 }, { login: 'ben', profile: 2 }], repos: [{ fullName: 'studio/game', repoId: 5 }] },
     assetName: null,
+    versionName: null,
+    reviewStatus: null,
     defs: { priority: PRIORITY },
     wrong: {},
     defsRead: true,
@@ -113,6 +115,47 @@ describe('planLinked: what Send carries and holds, and what the page shows', () 
   it('keeps the step of open work here when the issue has none', () => {
     const plan = planLinked(input(task({ status: 'in-progress' }), item()))
     expect(plan.fields.status).toEqual({ view: 'local-only', note: 'no-status', sends: false })
+  })
+})
+
+describe('Version and Art Review: the version’s name and its review, on each linked issue', () => {
+  const VERSION = { id: 21, name: 'Version', type: 'text' as const, options: [] }
+  const REVIEW = { id: 22, name: 'art review', type: 'single_select' as const, options: ['PENDING', 'Needs changes', 'Approved'] }
+  const vctx = (over: Partial<SyncContext> = {}) => ctx({ defs: { version: VERSION, artReview: REVIEW }, versionName: 'Grunt v1', reviewStatus: 'pending', ...over })
+  const values = (version: string | null, review: string | null) => ({ '21': { value: version }, '22': { value: review } })
+  /** Both sides last agreed: version "Grunt v1", review Pending. */
+  const agreed: SyncBase = { v: 2, local: { title: 'Old', status: 'open', version: 'grunt v1', artReview: 'pending' }, remote: { title: 'Old', status: 'open', version: 'grunt v1', artReview: 'pending' } }
+  const at = (t: Doc, i: Doc, c: SyncContext, customFields = true): LinkedInput => ({ base: agreed, task: t, item: i, ctx: c, caps: { customFields, milestones: null } })
+  const row = item({ fieldValues: values('Grunt v1', 'PENDING') })
+
+  it.each([
+    { name: 'a review changed on the version is an unsent change of the task', in: at(task(), row, vctx({ reviewStatus: 'approved' })), sending: ['artReview'], held: [], view: { artReview: 'changed' } },
+    { name: 'it waits for the Issue Field writes switch, shown but not sent', in: at(task(), row, vctx({ reviewStatus: 'approved' }), false), sending: [], held: [{ field: 'artReview', why: 'not-yet' }], view: { artReview: 'changed' } },
+    { name: 'a review GitHub has no option for is held', in: at(task(), row, vctx({ reviewStatus: 'approved', defs: { version: VERSION, artReview: { ...REVIEW, options: ['Pending'] } } })), sending: [], held: [{ field: 'artReview', why: 'no-option' }], view: {} },
+    { name: 'no Art Review field: it stays here', in: at(task(), row, vctx({ reviewStatus: 'approved', defs: { version: VERSION } })), sending: [], held: [], view: { artReview: 'local-only' } },
+    { name: 'GitHub changed the review only: shown, never taken, nothing to send', in: at(task(), item({ fieldValues: values('Grunt v1', 'Approved') }), vctx()), sending: [], held: [], view: { artReview: 'same' } },
+    { name: 'both changed the review differently: a conflict', in: at(task(), item({ fieldValues: values('Grunt v1', 'Approved') }), vctx({ reviewStatus: 'needs-changes' })), sending: [], held: [{ field: 'artReview', why: 'conflict' }], view: { artReview: 'conflict' } },
+    { name: 'the task moved to another version: the Version field goes', in: at(task(), row, vctx({ versionName: 'Grunt v2' })), sending: ['version'], held: [], view: { version: 'changed' } },
+    { name: 'no Version field: it stays here', in: at(task(), row, vctx({ versionName: 'Grunt v2', defs: { artReview: REVIEW } })), sending: [], held: [], view: { version: 'local-only' } },
+  ])('$name', ({ in: i, sending, held, view }) => {
+    const plan = planLinked(i)
+    expect(plan.sending).toEqual(sending)
+    expect(plan.held).toEqual(held)
+    for (const [f, v] of Object.entries(view)) expect(plan.fields[f as 'title'].view, f).toBe(v)
+  })
+
+  it('writes the option as GitHub names it (matched without case), and the version as text', () => {
+    const i = at(task(), item({ fieldValues: values('Grunt v1', 'Approved') }), vctx({ reviewStatus: 'pending', versionName: 'Grunt v2' }))
+    // GitHub's review changed and ours didn't: only the version goes.
+    expect(changesFor(planLinked(i), i, raw()).fields).toEqual([{ fieldId: 21, value: 'Grunt v2' }])
+    const j = at(task(), row, vctx({ reviewStatus: 'pending', versionName: 'Grunt v1' }))
+    const back: LinkedInput = { ...j, base: { ...agreed, local: { ...agreed.local, artReview: 'approved' } } }
+    expect(changesFor(planLinked(back), back, raw()).fields).toEqual([{ fieldId: 22, value: 'PENDING' }])
+  })
+
+  it('a field of the name with the wrong type says so', () => {
+    const wrong = vctx({ reviewStatus: 'approved', defs: { version: VERSION }, wrong: { artReview: { name: 'Art Review', is: 'text', needs: 'single_select' } } })
+    expect(planLinked(at(task(), row, wrong)).fields.artReview).toMatchObject({ view: 'local-only', note: 'wrong-type' })
   })
 })
 

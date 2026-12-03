@@ -63,7 +63,7 @@ export interface AssignableAnswer {
 // ---- one task, one issue (docs/integrations/github-hybrid-tasks.md) -------------------------------------
 
 /** A task field kept in step with its issue. */
-export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'labels' | 'milestone' | 'priority' | 'startDate' | 'dueDate' | 'effort' | 'asset'
+export type HybridField = 'title' | 'description' | 'status' | 'assignees' | 'labels' | 'milestone' | 'priority' | 'startDate' | 'dueDate' | 'effort' | 'asset' | 'version' | 'artReview'
 
 /**
  * Why a field can't be kept in step or sent: 'conflict' (choose first), 'only-here' (a milestone the

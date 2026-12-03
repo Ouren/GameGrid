@@ -17,7 +17,7 @@ import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
 import { WriteSetup } from './WriteSetup'
-import { REPO_MAX, connectionStateText, editsText, fieldsErrorText, halfRowsText, importOffer, repoSyncText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportFilterView, type ImportPreview, type TaskConnection } from './githubTasksView'
+import { REPO_MAX, connectionStateText, editsText, fieldsErrorText, halfRowsText, importOffer, missingIssueFieldsText, repoSyncText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportFilterView, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
 
@@ -528,7 +528,7 @@ function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onC
           </div>
         </Stack>
       )}
-      <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} stateText={editsText(conn)} busy={checking ? 'check' : allowing} problem={allowProblem} fieldProblem={fieldsErrorText(conn.fieldsError)} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
+      <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} stateText={editsText(conn)} busy={checking ? 'check' : allowing} problem={allowProblem} fieldProblem={fieldsErrorText(conn.fieldsError) ?? missingIssueFieldsText(conn.fieldsOnGithub)} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
       <Group gap="xs">
         <Button type="button" size="compact-md" loading={syncing} disabled={!conn.repos.length} data-testid="tgh-sync-now" onClick={() => void syncNow()}>
           Sync now

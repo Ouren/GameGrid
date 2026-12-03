@@ -22,10 +22,10 @@ import type { FieldKey } from '../tasks/sync/syncView'
 import type { HybridField } from '@/tasks/sync/screenTypes'
 
 /** The fields that never leave GameGrid have no field of the tracker to choose a side of. */
-const isSynced = (key: FieldKey): key is HybridField => key !== 'version' && key !== 'project' && key !== 'files'
+const isSynced = (key: FieldKey): key is HybridField => key !== 'project' && key !== 'files'
 
 /** The Properties card's fields that live in a custom field of the tracker, in the order the card shows them. */
-const MISSING_ORDER: FieldKey[] = ['priority', 'startDate', 'dueDate', 'effort', 'asset']
+const MISSING_ORDER: FieldKey[] = ['priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview']
 
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, statusWord } from './tasksView'
 
@@ -319,6 +319,10 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
     return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
   }
   const stays = (key: FieldKey) => (sync.sync ? <FieldNote field={key} label={FIELD_LABEL[key]} sync={{ state: 'local' }} /> : null)
+  // Art Review is the version's review, sent with this task; GitHub's value never changes it, but is shown when it differs.
+  const review = sync.sync?.fields.artReview
+  const reviewHere = typeof review?.local === 'string' ? review.local : null
+  const reviewThere = review && review.state === 'same' && typeof review.remote === 'string' && review.remote.toLowerCase() !== (reviewHere ?? '').toLowerCase() ? review.remote : null
   const bodyLocked = sync.bodyLocked
   const issueUrl = sync.data?.item?.url
   const effortOptions = sync.optionsOf('effort')
@@ -473,10 +477,23 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             {pick('Asset', 'task-asset', d.assetId, options.assets, (v) => set({ assetId: v }), errors.asset)}
             {note('asset')}
           </div>
-          <div>
+          <div className={tint('version')}>
             {pick('Version', 'task-version', d.versionId, options.versions, (v) => set({ versionId: v }), errors.version)}
-            {stays('version')}
+            {note('version')}
           </div>
+          {sync.sync && task.versionId ? (
+            <div className={tint('artReview')} data-testid="task-art-review">
+              <Text size="sm">
+                Art Review: {reviewHere ?? 'none'} <Text span size="xs" c="dimmed">(the version’s review; change it on the version)</Text>
+              </Text>
+              {reviewThere ? (
+                <Text size="xs" c="dimmed" data-testid="task-art-review-github">
+                  On GitHub: {reviewThere}. GitHub’s value never changes the version’s review.
+                </Text>
+              ) : null}
+              {note('artReview')}
+            </div>
+          ) : null}
           <NativeSelect label="Project" data-testid="task-project" value={String(d.projectId)} error={errors.project} onChange={(e) => set({ projectId: Number(e.currentTarget.value) })} data={options.projects.map((p) => ({ value: String(p.id), label: p.name }))} />
           {moved ? (
             <Alert color="orange" role="status" data-testid="task-move-warning">

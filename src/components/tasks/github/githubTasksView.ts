@@ -51,6 +51,28 @@ export interface TaskConnection {
   fieldsError?: { kind: string; status?: number; needs?: string; at: string } | null
   /** Issues read from GitHub that aren't tasks yet. */
   importable?: ImportableView
+  /** The Issue Fields GameGrid looks for that GitHub lacks (by key), or has with a type it can't use. */
+  fieldsOnGithub?: { read: boolean; missing: string[]; wrong: { field: string; name: string; is: string; needs: string }[] }
+}
+
+/** The Issue Fields GameGrid looks for by name, in Settings' order. */
+const ISSUE_FIELD_NAMES: Record<string, string> = { priority: 'Priority', startDate: 'Start date', dueDate: 'Due date', effort: 'Effort', asset: 'Asset', version: 'Version', artReview: 'Art Review' }
+const FIELD_TYPE_WORDS: Record<string, string> = { text: 'text', date: 'a date', single_select: 'a single select', multi_select: 'a multi-select', number: 'a number' }
+
+/**
+ * Which Issue Fields GitHub lacks, in words, for Settings: those values stay in GameGrid until the field exists.
+ * null: every field is there, or the fields weren't read (fieldsErrorText says that).
+ */
+export function missingIssueFieldsText(f: TaskConnection['fieldsOnGithub']): string | null {
+  if (!f?.read) return null
+  const lines: string[] = []
+  if (f.missing.length) {
+    const names = f.missing.map((k) => `“${ISSUE_FIELD_NAMES[k] ?? k}”`)
+    const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`
+    lines.push(`GitHub has no ${list} issue ${names.length === 1 ? 'field' : 'fields'}, so ${names.length === 1 ? 'that value stays' : 'those values stay'} in GameGrid. Add ${names.length === 1 ? 'it' : 'them'} on GitHub to send ${names.length === 1 ? 'it' : 'them'}.`)
+  }
+  for (const w of f.wrong) lines.push(`GitHub’s “${w.name}” field is ${FIELD_TYPE_WORDS[w.is] ?? w.is}; GameGrid needs ${FIELD_TYPE_WORDS[w.needs] ?? w.needs}, so it stays in GameGrid.`)
+  return lines.length ? lines.join(' ') : null
 }
 
 export interface RemoteItemView {

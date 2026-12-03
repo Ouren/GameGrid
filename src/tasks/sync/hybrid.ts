@@ -9,8 +9,12 @@
  *    person chooses (resolveField).
  *
  * Fields the tracker has no built-in place for (priority, start and due dates, effort, the asset's
- * name) live in the tracker's own custom fields (GitHub Issue Fields), found by a configurable name. A
- * field the tracker doesn't define, or whose values weren't read, stays local and is marked.
+ * name, the version's name and its review) live in the tracker's own custom fields (GitHub Issue
+ * Fields), found by a configurable name. A field the tracker doesn't define, or whose values weren't
+ * read, stays local and is marked.
+ *
+ * Art Review goes one way: it is the task's version's review status, sent with the task's own Send. What
+ * the tracker holds comes back only as the issue's value: it never changes a version's review.
  *
  * Nothing here talks to a tracker: the engine passes the mirror row it read, and Send (writes.ts) works
  * out the changes. Tracker-neutral: a mirror row has the same shape for any tracker. Server only.
@@ -35,11 +39,11 @@ const repoIdOf = (conn: Record<string, unknown>, repo: unknown): number | undefi
   (Array.isArray(conn.repos) ? (conn.repos as { fullName: string; repoId: number }[]) : []).find((r) => r.fullName.toLowerCase() === String(repo ?? '').toLowerCase())?.repoId
 
 /** The fields a link keeps in step, in the order the page lists them. */
-export const SYNC_FIELDS = ['title', 'description', 'status', 'assignees', 'labels', 'milestone', 'priority', 'startDate', 'dueDate', 'effort', 'asset'] as const
+export const SYNC_FIELDS = ['title', 'description', 'status', 'assignees', 'labels', 'milestone', 'priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview'] as const
 export type SyncField = (typeof SYNC_FIELDS)[number]
 
 /** The task fields kept in the tracker's custom fields, and the custom field each is found by, by default. */
-export const CUSTOM_FIELDS = { priority: 'Priority', startDate: 'Start date', dueDate: 'Due date', effort: 'Effort', asset: 'Asset' } as const
+export const CUSTOM_FIELDS = { priority: 'Priority', startDate: 'Start date', dueDate: 'Due date', effort: 'Effort', asset: 'Asset', version: 'Version', artReview: 'Art Review' } as const
 export type CustomField = keyof typeof CUSTOM_FIELDS
 /** The types each can be on the tracker, the first named as what it needs. Effort is free text here, so text or a number does too. */
 const FIELD_TYPES: Record<CustomField, readonly IssueFieldDef['type'][]> = {
@@ -48,7 +52,15 @@ const FIELD_TYPES: Record<CustomField, readonly IssueFieldDef['type'][]> = {
   dueDate: ['date'],
   effort: ['single_select', 'text', 'number'],
   asset: ['text'],
+  version: ['text'],
+  artReview: ['single_select'],
 }
+/** Fields the tracker never changes here: its value is shown and agreed, never taken (Art Review is the version's). */
+export const ONE_WAY: ReadonlySet<SyncField> = new Set<SyncField>(['artReview'])
+/** A version's review status as the Art Review field's options name it (matched without case). */
+export const REVIEW_OPTION: Record<string, string> = { pending: 'Pending', 'needs-changes': 'Needs changes', approved: 'Approved' }
+/** A version's name as the Version field holds it: "<asset> v<number>". */
+export const versionName = (assetName: string, number: unknown) => `${assetName} v${String(number)}`
 /** A field of the mapped name with a type GameGrid can't use. */
 export interface WrongType {
   name: string
@@ -129,6 +141,10 @@ export interface SyncContext {
   conn: Record<string, unknown>
   /** The task's asset's name, or null. */
   assetName: string | null
+  /** The task's version as "<asset> v<n>", or null. */
+  versionName: string | null
+  /** The task's version's review status (pending, needs-changes, approved), or null. */
+  reviewStatus: string | null
   /** Each custom task field's definition on the tracker, or undefined when it has none. */
   defs: Partial<Record<CustomField, IssueFieldDef>>
   /** The fields of a mapped name whose type GameGrid can't use: as if absent, and said so. */
@@ -155,6 +171,21 @@ export function fieldDefsOf(conn: Record<string, unknown>): Pick<SyncContext, 'd
   return out
 }
 
+/**
+ * Which custom fields the tracker lacks, for Settings: `read` false when its definitions were never read (then
+ * nothing can be said); `missing`, no field of that name; `wrong`, one of that name but of a type GameGrid can't use.
+ */
+export function issueFieldsStatus(conn: Record<string, unknown>): { read: boolean; missing: CustomField[]; wrong: (WrongType & { field: CustomField })[] } {
+  const read = Array.isArray((conn.issueFields as { defs?: unknown } | null | undefined)?.defs)
+  const { defs, wrong } = fieldDefsOf(conn)
+  const keys = Object.keys(CUSTOM_FIELDS) as CustomField[]
+  return {
+    read,
+    missing: read ? keys.filter((k) => !defs[k] && !wrong[k]) : [],
+    wrong: keys.flatMap((k) => (wrong[k] ? [{ field: k, ...wrong[k]! }] : [])),
+  }
+}
+
 export async function contextFor(payload: Payload, req: PayloadRequest | undefined, conn: Record<string, unknown>, task: Doc): Promise<SyncContext> {
   const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
   const ids = [...new Set([...map.map((e) => Number(e.profile)), ...idsOf(task.assignees)].filter((n) => Number.isInteger(n) && n > 0))]
@@ -173,6 +204,8 @@ export async function contextFor(payload: Payload, req: PayloadRequest | undefin
     id ? ((await payload.find({ collection: collection as never, where: { id: { equals: id } }, limit: 1, depth: 0, req } as never)).docs[0] as unknown as Doc | undefined) : undefined
   const milestone = await byId('milestones', idOf(task.milestone))
   const asset = await byId('assets', idOf(task.asset))
+  const version = await byId('versions', idOf(task.version))
+  const versionAsset = version ? (idOf(version.asset) === asset?.id ? asset : await byId('assets', idOf(version.asset))) : undefined
   return {
     loginOf,
     profileOf,
@@ -182,6 +215,8 @@ export async function contextFor(payload: Payload, req: PayloadRequest | undefin
     conn,
     milestoneIn: (repo) => entryIn(milestone, conn.id as number, repoIdOf(conn, repo)),
     assetName: asset ? String(asset.name) : null,
+    versionName: version && versionAsset ? versionName(String(versionAsset.name), version.number) : null,
+    reviewStatus: version ? String(version.reviewStatus ?? 'pending') : null,
     ...fieldDefsOf(conn),
     defsRead: Array.isArray((conn.issueFields as { defs?: unknown } | null | undefined)?.defs),
   }
@@ -240,6 +275,10 @@ function localCustom(f: CustomField, task: Doc, ctx: SyncContext): string | null
       return typeof task.effort === 'string' && task.effort.trim() ? task.effort.trim() : null
     case 'asset':
       return ctx.assetName
+    case 'version':
+      return ctx.versionName
+    case 'artReview':
+      return ctx.reviewStatus ? (REVIEW_OPTION[ctx.reviewStatus] ?? null) : null
   }
 }
 
@@ -434,6 +473,18 @@ async function take(payload: Payload, req: PayloadRequest, task: Doc, item: Doc,
         }
         break
       }
+      case 'version': {
+        const v = customValue(item, ctx.defs.version)
+        if (v === null) patch.version = null
+        else if (v !== undefined) {
+          // Only a version of the project by that name ("<asset> v<n>"): a name GameGrid doesn't have changes nothing.
+          const found = await versionByName(payload, req, project, v)
+          if (found) patch.version = found
+        }
+        break
+      }
+      case 'artReview':
+        break // one way: the tracker's value never changes the version's review
     }
   }
   if (!Object.keys(patch).length) return false
@@ -445,6 +496,16 @@ async function take(payload: Payload, req: PayloadRequest, task: Doc, item: Doc,
     req.context = prior
   }
   return true
+}
+
+/** The project's version named "<asset> v<n>" (the asset's name matched as Asset matches it), or undefined. */
+async function versionByName(payload: Payload, req: PayloadRequest, project: number, name: string): Promise<number | undefined> {
+  const m = /^(.*\S)\s+v(\d{1,9})$/i.exec(name.trim())
+  if (!m) return undefined
+  const asset = (await payload.find({ collection: 'assets', where: { and: [{ project: { equals: project } }, { name: { equals: m[1] } }] }, limit: 1, depth: 0, req } as never)).docs[0] as unknown as Doc | undefined
+  if (!asset) return undefined
+  const version = (await payload.find({ collection: 'versions', where: { and: [{ asset: { equals: asset.id } }, { number: { equals: Number(m[2]) } }] }, limit: 1, depth: 0, req } as never)).docs[0] as unknown as Doc | undefined
+  return version?.id
 }
 
 /** The project's labels with these names, made where missing (a label is local data: making one sends nothing). */
@@ -569,7 +630,11 @@ export async function resolveField(
 ): Promise<'ok' | 'no-match'> {
   const base = baseOf(link)
   const ctx = await contextFor(payload, req, conn, task)
-  if (choice === 'theirs') {
+  if (choice === 'theirs' && ONE_WAY.has(field)) {
+    // "Use GitHub's" on a one-way field: GitHub keeps its value as the one sent; the version's review is untouched.
+    base.local[field] = localKey(field, task, ctx, item)
+    base.remote[field] = remoteKey(field, item, ctx)
+  } else if (choice === 'theirs') {
     await take(payload, req, task, item, [field], ctx, context)
     const now = (await loadTask(payload, req, task.id)) ?? task
     const after = await contextFor(payload, req, conn, now)
@@ -609,6 +674,8 @@ export function shownLocal(f: SyncField, task: Doc, ctx: SyncContext): unknown {
       return String(task.priority ?? 'none')
     case 'asset':
       return idOf(task.asset) ? { id: idOf(task.asset), name: ctx.assetName } : null
+    case 'version':
+      return idOf(task.version) ? { id: idOf(task.version), name: ctx.versionName } : null
     default:
       return localCustom(f, task, ctx)
   }
