@@ -49,7 +49,7 @@ export interface GmRoomObject {
   path: string | null
   count: number
 }
-/** One object event: the numbers GameMaker writes (the code itself lives in `.gml` files, which are never read). */
+/** One object event: the numbers GameMaker writes (the event code itself lives in GML code files, which are never read). */
 export interface GmEvent {
   type: number
   num: number
