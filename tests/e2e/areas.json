@@ -63,6 +63,7 @@
     "smoke": { "about": "end-to-end flows across the product, for wide changes", "specs": ["top5", "v1-complete"] }
   },
   "areas": [
+    { "paths": ["src/runtime/sourceLifecycle.ts"], "specs": ["*"], "why": "the per-source scan lifecycle, moved out of runtime/index.ts: analysis, links, naming and git after every scan feed every part of the product, so it runs every spec as index.ts does" },
     { "paths": ["src/lib/engineFiles.ts", "src/model/engineFiles.ts"], "specs": ["engine-files", "overview-counts", "browse-extras", "top5"], "why": "which files an engine writes by itself and the Files list, Overview and Recent changes leave out; browse-extras and top5 list files and history, overview-counts reads the numbers" },
     { "paths": ["src/app/(frontend)/page.tsx", "src/components/app/OverviewRefresh*", "src/components/app/overviewSignature*"], "specs": ["overview-counts", "layout", "ux"], "why": "the open Overview follows the index" },
     { "paths": ["scripts/third-party-notices.mjs", "scripts/lgpl-sources.mjs", ".github/lgpl-sources.json", "scripts/license-texts/**", "src/runtime/notices.ts", "src/app/(frontend)/runtime/third-party-notices/**"], "specs": ["third-party-notices"], "why": "the notices the packaged app ships and serves" },
