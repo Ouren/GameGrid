@@ -2,12 +2,15 @@
 // (LGPL) with Electron's patches and build settings, for the release job to attach to
 // the GitHub Release (.github/lgpl-sources.json, docs/third-party-notices.md). It runs only in GitHub Actions.
 //   node scripts/lgpl-sources.mjs [--out release/lgpl-sources]
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import zlib from 'node:zlib'
 
-import { copyleftComponents, electronSources, electronVersion, SOURCES_FILE } from './third-party-notices.mjs'
+import { copyleftComponents, electronSources, electronVersion, FFMPEG_REPO, SOURCES_FILE } from './third-party-notices.mjs'
 
 const SHARP = path.join('node_modules', '@img', 'sharp-win32-x64')
 
@@ -25,30 +28,60 @@ export function checkedSources(root) {
 }
 
 /**
+ * Electron's FFmpeg source, made here from Chromium's own ffmpeg repository: a fetch of the one pinned commit from
+ * that address and no other, a refusal unless HEAD is that commit, then its tree as a tar, gzipped. The commit is the
+ * proof (git's hash covers every file); the archive's bytes depend on the git version, so no checksum is stated for
+ * them: the release lists the one it made in SHA256SUMS.txt.
+ * @param {(args: string[], opts?: object) => Buffer | string} [run] runs git with an argument list (no shell); the tests replace it.
+ */
+export function gitSource(item, run = (args, opts) => execFileSync('git', args, { ...opts, maxBuffer: 2 ** 30 })) {
+  if (item.git !== FFMPEG_REPO) throw new Error(`the FFmpeg source must come from ${FFMPEG_REPO}, not ${item.git}`)
+  if (!/^[0-9a-f]{40}$/.test(item.commit ?? '')) throw new Error('the FFmpeg source names no 40-digit commit')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-ffmpeg-'))
+  try {
+    const git = (...args) => run(args, { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    git('init', '-q')
+    // The address goes in the command, not into a remote: this repository has no other.
+    git('fetch', '-q', '--depth', '1', '--no-tags', item.git, item.commit)
+    git('checkout', '-q', '--detach', 'FETCH_HEAD')
+    const head = String(git('rev-parse', 'HEAD')).trim()
+    if (head !== item.commit) throw new Error(`HEAD is ${head}, not the pinned commit ${item.commit}`)
+    return zlib.gzipSync(git('archive', '--format=tar', `--prefix=ffmpeg-${item.commit.slice(0, 12)}/`, head), { level: 9 })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/**
  * Writes every archive and a SHA256SUMS.txt, and fails unless each one has a stated checksum and matches it.
  * An archive that fails is not written; every one is tried, so that one run names every failure. With
- * "record" (the verify workflow), a recipe without a checksum is accepted and its checksum reported.
+ * "record" (the verify workflow), a recipe without a checksum is accepted and its checksum reported. The FFmpeg
+ * source is not downloaded but made from its commit (gitSource), and has no stated checksum.
  */
-export async function downloadSources(sources, outDir, get = fetch, { record = false } = {}) {
+export async function downloadSources(sources, outDir, get = fetch, { record = false, build = gitSource } = {}) {
   fs.rmSync(outDir, { recursive: true, force: true })
   fs.mkdirSync(outDir, { recursive: true })
   const sums = []
   const unrecorded = []
   const failures = []
-  const recordable = [...sources.recipes, ...(sources.electron?.items ?? []).filter((i) => i.key === 'ffmpeg')]
   for (const item of [...sources.components, ...sources.recipes, ...(sources.electron?.items ?? [])]) {
     try {
+      const made = item.key === 'ffmpeg'
       const stated = /^[0-9a-f]{64}$/.test(item.sha256 ?? '')
-      if (!stated && !(record && !item.sha256 && recordable.includes(item))) throw new Error('the source list has no checksum for it')
-      const res = await get(item.url, { redirect: 'follow', signal: AbortSignal.timeout(600_000) })
-      if (!res.ok) throw new Error(`${res.status} from ${item.url}`)
-      const bytes = Buffer.from(await res.arrayBuffer())
+      if (!made && !stated && !(record && !item.sha256 && sources.recipes.includes(item))) throw new Error('the source list has no checksum for it')
+      let bytes
+      if (made) bytes = Buffer.from(build(item))
+      else {
+        const res = await get(item.url, { redirect: 'follow', signal: AbortSignal.timeout(600_000) })
+        if (!res.ok) throw new Error(`${res.status} from ${item.url}`)
+        bytes = Buffer.from(await res.arrayBuffer())
+      }
       const got = createHash('sha256').update(bytes).digest('hex')
       if (stated && got !== item.sha256) throw new Error(`checksum ${got}, expected ${item.sha256}`)
       fs.writeFileSync(path.join(outDir, item.file), bytes)
       sums.push(`${got}  ${item.file}`)
-      if (!stated) unrecorded.push(`${got}  ${item.file}`)
-      console.log(`lgpl-sources: ${item.file} (${bytes.length} bytes, ${stated ? 'checksum verified' : `checksum to record: ${got}`})`)
+      if (!stated && !made) unrecorded.push(`${got}  ${item.file}`)
+      console.log(`lgpl-sources: ${item.file} (${bytes.length} bytes, ${made ? `made from commit ${item.commit}, sha256 ${got}` : stated ? 'checksum verified' : `checksum to record: ${got}`})`)
     } catch (e) {
       failures.push(`${item.file}: ${e.message}`)
     }

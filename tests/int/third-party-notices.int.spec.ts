@@ -4,23 +4,24 @@ import fs from 'fs'
 import { builtinModules } from 'module'
 import os from 'os'
 import path from 'path'
+import zlib from 'zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { handleThirdPartyNotices } from '../../src/runtime/notices'
 import afterPack from '../../scripts/after-pack.mjs'
-import { checkedSources, downloadSources } from '../../scripts/lgpl-sources.mjs'
+import { checkedSources, downloadSources, gitSource } from '../../scripts/lgpl-sources.mjs'
 import {
-  bundlesDir, collect, entrySection, generate, copyleftComponents, electronSources, electronVersion, nextOgImports, nextOgProblems, noticeProblems, PAYLOAD_OG_ROUTE, noticesPath, packageDirOf, shippedPackages,
+  bundlesDir, collect, entrySection, generate, copyleftComponents, electronSources, electronVersion, FFMPEG_REPO, nextOgImports, nextOgProblems, noticeProblems, PAYLOAD_OG_ROUTE, noticesPath, packageDirOf, shippedPackages,
 } from '../../scripts/third-party-notices.mjs'
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person.'
 let root: string
 
 const REV = 'ab'.repeat(20)
-const electron = (version = '9.9.9', ffmpegSum = '') => ({
+const electron = (version = '9.9.9') => ({
   version, chromium: '1.2.3.4', ffmpegRevision: REV, dllSha256: 'cd'.repeat(32),
   items: [
-    { key: 'ffmpeg', file: `chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz`, sha256: ffmpegSum, url: `https://example.invalid/ffmpeg/${REV}.tar.gz` },
+    { key: 'ffmpeg', file: `chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz`, git: FFMPEG_REPO, commit: REV },
     { key: 'electron-patch', file: 'p.patch', sha256: 'ef'.repeat(32), url: 'https://example.invalid/p' },
     { key: 'electron-args', file: 'all.gn', sha256: 'ef'.repeat(32), url: 'https://example.invalid/a' },
     { key: 'electron-deps', file: 'DEPS', sha256: 'ef'.repeat(32), url: 'https://example.invalid/d' },
@@ -218,11 +219,12 @@ describe('third-party notices', () => {
 
   it('says in the notices which FFmpeg ships, its source files with their checksums, and the right to replace the DLL', () => {
     sharpBinary(VERSIONS)
-    sourceList('2.0.0', true, electron('9.9.9', 'aa'.repeat(32)))
+    sourceList('2.0.0', true, electron('9.9.9'))
     const { text } = generate(root)
     expect(text).toContain('GameGrid ships the ffmpeg.dll of Electron 9.9.9, unchanged')
     expect(text).toContain(`commit ${REV}`)
-    expect(text).toContain(`chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz  ${'aa'.repeat(32)}`)
+    expect(text).toContain(`chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz  (made by the release from that commit`)
+    expect(text).toContain(FFMPEG_REPO)
     expect(text).toContain('p.patch  ' + 'ef'.repeat(32))
     expect(text).toContain('You may replace ffmpeg.dll with your own build')
     expect(text).toContain('Lesser General Public License version 2.1 or later')
@@ -441,29 +443,81 @@ describe('the copyleft sources of the release', () => {
     expect(() => electronSources(list, pin)).not.toThrow()
     expect(list.electron.version).toBe(pin)
     for (const i of list.electron.items) {
-      expect(i.url).toMatch(/^https:\/\//)
-      if (i.key !== 'ffmpeg') expect(i.sha256, i.file).toMatch(/^[0-9a-f]{64}$/)
+      if (i.key === 'ffmpeg') {
+        // Made from the commit, from Chromium's own repository, with no stated checksum: the commit is the proof.
+        expect(i).toMatchObject({ git: FFMPEG_REPO, commit: list.electron.ffmpegRevision })
+        expect(i.sha256).toBeUndefined()
+        expect(i.url).toBeUndefined()
+      } else {
+        expect(i.url).toMatch(/^https:\/\//)
+        expect(i.sha256, i.file).toMatch(/^[0-9a-f]{64}$/)
+      }
     }
     expect(list.electron.dllSha256).toMatch(/^[0-9a-f]{64}$/)
     expect(electronVersion(process.cwd())).toBe(pin)
   })
 
-  it('downloads the FFmpeg source with the rest, and lets only the verify workflow record its missing checksum', async () => {
-    const withFfmpeg = (sum: string) => ({ ...list(sha256), electron: electron('9.9.9', sum) })
-    const patched = (sources: ReturnType<typeof withFfmpeg>) => ({
-      ...sources, electron: { ...sources.electron, items: sources.electron.items.map((i) => ({ ...i, sha256: i.key === 'ffmpeg' ? i.sha256 : sha256 })) },
-    })
+  it('makes the FFmpeg source from its commit instead of downloading it, and lists its checksum without comparing it', async () => {
+    const sources = { ...list(sha256), electron: { ...electron('9.9.9'), items: electron('9.9.9').items.map((i) => ({ ...i, sha256: i.key === 'ffmpeg' ? undefined : sha256 })) } }
     const out = path.join(root, 'sources')
-    await expect(downloadSources(patched(withFfmpeg('')), out, get)).rejects.toThrow('chromium-ffmpeg-')
-    await expect(downloadSources(patched(withFfmpeg('')), out, get)).rejects.toThrow('the source list has no checksum')
-    const { unrecorded } = await downloadSources(patched(withFfmpeg('')), out, get, { record: true })
-    expect(unrecorded).toEqual([`${sha256}  chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz`])
-    await downloadSources(patched(withFfmpeg(sha256)), out, get)
+    const made = Buffer.from('made from git')
+    const asked: string[] = []
+    const build = (item: { commit: string }) => (asked.push(item.commit), made)
+    const madeSum = createHash('sha256').update(made).digest('hex')
+    for (const record of [false, true]) {
+      asked.length = 0
+      const { sums, unrecorded } = await downloadSources(sources, out, get, { record, build })
+      expect(asked).toEqual([REV])
+      expect(sums).toContain(`${madeSum}  chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz`)
+      expect(unrecorded).toEqual([])
+    }
+    expect(fs.readFileSync(path.join(out, 'SHA256SUMS.txt'), 'utf8')).toContain(`${madeSum}  chromium-ffmpeg-`)
     expect(fs.existsSync(path.join(out, 'p.patch'))).toBe(true)
-    // Only the ffmpeg archive may be recorded: a patch without a checksum stops even the verify run.
-    const noPatchSum = patched(withFfmpeg(sha256))
-    noPatchSum.electron.items[1]!.sha256 = ''
-    await expect(downloadSources(noPatchSum, out, get, { record: true })).rejects.toThrow('p.patch: the source list has no checksum')
+    // Everything else still needs its checksum, even for the verify run.
+    const noPatchSum = { ...sources, electron: { ...sources.electron, items: sources.electron.items.map((i) => (i.key === 'electron-patch' ? { ...i, sha256: '' } : i)) } }
+    await expect(downloadSources(noPatchSum, out, get, { record: true, build })).rejects.toThrow('p.patch: the source list has no checksum')
+    await expect(downloadSources(sources, out, get, { build: () => { throw new Error('HEAD is wrong') } })).rejects.toThrow('chromium-ffmpeg-' + REV.slice(0, 12) + '.tar.gz: HEAD is wrong')
+  })
+
+  describe('the FFmpeg tarball built from git', () => {
+    const item = { key: 'ffmpeg', file: 'f.tar.gz', git: FFMPEG_REPO, commit: REV }
+    const fake = (head: string = REV) => {
+      const calls: string[][] = []
+      const run = (args: string[]) => {
+        calls.push(args)
+        if (args[0] === 'rev-parse') return Buffer.from(head + '\n')
+        if (args[0] === 'archive') return Buffer.from('TAR-OF-THE-TREE')
+        return Buffer.from('')
+      }
+      return { calls, run }
+    }
+
+    it('fetches only the pinned commit from the own repository of Chromium, with no remote, then archives HEAD', () => {
+      const { calls, run } = fake()
+      const gz = gitSource(item, run)
+      expect(zlib.gunzipSync(gz).toString()).toBe('TAR-OF-THE-TREE')
+      expect(calls.map((c) => c[0])).toEqual(['init', 'fetch', 'checkout', 'rev-parse', 'archive'])
+      expect(calls[1]).toEqual(['fetch', '-q', '--depth', '1', '--no-tags', FFMPEG_REPO, REV])
+      expect(calls.flat()).not.toContain('remote')
+      expect(calls[4]).toEqual(['archive', '--format=tar', `--prefix=ffmpeg-${REV.slice(0, 12)}/`, REV])
+    })
+
+    it('is the same bytes for the same tree, whatever the time', () => {
+      expect(gitSource(item, fake().run).equals(gitSource(item, fake().run))).toBe(true)
+    })
+
+    it('refuses a HEAD that is not the pinned commit, and writes nothing', () => {
+      const { calls, run } = fake('cd'.repeat(20))
+      expect(() => gitSource(item, run)).toThrow(`not the pinned commit ${REV}`)
+      expect(calls.map((c) => c[0])).not.toContain('archive')
+    })
+
+    it('refuses any other repository and a commit that is not 40 digits', () => {
+      const { calls, run } = fake()
+      expect(() => gitSource({ ...item, git: 'https://example.invalid/ffmpeg.git' }, run)).toThrow('must come from')
+      expect(() => gitSource({ ...item, commit: 'main' }, run)).toThrow('40-digit commit')
+      expect(calls).toEqual([])
+    })
   })
 
   it('has a manual workflow that only downloads and checks: no build, no release, no write access', () => {

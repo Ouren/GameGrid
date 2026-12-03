@@ -93,8 +93,11 @@ These record what ships. They are not a licensing opinion; any decision is the o
   that Chromium's `DEPS` sets `ffmpeg_revision` to `9db86ce5b5b454dfc96c435f9f0723012980c37f` and takes
   `src/third_party/ffmpeg` from it. `.github/lgpl-sources.json` ("electron") lists that archive, the five patches, the two
   build-argument files and the two `DEPS` files, with checksums, and the release attaches them like the libvips sources.
-  The checksum of the ffmpeg archive is not recorded yet (googlesource generates it; run **verify LGPL sources** twice, check
-  that both runs agree, then record it). The release fails while it is empty.
+  The ffmpeg source is not a download with a fixed checksum: googlesource's own archive differed between two runs (checked
+  2026-12-03). `scripts/lgpl-sources.mjs` (`gitSource`) fetches that one commit from Chromium's own ffmpeg repository and
+  nothing else, stops unless `HEAD` is the pinned commit (git's hash covers every file, so the commit is the proof), and makes
+  the tarball with `git archive`. Its bytes can change with the git version, so the release lists the SHA-256 of the one it
+  made in `SHA256SUMS.txt` and nothing compares it to a fixed value.
 - A different Electron version in `package.json` stops the build and the release until that section is updated:
   `scripts/third-party-notices.mjs` (`electronSources`) checks it. The notices name the version, the commit, every file's
   checksum and the right to replace `ffmpeg.dll`.
