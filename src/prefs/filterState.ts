@@ -84,6 +84,8 @@ export const savedViewSchema = z.strictObject({
   sort: z.strictObject({ key: z.enum(['name', 'relPath', 'size', 'assetType', 'mtimeMs']), dir: z.enum(['asc', 'desc']) }),
   filters: filterGroupSchema,
   folder: z.string().max(500).optional(),
+  /** The folder is in GameMaker's IDE tree (true) or on disk (absent or false: views saved before the IDE tree were all on disk). */
+  gmIde: z.boolean().optional(),
   groupBy: z.enum(GROUP_BYS).optional(),
 })
 export type SavedView = z.infer<typeof savedViewSchema>

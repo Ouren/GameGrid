@@ -52,6 +52,19 @@ describe('engine file rules (pure)', () => {
     expect(hidden('s', 'unity/ProjectSettings/Other.meta')).toBeNull()
   })
 
+  it('GameMaker: hides leftovers and folds sprite images, never the sprite or other resources', () => {
+    const g = createEngineClassifier([{ sourceId: 'g', relPath: 'bnb/Game.yyp/Game.yyp' }, { sourceId: 'g', relPath: 'plain/Other.yyp' }])
+    const h = (rel: string) => g.reasonFor('g', rel)?.rule ?? null
+    const guid = (n: number) => `${String(n).padStart(8, '0')}-1e72-4635-9a5a-79596bb5ab02`
+    const p = 'bnb/Game.yyp/'
+    for (const rel of ['Game.resource_order', 'Game_BACKUP_1744.resource_order', '.Game.resource_order.swp', 'fonts/f/f.old.yy', 'fonts/f/f.gms1.yy', 'FONTS/F/F.OLD.YY']) expect(h(p + rel), rel).toBe('gm-leftover')
+    expect(h(`${p}sprites/s_a/${guid(1)}.png`)).toBe('gm-sprite-image')
+    expect(h(`${p}sprites/s_a/layers/${guid(1)}/${guid(2)}.png`)).toBe('gm-sprite-image')
+    expect(h('plain/sprites/s_a/' + guid(1) + '.png')).toBe('gm-sprite-image')
+    for (const rel of ['Game.yyp', 'sprites/s_a/s_a.yy', 'fonts/f/f.yy', 'objects/o/o.yy', 'objects/o/Create_0.gml', 'sprites/s_a/cover.png', 'sprites/s_a/' + guid(1) + 'x.png', 'sprites/s_a/' + guid(1) + '.pngx', 'tilesets/t/' + guid(1) + '.png', 'sprites/' + guid(1) + '.png', 'datafiles/a.json']) expect(h(p + rel), rel).toBeNull()
+    expect(h('elsewhere/sprites/s_a/' + guid(1) + '.png')).toBeNull() // no .yyp above it
+  })
+
   it('never hides content files or the project markers themselves', () => {
     for (const rel of ['game/hero.tscn', 'game/a.tres', 'game/icon.png', 'game/project.godot', 'unity/Assets/a.prefab', 'unity/Assets/a.asset', 'unity/Assets/a.unity', 'unity/Assets/a.mat', 'unity/ProjectSettings/ProjectVersion.txt']) {
       expect(hidden('s', rel), rel).toBeNull()

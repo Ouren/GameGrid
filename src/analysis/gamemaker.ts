@@ -7,10 +7,12 @@ import { EngineParseError } from '@/engine/errors'
 import { describeYy } from '@/engine/gamemaker/model'
 import { parseYy } from '@/engine/gamemaker/yy'
 import { capText, LIMITS } from '@/engine/limits'
+import { gmResolveProjectPath } from '@/lib/gamemakerView'
 import { windowsNameIssues } from '@/storage/paths'
 
 import type { FileAccess } from '@/storage/fileAccess'
 
+import './gamemakerKinds'
 import { notApplicable } from './quakeRead'
 import type { Analyzer, FileDoc } from './types'
 
@@ -50,7 +52,9 @@ const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop()
 export const gamemakerAnalyzer: Analyzer = {
   id: 'gamemaker',
   // 2: a .yy that is not GameMaker JSON stores nothing. The new version removes the rows version 1 stored.
-  version: 2,
+  // 3: IDE folder, object references and events, room layer kinds and objects used, IDE version.
+  // 4: references (an object's sprite, mask, parent and collisions; a room's objects, backgrounds and tilesets).
+  version: 4,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -62,12 +66,20 @@ export const gamemakerAnalyzer: Analyzer = {
     const res = describeYy(parseYy(new TextDecoder('utf-8').decode(bytes)), extOf(file))
 
     const tags = ['gamemaker']
+    const references: { kind: string; targetPath: string }[] = []
+    const refsOf = (list: { kind: string; path: string }[]) => {
+      for (const r of list) {
+        const targetPath = gmResolveProjectPath(file.relPath, r.path)
+        if (targetPath !== null) references.push({ kind: r.kind, targetPath })
+      }
+    }
     let truncated = false
     const cap = (s: string | null): string | null => {
       if (s !== null && s.length > LIMITS.storedString) truncated = true
       return s === null ? null : capText(s)
     }
     const metadata: Record<string, unknown> = { name: cap(res.name) }
+    if ('folder' in res && res.folder !== undefined) metadata.folder = cap(res.folder)
     switch (res.type) {
       case 'sprite': {
         metadata.resourceType = 'sprite'
@@ -103,13 +115,26 @@ export const gamemakerAnalyzer: Analyzer = {
         if (res.height !== undefined) metadata.height = res.height
         metadata.layers = res.layers
         metadata.instances = res.instances
+        metadata.layerKinds = Object.fromEntries(Object.entries(res.layerKinds).slice(0, LIMITS.storedKeys))
+        metadata.objectsUsed = res.objectsUsed.map((o) => ({ name: capText(o.name), path: cap(o.path), count: o.count }))
+        if (res.objectsTruncated) {
+          metadata.objectsTruncated = true
+          truncated = true
+        }
+        refsOf(res.refs)
         tags.push('gm-room')
         break
       case 'object':
         metadata.resourceType = 'object'
         metadata.sprite = cap(res.sprite)
+        metadata.spritePath = cap(res.spritePath)
         metadata.parent = cap(res.parent)
+        metadata.parentPath = cap(res.parentPath)
+        metadata.mask = cap(res.mask)
         metadata.events = res.events
+        metadata.eventList = res.eventList.map((e) => (e.collision === undefined ? { type: e.type, num: e.num } : { type: e.type, num: e.num, collision: capText(e.collision) }))
+        if (res.events > res.eventList.length) truncated = true
+        refsOf(res.refs)
         tags.push('gm-object')
         break
       case 'project':
@@ -119,12 +144,14 @@ export const gamemakerAnalyzer: Analyzer = {
           if (entries.length > LIMITS.storedKeys) truncated = true
           metadata.resources = Object.fromEntries(entries.slice(0, LIMITS.storedKeys))
         }
+        if (res.ideVersion !== undefined) metadata.ideVersion = res.ideVersion
         tags.push('gm-project')
         break
       default:
         metadata.resourceType = res.resourceType
     }
     if (truncated) metadata.truncated = true
-    return { tags, metadata }
+    // Always a list (empty for other resources) so that rows of an older version are retired.
+    return { tags, metadata, references }
   },
 }

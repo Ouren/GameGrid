@@ -12,7 +12,7 @@ Files a game engine writes by itself, such as Godot's `.import` and `.uid` or Un
 
 ## The rules
 
-A rule applies only to files inside an engine's project folder, which is the folder of that engine's marker file in the index: `project.godot` for Godot, `ProjectSettings/ProjectVersion.txt` for Unity. A `.meta` or a `Library/` folder anywhere else is an ordinary file. Matching ignores case and works at any depth, so a project nested in a folder, or two projects in one source, both work.
+A rule applies only to files inside an engine's project folder, which is the folder of that engine's marker file in the index: `project.godot` for Godot, `ProjectSettings/ProjectVersion.txt` for Unity, any `*.yyp` file for GameMaker (its folder is the project folder). A `.meta` or a `Library/` folder anywhere else is an ordinary file. Matching ignores case and works at any depth, so a project nested in a folder, or two projects in one source, both work.
 
 | Rule | Where | Why |
 |---|---|---|
@@ -20,11 +20,13 @@ A rule applies only to files inside an engine's project folder, which is the fol
 | `godot-uid` | any `*.uid` in a Godot project | Godot writes a resource id sidecar |
 | `unity-meta` | `*.meta` under `Assets/` or `Packages/` of a Unity project | Unity writes guid and import settings beside every asset |
 | `unity-library`, `unity-temp`, `unity-obj` | the first folder level of a Unity project: `Library/`, `Temp/`, `obj/` | import cache, scratch folder, C# build output |
+| `gm-leftover` | in a GameMaker project (a folder with a `.yyp`): `*.resource_order`, `*.swp`, `*.old.yy`, `*.gms1.yy` | the IDE's order files, editor swap files and old copies of a resource |
+| `gm-sprite-image` | in a GameMaker project: `sprites/<name>/<guid>.png` and `sprites/<name>/layers/<guid>/<guid>.png` | folded into the sprite, which shows its frames itself |
 
 Not listed on purpose:
 
 - Godot's `.godot/` and Unreal's `Intermediate/`, `Saved/`, `DerivedDataCache/`, `Binaries/` are already kept out of the index by `DEFAULT_IGNORE` (`src/storage/ignore.ts`), so they never need hiding.
-- GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache), so it has no rule **(unverified against every GameMaker version)**.
+- GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache). Its rules (project folder = the folder holding a `.yyp`) are leftovers: `.resource_order` files (including the BACKUP/LOCAL/REMOTE/BASE merge copies), `.swp` editor files, and `.old.yy` / `.gms1.yy` copies (`gm-leftover`). And folding: a sprite's frame images (`sprites/<name>/<guid>.png`) and layer images (`sprites/<name>/layers/<guid>/<guid>.png`) are hidden so the sprite is one item (`gm-sprite-image`). The sprite's `.yy`, every other resource and every other PNG stay visible **(measured on one project made with 2026.0; older versions unverified)**.
 - Content files (`.tscn`, `.tres`, `.asset`, `.prefab`, `.unity`, `.mat`) are never matched.
 
 ## What stays visible
@@ -35,7 +37,7 @@ A matching file is **not** hidden when something of the user's is attached to it
 
 1. **Files list.** `browserActions.tsx` `loadRows()` builds the classifier from the rows it already holds (markers are among them, so no extra query) and keeps a set of hidden ids beside the cached rows. `browserQuery()` runs search, folder and stacked filters over all rows, then removes hidden ones and returns `engineHidden`, the number it left out. `browserTree()` leaves them out of the folder counts. `showEngine: true` skips the removal.
 2. **Overview.** For each source it subtracts `engineHiddenCounts()` from the class counts and shows how many it left out. It reads the profile's switch on the server.
-3. **Recent changes.** `GET /runtime/history?engine=hide` leaves out events of engine files. The page sends it unless the switch is on. Without the parameter every event is returned, so other clients see no change. A page that would come back short is filled from older events, up to 20 pages.
+3. **Recent changes.** `GET /runtime/history?engine=hide` leaves out events of engine files, except sprite images (`gm-sprite-image`): the Files list folds them into the sprite, but a change to one still is a change (`withoutFolding`). The page sends it unless the switch is on. Without the parameter every event is returned, so other clients see no change. A page that would come back short is filled from older events, up to 20 pages.
 4. **Audits.** `loadFiles()` in `src/audits/run.ts` drops engine files before any audit sees the list. Audits run for the project, not for a profile, so the profile's switch does not apply to them **(decision to confirm)**.
 
 ## Invariants and limits

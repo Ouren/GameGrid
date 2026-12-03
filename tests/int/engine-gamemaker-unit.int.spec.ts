@@ -246,3 +246,101 @@ describe('review fixes (gamemaker)', () => {
     expect(r.metadata.resources).toEqual({ sprites: 2, rooms: 1 })
   })
 })
+
+describe('display metadata (gamemaker)', () => {
+  const analyze = async (path: string, text: string) => {
+    const { access, docOf } = fakeAccess({ [path]: text })
+    return (await gamemakerAnalyzer.analyze({ file: docOf(path), access })).metadata
+  }
+
+  it('stores the IDE folder from parent.path for sprites, objects and other resources', async () => {
+    const parent = '"parent":{"name":"backgrounds","path":"folders/Sprites/tilesets/backgrounds.yy",},'
+    expect((await analyze('g/sprites/s/s.yy', `{"$GMSprite":"v2","resourceType":"GMSprite","name":"s","frames":[],${parent}}`)).folder).toBe('Sprites/tilesets/backgrounds')
+    expect((await analyze('g/sounds/m/m.yy', `{"$GMSound":"v2","resourceType":"GMSound","name":"m",${parent}}`)).folder).toBe('Sprites/tilesets/backgrounds')
+    // A folder path that climbs out, or is not under folders/, is not stored.
+    expect((await analyze('g/objects/o/o.yy', '{"resourceType":"GMObject","name":"o","parent":{"name":"x","path":"folders/../x.yy"}}')).folder).toBeUndefined()
+    expect((await analyze('g/objects/o/o.yy', '{"resourceType":"GMObject","name":"o","parent":{"name":"x","path":"elsewhere/x.yy"}}')).folder).toBeUndefined()
+  })
+
+  it('stores an object’s sprite and parent paths, mask and event list (numbers only)', async () => {
+    const m = await analyze(
+      'g/objects/o/o.yy',
+      `{"$GMObject":"","resourceType":"GMObject","name":"o","spriteId":{"name":"s_a","path":"sprites/s_a/s_a.yy",},"parentObjectId":{"name":"o_p","path":"objects/o_p/o_p.yy",},"spriteMaskId":{"name":"s_mask","path":"sprites/s_mask/s_mask.yy",},"eventList":[{"eventType":0,"eventNum":0,"collisionObjectId":null,},{"eventType":4,"eventNum":0,"collisionObjectId":{"name":"o_wall","path":"objects/o_wall/o_wall.yy",},},{"eventType":"x"},],}`,
+    )
+    expect(m).toMatchObject({ sprite: 's_a', spritePath: 'sprites/s_a/s_a.yy', parent: 'o_p', parentPath: 'objects/o_p/o_p.yy', mask: 's_mask', events: 3 })
+    expect(m.eventList).toEqual([{ type: 0, num: 0 }, { type: 4, num: 0, collision: 'o_wall' }])
+  })
+
+  it('counts room layer kinds and the objects a room places, nested layers included', async () => {
+    const inst = (n: string) => `{"objectId":{"name":"${n}","path":"objects/${n}/${n}.yy",},"x":0,"y":0,}`
+    const m = await analyze(
+      'g/rooms/r/r.yy',
+      `{"$GMRoom":"v1","resourceType":"GMRoom","name":"r","roomSettings":{"Width":320,"Height":180,},"layers":[{"resourceType":"GMRInstanceLayer","instances":[${inst('o_a')},${inst('o_a')},${inst('o_b')}],"layers":[],},{"resourceType":"GMRLayerFolder","layers":[{"resourceType":"GMRBackgroundLayer",},{"resourceType":"GMRInstanceLayer","instances":[${inst('o_b')}],}]},],}`,
+    )
+    expect(m).toMatchObject({ width: 320, height: 180, layers: 4, instances: 4 })
+    expect(m.layerKinds).toEqual({ Instance: 2, LayerFolder: 1, Background: 1 })
+    expect(m.objectsUsed).toEqual([
+      { name: 'o_a', path: 'objects/o_a/o_a.yy', count: 2 },
+      { name: 'o_b', path: 'objects/o_b/o_b.yy', count: 2 },
+    ])
+  })
+
+  it('stores the IDE version of a project', async () => {
+    expect((await analyze('g.yyp', '{"$GMProject":"v1","resourceType":"GMProject","name":"g","MetaData":{"IDEVersion":"2026.0.0.16",},"resources":[],}')).ideVersion).toBe('2026.0.0.16')
+  })
+})
+
+describe('references (gamemaker)', () => {
+  const run = async (path: string, text: string) => {
+    const { access, docOf } = fakeAccess({ [path]: text })
+    return gamemakerAnalyzer.analyze({ file: docOf(path), access })
+  }
+
+  it('an object refers to its sprite, mask, parent and collision targets, in the same source folder', async () => {
+    const r = await run(
+      'src/Game.yyp/objects/o/o.yy',
+      `{"$GMObject":"","resourceType":"GMObject","name":"o","spriteId":{"name":"s_a","path":"sprites/s_a/s_a.yy",},"spriteMaskId":{"name":"s_m","path":"sprites/s_m/s_m.yy",},"parentObjectId":{"name":"o_p","path":"objects/o_p/o_p.yy",},"eventList":[{"eventType":4,"eventNum":0,"collisionObjectId":{"name":"o_w","path":"objects/o_w/o_w.yy",},},{"eventType":4,"eventNum":0,"collisionObjectId":{"name":"o_w","path":"objects/o_w/o_w.yy",},},],}`,
+    )
+    expect(r.references).toEqual([
+      { kind: 'sprite', targetPath: 'src/Game.yyp/sprites/s_a/s_a.yy' },
+      { kind: 'mask', targetPath: 'src/Game.yyp/sprites/s_m/s_m.yy' },
+      { kind: 'parent-object', targetPath: 'src/Game.yyp/objects/o_p/o_p.yy' },
+      { kind: 'collision', targetPath: 'src/Game.yyp/objects/o_w/o_w.yy' },
+    ])
+  })
+
+  it('a room refers to each object once, plus background sprites and tilesets; null references are skipped', async () => {
+    const inst = (n: string) => `{"objectId":{"name":"${n}","path":"objects/${n}/${n}.yy",},}`
+    const r = await run(
+      'g/rooms/r/r.yy',
+      `{"resourceType":"GMRoom","name":"r","layers":[{"resourceType":"GMRInstanceLayer","instances":[${inst('o_a')},${inst('o_a')},${inst('o_b')}],},{"resourceType":"GMRBackgroundLayer","spriteId":{"name":"bg","path":"sprites/bg/bg.yy",},},{"resourceType":"GMRBackgroundLayer","spriteId":null,},{"resourceType":"GMRTileLayer","tilesetId":{"name":"t","path":"tilesets/t/t.yy",},},],}`,
+    )
+    expect(r.references).toEqual([
+      { kind: 'instance', targetPath: 'g/objects/o_a/o_a.yy' },
+      { kind: 'instance', targetPath: 'g/objects/o_b/o_b.yy' },
+      { kind: 'background', targetPath: 'g/sprites/bg/bg.yy' },
+      { kind: 'tileset', targetPath: 'g/tilesets/t/t.yy' },
+    ])
+  })
+
+  it('refuses reference paths that leave the project, and returns an empty list for other resources', async () => {
+    const r = await run('g/objects/o/o.yy', '{"resourceType":"GMObject","name":"o","spriteId":{"name":"x","path":"../../etc/x.yy"},"parentObjectId":{"name":"y","path":"C:/y.yy"}}')
+    expect(r.references).toEqual([])
+    expect((await run('g/sprites/s/s.yy', '{"resourceType":"GMSprite","name":"s","frames":[]}')).references).toEqual([])
+  })
+})
+
+describe('IDE root and odd parents (gamemaker)', () => {
+  const folderOf = async (parentPath: string) => {
+    const path = 'g/sprites/s/s.yy'
+    const { access, docOf } = fakeAccess({ [path]: `{"resourceType":"GMSprite","name":"s","frames":[],"parent":{"name":"x","path":${JSON.stringify(parentPath)}}}` })
+    return (await gamemakerAnalyzer.analyze({ file: docOf(path), access })).metadata.folder
+  }
+  it('treats the project file as the parent of a resource at the IDE root', async () => {
+    expect(await folderOf('Game.yyp')).toBe('')
+    expect(await folderOf('My Game (2).yyp')).toBe('')
+  })
+  it('refuses any other parent that is not under folders/', async () => {
+    for (const bad of ['../Game.yyp', 'a/Game.yyp', '/Game.yyp', 'C:/Game.yyp', 'Game.yy', '.yyp', 'Game.yyp/../x', 'folders/../Game.yyp']) expect(await folderOf(bad), bad).toBeUndefined()
+  })
+})
