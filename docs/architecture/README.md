@@ -34,6 +34,7 @@ Scope is in [../context.md](../context.md). Current release, blockers and what w
 | Page | Code |
 |---|---|
 | [analysis.md](analysis.md) | `src/analysis/`: the runner and every analyzer |
+| [references.md](references.md) | `src/model/references.ts`, `src/collections/References.ts`: engine-neutral references between files, their resolution and "Used by" |
 | [engine.md](engine.md) | `src/engine/`: shared limits and errors, mesh readers, and the engine readers (format details in [../engines/](../engines/)) |
 | [preview.md](preview.md) | `src/preview/`, `src/components/preview/` |
 

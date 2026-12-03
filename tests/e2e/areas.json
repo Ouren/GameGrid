@@ -156,6 +156,7 @@
     { "paths": ["src/profiles/**", "src/model/index.ts", "src/model/limits.ts"], "suites": ["files", "viewer"], "why": "engine profiles and analysis limits" },
     { "paths": ["src/model/tags.ts"], "suites": ["files", "viewer", "smoke"], "why": "tags from analysis and from the user" },
     { "paths": ["src/model/folderSources.ts"], "suites": ["files", "viewer", "tasks"], "why": "what a folder source is: indexing, previews, repositories and audits" },
+    { "paths": ["src/model/references.ts", "src/collections/References.ts"], "suites": ["files", "smoke"], "why": "engine-neutral references between files: the analysis runner stores them after every analysis and the runtime relinks them after each scan, so the files suite notices a break; no page shows them yet. A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
     { "paths": ["src/model/tx.ts"], "suites": ["files", "tasks", "smoke"], "why": "transactions for naming, audits, review, publish and task sync" },
     { "paths": ["src/lib/pagedRows.ts"], "suites": ["files", "tasks"], "specs": ["quake-palette"], "why": "reading many rows: audits, naming, the palette and tasks" },
     { "paths": ["src/app/(frontend)/layout.tsx", "src/app/(frontend)/styles.css", "src/components/app/AppFrame*"], "suites": ["shell", "smoke"], "specs": ["overview-counts", "render-idle"], "why": "the frame around every page: the shell suite checks it and the smoke flows walk the pages; render-idle resizes it, overview-counts measures inside it" },

@@ -73,6 +73,8 @@ export interface Config {
     'file-events': FileEvent;
     'file-metadata': FileMetadatum;
     'clip-links': ClipLink;
+    'file-references': FileReference;
+    'file-keys': FileKey;
     profiles: Profile;
     'git-repos': GitRepo;
     'git-commits': GitCommit;
@@ -109,6 +111,8 @@ export interface Config {
     'file-events': FileEventsSelect<false> | FileEventsSelect<true>;
     'file-metadata': FileMetadataSelect<false> | FileMetadataSelect<true>;
     'clip-links': ClipLinksSelect<false> | ClipLinksSelect<true>;
+    'file-references': FileReferencesSelect<false> | FileReferencesSelect<true>;
+    'file-keys': FileKeysSelect<false> | FileKeysSelect<true>;
     profiles: ProfilesSelect<false> | ProfilesSelect<true>;
     'git-repos': GitReposSelect<false> | GitReposSelect<true>;
     'git-commits': GitCommitsSelect<false> | GitCommitsSelect<true>;
@@ -309,6 +313,38 @@ export interface ClipLink {
   state: 'use' | 'reject';
   clipFileName?: string | null;
   clipFilePath?: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-references".
+ */
+export interface FileReference {
+  id: number;
+  sourceFileId: string;
+  analyzer: string;
+  kind: string;
+  ordinal?: number | null;
+  targetFileId?: string | null;
+  targetPath?: string | null;
+  targetKey?: string | null;
+  via?: ('path' | 'case' | 'key') | null;
+  ambiguous?: boolean | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-keys".
+ */
+export interface FileKey {
+  id: number;
+  writerFileId: string;
+  analyzer: string;
+  key: string;
+  ownerFileId?: string | null;
+  ownerPath?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1087,6 +1123,14 @@ export interface PayloadLockedDocument {
         value: number | ClipLink;
       } | null)
     | ({
+        relationTo: 'file-references';
+        value: number | FileReference;
+      } | null)
+    | ({
+        relationTo: 'file-keys';
+        value: number | FileKey;
+      } | null)
+    | ({
         relationTo: 'profiles';
         value: number | Profile;
       } | null)
@@ -1326,6 +1370,36 @@ export interface ClipLinksSelect<T extends boolean = true> {
   state?: T;
   clipFileName?: T;
   clipFilePath?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-references_select".
+ */
+export interface FileReferencesSelect<T extends boolean = true> {
+  sourceFileId?: T;
+  analyzer?: T;
+  kind?: T;
+  ordinal?: T;
+  targetFileId?: T;
+  targetPath?: T;
+  targetKey?: T;
+  via?: T;
+  ambiguous?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "file-keys_select".
+ */
+export interface FileKeysSelect<T extends boolean = true> {
+  writerFileId?: T;
+  analyzer?: T;
+  key?: T;
+  ownerFileId?: T;
+  ownerPath?: T;
   updatedAt?: T;
   createdAt?: T;
 }
