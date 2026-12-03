@@ -13,7 +13,7 @@ import type { RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteT
 function outcome(o: WriteOutcome): TrackerOutcome {
   switch (o.kind) {
     case 'sent':
-      return { kind: 'saved', before: o.before, ...(o.applied.number !== undefined ? { number: o.applied.number } : {}), ...((o.applied as { statusUnsent?: boolean }).statusUnsent ? { stepUnsent: true } : {}) }
+      return { kind: 'saved', before: o.before, ...(o.applied.number !== undefined ? { number: o.applied.number } : {}), ...((o.applied as { statusUnsent?: boolean }).statusUnsent ? { stepUnsent: true } : {}), ...(o.applied.fieldsUnsent ? { fieldsUnsent: true } : {}) }
     case 'conflict':
       return { kind: 'conflict', current: o.current }
     case 'not_sent':

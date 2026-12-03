@@ -11,13 +11,12 @@
  */
 import type { Payload } from 'payload'
 
-import { ProviderError, type BrokerAccount, type RawIssueFields, type TaskProvider, type TaskWriter, type TrackerNotSentReason } from '../providers/types'
+import { ProviderError, type BrokerAccount, type RawIssueFields, type TaskProvider, type TaskWriter, type TrackerNotSentReason, type TrackerOutcome } from '../providers/types'
 import { inTransaction } from '../../model/tx'
-import { baseOf, contextFor, isBlockedLabel, optionsOf, resolveField, shownLocal, shownRemote, statusRead, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
+import { baseOf, contextFor, isBlockedLabel, isCustom, optionsOf, resolveField, shownLocal, shownRemote, statusRead, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
 import { idOf } from '../validate'
 import { COLLECTIONS, linkCreated, markMissing, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type ConnectionRepo, type PendingCreate } from './engine'
-import { entriesOf } from './milestoneEntries'
-import { changesFor, planCreate, planLinked, sendVerdict, type CreatePlan, type Edits, type LinkedInput, type RepoMilestones } from './sendPlan'
+import { changesFor, planCreate, planLinked, sendVerdict, type CreatePlan, type Edits, type Held, type LinkedInput, type RepoMilestones } from './sendPlan'
 import type { SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
 
 export { bodyEditable } from './sendPlan'
@@ -101,10 +100,21 @@ export async function createIssue(deps: WriteDeps, taskId: number, repo: string,
 /** The server's own verdict on writing: edits on and the repository granted here; main checks its grants itself in its window. */
 const serverEdits = (conn: Doc | undefined, writer: TaskWriter | undefined): Edits => (!conn || conn.mode !== 'two-way' ? 'off' : !writer ? 'stopped' : 'on')
 
-/** createIssue, with the fields the plan gave the create (Send's `sent`). */
-async function create(deps: WriteDeps, taskId: number, repo: string, opts: { anyway?: boolean; profileId?: number | null }): Promise<{ answer: SaveAnswer; sent: SyncField[] }> {
+/**
+ * What the tracker didn't take of a create it saved: the step (`stepUnsent`) and custom values
+ * (`fieldsUnsent`) are held, as a linked Send holds them, and stay unsent once linked.
+ */
+function createHolds(plan: CreatePlan, outcome: TrackerOutcome): { sent: SyncField[]; held: Held[] } {
+  const held: Held[] = []
+  if (outcome.kind === 'saved' && outcome.stepUnsent && plan.sending.includes('status')) held.push({ field: 'status', why: 'no-status' })
+  if (outcome.kind === 'saved' && outcome.fieldsUnsent) for (const f of plan.sending) if (isCustom(f)) held.push({ field: f, why: 'not-read' })
+  return { sent: plan.sending.filter((f) => !held.some((h) => h.field === f)), held }
+}
+
+/** createIssue, with what the create carried (Send's `sent`) and what the tracker didn't take (`held`). */
+async function create(deps: WriteDeps, taskId: number, repo: string, opts: { anyway?: boolean; profileId?: number | null }): Promise<{ answer: SaveAnswer; sent: SyncField[]; held: Held[] }> {
   const { payload, writer } = deps
-  const none = (answer: SaveAnswer) => ({ answer, sent: [] as SyncField[] })
+  const none = (answer: SaveAnswer) => ({ answer, sent: [] as SyncField[], held: [] as Held[] })
   const task = await one(payload, 'tasks', { id: { equals: taskId } })
   if (!task) return none(notSent('not-found'))
   if (await one(payload, COLLECTIONS.links, { task: { equals: taskId } })) return none(notSent('invalid'))
@@ -116,16 +126,22 @@ async function create(deps: WriteDeps, taskId: number, repo: string, opts: { any
   // Before the marker is looked at, so nothing slow stands between that and setting it.
   await readFieldDefs({ payload, provider: deps.provider, now: deps.now }, conn)
   const fieldConn = (await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })) ?? conn
-  // What Create carries (sendPlan.ts planCreate): custom values only once the writer sends them.
-  const plan: CreatePlan = planCreate(task, await contextFor(payload, undefined, fieldConn, task), { customFields: writer.customFields })
+  // What Create carries (sendPlan.ts planCreate): custom values only once the writer sends them. Never
+  // planned between reading the marker and setting it: an await there would let a second Create through.
+  const planNow = async () => planCreate(task, await contextFor(payload, undefined, fieldConn, task), { customFields: writer.customFields })
   const same = (p: PendingCreate) => p.task === taskId && fold(p.repo) === fold(target.fullName)
   const issuesUrl = writer.issueUrl(target.fullName)
   const pending = pendingCreatesOf(fieldConn).find(same)
   // Created before, and only the link is left: link it now, never create again.
-  if (pending?.number !== undefined) return { answer: await finishCreate(deps, taskId, conn.id, target.fullName, pending.number), sent: plan.sending }
+  if (pending?.number !== undefined) {
+    // Only the link is left, so nothing is created and an await here opens no race.
+    const plan = await planNow()
+    return { answer: await finishCreate(deps, taskId, conn.id, target.fullName, pending.number), sent: plan.sending, held: [] }
+  }
   if (pending && !opts.anyway) return none({ kind: 'unknown', create: { issuesUrl } })
 
   await setPendingCreates(payload, conn.id, (list) => [...list.filter((p) => !same(p)), { task: taskId, repo: target.fullName, at: new Date().toISOString() }])
+  const plan = await planNow()
   const outcome = await writer.create({ accountId: String(conn.accountId), repo: target.fullName, repoId: target.repoId }, plan.create)
   const clear = () => setPendingCreates(payload, conn.id, (list) => list.filter((p) => !same(p)))
 
@@ -139,7 +155,7 @@ async function create(deps: WriteDeps, taskId: number, repo: string, opts: { any
   // The issue exists: the marker now names it, and goes only once it is linked (here, or by the next sync).
   await setPendingCreates(payload, conn.id, (list) => list.map((p) => (same(p) ? { ...p, number } : p)))
   await logSent(payload, taskId, 'remote-created', null, { repo: target.fullName, number, url: writer.issueUrl(target.fullName, number) }, opts.profileId ?? null)
-  return { answer: await finishCreate(deps, taskId, conn.id, target.fullName, number), sent: plan.sending }
+  return { answer: await finishCreate(deps, taskId, conn.id, target.fullName, number), ...createHolds(plan, outcome) }
 }
 
 /**
@@ -275,16 +291,11 @@ const sendRead = new Map<string, RepoMilestones>()
 const sendReadKey = (connection: unknown, repo: unknown) => `${idOf(connection)}:${fold(String(repo))}`
 
 /**
- * The repository's milestones as far as the page knows them, without a network call: the entries the
- * milestone read stored (milestones.ts keeps one per repository on each milestone), else what the last
- * Send read, else null (not known: Send reads the list itself).
+ * The repository's milestones as far as the page knows them, without a network call: what the last
+ * Send in this process read, or null (not known: the milestone counts as sendable, and Send reads the
+ * list itself). The milestone read's stored entries are not used: they can lack one the repository has.
  */
-async function knownMilestones(payload: Payload, conn: Doc, repo: unknown): Promise<RepoMilestones> {
-  const repoId = reposOf(conn).find((r) => fold(r.fullName) === fold(String(repo)))?.repoId
-  if (repoId === undefined) return null
-  const all = (await payload.find({ collection: 'milestones', where: { project: { equals: idOf(conn.project) } }, limit: 0, pagination: false, depth: 0, overrideAccess: true } as never)).docs as unknown as Doc[]
-  const entries = all.flatMap((m) => entriesOf(m)).filter((e) => e.connection === conn.id && e.repoId === repoId)
-  if (entries.length) return entries.filter((e) => !e.gone).map((e) => ({ title: e.title, id: e.number }))
+function knownMilestones(conn: Doc, repo: unknown): RepoMilestones {
   return sendRead.get(sendReadKey(conn.id, repo)) ?? null
 }
 
@@ -303,7 +314,7 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
   const tracker = { kind: 'github' as const, label: `${String(item.repo)}#${Number(item.number)}`, repo: String(item.repo), number: Number(item.number), url: String(item.url ?? '') }
   if (!conn || !task) return { tracker, lastRead: null, reachable: null, fields: {}, pending: [], held: [], conflicts: [], canSend: { ok: false, why: 'not-found' } }
   const ctx = await contextFor(payload, undefined, conn, task)
-  const { plan } = await planWith({ base: baseOf(link), task, item, ctx, caps: { customFields: writer?.customFields === true, milestones: null } }, () => knownMilestones(payload, conn, item.repo))
+  const { plan } = await planWith({ base: baseOf(link), task, item, ctx, caps: { customFields: writer?.customFields === true, milestones: null } }, async () => knownMilestones(conn, item.repo))
   const fields: TaskSyncView['fields'] = {}
   for (const f of SYNC_FIELDS) {
     const p = plan.fields[f]
@@ -395,9 +406,9 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
   if (!where) {
     if (await one(payload, COLLECTIONS.links, { task: { equals: taskId } })) return { kind: 'not-sent', reason: 'not-found', held: [] }
     if (!opts.repo) return { kind: 'not-sent', reason: 'invalid', held: [] }
-    const { answer: made, sent } = await create(deps, taskId, opts.repo, { anyway: opts.anyway, profileId: opts.profileId })
-    // `sent` is what the Create plan gave the issue, never a fixed list.
-    if (made.kind === 'saved') return { kind: 'sent', sent, held: [], ...(made.issue ? { issue: made.issue } : {}) }
+    const { answer: made, sent, held } = await create(deps, taskId, opts.repo, { anyway: opts.anyway, profileId: opts.profileId })
+    // `sent` is what the Create plan gave the issue and the tracker took, never a fixed list.
+    if (made.kind === 'saved') return { kind: 'sent', sent, held, ...(made.issue ? { issue: made.issue } : {}) }
     if (made.kind === 'not-sent') return { kind: 'not-sent', reason: made.reason, ...(made.retryAt ? { retryAt: made.retryAt } : {}), held: [] }
     return { kind: 'unknown', held: [], ...(made.kind === 'unknown' && made.create ? { create: made.create } : {}) }
   }

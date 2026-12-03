@@ -501,6 +501,20 @@ describe('reading the Issue Field definitions', () => {
     expect(w.repo.issues.find((i) => i.number === 2)!.fields).toEqual({ '13': 'Medium', '15': '2026-12-24' })
   })
 
+  it('a Create answers exactly what it carried: custom values sent, or held when GitHub drops them', async () => {
+    const w = await world({}, { fields: FIELDS })
+    // Statuses on, so the step lands and only the custom value is in question.
+    w.repo.statuses = true
+    const t = await create('tasks', { project: w.project.id, title: 'Carried', status: 'todo', priority: 'medium' })
+    const answer = await W.sendTask(w.deps, t.id, { repo: w.repoName })
+    expect(answer).toMatchObject({ kind: 'sent', held: [] })
+    expect((answer as { sent: string[] }).sent).toContain('priority')
+    w.repo.fieldsIgnored = true
+    const dropped = await W.sendTask(w.deps, (await create('tasks', { project: w.project.id, title: 'Dropped', status: 'todo', priority: 'medium' })).id, { repo: w.repoName })
+    expect(dropped).toMatchObject({ kind: 'sent', held: [{ field: 'priority', why: 'not-read' }] })
+    expect((dropped as { sent: string[] }).sent).not.toContain('priority')
+  })
+
   it('a pass reads them for a connection that can create issues, linked or not; only Sync now reads within the hour', async () => {
     const w = await world({}, { fields: FIELDS })
     for (const l of await find('task-links', { task: { equals: w.task.id } })) await payload.delete({ collection: 'task-links', id: l.id, overrideAccess: true } as never)
@@ -959,10 +973,12 @@ describe('a status GitHub doesn’t take', () => {
       const link = (await find('task-links', { task: { equals: t.id } }))[0]!
       return { sent, issue: w.repo.issues.at(-1)!, status: (await get('tasks', t.id)).status, view: await W.syncView(payload, w.deps.writer, link, await get('remote-items', Number(link.remoteItem))) }
     }
-    expect(await make('in-review')).toMatchObject({ sent: { kind: 'sent' }, issue: { status: { name: 'In review' } }, status: 'in-review', view: { pending: [] } })
+    // `sent` is exactly what the create carried and GitHub took.
+    expect(await make('in-review')).toMatchObject({ sent: { kind: 'sent', sent: ['title', 'status'], held: [] }, issue: { status: { name: 'In review' } }, status: 'in-review', view: { pending: [] } })
     expect(await make('blocked')).toMatchObject({ issue: { status: { name: 'In progress' }, labels: ['blocked'] }, status: 'blocked', view: { pending: [] } })
     w.repo.statusIgnored = true
-    expect(await make('in-progress')).toMatchObject({ issue: { status: { name: 'Backlog' } }, status: 'in-progress', view: { pending: ['status'] } })
+    // A step GitHub didn't take is held, not claimed as sent.
+    expect(await make('in-progress')).toMatchObject({ sent: { kind: 'sent', sent: ['title'], held: [{ field: 'status', why: 'no-status' }] }, issue: { status: { name: 'Backlog' } }, status: 'in-progress', view: { pending: ['status'] } })
   })
 })
 

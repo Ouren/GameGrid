@@ -46,6 +46,8 @@ export interface MockRepo {
   statuses?: boolean
   /** For the fake writer: a status asked for is ignored. */
   statusIgnored?: boolean
+  /** For the fake writer: a create's Issue Field values are dropped (an owner with no issue fields). */
+  fieldsIgnored?: boolean
   /** For the fake writer: issue numbers whose conversation is locked. */
   locked?: number[]
 }
