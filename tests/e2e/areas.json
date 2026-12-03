@@ -22,6 +22,7 @@
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
     { "when": ["scripts/gate.mjs", "scripts/gate-lock.mjs"], "tests": ["tests/int/gate-lock.int.spec.ts"] },
+    { "when": ["electron/confirm/github-mark/**"], "tests": ["tests/int/github-confirm-window.int.spec.ts"] },
     { "when": ["src/migrations/**"], "tests": ["tests/int/notes-migration-down.int.spec.ts", "tests/int/schema-tasks-migration.int.spec.ts", "tests/int/schema-tasks-search.int.spec.ts", "tests/int/schema-tasks-t2-migration.int.spec.ts", "tests/int/schema-tasks.int.spec.ts", "tests/int/tasks-two-way-schema.int.spec.ts"] },
     { "when": [".github/**"], "tests": ["tests/int/release.int.spec.ts", "tests/int/test-select.int.spec.ts", "tests/int/third-party-notices.int.spec.ts"] },
     { "when": ["tests/e2e/areas.json"], "tests": ["tests/int/test-select.int.spec.ts"] },
