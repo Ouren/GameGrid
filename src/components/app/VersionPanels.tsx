@@ -16,7 +16,15 @@ const say = (r: ActionResult, ok: string, same: string) => (r.ok ? (r.changed ? 
 /** Set the review status of a version, with an optional note. The history list is rendered by the page. */
 export function ReviewPanel({ versionId, status, createTaskDefault = true, onGithub = false }: { versionId: number; status: string; /** The project's "create a task for requested changes" setting. */ createTaskDefault?: boolean; /** The project is connected to GitHub: the new task offers Create on GitHub. */ onGithub?: boolean }) {
   const router = useRouter()
-  const [choice, setChoice] = useState<ReviewStatusUi>((status in REVIEW_UI ? status : 'pending') as ReviewStatusUi)
+  const asChoice = (s: string) => (s in REVIEW_UI ? s : 'pending') as ReviewStatusUi
+  const [choice, setChoice] = useState<ReviewStatusUi>(asChoice(status))
+  // The review can change outside this panel (the linked tasks' "Approve this version?"): follow it, so the
+  // next Save doesn't put back the old choice. Adjusted during render, keeping this panel's own messages.
+  const [seenStatus, setSeenStatus] = useState(status)
+  if (status !== seenStatus) {
+    setSeenStatus(status)
+    setChoice(asChoice(status))
+  }
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [pending, start] = useTransition()

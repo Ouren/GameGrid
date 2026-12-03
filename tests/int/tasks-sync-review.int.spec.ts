@@ -131,13 +131,21 @@ describe('review 3: renamed repos follow /repositories/{id}', () => {
   it('finds the new name by id and polls it there next pass', async () => {
     const { broker, repos, conn, deps } = await setup([{ issues: [{ number: 1, title: 'x', updated_at: later(1) }] }])
     const [{ fullName }] = repos
+    type Cursor = Record<string, { etag?: string; since?: string; readAt?: string }>
+    // Read once under the old name: its read time and cursor go with the rename.
+    expect((await E.syncConnection(deps, conn.id)).state).toBe('idle')
+    const read = ((await get('task-connections', conn.id)).cursor as Cursor)[fullName]!
+    expect(read.readAt).toEqual(expect.any(String))
     const r = broker.repos.get(fullName.toLowerCase())!
     const renamed = `${fullName}2`
     broker.repos.set(renamed.toLowerCase(), { ...r, fullName: renamed })
     r.renamedTo = renamed
     broker.installations[0].repos = [renamed]
     expect((await E.syncConnection(deps, conn.id)).state).toBe('idle')
-    expect(((await get('task-connections', conn.id)).repos as { fullName: string }[])[0].fullName).toBe(renamed)
+    const moved = await get('task-connections', conn.id)
+    expect((moved.repos as { fullName: string }[])[0].fullName).toBe(renamed)
+    expect((moved.cursor as Cursor)[renamed]).toEqual({ etag: read.etag, since: read.since, readAt: read.readAt })
+    expect((moved.cursor as Cursor)[fullName]).toBeUndefined()
     await E.syncConnection(deps, conn.id)
     expect((await all('remote-items', { connection: { equals: conn.id } }))[0].repo).toBe(renamed)
   })

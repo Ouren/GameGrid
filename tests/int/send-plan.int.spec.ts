@@ -136,6 +136,7 @@ describe('Version and Art Review: the version’s name and its review, on each l
     { name: 'GitHub changed the review only: shown, never taken, nothing to send', in: at(task(), item({ fieldValues: values('Grunt v1', 'Approved') }), vctx()), sending: [], held: [], view: { artReview: 'same' } },
     { name: 'both changed the review differently: a conflict', in: at(task(), item({ fieldValues: values('Grunt v1', 'Approved') }), vctx({ reviewStatus: 'needs-changes' })), sending: [], held: [{ field: 'artReview', why: 'conflict' }], view: { artReview: 'conflict' } },
     { name: 'the task moved to another version: the Version field goes', in: at(task(), row, vctx({ versionName: 'Grunt v2' })), sending: ['version'], held: [], view: { version: 'changed' } },
+    { name: 'a version name main would refuse (over 256 characters) is held, never cut short', in: at(task(), row, vctx({ versionName: `${'G'.repeat(260)} v2` })), sending: [], held: [{ field: 'version', why: 'cut' }], view: { version: 'changed' } },
     { name: 'no Version field: it stays here', in: at(task(), row, vctx({ versionName: 'Grunt v2', defs: { artReview: REVIEW } })), sending: [], held: [], view: { version: 'local-only' } },
   ])('$name', ({ in: i, sending, held, view }) => {
     const plan = planLinked(i)

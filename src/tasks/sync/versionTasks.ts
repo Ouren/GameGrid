@@ -1,8 +1,8 @@
 /**
  * A version's linked tasks as the version page shows them once the project syncs: each task's status, its
  * issue (number, open or closed) and its Send state, from the same Send plan the task page runs (syncView).
- * Read only: the version page never sends. When every linked task is Done or Cancelled (and at least one is
- * Done) and the version isn't approved, it suggests approving; the person clicks. Server only.
+ * Read only: the version page never sends. When every linked task is Done and the version isn't approved, it
+ * suggests approving; the person clicks. Server only.
  */
 import type { Payload } from 'payload'
 
@@ -43,11 +43,9 @@ export interface VersionTasks {
   github: { fields: { version: FieldOnGithub; artReview: FieldOnGithub } } | null
 }
 
-const FINISHED = new Set(['done', 'cancelled'])
-
-/** Every linked task finished, at least one done, and the version not approved yet. */
+/** Every linked task Done (at least one task; a Cancelled one counts as not done), and the version not approved yet. */
 export const suggestsApprove = (reviewStatus: string, statuses: readonly string[]) =>
-  reviewStatus !== 'approved' && statuses.length > 0 && statuses.every((s) => FINISHED.has(s)) && statuses.includes('done')
+  reviewStatus !== 'approved' && statuses.length > 0 && statuses.every((s) => s === 'done')
 
 function onGithub(conn: Doc, f: 'version' | 'artReview'): FieldOnGithub {
   const { defs, wrong } = fieldDefsOf(conn)

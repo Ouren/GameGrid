@@ -19,7 +19,7 @@ import { FieldNote } from '../tasks/sync/FieldNote'
 import { useTaskSync } from '../tasks/sync/TaskSync'
 import { FIELD_LABEL, missingFieldKeys, missingFieldsText, unmatchedText } from '../tasks/sync/syncView'
 import type { FieldKey } from '../tasks/sync/syncView'
-import type { HybridField } from '@/tasks/sync/screenTypes'
+import { ONE_WAY_FIELDS, type HybridField } from '@/tasks/sync/screenTypes'
 
 /** The fields that never leave GameGrid have no field of the tracker to choose a side of. */
 const isSynced = (key: FieldKey): key is HybridField => key !== 'project' && key !== 'files'
@@ -316,7 +316,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const note = (key: FieldKey) => {
     if (missing.includes(key)) return null
     const h = isSynced(key) ? key : null
-    return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
+    return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h && !ONE_WAY_FIELDS.has(h) ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
   }
   const stays = (key: FieldKey) => (sync.sync ? <FieldNote field={key} label={FIELD_LABEL[key]} sync={{ state: 'local' }} /> : null)
   // Art Review is the version's review, sent with this task; GitHub's value never changes it, but is shown when it differs.

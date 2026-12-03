@@ -85,6 +85,7 @@ Guard key:
 | `/runtime/tasks/:id/link` | POST | `httpSync.ts` `handleLink()` | SO (in handler) |
 | `/runtime/tasks/:id/unlink` | POST | `httpSync.ts` `handleUnlink()` | SO (in handler) |
 | `/runtime/tasks/:id/github` | GET | `httpSync.ts` `handleTaskGithub()` | read (local data only) |
+| `/runtime/versions/:id/tasks` | GET | `httpSync.ts` `handleVersionTasks()` (`src/tasks/sync/versionTasks.ts`) | read (local data only) |
 
 ### Git, GitHub, profiles, versions
 

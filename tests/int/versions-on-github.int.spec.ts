@@ -130,6 +130,29 @@ describe('a version’s review on its linked issues', () => {
     await w.sync()
     expect(Number((await get('tasks', w.task.id)).version)).toBe(w.version.id)
   })
+
+  it('a Version taken from GitHub moves the task, and the new version’s review is then sent', async () => {
+    const w = await world()
+    const v2 = (await mkVersion(payload, w.asset.id, [])) as unknown as Doc
+    const v3 = (await mkVersion(payload, w.asset.id, [])) as unknown as Doc
+    await M.setReviewStatus(payload, String(v2.id), 'approved', {})
+    await update('tasks', w.task.id, { version: v2.id })
+    expect((await W.sendTask(w.deps, w.task.id)).kind).toBe('sent')
+    expect(w.issue1().fields).toMatchObject({ '31': 'Grunt v2', '32': 'Approved' })
+    expect((await w.view()).pending).toEqual([])
+
+    // GitHub moves the issue to v3, which is still Pending.
+    Object.assign(w.issue1(), { fields: { ...w.issue1().fields, '31': 'Grunt v3' }, updated_at: tick() })
+    await w.sync()
+    expect(Number((await get('tasks', w.task.id)).version)).toBe(v3.id)
+    const v = await w.view()
+    expect(v.pending).toEqual(['artReview'])
+    expect(v.fields.artReview).toMatchObject({ local: 'Pending', remote: 'Approved', state: 'changed' })
+    expect(v.fields.version).toMatchObject({ state: 'same' })
+    expect((await W.sendTask(w.deps, w.task.id)).kind).toBe('sent')
+    expect(w.issue1().fields).toMatchObject({ '31': 'Grunt v3', '32': 'Pending' })
+    expect((await get('versions', v2.id)).reviewStatus).toBe('approved')
+  })
 })
 
 describe('the version page’s linked tasks', () => {
@@ -154,7 +177,9 @@ describe('the version page’s linked tasks', () => {
     expect(V.suggestsApprove('pending', [])).toBe(false)
     expect(V.suggestsApprove('pending', ['done', 'todo'])).toBe(false)
     expect(V.suggestsApprove('pending', ['cancelled'])).toBe(false)
-    expect(V.suggestsApprove('needs-changes', ['done', 'cancelled'])).toBe(true)
+    expect(V.suggestsApprove('needs-changes', ['done', 'cancelled'])).toBe(false)
+    expect(V.suggestsApprove('needs-changes', ['done', 'done'])).toBe(true)
+    expect(V.suggestsApprove('pending', ['done'])).toBe(true)
     expect(V.suggestsApprove('approved', ['done'])).toBe(false)
   })
 

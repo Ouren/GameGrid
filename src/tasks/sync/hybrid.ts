@@ -32,6 +32,9 @@ import type { IssueFieldDef } from '../providers/types'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
 import { entryIn, type MilestoneEntry } from './milestoneEntries'
+import { ONE_WAY_FIELDS } from './screenTypes'
+import { hidesCharacters } from '../../github/invisibleText'
+import { FIELD_TEXT_MAX } from '../../github/writeOps'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -55,8 +58,8 @@ const FIELD_TYPES: Record<CustomField, readonly IssueFieldDef['type'][]> = {
   version: ['text'],
   artReview: ['single_select'],
 }
-/** Fields the tracker never changes here: its value is shown and agreed, never taken (Art Review is the version's). */
-export const ONE_WAY: ReadonlySet<SyncField> = new Set<SyncField>(['artReview'])
+/** Fields the tracker never changes here (screenTypes ONE_WAY_FIELDS). */
+export const ONE_WAY: ReadonlySet<SyncField> = ONE_WAY_FIELDS as ReadonlySet<SyncField>
 /** A version's review status as the Art Review field's options name it (matched without case). */
 export const REVIEW_OPTION: Record<string, string> = { pending: 'Pending', 'needs-changes': 'Needs changes', approved: 'Approved' }
 /** A version's name as the Version field holds it: "<asset> v<number>". */
@@ -570,6 +573,9 @@ export async function reconcile(
   if (opts.preferLocal) for (const f of SYNC_FIELDS) if (states[f] === 'conflict' && (base.local[f] === undefined || base.remote[f] === undefined)) states[f] = 'unsent'
   const taking = SYNC_FIELDS.filter((f) => states[f] === 'take')
   let now = task
+  // The context before anything is taken: a take can move the task (a new Version), which changes what other
+  // fields hold on GameGrid's side (that version's Art Review) without anyone sending it.
+  const before = ctx
   const changed = taking.length ? await take(payload, req, task, item, taking, ctx, opts.context) : false
   if (changed) {
     now = (await loadTask(payload, req, task.id)) ?? task
@@ -595,6 +601,12 @@ export async function reconcile(
       out[f] = 'unsent'
     } else if (f === 'status' && s === 'same' && !stepped(item) && keepsStep(base) && item.state !== 'closed') {
       out[f] = s // the last agreed step is kept for the next read
+    } else if (s === 'same' && changed && localKey(f, task, before, item) !== localKey(f, now, ctx, item)) {
+      // Agreed before the take, but the take changed the task's side (the new version's review): the old
+      // agreement stays as the base, so the new value is unsent and goes with the next Send.
+      base.local[f] = localKey(f, task, before, item)
+      base.remote[f] = remoteKey(f, item, ctx)
+      out[f] = 'unsent'
     } else if (s === 'take' || s === 'same') {
       base.local[f] = localKey(f, now, ctx, item)
       base.remote[f] = remoteKey(f, item, ctx)
@@ -707,9 +719,11 @@ export const sendLists = (task: Doc, ctx: SyncContext, item: Doc) => ({ logins: 
 
 /**
  * A custom field's value as Send writes it: an option the field has (matched by name), a date, or text.
- * `null` clears it; `{ none: 'no-option' }` when the field has no option for the task's value.
+ * `null` clears it; `{ none: 'no-option' }` when the field has no option for the task's value; `{ none: 'cut' }`
+ * for text main would refuse (longer than FIELD_TEXT_MAX, more than one line, or hidden characters), so it is
+ * held and said, never cut short.
  */
-export function customToSend(f: CustomField, task: Doc, ctx: SyncContext): { fieldId: number; value: string | number | null } | { none: FieldNote } {
+export function customToSend(f: CustomField, task: Doc, ctx: SyncContext): { fieldId: number; value: string | number | null } | { none: FieldNote | 'cut' } {
   const def = ctx.defs[f]
   if (!def) return { none: noDef(f, ctx) }
   const v = localCustom(f, task, ctx)
@@ -719,6 +733,8 @@ export function customToSend(f: CustomField, task: Doc, ctx: SyncContext): { fie
     return option ? { fieldId: def.id, value: option } : { none: 'no-option' }
   }
   if (def.type === 'number') return Number.isFinite(Number(v)) ? { fieldId: def.id, value: Number(v) } : { none: 'no-option' }
+  if (v === '') return { fieldId: def.id, value: null }
+  if (v.length > FIELD_TEXT_MAX || /[\r\n]/.test(v) || hidesCharacters(v)) return { none: 'cut' }
   return { fieldId: def.id, value: v }
 }
 

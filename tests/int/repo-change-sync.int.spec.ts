@@ -184,6 +184,29 @@ describe('changing a connection’s repositories', () => {
     expect(repoOut(saved.json, 'studio/not-there').sync).toMatchObject({ unread: false, lastSyncedAt: null, error: { kind: 'not_found' } })
   })
 
+  it('a create marker committed after the connection was read, before the repo change wrote, is kept', async () => {
+    const broker = new FakeGithubBroker()
+    broker.addRepo('studio/stay', 741, [])
+    const { project, id } = await connect(broker, 'repo-gap', [{ fullName: 'studio/stay', repoId: 741 }])
+    const task = (await payload.create({ collection: 'tasks', data: { project: project.id, title: 'Local' }, depth: 0 } as never)) as unknown as Doc
+    const marker = { task: task.id, repo: 'studio/stay', at: at(3) }
+    const E = await import('@/tasks/sync/engine')
+    // A Create commits its marker in the gap: after setRepos read the connection, before its transaction began.
+    const db = payload.db as unknown as { beginTransaction: (...a: unknown[]) => Promise<unknown> }
+    const begin = db.beginTransaction
+    db.beginTransaction = async (...a: unknown[]) => {
+      db.beginTransaction = begin
+      await payload.update({ collection: 'task-connections', id, data: { pendingCreates: [marker] }, depth: 0, overrideAccess: true } as never)
+      return begin.apply(payload.db, a)
+    }
+    try {
+      await E.setRepos(payload, id, [{ fullName: 'studio/stay', repoId: 741 }, { fullName: 'studio/more', repoId: 742 }])
+    } finally {
+      db.beginTransaction = begin
+    }
+    expect((await all('task-connections', { id: { equals: id } }))[0]!.pendingCreates).toEqual([marker])
+  })
+
   it('a removed repo’s creates left to finish are dropped, so no pass asks GitHub for them again', async () => {
     const broker = new FakeGithubBroker()
     broker.addRepo('studio/keep', 731, [])
