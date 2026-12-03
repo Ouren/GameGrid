@@ -240,7 +240,7 @@ function readAfterSave(saved: string, doc: AddedAnswer): Msg {
  * Bring issues in as tasks: a count and a preview first, always (contract §4.5). `request` is the import
  * offer's click: it chooses the repo, open and closed issues (what the offer counted) and shows the preview.
  */
-function ImportIssues({ conn, request, onImported }: { conn: TaskConnection; request: { repo: string; seq: number } | null; onImported: () => void }) {
+function ImportIssues({ conn, request, onImported, onRequestDone }: { conn: TaskConnection; request: { repo: string; seq: number } | null; onImported: () => void; onRequestDone: () => void }) {
   const [repo, setRepo] = useState('')
   const [state, setState] = useState<'open' | 'closed' | 'all'>('open')
   const [labels, setLabels] = useState('')
@@ -269,6 +269,14 @@ function ImportIssues({ conn, request, onImported }: { conn: TaskConnection; req
   const changed = () => setPreview(null)
   const previewButton = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLFieldSetElement>(null)
+  // The offer's click moves the focus to Preview once its preview has loaded (a loading button can't take it).
+  const focusPreview = useRef(false)
+  useEffect(() => {
+    if (!busy && focusPreview.current) {
+      focusPreview.current = false
+      previewButton.current?.focus()
+    }
+  }, [busy])
   // The offer's click: its filter, then the preview, with the focus on the import.
   const seq = request?.seq
   useEffect(() => {
@@ -280,8 +288,10 @@ function ImportIssues({ conn, request, onImported }: { conn: TaskConnection; req
       setLabels('')
       setMilestone('')
       box.current?.scrollIntoView({ block: 'nearest' })
-      previewButton.current?.focus()
+      focusPreview.current = true
       void run(true, chosen)
+      // Done with: mounting the import again never runs it again.
+      onRequestDone()
     }, 0)
     return () => clearTimeout(t)
     // Only a new click runs it, never a re-render.
@@ -412,6 +422,8 @@ function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onC
     const r = await apiSend<{ connection: TaskConnection; result: SyncAnswer }>(`/runtime/task-connections/${conn.id}/sync`, 'POST', undefined, 'Could not sync.')
     setSyncing(false)
     if (!r.ok) return setMsg({ text: r.error, bad: true })
+    // A sync that read: the offer counts every repo again, not only those the last save added.
+    if (r.doc.result?.state === 'idle') setAdded([])
     onChange(r.doc.connection)
     // A read that worked changes what the sign-in says (a "sign in again" clears): the card and this part follow.
     void refreshGithubStatus()
@@ -529,7 +541,7 @@ function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onC
       </Group>
       <Message msg={msg} testId="tgh-msg" />
       <LoginMatches conn={conn} onSaved={onChange} />
-      {conn.repos.length ? <ImportIssues conn={conn} request={importRequest} onImported={() => (setAdded([]), void reload())} /> : null}
+      {conn.repos.length ? <ImportIssues conn={conn} request={importRequest} onRequestDone={() => setImportRequest(null)} onImported={() => (setAdded([]), void reload())} /> : null}
       {confirming ? (
         <Group gap="xs" role="group" aria-label="Disconnect GitHub?" onKeyDown={escapeCancels(() => setConfirming(false))}>
           <Text size="sm">Disconnect this project from GitHub? Every linked task stays, as a local task. Nothing changes on GitHub.</Text>

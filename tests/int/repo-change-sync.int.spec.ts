@@ -124,16 +124,64 @@ describe('changing a connection’s repositories', () => {
     expect(works).toMatchObject({ unread: false, error: null })
     expect(works.lastSyncedAt).toEqual(expect.any(String))
 
-    // Nothing changed on GitHub: the read still counts, and its time moves on.
+    // Read again (since is inclusive, so the newest issue comes back): the ETag is kept from here.
     await new Promise((r) => setTimeout(r, 5))
     const second = await syncNow(id)
-    expect(repoOut(second.json, 'studio/works').sync.lastSyncedAt > works.lastSyncedAt).toBe(true)
+    const afterSecond = repoOut(second.json, 'studio/works').sync.lastSyncedAt as string
+    expect(afterSecond > works.lastSyncedAt).toBe(true)
+    const etag = () => ((all('task-connections', { id: { equals: id } }) as Promise<Doc[]>).then((d) => (d[0]!.cursor as Record<string, { etag?: string }>)['studio/works']?.etag))
+    const kept = await etag()
+    expect(kept).toEqual(expect.any(String))
+    // Nothing changed on GitHub: a real 304. The read still counts, its time moves on, and the ETag stays.
+    const statuses: number[] = []
+    const request = broker.request.bind(broker)
+    broker.request = async (r) => {
+      const res = await request(r)
+      if (r.path.startsWith('/repos/studio/works/issues')) statuses.push(res.status)
+      return res
+    }
+    await new Promise((r) => setTimeout(r, 5))
+    const third = await syncNow(id)
+    expect(statuses).toEqual([304])
+    expect(repoOut(third.json, 'studio/works').sync.lastSyncedAt > afterSecond).toBe(true)
+    expect(await etag()).toBe(kept)
 
     // A repo added while GameGrid can't read GitHub stays unread, and says so.
     RT.setTaskSyncRuntime(undefined)
     const saved = await patch(id, { repos: [{ fullName: 'studio/works', repoId: 711 }, { fullName: 'studio/gone', repoId: 712 }, { fullName: 'studio/later', repoId: 713 }] })
     expect(saved.json.sync).toBeNull()
     expect(repoOut(saved.json, 'studio/later').sync).toEqual({ unread: true, lastSyncedAt: null, error: null })
+  })
+
+  it('a save that adds a repo while the scheduler runs reads it through the same queue as Sync now', async () => {
+    const broker = new FakeGithubBroker()
+    broker.addRepo('studio/one', 751, [])
+    broker.addRepo('studio/two', 752, [{ number: 1, title: 'Queued', updated_at: at(1) }])
+    const { id } = await connect(broker, 'repo-sched', [{ fullName: 'studio/one', repoId: 751 }])
+    const S = await import('@/tasks/sync/scheduler')
+    const provider = P.createGithubProvider({ broker })
+    const scheduler = S.createTaskSyncScheduler({ payload, provider, accounts: () => broker.accounts(), schedule: () => () => undefined })
+    const syncNow = scheduler.syncNow.bind(scheduler)
+    let queued = 0
+    scheduler.syncNow = (cid: number) => (queued++, syncNow(cid))
+    RT.setTaskSyncRuntime({ provider, accounts: () => broker.accounts(), scheduler })
+    const saved = await patch(id, { repos: [{ fullName: 'studio/one', repoId: 751 }, { fullName: 'studio/two', repoId: 752 }] })
+    expect(saved.status).toBe(200)
+    expect(queued).toBe(1)
+    expect(saved.json.sync).toMatchObject({ state: 'idle' })
+    expect(repoOut(saved.json, 'studio/two').sync).toMatchObject({ unread: false, error: null })
+    expect(saved.json.connection.importable).toEqual({ count: 1, capped: false, byRepo: { 'studio/two': 1 } })
+  })
+
+  it('a save that adds a repo GitHub doesn’t have still saves, and that repo’s line says why it wasn’t read', async () => {
+    const broker = new FakeGithubBroker()
+    broker.addRepo('studio/here', 761, [])
+    const { id } = await connect(broker, 'repo-missing', [{ fullName: 'studio/here', repoId: 761 }])
+    const saved = await patch(id, { repos: [{ fullName: 'studio/here', repoId: 761 }, { fullName: 'studio/not-there', repoId: 762 }] })
+    expect(saved.status).toBe(200)
+    expect(saved.json.added).toEqual(['studio/not-there'])
+    expect((await all('task-connections', { id: { equals: id } }))[0]!.repos).toEqual(expect.arrayContaining([expect.objectContaining({ fullName: 'studio/not-there' })]))
+    expect(repoOut(saved.json, 'studio/not-there').sync).toMatchObject({ unread: false, lastSyncedAt: null, error: { kind: 'not_found' } })
   })
 
   it('a removed repo’s creates left to finish are dropped, so no pass asks GitHub for them again', async () => {

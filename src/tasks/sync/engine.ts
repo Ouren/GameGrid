@@ -689,7 +689,8 @@ async function renameRepo(payload: Payload, connectionId: number, from: string, 
     const cursors = { ...cursorOf(current) }
     const kept = cursors[from]
     delete cursors[from]
-    if (kept) cursors[to] = { etag: kept.etag, since: kept.since }
+    // The read time goes with it (the repo was read under its old name); an error doesn't.
+    if (kept) cursors[to] = { etag: kept.etag, since: kept.since, ...(kept.readAt ? { readAt: kept.readAt } : {}) }
     await payload.update({ collection: COLLECTIONS.connections as never, id: connectionId, data: { repos, cursor: cursors } as never, req, depth: 0 })
     await payload.update({ collection: COLLECTIONS.items as never, where: { and: [{ connection: { equals: connectionId } }, { repo: { equals: from } }] } as never, data: { repo: to } as never, req, depth: 0 })
   })
@@ -940,9 +941,12 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
     for (const old of reposOf(conn)) if (!keep.has(old.fullName)) unlinked += await dropLinksAndMirror(payload, req, conn, old.fullName, profileId)
     const removed = reposOf(conn).filter((r) => !keep.has(r.fullName)).map((r) => r.repoId)
     if (removed.length) await dropMilestoneEntries(payload, req, conn, removed)
-    const cursors = Object.fromEntries(Object.entries(cursorOf(conn)).filter(([k]) => keep.has(k)))
+    // The cursor and the create markers from the connection as it is now, inside this transaction: a Create
+    // that committed a marker since `conn` was read keeps it (a lost marker could mean a duplicate issue).
+    const fresh = (await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)) ?? conn
+    const cursors = Object.fromEntries(Object.entries(cursorOf(fresh)).filter(([k]) => keep.has(k)))
     const kept = new Set(repos.map((r) => r.fullName.toLowerCase()))
-    const pendingCreates = pendingCreatesOf(conn).filter((p) => kept.has(String(p.repo).toLowerCase()))
+    const pendingCreates = pendingCreatesOf(fresh).filter((p) => kept.has(String(p.repo).toLowerCase()))
     const had = new Set(reposOf(conn).map((r) => r.fullName))
     const added = repos.filter((r) => !had.has(r.fullName)).map((r) => r.fullName)
     await payload.update({
