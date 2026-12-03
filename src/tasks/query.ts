@@ -1,6 +1,7 @@
 /**
  * Task queries in SQL (contract §2-3, decision F): the task filter compiled to one WHERE clause,
- * keyset paging, group counts, my tasks and milestone progress. The database filters and sorts; only
+ * keyset paging, group counts, quick counts, my tasks and milestone progress. A query covers one
+ * project or all of them (My tasks). The database filters and sorts; only
  * ids, sort keys and small group columns of the matches come back, never 20k full rows. Results must equal the reference
  * evaluator in taskFilter.ts (tests compare them on a random corpus). Server only.
  */
@@ -9,7 +10,7 @@ import type { SQL } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { pause, rowReader } from '../lib/pagedRows'
-import { DUE_SOON_DAYS, MAX_QUERY_LIMIT, MY_TASKS_PER_BUCKET, TASK_COUNT_CAP, TASK_GROUPS, TASK_SORTS, type TaskGroupBy, type TaskSort } from './constants'
+import { DUE_SOON_DAYS, MAX_QUERY_LIMIT, MY_TASKS_PER_BUCKET, NEXT_DAYS, TASK_COUNT_CAP, TASK_GROUPS, TASK_SORTS, TASK_WHEN_KEYS, type TaskGroupBy, type TaskSort } from './constants'
 import { addDays } from './dates'
 import { filterHasTextScan, filterIsTitleOnly, isTitleOnlyText } from './taskFilter'
 import type { TaskFacts, TaskFilterClause, TaskFilterContext, TaskFilterGroup } from './taskFilter'
@@ -20,6 +21,7 @@ const T = {
   rels: sql.raw('tasks_rels'),
   milestones: sql.raw('milestones'),
   versions: sql.raw('versions'),
+  projects: sql.raw('projects'),
   /** FTS5 trigram over (title, description_text), rowid = tasks.id, kept in step by File IO's triggers. */
   fts: sql.raw('tasks_fts'),
 }
@@ -74,7 +76,9 @@ function positive(c: TaskFilterClause, ctx: TaskFilterContext): SQL {
     case 'due':
       if (c.value === 'none') return sql`t.due_date IS NULL`
       if (c.value === 'overdue') return sql`coalesce(t.due_date < ${ctx.today} AND t.status NOT IN ('done', 'cancelled'), 0)`
+      if (c.value === 'today') return sql`coalesce(t.due_date = ${ctx.today}, 0)`
       if (c.value === 'this-week') return sql`coalesce(t.due_date >= ${ctx.today} AND t.due_date <= ${addDays(ctx.today, DUE_SOON_DAYS)}, 0)`
+      if (c.value === 'next-7-days') return sql`coalesce(t.due_date > ${ctx.today} AND t.due_date <= ${addDays(ctx.today, NEXT_DAYS)}, 0)`
       return sql`coalesce(t.due_date = ${c.value}, 0)`
     case 'linked': {
       const [kind, id] = c.value.split(':')
@@ -110,6 +114,7 @@ const SORT_EXPR: Record<TaskSort, SQL> = {
   priority: sql`CASE coalesce(t.priority, 'none') WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END`,
   due: sql`coalesce(t.due_date, '9999-12-31~')`,
   milestone: sql`coalesce((SELECT m.title_key FROM ${T.milestones} m WHERE m.id = t.milestone_id), '~~~~')`,
+  project: sql`coalesce((SELECT lower(p.name) FROM ${T.projects} p WHERE p.id = t.project_id), '')`,
   updated: sql`t.updated_at`,
   created: sql`t.created_at`,
   id: sql`t.id`,
@@ -138,7 +143,8 @@ export function decodeCursor(s: string): TaskCursor | null {
 
 
 export interface TaskQuery {
-  project: number
+  /** One project, or null for every project (My tasks). */
+  project: number | null
   filter: TaskFilterGroup
   ctx: TaskFilterContext
   sort?: TaskSort
@@ -150,6 +156,8 @@ export interface TaskQuery {
 
 export interface TaskRowOut {
   id: number
+  project: number
+  projectName: string
   /** The lasting number shown as GGT-<ref>. */
   ref: number | null
   title: string
@@ -166,12 +174,21 @@ export interface TaskRowOut {
 }
 
 export interface TaskGroupCount {
-  /** The status or priority value, or the profile, milestone or label id; null for "none". */
+  /** The status, priority or When value, or the profile, milestone, label or project id; null for "none". */
   key: string | number | null
   count: number
 }
 
-const where = (q: Pick<TaskQuery, 'project' | 'filter' | 'ctx'>) => sql`t.project_id = ${q.project} AND ${compileTaskFilter(q.filter, q.ctx)}`
+const where = (q: Pick<TaskQuery, 'project' | 'filter' | 'ctx'>) =>
+  q.project === null ? compileTaskFilter(q.filter, q.ctx) : sql`t.project_id = ${q.project} AND ${compileTaskFilter(q.filter, q.ctx)}`
+
+/** My tasks' When group as SQL (the reference is taskWhen in taskFilter.ts). */
+const whenExpr = (today: string): SQL => sql`CASE
+  WHEN t.due_date IS NULL THEN 'none'
+  WHEN t.due_date < ${today} THEN CASE WHEN t.status IN ('done', 'cancelled') THEN 'earlier' ELSE 'overdue' END
+  WHEN t.due_date = ${today} THEN 'today'
+  WHEN t.due_date <= ${addDays(today, NEXT_DAYS)} THEN 'next-7-days'
+  ELSE 'later' END`
 
 type RelRow = { parent_id: number; path: string; profiles_id: number | null; task_labels_id: number | null }
 
@@ -180,8 +197,9 @@ async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
   if (!ids.length) return []
   const db = rowReader(payload)
   const list = sql.join(ids.map((i) => sql`${i}`), sql`, `)
-  const rows = await db.all<{ id: number; ref: number | null; title: string; status: string; priority: string | null; due_date: string | null; milestone_id: number | null; asset_id: number | null; version_id: number | null; updated_at: string }>(
-    sql`SELECT id, ref, title, status, priority, due_date, milestone_id, asset_id, version_id, updated_at FROM ${T.tasks} WHERE id IN (${list})`,
+  const rows = await db.all<{ id: number; project_id: number; project_name: string | null; ref: number | null; title: string; status: string; priority: string | null; due_date: string | null; milestone_id: number | null; asset_id: number | null; version_id: number | null; updated_at: string }>(
+    sql`SELECT t.id, t.project_id, p.name AS project_name, t.ref, t.title, t.status, t.priority, t.due_date, t.milestone_id, t.asset_id, t.version_id, t.updated_at
+        FROM ${T.tasks} t LEFT JOIN ${T.projects} p ON p.id = t.project_id WHERE t.id IN (${list})`,
   )
   await pause()
   const rels = await db.all<RelRow>(
@@ -205,6 +223,8 @@ async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
     return [
       {
         id,
+        project: Number(r.project_id),
+        projectName: r.project_name ?? '',
         ref: r.ref === null ? null : Number(r.ref),
         title: r.title,
         status: r.status,
@@ -223,10 +243,19 @@ async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
 }
 
 /** GROUP BY counts over the tasks a predicate selects. A task with two assignees (or labels) counts in both. */
-async function groupCountsWhere(payload: Payload, w: SQL, by: TaskGroupBy): Promise<TaskGroupCount[]> {
+async function groupCountsWhere(payload: Payload, w: SQL, by: TaskGroupBy, today: string): Promise<TaskGroupCount[]> {
   const db = rowReader(payload)
   let rows: { k: string | number | null; n: number }[]
-  if (by === 'status') rows = await db.all(sql`SELECT t.status AS k, count(*) AS n FROM ${T.tasks} t WHERE ${w} GROUP BY k ORDER BY k`)
+  if (by === 'when') {
+    const found = await db.all<{ k: string; n: number }>(sql`SELECT ${whenExpr(today)} AS k, count(*) AS n FROM ${T.tasks} t WHERE ${w} GROUP BY k`)
+    // In TASK_WHEN_KEYS order, not alphabetical.
+    return TASK_WHEN_KEYS.flatMap((key) => {
+      const hit = found.find((r) => r.k === key)
+      return hit ? [{ key, count: Number(hit.n) }] : []
+    })
+  }
+  if (by === 'project') rows = await db.all(sql`SELECT t.project_id AS k, count(*) AS n FROM ${T.tasks} t WHERE ${w} GROUP BY k ORDER BY k`)
+  else if (by === 'status') rows = await db.all(sql`SELECT t.status AS k, count(*) AS n FROM ${T.tasks} t WHERE ${w} GROUP BY k ORDER BY k`)
   else if (by === 'priority') rows = await db.all(sql`SELECT coalesce(t.priority, 'none') AS k, count(*) AS n FROM ${T.tasks} t WHERE ${w} GROUP BY k ORDER BY k`)
   else if (by === 'milestone') rows = await db.all(sql`SELECT t.milestone_id AS k, count(*) AS n FROM ${T.tasks} t WHERE ${w} GROUP BY k ORDER BY k`)
   else {
@@ -240,7 +269,28 @@ async function groupCountsWhere(payload: Payload, w: SQL, by: TaskGroupBy): Prom
 
 /** Exact counts per group over the filtered tasks (no cap). */
 export async function groupCounts(payload: Payload, q: Pick<TaskQuery, 'project' | 'filter' | 'ctx'>, by: TaskGroupBy): Promise<TaskGroupCount[]> {
-  return groupCountsWhere(payload, where(q), by)
+  return groupCountsWhere(payload, where(q), by, q.ctx.today)
+}
+
+/** The chips over My tasks: what each quick filter would show, within the same scope and filter. */
+export interface TaskQuickCounts {
+  overdue: number
+  today: number
+  next7Days: number
+  inProgress: number
+  inReview: number
+  blocked: number
+}
+
+async function quickCountsWhere(payload: Payload, w: SQL, today: string): Promise<TaskQuickCounts> {
+  const due = (value: 'overdue' | 'today' | 'next-7-days') => compileTaskFilter({ mode: 'all', clauses: [{ field: 'due', op: 'is', value }] }, { today, me: null })
+  const [r] = await rowReader(payload).all<Record<string, number | null>>(
+    sql`SELECT sum(${due('overdue')}) AS overdue, sum(${due('today')}) AS today, sum(${due('next-7-days')}) AS next7,
+        sum(t.status = 'in-progress') AS progress, sum(t.status = 'in-review') AS review, sum(t.status = 'blocked') AS blocked
+        FROM ${T.tasks} t WHERE ${w}`,
+  )
+  const n = (k: string) => Number(r?.[k] ?? 0)
+  return { overdue: n('overdue'), today: n('today'), next7Days: n('next7'), inProgress: n('progress'), inReview: n('review'), blocked: n('blocked') }
 }
 
 export interface TaskQueryResult {
@@ -253,6 +303,8 @@ export interface TaskQueryResult {
   /** A 1-2 character text filter searched titles only ("type 3+ letters to search descriptions"). */
   titleOnly: boolean
   groups?: TaskGroupCount[]
+  /** With `quick`: the chips' counts (lower bounds when `capped`). */
+  quick?: TaskQuickCounts
 }
 
 /**
@@ -262,7 +314,7 @@ export interface TaskQueryResult {
  * (contract, speed fixes 2): past the cap the reply says `capped`, and the counts are lower bounds.
  * The page itself is always exact.
  */
-export async function queryTasks(payload: Payload, q: TaskQuery & { countCap?: number }): Promise<TaskQueryResult> {
+export async function queryTasks(payload: Payload, q: TaskQuery & { countCap?: number; quick?: boolean }): Promise<TaskQueryResult> {
   const sort = q.sort ?? 'updated'
   const desc = q.desc ?? sort === 'updated'
   const limit = Math.min(Math.max(1, Math.floor(q.limit ?? 50)), MAX_QUERY_LIMIT)
@@ -302,7 +354,12 @@ export async function queryTasks(payload: Payload, q: TaskQuery & { countCap?: n
   await pause()
   let groups: TaskGroupCount[] | undefined
   if (q.group) {
-    groups = await groupCountsWhere(payload, counted, q.group)
+    groups = await groupCountsWhere(payload, counted, q.group, q.ctx.today)
+    await pause()
+  }
+  let quick: TaskQuickCounts | undefined
+  if (q.quick) {
+    quick = await quickCountsWhere(payload, counted, q.ctx.today)
     await pause()
   }
   const rows = await hydrate(payload, shown.map((r) => r.id))
@@ -313,6 +370,7 @@ export async function queryTasks(payload: Payload, q: TaskQuery & { countCap?: n
     capped,
     titleOnly: filterIsTitleOnly(q.filter),
     ...(groups ? { groups } : {}),
+    ...(quick ? { quick } : {}),
   }
 }
 

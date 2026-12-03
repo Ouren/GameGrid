@@ -23,11 +23,14 @@ async function projectParam(payload: Payload, raw: string | null): Promise<numbe
   return Number(raw)
 }
 
-/** GET /runtime/tasks/query?project=&filter=<json>&group=&sort=[-]key&cursor=&limit= */
+/** GET /runtime/tasks/query?project=<id>|all&filter=<json>&group=&sort=[-]key&cursor=&limit=&quick=1 */
 export function handleQueryTasks(payload: Payload, req: Request): Promise<Response> {
   return queryError('tasks', async () => {
     const q = query(req)
-    const project = await projectParam(payload, q.get('project'))
+    // `all`: every project (My tasks); the project's name comes on each row.
+    const project = q.get('project') === 'all' ? null : await projectParam(payload, q.get('project'))
+    const quick = q.get('quick')
+    if (quick !== null && quick !== '1') throw new HttpError('quick must be 1')
     let filter
     try {
       filter = parseTaskFilter(q.get('filter') ? JSON.parse(q.get('filter') as string) : { mode: 'all', clauses: [] })
@@ -57,6 +60,7 @@ export function handleQueryTasks(payload: Payload, req: Request): Promise<Respon
       cursor,
       limit: Number(rawLimit),
       group: group as TaskGroupBy | undefined,
+      quick: quick === '1',
     })
     return json(result)
   })
