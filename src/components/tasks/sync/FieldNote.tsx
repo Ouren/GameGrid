@@ -2,7 +2,7 @@
 
 import React from 'react'
 
-import { localNoteText } from './syncView'
+import { LABEL_STAYS_TEXT, localNoteText } from './syncView'
 import type { FieldSync } from './syncView'
 
 /**
@@ -11,7 +11,24 @@ import type { FieldSync } from './syncView'
  * too, or "Stays in GameGrid" for data that never goes there. Words always carry the meaning; the tint
  * only supports them.
  */
-export function FieldNote({ field, label, sync, onUndo, onKeepMine, onUseTheirs }: { field: string; label: string; sync: FieldSync | undefined; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
+export function FieldNote(props: { field: string; label: string; sync: FieldSync | undefined; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
+  const stays = props.sync?.labelStays ? (
+    <p className="gg-fnote" data-testid={`note-${props.field}-label`}>
+      {LABEL_STAYS_TEXT}
+    </p>
+  ) : null
+  const main = <FieldState {...props} />
+  return stays ? (
+    <>
+      {main}
+      {stays}
+    </>
+  ) : (
+    main
+  )
+}
+
+function FieldState({ field, label, sync, onUndo, onKeepMine, onUseTheirs }: { field: string; label: string; sync: FieldSync | undefined; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
   if (!sync || sync.state === 'same') return null
   if (sync.state === 'local') {
     return (

@@ -7,6 +7,7 @@ import { Hint } from './PageHeader'
 import { useModalPause } from './runtimeActivity'
 import { LINKS_CHANGED, repoCardId } from './sourceLinks'
 import { Tip } from './Tip'
+import { TrackerMark } from './TrackerMark'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
 /** How often the list is reloaded while a scan can still add to it. */
@@ -165,7 +166,7 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
           </Badge>
         ) : null}
         {repo.githubRepo ? (
-          <Badge variant="light" color="green" aria-label={`Linked to GitHub repository ${repo.githubRepo}`}>
+          <Badge variant="light" color="green" leftSection={<TrackerMark size={12} />} aria-label={`Linked to GitHub repository ${repo.githubRepo}`}>
             GitHub: {repo.githubRepo}
           </Badge>
         ) : (

@@ -52,7 +52,7 @@ Standing rules:
   - `dueDate` is a real date;
   - the description passes `noteBody`.
 - **`taskFilterSchema`** is a sibling of `filterSchema`, with the same clause and group shape, operators and limits.
-  - Fields: `status`, `assignee` (a profile id, or `me`), `priority`, `label`, `milestone`, `due` (`overdue|this-week|none` when exact, otherwise a date), `linked` (`asset:<id>|version:<id>|file:<id>`) and `text` (title and description text).
+  - Fields: `status`, `assignee` (a profile id, or `me`), `priority`, `label`, `milestone`, `due` (`overdue|today|this-week|next-7-days|none` when exact, otherwise a date), `linked` (`asset:<id>|version:<id>|file:<id>`) and `text` (title and description text).
   - The evaluator reads facts in batches; nothing is fetched per task.
 - **`myTasks(profile)`** returns `open`, `dueSoon` (≤7 days), `overdue` and `blocked`, as counts plus the first 20 tasks of each.
 - **Task-events:** a hook on task updates records changed fields only. Rich-text changes are recorded as a single "description edited" entry, without the content.

@@ -42,6 +42,8 @@ describe('taskFilterSchema', () => {
     expect(ok('label', 'is', 'none')).toBe(true)
     expect(ok('milestone', 'is', '0')).toBe(false)
     expect(ok('due', 'is', 'overdue')).toBe(true)
+    expect(ok('due', 'is', 'today')).toBe(true)
+    expect(ok('due', 'is-not', 'next-7-days')).toBe(true)
     expect(ok('due', 'is', '2026-02-29')).toBe(false)
     expect(ok('due', 'is', '2028-02-29')).toBe(true)
     expect(ok('linked', 'is', 'file:3')).toBe(true)
@@ -130,7 +132,7 @@ describe('SQL compile vs reference evaluator', () => {
         value = r.pick(['none', String(r.pick(milestones))])
         break
       case 'due':
-        value = r.pick(['overdue', 'this-week', 'none', TODAY, '2026-06-21', '2026-06-22'])
+        value = r.pick(['overdue', 'today', 'this-week', 'next-7-days', 'none', TODAY, '2026-06-21', '2026-06-22'])
         break
       case 'linked':
         value = r.pick([`asset:${r.pick(assets)}`, `version:${r.pick(versions)}`, `file:${r.pick(files)}`])
@@ -176,7 +178,9 @@ describe('SQL compile vs reference evaluator', () => {
         const want = new Map<string | number | null, number>()
         const bump = (k: string | number | null) => want.set(k, (want.get(k) ?? 0) + 1)
         for (const t of shown) {
-          if (by === 'status') bump(t.status)
+          if (by === 'when') bump(F.taskWhen(t, TODAY))
+          else if (by === 'project') bump(project)
+          else if (by === 'status') bump(t.status)
           else if (by === 'priority') bump(t.priority)
           else if (by === 'milestone') bump(t.milestone)
           else {
@@ -304,5 +308,116 @@ describe('SQL compile vs reference evaluator', () => {
     expect(Q.decodeCursor(Buffer.from('[1]').toString('base64url'))).toBeNull()
     expect(Q.decodeCursor(Buffer.from('[{"a":1},2]').toString('base64url'))).toBeNull()
     expect(Q.decodeCursor(Q.encodeCursor({ v: 'x', id: 3 }))).toEqual({ v: 'x', id: 3 })
+  })
+})
+
+describe('My tasks: every project, When groups and quick counts', () => {
+  const TODAY = '2026-12-02'
+  let me: number
+  let other: number
+  let gone: number
+  const projects: { id: number; name: string }[] = []
+  const ids: Record<string, number> = {}
+
+  beforeAll(async () => {
+    const stamp = Date.now()
+    for (const name of [`Game ${stamp}`, `Prototype ${stamp}`]) {
+      const p = (await payload.create({ collection: 'projects', data: { name } })) as unknown as { id: number }
+      projects.push({ id: Number(p.id), name })
+    }
+    me = Number((await payload.create({ collection: 'profiles', data: { name: `mine me ${stamp}` } })).id)
+    other = Number((await payload.create({ collection: 'profiles', data: { name: `mine other ${stamp}` } })).id)
+    gone = Number((await payload.create({ collection: 'profiles', data: { name: `mine gone ${stamp}` } })).id)
+    const rows: [string, number, string, string | null, number[]][] = [
+      ['camera', 0, 'in-progress', '2026-11-28', [me]],
+      ['harbour', 1, 'blocked', '2026-12-01', [me, other]],
+      ['cliffs', 0, 'in-review', TODAY, [me]],
+      ['dodge', 0, 'todo', '2026-12-03', [me]],
+      ['level3', 1, 'todo', '2026-12-09', [me]],
+      ['rebind', 0, 'backlog', '2026-12-10', [me]],
+      ['jump', 1, 'backlog', null, [me]],
+      ['shipped', 0, 'done', '2026-11-20', [me]],
+      ['someone', 0, 'todo', TODAY, [other]],
+      ['theirs', 1, 'in-progress', '2026-11-30', [gone]],
+    ]
+    for (const [title, p, status, dueDate, assignees] of rows) {
+      ids[title] = Number((await payload.create({ collection: 'tasks', data: { project: projects[p]!.id, title, status, dueDate, assignees } as never })).id)
+    }
+  }, 60_000)
+
+  const mine = { mode: 'all' as const, clauses: [{ field: 'assignee' as const, op: 'is' as const, value: 'me' }] }
+  /** Only this block's projects: other blocks' tasks share the database. */
+  const ours = <R extends { project: number }>(rows: R[]): R[] => rows.filter((r) => projects.some((p) => p.id === r.project))
+
+  it('reads every project with the project on each row, or one project when narrowed', async () => {
+    const all = await Q.queryTasks(payload, { project: null, filter: mine, ctx: { today: TODAY, me }, sort: 'due', limit: 200 })
+    const got = ours(all.rows)
+    expect(got.map((r) => r.title)).toEqual(['shipped', 'camera', 'harbour', 'cliffs', 'dodge', 'level3', 'rebind', 'jump'])
+    expect(got.find((r) => r.title === 'level3')).toMatchObject({ project: projects[1]!.id, projectName: projects[1]!.name })
+    const one = await Q.queryTasks(payload, { project: projects[1]!.id, filter: mine, ctx: { today: TODAY, me }, sort: 'id', limit: 200 })
+    expect(one.rows.map((r) => r.title)).toEqual(['harbour', 'level3', 'jump'])
+    expect(one.total).toBe(3)
+  })
+
+  it('groups by When once per task, in the fixed order', async () => {
+    const q = { project: projects[0]!.id, filter: mine, ctx: { today: TODAY, me } }
+    expect(await Q.groupCounts(payload, q, 'when')).toEqual([
+      { key: 'overdue', count: 1 },
+      { key: 'today', count: 1 },
+      { key: 'next-7-days', count: 1 },
+      { key: 'later', count: 1 },
+      { key: 'earlier', count: 1 },
+    ])
+    const both = await Q.groupCounts(payload, { ...q, project: projects[1]!.id }, 'when')
+    // Dec 9 is today + 7: still the next 7 days, as in the design.
+    expect(both).toEqual([
+      { key: 'overdue', count: 1 },
+      { key: 'next-7-days', count: 1 },
+      { key: 'none', count: 1 },
+    ])
+    expect(F.taskWhen({ dueDate: '2026-12-10', status: 'todo' }, TODAY)).toBe('later')
+    expect(F.taskWhen({ dueDate: '2026-11-01', status: 'cancelled' }, TODAY)).toBe('earlier')
+    const byProject = await Q.groupCounts(payload, { ...q, project: projects[1]!.id }, 'project')
+    expect(byProject).toEqual([{ key: projects[1]!.id, count: 3 }])
+  })
+
+  it('counts the quick chips as the filter each one adds would show', async () => {
+    for (const project of projects.map((p) => p.id)) {
+      const ctx = { today: TODAY, me }
+      const page = await Q.queryTasks(payload, { project, filter: mine, ctx, limit: 1, quick: true })
+      const count = async (clause: { field: 'due' | 'status'; value: string }) =>
+        (await Q.queryTasks(payload, { project, filter: { mode: 'all', clauses: [...mine.clauses, { ...clause, op: 'is' }] }, ctx, limit: 1 })).total
+      expect(page.quick).toEqual({
+        overdue: await count({ field: 'due', value: 'overdue' }),
+        today: await count({ field: 'due', value: 'today' }),
+        next7Days: await count({ field: 'due', value: 'next-7-days' }),
+        inProgress: await count({ field: 'status', value: 'in-progress' }),
+        inReview: await count({ field: 'status', value: 'in-review' }),
+        blocked: await count({ field: 'status', value: 'blocked' }),
+      })
+    }
+    const g = await Q.queryTasks(payload, { project: projects[0]!.id, filter: mine, ctx: { today: TODAY, me }, limit: 1, quick: true })
+    expect(g.quick).toEqual({ overdue: 1, today: 1, next7Days: 1, inProgress: 1, inReview: 1, blocked: 0 })
+    expect((await Q.queryTasks(payload, { project: projects[0]!.id, filter: mine, ctx: { today: TODAY, me }, limit: 1 })).quick).toBeUndefined()
+  })
+
+  it('sorts by project name across projects', async () => {
+    const page = await Q.queryTasks(payload, { project: null, filter: mine, ctx: { today: TODAY, me }, sort: 'project', limit: 200 })
+    const names = ours(page.rows).map((r) => r.projectName)
+    expect(names).toEqual([...names].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())))
+  })
+
+  it('never matches a deleted profile', async () => {
+    const { removeProfile } = await import('@/profiles/remove')
+    const before = await Q.queryTasks(payload, { project: null, filter: { mode: 'all', clauses: [{ field: 'assignee', op: 'is', value: String(gone) }] }, ctx: { today: TODAY, me }, limit: 200 })
+    expect(before.rows.map((r) => r.id)).toEqual([ids.theirs])
+    expect(await removeProfile(payload, gone, me)).toEqual({ ok: true })
+    for (const filter of [
+      { mode: 'all' as const, clauses: [{ field: 'assignee' as const, op: 'is' as const, value: String(gone) }] },
+      mine,
+    ]) {
+      const after = await Q.queryTasks(payload, { project: null, filter, ctx: { today: TODAY, me: filter === mine ? gone : me }, limit: 200 })
+      expect(ours(after.rows)).toEqual([])
+    }
   })
 })

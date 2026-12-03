@@ -85,6 +85,8 @@ describe.each(['light', 'dark'] as const)('the badge drawn in the %s scheme', (s
     expect(html).toContain('title="Linked to GitHub: owner/name"')
     expect(html).toContain(`href="#${repoCardId(7)}"`)
     expect(html).toContain('data-testid="source-linked"')
+    // The mark sits beside the word, hidden from a screen reader (the name already says GitHub).
+    expect(html).toMatch(/<svg[^>]*data-tracker="github"[^>]*aria-hidden="true"/)
     // The gap before it belongs to the badge, so a row with nothing linked has none.
     expect(html).toMatch(/margin-inline-start|--badge-/)
   })
