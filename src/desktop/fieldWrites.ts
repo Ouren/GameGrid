@@ -4,12 +4,12 @@
  * passes its decision to the server (the server writer then sends the values), and main's writer refuses
  * values when it is off, whatever the server asks.
  *
- * Off by default until the owner's real-GitHub test of Issue Fields passes; then the default flips here.
+ * On by default since 1.1.0, after the owner's real-GitHub test of Issue Fields. `GG_ISSUE_FIELD_WRITES=0` turns it off.
  */
 export const ISSUE_FIELD_WRITES_ENV = 'GG_ISSUE_FIELD_WRITES'
 
 /** The default when the variable isn't set. */
-export const ISSUE_FIELD_WRITES_DEFAULT = false
+export const ISSUE_FIELD_WRITES_DEFAULT = true
 
 /** `GG_ISSUE_FIELD_WRITES=1` turns sending on, `0` off; anything else, or unset, is the default. */
 export function issueFieldWritesOn(env: Record<string, string | undefined>): boolean {

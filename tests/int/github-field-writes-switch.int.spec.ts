@@ -1,6 +1,6 @@
 /**
  * The switch for sending GitHub Issue Field values (src/desktop/fieldWrites.ts): GG_ISSUE_FIELD_WRITES in
- * Electron main's own environment, off by default. Main's writer refuses values while it is off, whatever
+ * Electron main's own environment, on by default. Main's writer refuses values while it is off, whatever
  * the server asks; the server's writer sends them only when main said so. No network.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -33,12 +33,12 @@ function update(h: WriteHarness, extra: Record<string, unknown>, fields?: { fiel
 }
 
 describe('GG_ISSUE_FIELD_WRITES', () => {
-  it('is off by default; 1 turns it on, 0 off, anything else is the default', () => {
-    expect(ISSUE_FIELD_WRITES_DEFAULT).toBe(false)
-    expect(issueFieldWritesOn({})).toBe(false)
+  it('is on by default; 1 turns it on, 0 off, anything else is the default', () => {
+    expect(ISSUE_FIELD_WRITES_DEFAULT).toBe(true)
+    expect(issueFieldWritesOn({})).toBe(true)
     expect(issueFieldWritesOn({ GG_ISSUE_FIELD_WRITES: '1' })).toBe(true)
     expect(issueFieldWritesOn({ GG_ISSUE_FIELD_WRITES: '0' })).toBe(false)
-    expect(issueFieldWritesOn({ GG_ISSUE_FIELD_WRITES: 'yes' })).toBe(false)
+    expect(issueFieldWritesOn({ GG_ISSUE_FIELD_WRITES: 'yes' })).toBe(true)
   })
 })
 
