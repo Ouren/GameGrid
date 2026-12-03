@@ -21,9 +21,9 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 
 | Script | What it does | Who runs it |
 |---|---|---|
-| `check-fs-boundary.mjs` | Fails if any file under `src/` outside `src/storage/` imports `fs`, `node:fs`, `fs/promises`, `graceful-fs` or `fs-extra`. `electron/` is not scanned | `check:fs-boundary`, `gate:step2`, `gate.mjs`; CI `windows-checks` |
-| `check-no-code-parsing.mjs` | Scans `src/` and `electron/`. Code-file extensions (`.gd`, `.cs`, `.glsl`, `.hlsl` and more) may appear as string literals only in `src/lib/codeFiles.ts`; no import of a code or shader parser (tree-sitter, glslang, `@babel/parser`, acorn, ...); no such dependency in `package.json` | `check:no-code-parsing`, `gate:step1`, `gate:step2`, `gate.mjs`; CI `windows-checks` |
-| `check-licenses.mjs` | After a build: `THIRD_PARTY_NOTICES.txt` must exist, be current and list every shipped package. Every shipped package's declared license must be on the allowlist and match its own license file, unless listed in `license-exceptions.json` | `check:licenses`, `gate:step1`, `gate:step2`, `gate.mjs`; CI `windows-build` |
+| `check-fs-boundary.mjs` | Fails if any file under `src/` outside `src/storage/` imports `fs`, `node:fs`, `fs/promises`, `graceful-fs` or `fs-extra`. `electron/` is not scanned | `check:fs-boundary`, `gate.mjs`; CI `windows-checks` |
+| `check-no-code-parsing.mjs` | Scans `src/` and `electron/`. Code-file extensions (`.gd`, `.cs`, `.glsl`, `.hlsl` and more) may appear as string literals only in `src/lib/codeFiles.ts`; no import of a code or shader parser (tree-sitter, glslang, `@babel/parser`, acorn, ...); no such dependency in `package.json` | `check:no-code-parsing`, `gate.mjs`; CI `windows-checks` |
+| `check-licenses.mjs` | After a build: `THIRD_PARTY_NOTICES.txt` must exist, be current and list every shipped package. Every shipped package's declared license must be on the allowlist and match its own license file, unless listed in `license-exceptions.json` | `check:licenses`, `gate.mjs`; CI `windows-build` |
 | `check-asset-licenses.mjs` | Every folder under `src/` or `assets/` with asset files (svg, png, ico, webp, jpg, gif, ttf, otf, woff) needs a `CREDITS.md` naming each file and a `LICENSE*`, unless `CREDITS.md` says "Original work: GameGrid contributors (MIT)" | `check:asset-licenses`, `gate.mjs`; CI `windows-checks` |
 
 ### Build and packaging
@@ -35,7 +35,7 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 | `package-dir.mjs` | `electron-builder --dir` into a fresh `release/<timestamp>`, written to `release/latest.txt`. Keeps the two newest builds | `package:dir`; CI `windows-build`, `untested-platforms` |
 | `after-pack.mjs` | electron-builder `afterPack` hook (`package.json` `build.afterPack`). Refuses a missing or stale notices file, copies the standalone server into `resources/server` replacing every symlink with a real copy, and fails if a link is left | electron-builder, during `package:dir` and `package:installer` |
 | `installer.mjs` | `build [--smoke-test]` makes the NSIS installer; `smoke` installs the test-only variant, checks it, uninstalls. See [installer](../installer.md) | `package:installer`, `installer:smoke-steps`, `smoke:installer`; CI `windows-installer` |
-| `smoke-packaged.mjs` | Starts the packaged app in smoke mode (`GG_SMOKE_OUT`) with a temp userData. Checks the Next page, a Payload round trip through the single writer, WAL and busy timeout; that `GG_SINGLE_WRITER=off` refuses to start; that a failing writer stops at once; and that quitting during many writes closes cleanly | `smoke:packaged`, `gate:step1`, `gate.mjs`; CI `windows-build` |
+| `smoke-packaged.mjs` | Starts the packaged app in smoke mode (`GG_SMOKE_OUT`) with a temp userData. Checks the Next page, a Payload round trip through the single writer, WAL and busy timeout; that `GG_SINGLE_WRITER=off` refuses to start; that a failing writer stops at once; and that quitting during many writes closes cleanly | `smoke:packaged`, `gate.mjs`; CI `windows-build` |
 | `release-notes.mjs` | `<tag> [--out file]`: fails unless `package.json` has the tag's version and `CHANGELOG.md` has a section for it; prints or writes that section | CI `windows-checks` (release only) and `windows-installer` |
 
 ### Licenses and notices
@@ -84,7 +84,6 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 
 ## Known gaps
 
-- `gate:step1` and `gate:step2` are older fixed gates still in `package.json`; `gate.mjs` is the current one. No workflow, script or doc runs them (grep of `.github/`, `scripts/`, `tests/`, `docs/`).
 - `smoke:installer` (the installer smoke test) is not run by any CI job; only the installer build is.
 - `bench-jobs.mjs` uses a forked Node process as a stand-in for Electron's `utilityProcess` (its own header says Electron is not installed there).
 

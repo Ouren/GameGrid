@@ -62,7 +62,7 @@ describe('JobQueue concurrency', () => {
   it('respects the per-kind limit and the shared cpu limit, and keeps git polling separate', async () => {
     const q = new JobQueue({
       cpuLimit: 3,
-      kinds: { analysis: { limit: 2 }, 'analysis-big': { limit: 1 }, poster: { limit: 1 }, 'git-poll': { limit: 1 } },
+      kinds: { analysis: { limit: 2 }, 'analysis-big': { limit: 1 }, audit: { limit: 1 }, 'git-poll': { limit: 1 } },
     })
     const gates = Array.from({ length: 9 }, gate)
     let n = 0
@@ -72,14 +72,14 @@ describe('JobQueue concurrency', () => {
     }
     for (let i = 0; i < 3; i++) start('analysis')
     for (let i = 0; i < 2; i++) start('analysis-big')
-    for (let i = 0; i < 2; i++) start('poster')
+    for (let i = 0; i < 2; i++) start('audit')
     for (let i = 0; i < 2; i++) start('git-poll')
     const s = q.status()
     expect(s.kinds.analysis.running).toBeLessThanOrEqual(2)
     expect(s.kinds['analysis-big'].running).toBeLessThanOrEqual(1)
-    expect(s.kinds.poster.running).toBeLessThanOrEqual(1)
+    expect(s.kinds.audit.running).toBeLessThanOrEqual(1)
     expect(s.kinds['git-poll'].running).toBe(1) // not held back by the cpu limit
-    expect(s.kinds.analysis.running + s.kinds['analysis-big'].running + s.kinds.poster.running).toBe(3)
+    expect(s.kinds.analysis.running + s.kinds['analysis-big'].running + s.kinds.audit.running).toBe(3)
     gates.forEach((g) => g.release())
     await q.idle()
     expect(q.status().completed).toBe(9)
