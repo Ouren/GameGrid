@@ -7,6 +7,8 @@
 // are loaded only to verify they exist and are long enough, and to recompute POSITION bounds when
 // an accessor has no min/max. Any failure throws a plain Error.
 
+import { rigIndex } from './gltfRig'
+
 // Structural stand-ins for the contract's FileDoc / FileAccess / Analyzer (src/analysis/types.ts and
 // src/storage/fileAccess.ts). They are written to be assignable to those types.
 export interface GltfFileDoc {
@@ -137,7 +139,8 @@ function safeName(v: unknown): string | null {
 
 export const gltfAnalyzer = {
   id: 'gltf',
-  version: 1,
+  // 2: the skeleton and clip index (`rig`), for matching a model with animation files.
+  version: 2,
 
   accepts(file: GltfFileDoc): boolean {
     const ext = (file.ext ?? '').toLowerCase().replace(/^\./, '')
@@ -310,6 +313,8 @@ export const gltfAnalyzer = {
       bounds: bMin && bMax ? { min: bMin, max: bMax } : null,
     }
     if (missingImages.length) metadata.missingImages = missingImages
+    const rig = rigIndex(json)
+    if (rig) metadata.rig = rig
 
     const tags = ['gltf']
     if (animationList.length > 0) tags.push('animated')
