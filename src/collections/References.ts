@@ -19,9 +19,9 @@ export const FileReferences: CollectionConfig = {
     // Null while unresolved.
     { name: 'targetFileId', type: 'text', index: true },
     // As the analyzer wrote it after its own normalisation (forward slashes, no leading slash, no "..").
-    { name: 'targetPath', type: 'text' },
+    { name: 'targetPath', type: 'text', index: true },
     // A stable id such as an engine uid.
-    { name: 'targetKey', type: 'text' },
+    { name: 'targetKey', type: 'text', index: true },
     { name: 'via', type: 'select', options: ['path', 'case', 'key'] },
     // A key matched several files and the nearest was chosen.
     { name: 'ambiguous', type: 'checkbox', defaultValue: false },
@@ -45,6 +45,6 @@ export const FileKeys: CollectionConfig = {
     // Null until resolved.
     { name: 'ownerFileId', type: 'text', index: true },
     // Absent: the writer file is the owner.
-    { name: 'ownerPath', type: 'text' },
+    { name: 'ownerPath', type: 'text', index: true },
   ],
 }

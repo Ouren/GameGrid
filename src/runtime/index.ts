@@ -15,11 +15,11 @@ import { syncSourceDoc } from '../git'
 import { createIndexer } from '../indexer'
 import { linkExports } from '../indexer/exportLinks'
 import { announceNaming, namingPass } from '../naming/pass'
-import { createRelinkScheduler, resolveArrived } from './relink'
+import { createArrivedResolver, createRelinkScheduler, needsFullRelink } from './relink'
 import { getJobQueue } from '../jobs'
-import { enqueueAnalysis, enqueueAnalysisPending } from '../jobs/analysis'
+import { enqueueAnalysisPending, enqueueRetire } from '../jobs/analysis'
 import { isCodeFile } from '../lib/codeFiles'
-import { invalidateAnalyses } from '../analysis/runner'
+import { invalidateAnalyses, noteInvalidation, SUPERSEDED } from '../analysis/runner'
 import type { JobHandle } from '../jobs'
 import { toStorageSource } from '../model/folderSources'
 import { writesSettled } from '../lib/singleWriter'
@@ -136,6 +136,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     try {
       do {
         again = false
+        await invalidation // a rerun because a result was superseded must see the marking, too
         const ids = fullPassDue ? undefined : [...failedAnalyses]
         if (ids?.length === 0) break
         fullPassDue = false
@@ -162,8 +163,10 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
             return h.promise.then(
               (report) => {
                 finished()
-                const { ran, failed, removed } = (report ?? {}) as { ran?: string[]; failed?: unknown[]; removed?: string[] }
+                const { ran, failed, removed } = (report ?? {}) as { ran?: string[]; failed?: { error?: string }[]; removed?: string[] }
                 if (failed?.length) failedAnalyses.add(h.key)
+                // A result dropped because the file or its project changed meanwhile: run again right after this pass.
+                if (failed?.some((f) => f.error === SUPERSEDED)) again = true
                 // A removal changes what an open page shows as much as a new result does.
                 if (ran?.length || removed?.length) publishRuntimeEvent({ name: 'analysisDone', data: { sourceId: id, fileId: /^\d+$/.test(h.key) ? Number(h.key) : h.key } })
               },
@@ -219,6 +222,23 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     onRelinked: (count) => publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count } }),
     log,
     outstanding,
+    // A full pass covers the files that had arrived when that pass started (not those of a rerun queued
+    // behind it), unless it ran out of budget or failed: then the targeted pass takes them.
+    onStart: () => [...arrived],
+    onDone: (r, started) => {
+      if (!r.truncated) for (const a of started as string[]) arrived.delete(a)
+      else scheduleArrived()
+    },
+    onFailed: () => scheduleArrived(),
+  })
+  const scheduleArrived = createArrivedResolver({
+    payload: rt.payload,
+    sourceId: id,
+    arrived,
+    isStopped: () => stopped,
+    onRelinked: (count) => publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count } }),
+    log,
+    outstanding,
   })
 
   /** Export-to-authoring links, after each scan. One run at a time; a scan during it asks for another. */
@@ -235,12 +255,14 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
           const { updated } = await linkExports(rt.payload, id, { signal: linkAbort.signal })
           // Open file pages and the stale filter refetch.
           if (updated && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: updated } })
-          // What may now resolve to the files that arrived: targeted, not a pass over every row.
-          const relinked = await resolveArrived(rt.payload, arrived, { signal: linkAbort.signal })
-          if (relinked && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: relinked } })
-          if (relinkDue && !stopped) {
+          if (stopped) break
+          if (relinkDue) {
+            // The full pass looks at what the arrived files could resolve, too: no separate pass for them.
             relinkDue = false
             scheduleRelink()
+          } else {
+            // What may now resolve to the files that arrived: targeted, in the background, not a pass over every row.
+            scheduleArrived()
           }
         } while (linkAgain && !stopped)
       } catch (e) {
@@ -311,7 +333,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     if (rt.analysis) {
       for (const c of changes) {
         if (c.type !== 'removed' && !(c.type === 'moved' && isCodeFile(c.relPath))) continue
-        const job = enqueueAnalysis(rt.analysis, c.fileId, { priority: 2 })
+        const job = enqueueRetire(rt.analysis, c.fileId, { priority: 2 })
         outstanding.add(job)
         void job.promise.catch(() => undefined).finally(() => outstanding.delete(job))
       }
@@ -320,9 +342,12 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     if (rt.analysis && changes.some((c) => c.type !== 'changed' && [c.relPath, c.fromPath].some((q) => q !== undefined && isProjectFile(q)))) {
       const deps = rt.analysis
       fullPassDue = true // now, so that the scan's end starts the pass; analyze() first waits for the marking
+      // Only what is built from these project folders (where a project file was, and where it is now).
+      const folders = [...new Set(changes.flatMap((c) => [c.relPath, c.fromPath]).filter((q): q is string => q !== undefined && isProjectFile(q)).map(folderOf))]
+      noteInvalidation(id, folders) // at once: a job already running must not store what it read before this
       invalidation = invalidation
         .then(async () => {
-          for (const [analyzer, exts] of PROJECT_SCOPED) await invalidateAnalyses(deps, { sourceId: id, analyzer, exts })
+          for (const [analyzer, exts] of PROJECT_SCOPED) await invalidateAnalyses(deps, { sourceId: id, analyzer, exts, folders })
         })
         .catch((e) => {
           fullPassDue = true
@@ -358,7 +383,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     publishStatus()
     // Moved counts: a new name can make a different analyzer accept the file.
     if (report.added + report.changed + report.moved + report.restored > 0) fullPassDue = true
-    if (report.added + report.changed + report.removed + report.moved + report.restored > 0) relinkDue = true
+    if (needsFullRelink(report)) relinkDue = true // an edit alone is covered by the targeted pass
     if (fullPassDue || failedAnalyses.size) void analyze()
     link()
     checkNaming()
@@ -392,6 +417,9 @@ const PROJECT_SCOPED: readonly (readonly [string, readonly string[]])[] = [
 ]
 
 /** A Godot project file: a move of it changes the paths that scenes below it refer to. */
+/** The folder of a path, without a trailing slash; '' for the source's root. */
+const folderOf = (relPath: string): string => relPath.slice(0, Math.max(0, relPath.lastIndexOf('/')))
+
 const isProjectFile = (relPath: string): boolean => relPath.slice(relPath.lastIndexOf('/') + 1).toLowerCase() === 'project.godot'
 
 /** Starts one indexer per folder source. Safe to call more than once. */

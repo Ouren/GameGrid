@@ -239,6 +239,53 @@ export interface Resolution {
 }
 const UNRESOLVED: Resolution = { fileId: null, via: null, ambiguous: false }
 
+const FOLD_PAGE = 500
+const FOLD_PAGES = 10
+const FOLD_PATHS = 20
+
+/**
+ * Present files whose relPath equals one of `paths` apart from case, by lowercased path. One superset query
+ * (LIKE, substring) per chunk of paths rather than one per path, read in id order a page at a time so that
+ * unrelated substring matches cannot push the real one off a cap. Bounded: FOLD_PAGES pages a chunk.
+ */
+async function foldedCandidates(payload: Payload, sourceId: string, paths: readonly string[]): Promise<Map<string, FileInfo[]>> {
+  const out = new Map<string, FileInfo[]>()
+  for (const part of chunked(paths, FOLD_PATHS)) {
+    const wanted = new Set(part.map((p) => p.toLowerCase()))
+    let after = 0
+    for (let page = 0; page < FOLD_PAGES; page++) {
+      const r = await payload.find({
+        collection: 'files',
+        where: {
+          and: [
+            { sourceId: { equals: sourceId } },
+            { status: { equals: 'present' } },
+            { id: { greater_than: after } },
+            { or: part.map((p) => ({ relPath: { like: p } })) },
+          ],
+        },
+        select: FILE_SELECT,
+        sort: 'id',
+        limit: FOLD_PAGE,
+        pagination: false,
+        depth: 0,
+        overrideAccess: true,
+      })
+      for (const d of r.docs) {
+        const i = toInfo(d)
+        const lower = i.relPath.normalize('NFC').toLowerCase()
+        if (i.status !== 'present' || !wanted.has(lower)) continue
+        const list = out.get(lower) ?? []
+        list.push(i)
+        out.set(lower, list)
+      }
+      if (r.docs.length < FOLD_PAGE) break
+      after = Number((r.docs[r.docs.length - 1] as { id: number | string }).id)
+    }
+  }
+  return out
+}
+
 /**
  * Present records of one folder source by path. The stored identity key depends on the root's case
  * sensitivity, which is not known here, so both forms are asked for. An exact relPath wins over a
@@ -266,14 +313,26 @@ async function findByPaths(payload: Payload, sourceId: string, paths: readonly s
       list.push(info)
       byKey.set(info.identityKey, list)
     }
+    const pending: string[] = []
+    const candsOf = new Map<string, FileInfo[]>()
     for (const p of part) {
       const cands = [...(byKey.get(identityKey(p, true)) ?? []), ...(byKey.get(identityKey(p, false)) ?? [])]
-      if (!cands.length) continue
       const exact = cands.find((c) => c.relPath.normalize('NFC') === p)
       if (exact) {
         out.set(p, { info: exact, via: 'path', ambiguous: false })
         continue
       }
+      candsOf.set(p, cands)
+      pending.push(p)
+    }
+    // No exact file. On a case-sensitive root the stored key keeps the case, so files that differ only in
+    // case are not reachable by key: look for them by their path, case-insensitively (SQLite LIKE folds ASCII).
+    // One lookup for all of them, not one per path.
+    const folds = pending.length ? await foldedCandidates(payload, sourceId, pending) : new Map<string, FileInfo[]>()
+    for (const p of pending) {
+      const cands = candsOf.get(p)!
+      for (const c of folds.get(p.toLowerCase()) ?? []) if (!cands.some((x) => x.id === c.id)) cands.push(c)
+      if (!cands.length) continue
       // A 'case' match must differ from the written path in case only, not in anything else.
       const lower = p.toLowerCase()
       const folded = cands.filter((c) => c.relPath.normalize('NFC').toLowerCase() === lower).sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0))
@@ -546,16 +605,16 @@ export async function deleteForAnalyzer(payload: Payload, fileId: string, analyz
 
 /**
  * Removes everything a file wrote: its references and keys. References that point at it stay, and read as
- * missing. Returns the analyzers that had rows, so that a caller can make those analyses run again.
+ * missing. Returns the analyzers that have an analysis (metadata) row for the file, so that a caller can make those analyses run again.
  */
 export async function deleteForFile(payload: Payload, fileId: string): Promise<string[]> {
+  // Every analyzer that has a metadata row for the file, however many references or keys it wrote: reading
+  // them off the reference rows missed those past the per-file read limit.
   const analyzers = new Set<string>()
-  for (const [collection, field] of [
-    ['file-references', 'sourceFileId'],
-    ['file-keys', 'writerFileId'],
-  ] as const) {
-    const rows = await payload.find({ collection, where: { [field]: { equals: fileId } }, select: { analyzer: true }, limit: REFERENCE_LIMITS.perFile + 1, pagination: false, depth: 0, overrideAccess: true })
-    for (const r of rows.docs) analyzers.add(String((r as { analyzer?: string }).analyzer))
+  for (let page = 1; ; page++) {
+    const rows = await payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: fileId } }, select: { analyzer: true }, limit: 200, page, pagination: true, depth: 0, overrideAccess: true })
+    for (const r of rows.docs) if (typeof (r as { analyzer?: string }).analyzer === 'string') analyzers.add((r as { analyzer: string }).analyzer)
+    if (!rows.hasNextPage) break
   }
   await inTransaction(payload, async (req) => {
     await payload.delete({ collection: 'file-references', where: { sourceFileId: { equals: fileId } }, depth: 0, overrideAccess: true, req })

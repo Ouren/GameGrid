@@ -6,7 +6,7 @@
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { invalidateAnalyses, runAnalysis } from '@/analysis/runner'
+import { invalidateAnalyses, noteInvalidation, runAnalysis, SUPERSEDED } from '@/analysis/runner'
 import type { AnalysisResult, Analyzer, FileDoc } from '@/analysis/types'
 import {
   REFERENCE_LIMITS,
@@ -663,28 +663,40 @@ describe('keeping references fresh (items 1 to 7)', () => {
     expect((await metaRows(f))[0]!.error ?? null).toBeNull()
   })
 
-  it('9: files that differ only in case are an ambiguous match, not a quiet pick of the first', async () => {
+  it('9: on a case-sensitive root, files that differ only in case are an ambiguous match, and a lone one is found', async () => {
     const src = await mk('c9/a.scn')
-    // A mixed index: the second record carries the identity key of the written path (as a case-sensitive root would).
-    const one = await mk('c9art/Tex.png')
-    const two = await mk('c9art/TEX.png', { identityKey: 'c9art/tex.PNG' })
-    const solo = await mk('c9art/Solo.png')
+    // A case-sensitive root stores the key with the case kept, so the three records have three different keys.
+    const mkCs = (relPath: string) => mk(relPath, { identityKey: identityKey(relPath, true) })
+    const one = await mkCs('c9art/Tex.png')
+    const two = await mkCs('c9art/TEX.png')
+    const solo = await mkCs('c9art/Solo Pack.png')
     await replaceReferences(payload, {
       sourceFileId: src,
       analyzer: 'one',
       refs: [
-        { kind: 'uses', targetPath: 'c9art/tex.PNG' },
+        { kind: 'uses', targetPath: 'c9art/tex.png' },
         { kind: 'uses', targetPath: 'c9art/Tex.png' },
-        { kind: 'uses', targetPath: 'c9art/solo.png' },
+        { kind: 'uses', targetPath: 'c9art/solo pack.png' },
+        { kind: 'uses', targetPath: 'c9art/tex.png.bak' },
       ],
     })
     await resolveReferencesOf(payload, src, 'one')
     const rows = await refs(src)
-    expect(rows.map((r) => [r.via ?? null, Boolean(r.ambiguous)])).toEqual([['case', true], ['path', false], ['case', false]])
+    expect(rows.map((r) => [r.via ?? null, Boolean(r.ambiguous)])).toEqual([['case', true], ['path', false], ['case', false], [null, false]])
     expect([one, two]).toContain(rows[0]!.targetFileId)
     expect(rows[1]!.targetFileId).toBe(one)
     expect(rows[2]!.targetFileId).toBe(solo)
-    expect((await usesOf(payload, src)).map((u) => u.state)).toEqual(['ambiguous', 'ok', 'case'])
+    expect((await usesOf(payload, src)).map((u) => u.state)).toEqual(['ambiguous', 'ok', 'case', 'missing'])
+  })
+
+  it('9b: unrelated paths that contain the written path do not crowd out the case-variant', async () => {
+    const src = await mk('c9b/a.scn')
+    for (let i = 0; i < 60; i++) await mk(`c9b/d${i}/zq9.png.import`, { identityKey: identityKey(`c9b/d${i}/zq9.png.import`, true) })
+    const real = await mk('ZQ9.png', { identityKey: identityKey('ZQ9.png', true) })
+    await replaceReferences(payload, { sourceFileId: src, analyzer: 'one', refs: [{ kind: 'uses', targetPath: 'zq9.png' }] })
+    await resolveReferencesOf(payload, src, 'one')
+    const rows = await refs(src)
+    expect([rows[0]!.targetFileId, rows[0]!.via]).toEqual([real, 'case'])
   })
 
   it('8: a key resolves only inside its scope (a project folder), and the stored scope is not shown', async () => {
@@ -724,5 +736,115 @@ describe('keeping references fresh (items 1 to 7)', () => {
     expect((await refs(a))[0]!.targetFileId ?? null).toBeNull()
     expect((await relinkUnresolved(payload, { sourceId: SRC })).relinked).toBeGreaterThanOrEqual(1)
     expect((await refs(a))[0]!.targetFileId).toBe(late)
+  })
+})
+
+describe('a result is not stored after the file, or what it was built from, changed meanwhile', () => {
+  const access = {} as never
+  const cache = { put: async () => undefined, delete: async () => undefined } as never
+  const checksummed = (relPath: string, over: Record<string, unknown> = {}) => mk(relPath, { checksum: `sha256:${'cd'.repeat(32)}`, ...over })
+  const metaRows = async (id: string) => (await payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: id } }, limit: 20, pagination: false, depth: 0, overrideAccess: true })).docs as unknown as { analyzer: string; analyzerVersion: number }[]
+  /** An analyzer that stops inside analyze() until `release` is called. */
+  function gated(id: string, refs: { kind: string; targetPath: string }[] = []) {
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const inside = new Promise<void>((r) => (entered = r))
+    const analyzer: Analyzer = { id, version: 1, accepts: () => true, analyze: async () => (entered(), await gate, { tags: [], metadata: {}, references: refs }) }
+    return { analyzer, release, inside }
+  }
+
+  it('a run that started before invalidateAnalyses is dropped and reported; the next run stores it', async () => {
+    const f = await checksummed('inv1/proj/a.tscn', { sourceId: 'inv-src', ext: 'tscn' })
+    const { analyzer, release, inside } = gated('inv-a', [{ kind: 'uses', targetPath: 'inv1/x.png' }])
+    const deps = { payload, access, cache, analyzers: [analyzer] }
+    const running = runAnalysis(deps, f)
+    await inside
+    await invalidateAnalyses(deps, { sourceId: 'inv-src', analyzer: 'inv-a', exts: ['tscn'], folders: ['inv1/proj'] })
+    release()
+    const report = await running
+    expect(report.ran).toEqual([])
+    expect(report.failed).toEqual([{ analyzer: 'inv-a', error: SUPERSEDED }])
+    expect(await metaRows(f)).toEqual([])
+    expect(await refs(f)).toHaveLength(0)
+    expect((await runAnalysis({ payload, access, cache, analyzers: [{ ...analyzer, analyze: async () => ({ tags: [], metadata: {} }) }] }, f)).ran).toEqual(['inv-a'])
+  })
+
+  it('an invalidation of another folder does not touch the run, and invalidateAnalyses leaves other folders alone', async () => {
+    const inside = await checksummed('inv2/in/a.tscn', { sourceId: 'inv-src2', ext: 'tscn' })
+    const outside = await checksummed('inv2/out/b.tscn', { sourceId: 'inv-src2', ext: 'tscn' })
+    const ok: Analyzer = { id: 'inv-b', version: 1, accepts: () => true, analyze: async () => ({ tags: [], metadata: {} }) }
+    const deps = { payload, access, cache, analyzers: [ok] }
+    await runAnalysis(deps, inside)
+    expect(await invalidateAnalyses(deps, { sourceId: 'inv-src2', analyzer: 'inv-b', exts: ['tscn'], folders: ['inv2/in'] })).toBe(1) // not the file in the other folder
+    expect((await metaRows(inside))[0]!.analyzerVersion).toBe(0)
+    const g = gated('inv-b')
+    const running = runAnalysis({ payload, access, cache, analyzers: [g.analyzer] }, outside)
+    await g.inside
+    await invalidateAnalyses(deps, { sourceId: 'inv-src2', analyzer: 'inv-b', exts: ['tscn'], folders: ['inv2/in'] })
+    g.release()
+    expect((await running).ran).toEqual(['inv-b']) // another folder's project moved: no reason to redo this one
+    expect((await metaRows(outside))[0]!.analyzerVersion).toBe(1)
+  })
+
+  it('an invalidation between the check and the write leaves the stored row out of date', async () => {
+    const f = await checksummed('inv3/proj/a.tscn', { sourceId: 'inv-src3', ext: 'tscn' })
+    const analyzer: Analyzer = { id: 'inv-c', version: 1, accepts: () => true, analyze: async () => ({ tags: [], metadata: {}, references: [] }) }
+    const late = new Proxy(payload, {
+      get(target, name) {
+        const v = Reflect.get(target, name) as unknown
+        if (typeof v !== 'function') return v
+        if (name !== 'create') return v.bind(target)
+        return async (args: { collection: string }) => {
+          const made = await (v as (a: unknown) => Promise<unknown>).call(target, args)
+          if (args.collection === 'file-metadata') noteInvalidation('inv-src3', ['inv3/proj'])
+          return made
+        }
+      },
+    }) as Payload
+    const report = await runAnalysis({ payload: late, access, cache, analyzers: [analyzer] }, f)
+    expect(report.failed).toEqual([{ analyzer: 'inv-c', error: SUPERSEDED }])
+    expect((await metaRows(f)).map((r) => r.analyzerVersion)).toEqual([0])
+  })
+
+  it('a file that went missing while its analysis ran gets no references or keys', async () => {
+    const f = await checksummed('gone1/a.scn', { sourceId: 'gone-src' })
+    const g = gated('gone-a', [{ kind: 'uses', targetPath: 'gone1/x.png' }])
+    const running = runAnalysis({ payload, access, cache, analyzers: [g.analyzer] }, f)
+    await g.inside
+    await setStatus(f, 'missing')
+    g.release()
+    const report = await running
+    expect(report.failed).toEqual([{ analyzer: 'gone-a', error: SUPERSEDED }])
+    expect(await metaRows(f)).toEqual([])
+    expect(await refs(f)).toHaveLength(0)
+  })
+
+  it('a file that goes missing just after the check is retired by the run itself', async () => {
+    const f = await checksummed('gone2/a.scn', { sourceId: 'gone-src2' })
+    const analyzer: Analyzer = { id: 'gone-b', version: 1, accepts: () => true, analyze: async () => ({ tags: [], metadata: {}, references: [{ kind: 'uses', targetPath: 'gone2/x.png' }], keys: [{ key: 'gone2-key' }] }) }
+    const late = new Proxy(payload, {
+      get(target, name) {
+        const v = Reflect.get(target, name) as unknown
+        if (typeof v !== 'function') return v
+        if (name !== 'create') return v.bind(target)
+        return async (args: { collection: string }) => {
+          const made = await (v as (a: unknown) => Promise<unknown>).call(target, args)
+          if (args.collection === 'file-metadata') await setStatus(f, 'missing')
+          return made
+        }
+      },
+    }) as Payload
+    await runAnalysis({ payload: late, access, cache, analyzers: [analyzer] }, f)
+    expect(await refs(f)).toHaveLength(0)
+    expect(await keyRows(f)).toHaveLength(0)
+  })
+
+  it('deleteForFile names every analyzer with an analysis row, also those that wrote no references or keys', async () => {
+    const f = await mk('del1/a.scn')
+    for (const analyzer of ['del-one', 'del-two']) await payload.create({ collection: 'file-metadata', data: { fileRecordId: f, analyzer, analyzerVersion: 1, checksum: 'x', analyzedAt: new Date().toISOString() } as never, depth: 0 })
+    await replaceReferences(payload, { sourceFileId: f, analyzer: 'del-one', refs: [{ kind: 'a', targetPath: 'p.png' }] })
+    expect((await deleteForFile(payload, f)).sort()).toEqual(['del-one', 'del-two'])
+    expect(await refs(f)).toHaveLength(0)
   })
 })

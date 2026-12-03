@@ -73,3 +73,46 @@ describe('runtime: what a Godot project folder and a deleted file change', () =>
     await waitFor(async () => (await refsOf(scene)).length === 0, 'the deleted scene to lose its references')
   })
 })
+
+describe('runtime: a project.godot that moves', () => {
+  const root = path.join(tmp, 'src-move')
+  const write = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
+    fs.writeFileSync(path.join(root, rel), text)
+  }
+  const fileId = async (sourceId: string | number, relPath: string) =>
+    (await payload.find({ collection: 'files', where: { and: [{ sourceId: { equals: String(sourceId) } }, { relPath: { equals: relPath } }] }, limit: 1, depth: 0 })).docs[0]?.id
+  const keysOf = async (id: string | number) => (await payload.find({ collection: 'file-keys', where: { writerFileId: { equals: String(id) } }, limit: 10, pagination: false, depth: 0, overrideAccess: true })).docs
+  const metaOf = async (id: string | number) => (await payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 10, pagination: false, depth: 0, overrideAccess: true })).docs
+
+  it('re-scopes what was built from its old folder, and leaves the analyses of another project alone', async () => {
+    for (const p of ['a', 'b']) {
+      write(`${p}/project.godot`, `config_version=5 ; ${p}\n`)
+      write(`${p}/t.png.uid`, 'uid://b3x7move')
+      write(`${p}/s.tscn`, '[gd_scene format=3]\n[ext_resource type="Texture2D" uid="uid://b3x7move" path="res://t.png" id="1"]\n[node name="Root" type="Node"]\n')
+      fs.writeFileSync(path.join(root, p, 't.png'), Buffer.from(`not really a png ${p}`))
+    }
+    const src = await payload.create({ collection: 'folder-sources', data: { name: 'M', mappings: { [currentOs()]: root }, caseSensitive: 'auto' } })
+    const scoped = async (rel: string) => {
+      const id = await fileId(src.id, rel)
+      const k = id === undefined ? undefined : (await keysOf(id))[0]
+      return !!k && k.key !== 'uid://b3x7move' && unscopedKey(k.key) === 'uid://b3x7move'
+    }
+    await waitFor(async () => (await scoped('a/t.png.uid')) && (await scoped('b/t.png.uid')), 'both sidecar keys to be scoped to their projects')
+    const bIds = [(await fileId(src.id, 'b/t.png.uid'))!, (await fileId(src.id, 'b/s.tscn'))!]
+    await waitFor(async () => (await Promise.all(bIds.map(async (i) => (await metaOf(i)).length))).every((n) => n > 0), 'the other project to be analysed')
+    const stamp = async () => JSON.stringify((await Promise.all(bIds.map(metaOf))).flat().map((r) => [r.analyzer, r.analyzerVersion, r.analyzedAt]).sort())
+    const before = await stamp()
+
+    fs.mkdirSync(path.join(root, 'a', 'sub'))
+    fs.renameSync(path.join(root, 'a', 'project.godot'), path.join(root, 'a', 'sub', 'project.godot'))
+    // Nothing is under a/sub/ except the project file: the sidecar is in no project any more.
+    await waitFor(async () => {
+      const id = await fileId(src.id, 'a/t.png.uid')
+      return id !== undefined && (await keysOf(id))[0]?.key === 'uid://b3x7move'
+    }, 'the key of the first project to lose its scope')
+    await new Promise((r) => setTimeout(r, 2000))
+    expect(await stamp()).toBe(before) // not invalidated, not analysed again
+    expect(await scoped('b/t.png.uid')).toBe(true)
+  })
+})

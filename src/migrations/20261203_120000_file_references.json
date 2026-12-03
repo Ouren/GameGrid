@@ -6264,6 +6264,20 @@
           ],
           "isUnique": false
         },
+        "file_references_target_path_idx": {
+          "name": "file_references_target_path_idx",
+          "columns": [
+            "target_path"
+          ],
+          "isUnique": false
+        },
+        "file_references_target_key_idx": {
+          "name": "file_references_target_key_idx",
+          "columns": [
+            "target_key"
+          ],
+          "isUnique": false
+        },
         "file_references_updated_at_idx": {
           "name": "file_references_updated_at_idx",
           "columns": [
@@ -6373,6 +6387,13 @@
           "name": "file_keys_owner_file_id_idx",
           "columns": [
             "owner_file_id"
+          ],
+          "isUnique": false
+        },
+        "file_keys_owner_path_idx": {
+          "name": "file_keys_owner_path_idx",
+          "columns": [
+            "owner_path"
           ],
           "isUnique": false
         },
