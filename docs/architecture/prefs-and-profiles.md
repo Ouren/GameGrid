@@ -32,7 +32,7 @@ Per-profile preferences (theme, density, motion, file browser, saved views, high
 
 ## Schema contents
 
-`prefsSchema` sections: `version` (`PREFS_VERSION` = 1), `appearance.theme` (`light`, `dark`, `system`), `density` (`compact`, `comfortable`, `spacious`), `motion` (`system`, `reduce`, `allow`), `currentProject` (positive integer or null), `units` (length `m`/`cm`/`mm`/`in`/`ft`, file size `iec`/`si`), `diagnostics.debugLogging`, `naming.presets`, `fileBrowser` (layout, `thumbSize` clamped 96 to 320, sort, `showTree`, `showEngineFiles` (default off: engine-written files stay hidden, see [engine-files.md](engine-files.md)), `savedViews`), `layout` (four regions with bounds in `LAYOUT_BOUNDS`), `highlights`, and `viewport` (parsed by `src/preview/viewport.ts`). Every field has a default and a `.catch`, so one bad value never resets the rest.
+`prefsSchema` sections: `version` (`PREFS_VERSION` = 1), `appearance.theme` (`light`, `dark`, `system`), `density` (`compact`, `comfortable`, `spacious`), `motion` (`system`, `reduce`, `allow`), `currentProject` (positive integer or null), `units` (length `m`/`cm`/`mm`/`in`/`ft`, file size `iec`/`si`), `diagnostics.debugLogging`, `naming.presets`, `fileBrowser` (layout, `thumbSize` clamped 96 to 320, sort, `showTree`, `showEngineFiles` (default off: engine-written files stay hidden, see [engine-files.md](engine-files.md)), `gmIdeFolders` (default on: GameMaker resources are listed in the IDE's own folders; off lists them where they are on disk), `savedViews`), `layout` (four regions with bounds in `LAYOUT_BOUNDS`), `highlights`, and `viewport` (parsed by `src/preview/viewport.ts`). Every field has a default and a `.catch`, so one bad value never resets the rest.
 
 ## Invariants and limits
 

@@ -24,6 +24,7 @@ describe('preferences schema', () => {
     expect(p.fileBrowser.thumbSize).toBe(320)
     expect(p.fileBrowser.sortKey).toBe('name')
     expect(p.fileBrowser.showTree).toBe(true)
+    expect(p.fileBrowser.gmIdeFolders).toBe(true)
     expect(p.units).toEqual({ length: 'ft', fileSize: 'iec' })
   })
 

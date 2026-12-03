@@ -7,6 +7,7 @@ import React from 'react'
 import { BackLink } from '@/components/app/BackLink'
 import { FileTabs } from '@/components/app/FileTabs'
 import { GameIcon } from '@/components/app/GameIcon'
+import { GameMakerCard } from '@/components/app/GameMakerCard'
 import { Hint } from '@/components/app/PageHeader'
 import { LinkedFiles, StaleBadge } from '@/components/app/LinkedFiles'
 import { loadLinkedFiles } from '@/components/app/loadLinkedFiles'
@@ -25,6 +26,7 @@ import { linksRevision } from '@/preview/quakeLinks'
 import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
 import { quakeFacts } from '@/components/app/quakeFactsView'
 import { effectiveTags, versionsForFile } from '@/model'
+import { loadGameMakerView } from '@/model/gamemakerView'
 import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import config from '@/payload.config'
@@ -69,6 +71,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const naming = await loadNamingView(payload, file.sourceId, namingRow?.data)
   // Links and naming have their own sections; the other analyzers' output is shown as data.
   const analysis = metadata.docs.filter((m) => m !== linksRow && m !== namingRow)
+  const gmRow = analysis.find((m) => m.analyzer === 'gamemaker' && !m.error)
+  const gmView = gmRow ? await loadGameMakerView(payload, file, gmRow.data).catch(() => null) : null
   const isStale = tags.some((t) => t.name === STALE_TAG)
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
 
@@ -171,6 +175,14 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                   {facts ? (
                     <>
                       <QuakeFactsCard facts={facts} />
+                      <details>
+                        <summary>Stored data</summary>
+                        {stored}
+                      </details>
+                    </>
+                  ) : m === gmRow && gmView ? (
+                    <>
+                      <GameMakerCard view={gmView} />
                       <details>
                         <summary>Stored data</summary>
                         {stored}

@@ -10,10 +10,12 @@
  * Already out of the index by default (src/storage/ignore.ts DEFAULT_IGNORE), so not repeated here:
  * `.godot/`, `.import/`, and Unreal's `Intermediate/`, `Saved/`, `DerivedDataCache/`, `Binaries/`.
  * GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache), so
- * it has no rule. Content files (scenes, resources, assets, prefabs) are never listed here.
+ * its rules are about leftovers (editor swap files, `.resource_order` files, `.old.yy`/`.gms1.yy` copies,
+ * merge leftovers) and about folding: the frame and layer images of a sprite are shown inside the sprite.
+ * Content files (scenes, resources, assets, prefabs, the sprite's `.yy`) are never listed here.
  */
 
-export type EngineName = 'godot' | 'unity'
+export type EngineName = 'godot' | 'unity' | 'gamemaker'
 
 export interface EngineFileRule {
   id: string
@@ -23,6 +25,11 @@ export interface EngineFileRule {
   /** `rel` is the path inside the project folder, forward slashes, original case. */
   test(rel: string): boolean
 }
+
+const GM_LEFTOVER = /\.(?:resource_order|swp)$|\.(?:old|gms1)\.yy$/i
+const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+/** sprites/<name>/<frame>.png and sprites/<name>/layers/<frame>/<layer>.png: GameMaker names both by GUID. */
+const GM_SPRITE_IMAGE = new RegExp(`^sprites/[^/]+/(?:layers/${GUID}/)?${GUID}\\.png$`, 'i')
 
 const lastDot = (name: string) => name.slice(name.lastIndexOf('.')).toLowerCase()
 const baseName = (rel: string) => rel.slice(rel.lastIndexOf('/') + 1)
@@ -37,18 +44,21 @@ export const ENGINE_FILE_RULES: readonly EngineFileRule[] = [
   { id: 'unity-meta', engine: 'unity', why: 'Unity writes a .meta file (guid and import settings) beside every asset', test: (rel) => lastDot(baseName(rel)) === '.meta' && ['assets', 'packages'].includes(firstSegment(rel)) },
   { id: 'unity-library', engine: 'unity', why: 'Unity Library/ is the import cache', test: (rel) => firstSegment(rel) === 'library' },
   { id: 'unity-temp', engine: 'unity', why: 'Unity Temp/ is a scratch folder', test: (rel) => firstSegment(rel) === 'temp' },
+  { id: 'gm-leftover', engine: 'gamemaker', why: 'GameMaker leaves .resource_order files, editor swap files, .old.yy / .gms1.yy copies and merge leftovers beside a project', test: (rel) => GM_LEFTOVER.test(baseName(rel)) },
+  { id: 'gm-sprite-image', engine: 'gamemaker', why: 'A sprite shows its frame and layer images inside the sprite', test: (rel) => GM_SPRITE_IMAGE.test(rel) },
   { id: 'unity-obj', engine: 'unity', why: 'Unity obj/ is C# build output', test: (rel) => firstSegment(rel) === 'obj' },
 ]
 
 const UNITY_MARKER = 'projectsettings/projectversion.txt'
 
 /** Lower-case marker file names, for a query that finds the markers without reading every row. */
-export const MARKER_NAMES = ['project.godot', 'projectversion.txt'] as const
+export const MARKER_NAMES = ['project.godot', 'projectversion.txt', '.yyp'] as const
 
 /** The project folder a marker file stands in, or null when the file is not a marker. */
 export function engineMarker(relPath: string): { engine: EngineName; dir: string } | null {
   const lower = relPath.toLowerCase()
   if (baseName(lower) === 'project.godot') return { engine: 'godot', dir: relPath.slice(0, Math.max(0, relPath.length - 'project.godot'.length - 1)) }
+  if (lower.endsWith('.yyp') && baseName(lower).length > '.yyp'.length) return { engine: 'gamemaker', dir: relPath.slice(0, Math.max(0, relPath.length - baseName(relPath).length - 1)) }
   if (lower === UNITY_MARKER || lower.endsWith(`/${UNITY_MARKER}`)) return { engine: 'unity', dir: relPath.slice(0, Math.max(0, relPath.length - UNITY_MARKER.length - 1)) }
   return null
 }

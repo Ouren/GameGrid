@@ -50,7 +50,8 @@ const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop()
 export const gamemakerAnalyzer: Analyzer = {
   id: 'gamemaker',
   // 2: a .yy that is not GameMaker JSON stores nothing. The new version removes the rows version 1 stored.
-  version: 2,
+  // 3: IDE folder, object references and events, room layer kinds and objects used, IDE version.
+  version: 3,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -68,6 +69,7 @@ export const gamemakerAnalyzer: Analyzer = {
       return s === null ? null : capText(s)
     }
     const metadata: Record<string, unknown> = { name: cap(res.name) }
+    if ('folder' in res && res.folder !== undefined) metadata.folder = cap(res.folder)
     switch (res.type) {
       case 'sprite': {
         metadata.resourceType = 'sprite'
@@ -103,13 +105,24 @@ export const gamemakerAnalyzer: Analyzer = {
         if (res.height !== undefined) metadata.height = res.height
         metadata.layers = res.layers
         metadata.instances = res.instances
+        metadata.layerKinds = Object.fromEntries(Object.entries(res.layerKinds).slice(0, LIMITS.storedKeys))
+        metadata.objectsUsed = res.objectsUsed.map((o) => ({ name: capText(o.name), path: cap(o.path), count: o.count }))
+        if (res.objectsTruncated) {
+          metadata.objectsTruncated = true
+          truncated = true
+        }
         tags.push('gm-room')
         break
       case 'object':
         metadata.resourceType = 'object'
         metadata.sprite = cap(res.sprite)
+        metadata.spritePath = cap(res.spritePath)
         metadata.parent = cap(res.parent)
+        metadata.parentPath = cap(res.parentPath)
+        metadata.mask = cap(res.mask)
         metadata.events = res.events
+        metadata.eventList = res.eventList.map((e) => (e.collision === undefined ? { type: e.type, num: e.num } : { type: e.type, num: e.num, collision: capText(e.collision) }))
+        if (res.events > res.eventList.length) truncated = true
         tags.push('gm-object')
         break
       case 'project':
@@ -119,6 +132,7 @@ export const gamemakerAnalyzer: Analyzer = {
           if (entries.length > LIMITS.storedKeys) truncated = true
           metadata.resources = Object.fromEntries(entries.slice(0, LIMITS.storedKeys))
         }
+        if (res.ideVersion !== undefined) metadata.ideVersion = res.ideVersion
         tags.push('gm-project')
         break
       default:

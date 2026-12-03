@@ -12,7 +12,7 @@ Files a game engine writes by itself, such as Godot's `.import` and `.uid` or Un
 
 ## The rules
 
-A rule applies only to files inside an engine's project folder, which is the folder of that engine's marker file in the index: `project.godot` for Godot, `ProjectSettings/ProjectVersion.txt` for Unity. A `.meta` or a `Library/` folder anywhere else is an ordinary file. Matching ignores case and works at any depth, so a project nested in a folder, or two projects in one source, both work.
+A rule applies only to files inside an engine's project folder, which is the folder of that engine's marker file in the index: `project.godot` for Godot, `ProjectSettings/ProjectVersion.txt` for Unity, any `*.yyp` file for GameMaker (its folder is the project folder). A `.meta` or a `Library/` folder anywhere else is an ordinary file. Matching ignores case and works at any depth, so a project nested in a folder, or two projects in one source, both work.
 
 | Rule | Where | Why |
 |---|---|---|
@@ -20,11 +20,13 @@ A rule applies only to files inside an engine's project folder, which is the fol
 | `godot-uid` | any `*.uid` in a Godot project | Godot writes a resource id sidecar |
 | `unity-meta` | `*.meta` under `Assets/` or `Packages/` of a Unity project | Unity writes guid and import settings beside every asset |
 | `unity-library`, `unity-temp`, `unity-obj` | the first folder level of a Unity project: `Library/`, `Temp/`, `obj/` | import cache, scratch folder, C# build output |
+| `gm-leftover` | in a GameMaker project (a folder with a `.yyp`): `*.resource_order`, `*.swp`, `*.old.yy`, `*.gms1.yy` | the IDE's order files, editor swap files and old copies of a resource |
+| `gm-sprite-image` | in a GameMaker project: `sprites/<name>/<guid>.png` and `sprites/<name>/layers/<guid>/<guid>.png` | folded into the sprite, which shows its frames itself |
 
 Not listed on purpose:
 
 - Godot's `.godot/` and Unreal's `Intermediate/`, `Saved/`, `DerivedDataCache/`, `Binaries/` are already kept out of the index by `DEFAULT_IGNORE` (`src/storage/ignore.ts`), so they never need hiding.
-- GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache), so it has no rule **(unverified against every GameMaker version)**.
+- GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache). Its rules (project folder = the folder holding a `.yyp`) are leftovers: `.resource_order` files (including the BACKUP/LOCAL/REMOTE/BASE merge copies), `.swp` editor files, and `.old.yy` / `.gms1.yy` copies (`gm-leftover`). And folding: a sprite's frame images (`sprites/<name>/<guid>.png`) and layer images (`sprites/<name>/layers/<guid>/<guid>.png`) are hidden so the sprite is one item (`gm-sprite-image`). The sprite's `.yy`, every other resource and every other PNG stay visible **(measured on one project made with 2026.0; older versions unverified)**.
 - Content files (`.tscn`, `.tres`, `.asset`, `.prefab`, `.unity`, `.mat`) are never matched.
 
 ## What stays visible

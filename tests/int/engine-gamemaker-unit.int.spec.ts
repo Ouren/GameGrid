@@ -246,3 +246,46 @@ describe('review fixes (gamemaker)', () => {
     expect(r.metadata.resources).toEqual({ sprites: 2, rooms: 1 })
   })
 })
+
+describe('display metadata (gamemaker)', () => {
+  const analyze = async (path: string, text: string) => {
+    const { access, docOf } = fakeAccess({ [path]: text })
+    return (await gamemakerAnalyzer.analyze({ file: docOf(path), access })).metadata
+  }
+
+  it('stores the IDE folder from parent.path for sprites, objects and other resources', async () => {
+    const parent = '"parent":{"name":"backgrounds","path":"folders/Sprites/tilesets/backgrounds.yy",},'
+    expect((await analyze('g/sprites/s/s.yy', `{"$GMSprite":"v2","resourceType":"GMSprite","name":"s","frames":[],${parent}}`)).folder).toBe('Sprites/tilesets/backgrounds')
+    expect((await analyze('g/sounds/m/m.yy', `{"$GMSound":"v2","resourceType":"GMSound","name":"m",${parent}}`)).folder).toBe('Sprites/tilesets/backgrounds')
+    // A folder path that climbs out, or is not under folders/, is not stored.
+    expect((await analyze('g/objects/o/o.yy', '{"resourceType":"GMObject","name":"o","parent":{"name":"x","path":"folders/../x.yy"}}')).folder).toBeUndefined()
+    expect((await analyze('g/objects/o/o.yy', '{"resourceType":"GMObject","name":"o","parent":{"name":"x","path":"elsewhere/x.yy"}}')).folder).toBeUndefined()
+  })
+
+  it('stores an object’s sprite and parent paths, mask and event list (numbers only)', async () => {
+    const m = await analyze(
+      'g/objects/o/o.yy',
+      `{"$GMObject":"","resourceType":"GMObject","name":"o","spriteId":{"name":"s_a","path":"sprites/s_a/s_a.yy",},"parentObjectId":{"name":"o_p","path":"objects/o_p/o_p.yy",},"spriteMaskId":{"name":"s_mask","path":"sprites/s_mask/s_mask.yy",},"eventList":[{"eventType":0,"eventNum":0,"collisionObjectId":null,},{"eventType":4,"eventNum":0,"collisionObjectId":{"name":"o_wall","path":"objects/o_wall/o_wall.yy",},},{"eventType":"x"},],}`,
+    )
+    expect(m).toMatchObject({ sprite: 's_a', spritePath: 'sprites/s_a/s_a.yy', parent: 'o_p', parentPath: 'objects/o_p/o_p.yy', mask: 's_mask', events: 3 })
+    expect(m.eventList).toEqual([{ type: 0, num: 0 }, { type: 4, num: 0, collision: 'o_wall' }])
+  })
+
+  it('counts room layer kinds and the objects a room places, nested layers included', async () => {
+    const inst = (n: string) => `{"objectId":{"name":"${n}","path":"objects/${n}/${n}.yy",},"x":0,"y":0,}`
+    const m = await analyze(
+      'g/rooms/r/r.yy',
+      `{"$GMRoom":"v1","resourceType":"GMRoom","name":"r","roomSettings":{"Width":320,"Height":180,},"layers":[{"resourceType":"GMRInstanceLayer","instances":[${inst('o_a')},${inst('o_a')},${inst('o_b')}],"layers":[],},{"resourceType":"GMRLayerFolder","layers":[{"resourceType":"GMRBackgroundLayer",},{"resourceType":"GMRInstanceLayer","instances":[${inst('o_b')}],}]},],}`,
+    )
+    expect(m).toMatchObject({ width: 320, height: 180, layers: 4, instances: 4 })
+    expect(m.layerKinds).toEqual({ Instance: 2, LayerFolder: 1, Background: 1 })
+    expect(m.objectsUsed).toEqual([
+      { name: 'o_a', path: 'objects/o_a/o_a.yy', count: 2 },
+      { name: 'o_b', path: 'objects/o_b/o_b.yy', count: 2 },
+    ])
+  })
+
+  it('stores the IDE version of a project', async () => {
+    expect((await analyze('g.yyp', '{"$GMProject":"v1","resourceType":"GMProject","name":"g","MetaData":{"IDEVersion":"2026.0.0.16",},"resources":[],}')).ideVersion).toBe('2026.0.0.16')
+  })
+})

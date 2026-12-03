@@ -154,7 +154,7 @@ export function FileBrowser() {
   const [total, setTotal] = useState<number | null>(null)
   const [engineHidden, setEngineHidden] = useState(0)
   const [selected, setSelected] = useState<number[]>([])
-  const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[] }>({ sources: [], dirs: [] })
+  const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[]; gameMaker: boolean }>({ sources: [], dirs: [], gameMaker: false })
   const [error, setError] = useState(false)
   const [active, setActive] = useState(0)
   const [, bump] = useReducer((n: number) => n + 1, 0)
@@ -166,8 +166,8 @@ export function FileBrowser() {
   const { ref: sizeRef, width } = useElementSize()
 
   const query = useCallback(
-    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, showEngine: fb.showEngineFiles, offset: page * PAGE, limit: PAGE }),
-    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir, fb.showEngineFiles],
+    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, showEngine: fb.showEngineFiles, gmIde: fb.gmIdeFolders, offset: page * PAGE, limit: PAGE }),
+    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir, fb.showEngineFiles, fb.gmIdeFolders],
   )
 
   const fetchPage = useCallback(
@@ -200,8 +200,8 @@ export function FileBrowser() {
     asked.current = new Set()
     setActive(0)
     void fetchPage(0)
-    void browserTree({ showEngine: fb.showEngineFiles }).then(setTree).catch(() => undefined)
-  }, [fetchPage, fb.showEngineFiles])
+    void browserTree({ showEngine: fb.showEngineFiles, gmIde: fb.gmIdeFolders }).then(setTree).catch(() => undefined)
+  }, [fetchPage, fb.showEngineFiles, fb.gmIdeFolders])
 
   // Live updates (B7): file events refresh the list after a short quiet period, so a burst is one refresh.
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -214,7 +214,7 @@ export function FileBrowser() {
         pages.current = new Map()
         asked.current = new Set()
         void fetchPage(0)
-        void browserTree({ showEngine: fb.showEngineFiles }).then(setTree).catch(() => undefined)
+        void browserTree({ showEngine: fb.showEngineFiles, gmIde: fb.gmIdeFolders }).then(setTree).catch(() => undefined)
         bump()
       })
     }, 750)
@@ -594,7 +594,7 @@ export function FileBrowser() {
             })
           }}
         />
-        <Tip label="Files the engine writes by itself, such as Godot .import and .uid or Unity .meta. Hidden, not removed.">
+        <Tip label="Files the engine writes by itself, such as Godot .import and .uid, Unity .meta, and GameMaker leftovers and sprite images (a sprite shows its own images). Hidden, not removed.">
           <Checkbox
             size="sm"
             label="Show engine files"
@@ -603,6 +603,20 @@ export function FileBrowser() {
             onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
           />
         </Tip>
+        {tree.gameMaker ? (
+          <Tip label="List GameMaker resources in the folders of GameMaker's own IDE (as in the project). Turn off to list them where they are on disk.">
+            <Checkbox
+              size="sm"
+              label="GameMaker IDE folders"
+              data-testid="files-gm-ide"
+              checked={fb.gmIdeFolders}
+              onChange={(e) => {
+                set('fileBrowser', { gmIdeFolders: e.currentTarget.checked })
+                if (folder) setFolder('') // a folder of one tree means nothing in the other
+              }}
+            />
+          </Tip>
+        ) : null}
         <Tip label="Reload the list now. It also updates when files change on disk.">
           <Button variant="default" onClick={refresh} data-testid="files-refresh">
             Refresh

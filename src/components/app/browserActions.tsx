@@ -49,6 +49,8 @@ export interface BrowserQuery {
   collapsed?: string[]
   /** The profile's highlight rules; invalid or over-limit rules are ignored here (the editor and File IO refuse them on save). */
   highlights?: unknown
+  /** Show GameMaker resources in the folders of GameMaker's own IDE (from the project) instead of the folders on disk. Default on. */
+  gmIde?: boolean
   /** Include the files the engine writes by itself (.import, .uid, Unity .meta ...). Off by default: they are hidden, not removed. */
   showEngine?: boolean
   sortKey?: 'name' | 'relPath' | 'size' | 'assetType' | 'mtimeMs'
@@ -89,6 +91,8 @@ const TTL_MS = 2000
 interface Loaded {
   rows: BrowserRow[]
   hidden: Set<number>
+  /** GameMaker resource file id -> the path it has in the IDE's folder tree (project folder, IDE folder, name). */
+  ide: Map<number, string>
 }
 let cache: ({ at: number } & Loaded) | null = null
 let inflight: Promise<Loaded> | null = null
@@ -120,12 +124,34 @@ async function loadRows(payload: P, force: boolean): Promise<Loaded> {
     // Markers (project.godot ...) are in the rows themselves, so no extra query finds them.
     const classifier = createEngineClassifier(rows.filter((r) => r.status !== 'missing'))
     const hidden = new Set([...(await engineHiddenIds(payload, rows, { classifier }))].map(Number))
-    cache = { at: Date.now(), rows, hidden }
+    cache = { at: Date.now(), rows, hidden, ide: await loadIdePaths(payload, rows) }
     return cache
   })().finally(() => {
     inflight = null
   })
   return inflight
+}
+
+/**
+ * Where GameMaker resources sit in the IDE's own folder tree. The folder is read from each resource's
+ * stored analysis (`folder`), so nothing is opened here. A resource whose analysis is missing or has no
+ * folder keeps its disk path. Skipped when no GameMaker project is in the index.
+ */
+async function loadIdePaths(payload: P, rows: BrowserRow[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  if (!rows.some((r) => r.ext === 'yyp')) return out
+  const byId = new Map(rows.map((r) => [String(r.id), r]))
+  const res = await payload.find({ collection: 'file-metadata', where: { analyzer: { equals: 'gamemaker' } }, select: { fileRecordId: true, data: true }, limit: 0, pagination: false, depth: 0 })
+  for (const m of res.docs) {
+    const r = byId.get(String(m.fileRecordId))
+    const folder = (m.data as { folder?: unknown } | null)?.folder
+    if (!r || typeof folder !== 'string' || !folder) continue
+    const parts = r.relPath.split('/')
+    // <project>/<type>/<name>/<name>.yy: the project folder is everything above the last three parts.
+    if (parts.length < 3 || parts[parts.length - 2] + '.yy' !== parts[parts.length - 1]) continue
+    out.set(r.id, [...parts.slice(0, -3), folder, r.name].join('/'))
+  }
+  return out
 }
 
 const fileIdOf = (t: { relationTo: string; value: unknown }): number | null =>
@@ -164,7 +190,7 @@ type Labeler = (r: BrowserRow) => { label: string; unset: boolean }
 const REVIEW_WORDS: Record<string, string> = { pending: 'Pending', 'needs-changes': 'Needs changes', approved: 'Approved' }
 
 /** Label (and "is it the unset bucket") of a row for a grouping. Review and published use File IO's batched fact loader. */
-async function groupLabeler(payload: P, by: Exclude<GroupBy, 'none'>, rows: BrowserRow[], folderDir: string): Promise<Labeler> {
+async function groupLabeler(payload: P, by: Exclude<GroupBy, 'none'>, rows: BrowserRow[], folderDir: string, pathOf: (r: BrowserRow) => string = (r) => r.relPath): Promise<Labeler> {
   const set = (label: string) => ({ label, unset: false })
   const unset = (label: string) => ({ label, unset: true })
   switch (by) {
@@ -182,7 +208,8 @@ async function groupLabeler(payload: P, by: Exclude<GroupBy, 'none'>, rows: Brow
     case 'folder': {
       const base = folderDir ? folderDir + '/' : ''
       return (r) => {
-        const rel = base && r.relPath.startsWith(base) ? r.relPath.slice(base.length) : r.relPath
+        const path = pathOf(r)
+        const rel = base && path.startsWith(base) ? path.slice(base.length) : path
         const i = rel.indexOf('/')
         return i < 0 ? unset('(files here)') : set(rel.slice(0, i))
       }
@@ -206,7 +233,8 @@ async function groupLabeler(payload: P, by: Exclude<GroupBy, 'none'>, rows: Brow
 
 export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   const payload = await getPayload({ config: await config })
-  const { rows: all, hidden } = await loadRows(payload, false)
+  const { rows: all, hidden, ide } = await loadRows(payload, false)
+  const pathOf = (r: BrowserRow) => (query.gmIde === false ? r.relPath : ide.get(r.id) ?? r.relPath)
   const showEngine = query.showEngine === true
   const visible = showEngine || hidden.size === 0 ? all : all.filter((r) => !hidden.has(r.id))
 
@@ -227,7 +255,7 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
     if (tagIds && !tagIds.has(r.id)) return false
     if (folderSource !== null) {
       if (r.sourceId !== folderSource) return false
-      if (folderDir && !r.relPath.startsWith(folderDir + '/')) return false
+      if (folderDir && !pathOf(r).startsWith(folderDir + '/')) return false
     }
     return true
   })
@@ -257,7 +285,7 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   let groups: BrowserGroup[] | undefined
   const by = GROUP_BYS.includes(query.groupBy as GroupBy) ? (query.groupBy as GroupBy) : 'none'
   if (by !== 'none') {
-    const labelOf = await groupLabeler(payload, by, rows, folderDir)
+    const labelOf = await groupLabeler(payload, by, rows, folderDir, pathOf)
     const order = new Map<string, { label: string; unset: boolean; n: number }>()
     const labels = new Map<number, { label: string; unset: boolean }>()
     for (const r of rows) {
@@ -311,15 +339,15 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
 }
 
 /** Folders per source with the number of files at or below each. */
-export async function browserTree(opts: { showEngine?: boolean } = {}): Promise<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[] }> {
+export async function browserTree(opts: { showEngine?: boolean; gmIde?: boolean } = {}): Promise<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[]; gameMaker: boolean }> {
   const payload = await getPayload({ config: await config })
-  const { rows: all, hidden } = await loadRows(payload, false)
+  const { rows: all, hidden, ide } = await loadRows(payload, false)
   const counts = new Map<string, number>()
   const perSource = new Map<string, number>()
   for (const r of all) {
     if (opts.showEngine !== true && hidden.has(r.id)) continue
     perSource.set(r.sourceId, (perSource.get(r.sourceId) ?? 0) + 1)
-    let d = dirOf(r.relPath)
+    let d = dirOf(opts.gmIde === false ? r.relPath : ide.get(r.id) ?? r.relPath)
     while (d) {
       const k = `${r.sourceId}:${d}`
       counts.set(k, (counts.get(k) ?? 0) + 1)
@@ -334,7 +362,7 @@ export async function browserTree(opts: { showEngine?: boolean } = {}): Promise<
       return { sourceId: k.slice(0, i), path: k.slice(i + 1), count }
     })
     .sort((a, b) => (a.sourceId + a.path < b.sourceId + b.path ? -1 : 1))
-  return { sources, dirs }
+  return { sources, dirs, gameMaker: ide.size > 0 }
 }
 
 /** Drops the cached row list so the next query sees the latest index (used by live updates). */
