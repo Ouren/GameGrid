@@ -286,8 +286,8 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
           <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={(mine ? MINE_BOARD_BYS : PROJECT_BOARD_BYS).map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
         )}
         <SavedViews<TaskView> views={views} otherCount={all.length - views.length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...taskViews(all).filter((v) => Boolean(v.allProjects) !== mine), ...next] })} onRefresh={reload} />
+        <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
       </Group>
-      <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
       {mine ? (
         <Group gap="xs" mt="xs" role="group" aria-label="Quick filters" data-testid="quick-filters">
           {QUICK_CHIPS.map((c) => {
