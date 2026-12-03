@@ -872,18 +872,18 @@ describe('release tags', () => {
     return { asked, base: picked.base }
   }
 
-  it.each(['v1.0.0', 'v2.0.0', 'v10.0.0'])('treats a pushed %s as a release that runs everything, with no baseline lookup', async (name) => {
+  it.each(['v1.0.0', 'v2.0.0', 'v10.0.0', 'v1.0.1', 'v1.1.0', 'v1.1.1', 'v1.12.3'])('treats a pushed %s as a release that runs everything, with no baseline lookup', async (name) => {
     const plan = refPlan(tagRun(name))
     expect(plan).toEqual({ branch: null, full: true, release: true })
     expect(await lookups(plan)).toEqual({ asked: [], base: null })
     expect(select({ changes: [], map, full: plan.full }).mode).toBe('full')
   })
 
-  it.each(['v1.1.0', 'v1.0.1', 'v1.2.0.0', 'v1.0.0-rc.0.0', 'v0.0.0', 'vnext.0.0'])('runs everything for the tag %s, but it is no release', (name) => {
+  it.each(['v1.2.0.0', 'v1.0.0-rc.0.0', 'v1.0.1-rc.1', 'v1.01.0', 'v1.0.01', 'v0.0.0', 'v0.1.0', 'vnext.0.0'])('runs everything for the tag %s, but it is no release', (name) => {
     expect(refPlan(tagRun(name))).toEqual({ branch: null, full: true, release: false })
   })
 
-  it('does not call a manual run on a major tag a release', () => {
+  it('does not call a manual run on a release tag a release', () => {
     expect(refPlan(tagRun('v1.0.0', 'workflow_dispatch')).release).toBe(false)
   })
 
@@ -899,7 +899,7 @@ describe('release tags', () => {
 
   it('runs the whole e2e suite only for a release or a manual full_e2e, and blocks only a release', () => {
     const workflow = fs.readFileSync('.github/workflows/build.yml', 'utf8')
-    expect(workflow).toContain("tags: ['v*.0.0']")
+    expect(workflow).toContain("tags: ['v*.*.*']")
     expect(workflow).not.toMatch(/schedule|cron|nightly|e2e-selected/)
     const job = workflow.slice(workflow.indexOf('  windows-e2e-full:'), workflow.indexOf('  untested-platforms:'))
     expect(job).toContain("needs.plan.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)")

@@ -148,7 +148,7 @@ Expect other times on other machines, and as tests are added. A changed-only run
 
 ## On GitHub
 
-- **Pushes to `main` or a `v1/*` branch, pushed `v*.0.0` tags, pull requests into `main` or `v1/*`, and manual runs:** a `choose tests` job picks the work; its summary lists what runs and what
+- **Pushes to `main` or a `v1/*` branch, pushed `v*.*.*` tags, pull requests into `main` or `v1/*`, and manual runs:** a `choose tests` job picks the work; its summary lists what runs and what
   is skipped. The baseline is the newest commit in the history that a **successful push run** of the same branch tested.
   If the branch has none, it is the newest one from a successful push run on `main`; with neither, everything runs.
   Failed, cancelled and timed-out runs, pull request runs, manual runs and the push's previous commit never count.
@@ -156,10 +156,11 @@ Expect other times on other machines, and as tests are added. A changed-only run
 - **Workflow and action edits** (`.github/**`) run everything, so every blocking job runs.
 - **e2e on CI:** only the `@smoke` set runs, and it blocks. It runs whenever the app is packaged. The other selected
   specs do not run on GitHub: the job summary lists them, and `npm run ci:local` runs them.
-- **Full e2e runs only on major versions** (the owner's rule), in three shards:
-  - **A pushed major version tag** (`v1.0.0`, `v2.0.0`) runs everything with no baseline, and the full e2e
-    **blocks**: a release must pass it. Tags such as `v1.1.0`, `v1.0.1` or `v1.0.0-rc.1` start no run. One such as
-    `v1.2.0.0` matches the workflow's pattern and runs everything, but without the full e2e.
+- **Full e2e runs only for a release** (the owner's rule), in three shards:
+  - **A pushed release tag** (`vN.M.P`: `v1.0.0`, `v1.0.1`, `v2.0.0`; the major is 1 or more, no leading zeros) runs
+    everything with no baseline, and the full e2e **blocks**: a release, patches included, must pass it. A tag such as
+    `v1.0.0-rc.1` or `v1.2.0.0` matches the workflow's pattern and runs everything, but it is no release: no full e2e,
+    no installer.
   - **A manual run with `full_e2e`** runs it without blocking.
 - **Between releases, GitHub checks only the smoke set.** A passing run, and the baseline it sets, say nothing about
   the other e2e specs.
@@ -173,9 +174,10 @@ Expect other times on other machines, and as tests are added. A changed-only run
 
 ## Releases
 
-A pushed `vN.0.0` tag makes a **draft** GitHub Release with the Windows installer and the sources of the copyleft
-libraries. Nothing publishes it: the owner reads the draft and publishes it by hand. Tags such as `v1.0.1` or `v1.1.0`
-start no run, so they get no installer and no sources from the workflow.
+A pushed `vN.M.P` tag (`v1.0.0`, `v1.0.1`, `v1.1.0`) makes a **draft** GitHub Release with the Windows installer and the
+sources of the copyleft libraries. Nothing publishes it: the owner reads the draft and publishes it by hand. A patch
+release is tagged from a branch with only its fixes (for example `v1/1.0`, which the workflow also runs on), and that
+branch must carry this workflow. Only `vN.M.P` counts: `v1.0.0-rc.1` is no release.
 
 Before tagging, also run the manual **verify LGPL sources** workflow: it only downloads the source archives and checks
 their checksums ([third-party-notices.md](third-party-notices.md)).
@@ -183,9 +185,9 @@ their checksums ([third-party-notices.md](third-party-notices.md)).
 Before pushing the tag:
 
 1. Set the version in `package.json` (and the lock file) to the tag's version.
-2. Add a `## N.0.0` section to `CHANGELOG.md`. It becomes the release notes.
+2. Add a `## N.M.P` section to `CHANGELOG.md`. It becomes the release notes.
 
-The run checks both within minutes (`node scripts/release-notes.mjs vN.0.0` does the same locally). After every job
+The run checks both within minutes (`node scripts/release-notes.mjs vN.M.P` does the same locally). After every job
 has passed, including the full e2e, `windows installer (release)` builds the installer with a read-only token and
 downloads the source of its copyleft libraries ([third-party-notices.md](third-party-notices.md)), and
 `draft GitHub release` attaches both. Only that last job has `contents: write`; it checks out nothing and runs only

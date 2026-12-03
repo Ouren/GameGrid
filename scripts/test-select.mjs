@@ -388,12 +388,12 @@ export function targetMapAt(target, gitRun = git, read = mapAt) {
   return map ? { map } : { why: `the area map of ${target} where this branch left it cannot be read` }
 }
 
-/** A release tag: vN.0.0. Stricter than the workflow's tag pattern. */
-export const isMajorTag = (name) => /^v[1-9]\d*\.0\.0$/.test(name)
+/** A release tag: vN.M.P (major from 1, no leading zeros, no suffix). Stricter than the workflow's tag pattern. */
+export const isReleaseTag = (name) => /^v[1-9]\d*\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(name)
 
 /**
  * What the ref and the inputs ask for. A tag has no branch, so it has no baseline and runs everything.
- * Only a PUSHED major tag is a release; a manual run on one is not.
+ * Only a PUSHED release tag is a release; a manual run on one is not.
  * @param {Record<string, string | undefined>} env the GitHub Actions variables
  */
 export function refPlan(env) {
@@ -401,7 +401,7 @@ export function refPlan(env) {
   return {
     branch: tag ? null : env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || null,
     full: tag || env.GG_FULL === 'true',
-    release: tag && env.GITHUB_EVENT_NAME === 'push' && isMajorTag(env.GITHUB_REF_NAME ?? ''),
+    release: tag && env.GITHUB_EVENT_NAME === 'push' && isReleaseTag(env.GITHUB_REF_NAME ?? ''),
   }
 }
 

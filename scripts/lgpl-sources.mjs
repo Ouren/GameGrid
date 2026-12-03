@@ -1,4 +1,5 @@
-// Downloads the source archives of the copyleft libraries (LGPL, and cairo under the MPL) in the shipped libvips, for the release job to attach to
+// Downloads the source archives of the copyleft libraries (LGPL, and cairo under the MPL) in the shipped libvips, and the source of Electron's FFmpeg
+// (LGPL) with Electron's patches and build settings, for the release job to attach to
 // the GitHub Release (.github/lgpl-sources.json, docs/third-party-notices.md). It runs only in GitHub Actions.
 //   node scripts/lgpl-sources.mjs [--out release/lgpl-sources]
 import { createHash } from 'node:crypto'
@@ -6,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { copyleftComponents, SOURCES_FILE } from './third-party-notices.mjs'
+import { copyleftComponents, electronSources, electronVersion, SOURCES_FILE } from './third-party-notices.mjs'
 
 const SHARP = path.join('node_modules', '@img', 'sharp-win32-x64')
 
@@ -19,6 +20,7 @@ export function checkedSources(root) {
     throw new Error(`${SOURCES_FILE} is for ${sources.package}, but ${pkg.name}@${pkg.version} is installed`)
   }
   copyleftComponents(read(SHARP, 'README.md'), JSON.parse(read(SHARP, 'versions.json')), sources)
+  electronSources(sources, electronVersion(root))
   return sources
 }
 
@@ -33,10 +35,11 @@ export async function downloadSources(sources, outDir, get = fetch, { record = f
   const sums = []
   const unrecorded = []
   const failures = []
-  for (const item of [...sources.components, ...sources.recipes]) {
+  const recordable = [...sources.recipes, ...(sources.electron?.items ?? []).filter((i) => i.key === 'ffmpeg')]
+  for (const item of [...sources.components, ...sources.recipes, ...(sources.electron?.items ?? [])]) {
     try {
       const stated = /^[0-9a-f]{64}$/.test(item.sha256 ?? '')
-      if (!stated && !(record && !item.sha256 && sources.recipes.includes(item))) throw new Error('the source list has no checksum for it')
+      if (!stated && !(record && !item.sha256 && recordable.includes(item))) throw new Error('the source list has no checksum for it')
       const res = await get(item.url, { redirect: 'follow', signal: AbortSignal.timeout(600_000) })
       if (!res.ok) throw new Error(`${res.status} from ${item.url}`)
       const bytes = Buffer.from(await res.arrayBuffer())

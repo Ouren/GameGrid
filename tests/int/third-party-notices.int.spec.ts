@@ -10,11 +10,23 @@ import { handleThirdPartyNotices } from '../../src/runtime/notices'
 import afterPack from '../../scripts/after-pack.mjs'
 import { checkedSources, downloadSources } from '../../scripts/lgpl-sources.mjs'
 import {
-  bundlesDir, collect, entrySection, generate, copyleftComponents, nextOgImports, nextOgProblems, noticeProblems, PAYLOAD_OG_ROUTE, noticesPath, packageDirOf, shippedPackages,
+  bundlesDir, collect, entrySection, generate, copyleftComponents, electronSources, electronVersion, nextOgImports, nextOgProblems, noticeProblems, PAYLOAD_OG_ROUTE, noticesPath, packageDirOf, shippedPackages,
 } from '../../scripts/third-party-notices.mjs'
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person.'
 let root: string
+
+const REV = 'ab'.repeat(20)
+const electron = (version = '9.9.9', ffmpegSum = '') => ({
+  version, chromium: '1.2.3.4', ffmpegRevision: REV, dllSha256: 'cd'.repeat(32),
+  items: [
+    { key: 'ffmpeg', file: `chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz`, sha256: ffmpegSum, url: `https://example.invalid/ffmpeg/${REV}.tar.gz` },
+    { key: 'electron-patch', file: 'p.patch', sha256: 'ef'.repeat(32), url: 'https://example.invalid/p' },
+    { key: 'electron-args', file: 'all.gn', sha256: 'ef'.repeat(32), url: 'https://example.invalid/a' },
+    { key: 'electron-deps', file: 'DEPS', sha256: 'ef'.repeat(32), url: 'https://example.invalid/d' },
+    { key: 'chromium-deps', file: 'CDEPS', sha256: 'ef'.repeat(32), url: 'https://example.invalid/c' },
+  ],
+})
 
 function write(file: string, text: string) {
   fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
@@ -82,8 +94,10 @@ describe('third-party notices', () => {
       'README.md': '| cairo | Mozilla Public License 1.1 |\n| expat | MIT License |\n| glib | LGPLv3 |\n| libvips       | LGPLv3  |',
       'versions.json': versions,
     })
-  const sourceList = (glib = '2.0.0', cairo = true) =>
+  const sourceList = (glib = '2.0.0', cairo = true, electronSection: unknown = electron()) => {
+    write('package.json', JSON.stringify({ devDependencies: { electron: '9.9.9' } }))
     write('.github/lgpl-sources.json', JSON.stringify({
+      electron: electronSection,
       package: '@img/sharp-win32-x64@1.0.0', sharpLibvipsTag: 'v9.9.9', buildTag: 'v8.0.0',
       components: [
         ...(cairo ? [{ key: 'cairo', version: '1.2.0', file: 'cairo-1.2.0.tar.xz' }] : []),
@@ -92,6 +106,7 @@ describe('third-party notices', () => {
       ],
       recipes: [{ file: 'build-scripts.tar.gz' }],
     }))
+  }
 
   const VERSIONS = '{"cairo":"1.2.0","glib":"2.0.0","vips":"8.0.0"}'
 
@@ -183,6 +198,34 @@ describe('third-party notices', () => {
     expect(packageDirOf('node_modules/zod/v4/core.js')).toBe('node_modules/zod')
     expect(packageDirOf('node_modules\\a\\node_modules\\@s\\b\\x.js')).toBe('node_modules/a/node_modules/@s/b')
     expect(packageDirOf('src/model/notes.ts')).toBeNull()
+  })
+
+  it('stops the build and the release when Electron changes and the list does not, or the list is incomplete', () => {
+    sharpBinary(VERSIONS)
+    sourceList()
+    expect(generate(root).text).toContain('#### FFmpeg inside Electron ####')
+    write('package.json', JSON.stringify({ devDependencies: { electron: '9.9.10' } }))
+    expect(() => generate(root)).toThrow('is for Electron 9.9.9, but package.json has 9.9.10')
+    write('package.json', JSON.stringify({ devDependencies: { electron: '^9.9.9' } }))
+    expect(() => generate(root)).toThrow('pin electron to an exact version')
+    sourceList('2.0.0', true, null)
+    expect(() => generate(root)).toThrow('has no "electron" section')
+    sourceList('2.0.0', true, { ...electron(), items: electron().items.filter((i) => i.key !== 'electron-patch') })
+    expect(() => generate(root)).toThrow('lists no electron-patch file')
+    sourceList('2.0.0', true, { ...electron(), ffmpegRevision: 'ba'.repeat(20) })
+    expect(() => generate(root)).toThrow('must be the commit ffmpegRevision names')
+  })
+
+  it('says in the notices which FFmpeg ships, its source files with their checksums, and the right to replace the DLL', () => {
+    sharpBinary(VERSIONS)
+    sourceList('2.0.0', true, electron('9.9.9', 'aa'.repeat(32)))
+    const { text } = generate(root)
+    expect(text).toContain('GameGrid ships the ffmpeg.dll of Electron 9.9.9, unchanged')
+    expect(text).toContain(`commit ${REV}`)
+    expect(text).toContain(`chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz  ${'aa'.repeat(32)}`)
+    expect(text).toContain('p.patch  ' + 'ef'.repeat(32))
+    expect(text).toContain('You may replace ffmpeg.dll with your own build')
+    expect(text).toContain('Lesser General Public License version 2.1 or later')
   })
 })
 
@@ -390,6 +433,37 @@ describe('the copyleft sources of the release', () => {
   it('reports the checksum of an unrecorded recipe when verifying', async () => {
     const { unrecorded } = await downloadSources(list(sha256, ''), path.join(root, 'sources'), get, { record: true })
     expect(unrecorded).toEqual([`${sha256}  recipe.tar.gz`])
+  })
+
+  it('lists the exact FFmpeg source of the Electron the build uses, with a checksum for everything that can have one', () => {
+    const list = readJson('.github/lgpl-sources.json')
+    const pin = readJson('package.json').devDependencies.electron
+    expect(() => electronSources(list, pin)).not.toThrow()
+    expect(list.electron.version).toBe(pin)
+    for (const i of list.electron.items) {
+      expect(i.url).toMatch(/^https:\/\//)
+      if (i.key !== 'ffmpeg') expect(i.sha256, i.file).toMatch(/^[0-9a-f]{64}$/)
+    }
+    expect(list.electron.dllSha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(electronVersion(process.cwd())).toBe(pin)
+  })
+
+  it('downloads the FFmpeg source with the rest, and lets only the verify workflow record its missing checksum', async () => {
+    const withFfmpeg = (sum: string) => ({ ...list(sha256), electron: electron('9.9.9', sum) })
+    const patched = (sources: ReturnType<typeof withFfmpeg>) => ({
+      ...sources, electron: { ...sources.electron, items: sources.electron.items.map((i) => ({ ...i, sha256: i.key === 'ffmpeg' ? i.sha256 : sha256 })) },
+    })
+    const out = path.join(root, 'sources')
+    await expect(downloadSources(patched(withFfmpeg('')), out, get)).rejects.toThrow('chromium-ffmpeg-')
+    await expect(downloadSources(patched(withFfmpeg('')), out, get)).rejects.toThrow('the source list has no checksum')
+    const { unrecorded } = await downloadSources(patched(withFfmpeg('')), out, get, { record: true })
+    expect(unrecorded).toEqual([`${sha256}  chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz`])
+    await downloadSources(patched(withFfmpeg(sha256)), out, get)
+    expect(fs.existsSync(path.join(out, 'p.patch'))).toBe(true)
+    // Only the ffmpeg archive may be recorded: a patch without a checksum stops even the verify run.
+    const noPatchSum = patched(withFfmpeg(sha256))
+    noPatchSum.electron.items[1]!.sha256 = ''
+    await expect(downloadSources(noPatchSum, out, get, { record: true })).rejects.toThrow('p.patch: the source list has no checksum')
   })
 
   it('has a manual workflow that only downloads and checks: no build, no release, no write access', () => {
