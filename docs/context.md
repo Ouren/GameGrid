@@ -31,6 +31,8 @@ An MIT-licensed production tracker for game teams: a **Windows desktop app** for
 
 **Not in 1.0:** writing to GitHub and GitHub Projects (planned for 1.1; Projects owned by organisations only), AI agent access, macOS and Linux, hosts other than GitHub (GitLab, Gitea), Perforce, converters for other 3D formats (USD, Alembic, DAE, 3DS, 3MF), derived preview models and turntable videos, GameMaker room and full Godot scene previews, previews of Unreal assets, importing from other trackers, cloud features and multiple users.
 
+**In 1.1:** audio. GameGrid's own header reader for WAV/RF64/BWF, AIFF/AIFC, Ogg Vorbis and Opus, MP3, FLAC and M4A (facts, loop and cue points, tags, PCM waveforms), and playback in the browser's own player. See [areas/audio.md](areas/audio.md).
+
 ## 4. Data model outline
 
 - **Project:** name, folder sources, settings.

@@ -18,8 +18,9 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   map: 'map', wad: 'wad',
   // video: container headers are read and the app plays them
   mp4: 'video', m4v: 'video', webm: 'video', mov: 'video',
-  // tracked only
-  wav: 'audio', ogg: 'audio', mp3: 'audio',
+  // audio: headers are read; the app plays those it can (docs/areas/audio.md)
+  wav: 'audio', wave: 'audio', ogg: 'audio', opus: 'audio', mp3: 'audio', flac: 'audio',
+  aif: 'audio', aiff: 'audio', aifc: 'audio', m4a: 'audio',
 }
 
 /** Engine binaries: hashed and indexed, metadata only. */

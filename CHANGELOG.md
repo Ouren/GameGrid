@@ -22,6 +22,17 @@ All notable changes to GameGrid. Dates are release dates.
 - If GitHub's answer is lost, GameGrid reads the issue again and shows what landed. It never sends again by itself.
 - All the GitHub settings are in one place: **Settings, Connections, GitHub**. The account, and under it the project's issues (repositories, **Allow edits to GitHub**, import), no longer sit in Settings, Tasks. Labels and milestones stay under Tasks.
 
+### Audio
+- WAV, Ogg Vorbis and Opus, MP3, FLAC and M4A (AAC) files play in the file page, in the app's own player. AIFF and AIFC, and ADPCM and ALAC audio, show their details with a note that the app can't play them.
+- Each file lists its length, format, sample rate, channels, bit depth or bitrate, cue points, and the loop points it states (WAV `smpl`, `LOOPSTART`/`LOOPEND` comments, AIFF sustain loops). An MP3 also shows the silence its encoder added, which is why MP3 loops can click.
+- The player never starts by itself. It has play and pause, a position slider, a time readout, Loop, **Loop region** for a file's own loop, Sound and Volume. Volume starts at 25% and is remembered on your profile. Every control works from the keyboard, with names a screen reader can say.
+- Uncompressed files (WAV, AIFF) get a waveform, in the player and as their thumbnail.
+- New tags: *audio*, *mono*, *stereo*, *multichannel*, *lossless*, *lossy*, *looping*, *has-cues*, *short* (under 2 seconds) and *long* (a minute or more). They work in filters, saved views and highlights.
+- Compare two audio files to see which details differ. With **Synced views** they play together, and **Listen to A / B** chooses which one you hear.
+- The large-files audit has an audio limit, 100 MB by default.
+- `.opus`, `.wave`, `.aifc` and `.m4a` files are now indexed as audio and can be opened with your default app.
+- GameGrid reads the files' headers with its own code and never decodes compressed audio itself; playing is left to the app's built-in player. Each file's check reads at most 40 MB, however large the file.
+
 ### Linked folders on Sources
 - A folder whose Git repository you linked to GitHub now shows **linked** beside its status on Sources, with the repository's name on hover and for screen readers, and a link to its entry in Git repositories below. With several linked repositories it reads **linked (2)**. A folder with nothing linked shows nothing, and a suggestion taken from the Git remote doesn't count until you confirm it. The badge follows linking and unlinking at once.
 

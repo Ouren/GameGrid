@@ -18,6 +18,9 @@ import { isPosterable, posterCacheKey } from '@/preview/poster'
 import { createSyncBus, fromRelativeCamera, IDENTITY_PAN_ZOOM, MAX_ZOOM, MIN_ZOOM, toRelativeCamera, zoomAt } from '@/preview/sync'
 import { mapFbxUri } from '@/preview/uri'
 import { formatTime, frameAt, stepTime, usableFps } from '@/preview/videoTime'
+import { audioDifferences, audioFactRows } from '@/preview/audio'
+import { clampVolume, keySeek, loopJump, spokenPosition } from '@/preview/audioPlayback'
+import { contentTypeFor } from '@/runtime/fileResponse'
 
 import { buildFbx } from '../helpers/fixturesFbx'
 import { defaultViewport, LIGHTING_PRESETS, parseViewport, PRESET_LABELS, viewportSchema } from '@/preview/viewport'
@@ -662,6 +665,113 @@ describe('video sources', () => {
 
   it('has no video poster', () => {
     expect(isPosterable({ kind: 'video', url: '/files/1/raw' })).toBe(false)
+  })
+})
+
+describe('audio sources', () => {
+  const peaks = Array.from({ length: 256 }, (_, i) => i % 256)
+  it('maps the audio types to the raw route, with the analyzer hints', async () => {
+    const files = ['a.wav', 'b.ogg', 'c.mp3', 'd.flac', 'e.opus', 'f.m4a', 'g.WAVE'].map((n, i) => f(i + 1, n))
+    const p = fake(files, [
+      {
+        fileRecordId: '1',
+        analyzer: 'audio',
+        data: { container: 'wav', codec: 'pcm', durationS: 3.5, sampleRate: 48000, channels: 2, bitDepth: 24, lossless: true, loop: { startSample: 0, endSample: 48000, startS: 0, endS: 1, source: 'smpl' }, cueCount: 2, peaks },
+      },
+    ])
+    expect(await getPreviewSource(p, 1)).toEqual({
+      kind: 'audio',
+      url: '/files/1/raw',
+      durationS: 3.5,
+      loop: { startS: 0, endS: 1 },
+      peaks,
+      facts: { container: 'wav', codec: 'pcm', durationS: 3.5, sampleRate: 48000, channels: 2, bitDepth: 24, lossless: true, loopStartSample: 0, loopEndSample: 48000, cueCount: 2 },
+    })
+    for (const id of [2, 3, 4, 5, 6, 7]) expect(await getPreviewSource(p, id)).toEqual({ kind: 'audio', url: `/files/${id}/raw` })
+  })
+
+  it('drops unusable hints and still offers a file the analyzer refused', async () => {
+    const p = fake([f(1, 'a.wav'), f(2, 'b.wav')], [
+      { fileRecordId: '1', analyzer: 'audio', data: { durationS: -1, loop: { startS: 5, endS: 2 }, peaks: [1, 2, 999], channels: '2', codec: '<b>x</b>'.repeat(20), cueCount: 1e12 } },
+      { fileRecordId: '2', analyzer: 'audio', data: null, error: 'Audio header could not be read: truncated' },
+    ])
+    expect(await getPreviewSource(p, 1)).toEqual({ kind: 'audio', url: '/files/1/raw', facts: { codec: '<b>x</b><b>x</b><b>x</b><b>x</b>' } })
+    expect(await getPreviewSource(p, 2)).toEqual({ kind: 'audio', url: '/files/2/raw' })
+  })
+
+  it('marks what Chromium cannot play: AIFF, ADPCM and ALAC', async () => {
+    const p = fake([f(1, 'a.aiff'), f(2, 'b.wav'), f(3, 'c.m4a'), f(4, 'd.aif')], [
+      { fileRecordId: '2', analyzer: 'audio', data: { container: 'wav', codec: 'adpcm-ima' } },
+      { fileRecordId: '3', analyzer: 'audio', data: { container: 'm4a', codec: 'alac' } },
+    ])
+    for (const id of [1, 2, 3, 4]) expect(await getPreviewSource(p, id)).toMatchObject({ kind: 'audio', playable: false })
+  })
+
+  it('serves audio with its media type, so the player can use it', () => {
+    expect(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'm4a', 'aiff', 'AIF', 'aifc'].map(contentTypeFor)).toEqual([
+      'audio/wav', 'audio/wav', 'audio/ogg', 'audio/ogg', 'audio/mpeg', 'audio/flac', 'audio/mp4', 'audio/aiff', 'audio/aiff', 'audio/aiff',
+    ])
+  })
+
+  it('has no audio poster', () => {
+    expect(isPosterable({ kind: 'audio', url: '/files/1/raw' })).toBe(false)
+  })
+
+  it('lists the facts in reading order, and marks what differs between two versions', () => {
+    const a = { container: 'wav', codec: 'pcm', durationS: 61.25, sampleRate: 44100, channels: 2, bitDepth: 16, lossless: true, loopStartSample: 0, loopEndSample: 44100, cueCount: 1 }
+    const b = { ...a, sampleRate: 48000, loopEndSample: 48000 }
+    expect(audioFactRows(a)).toEqual([
+      { key: 'durationS', label: 'Duration', value: '1:01.250' },
+      { key: 'codec', label: 'Format', value: 'WAV, PCM' },
+      { key: 'sampleRate', label: 'Sample rate', value: '44.1 kHz' },
+      { key: 'channels', label: 'Channels', value: 'Stereo' },
+      { key: 'bitDepth', label: 'Bit depth', value: '16-bit' },
+      { key: 'loop', label: 'Loop', value: 'samples 0 to 44100' },
+      { key: 'cueCount', label: 'Cue points', value: '1' },
+    ])
+    expect(audioDifferences(a, b)).toEqual(new Set(['sampleRate', 'loop']))
+    expect(audioFactRows({ codec: 'mp3', durationS: 2, durationEstimated: true, bitrateKbps: 128, vbr: true, encoderDelay: 576, encoderPadding: 1200, channels: 1 })).toEqual([
+      { key: 'durationS', label: 'Duration', value: 'about 0:02.000' },
+      { key: 'codec', label: 'Format', value: 'MP3' },
+      { key: 'channels', label: 'Channels', value: 'Mono' },
+      { key: 'bitrateKbps', label: 'Bitrate', value: '128 kbps (variable)' },
+      { key: 'encoderGap', label: 'Encoder gap', value: '576 samples at the start, 1200 at the end' },
+    ])
+  })
+})
+
+describe('audio player helpers', () => {
+  it('moves the scrubber by key: arrows 1 s, Page keys 10 s, Home and End, inside the clip', () => {
+    expect(keySeek('ArrowRight', 5, 90)).toBe(6)
+    expect(keySeek('ArrowUp', 5, 90)).toBe(6)
+    expect(keySeek('ArrowLeft', 0.4, 90)).toBe(0)
+    expect(keySeek('PageUp', 85, 90)).toBe(90)
+    expect(keySeek('PageDown', 15, 90)).toBe(5)
+    expect(keySeek('Home', 42, 90)).toBe(0)
+    expect(keySeek('End', 42, 90)).toBe(90)
+    expect(keySeek('a', 42, 90)).toBeUndefined()
+    expect(keySeek('End', 42, Number.NaN)).toBeUndefined()
+  })
+
+  it('reads the position as words a screen reader can say', () => {
+    expect(spokenPosition(12.4, 90)).toBe('0:12 of 1:30')
+    expect(spokenPosition(3725, 7200)).toBe('1:02:05 of 2:00:00')
+    expect(spokenPosition(3, Number.NaN)).toBe('0:03')
+  })
+
+  it('jumps back to the loop start at the loop end, only when the loop region is on', () => {
+    const loop = { startS: 1, endS: 3 }
+    expect(loopJump(2.9, loop, true)).toBeUndefined()
+    expect(loopJump(3, loop, true)).toBe(1)
+    expect(loopJump(3.4, loop, true)).toBe(1)
+    expect(loopJump(3.4, loop, false)).toBeUndefined()
+    expect(loopJump(3.4, undefined, true)).toBeUndefined()
+  })
+
+  it('keeps the volume between 0 and 1, and anything unusable is the quiet default', () => {
+    expect(clampVolume(0.5)).toBe(0.5)
+    expect(clampVolume(0)).toBe(0)
+    for (const bad of [-1, 2, Number.NaN, '1', undefined]) expect(clampVolume(bad)).toBe(0.25)
   })
 })
 

@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { compilePattern, NamingError } from '@/naming/compile'
+import { classesOf } from '@/naming/classes'
 import { evaluateName } from '@/naming/evaluate'
+import { NAMING_VERSION } from '@/naming/pass'
 import { proposeRule } from '@/naming/propose'
 import { MAX_RULES, parseNamingSchema, type NamingSchema } from '@/naming/schema'
 
@@ -227,5 +229,28 @@ describe('proposeRule', () => {
     expect(proposeRule(['HeroRock.fbx', 'Tree.fbx', 'BigCrate.fbx'])!.rule.pattern).toBe('{name:pascal}.{ext:fbx}')
     expect(proposeRule(['one.png'])).toBeNull()
     expect(proposeRule(['a', 'b'])).toBeNull()
+  })
+})
+
+describe('audio class (1.1.1)', () => {
+  const sfx = { id: 'sfx', scope: { classes: ['audio'] }, pattern: 'sfx_{name:snake}.{ext:wav|ogg|opus|mp3|flac|aif|aiff|aifc|m4a|wave}' }
+  const others = { id: 'others', scope: { classes: ['other'] }, pattern: 'x_{name:snake}.{ext:bin}' }
+
+  it('puts every audio extension in the audio class, and none of them in other', () => {
+    for (const ext of ['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a']) {
+      const c = classesOf(`Audio/Hit.${ext}`, 'asset')
+      expect(c.has('audio'), ext).toBe(true)
+      expect(c.has('other'), ext).toBe(false)
+    }
+  })
+
+  it('an audio rule covers the new extensions, and an "other" rule no longer does', () => {
+    const schema = schemaOf(sfx, others)
+    expect(evaluateName('Audio/sfx_hit.opus', 'asset', schema)).toMatchObject({ ruleId: 'sfx', status: 'pass' })
+    expect(evaluateName('Audio/Hit.m4a', 'asset', schema).ruleId).toBe('sfx')
+  })
+
+  it('bumped the naming version, so results stored before the class change are checked again', () => {
+    expect(NAMING_VERSION).toBeGreaterThanOrEqual(2)
   })
 })

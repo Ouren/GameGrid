@@ -13,7 +13,7 @@ const OPENABLE = new Set([
   // 3D and DCC files (opened by the user's modelling tools)
   'glb', 'gltf', 'fbx', 'obj', 'mtl', 'stl', 'ply', 'dae', '3ds', 'blend', 'ma', 'mb', 'max', 'c4d', 'ztl', 'spp', 'usd', 'usda', 'usdc', 'usdz', 'abc',
   // audio and video
-  'wav', 'ogg', 'mp3', 'flac', 'aif', 'aiff', 'mp4', 'mov', 'webm', 'mkv', 'avi',
+  'wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a', 'mp4', 'mov', 'webm', 'mkv', 'avi',
   // engine asset files (opened by the user's engine/editor association)
   'tscn', 'tres', 'scn', 'res', 'yy', 'yyp', 'uasset', 'umap',
   // level editor maps (TrenchBroom .map is plain brush text; .qc/.qh QuakeC stays code)

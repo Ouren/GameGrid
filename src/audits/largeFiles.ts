@@ -5,14 +5,14 @@ import { classesOf } from '../naming/classes'
 import type { Audit } from './types'
 import { folderOf, formatBytes, yieldNow } from './util'
 
-export const SIZE_KINDS = ['image', 'texture', 'mesh', 'video', 'other'] as const
+export const SIZE_KINDS = ['image', 'texture', 'mesh', 'video', 'audio', 'other'] as const
 export type SizeKind = (typeof SIZE_KINDS)[number]
 /** In MB of 1024 x 1024 bytes. */
-export const DEFAULT_LIMITS: Record<SizeKind, number> = { image: 50, texture: 50, mesh: 200, video: 500, other: 500 }
+export const DEFAULT_LIMITS: Record<SizeKind, number> = { image: 50, texture: 50, mesh: 200, video: 500, audio: 100, other: 500 }
 export const TOP_FOLDERS = 20
 
 const mb = z.number().positive().max(10_000_000)
-export const sizeLimitsSchema = z.strictObject({ image: mb.optional(), texture: mb.optional(), mesh: mb.optional(), video: mb.optional(), other: mb.optional() })
+export const sizeLimitsSchema = z.strictObject({ image: mb.optional(), texture: mb.optional(), mesh: mb.optional(), video: mb.optional(), audio: mb.optional(), other: mb.optional() })
 export type SizeLimits = z.infer<typeof sizeLimitsSchema>
 
 /** Defaults, then the project's saved limits, then this run's own. A bad saved value is ignored. */
@@ -29,7 +29,7 @@ export function limitsFor(settings: Record<string, unknown>, params: SizeLimits)
 
 export function sizeKind(relPath: string, fileClass: string): SizeKind {
   const classes = classesOf(relPath, fileClass)
-  return (['texture', 'image', 'mesh', 'video'] as const).find((k) => classes.has(k)) ?? 'other'
+  return (['texture', 'image', 'mesh', 'video', 'audio'] as const).find((k) => classes.has(k)) ?? 'other'
 }
 
 export const largeFilesAudit: Audit<SizeLimits> = {

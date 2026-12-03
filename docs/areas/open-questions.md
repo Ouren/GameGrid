@@ -29,7 +29,7 @@ Gathered on 2026-11-23. The first section covers questions that come up in sever
 - **Building/Mastering** ([building-mastering.md](building-mastering.md)) Q1–2, 5–6, 8: signing budget, auto-update, platforms, app ID and publisher, release channel.
 - **Connections/Online** ([connections-online.md](connections-online.md)) Q1–9: who owns the GitHub App, device flow, the commit-linking convention, poll interval, simple-git, linking remotes, smart commits out, the relay model, loopback checks.
 - **Engine-specific File Types** ([engine-file-types.md](engine-file-types.md)) Q2–3, 5–6: GameMaker and Unreal versions, the @bscotch/yy license and EULA, how to run the Unreal export.
-- **File IO** ([file-io.md](file-io.md)) Q1–2, 4–6, 8–9, 11: chokidar or @parcel/watcher, network shares, purging missing files, symlinks, .gitignore, unknown files, audio and video, the first cloud backend.
+- **File IO** ([file-io.md](file-io.md)) Q1–2, 4–6, 8–9, 11: chokidar or @parcel/watcher, network shares, purging missing files, symlinks, .gitignore, unknown files, audio and video (audio support for 1.1.1 is planned in [audio.md](audio.md)), the first cloud backend.
 - **Materials** ([materials.md](materials.md)) Q2–3, 5: a shared edge table, basename fallback for textures, texture warnings.
 - **Optimizer** ([optimizer.md](optimizer.md)) Q5–7: performance targets, cache location, hash algorithm.
 - **Python Handler** ([python-handler.md](python-handler.md)) Q3–5: Unreal export timing, Blender scripts, how workers are distributed.
