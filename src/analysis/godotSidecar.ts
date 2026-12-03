@@ -8,6 +8,7 @@
 import { EngineParseError } from '@/engine/errors'
 import { parseImportRecord, parseUidFile, SIDECAR_MAX_BYTES } from '@/engine/godot/sidecar'
 
+import { projectDepth, projectScope } from './godot'
 import { notApplicable } from './quakeRead'
 import type { Analyzer, FileDoc } from './types'
 
@@ -23,7 +24,7 @@ const ownerOf = (relPath: string, ext: string): string | null => {
 
 export const godotSidecarAnalyzer: Analyzer = {
   id: 'godot-sidecar',
-  version: 1,
+  version: 2,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -33,11 +34,15 @@ export const godotSidecarAnalyzer: Analyzer = {
     const text = new TextDecoder('utf-8').decode(bytes)
     const owner = ownerOf(file.relPath, ext)
     if (owner === null || !file.relPath.toLowerCase().endsWith(`.${ext}`)) return notApplicable()
+    // A uid is unique in its Godot project, not in the folder source: scope the key to the project folder.
+    const up = await projectDepth(access, file)
+    const scope = up === null ? undefined : projectScope(file, up) || undefined
+    const scoped = (uid: string) => ({ key: uid, ownerPath: owner, ...(scope ? { scope } : {}) })
 
     if (ext === 'uid') {
       const uid = parseUidFile(text)
       if (uid === null) return notApplicable()
-      return { tags: [], metadata: { kind: 'uid', uid }, keys: [{ key: uid, ownerPath: owner }], references: [{ kind: 'uid-of', targetPath: owner }] }
+      return { tags: [], metadata: { kind: 'uid', uid }, keys: [scoped(uid)], references: [{ kind: 'uid-of', targetPath: owner }] }
     }
 
     const record = parseImportRecord(text)
@@ -50,7 +55,7 @@ export const godotSidecarAnalyzer: Analyzer = {
     return {
       tags: [],
       metadata,
-      keys: record.uid === undefined ? [] : [{ key: record.uid, ownerPath: owner }],
+      keys: record.uid === undefined ? [] : [scoped(record.uid)],
       references: [{ kind: 'import-of', targetPath: owner }],
     }
   },

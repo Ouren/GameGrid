@@ -15,9 +15,11 @@ import { syncSourceDoc } from '../git'
 import { createIndexer } from '../indexer'
 import { linkExports } from '../indexer/exportLinks'
 import { announceNaming, namingPass } from '../naming/pass'
-import { relinkUnresolved } from '../model/references'
+import { createRelinkScheduler, resolveArrived } from './relink'
 import { getJobQueue } from '../jobs'
-import { enqueueAnalysisPending } from '../jobs/analysis'
+import { enqueueAnalysis, enqueueAnalysisPending } from '../jobs/analysis'
+import { isCodeFile } from '../lib/codeFiles'
+import { invalidateAnalyses } from '../analysis/runner'
 import type { JobHandle } from '../jobs'
 import { toStorageSource } from '../model/folderSources'
 import { writesSettled } from '../lib/singleWriter'
@@ -93,6 +95,10 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   const indexer = createIndexer({ payload: rt.payload, adapter: localAdapter, source, watchMode: 'native' })
   entry.indexer = indexer
   const linkAbort = new AbortController()
+  // Files that appeared, came back or moved since the last link step: references may now resolve to them.
+  const arrived = new Set<string>()
+  let relinkDue = true // the first scan always looks; later ones only when something changed
+  let invalidation: Promise<void> = Promise.resolve()
   let linking: Promise<void> | null = null
   let linkAgain = false
   entry.stop = async () => {
@@ -121,6 +127,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   const analyze = async () => {
     const deps = rt.analysis
     if (!deps || stopped) return
+    await invalidation // a moved project file makes what was built from its folder stale first
     if (analyzing) {
       again = true
       return
@@ -205,6 +212,15 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     )
   }
 
+  const scheduleRelink = createRelinkScheduler({
+    payload: rt.payload,
+    sourceId: id,
+    isStopped: () => stopped,
+    onRelinked: (count) => publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count } }),
+    log,
+    outstanding,
+  })
+
   /** Export-to-authoring links, after each scan. One run at a time; a scan during it asks for another. */
   const link = () => {
     if (stopped) return
@@ -219,19 +235,13 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
           const { updated } = await linkExports(rt.payload, id, { signal: linkAbort.signal })
           // Open file pages and the stale filter refetch.
           if (updated && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: updated } })
-          // References left unresolved, or whose target went away, are looked at again: a background job at
-          // the lowest priority (it waits while the app is busy), cancelled with the source. Not awaited here,
-          // so that a long relink never holds back the next export pass.
-          const relink = getJobQueue().enqueue('audit', { key: 'references:relink', priority: 2 }, ({ signal }) => relinkUnresolved(rt.payload, { signal }))
-          outstanding.add(relink)
-          void relink.promise
-            .then((relinked) => {
-              if (relinked.relinked && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: relinked.relinked } })
-            })
-            .catch((e: unknown) => {
-              if (!stopped) log('relinking references', e)
-            })
-            .finally(() => outstanding.delete(relink))
+          // What may now resolve to the files that arrived: targeted, not a pass over every row.
+          const relinked = await resolveArrived(rt.payload, arrived, { signal: linkAbort.signal })
+          if (relinked && !stopped) publishRuntimeEvent({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: relinked } })
+          if (relinkDue && !stopped) {
+            relinkDue = false
+            scheduleRelink()
+          }
         } while (linkAgain && !stopped)
       } catch (e) {
         if (!stopped) log('linking exports', e)
@@ -292,7 +302,33 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
   })
   indexer.on('changes', ({ changes }) => {
     if (stopped) return
-    for (const c of changes) changedFiles.add(c.fileId)
+    for (const c of changes) {
+      changedFiles.add(c.fileId)
+      if (c.type !== 'removed' && c.type !== 'changed') arrived.add(String(c.fileId))
+    }
+    // A file that is gone, or now has a code name, is not a source of references or keys any more: the analysis
+    // pass only walks present non-code files, so this is the one place that retires what it wrote.
+    if (rt.analysis) {
+      for (const c of changes) {
+        if (c.type !== 'removed' && !(c.type === 'moved' && isCodeFile(c.relPath))) continue
+        const job = enqueueAnalysis(rt.analysis, c.fileId, { priority: 2 })
+        outstanding.add(job)
+        void job.promise.catch(() => undefined).finally(() => outstanding.delete(job))
+      }
+    }
+    // A project file that appeared, went, or moved changes the paths its scenes' references are built from.
+    if (rt.analysis && changes.some((c) => c.type !== 'changed' && [c.relPath, c.fromPath].some((q) => q !== undefined && isProjectFile(q)))) {
+      const deps = rt.analysis
+      fullPassDue = true // now, so that the scan's end starts the pass; analyze() first waits for the marking
+      invalidation = invalidation
+        .then(async () => {
+          for (const [analyzer, exts] of PROJECT_SCOPED) await invalidateAnalyses(deps, { sourceId: id, analyzer, exts })
+        })
+        .catch((e) => {
+          fullPassDue = true
+          log('marking analyses out of date', e)
+        })
+    }
     const kind: Record<string, RuntimeEventName> = { added: 'fileAdded', restored: 'fileChanged', changed: 'fileChanged', removed: 'fileRemoved', moved: 'fileMoved' }
     if (changes.length > MAX_PER_FILE_EVENTS) {
       // A big scan: one summary per kind instead of thousands of events. The client refetches.
@@ -322,6 +358,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     publishStatus()
     // Moved counts: a new name can make a different analyzer accept the file.
     if (report.added + report.changed + report.moved + report.restored > 0) fullPassDue = true
+    if (report.added + report.changed + report.removed + report.moved + report.restored > 0) relinkDue = true
     if (fullPassDue || failedAnalyses.size) void analyze()
     link()
     checkNaming()
@@ -347,6 +384,15 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     log('starting a source', e)
   })
 }
+
+/** What a Godot project file's place changes: the analyzers that scope uids and `res://` paths to its folder. */
+const PROJECT_SCOPED: readonly (readonly [string, readonly string[]])[] = [
+  ['godot', ['tscn', 'tres']],
+  ['godot-sidecar', ['uid', 'import']],
+]
+
+/** A Godot project file: a move of it changes the paths that scenes below it refer to. */
+const isProjectFile = (relPath: string): boolean => relPath.slice(relPath.lastIndexOf('/') + 1).toLowerCase() === 'project.godot'
 
 /** Starts one indexer per folder source. Safe to call more than once. */
 export async function startRuntime(payload: Payload): Promise<void> {

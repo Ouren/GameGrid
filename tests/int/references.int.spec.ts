@@ -6,7 +6,7 @@
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { runAnalysis } from '@/analysis/runner'
+import { invalidateAnalyses, runAnalysis } from '@/analysis/runner'
 import type { AnalysisResult, Analyzer, FileDoc } from '@/analysis/types'
 import {
   REFERENCE_LIMITS,
@@ -19,11 +19,14 @@ import {
   replaceReferences,
   resolveKeysOf,
   resolveReferencesOf,
+  resolveWaitingOn,
   usedBy,
   usesOf,
   validateKey,
   validateKeys,
   validateReference,
+  scopedKey,
+  unscopedKey,
   validateReferences,
 } from '@/model/references'
 import { identityKey } from '@/storage/paths'
@@ -325,7 +328,9 @@ describe('Used by', () => {
     expect(p1.nextAfterId).toBeDefined()
     const p2 = await usedBy(payload, target, { limit: 3, afterId: p1.nextAfterId })
     expect(p2.rows.map((r) => r.source.id)).toEqual([sources[3]])
-    expect(p2.total).toBe(4)
+    // The counts are from the start on every page, as before.
+    expect(p2).toMatchObject({ total: 4, byKind: { b: 2, a: 2 }, totalIsLowerBound: false })
+    expect(p1.total).toBe(4)
     expect(p2.nextAfterId).toBeUndefined()
 
     expect((await usedBy(payload, target, { excludeKinds: ['b'] })).rows.map((r) => r.kind)).toEqual(['a', 'a'])
@@ -429,5 +434,295 @@ describe('byKind counts', () => {
     await resolveReferencesOf(payload, source)
     const u = await usedBy(payload, target)
     expect(u.byKind['constructor']).toBe(1)
+  })
+})
+
+describe('keeping references fresh (items 1 to 7)', () => {
+  const access = {} as never
+  const cache = { put: async () => undefined, delete: async () => undefined } as never
+  const setPath = (id: string, relPath: string) =>
+    payload.update({ collection: 'files', id: Number(id), data: { relPath, name: relPath.split('/').pop(), identityKey: identityKey(relPath, false) } as never, overrideAccess: true })
+  const metaRows = async (id: string) => (await payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: id } }, limit: 50, pagination: false })).docs
+  const checksummed = (relPath: string, over: Record<string, unknown> = {}) => mk(relPath, { checksum: `sha256:${'ab'.repeat(32)}`, ...over })
+
+  it('1: an analysis that writes a key resolves the references that waited for it', async () => {
+    const scene = await mk('fr1/scene.scn')
+    await replaceReferences(payload, { sourceFileId: scene, analyzer: 'a', refs: [{ kind: 'uses', targetKey: 'uid-fr1' }] })
+    await resolveReferencesOf(payload, scene)
+    expect((await refs(scene))[0]!.targetFileId ?? null).toBeNull()
+    const owner = await checksummed('fr1/owner.png')
+    const analyzer: Analyzer = { id: 'keyer', version: 1, accepts: () => true, analyze: async () => ({ tags: [], metadata: {}, keys: [{ key: 'uid-fr1' }] }) }
+    await runAnalysis({ payload, access, cache, analyzers: [analyzer] }, owner)
+    expect((await refs(scene))[0]).toMatchObject({ targetFileId: owner, via: 'key' })
+  })
+
+  it('1/3: resolveWaitingOn gives a new file the references written for its path, and a moved target is followed', async () => {
+    const scene = await mk('fr3/scene.scn')
+    const target = await mk('fr3/t.png')
+    await replaceReferences(payload, { sourceFileId: scene, analyzer: 'a', refs: [{ kind: 'uses', targetPath: 'fr3/t.png', targetKey: 'uid-fr3' }] })
+    await replaceKeys(payload, { writerFileId: target, analyzer: 'a', keys: [{ key: 'uid-fr3' }] })
+    await resolveKeysOf(payload, target)
+    await resolveReferencesOf(payload, scene)
+    expect((await usesOf(payload, scene))[0]).toMatchObject({ state: 'ok' })
+
+    // The target is renamed (same record): the row still points at it, but reads "moved", and is revisited.
+    await setPath(target, 'fr3/moved/t.png')
+    expect((await usesOf(payload, scene))[0]).toMatchObject({ state: 'moved' })
+    await resolveWaitingOn(payload, { fileIds: [target] })
+    expect((await refs(scene))[0]).toMatchObject({ targetFileId: target, via: 'key' })
+
+    // A new file at the old path takes the reference over, although it was resolved by key.
+    const fresh = await mk('fr3/t.png')
+    await resolveWaitingOn(payload, { fileIds: [fresh] })
+    expect((await refs(scene))[0]).toMatchObject({ targetFileId: fresh, via: 'path' })
+    expect((await usesOf(payload, scene))[0]).toMatchObject({ state: 'ok' })
+  })
+
+  it('1: a file that appears at the path a key row names becomes that key owner, and its references follow', async () => {
+    const sidecar = await mk('fr1b/a.png.uid')
+    const scene = await mk('fr1b/s.scn')
+    await replaceKeys(payload, { writerFileId: sidecar, analyzer: 'a', keys: [{ key: 'uid-fr1b', ownerPath: 'fr1b/a.png' }] })
+    await replaceReferences(payload, { sourceFileId: scene, analyzer: 'a', refs: [{ kind: 'uses', targetKey: 'uid-fr1b' }] })
+    await resolveKeysOf(payload, sidecar)
+    await resolveReferencesOf(payload, scene)
+    expect((await refs(scene))[0]!.targetFileId ?? null).toBeNull()
+    const owner = await mk('fr1b/a.png')
+    await resolveWaitingOn(payload, { fileIds: [owner] })
+    expect((await keyRows(sidecar))[0]!.ownerFileId).toBe(owner)
+    expect((await refs(scene))[0]).toMatchObject({ targetFileId: owner })
+  })
+
+  it('3: usesOf reads "case" and "moved" from the target path it has now', async () => {
+    const scene = await mk('fr3b/s.scn')
+    const target = await mk('fr3b/Hero.png')
+    await replaceReferences(payload, { sourceFileId: scene, analyzer: 'a', refs: [{ kind: 'uses', targetPath: 'fr3b/Hero.png' }] })
+    await resolveReferencesOf(payload, scene)
+    await setPath(target, 'fr3b/hero.png')
+    expect((await usesOf(payload, scene))[0]!.state).toBe('case')
+  })
+
+  it('4: a file that moves with the same bytes is analysed again; one that did not move is skipped', async () => {
+    const f = await checksummed('fr4/a.scn')
+    let calls = 0
+    const analyzer: Analyzer = {
+      id: 'loc',
+      version: 1,
+      accepts: () => true,
+      analyze: async ({ file }) => (calls++, { tags: [], metadata: {}, references: [{ kind: 'uses', targetPath: `${file.relPath}.dep` }] }),
+    }
+    const deps = { payload, access, cache, analyzers: [analyzer] }
+    await runAnalysis(deps, f)
+    expect((await runAnalysis(deps, f)).skipped).toEqual(['loc'])
+    expect(calls).toBe(1)
+    await setPath(f, 'fr4/b/a.scn')
+    expect((await runAnalysis(deps, f)).ran).toEqual(['loc'])
+    expect((await refs(f))[0]!.targetPath).toBe('fr4/b/a.scn.dep')
+  })
+
+  it('4: invalidateAnalyses makes the stored analyses of one analyzer run again', async () => {
+    const f = await checksummed('fr4b/a.tscn', { ext: 'tscn' })
+    const analyzer: Analyzer = { id: 'godotish', version: 1, accepts: () => true, analyze: async () => ({ tags: [], metadata: {} }) }
+    const deps = { payload, access, cache, analyzers: [analyzer] }
+    await runAnalysis(deps, f)
+    expect((await runAnalysis(deps, f)).skipped).toEqual(['godotish'])
+    expect(await invalidateAnalyses(deps, { sourceId: SRC, analyzer: 'godotish', exts: ['tscn'] })).toBeGreaterThanOrEqual(1)
+    expect((await runAnalysis(deps, f)).ran).toEqual(['godotish'])
+  })
+
+  it('6: an analyzer that stops accepting a file loses its rows; a file that goes missing loses what it wrote', async () => {
+    const f = await checksummed('fr6/a.tscn')
+    let accepts = true
+    const analyzer: Analyzer = {
+      id: 'picky',
+      version: 1,
+      accepts: () => accepts,
+      analyze: async () => ({ tags: [], metadata: {}, references: [{ kind: 'uses', targetPath: 'fr6/x.png' }], keys: [{ key: 'uid-fr6' }] }),
+    }
+    const deps = { payload, access, cache, analyzers: [analyzer] }
+    await runAnalysis(deps, f)
+    expect(await refs(f)).toHaveLength(1)
+    accepts = false
+    expect((await runAnalysis(deps, f)).removed).toEqual(['picky'])
+    expect(await refs(f)).toHaveLength(0)
+    expect(await keyRows(f)).toHaveLength(0)
+    expect(await metaRows(f)).toHaveLength(0)
+
+    accepts = true
+    await runAnalysis(deps, f)
+    expect(await refs(f)).toHaveLength(1)
+    await setStatus(f, 'missing')
+    await runAnalysis(deps, f)
+    expect(await refs(f)).toHaveLength(0)
+    expect(await keyRows(f)).toHaveLength(0)
+    // It comes back: the analysis is not skipped as up to date.
+    await setStatus(f, 'present')
+    expect((await runAnalysis(deps, f)).ran).toEqual(['picky'])
+    expect(await refs(f)).toHaveLength(1)
+  })
+
+  it('review 5: rows resolved through a key that loses its owner (analyzer stops accepting, file goes missing, key dropped) read as unresolved again', async () => {
+    let accepts = true
+    let keys = [{ key: 'uid-rv5' }, { key: 'uid-rv5b' }]
+    const analyzer: Analyzer = { id: 'owner', version: 1, accepts: () => accepts, analyze: async () => ({ tags: [], metadata: {}, keys }) }
+    const deps = { payload, access, cache, analyzers: [analyzer] }
+    const owner = await checksummed('rv5/owner.tscn')
+    const scene = await mk('rv5/scene.scn')
+    await replaceReferences(payload, { sourceFileId: scene, analyzer: 'a', refs: [{ kind: 'uses', targetKey: 'uid-rv5' }, { kind: 'uses', targetKey: 'uid-rv5b' }] })
+    await runAnalysis(deps, owner)
+    expect((await refs(scene)).map((r) => r.targetFileId)).toEqual([owner, owner])
+
+    // The analysis runs again and no longer declares one of the keys.
+    keys = [{ key: 'uid-rv5' }]
+    await invalidateAnalyses(deps, { sourceId: SRC, analyzer: 'owner', exts: ['tscn'] })
+    await runAnalysis(deps, owner)
+    expect((await refs(scene)).map((r) => r.targetFileId ?? null)).toEqual([owner, null])
+
+    // The analyzer stops accepting the renamed file.
+    accepts = false
+    await runAnalysis(deps, owner)
+    expect((await refs(scene)).map((r) => r.targetFileId ?? null)).toEqual([null, null])
+    expect((await usesOf(payload, scene)).map((u) => u.state)).toEqual(['missing', 'missing'])
+
+    // The file comes back, then goes missing.
+    accepts = true
+    keys = [{ key: 'uid-rv5' }]
+    await runAnalysis(deps, owner)
+    expect((await refs(scene))[0]!.targetFileId).toBe(owner)
+    await setStatus(owner, 'missing')
+    await runAnalysis(deps, owner)
+    expect((await refs(scene))[0]!.targetFileId ?? null).toBeNull()
+  })
+
+  it('review 6: a row stored before the location marker existed is analysed again once its analyzer version is raised', async () => {
+    const f = await checksummed('rv6/a.scn')
+    const old: Analyzer = { id: 'oldref', version: 1, accepts: () => true, analyze: async ({ file }) => ({ tags: [], metadata: {}, references: [{ kind: 'uses', targetPath: `${file.relPath}.dep` }] }) }
+    await runAnalysis({ payload, access, cache, analyzers: [old] }, f)
+    // What an older build stored: no marker in the data.
+    await payload.update({ collection: 'file-metadata', where: { fileRecordId: { equals: f } }, data: { data: {} }, overrideAccess: true })
+    await setPath(f, 'rv6/b/a.scn')
+    const next: Analyzer = { ...old, version: 2 }
+    expect((await runAnalysis({ payload, access, cache, analyzers: [next] }, f)).ran).toEqual(['oldref'])
+    expect((await refs(f))[0]!.targetPath).toBe('rv6/b/a.scn.dep')
+  })
+
+  it('review 2: resolveWaitingOn visits every waiting row, page by page, and stops on a cancel', async () => {
+    const target = await mk('rv2/t.png')
+    const scenes: string[] = []
+    for (let i = 0; i < 5; i++) {
+      const s = await mk(`rv2/s${i}.scn`)
+      scenes.push(s)
+      await replaceReferences(payload, { sourceFileId: s, analyzer: 'a', refs: [{ kind: 'uses', targetPath: 'rv2/t.png' }, { kind: 'uses', targetKey: 'uid-rv2' }] })
+      await resolveReferencesOf(payload, s)
+    }
+    await replaceKeys(payload, { writerFileId: target, analyzer: 'a', keys: [{ key: 'uid-rv2' }] })
+    await resolveKeysOf(payload, target)
+    // The file is renamed (same record), and a new one takes the old path.
+    await setPath(target, 'rv2/moved/t.png')
+    const fresh = await mk('rv2/t.png')
+    const ac = new AbortController()
+    ac.abort()
+    await expect(resolveWaitingOn(payload, { fileIds: [fresh], signal: ac.signal, pageSize: 2 })).rejects.toThrow()
+    const r = await resolveWaitingOn(payload, { fileIds: [fresh], pageSize: 2 })
+    expect(r.relinked).toBe(5)
+    for (const s of scenes) expect((await refs(s))[0]).toMatchObject({ targetFileId: fresh, via: 'path' })
+  })
+
+  it('6: rows of missing sources do not use up the Used by cap', async () => {
+    const target = await mk('fr6b/t.png')
+    const gone: string[] = []
+    for (let i = 0; i < 6; i++) gone.push(await mk(`fr6b/gone${i}.scn`, { status: 'missing' }))
+    const live = await mk('fr6b/live.scn')
+    for (const s of [...gone, live]) {
+      await replaceReferences(payload, { sourceFileId: s, analyzer: 'a', refs: [{ kind: 'uses', targetPath: 'fr6b/t.png' }] })
+      await resolveReferencesOf(payload, s)
+    }
+    // resolveReferencesOf needs a present source to resolve nothing wrong; point them by hand.
+    for (const s of gone) await payload.update({ collection: 'file-references', where: { sourceFileId: { equals: s } }, data: { targetFileId: target }, overrideAccess: true })
+    const u = await usedBy(payload, target, { scanLimit: 2 })
+    expect(u.total).toBe(1)
+    expect(u.rows.map((r) => r.source.id)).toEqual([live])
+  })
+
+  it('7: when storing the lists fails on a first analysis, the failure is recorded on the row that was created', async () => {
+    const f = await checksummed('fr7/a.scn')
+    const analyzer: Analyzer = { id: 'bad', version: 1, accepts: () => true, analyze: async () => ({ tags: [], metadata: {}, keys: [{ key: 'k' }], references: [{ kind: 'x', targetPath: 'a' }] }) }
+    const holder = payload as unknown as { create: typeof payload.create }
+    const orig = holder.create.bind(payload)
+    holder.create = ((args: { collection: string }) => (args.collection === 'file-keys' ? Promise.reject(new Error('disk full')) : orig(args as never))) as typeof payload.create
+    try {
+      const report = await runAnalysis({ payload, access, cache, analyzers: [analyzer] }, f)
+      expect(report.failed).toHaveLength(1)
+    } finally {
+      holder.create = orig
+    }
+    const rows = await metaRows(f)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.error).toContain('disk full')
+    // The error row means the next pass tries again, and succeeds.
+    expect((await runAnalysis({ payload, access, cache, analyzers: [analyzer] }, f)).ran).toEqual(['bad'])
+    expect((await metaRows(f))[0]!.error ?? null).toBeNull()
+  })
+
+  it('9: files that differ only in case are an ambiguous match, not a quiet pick of the first', async () => {
+    const src = await mk('c9/a.scn')
+    // A mixed index: the second record carries the identity key of the written path (as a case-sensitive root would).
+    const one = await mk('c9art/Tex.png')
+    const two = await mk('c9art/TEX.png', { identityKey: 'c9art/tex.PNG' })
+    const solo = await mk('c9art/Solo.png')
+    await replaceReferences(payload, {
+      sourceFileId: src,
+      analyzer: 'one',
+      refs: [
+        { kind: 'uses', targetPath: 'c9art/tex.PNG' },
+        { kind: 'uses', targetPath: 'c9art/Tex.png' },
+        { kind: 'uses', targetPath: 'c9art/solo.png' },
+      ],
+    })
+    await resolveReferencesOf(payload, src, 'one')
+    const rows = await refs(src)
+    expect(rows.map((r) => [r.via ?? null, Boolean(r.ambiguous)])).toEqual([['case', true], ['path', false], ['case', false]])
+    expect([one, two]).toContain(rows[0]!.targetFileId)
+    expect(rows[1]!.targetFileId).toBe(one)
+    expect(rows[2]!.targetFileId).toBe(solo)
+    expect((await usesOf(payload, src)).map((u) => u.state)).toEqual(['ambiguous', 'ok', 'case'])
+  })
+
+  it('8: a key resolves only inside its scope (a project folder), and the stored scope is not shown', async () => {
+    const a = await mk('s8/projA/scene.scn')
+    const b = await mk('s8/projB/scene.scn')
+    const ownA = await mk('s8/projA/hero.png')
+    const ownB = await mk('s8/projB/hero.png')
+    for (const [f, scope] of [[ownA, 's8/projA'], [ownB, 's8/projB']] as const) {
+      await replaceKeys(payload, { writerFileId: f, analyzer: 'one', keys: [{ key: 'uid://hero', scope }] })
+      await resolveKeysOf(payload, f)
+    }
+    expect((await keyRows(ownA))[0]!.ownerFileId).toBe(ownA)
+    for (const [f, scope] of [[a, 's8/projA'], [b, 's8/projB']] as const) {
+      await replaceReferences(payload, { sourceFileId: f, analyzer: 'one', refs: [{ kind: 'uses', targetKey: 'uid://hero', scope }] })
+      await resolveReferencesOf(payload, f, 'one')
+    }
+    expect((await refs(a))[0]).toMatchObject({ targetFileId: ownA, via: 'key', ambiguous: false })
+    expect((await refs(b))[0]).toMatchObject({ targetFileId: ownB, via: 'key', ambiguous: false })
+    // A reference with no scope, or another one, does not find a scoped owner.
+    const c = await mk('s8/projC/scene.scn')
+    await replaceReferences(payload, { sourceFileId: c, analyzer: 'one', refs: [{ kind: 'uses', targetKey: 'uid://hero', scope: 's8/projC' }, { kind: 'uses', targetKey: 'uid://hero' }] })
+    await resolveReferencesOf(payload, c, 'one')
+    expect((await refs(c)).map((r) => r.targetFileId ?? null)).toEqual([null, null])
+    expect((await usesOf(payload, a))[0]!.targetKey).toBe('uid://hero')
+    expect(validateReference({ kind: 'x', targetKey: 'k', scope: 'p/q' })?.targetKey).toBe(scopedKey('p/q', 'k'))
+    expect(unscopedKey(scopedKey('p/q', 'k'))).toBe('k')
+    expect(validateReference({ kind: 'x', targetKey: 'k', scope: '../x' })).toBeNull()
+    expect(validateKey({ key: 'k', scope: 'a​b' })).toBeNull()
+  })
+
+  it('2: relinkUnresolved can be limited to one folder source', async () => {
+    const a = await mk('fr2/a.scn')
+    await replaceReferences(payload, { sourceFileId: a, analyzer: 'a', refs: [{ kind: 'uses', targetPath: 'fr2/late.png' }] })
+    await resolveReferencesOf(payload, a)
+    const late = await mk('fr2/late.png')
+    expect((await relinkUnresolved(payload, { sourceId: 'another-source' })).relinked).toBe(0)
+    expect((await refs(a))[0]!.targetFileId ?? null).toBeNull()
+    expect((await relinkUnresolved(payload, { sourceId: SRC })).relinked).toBeGreaterThanOrEqual(1)
+    expect((await refs(a))[0]!.targetFileId).toBe(late)
   })
 })

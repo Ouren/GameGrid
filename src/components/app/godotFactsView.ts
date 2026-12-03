@@ -65,6 +65,8 @@ function godotDataFacts(d: Raw): GodotFacts | null {
   const warnings: string[] = []
   if (Array.isArray(d.mapNodes) && d.mapNodes.length) rows.push({ label: 'Map nodes', value: num(Math.min(d.mapNodes.length, 100000)) })
   if (d.truncated === true) warnings.push('Some long lists or text were shortened.')
+  const rejected = count(d.rejectedReferences)
+  if (rejected) warnings.push(`${num(rejected)} ${rejected === 1 ? 'reference was' : 'references were'} not kept: the name has hidden or unsafe characters.`)
   return { title: scene ? 'Godot scene' : 'Godot resource', rows, nodeTypes: scene ? nodeTypesOf(d.nodeTypes) : [], warnings }
 }
 

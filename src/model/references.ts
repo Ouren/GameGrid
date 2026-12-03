@@ -19,6 +19,8 @@ export const REFERENCE_LIMITS = { perFile: 5000, keysPerFile: 50, path: 1024, ke
 export const REFERENCE_KIND_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
 /** Reference rows `usedBy` looks at in one call; beyond this the total is a lower bound. */
 export const USED_BY_SCAN_LIMIT = 5000
+/** Rows of missing sources are skipped without counting against the cap, but at most this many times the cap are read. */
+const USED_BY_READ_FACTOR = 10
 
 export type ReferenceVia = 'path' | 'case' | 'key'
 export type UseState = 'ok' | 'case' | 'moved' | 'ambiguous' | 'missing' | 'unknown-target'
@@ -42,6 +44,21 @@ export function cleanPath(value: unknown): string | null {
   return nfc
 }
 
+/** True when a name has a control, line-separator, zero-width or bidi-control character: what `cleanPath` and `cleanKey` refuse. */
+export const hasUnsafeChars = (value: string): boolean => CONTROL.test(value)
+
+/** Joins a scope and a key as stored. U+001F cannot be in either part: `cleanPath` and `cleanKey` refuse control characters. */
+const SCOPE_SEP = ''
+export const scopedKey = (scope: string | undefined, key: string): string => (scope ? scope + SCOPE_SEP + key : key)
+/** The key as an analyzer wrote it, without its scope. */
+export const unscopedKey = (stored: string): string => stored.slice(stored.lastIndexOf(SCOPE_SEP) + 1)
+
+/** An optional scope (a folder path relative to the source's root): '' when absent, null when invalid. */
+function cleanScope(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return ''
+  return cleanPath(value)
+}
+
 /** A key as stored: 1 to REFERENCE_LIMITS.key characters, no control characters. */
 export function cleanKey(value: unknown): string | null {
   if (typeof value !== 'string' || value.length === 0 || value.length > REFERENCE_LIMITS.key || CONTROL.test(value)) return null
@@ -61,8 +78,9 @@ export function validateReference(ref: unknown): ReferenceOut | null {
   }
   if (r.targetKey !== undefined && r.targetKey !== null) {
     const k = cleanKey(r.targetKey)
-    if (k === null) return null
-    out.targetKey = k
+    const scope = cleanScope(r.scope)
+    if (k === null || scope === null) return null
+    out.targetKey = scopedKey(scope, k)
   }
   return out.targetPath === undefined && out.targetKey === undefined ? null : out
 }
@@ -73,7 +91,9 @@ export function validateKey(key: unknown): KeyOut | null {
   const k = key as Record<string, unknown>
   const clean = cleanKey(k.key)
   if (clean === null) return null
-  const out: KeyOut = { key: clean }
+  const scope = cleanScope(k.scope)
+  if (scope === null) return null
+  const out: KeyOut = { key: scopedKey(scope, clean) }
   if (k.ownerPath !== undefined && k.ownerPath !== null) {
     const p = cleanPath(k.ownerPath)
     if (p === null) return null
@@ -224,8 +244,8 @@ const UNRESOLVED: Resolution = { fileId: null, via: null, ambiguous: false }
  * sensitivity, which is not known here, so both forms are asked for. An exact relPath wins over a
  * case-folded match; a record that is not present is never returned.
  */
-async function findByPaths(payload: Payload, sourceId: string, paths: readonly string[]): Promise<Map<string, { info: FileInfo; via: 'path' | 'case' }>> {
-  const out = new Map<string, { info: FileInfo; via: 'path' | 'case' }>()
+async function findByPaths(payload: Payload, sourceId: string, paths: readonly string[]): Promise<Map<string, { info: FileInfo; via: 'path' | 'case'; ambiguous: boolean }>> {
+  const out = new Map<string, { info: FileInfo; via: 'path' | 'case'; ambiguous: boolean }>()
   const unique = [...new Set(paths.map((p) => p.normalize('NFC')))]
   for (const part of chunked(unique, Math.floor(CHUNK / 2))) {
     const keys = [...new Set(part.flatMap((p) => [identityKey(p, true), identityKey(p, false)]))]
@@ -251,13 +271,14 @@ async function findByPaths(payload: Payload, sourceId: string, paths: readonly s
       if (!cands.length) continue
       const exact = cands.find((c) => c.relPath.normalize('NFC') === p)
       if (exact) {
-        out.set(p, { info: exact, via: 'path' })
+        out.set(p, { info: exact, via: 'path', ambiguous: false })
         continue
       }
       // A 'case' match must differ from the written path in case only, not in anything else.
       const lower = p.toLowerCase()
-      const folded = cands.find((c) => c.relPath.normalize('NFC').toLowerCase() === lower)
-      if (folded) out.set(p, { info: folded, via: 'case' })
+      const folded = cands.filter((c) => c.relPath.normalize('NFC').toLowerCase() === lower).sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0))
+      // Several files that differ only in case: none is surely the one meant, so say so.
+      if (folded.length) out.set(p, { info: folded[0]!, via: 'case', ambiguous: new Set(folded.map((c) => c.id)).size > 1 })
     }
   }
   return out
@@ -336,7 +357,7 @@ async function resolveMany(payload: Payload, from: { sourceId: string; relPath: 
   return wanted.map((w): Resolution => {
     if (w.targetPath) {
       const hit = byPath.get(w.targetPath.normalize('NFC'))
-      if (hit) return { fileId: hit.info.id, via: hit.via, ambiguous: false }
+      if (hit) return { fileId: hit.info.id, via: hit.via, ambiguous: hit.ambiguous }
     }
     if (w.targetKey) {
       const owners = byKey.get(w.targetKey)
@@ -523,12 +544,24 @@ export async function deleteForAnalyzer(payload: Payload, fileId: string, analyz
   })
 }
 
-/** Removes everything a file wrote: its references and keys. References that point at it stay, and read as missing. */
-export async function deleteForFile(payload: Payload, fileId: string): Promise<void> {
+/**
+ * Removes everything a file wrote: its references and keys. References that point at it stay, and read as
+ * missing. Returns the analyzers that had rows, so that a caller can make those analyses run again.
+ */
+export async function deleteForFile(payload: Payload, fileId: string): Promise<string[]> {
+  const analyzers = new Set<string>()
+  for (const [collection, field] of [
+    ['file-references', 'sourceFileId'],
+    ['file-keys', 'writerFileId'],
+  ] as const) {
+    const rows = await payload.find({ collection, where: { [field]: { equals: fileId } }, select: { analyzer: true }, limit: REFERENCE_LIMITS.perFile + 1, pagination: false, depth: 0, overrideAccess: true })
+    for (const r of rows.docs) analyzers.add(String((r as { analyzer?: string }).analyzer))
+  }
   await inTransaction(payload, async (req) => {
     await payload.delete({ collection: 'file-references', where: { sourceFileId: { equals: fileId } }, depth: 0, overrideAccess: true, req })
     await payload.delete({ collection: 'file-keys', where: { writerFileId: { equals: fileId } }, depth: 0, overrideAccess: true, req })
   })
+  return [...analyzers]
 }
 
 // ------------------------------------------------------------------ relink
@@ -547,7 +580,7 @@ export interface RelinkReport {
  * land on an owner found in the same run. Keyset-paged by id with a pause between pages. One bad row
  * never stops the run. A cancel returns what was done, with `truncated` set.
  */
-export async function relinkUnresolved(payload: Payload, opts: { signal?: AbortSignal; maxRows?: number; pageSize?: number } = {}): Promise<RelinkReport> {
+export async function relinkUnresolved(payload: Payload, opts: { signal?: AbortSignal; maxRows?: number; pageSize?: number; sourceId?: string } = {}): Promise<RelinkReport> {
   const maxRows = opts.maxRows ?? 20000
   const pageSize = opts.pageSize ?? 500
   const report: RelinkReport = { checked: 0, relinked: 0, stillMissing: 0, truncated: false }
@@ -563,7 +596,7 @@ export async function relinkUnresolved(payload: Payload, opts: { signal?: AbortS
       let left = open.size
       for (const n of [...open]) {
         const { table, which } = phases[n]!
-        const name = `${table}:${which}`
+        const name = `${table}:${which}:${opts.sourceId ?? ''}`
         const budget = Math.ceil((maxRows - report.checked) / left--)
         let used = 0
         let after = saved.get(name) ?? 0
@@ -571,7 +604,7 @@ export async function relinkUnresolved(payload: Payload, opts: { signal?: AbortS
         while (used < budget) {
           opts.signal?.throwIfAborted()
           const take = Math.min(pageSize, budget - used)
-          const rows = await db.all<{ id: number }>(relinkQuery(table, which, after, take))
+          const rows = await db.all<{ id: number }>(relinkQuery(table, which, after, take, opts.sourceId))
           if (rows.length) {
             const done = await relinkPage(payload, table, rows.map((r) => r.id))
             report.checked += rows.length
@@ -617,10 +650,11 @@ const relinkCursors = new WeakMap<object, Map<string, number>>()
  * present (the others cannot be relinked). Walks the row table in id order (no sort); the files table is
  * only probed by primary key.
  */
-function relinkQuery(table: RelinkTable, which: 'nullRows' | 'goneRows', after: number, limit: number) {
+function relinkQuery(table: RelinkTable, which: 'nullRows' | 'goneRows', after: number, limit: number, sourceId?: string) {
   const [own, src] = table === 'file_references' ? ['target_file_id', 'source_file_id'] : ['owner_file_id', 'writer_file_id']
   const keyOnly = table === 'file_keys' ? 'AND r.owner_path IS NOT NULL ' : ''
-  const sourcePresent = `AND EXISTS (SELECT 1 FROM files s WHERE s.id = CAST(r.${src} AS INTEGER) AND s.status = 'present') `
+  const inSource = sourceId === undefined ? '' : `AND s.source_id = '${sourceId.replace(/'/g, "''")}' `
+  const sourcePresent = `AND EXISTS (SELECT 1 FROM files s WHERE s.id = CAST(r.${src} AS INTEGER) AND s.status = 'present' ${inSource}) `
   const target =
     which === 'nullRows'
       ? `r.${own} IS NULL `
@@ -655,6 +689,61 @@ async function relinkPage(payload: Payload, table: 'file_references' | 'file_key
   }
   return { relinked, stillMissing }
 }
+
+/**
+ * Targeted re-resolution, instead of a pass over every row: what may now resolve because these files
+ * appeared, came back or moved (`fileIds`), or because these keys now have an owner (`keys`). It looks at
+ * key rows whose owner path is one of the files, and at reference rows that point at one of the files,
+ * name one of their paths, or name one of those keys, and re-resolves them (a row already right is left
+ * alone; a row whose source is not present is skipped). Every matching row is visited, WAITING_ROWS at a
+ * time by id; a cancel through `signal` throws.
+ */
+export async function resolveWaitingOn(
+  payload: Payload,
+  opts: { fileIds?: readonly string[]; keys?: readonly string[]; signal?: AbortSignal; pageSize?: number },
+): Promise<{ checked: number; relinked: number }> {
+  const size = Math.max(1, opts.pageSize ?? WAITING_ROWS)
+  const out = { checked: 0, relinked: 0 }
+  const ids = [...new Set(opts.fileIds ?? [])].filter((s) => /^\d+$/.test(s))
+  /** Calls `visit` with each page of the rows matching `where`, in id order. */
+  const pages = async (collection: 'file-references' | 'file-keys', where: Where, visit: (docs: { id: string | number; key?: string }[]) => Promise<void>): Promise<void> => {
+    let cursor = 0
+    for (;;) {
+      opts.signal?.throwIfAborted()
+      const docs = (
+        await payload.find({ collection, where: { and: [where, { id: { greater_than: cursor } }] }, select: collection === 'file-keys' ? { key: true } : { kind: true }, sort: 'id', limit: size, pagination: false, depth: 0, overrideAccess: true })
+      ).docs as unknown as { id: string | number; key?: string }[]
+      if (!docs.length) return
+      await visit(docs)
+      cursor = Number(docs[docs.length - 1]!.id)
+      if (docs.length < size) return
+    }
+  }
+  const run = async (table: RelinkTable, rowIds: number[]) => {
+    for (const part of chunked(rowIds)) {
+      opts.signal?.throwIfAborted()
+      const r = await relinkPage(payload, table, part)
+      out.checked += part.length
+      out.relinked += r.relinked
+    }
+  }
+  const refs = (where: Where) => pages('file-references', where, (docs) => run('file_references', docs.map((d) => Number(d.id))))
+  for (const part of chunked(ids, 100)) {
+    const files = [...(await loadFiles(payload, part)).values()].filter((f) => f.status === 'present')
+    if (!files.length) continue
+    const paths = [...new Set(files.map((f) => f.relPath.normalize('NFC')))]
+    const keys = new Set<string>()
+    await pages('file-keys', { ownerPath: { in: paths } }, async (docs) => {
+      for (const d of docs) if (d.key !== undefined) keys.add(d.key)
+      await run('file_keys', docs.map((d) => Number(d.id)))
+    })
+    await refs({ or: [{ targetFileId: { in: files.map((f) => f.id) } }, { targetPath: { in: paths } }] })
+    for (const k of chunked([...keys], 200)) await refs({ targetKey: { in: k } })
+  }
+  for (const part of chunked([...new Set(opts.keys ?? [])], 50)) await refs({ targetKey: { in: part } })
+  return out
+}
+const WAITING_ROWS = 5000
 
 // ------------------------------------------------------------------ reads
 
@@ -705,8 +794,9 @@ export async function usedBy(
   const scan = async (from: number, visit: (row: { id: number; kind: string; via: ReferenceVia | null; ambiguous: boolean; src: FileInfo }) => boolean): Promise<boolean> => {
     // Returns true when the scan stopped because rows remain (the cap, or the visitor said stop).
     let cursor = from
-    let scanned = 0
-    while (scanned < cap) {
+    let scanned = 0 // rows of present sources: rows of missing sources do not use up the cap
+    let read = 0
+    while (scanned < cap && read < cap * USED_BY_READ_FACTOR) {
       const take = Math.min(CHUNK, cap - scanned)
       const page = (
         await payload.find({
@@ -725,8 +815,9 @@ export async function usedBy(
       for (const p of page) {
         const src = files.get(p.sourceFileId)
         cursor = Number(p.id)
-        scanned++
+        read++
         if (!src || src.status !== 'present') continue
+        scanned++
         if (visit({ id: Number(p.id), kind: p.kind, via: (p.via as ReferenceVia | null) ?? null, ambiguous: Boolean(p.ambiguous), src })) return true
       }
       if (page.length < take) return false
@@ -796,15 +887,18 @@ export async function usesOf(payload: Payload, sourceFileId: string, opts: { lim
   return docs.map((d): UsesRow => {
     const via = (d.via as ReferenceVia | null) ?? null
     const t = d.targetFileId ? targets.get(d.targetFileId) : undefined
-    const base = { id: String(d.id), kind: d.kind, via, ambiguous: Boolean(d.ambiguous), target: t ? fileRef(t) : null, targetPath: d.targetPath ?? null, targetKey: d.targetKey ?? null }
+    const base = { id: String(d.id), kind: d.kind, via, ambiguous: Boolean(d.ambiguous), target: t ? fileRef(t) : null, targetPath: d.targetPath ?? null, targetKey: d.targetKey ? unscopedKey(d.targetKey) : null }
     let state: UseState
     if (!d.targetFileId) state = 'missing'
     else if (!t) state = 'unknown-target'
     else if (t.status !== 'present') state = 'missing'
     else if (d.ambiguous) state = 'ambiguous'
-    else if (via === 'case') state = 'case'
-    else if (via === 'key' && d.targetPath) state = 'moved'
-    else state = 'ok'
+    else if (d.targetPath) {
+      // Judged against where the target is now, not how it was found: a target that moved since the row
+      // was resolved reads "moved" even when the row still says it was found by path.
+      const [want, have] = [d.targetPath.normalize('NFC'), t.relPath.normalize('NFC')]
+      state = want === have ? 'ok' : want.toLowerCase() === have.toLowerCase() ? 'case' : 'moved'
+    } else state = via === 'case' ? 'case' : 'ok'
     return { ...base, state }
   })
 }

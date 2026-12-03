@@ -215,8 +215,8 @@ describe('the one validator', () => {
 })
 
 describe('godot analyzer: FuncGodot metadata', () => {
-  it('is version 3 (2 added the map nodes) and stores map nodes with their settings', async () => {
-    expect(godotAnalyzer.version).toBe(3)
+  it('is version 4 (2 added the map nodes) and stores map nodes with their settings', async () => {
+    expect(godotAnalyzer.version).toBe(4)
     const { mapNodes, ids, result } = await analyze(HEAD + SETTINGS_EXT + node('Map', ['local_map_file = "uid://abc"', 'map_settings = ExtResource("2_set")']), {
       'p/fg/settings.tres': 'x',
     })

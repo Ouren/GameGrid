@@ -16,12 +16,20 @@ export interface ReferenceOut {
   kind: string
   targetPath?: string
   targetKey?: string
+  /**
+   * Optional: the folder (relative to the source's root, same rules as `targetPath`) inside which `targetKey`
+   * is unique, such as an engine project folder. A key resolves only to an owner declared with the same scope.
+   * Absent: the whole source.
+   */
+  scope?: string
 }
 
 /** A key a file declares. `ownerPath`: the file the key identifies when that is not this one (a sidecar naming its source). */
 export interface KeyOut {
   key: string
   ownerPath?: string
+  /** Like `ReferenceOut.scope`: the folder this key is unique in. */
+  scope?: string
 }
 
 export interface AnalysisResult {
