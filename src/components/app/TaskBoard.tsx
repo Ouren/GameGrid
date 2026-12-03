@@ -11,7 +11,7 @@ import { applyMove, boardKeys, countText, loadedText, groupLabel, groupRows, mov
 import type { GroupCount, QueryRow } from './taskQueryView'
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_GLYPH, dueText, statusWord } from './tasksView'
 
-export type BoardBy = 'status' | 'assignee' | 'milestone'
+export type BoardBy = 'status' | 'assignee' | 'milestone' | 'when'
 type Key = string | number | null
 
 const keyText = (k: Key) => (k === null ? '' : String(k))
@@ -20,7 +20,7 @@ const keyText = (k: Key) => (k === null ? '' : String(k))
  * Columns by status, assignee or milestone. A card moves by dragging, or with its "Move" menu, which
  * does the same from the keyboard and moves nothing until a column is chosen. The server refuses a move of a task that changed elsewhere.
  */
-export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, onStale }: { by: BoardBy; rows: QueryRow[]; counts: GroupCount[]; capped?: boolean; options: TaskOptions; onMoved: (next: QueryRow, from: Key, to: Key) => void; onStale: () => void }) {
+export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, onStale, showProject = false }: { showProject?: boolean; by: BoardBy; rows: QueryRow[]; counts: GroupCount[]; capped?: boolean; options: TaskOptions; onMoved: (next: QueryRow, from: Key, to: Key) => void; onStale: () => void }) {
   const [busy, setBusy] = useState<number | null>(null)
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
   const [over, setOver] = useState<string | null>(null)
@@ -38,10 +38,12 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
     button.focus()
   })
 
+  // The When columns follow the due date: they only show, and a card is changed on its own page.
+  const readOnly = by === 'when'
   const move = async (row: QueryRow, from: Key, to: Key, keepFocus: boolean) => {
-    if (busy !== null || from === to) return
+    if (readOnly || busy !== null || from === to) return
     setBusy(row.id)
-    const r = await moveTask(row.id, moveBody(by, row, from, to))
+    const r = await moveTask(row.id, moveBody(by as 'status' | 'assignee' | 'milestone', row, from, to))
     setBusy(null)
     if (!r.ok) {
       if (r.status === 409) {
@@ -53,7 +55,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
     const updatedAt = (r.doc as { updatedAt?: string } | null)?.updatedAt ?? row.updatedAt
     if (keepFocus) refocus.current = { id: row.id, column: to }
     setNote({ text: `Moved "${row.title}" to ${groupLabel(by, to, options)}.`, bad: false })
-    onMoved(applyMove(by, row, from, to, updatedAt), from, to)
+    onMoved(applyMove(by as 'status' | 'assignee' | 'milestone', row, from, to, updatedAt), from, to)
   }
 
   const columns = groupRows(by, rows, counts, options, boardKeys(by, options))
@@ -61,7 +63,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
   return (
     <div ref={root}>
       <Hint>
-        Drag a card to another column, or use the menu button on the card.
+        {readOnly ? 'The columns follow each task’s due date. Open a task to change its date.' : 'Drag a card to another column, or use the menu button on the card.'}
         {by === 'assignee' ? ' Moving swaps only the assignee of the column the card leaves; other assignees stay on the task.' : ''}
       </Hint>
       <Text size="sm" role={note?.bad ? 'alert' : 'status'} c={note?.bad ? 'red' : undefined} data-testid="board-message" style={{ overflowWrap: 'anywhere' }}>
@@ -75,7 +77,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
             data-testid="board-column"
             data-column={keyText(col.key)}
             onDragOver={(e) => {
-              if (!dragged.current) return
+              if (readOnly || !dragged.current) return
               e.preventDefault()
               setOver(keyText(col.key))
             }}
@@ -102,7 +104,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                   key={row.id}
                   data-testid="board-card"
                   data-card={row.id}
-                  draggable={busy === null}
+                  draggable={!readOnly && busy === null}
                   aria-busy={busy === row.id || undefined}
                   onDragStart={(e) => {
                     dragged.current = { id: row.id, from: col.key }
@@ -113,7 +115,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                     dragged.current = null
                     setOver(null)
                   }}
-                  style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6, padding: 8, background: 'var(--mantine-color-body)', cursor: 'grab', opacity: busy === row.id ? 0.6 : 1 }}
+                  style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6, padding: 8, background: 'var(--mantine-color-body)', cursor: readOnly ? 'default' : 'grab', opacity: busy === row.id ? 0.6 : 1 }}
                 >
                   <Link className="gg-link" href={`/tasks/${row.id}`} draggable={false} style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                     {row.title}
@@ -129,7 +131,9 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                       </>
                     ) : null}
                     {row.dueDate ? ` · ${dueText(row.dueDate, row.status)}` : ''}
+                    {showProject && row.projectName ? ` · ${row.projectName}` : ''}
                   </Text>
+                  {readOnly ? null : (
                   <Menu position="bottom-start" withinPortal returnFocus>
                     <Menu.Target>
                       <Button size="compact-sm" variant="default" mt={4} data-testid="board-move" aria-label={`Move ${row.title}, now in ${col.label}`} aria-disabled={busy !== null || undefined}>
@@ -146,6 +150,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                         ))}
                     </Menu.Dropdown>
                   </Menu>
+                  )}
                 </li>
               ))}
             </ul>

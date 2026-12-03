@@ -56,7 +56,7 @@ beforeEach(() => {
   root = createRoot(host)
   vi.stubGlobal('fetch', async (url: string) => {
     urls.push(url)
-    const body = { rows: [row(1, { dueDate: '2000-01-01' }), row(2, { project: 2, projectName: 'Tools' })], nextCursor: null, total: 2, groups: [{ key: 'overdue', count: 1 }, { key: 'none', count: 1 }], quick: { overdue: 1, today: 0, next7Days: 3, inProgress: 2, inReview: 0, blocked: 1 } }
+    const body = { rows: [row(1, { dueDate: '2000-01-01' }), row(2, { project: 2, projectName: 'Tools' })], nextCursor: null, total: 2, groups: new URL(url, 'http://x').searchParams.get('group') === 'status' ? [{ key: 'todo', count: 2 }] : [{ key: 'overdue', count: 1 }, { key: 'none', count: 1 }], quick: { overdue: 1, today: 0, next7Days: 3, inProgress: 2, inReview: 0, blocked: 1 } }
     return new Response(JSON.stringify(body))
   })
 })
@@ -67,11 +67,40 @@ afterEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
-const mount = async () => {
+const mount = async (query = '') => {
+  params.value = new URLSearchParams(query)
   await act(async () => root.render(React.createElement(MantineProvider, { env: 'test' } as React.ComponentProps<typeof MantineProvider>, React.createElement(TaskBrowser, { projectId: 1, options, mine: true }))))
   await act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 }
 const q = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
+
+describe('the My tasks board', () => {
+  it('offers List and Board, with columns by status or by When only', async () => {
+    await mount('v=1&layout=board')
+    expect(q('[data-testid="task-layout"]')).not.toBeNull()
+    expect([...document.querySelectorAll<HTMLOptionElement>('[data-testid="board-by"] option')].map((o) => o.value)).toEqual(['status', 'when'])
+    expect(document.querySelectorAll('[data-testid="board-column"]')).toHaveLength(7)
+    expect(document.querySelector('[data-column="todo"] [data-testid="board-move"]')).not.toBeNull()
+    expect(new URL(urls.at(-1)!, 'http://x').searchParams.get('group')).toBe('status')
+  })
+
+  it('shows the When columns without moving anything: no drag, no Move menu, and the project on each card', async () => {
+    await mount('v=1&layout=board&by=when')
+    expect([...document.querySelectorAll('[data-testid="board-column"]')].map((c) => c.getAttribute('data-column'))).toEqual(['overdue', 'today', 'next-7-days', 'later', 'none'])
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="board-card"]')]
+    expect(cards.length).toBe(2)
+    expect(cards.every((c) => c.getAttribute('draggable') === 'false')).toBe(true)
+    expect(document.querySelector('[data-testid="board-move"]')).toBeNull()
+    expect(document.body.textContent).toContain('follow each task’s due date')
+    expect(document.body.textContent).toContain('Tools')
+    expect(new URL(urls.at(-1)!, 'http://x').searchParams.get('group')).toBe('when')
+  })
+
+  it('falls back to status columns for a choice this page does not offer', async () => {
+    await mount('v=1&layout=board&by=assignee')
+    expect(new URL(urls.at(-1)!, 'http://x').searchParams.get('group')).toBe('status')
+  })
+})
 
 describe('the My tasks page', () => {
   it('asks for every project, my open tasks grouped by when, with the quick counts', async () => {
@@ -86,11 +115,10 @@ describe('the My tasks page', () => {
     ])
   })
 
-  it('names the project on each row, groups under When, and has no board toggle', async () => {
+  it('names the project on each row and groups under When', async () => {
     await mount()
     expect([...document.querySelectorAll('[data-testid="task-project"]')].map((c) => c.textContent)).toEqual(['Game', 'Tools'])
     expect([...document.querySelectorAll('[data-testid="task-group-row"]')].map((c) => c.textContent)).toEqual(['Overdue (1)', 'No due date (1)'])
-    expect(q('[data-testid="task-layout"]')).toBeNull()
   })
 
   it('shows each chip with its count, and a chip is a pressed filter clause', async () => {

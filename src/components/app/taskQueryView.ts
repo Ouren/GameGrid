@@ -149,6 +149,7 @@ export function groupRows(by: string, rows: QueryRow[], counts: GroupCount[], o:
 
 export function boardKeys(by: string, o: TaskOptions): (string | number | null)[] {
   if (by === 'status') return [...TASK_STATUSES]
+  if (by === 'when') return ['overdue', 'today', 'next-7-days', 'later', 'none']
   return [...(by === 'assignee' ? o.profiles : o.milestones).map((x) => x.id), null]
 }
 
