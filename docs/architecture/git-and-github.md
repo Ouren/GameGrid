@@ -8,7 +8,7 @@ This page covers the server side. The main-process half of the broker (tokens, d
 
 | File | What it does | Who calls it |
 |---|---|---|
-| `src/git/runtime.ts` | `syncSourceDoc()`: one folder source, never throws, logs by error name only | `src/runtime/index.ts` `syncGit()`, a `git-poll` job (priority 2) queued after each indexer reconcile |
+| `src/git/runtime.ts` | `syncSourceDoc()`: one folder source, never throws, logs by error name only | `src/runtime/sourceLifecycle.ts` `syncGit()`, a `git-poll` job (priority 2) queued after each indexer reconcile |
 | `src/git/handle.ts` | `gitHandle()`: the read-only `fs` from `src/storage` `gitFs()`, the root path, and the source | `runtime.ts` |
 | `src/git/repo.ts` | `detectRepos()`, `locateGit()`, `readHead()` | `sync.ts`, `offload.ts` |
 | `src/git/refs.ts` | `listRefs()`: branches and tags in one pass, packed-refs parsed once, capped | `scan.ts`, `offload.ts` |
@@ -33,7 +33,7 @@ This page covers the server side. The main-process half of the broker (tokens, d
 ## How data flows
 
 **Local scan.**
-1. After each indexer reconcile, `src/runtime/index.ts` queues a `git-poll` job that calls `syncSourceDoc()` → `sync.ts` `syncSource()` with a deadline of `GIT_JOB_TIMEOUT_MS`.
+1. After each indexer reconcile, `src/runtime/sourceLifecycle.ts` queues a `git-poll` job that calls `syncSourceDoc()` → `sync.ts` `syncSource()` with a deadline of `GIT_JOB_TIMEOUT_MS`.
 2. `repo.ts` `detectRepos()` looks for a `.git` folder or `.git` file at the root and up to `MAX_DEPTH` levels below, skipping `.git` and `node_modules`, stopping after `MAX_DIRS` folders. A found repo is not searched further. `locateGit()` follows a `gitdir:` pointer and `commondir` for linked worktrees.
 3. For each repo, `syncRepo()`. With the worker on (see below) it first computes `offload.ts` `refsFingerprint()` on the server thread from file names only: HEAD, ref names and ids, the packed-refs hash, the pack file names and `READER_VERSION`. A repo whose last read was stopped `GIVE_UP_AFTER` times on the same fingerprint is skipped (unless forced) and reports the stored reason.
 4. `readRefsOffThread()` reads refs (`scan.ts` `readRefs()`). If `refsHash` is unchanged, the stored failure is cleared and the repo is skipped. Otherwise the `git-repos` row is written at once (so the repo is listed before its history is read), with `originSuggestion` from `parseGithubRemote()`.
@@ -81,7 +81,7 @@ This page covers the server side. The main-process half of the broker (tokens, d
 - A linked worktree whose repository is outside the source root is read only through `gitFs().linkWorktree()` (rules in [../areas/connections-online.md](../areas/connections-online.md)). `locateGit()` checks it on a handle of its own (`handle.ts` `linkedHandle()`), `syncRepo()` takes one such handle per repo (`handleFor()`), and the reader process checks it again. On Windows, a worktree whose repository is on a drive other than the source's own and the system drive is not read.
 - `closeGitWorker()` is exported but nothing in `src` calls it; each reader is killed after its own read, and its watchdog lifetime ends it if the server dies.
 - Without `GG_WORKER_DIR` (development) there is no fingerprint and no give-up: a repo that keeps failing is tried again on every job, in-thread, with soft limits only.
-- `src/runtime/index.ts` sums all repo errors into one source status line ("a repository could not be read"); the reason per repo is only in `scanFailure`.
+- `src/runtime/sourceLifecycle.ts` sums all repo errors into one source status line ("a repository could not be read"); the reason per repo is only in `scanFailure`.
 - The poller's state (failures, waits) is in memory and resets on restart.
 
 **Differences from [step-8-git.md](../contracts/step-8-git.md) and [github-sign-in.md](../integrations/github-sign-in.md):**

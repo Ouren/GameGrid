@@ -6,7 +6,8 @@ The in-process runtime: one indexer per folder source, the state the UI reads ab
 
 | File | What it does | Who calls it |
 |---|---|---|
-| `src/runtime/index.ts` | `startRuntime()`, `stopRuntime()`, `startSource()` (one indexer per `folder-sources` doc), `folderSourceHooks`, `sourceChangesSettled()`, `withDebugTiming()`. Re-exports the light modules | `src/payload.config.ts` `onInit` (only when `GG_AUTOSTART=1`, which `electron/main.ts` sets); the hooks are attached to `folder-sources` |
+| `src/runtime/sourceLifecycle.ts` | `createSourceLifecycle(options)`: all per-source state and the order of the steps (scan, changes, retire, invalidate, analyse, link, relink and arrived, naming, git), the status and phase changes, and cancelling its own outstanding jobs. Seams are injected: the indexer (`start`, `stop`, `on`), the job queue (default `getJobQueue()`, looked up at each use), the step ports (`enqueueAnalysisPending`, `enqueueRetire`, `invalidateAnalyses`, `noteInvalidation`, `linkExports`, `relinkUnresolved`, `resolveWaitingOn`, `namingPass`, `announceNaming`, `syncSourceDoc`, `runAfterScan`), `publish`, `log`, `nextRevision` and `analysis()`. Exports `MAX_PER_FILE_EVENTS` (re-exported by `index.ts`). Uses the schedulers of `relink.ts` | `src/runtime/index.ts` `startSource()`; tests drive it with a scripted indexer (`tests/int/source-lifecycle.int.spec.ts`) |
+| `src/runtime/index.ts` | `startRuntime()`, `stopRuntime()`, `startSource()` (builds one indexer per `folder-sources` doc and its lifecycle, stores the entry), `folderSourceHooks`, `sourceChangesSettled()`, `withDebugTiming()`. Re-exports the light modules | `src/payload.config.ts` `onInit` (only when `GG_AUTOSTART=1`, which `electron/main.ts` sets); the hooks are attached to `folder-sources` |
 | `src/runtime/state.ts` | The `Runtime` object on `globalThis.__ggRuntime`; `getRuntimeStatus()` (ids, states, counts only); `rescanSource()` | `/runtime/status`, `/runtime/sources/:id/rescan`, `src/app/(frontend)/page.tsx`, `src/preview/quakePaletteHttp.ts` |
 | `src/runtime/events.ts` | The event bus on `globalThis.__ggEvents`: `publishRuntimeEvent()`, `subscribeRuntimeEvents()`, `runtimeSubscriberCount()` | `index.ts`, `src/naming/pass.ts` `announceNaming()`; `sse.ts` subscribes |
 | `src/runtime/sse.ts` | `eventStreamResponse()`: the SSE stream with batching, heartbeats and back-pressure | `/runtime/events` route |
@@ -29,10 +30,10 @@ Why `globalThis`: Next.js may load a module once per bundle (Payload init and ea
 **Start-up and sources**
 1. `index.ts` `startRuntime()` sets the runtime first (so a second call is a no-op), subscribes to the job queue (`getJobQueue().subscribe`) and republishes it as `queueStatus` events (counts only).
 2. It builds `rt.analysis` (cache store and `defaultAnalyzers` wrapped in `withDebugTiming()`). Without a cache folder it logs and goes on: files are indexed but not analyzed.
-3. For each `folder-sources` doc, `startSource()` creates an indexer (`createIndexer`, `watchMode: 'native'`) and calls `indexer.start()` without awaiting it, so a slow first scan does not hold up the server.
+3. For each `folder-sources` doc, `startSource()` creates an indexer (`createIndexer`, `watchMode: 'native'`), hands it to `createSourceLifecycle()` and calls `start()`, which calls `indexer.start()` without awaiting it, so a slow first scan does not hold up the server.
 4. A saved or deleted source runs `folderSourceHooks`. They call `scheduleSourceChange()`, which waits for `writesSettled()` (outside the saving transaction; doing it inside deadlocked), resets the shared mounts, re-reads the row, and restarts or stops that source. Changes apply in order. A changed `project` also calls `scheduleProjectMove()`.
 
-**After each scan** (`indexer.on('reconciled')` in `startSource()`)
+**After each scan** (`indexer.on('reconciled')` in `sourceLifecycle.ts`)
 1. If anything was added, changed, removed, moved or restored, `status.revision` gets a new global number and `runAfterScan()` starts the after-scan audits.
 2. The status becomes `watching` (unless offline), phase `idle`, and a `sourceStatus` event goes out.
 3. `analyze()` enqueues analysis jobs (`enqueueAnalysisPending`). A full pass runs only on the first scan, after the root returns, or after a scan with new content or names; otherwise only files that failed are retried.

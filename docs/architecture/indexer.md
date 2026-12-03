@@ -13,7 +13,7 @@ The indexer keeps the `files` collection in step with one folder source: it walk
 
 ## How data flows
 
-1. **Start.** `src/runtime/index.ts` builds a `FolderSource` with `toStorageSource()` and calls `createIndexer({ payload, adapter: localAdapter, source, watchMode: 'native' })`, then `start()` without awaiting it. `start()` runs a first `reconcile`, starts the watcher if the root is mounted, and sets the health timer.
+1. **Start.** `src/runtime/index.ts` `startSource()` builds a `FolderSource` with `toStorageSource()` and calls `createIndexer({ payload, adapter: localAdapter, source, watchMode: 'native' })`, then hands it to `createSourceLifecycle()` (`src/runtime/sourceLifecycle.ts`), whose `start()` registers the listeners and calls `start()` without awaiting it. `start()` runs a first `reconcile`, starts the watcher if the root is mounted, and sets the health timer.
 2. **Mount.** `index.ts` `ensureMounted()` calls `adapter.mount()` and stores `rootIdentity()` as the baseline. A failed mount calls `goLost()`.
 3. **Disk.** `reconcile.ts` `reconcileRoot()` loads the ignore matcher (`loadIgnoreMatcher()`), then walks `root.list()` with `exclude` set to it. Folders are not stored. Each file goes into a map keyed by `identityKey(rel, caseSensitive)`. Folders that could not be read are collected; if the root itself is unreadable it throws `RootUnavailableError`.
 4. **Second look.** If a record the index knows (not `missing`, not under an unreadable folder) is absent from the listing, the root is listed once more. A rename during the first walk can miss a file under both names.
