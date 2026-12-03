@@ -59,6 +59,9 @@ All notable changes to GameGrid. Dates are release dates.
 - Overview shows task counts as number tiles. Settings keeps its section list in view as you scroll, and no longer shows an internal profile number.
 - A page that doesn't exist now shows GameGrid's own Not found page.
 - Drag the edge of any table heading, or of the Files list header, to resize a column (arrow keys work too; double-click resets). Widths are kept with your profile.
+- The Files list shows a distinct icon for each kind of file: images, 3D models, audio, video, fonts, scenes, materials, animations, archives, documents, data, engine project files and code.
+- Headings about GitHub show the GitHub mark beside their name.
+- GitHub's confirmation window no longer leaves **Send** turned off after the window loses and regains focus.
 
 ## 1.0.0 (2026-11-30)
 
