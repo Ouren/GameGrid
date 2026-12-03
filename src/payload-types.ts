@@ -72,6 +72,7 @@ export interface Config {
     files: File;
     'file-events': FileEvent;
     'file-metadata': FileMetadatum;
+    'clip-links': ClipLink;
     profiles: Profile;
     'git-repos': GitRepo;
     'git-commits': GitCommit;
@@ -107,6 +108,7 @@ export interface Config {
     files: FilesSelect<false> | FilesSelect<true>;
     'file-events': FileEventsSelect<false> | FileEventsSelect<true>;
     'file-metadata': FileMetadataSelect<false> | FileMetadataSelect<true>;
+    'clip-links': ClipLinksSelect<false> | ClipLinksSelect<true>;
     profiles: ProfilesSelect<false> | ProfilesSelect<true>;
     'git-repos': GitReposSelect<false> | GitReposSelect<true>;
     'git-commits': GitCommitsSelect<false> | GitCommitsSelect<true>;
@@ -293,6 +295,20 @@ export interface FileMetadatum {
   thumbnailKey?: string | null;
   error?: string | null;
   analyzedAt: string;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "clip-links".
+ */
+export interface ClipLink {
+  id: number;
+  modelId: string;
+  clipFileId: string;
+  state: 'use' | 'reject';
+  clipFileName?: string | null;
+  clipFilePath?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1067,6 +1083,10 @@ export interface PayloadLockedDocument {
         value: number | FileMetadatum;
       } | null)
     | ({
+        relationTo: 'clip-links';
+        value: number | ClipLink;
+      } | null)
+    | ({
         relationTo: 'profiles';
         value: number | Profile;
       } | null)
@@ -1293,6 +1313,19 @@ export interface FileMetadataSelect<T extends boolean = true> {
   thumbnailKey?: T;
   error?: T;
   analyzedAt?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "clip-links_select".
+ */
+export interface ClipLinksSelect<T extends boolean = true> {
+  modelId?: T;
+  clipFileId?: T;
+  state?: T;
+  clipFileName?: T;
+  clipFilePath?: T;
   updatedAt?: T;
   createdAt?: T;
 }

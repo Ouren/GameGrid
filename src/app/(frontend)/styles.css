@@ -1376,3 +1376,30 @@ main .mantine-Table-th {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: 2px;
 }
+
+.gg-vp-lib {
+  flex: 1 1 100%;
+}
+
+.gg-vp-lib-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow: auto;
+  padding-top: 6px;
+}
+
+.gg-vp-lib-body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gg-vp-lib-kind {
+  opacity: 0.8;
+  font-size: 0.85em;
+}
