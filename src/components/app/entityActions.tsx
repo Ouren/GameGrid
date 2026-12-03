@@ -116,7 +116,7 @@ export interface DeleteFacts {
 }
 export type DeleteResult = { ok: true; assetId: number | null } | { ok: false; error: string }
 
-export const CHANGED = 'This changed since you looked: check again.'
+const CHANGED = 'This changed since you looked: check again.'
 
 /** The ids of the notes on these targets, and every reply under them. */
 async function noteIdsOn(payload: Payload, req: PayloadRequest | undefined, relationTo: 'assets' | 'versions', ids: number[]): Promise<number[]> {
