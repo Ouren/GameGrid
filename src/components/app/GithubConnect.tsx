@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { GithubClientId } from './GithubClientId'
 import { checkMessage, connectState, pollStep, signInError, STORE_PROBLEM, type CheckReport, type ConnectState, type GithubStatus, type Pending } from './githubView'
 import { Tip } from './Tip'
+import { ServiceTitle } from './TrackerMark'
 import { useGithubStatus } from './useGithubStatus'
 
 const post = (path: string) => fetch(path, { method: 'POST', cache: 'no-store' }).then((r) => r.json() as Promise<Record<string, unknown>>)
@@ -215,7 +216,7 @@ export function GithubConnect() {
       ) : null}
 
       {pending ? (
-        <Alert title="Finish signing in" role="status" data-testid="github-code">
+        <Alert title={<ServiceTitle>Finish signing in</ServiceTitle>} role="status" data-testid="github-code">
           <Text size="sm">
             Open{' '}
             <a className="gg-link" href={pending.verificationUri} target="_blank" rel="noreferrer noopener">

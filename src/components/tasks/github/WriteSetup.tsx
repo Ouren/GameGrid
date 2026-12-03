@@ -9,6 +9,7 @@ import { Button, Group, Stack, Text, Title } from '@mantine/core'
 import React, { useId } from 'react'
 
 import { ConfirmButton } from './writeParts'
+import { ServiceTitle } from '@/components/app/TrackerMark'
 import { VISIBILITY_TEXT, type Visibility } from './writeText'
 
 interface Props {
@@ -49,7 +50,7 @@ export function WriteSetup({ permission, appSettingsUrl, repos, allowed, stateTe
   return (
     <Stack gap="xs" role="group" aria-labelledby={`${id}-title`} data-testid="tw-setup">
       <Title order={4} size="h5" id={`${id}-title`}>
-        Allow edits to GitHub
+        <ServiceTitle>Allow edits to GitHub</ServiceTitle>
       </Title>
       <Text size="sm">Your changes stay in GameGrid until you press Send. Sending needs you online, and you confirm it in GameGrid’s own window.</Text>
       {onCheck ? null : <Text size="sm">Your GitHub App needs “Issues: read and write”.</Text>}

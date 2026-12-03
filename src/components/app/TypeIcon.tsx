@@ -1,36 +1,40 @@
 import React from 'react'
 
+import { fileKind } from '@/lib/fileKind'
+import type { FileKind } from '@/lib/fileKind'
+
+import animation from './icons/animation.svg'
+import archive from './icons/archive.svg'
 import audio from './icons/audio.svg'
+import code from './icons/code.svg'
+import data from './icons/data.svg'
+import document from './icons/document.svg'
 import engine from './icons/engine.svg'
+import font from './icons/font.svg'
 import image from './icons/image.svg'
+import material from './icons/material.svg'
 import model3d from './icons/model3d.svg'
 import other from './icons/other.svg'
+import scene from './icons/scene.svg'
 import video from './icons/video.svg'
 
 /**
- * Small icons for kinds of file. Icons made by Delapouite (game-icons.net, CC BY 3.0); the credit is in
- * Settings and in src/components/app/icons/. They are shown with <img>, never inlined, and are
- * decorative: the kind is always written next to them.
+ * Small icons for kinds of file. The first few are by Delapouite (game-icons.net, CC BY 3.0); font, scene, material,
+ * animation, archive, document, data and code are original to GameGrid (MIT). The credit is in Settings and in
+ * src/components/app/icons/. They are shown with <img>, never inlined, and are decorative: the kind is always written
+ * next to them.
  */
-const GROUPS: Record<string, { src: string }> = { model3d, image, engine, audio, video, other }
+const ICONS: Record<FileKind, { src: string }> = { image, model3d, audio, video, font, scene, material, animation, archive, document, data, engine, code, other }
 
-const MODEL_3D = new Set(['gltf', 'fbx', 'obj', 'stl', 'ply', 'blend', 'bin', 'mtl'])
-const IMAGE = new Set(['png', 'jpg', 'webp', 'gif', 'tga', 'bmp', 'psd', 'kra', 'aseprite', 'exr', 'hdr', 'svg'])
-const ENGINE = new Set(['tscn', 'tres', 'scn', 'yy', 'yyp', 'uasset', 'umap'])
-
-export function typeGroup(assetType: string): keyof typeof GROUPS {
-  if (MODEL_3D.has(assetType)) return 'model3d'
-  if (IMAGE.has(assetType)) return 'image'
-  if (ENGINE.has(assetType)) return 'engine'
-  if (assetType === 'audio') return 'audio'
-  if (assetType === 'video') return 'video'
-  return 'other'
+/** The icon group of a file: from the asset type the index stored and, when known, the file's name. */
+export function typeGroup(assetType: string, name?: string): FileKind {
+  return fileKind(assetType, name)
 }
 
-export function TypeIcon({ type, size = 16 }: { type: string; size?: number }) {
-  const group = typeGroup(type)
+export function TypeIcon({ type, name, size = 16 }: { type: string; name?: string; size?: number }) {
+  const group = typeGroup(type, name)
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a small bundled static icon; next/image adds nothing here
-    <img src={GROUPS[group].src} alt="" aria-hidden="true" width={size} height={size} data-testid="type-icon" data-group={group} className="gg-icon" style={{ width: size, height: size, flex: `0 0 ${size}px`, display: 'inline-block', verticalAlign: 'middle' }} />
+    <img src={ICONS[group].src} alt="" aria-hidden="true" width={size} height={size} data-testid="type-icon" data-group={group} className="gg-icon" style={{ width: size, height: size, flex: `0 0 ${size}px`, display: 'inline-block', verticalAlign: 'middle' }} />
   )
 }

@@ -58,7 +58,7 @@ export function formatSize(n: number, mode: 'iec' | 'si'): string {
 }
 
 /** Thumbnail from /files/:id/thumbnail; a text placeholder until the route exists or when it fails. */
-function Thumb({ id, ext, size, type }: { id: number; ext: string; size: number; type: string }) {
+function Thumb({ id, ext, size, type, name }: { id: number; ext: string; size: number; type: string; name: string }) {
   const [failed, setFailed] = useState(false)
   const box: React.CSSProperties = { width: size, height: size, flex: `0 0 ${size}px`, display: 'grid', placeItems: 'center', background: 'var(--mantine-color-default-hover)', overflow: 'hidden', borderRadius: 4 }
   return (
@@ -66,11 +66,11 @@ function Thumb({ id, ext, size, type }: { id: number; ext: string; size: number;
       {failed ? (
         size >= 64 ? (
           <span style={{ display: 'grid', placeItems: 'center', gap: 4 }}>
-            <TypeIcon type={type} size={Math.round(size / 2)} />
+            <TypeIcon type={type} name={name} size={Math.round(size / 2)} />
             <span style={{ fontSize: 12, opacity: 0.8 }}>{ext ? ext.replace(/^\./, '').toUpperCase() : 'FILE'}</span>
           </span>
         ) : (
-          <TypeIcon type={type} size={size} />
+          <TypeIcon type={type} name={name} size={size} />
         )
       ) : (
         // eslint-disable-next-line @next/next/no-img-element -- local thumbnail route; next/image would try to optimise it
@@ -415,7 +415,7 @@ export function FileBrowser() {
             <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
             <span className="gg-sr">Select</span>
           </label>
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={thumb} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} size={thumb} />
           <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.name}
           </Link>
@@ -445,7 +445,7 @@ export function FileBrowser() {
           <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
         </span>
         <span role="gridcell">
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} size={Math.min(32, rowH - 4)} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} size={Math.min(32, rowH - 4)} />
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1}>
@@ -457,7 +457,7 @@ export function FileBrowser() {
           {r.relPath}
         </span>
         <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <TypeIcon type={r.assetType} size={16} />
+          <TypeIcon type={r.assetType} name={r.name} size={16} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.assetType}</span>
         </span>
         <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
