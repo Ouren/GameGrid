@@ -9,7 +9,7 @@ The in-process runtime: one indexer per folder source, the state the UI reads ab
 | `src/runtime/sourceLifecycle.ts` | `createSourceLifecycle(options)`: all per-source state and the order of the steps (scan, changes, retire, invalidate, analyse, link, relink and arrived, naming, git), the status and phase changes, and cancelling its own outstanding jobs. Seams are injected: the indexer (`start`, `stop`, `on`), the job queue (default `getJobQueue()`, looked up at each use), the step ports (`enqueueAnalysisPending`, `enqueueRetire`, `invalidateAnalyses`, `noteInvalidation`, `linkExports`, `relinkUnresolved`, `resolveWaitingOn`, `namingPass`, `announceNaming`, `syncSourceDoc`, `runAfterScan`), `publish`, `log`, `nextRevision` and `analysis()`. Exports `MAX_PER_FILE_EVENTS` (re-exported by `index.ts`). Uses the schedulers of `relink.ts` | `src/runtime/index.ts` `startSource()`; tests drive it with a scripted indexer (`tests/int/source-lifecycle.int.spec.ts`) |
 | `src/runtime/index.ts` | `startRuntime()`, `stopRuntime()`, `startSource()` (builds one indexer per `folder-sources` doc and its lifecycle, stores the entry), `folderSourceHooks`, `sourceChangesSettled()`, `withDebugTiming()`. Re-exports the light modules | `src/payload.config.ts` `onInit` (only when `GG_AUTOSTART=1`, which `electron/main.ts` sets); the hooks are attached to `folder-sources` |
 | `src/runtime/state.ts` | The `Runtime` object on `globalThis.__ggRuntime`; `getRuntimeStatus()` (ids, states, counts only); `rescanSource()` | `/runtime/status`, `/runtime/sources/:id/rescan`, `src/app/(frontend)/page.tsx`, `src/preview/quakePaletteHttp.ts` |
-| `src/runtime/events.ts` | The event bus on `globalThis.__ggEvents`: `publishRuntimeEvent()`, `subscribeRuntimeEvents()`, `runtimeSubscriberCount()` | `index.ts`, `src/naming/pass.ts` `announceNaming()`; `sse.ts` subscribes |
+| `src/runtime/events.ts` | The event bus on `globalThis.__ggEvents`: `publishRuntimeEvent()`, `subscribeRuntimeEvents()`, `runtimeSubscriberCount()` | `index.ts` (publishes `queueStatus` and passes `publishRuntimeEvent` to the lifecycle as its `publish` port), `src/naming/pass.ts` `announceNaming()`; `sse.ts` subscribes |
 | `src/runtime/sse.ts` | `eventStreamResponse()`: the SSE stream with batching, heartbeats and back-pressure | `/runtime/events` route |
 | `src/runtime/shared.ts` | Process-wide `sharedFileAccess()` (one `FileAccess`, one set of mounts), `resetSharedFileAccess()`, `sharedCache()` (from `GG_CACHE_DIR`) | `index.ts`, `fileResponse.ts`, `osPath.ts`, `poster.ts`, `posters.ts` |
 | `src/runtime/fileResponse.ts` | `handleRaw()`, `handleSibling()`, `handleThumbnail()`, `serveFileDoc()`, `parseRange()`, `contentTypeFor()`, `errorResponse()`, `parseId()`, `thumbnailKeyFor()` | `/files/:id/raw`, `/files/:id/sibling`, `/files/:id/thumbnail` |
@@ -68,7 +68,7 @@ Why `globalThis`: Next.js may load a module once per bundle (Payload init and ea
 - **Unsafe types are opaque**: anything not in `TYPES` (SVG, HTML, scripts) is `application/octet-stream`. Every byte response sets `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cross-Origin-Resource-Policy: same-origin`.
 - Caps, as found:
   - SSE: `MAX_SUBSCRIBERS` = 16 (503 with `Retry-After: 5` beyond), `MAX_PER_KIND_PER_FLUSH` = 200, flush 250 ms, heartbeat 15000 ms.
-  - Scan events: `MAX_PER_FILE_EVENTS` = 200 (`index.ts`).
+  - Scan events: `MAX_PER_FILE_EVENTS` = 200 (defined in `sourceLifecycle.ts`, re-exported by `index.ts`).
   - Posters: `MAX_POSTER_BYTES` = 2 MiB upload; `POSTER_MAX_BYTES` = 512 MiB for glb/gltf, 128 MiB for fbx/obj/stl/ply; `MAX_LIMIT` = 20 per pending call; done-cache `DONE_TTL_MS` = 60 s; both maps clear at 50,000 entries; failure body at most 2000 chars.
   - JSON bodies: `MAX_BODY_BYTES` = 512 KiB (`jsonRoute.ts`, 413 above).
   - Logs: `LOG_LIMITS` = 300 lines default, 2000 max, `APP_LOG_MAX_BYTES` = 1 MiB read from the end, lines cut at 4000 chars after redaction. Only the part `server` exists.
@@ -79,7 +79,7 @@ Why `globalThis`: Next.js may load a module once per bundle (Payload init and ea
 
 ## How it is tested
 
-- Runtime and sources: `tests/int/runtime.int.spec.ts` (start, idempotence, status route, hooks, offline and back, stop), `tests/int/source-save-during-scan.int.spec.ts`, `tests/int/rescan.int.spec.ts`.
+- Runtime and sources: `tests/int/runtime.int.spec.ts` (start, idempotence, status route, hooks, offline and back, stop), `tests/int/source-save-during-scan.int.spec.ts`, `tests/int/rescan.int.spec.ts`; `tests/int/source-lifecycle.int.spec.ts` (the lifecycle's step order and races, with a scripted indexer and fake ports).
 - SSE: `tests/int/runtime-events.int.spec.ts` (first status, batching, overflow, heartbeats, 16-stream cap, a client that never reads).
 - File bytes: `tests/int/file-routes.int.spec.ts` (types, ranges, code 403, vanished files), `tests/int/thumbnail-route.int.spec.ts` (also `POST /files/:id/poster`), `tests/int/preview-source.int.spec.ts`, `tests/int/server-page-file-access.int.spec.ts`, helper `tests/helpers/rawRoute.ts`, stress `tests/stress/readbytes-stress.ts`.
 - Posters: `tests/int/posters-pending.int.spec.ts` (order, focus first, pause, same-origin, caps).

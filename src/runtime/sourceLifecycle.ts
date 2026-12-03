@@ -271,6 +271,7 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
           const { updated } = await ports.linkExports(payload, id, { signal: linkAbort.signal })
           // Open file pages and the stale filter refetch.
           if (updated && !stopped) publish({ name: 'fileChanged', data: { sourceId: id, overflow: true, count: updated } })
+          if (stopped) break
           // The full pass only visits rows with no target or a gone one (and resumes from saved cursors); the
           // arrived files can also change rows that already point at a present file (a reference resolved by
           // case moves to the exact file). So the targeted pass always runs for the arrived ids, pass or not.

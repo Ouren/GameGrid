@@ -192,7 +192,7 @@ describe('suites by part of the product', () => {
   })
 
   it('still runs every spec for the database layer, the storage core and a file the map has not heard of', () => {
-    for (const file of ['src/lib/singleWriter.ts', 'src/storage/local.ts', 'src/runtime/index.ts', 'src/brand-new/thing.ts']) {
+    for (const file of ['src/lib/singleWriter.ts', 'src/storage/local.ts', 'src/runtime/index.ts', 'src/runtime/sourceLifecycle.ts', 'src/brand-new/thing.ts']) {
       expect(run(file).e2e.mode, file).toBe('all')
     }
   })
