@@ -77,24 +77,40 @@ describe('gamemaker view: event names and the IDE tree', () => {
   })
 })
 
+const OWN = 'p/objects/o_a/o_a.yy'
+
 describe('describeGameMakerView: facts only, no links', () => {
   it('says "No sprite" and "No parent" as facts, and has no link sections for an object', () => {
-    const v = describeGameMakerView({ resourceType: 'object', events: 1, eventList: [{ type: 0, num: 0 }] })!
+    const v = describeGameMakerView(OWN, { resourceType: 'object', events: 1, eventList: [{ type: 0, num: 0 }] })!
     expect(v.facts).toEqual([{ label: 'Sprite', value: 'No sprite' }, { label: 'Parent object', value: 'No parent' }])
     expect(v.sections.map((s) => s.heading)).toEqual(['Events (1)'])
-    const linked = describeGameMakerView({ resourceType: 'object', sprite: 's_a', spritePath: 'sprites/s_a/s_a.yy', parent: 'o_b', parentPath: 'objects/o_b/o_b.yy', mask: 's_m', events: 0 })!
+    const linked = describeGameMakerView(OWN, { resourceType: 'object', sprite: 's_a', spritePath: 'sprites/s_a/s_a.yy', parent: 'o_b', parentPath: 'objects/o_b/o_b.yy', mask: 's_m', maskPath: 'sprites/s_m/s_m.yy', events: 0 })!
     expect(linked.facts).toEqual([])
     expect(linked.sections.map((s) => s.heading)).toEqual(['Events (0)'])
   })
 
   it('counts a room in a fact line and notes a cut-short list', () => {
     const base = { resourceType: 'room', width: 8, height: 4, instances: 5, layers: 2, objectsUsed: [{ name: 'o_a', path: 'objects/o_a/o_a.yy', count: 5 }] }
-    const v = describeGameMakerView(base)!
+    const v = describeGameMakerView(OWN, base)!
     expect(v.facts.find((f) => f.label === 'Instances')?.value).toBe('5 instances of 1 object')
     expect(v.sections).toEqual([])
     expect(v.notes).toEqual([])
-    const cut = describeGameMakerView({ ...base, objectsTruncated: true })!
+    const cut = describeGameMakerView(OWN, { ...base, objectsTruncated: true })!
     expect(cut.facts.find((f) => f.label === 'Instances')?.value).toBe('5 instances of more than 1 object')
-    expect(cut.notes).toHaveLength(1)
+    expect(cut.notes).toEqual(['GameGrid stopped at 500 different objects in this room, so more are placed than are counted or listed.'])
+  })
+
+  it('keeps a name as a plain fact when its path cannot be resolved (a source added at the objects folder)', () => {
+    const data = { resourceType: 'object', sprite: 's_a', spritePath: 'sprites/s_a/s_a.yy', parent: 'o_b', parentPath: 'objects/o_b/o_b.yy', mask: 's_m', maskPath: 'sprites/s_m/s_m.yy', events: 0 }
+    const v = describeGameMakerView('o_a/o_a.yy', data)!
+    expect(v.facts).toEqual([{ label: 'Sprite', value: 's_a' }, { label: 'Parent object', value: 'o_b' }, { label: 'Collision mask', value: 's_m' }])
+    for (const bad of ['', '/abs/x.yy', '../x.yy']) expect(describeGameMakerView(OWN, { ...data, spritePath: bad })!.facts[0]).toEqual({ label: 'Sprite', value: 's_a' })
+  })
+
+  it('lists a room object without a usable path as text with its count', () => {
+    const v = describeGameMakerView('r.yy', { resourceType: 'room', instances: 4, layers: 1, objectsUsed: [{ name: 'o_a', path: 'objects/o_a/o_a.yy', count: 3 }, { name: 'o_b', path: null, count: 1 }] })!
+    expect(v.sections).toEqual([{ heading: 'Objects without a usable path (2)', items: ['o_a ×3', 'o_b ×1'] }])
+    const ok = describeGameMakerView('p/rooms/r/r.yy', { resourceType: 'room', instances: 4, layers: 1, objectsUsed: [{ name: 'o_a', path: 'objects/o_a/o_a.yy', count: 3 }, { name: 'o_b', path: null, count: 1 }] })!
+    expect(ok.sections[0]!.items).toEqual(['o_b ×1'])
   })
 })

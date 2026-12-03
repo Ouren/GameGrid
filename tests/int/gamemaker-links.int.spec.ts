@@ -2,7 +2,7 @@
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import '@/analysis/gamemakerKinds'
+import { GAMEMAKER_KINDS } from '@/analysis/gamemakerKinds'
 import { referenceKindLabels, replaceReferences, resolveReferencesOf, usesOf } from '@/model/references'
 import { identityKey } from '@/storage/paths'
 
@@ -33,10 +33,7 @@ describe('GameMaker links come from the store', () => {
   })
 
   it('has readable labels for every GameMaker kind', () => {
-    for (const k of ['sprite', 'mask', 'parent-object', 'collision', 'instance', 'background', 'tileset']) {
-      const l = referenceKindLabels(k)
-      expect(l.uses, k).not.toBe(k)
-      expect(l.usedBy, k).not.toBe(k)
-    }
+    expect(Object.keys(GAMEMAKER_KINDS).sort()).toEqual(['background', 'collision', 'instance', 'mask', 'parent-object', 'sprite', 'tileset'])
+    for (const [k, want] of Object.entries(GAMEMAKER_KINDS)) expect(referenceKindLabels(k), k).toEqual(want)
   })
 })

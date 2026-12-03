@@ -54,7 +54,8 @@ export const gamemakerAnalyzer: Analyzer = {
   // 2: a .yy that is not GameMaker JSON stores nothing. The new version removes the rows version 1 stored.
   // 3: IDE folder, object references and events, room layer kinds and objects used, IDE version.
   // 4: references (an object's sprite, mask, parent and collisions; a room's objects, backgrounds and tilesets).
-  version: 4,
+  // 5: an object also stores its mask's path, so the page can tell a mask it could not link from one it did.
+  version: 5,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -131,6 +132,7 @@ export const gamemakerAnalyzer: Analyzer = {
         metadata.parent = cap(res.parent)
         metadata.parentPath = cap(res.parentPath)
         metadata.mask = cap(res.mask)
+        metadata.maskPath = cap(res.maskPath)
         metadata.events = res.events
         metadata.eventList = res.eventList.map((e) => (e.collision === undefined ? { type: e.type, num: e.num } : { type: e.type, num: e.num, collision: capText(e.collision) }))
         if (res.events > res.eventList.length) truncated = true

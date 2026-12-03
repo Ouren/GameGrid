@@ -2,13 +2,12 @@ import { Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import React from 'react'
 
-import { referenceKindLabels, type UsedBy, type UsedByRow, type UsesRow } from '@/model/references'
+import { USES_LIMIT, referenceKindLabels, type UsedBy, type UsedByRow, type UsesRow } from '@/model/references'
 
 import { StateChip, UsedByMore } from './UsedByMore'
 
 const USES_SHOWN = 20
 const USED_BY_SHOWN = 50
-const USES_FETCHED = 200
 
 const lastSegment = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 
@@ -74,7 +73,7 @@ export function UsesPanel({ rows }: { rows: UsesRow[] }) {
           </div>
         )
       })}
-      {rows.length >= USES_FETCHED ? <Text size="sm">Up to {USES_FETCHED} are listed.</Text> : null}
+      {rows.length >= USES_LIMIT ? <Text size="sm">Up to {USES_LIMIT} are listed.</Text> : null}
     </section>
   )
 }

@@ -1,17 +1,12 @@
 /**
- * What the file page shows for a GameMaker resource: plain facts, and links to the files it refers to
- * (an object's sprite and parent, a room's objects). Built from the stored `gamemaker` analysis and
- * the index only; no file is opened. The links are found by project path in the same source, so a
- * reference to a file that is not indexed (or was deleted) is shown as a name without a link.
- */
-/**
  * What the file page's GameMaker card shows for a resource: plain facts, the events of an object, and
  * the counts of a room. Built from the stored `gamemaker` analysis alone: it opens no file and asks the
- * index nothing. Links (an object's sprite and parent, a room's objects) are not here: they are resolved
- * only by the reference store and shown by the Uses panel, with its states (moved, case, missing).
+ * index nothing. Links (an object's sprite and parent, a room's objects) are resolved only by the reference
+ * store and shown by the Uses panel, with its states (moved, case, missing). The one exception is a name whose
+ * path cannot be resolved (so the analyzer stored no reference): that name is shown here as plain text.
  */
 import '../analysis/gamemakerKinds' // the wording of GameMaker's reference kinds, for the Uses and Used by panels
-import { gmEventText, gmOriginText, gmSpeedText } from '../lib/gamemakerView'
+import { gmEventText, gmOriginText, gmResolveProjectPath, gmSpeedText } from '../lib/gamemakerView'
 
 export interface GmSection {
   heading: string
@@ -34,7 +29,7 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : nul
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-export function describeGameMakerView(data: unknown): GmView | null {
+export function describeGameMakerView(relPath: string, data: unknown): GmView | null {
   if (!isObj(data) || typeof data.resourceType !== 'string') return null
   const rt = data.resourceType
   const view: GmView = { resourceType: rt, folder: str(data.folder), facts: [], sections: [], notes: [] }
@@ -53,9 +48,16 @@ export function describeGameMakerView(data: unknown): GmView | null {
     const found = files.filter((f) => f.fileRecordId !== null && f.fileRecordId !== undefined).length
     fact('Frames', frames === 0 ? 'None (this sprite has no images of its own)' : found === files.length && files.length === frames ? plural(frames, 'frame') : `${plural(frames, 'frame')}, ${found} of ${files.length} images found next to the file`)
   } else if (rt === 'object') {
-    // The sprite, parent and collision targets are links: the Uses panel shows them. Only their absence is a fact.
-    if (!str(data.sprite)) fact('Sprite', 'No sprite')
-    if (!str(data.parent)) fact('Parent object', 'No parent')
+    // A name whose path resolves is a link: the Uses panel shows it. Without a resolvable path the analyzer
+    // stored no reference, so the name is shown here as plain text rather than lost.
+    const plain = (label: string, name: unknown, path: unknown, none: string | null) => {
+      const n = str(name)
+      if (n === null) fact(label, none)
+      else if (gmResolveProjectPath(relPath, path) === null) fact(label, n)
+    }
+    plain('Sprite', data.sprite, data.spritePath, 'No sprite')
+    plain('Parent object', data.parent, data.parentPath, 'No parent')
+    plain('Collision mask', data.mask, data.maskPath, null)
     const events = Array.isArray(data.eventList) ? data.eventList.filter(isObj) : []
     const total = num(data.events) ?? events.length
     view.sections.push({
@@ -69,10 +71,12 @@ export function describeGameMakerView(data: unknown): GmView | null {
     if (w !== null && h !== null) fact('Size', `${w} × ${h} px`)
     const used = (Array.isArray(data.objectsUsed) ? data.objectsUsed.filter(isObj) : []).filter((o) => str(o.name) !== null)
     const truncated = data.objectsTruncated === true
+    const loose = used.filter((o) => gmResolveProjectPath(relPath, o.path) === null)
     fact('Instances', `${plural(num(data.instances) ?? 0, 'instance')} of ${truncated ? 'more than ' : ''}${plural(used.length, 'object')}`)
     const kinds = isObj(data.layerKinds) ? Object.entries(data.layerKinds).filter(([, n]) => typeof n === 'number') : []
     fact('Layers', `${num(data.layers) ?? 0}${kinds.length ? ` (${kinds.map(([k, n]) => `${String(n)} ${k.toLowerCase()}`).join(', ')})` : ''}`)
-    if (truncated) view.notes.push('The room places more objects than are stored here, so the Uses list is not complete.')
+    if (loose.length) view.sections.push({ heading: `Objects without a usable path (${loose.length})`, items: loose.map((o) => `${String(o.name)} ×${num(o.count) ?? 1}`) })
+    if (truncated) view.notes.push('GameGrid stopped at 500 different objects in this room, so more are placed than are counted or listed.')
   } else if (rt === 'project') {
     fact('Made with', str(data.ideVersion) ? `GameMaker ${String(data.ideVersion)}` : null)
     const resources = isObj(data.resources) ? Object.entries(data.resources).filter(([, n]) => typeof n === 'number') : []

@@ -35,6 +35,7 @@ export type GmResource =
       parent: string | null
       parentPath: string | null
       mask: string | null
+      maskPath: string | null
       events: number
       eventList: GmEvent[]
       refs: GmRef[]
@@ -239,6 +240,7 @@ export function describeYy(root: unknown, ext: string): GmResource {
         parent: o.parentObjectId?.name ?? null,
         parentPath: o.parentObjectId?.path ?? null,
         mask: o.spriteMaskId?.name ?? null,
+        maskPath: o.spriteMaskId?.path ?? null,
         events: o.eventList?.length ?? 0,
         eventList: eventsOf(o.eventList),
         refs: [],
