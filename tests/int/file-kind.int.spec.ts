@@ -24,7 +24,7 @@ describe('the kind of a file', () => {
     ['hit.wav', 'audio'], ['theme.ogg', 'audio'],
     ['intro.mp4', 'video'], ['trailer.webm', 'video'],
     ['ui.ttf', 'font'], ['body.woff2', 'font'],
-    ['main.tscn', 'scene'], ['e1m1.map', 'scene'], ['arena.umap', 'scene'],
+    ['main.tscn', 'scene'], ['arena.umap', 'scene'],
     ['stone.mtl', 'material'], ['metal.sbsar', 'material'],
     ['run.anim', 'animation'], ['walk.bvh', 'animation'],
     ['assets.zip', 'archive'], ['pak0.pk3', 'archive'],
@@ -32,7 +32,7 @@ describe('the kind of a file', () => {
     ['settings.json', 'data'], ['config.toml', 'data'],
     ['player.yy', 'engine'], ['game.uproject', 'engine'], ['mat.tres', 'engine'], ['id1.wad', 'engine'],
     ['player.gd', 'code'], ['lit.hlsl', 'code'], ['mod.qc', 'code'],
-    ['notes', 'other'], ['mystery.zzz', 'other'],
+    ['notes', 'other'], ['mystery.zzz', 'other'], ['e1m1.map', 'other'], ['bundle.js.map', 'other'],
   ]
   it.each(cases)('%s is %s', (name, kind) => {
     // A scene file wins over the generic engine kind when a name is both (.tscn, .umap).
