@@ -9,6 +9,22 @@ export interface ConnectionRepo {
   noGrant?: true
   fullName: string
   repoId: number
+  /** Its last read, from the sync's own record (the list routes add it). */
+  sync?: RepoSyncView
+}
+
+/** One repo's last read: when it last worked, its error until a read works again, or never read yet. */
+export interface RepoSyncView {
+  lastSyncedAt: string | null
+  error: { kind: string; at: string | null } | null
+  unread: boolean
+}
+
+/** How many of the mirror's issues an import would bring in now (the import's own count). */
+export interface ImportableView {
+  count: number
+  capped: boolean
+  byRepo: Record<string, number>
 }
 
 export interface LoginMapEntry {
@@ -33,6 +49,8 @@ export interface TaskConnection {
   lastError: string | null
   /** Why GameGrid's last read of the GitHub Issue Fields failed; null when it worked or none ran. */
   fieldsError?: { kind: string; status?: number; needs?: string; at: string } | null
+  /** Issues read from GitHub that aren't tasks yet. */
+  importable?: ImportableView
 }
 
 export interface RemoteItemView {
@@ -71,6 +89,14 @@ export interface LinkPreview {
   linked: boolean
   changes: FieldChange[]
   item: { repo: string; number: number; title: string; url: string; kind: string; state: string }
+}
+
+/** POST /runtime/task-connections/:id/import's filter. */
+export interface ImportFilterView {
+  repo?: string
+  state: 'open' | 'closed' | 'all'
+  labels?: string[]
+  milestone?: string
 }
 
 export interface ImportPreview {
@@ -139,6 +165,46 @@ export function fieldsErrorText(e: TaskConnection['fieldsError']): string | null
     network: `GitHub couldn’t be reached${status}. Try again.`,
   }
   return `GameGrid can’t read your Issue Fields: ${why[e.kind] ?? `something unexpected came back (${e.kind}${e.status !== undefined ? `, ${e.status}` : ''}). Try again.`}`
+}
+
+/** Why one repo's last read failed, in plain words. */
+export function repoErrorText(kind: string): string {
+  const why: Record<string, string> = {
+    not_found: 'GitHub can’t find this repository. It may have been deleted, renamed or made private, or the GitHub App can’t see it.',
+    forbidden: 'GitHub refused to show this repository’s issues. Check that the GitHub App can read it.',
+    unauthorized: 'GitHub needs you to sign in again.',
+    network: 'GitHub couldn’t be reached.',
+    rate_limited: 'GitHub asked GameGrid to wait.',
+    too_large: 'GitHub sent more than GameGrid reads at once.',
+    corrupt: 'GitHub sent an answer GameGrid couldn’t read.',
+    refused: 'GameGrid’s own GitHub connection didn’t allow the read. Update GameGrid.',
+    not_configured: 'GitHub sign-in isn’t set up.',
+    store_unavailable: 'GameGrid couldn’t open its saved GitHub sign-in.',
+    internal: 'Something went wrong in GameGrid while saving what was read.',
+  }
+  return why[kind] ?? `Something unexpected came back (${kind}).`
+}
+
+/** One repo's line under the connection: when it was last read, or why not. `unread`: offer Sync now. */
+export function repoSyncText(r: ConnectionRepo): { text: string; attention: boolean; unread: boolean } {
+  const s = r.sync
+  if (!s) return { text: '', attention: false, unread: false }
+  if (s.unread) return { text: 'Not read yet', attention: false, unread: true }
+  const last = s.lastSyncedAt ? `Last synced ${when(s.lastSyncedAt)}.` : 'Not synced yet.'
+  if (s.error) return { text: `The last sync failed${s.error.at ? ` (${when(s.error.at)})` : ''}: ${repoErrorText(s.error.kind)} ${last}`, attention: true, unread: false }
+  return { text: last, attention: false, unread: false }
+}
+
+/**
+ * The import offer: null when every issue read is a task already. Just after one repo was added, it offers
+ * that repo's issues (the import opens with it chosen); otherwise every connected repo's. The count is the
+ * import's own, for open and closed issues alike.
+ */
+export function importOffer(i: ImportableView | undefined, added: readonly string[] = []): { repo: string; count: number; text: string } | null {
+  if (!i || i.count < 1) return null
+  const repo = added.length === 1 && (i.byRepo[added[0]!] ?? 0) > 0 ? added[0]! : ''
+  const count = repo ? i.byRepo[repo]! : i.count
+  return { repo, count, text: `Import ${count} ${count === 1 ? 'issue' : 'issues'} as tasks` }
 }
 
 const STATUS_WORD: Record<string, string> = { backlog: 'Backlog', todo: 'To do', 'in-progress': 'In progress', 'in-review': 'In review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }

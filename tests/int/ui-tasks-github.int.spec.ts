@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { changeLine, commitLine, connectionStateText, editsText, fieldsErrorText, halfRowsText, oldDescriptionOf, sortRepos, splitLoginRows, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
+import { changeLine, commitLine, connectionStateText, editsText, fieldsErrorText, halfRowsText, importOffer, oldDescriptionOf, repoSyncText, sortRepos, splitLoginRows, syncStateText, type TaskConnection } from '@/components/tasks/github/githubTasksView'
 
 const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'old' }] }] }
 
@@ -113,5 +113,28 @@ describe('login matches with a half-filled row (UX review, item 5)', () => {
   })
   it('nothing half filled: nothing to say', () => {
     expect(splitLoginRows([{ login: 'a', profile: '1' }]).half).toEqual([])
+  })
+})
+
+describe('each repo’s last read, and the import offer', () => {
+  const repo = (sync: Parameters<typeof repoSyncText>[0]['sync']) => ({ fullName: 'studio/game', repoId: 1, sync })
+  it('says a repo not read yet, its last read, and its last error in words', () => {
+    expect(repoSyncText(repo({ unread: true, lastSyncedAt: null, error: null }))).toMatchObject({ text: 'Not read yet', unread: true, attention: false })
+    expect(repoSyncText(repo({ unread: false, lastSyncedAt: '2026-12-01T10:00:00Z', error: null })).text).toMatch(/^Last synced /)
+    const failed = repoSyncText(repo({ unread: false, lastSyncedAt: null, error: { kind: 'not_found', at: '2026-12-01T10:00:00Z' } }))
+    expect(failed).toMatchObject({ attention: true, unread: false })
+    expect(failed.text).toContain('GitHub can’t find this repository')
+    expect(failed.text).not.toContain('not_found')
+    expect(repoSyncText(repo({ unread: false, lastSyncedAt: null, error: { kind: 'odd', at: null } })).text).toContain('Something unexpected came back (odd)')
+  })
+  it('offers the import only when issues wait, for the one repo just added when it has some', () => {
+    expect(importOffer(undefined)).toBeNull()
+    expect(importOffer({ count: 0, capped: false, byRepo: {} })).toBeNull()
+    const i = { count: 5, capped: false, byRepo: { 'studio/a': 4, 'studio/b': 1 } }
+    expect(importOffer(i)).toEqual({ repo: '', count: 5, text: 'Import 5 issues as tasks' })
+    expect(importOffer(i, ['studio/b'])).toEqual({ repo: 'studio/b', count: 1, text: 'Import 1 issue as tasks' })
+    // Two repos added, or one with nothing new: every repo's issues.
+    expect(importOffer(i, ['studio/a', 'studio/b'])!.repo).toBe('')
+    expect(importOffer(i, ['studio/c'])!.count).toBe(5)
   })
 })

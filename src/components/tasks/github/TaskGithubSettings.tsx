@@ -17,7 +17,7 @@ import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
 import { WriteSetup } from './WriteSetup'
-import { REPO_MAX, connectionStateText, editsText, fieldsErrorText, halfRowsText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportPreview, type TaskConnection } from './githubTasksView'
+import { REPO_MAX, connectionStateText, editsText, fieldsErrorText, halfRowsText, importOffer, repoSyncText, sortRepos, splitLoginRows, type ConnectionRepo, type ImportFilterView, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
 
@@ -218,8 +218,20 @@ function LoginMatches({ conn, onSaved }: { conn: TaskConnection; onSaved: (c: Ta
   )
 }
 
-/** Bring issues in as tasks: a count and a preview first, always (contract §4.5). */
-function ImportIssues({ conn }: { conn: TaskConnection }) {
+/** What a sync's answer says, in one line. */
+function syncedText(res: SyncAnswer, conn: TaskConnection): Msg {
+  if (!res) return { text: 'A sync is already running. It finishes by itself.', bad: false }
+  if (res.state === 'idle') return { text: `Synced: ${res.items} issue${res.items === 1 ? '' : 's'} read, ${res.tasksChanged} task${res.tasksChanged === 1 ? '' : 's'} updated.`, bad: Boolean(res.error) }
+  if (res.state === 'waiting') return { text: 'GitHub asked GameGrid to wait. Sync starts again by itself.', bad: false }
+  return { text: connectionStateText(conn).text, bad: true }
+}
+type SyncAnswer = { state: string; items: number; tasksChanged: number; error?: string } | null
+
+/**
+ * Bring issues in as tasks: a count and a preview first, always (contract §4.5). `request` is the import
+ * offer's click: it chooses the repo, open and closed issues (what the offer counted) and shows the preview.
+ */
+function ImportIssues({ conn, request, onImported }: { conn: TaskConnection; request: { repo: string; seq: number } | null; onImported: () => void }) {
   const [repo, setRepo] = useState('')
   const [state, setState] = useState<'open' | 'closed' | 'all'>('open')
   const [labels, setLabels] = useState('')
@@ -227,27 +239,47 @@ function ImportIssues({ conn }: { conn: TaskConnection }) {
   const [preview, setPreview] = useState<ImportPreview | null>(null)
   const [msg, setMsg] = useState<Msg>(null)
   const [busy, setBusy] = useState(false)
-  const filter = () => ({
+  const filter = (): ImportFilterView => ({
     ...(repo ? { repo } : {}),
     state,
     ...(labels.trim() ? { labels: labels.split(',').map((l) => l.trim()).filter(Boolean).slice(0, 10) } : {}),
     ...(milestone.trim() ? { milestone: milestone.trim() } : {}),
   })
-  const run = async (dryRun: boolean) => {
+  const run = async (dryRun: boolean, chosen: ImportFilterView = filter()) => {
     setBusy(true)
     setMsg(null)
-    const r = await apiSend<ImportPreview>(`/runtime/task-connections/${conn.id}/import`, 'POST', { filter: filter(), dryRun }, 'Could not import.')
+    const r = await apiSend<ImportPreview>(`/runtime/task-connections/${conn.id}/import`, 'POST', { filter: chosen, dryRun }, 'Could not import.')
     setBusy(false)
     if (!r.ok) return setMsg({ text: r.error, bad: true })
     if (dryRun) return setPreview(r.doc)
     setPreview(null)
     const failed = r.doc.failed ? ` ${r.doc.failed} could not be imported${r.doc.failures?.length ? ` (#${r.doc.failures.map((f) => f.number).join(', #')})` : ''}.` : ''
     setMsg({ text: `Imported ${r.doc.created ?? 0} issues as tasks.${failed}`, bad: Boolean(r.doc.failed) })
+    onImported()
   }
   const changed = () => setPreview(null)
   const previewButton = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLFieldSetElement>(null)
+  // The offer's click: its filter, then the preview, with the focus on the import.
+  const seq = request?.seq
+  useEffect(() => {
+    if (!request) return
+    const chosen: ImportFilterView = { ...(request.repo ? { repo: request.repo } : {}), state: 'all' }
+    const t = setTimeout(() => {
+      setRepo(request.repo)
+      setState('all')
+      setLabels('')
+      setMilestone('')
+      box.current?.scrollIntoView({ block: 'nearest' })
+      previewButton.current?.focus()
+      void run(true, chosen)
+    }, 0)
+    return () => clearTimeout(t)
+    // Only a new click runs it, never a re-render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seq])
   return (
-    <fieldset data-testid="tgh-import" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
+    <fieldset ref={box} data-testid="tgh-import" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>Import issues as tasks</legend>
       <Hint>From what the last sync brought in. Issues already linked to a task are left out; pull requests are never imported.</Hint>
       <Group gap="xs" align="flex-end">
@@ -312,6 +344,16 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   const [syncing, setSyncing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [leaving, setLeaving] = useState(false)
+  /** The repos the last save added: the import offer is for them first. */
+  const [added, setAdded] = useState<string[]>([])
+  const [importRequest, setImportRequest] = useState<{ repo: string; seq: number } | null>(null)
+  const offer = importOffer(conn.importable, added)
+  /** After an import: the connection again, so the offer counts what is left. */
+  const reload = async () => {
+    const r = await getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${conn.project}`)
+    const again = r.ok ? r.body.connections.find((c) => c.id === conn.id) : undefined
+    if (again) onChange(again)
+  }
   const editButton = useReturnFocus(editing)
   const disconnectButton = useReturnFocus(confirming)
   const state = connectionStateText(conn)
@@ -358,17 +400,36 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
   const syncNow = async () => {
     setSyncing(true)
     setMsg(null)
-    const r = await apiSend<{ connection: TaskConnection; result: { state: string; items: number; tasksChanged: number; error?: string } | null }>(`/runtime/task-connections/${conn.id}/sync`, 'POST', undefined, 'Could not sync.')
+    const r = await apiSend<{ connection: TaskConnection; result: SyncAnswer }>(`/runtime/task-connections/${conn.id}/sync`, 'POST', undefined, 'Could not sync.')
     setSyncing(false)
     if (!r.ok) return setMsg({ text: r.error, bad: true })
     onChange(r.doc.connection)
     // A read that worked changes what the sign-in says (a "sign in again" clears): the card and this part follow.
     void refreshGithubStatus()
-    const res = r.doc.result
-    if (!res) return setMsg({ text: 'A sync is already running. It finishes by itself.', bad: false })
-    if (res.state === 'idle') return setMsg({ text: `Synced: ${res.items} issue${res.items === 1 ? '' : 's'} read, ${res.tasksChanged} task${res.tasksChanged === 1 ? '' : 's'} updated.`, bad: Boolean(res.error) })
-    if (res.state === 'waiting') return setMsg({ text: 'GitHub asked GameGrid to wait. Sync starts again by itself.', bad: false })
-    setMsg({ text: connectionStateText(r.doc.connection).text, bad: true })
+    setMsg(syncedText(r.doc.result, r.doc.connection))
+  }
+
+  /** Saving repos: a repo added is read at once (the save waits for it), and nothing is imported by itself. */
+  const saveRepos = async (repos: ConnectionRepo[]): Promise<string | void> => {
+    const adding = repos.some((r) => !conn.repos.some((c) => c.repoId === r.repoId))
+    if (adding) {
+      setSyncing(true)
+      setMsg({ text: 'Saving, and reading the new repos from GitHub…', bad: false })
+    }
+    const r = await apiSend<{ connection: TaskConnection; unlinked: number; added?: string[]; sync?: SyncAnswer | { state: 'error'; error: string } }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { repos }, 'Could not save the repos.')
+    setSyncing(false)
+    if (!r.ok) {
+      setMsg(null)
+      return r.error
+    }
+    onChange(r.doc.connection)
+    setEditing(false)
+    setAdded(r.doc.added ?? [])
+    const saved = r.doc.unlinked ? `Repos saved. ${r.doc.unlinked} task${r.doc.unlinked === 1 ? ' was' : 's were'} unlinked and kept as local tasks.` : 'Repos saved.'
+    if (!r.doc.added?.length) return setMsg({ text: saved, bad: false })
+    void refreshGithubStatus()
+    const read = r.doc.sync && 'items' in r.doc.sync ? syncedText(r.doc.sync, r.doc.connection) : r.doc.sync === undefined ? null : { text: 'The new repos couldn’t be read. Each repo’s line says why; Sync now tries again.', bad: true }
+    setMsg(read ? { text: `${saved} ${read.text}`, bad: read.bad } : { text: saved, bad: false })
   }
 
   const disconnect = async () => {
@@ -396,52 +457,72 @@ function Connected({ conn, onChange, onGone }: { conn: TaskConnection; onChange:
           removing
           saveLabel="Save repos"
           onCancel={() => setEditing(false)}
-          onSave={async (repos) => {
-            const r = await apiSend<{ connection: TaskConnection; unlinked: number }>(`/runtime/task-connections/${conn.id}`, 'PATCH', { repos }, 'Could not save the repos.')
-            if (!r.ok) return r.error
-            onChange(r.doc.connection)
-            setEditing(false)
-            setMsg({ text: r.doc.unlinked ? `Repos saved. ${r.doc.unlinked} task${r.doc.unlinked === 1 ? ' was' : 's were'} unlinked and kept as local tasks.` : 'Repos saved.', bad: false })
-          }}
+          onSave={saveRepos}
         />
       ) : (
-        <Group gap="xs" align="center">
-          <Text size="sm">Repos:</Text>
+        <Stack gap={4}>
+          <Text size="sm" id={`tgh-repos-${conn.id}`}>
+            Repos:{conn.repos.length ? '' : ' none yet'}
+          </Text>
           {conn.repos.length ? (
-            conn.repos.map((r) =>
-              r.noGrant && conn.mode === 'two-way' ? (
-                <Group key={r.repoId} gap={6} data-testid="tgh-repo-no-grant">
-                  <Text size="sm" ff="monospace" data-testid="tgh-connected-repo">
-                    {r.fullName}
-                  </Text>
-                  <Text size="xs">(edits not allowed yet)</Text>
-                  <Button type="button" size="compact-xs" variant="default" loading={allowingRepo === r.repoId} data-testid="tgh-allow-repo" onClick={() => void allowRepo(r.repoId)}>
-                    Allow edits for this repo
-                  </Button>
-                </Group>
-              ) : (
-                <Text key={r.repoId} size="sm" ff="monospace" data-testid="tgh-connected-repo">
-                  {r.fullName}
-                </Text>
-              ),
-            )
-          ) : (
-            <Text size="sm">none yet</Text>
-          )}
-          <Button ref={editButton} type="button" size="compact-sm" variant="default" data-testid="tgh-repos-edit" onClick={() => setEditing(true)}>
-            Change repos
-          </Button>
-        </Group>
+            <ul aria-labelledby={`tgh-repos-${conn.id}`} style={{ margin: 0, paddingLeft: 18 }}>
+              {conn.repos.map((r) => {
+                const read = repoSyncText(r)
+                return (
+                  <li key={r.repoId} data-testid="tgh-repo-row">
+                    <Group gap={6} align="center" wrap="wrap" {...(r.noGrant && conn.mode === 'two-way' ? { 'data-testid': 'tgh-repo-no-grant' } : {})}>
+                      <Text size="sm" ff="monospace" data-testid="tgh-connected-repo">
+                        {r.fullName}
+                      </Text>
+                      {r.noGrant && conn.mode === 'two-way' ? (
+                        <>
+                          <Text size="xs">(edits not allowed yet)</Text>
+                          <Button type="button" size="compact-xs" variant="default" loading={allowingRepo === r.repoId} data-testid="tgh-allow-repo" onClick={() => void allowRepo(r.repoId)}>
+                            Allow edits for this repo
+                          </Button>
+                        </>
+                      ) : null}
+                      {read.unread ? (
+                        <>
+                          <Text size="xs" data-testid="tgh-repo-unread">
+                            Not read yet —
+                          </Text>
+                          <Button type="button" size="compact-xs" variant="default" loading={syncing} aria-label={`Sync now to read ${r.fullName}`} data-testid="tgh-repo-sync-now" onClick={() => void syncNow()}>
+                            Sync now
+                          </Button>
+                        </>
+                      ) : read.text ? (
+                        <Text size="xs" c={read.attention ? 'orange.8' : 'dimmed'} data-testid={read.attention ? 'tgh-repo-error' : 'tgh-repo-synced'} style={{ overflowWrap: 'anywhere' }}>
+                          {read.text}
+                        </Text>
+                      ) : null}
+                    </Group>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+          <div>
+            <Button ref={editButton} type="button" size="compact-sm" variant="default" data-testid="tgh-repos-edit" onClick={() => setEditing(true)}>
+              Change repos
+            </Button>
+          </div>
+        </Stack>
       )}
       <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} stateText={editsText(conn)} busy={checking ? 'check' : allowing} problem={allowProblem} fieldProblem={fieldsErrorText(conn.fieldsError)} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
       <Group gap="xs">
         <Button type="button" size="compact-md" loading={syncing} disabled={!conn.repos.length} data-testid="tgh-sync-now" onClick={() => void syncNow()}>
           Sync now
         </Button>
+        {offer ? (
+          <Button type="button" size="compact-md" variant="default" data-testid="tgh-import-offer" onClick={() => setImportRequest((was) => ({ repo: offer.repo, seq: (was?.seq ?? 0) + 1 }))}>
+            {offer.text}
+          </Button>
+        ) : null}
       </Group>
       <Message msg={msg} testId="tgh-msg" />
       <LoginMatches conn={conn} onSaved={onChange} />
-      {conn.repos.length ? <ImportIssues conn={conn} /> : null}
+      {conn.repos.length ? <ImportIssues conn={conn} request={importRequest} onImported={() => (setAdded([]), void reload())} /> : null}
       {confirming ? (
         <Group gap="xs" role="group" aria-label="Disconnect GitHub?" onKeyDown={escapeCancels(() => setConfirming(false))}>
           <Text size="sm">Disconnect this project from GitHub? Every linked task stays, as a local task. Nothing changes on GitHub.</Text>

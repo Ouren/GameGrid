@@ -544,7 +544,8 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
         throw e
       }
       if (page.notModified) {
-        if (before.error) await saveRepoCursor(payload, conn.id, repo.fullName, { etag: before.etag, since: before.since, ...(before.itemErrors ? { itemErrors: before.itemErrors } : {}) })
+        // Nothing changed, but the repo was read: its read time moves on, and an earlier error clears.
+        await saveRepoCursor(payload, conn.id, repo.fullName, { etag: before.etag, since: before.since, readAt: now().toISOString(), ...(before.itemErrors ? { itemErrors: before.itemErrors } : {}) })
         continue
       }
       const at = now().toISOString()
@@ -559,7 +560,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
         await readMissingStatuses(deps, conn.id, repo.fullName, prepared, status.docs)
         const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
         const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
-        await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, ...(itemErrors.length ? { itemErrors } : {}) })
+        await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, readAt: at, ...(itemErrors.length ? { itemErrors } : {}) })
         result.items += status.docs.length
         result.more ||= page.more
       }
@@ -794,12 +795,14 @@ export interface ImportResult {
 }
 
 /** Mirror items an import would bring in: issues only, not missing, not linked, matching the filter, by number. */
-async function importCandidates(payload: Payload, conn: Doc, filter: ImportFilter): Promise<{ items: Doc[]; skippedLinked: number }> {
+async function importCandidates(payload: Payload, conn: Doc, filter: ImportFilter, select?: Record<string, true>): Promise<{ items: Doc[]; skippedLinked: number }> {
   const and: Record<string, unknown>[] = [{ connection: { equals: conn.id } }, { kind: { equals: 'issue' } }, { missing: { not_equals: true } }]
   if (filter.repo) and.push({ repo: { equals: filter.repo } })
   if (filter.state && filter.state !== 'all') and.push({ state: { equals: filter.state } })
   if (filter.milestone) and.push({ milestone: { equals: filter.milestone } })
-  const all = (await payload.find({ collection: COLLECTIONS.items as never, where: { and } as never, sort: 'number', limit: 0, pagination: false, depth: 0 })).docs as unknown as Doc[]
+  // A count needs only a few columns: the labels come too when the filter has some.
+  const columns = select ? { ...select, number: true, ...(filter.labels?.length ? { labels: true } : {}) } : undefined
+  const all = (await payload.find({ collection: COLLECTIONS.items as never, where: { and } as never, sort: 'number', limit: 0, pagination: false, depth: 0, ...(columns ? { select: columns } : {}) } as never)).docs as unknown as Doc[]
   const wanted = (filter.labels ?? []).map(foldLabel)
   const matching = wanted.length ? all.filter((i) => wanted.every((w) => (Array.isArray(i.labels) ? (i.labels as string[]) : []).some((l) => foldLabel(l) === w))) : all
   const linked = new Set<number>()
@@ -807,6 +810,34 @@ async function importCandidates(payload: Payload, conn: Doc, filter: ImportFilte
     for (const l of await find(payload, COLLECTIONS.links, { remoteItem: { in: part } })) linked.add(idOf(l.remoteItem) as number)
   }
   return { items: matching.filter((i) => !linked.has(i.id)), skippedLinked: linked.size }
+}
+
+/** What one repo's sync looks like on the settings page, from its cursor alone. */
+export interface RepoSyncStatus {
+  /** When the repo was last read without an error; null when never. */
+  lastSyncedAt: string | null
+  /** The last read's error kind and when, until a read succeeds. */
+  error: { kind: string; at: string | null } | null
+  /** No read has reached this repo yet (added since the last pass). */
+  unread: boolean
+}
+
+export function repoSyncStatus(conn: Doc, fullName: string): RepoSyncStatus {
+  const c = cursorOf(conn)[fullName]
+  if (!c) return { lastSyncedAt: null, error: null, unread: true }
+  return { lastSyncedAt: c.readAt ?? null, error: c.error ? { kind: c.error, at: c.errorAt ?? null } : null, unread: false }
+}
+
+/**
+ * The mirror's issues an import would bring in, counted as importItems counts them (the same candidates and
+ * the same cap): in all, and per repo. An issue already imported is linked, so it is never counted.
+ */
+export async function importableCounts(payload: Payload, conn: Doc): Promise<{ count: number; capped: boolean; byRepo: Record<string, number> }> {
+  const { items } = await importCandidates(payload, conn, {}, { repo: true })
+  const byRepo: Record<string, number> = {}
+  for (const i of items) byRepo[String(i.repo)] = (byRepo[String(i.repo)] ?? 0) + 1
+  for (const k of Object.keys(byRepo)) byRepo[k] = Math.min(byRepo[k]!, IMPORT_MAX)
+  return { count: Math.min(items.length, IMPORT_MAX), capped: items.length > IMPORT_MAX, byRepo }
 }
 
 /** Import (§4.5): dry-run gives the count and the first titles; the real run creates tasks and links. */
@@ -894,8 +925,12 @@ export async function disconnect(payload: Payload, connectionId: number, profile
   })
 }
 
-/** Sets a connection's repos. Removed repos are unlinked and their mirror rows deleted (§4.4). */
-export async function setRepos(payload: Payload, connectionId: number, repos: ConnectionRepo[], profileId?: number | null): Promise<{ unlinked: number }> {
+/**
+ * Sets a connection's repos. Removed repos are unlinked and their mirror rows deleted (§4.4), and their
+ * creates left to finish are dropped: nothing is left to link them to. With a repo added, the last pass
+ * no longer covers the list, so lastPolledAt clears and the timer counts from the next read.
+ */
+export async function setRepos(payload: Payload, connectionId: number, repos: ConnectionRepo[], profileId?: number | null): Promise<{ unlinked: number; added: string[] }> {
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
   if (repos.length > 20) throw new SyncError('A project can connect at most 20 repos.')
@@ -906,8 +941,18 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
     const removed = reposOf(conn).filter((r) => !keep.has(r.fullName)).map((r) => r.repoId)
     if (removed.length) await dropMilestoneEntries(payload, req, conn, removed)
     const cursors = Object.fromEntries(Object.entries(cursorOf(conn)).filter(([k]) => keep.has(k)))
-    await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { repos, cursor: cursors } as never, req, depth: 0 })
-    return { unlinked }
+    const kept = new Set(repos.map((r) => r.fullName.toLowerCase()))
+    const pendingCreates = pendingCreatesOf(conn).filter((p) => kept.has(String(p.repo).toLowerCase()))
+    const had = new Set(reposOf(conn).map((r) => r.fullName))
+    const added = repos.filter((r) => !had.has(r.fullName)).map((r) => r.fullName)
+    await payload.update({
+      collection: COLLECTIONS.connections as never,
+      id: conn.id,
+      data: { repos, cursor: cursors, pendingCreates, ...(added.length ? { lastPolledAt: null } : {}) } as never,
+      req,
+      depth: 0,
+    })
+    return { unlinked, added }
   })
 }
 

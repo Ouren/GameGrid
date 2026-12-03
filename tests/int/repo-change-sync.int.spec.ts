@@ -1,7 +1,9 @@
 /**
- * Reproduction (owner's report, 2026-12-03): "When I change GitHub repos, the Tasks do not sync."
- * Over the routes and the fake broker: change a connection's repositories, then see what comes in,
- * what is unlinked, and what the person is told. No network.
+ * Changing a connection's repositories (owner's report, 2026-12-03: "When I change GitHub repos, the
+ * Tasks do not sync"), over the routes and the fake broker. A save that adds a repo reads it at once and
+ * offers its issues for import; nothing becomes a task without the person's Import. A removed repo's
+ * tasks stay local, and its creates left to finish go. Each repo says when it was last read, or why
+ * not. No network.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { Payload } from 'payload'
@@ -37,60 +39,133 @@ const all = async (collection: string, where: Record<string, unknown> = {}) =>
   (await payload.find({ collection, where, limit: 0, pagination: false, depth: 0 } as never)).docs as unknown as Doc[]
 
 describe('changing a connection’s repositories', () => {
-  it('reproduces: nothing is read until a pass or Sync now, and new issues never become tasks by themselves', async () => {
+  const connect = async (broker: FakeGithubBroker, name: string, repos: { fullName: string; repoId: number }[]) => {
+    RT.setTaskSyncRuntime({ provider: P.createGithubProvider({ broker }), accounts: () => broker.accounts() })
+    const project = (await payload.create({ collection: 'projects', data: { name: `${name}-${Date.now()}` }, depth: 0 } as never)) as unknown as Doc
+    const id = (await out(await H.handleCreateConnection(payload, send('POST', '/runtime/task-connections', { project: project.id, accountId: ACC, repos })))).json.connection.id as number
+    return { project, id }
+  }
+  const syncNow = async (id: number) => out(await H.handleSyncNow(payload, String(id), send('POST', `/runtime/task-connections/${id}/sync`)))
+  const importDry = async (id: number, filter: Record<string, unknown> = {}) =>
+    (await out(await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter, dryRun: true })))).json
+  const patch = async (id: number, body: Record<string, unknown>) => out(await H.handleUpdateConnection(payload, String(id), send('PATCH', `/runtime/task-connections/${id}`, body)))
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const repoOut = (json: Record<string, any>, fullName: string) => (json.connection.repos as { fullName: string; sync: Record<string, any> }[]).find((r) => r.fullName === fullName)!
+
+  it('a save that adds a repo reads it at once and offers its issues; the old repo’s task stays local, and nothing is imported by itself', async () => {
     const broker = new FakeGithubBroker()
     broker.addRepo('studio/old-game', 701, [{ number: 1, title: 'Old bug', updated_at: at(1) }])
     broker.addRepo('studio/new-game', 702, [
       { number: 1, title: 'New bug', updated_at: at(2) },
-      { number: 2, title: 'New feature', updated_at: at(3) },
+      { number: 2, title: 'New feature', updated_at: at(3), state: 'closed' },
     ])
-    RT.setTaskSyncRuntime({ provider: P.createGithubProvider({ broker }), accounts: () => broker.accounts() })
-    const project = (await payload.create({ collection: 'projects', data: { name: `repo-change-${Date.now()}` }, depth: 0 } as never)) as unknown as Doc
-    const id = (await out(await H.handleCreateConnection(payload, send('POST', '/runtime/task-connections', { project: project.id, accountId: ACC, repos: [{ fullName: 'studio/old-game', repoId: 701 }] })))).json.connection.id as number
-    await H.handleSyncNow(payload, String(id), send('POST', `/runtime/task-connections/${id}/sync`))
+    const { project, id } = await connect(broker, 'repo-change', [{ fullName: 'studio/old-game', repoId: 701 }])
+    await syncNow(id)
     await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: {}, dryRun: false }))
     const oldTask = (await all('tasks', { project: { equals: project.id } }))[0]!
     expect(oldTask.title).toBe('Old bug')
-    expect(await all('task-links', { task: { equals: oldTask.id } })).toHaveLength(1)
     const reads = () => broker.calls.filter((c) => c.includes('/repos/studio/new-game/issues')).length
 
     // The person switches the project to the other repository.
-    const saved = await out(await H.handleUpdateConnection(payload, String(id), send('PATCH', `/runtime/task-connections/${id}`, { repos: [{ fullName: 'studio/new-game', repoId: 702 }] })))
+    const saved = await patch(id, { repos: [{ fullName: 'studio/new-game', repoId: 702 }] })
     expect(saved.status).toBe(200)
-    // 1. The old repository's task is unlinked and kept; its mirror rows go. The answer counts it.
+    // The old repository's task is unlinked and kept, with a change-log note; its mirror rows go.
     expect(saved.json.unlinked).toBe(1)
     expect(await all('task-links', { task: { equals: oldTask.id } })).toHaveLength(0)
     expect((await all('tasks', { id: { equals: oldTask.id } }))[0]!.title).toBe('Old bug')
-    // 2. Saving reads nothing: the new repository is unread, and "Last checked" still names the old pass.
-    expect(reads()).toBe(0)
-    expect(await all('remote-items', { connection: { equals: id } })).toHaveLength(0)
-    expect(saved.json.connection.lastPolledAt).not.toBeNull()
-    // 3. The import offered now finds nothing: it reads only the mirror.
-    const before = await out(await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: {}, dryRun: true })))
-    expect(before.json.count).toBe(0)
-
-    // Sync now reads the new repository into the mirror...
-    await H.handleSyncNow(payload, String(id), send('POST', `/runtime/task-connections/${id}/sync`))
+    expect((await all('task-events', { task: { equals: oldTask.id } })).some((e) => e.field === 'unlink')).toBe(true)
+    // The new repository was read by the save itself: open and closed issues alike, and the answer says so.
     expect(reads()).toBeGreaterThan(0)
+    expect(saved.json.added).toEqual(['studio/new-game'])
+    expect(saved.json.sync).toMatchObject({ state: 'idle', items: 2 })
     expect((await all('remote-items', { connection: { equals: id } })).map((i) => i.title).sort()).toEqual(['New bug', 'New feature'])
-    // 4. ...but no task: the project's tasks are still only the old, now local, one. Import is a separate step.
+    expect(saved.json.connection.lastPolledAt).not.toBeNull()
+    expect(repoOut(saved.json, 'studio/new-game').sync).toMatchObject({ unread: false, error: null })
+    expect(repoOut(saved.json, 'studio/new-game').sync.lastSyncedAt).toEqual(expect.any(String))
+    // Nothing became a task: the offer counts the issues, as the import itself would.
     expect((await all('tasks', { project: { equals: project.id } })).map((t) => t.title)).toEqual(['Old bug'])
-    const after = await out(await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: {}, dryRun: true })))
-    expect(after.json.count).toBe(2)
+    expect(saved.json.connection.importable).toEqual({ count: 2, capped: false, byRepo: { 'studio/new-game': 2 } })
+    expect((await importDry(id, { repo: 'studio/new-game', state: 'all' })).count).toBe(2)
+
+    // Once imported, the offer is gone.
+    await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: { repo: 'studio/new-game', state: 'all' }, dryRun: false }))
+    expect((await syncNow(id)).json.connection.importable).toEqual({ count: 0, capped: false, byRepo: {} })
   })
 
-  it('reproduces: one repository failing is told only as a count, never which one', async () => {
+  it('a repo added clears lastPolledAt, so the timer counts from its first read, not from the old list', async () => {
+    const broker = new FakeGithubBroker()
+    broker.addRepo('studio/first', 721, [])
+    const { id } = await connect(broker, 'repo-timer', [{ fullName: 'studio/first', repoId: 721 }])
+    await syncNow(id)
+    const E = await import('@/tasks/sync/engine')
+    const before = (await all('task-connections', { id: { equals: id } }))[0]!
+    expect(before.lastPolledAt).not.toBeNull()
+    // The same list again: the last pass still covers it.
+    expect((await E.setRepos(payload, id, [{ fullName: 'studio/first', repoId: 721 }])).added).toEqual([])
+    expect((await all('task-connections', { id: { equals: id } }))[0]!.lastPolledAt).toBe(before.lastPolledAt)
+    expect((await E.setRepos(payload, id, [{ fullName: 'studio/first', repoId: 721 }, { fullName: 'studio/second', repoId: 722 }])).added).toEqual(['studio/second'])
+    expect((await all('task-connections', { id: { equals: id } }))[0]!.lastPolledAt).toBeNull()
+  })
+
+  it('each repo says when it was last read and why its last read failed; a repo not read yet says so', async () => {
     const broker = new FakeGithubBroker()
     broker.addRepo('studio/works', 711, [{ number: 1, title: 'Fine', updated_at: at(1) }])
     // studio/gone is in the list but the fake GitHub doesn't have it: its read fails.
-    RT.setTaskSyncRuntime({ provider: P.createGithubProvider({ broker }), accounts: () => broker.accounts() })
-    const project = (await payload.create({ collection: 'projects', data: { name: `repo-fail-${Date.now()}` }, depth: 0 } as never)) as unknown as Doc
-    const id = (await out(await H.handleCreateConnection(payload, send('POST', '/runtime/task-connections', { project: project.id, accountId: ACC, repos: [{ fullName: 'studio/works', repoId: 711 }, { fullName: 'studio/gone', repoId: 712 }] })))).json.connection.id as number
-    const synced = await out(await H.handleSyncNow(payload, String(id), send('POST', `/runtime/task-connections/${id}/sync`)))
-    // The route's answer names the repository, but the connection the page keeps says only "1 of 2".
-    expect(synced.json.result.repoErrors).toHaveProperty(['studio/gone'])
-    expect(synced.json.connection.lastError).toBe('1 of 2 repos failed')
-    expect(Object.keys(synced.json.connection)).not.toContain('cursor')
-    expect(synced.json.connection.repos.every((r: Record<string, unknown>) => !('lastSyncedAt' in r) && !('error' in r))).toBe(true)
+    const { id } = await connect(broker, 'repo-fail', [{ fullName: 'studio/works', repoId: 711 }, { fullName: 'studio/gone', repoId: 712 }])
+    const first = await syncNow(id)
+    expect(first.json.connection.lastError).toBe('1 of 2 repos failed')
+    expect(Object.keys(first.json.connection)).not.toContain('cursor')
+    expect(repoOut(first.json, 'studio/gone').sync).toMatchObject({ unread: false, lastSyncedAt: null, error: { kind: 'not_found' } })
+    const works = repoOut(first.json, 'studio/works').sync
+    expect(works).toMatchObject({ unread: false, error: null })
+    expect(works.lastSyncedAt).toEqual(expect.any(String))
+
+    // Nothing changed on GitHub: the read still counts, and its time moves on.
+    await new Promise((r) => setTimeout(r, 5))
+    const second = await syncNow(id)
+    expect(repoOut(second.json, 'studio/works').sync.lastSyncedAt > works.lastSyncedAt).toBe(true)
+
+    // A repo added while GameGrid can't read GitHub stays unread, and says so.
+    RT.setTaskSyncRuntime(undefined)
+    const saved = await patch(id, { repos: [{ fullName: 'studio/works', repoId: 711 }, { fullName: 'studio/gone', repoId: 712 }, { fullName: 'studio/later', repoId: 713 }] })
+    expect(saved.json.sync).toBeNull()
+    expect(repoOut(saved.json, 'studio/later').sync).toEqual({ unread: true, lastSyncedAt: null, error: null })
+  })
+
+  it('a removed repo’s creates left to finish are dropped, so no pass asks GitHub for them again', async () => {
+    const broker = new FakeGithubBroker()
+    broker.addRepo('studio/keep', 731, [])
+    broker.addRepo('studio/drop', 732, [{ number: 9, title: 'Made from a task', updated_at: at(1) }])
+    const { project, id } = await connect(broker, 'repo-markers', [{ fullName: 'studio/keep', repoId: 731 }, { fullName: 'studio/drop', repoId: 732 }])
+    const task = (await payload.create({ collection: 'tasks', data: { project: project.id, title: 'Local' }, depth: 0 } as never)) as unknown as Doc
+    const markers = [
+      { task: task.id, repo: 'studio/keep', at: at(2), number: 4 },
+      { task: task.id, repo: 'studio/drop', at: at(2), number: 9 },
+      { task: task.id, repo: 'Studio/Drop', at: at(2) },
+    ]
+    await payload.update({ collection: 'task-connections', id, data: { pendingCreates: markers }, depth: 0, overrideAccess: true } as never)
+    await patch(id, { repos: [{ fullName: 'studio/keep', repoId: 731 }] })
+    expect((await all('task-connections', { id: { equals: id } }))[0]!.pendingCreates).toEqual([markers[0]])
+    broker.calls.length = 0
+    await syncNow(id)
+    expect(broker.calls.some((c) => c.includes('/repos/studio/drop/'))).toBe(false)
+  })
+
+  it('the offer’s count is what the import would bring in: issues only, not linked, open and closed, per repo', async () => {
+    const broker = new FakeGithubBroker()
+    broker.addRepo('studio/a', 741, [
+      { number: 1, title: 'Open', updated_at: at(1) },
+      { number: 2, title: 'Closed', updated_at: at(2), state: 'closed' },
+      { number: 3, title: 'Linked', updated_at: at(3), labels: ['pick'] },
+      { number: 4, title: 'A pull request', updated_at: at(4), pull: true },
+    ])
+    broker.addRepo('studio/b', 742, [{ number: 1, title: 'Other', updated_at: at(5) }])
+    const { id } = await connect(broker, 'repo-count', [{ fullName: 'studio/a', repoId: 741 }, { fullName: 'studio/b', repoId: 742 }])
+    await syncNow(id)
+    await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: { labels: ['pick'] }, dryRun: false }))
+    const conn = (await syncNow(id)).json.connection
+    expect(conn.importable).toEqual({ count: 3, capped: false, byRepo: { 'studio/a': 2, 'studio/b': 1 } })
+    expect((await importDry(id)).count).toBe(conn.importable.count)
+    for (const [repo, n] of Object.entries(conn.importable.byRepo)) expect((await importDry(id, { repo, state: 'all' })).count).toBe(n)
   })
 })

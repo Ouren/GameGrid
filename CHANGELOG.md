@@ -27,6 +27,7 @@ All notable changes to GameGrid. Dates are release dates.
 - A new status, **Cancelled**: it closes the issue as not planned. **Done** closes it as completed.
 - Turn edits on per project with **Allow edits to GitHub** in Settings. Your GitHub App needs **Issues: Read and write**, and **Issue fields: Read** for Issue Fields.
 - If GitHub's answer is lost, GameGrid reads the issue again and shows what landed. It never sends again by itself.
+- A repository you add to a project is read at once. **Import N issues as tasks** then appears whenever issues read from GitHub aren't tasks yet; nothing is imported until you click it. Each repository shows when it last synced, or why it couldn't, and **Not read yet** with **Sync now** before its first read.
 - All the GitHub settings are in one place: **Settings, Connections, GitHub**. The account, and under it the project's issues (repositories, **Allow edits to GitHub**, import), no longer sit in Settings, Tasks. Labels and milestones stay under Tasks.
 
 ### Audio

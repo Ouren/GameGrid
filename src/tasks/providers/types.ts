@@ -102,6 +102,8 @@ export interface RepoCursor {
   /** The last error kind for this repo alone (one failing repo never stops the others). */
   error?: string
   errorAt?: string
+  /** The engine's own: when this repo was last read without an error (a page, or "nothing changed"). */
+  readAt?: string
   /** Issues of this repo that could not be read or stored, each by itself; the rest carried on. */
   itemErrors?: ItemError[]
 }
