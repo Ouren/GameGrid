@@ -1,4 +1,4 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
+import { Alert, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import { getPayload } from 'payload'
 import React from 'react'
@@ -9,7 +9,10 @@ import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { loadMilestones } from '@/components/app/loadMilestones'
 import { currentProject } from '@/components/app/serverHelpers'
 import { dueText } from '@/components/app/tasksView'
+import { TrackerMark } from '@/components/app/TrackerMark'
+import { conflictFields, originOf, originText, remoteMilestoneUrl } from '@/components/app/milestoneView'
 import config from '@/payload.config'
+import { projectMilestonesView } from '@/tasks/sync/milestones'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +22,8 @@ export default async function MilestonesPage() {
   const project = await currentProject()
   const payload = await getPayload({ config: await config })
   const rows = await loadMilestones(payload, project.id)
+  const remote = await projectMilestonesView(payload, project.id)
+  const repoCount = remote.connection?.repos.length ?? 0
   return (
     <>
       <PageHeader
@@ -34,12 +39,22 @@ export default async function MilestonesPage() {
           </>
         }
       />
+      {remote.connection ? null : (
+        <Alert color="gray" mb="sm" maw={900} data-testid="milestones-no-connection">
+          No GitHub connection in this project, so its milestones come from GameGrid only.{' '}
+          <Link className="gg-link" href="/settings#h-gh">
+            Connect GitHub
+          </Link>{' '}
+          to bring a repository’s milestones in.
+        </Alert>
+      )}
       {rows.length ? (
         <Table aria-label="Milestones" maw={900} data-testid="milestones">
           <TableThead>
             <TableTr>
               <TableTh scope="col">Milestone</TableTh>
               <TableTh scope="col">State</TableTh>
+              {remote.connection ? <TableTh scope="col">From</TableTh> : null}
               <TableTh scope="col">Due</TableTh>
               <TableTh scope="col" title="Tasks that are done, out of all tasks in the milestone">
                 Progress
@@ -55,6 +70,35 @@ export default async function MilestonesPage() {
                   </Link>
                 </TableTd>
                 <TableTd>{m.state === 'closed' ? 'Closed' : 'Open'}</TableTd>
+                {remote.connection ? (
+                  <TableTd data-testid="milestone-origin">
+                    {(() => {
+                      const view = remote.milestones[m.id]
+                      const o = originOf(view)
+                      const url = o.kind === 'github' ? remoteMilestoneUrl(o.repo, o.number) : null
+                      const words = originText(view, repoCount).replace(/\.$/, '')
+                      return (
+                        <>
+                          {o.kind === 'github' ? <TrackerMark size={14} /> : null}{' '}
+                          {url ? (
+                            <a className="gg-link" href={url} target="_blank" rel="noopener noreferrer">
+                              {words}
+                            </a>
+                          ) : (
+                            <Text span size="sm" c={o.kind === 'gone' ? undefined : 'dimmed'}>
+                              {words}
+                            </Text>
+                          )}
+                          {conflictFields(view).length ? (
+                            <Text span size="xs" fw={700} ml={6} style={{ color: 'var(--gg-warn)' }} data-testid="milestone-differs">
+                              Differs from GitHub
+                            </Text>
+                          ) : null}
+                        </>
+                      )
+                    })()}
+                  </TableTd>
+                ) : null}
                 {/* A closed milestone is never "overdue". */}
                 <TableTd>{dueText(m.dueOn, m.state === 'closed' ? 'done' : 'todo') || 'No date'}</TableTd>
                 <TableTd>
@@ -69,7 +113,7 @@ export default async function MilestonesPage() {
           <EmptyState icon="milestone" testId="milestones-empty">
             No milestones yet.
           </EmptyState>
-          <Hint>Add one in Settings, Tasks (linked above), then choose it on a task to track progress here.</Hint>
+          <Hint>{remote.connection ? 'Add one in Settings, Tasks (linked above), or create it on GitHub: its milestones are read in by themselves.' : 'Add one in Settings, Tasks (linked above), then choose it on a task to track progress here.'}</Hint>
         </>
       )}
     </>

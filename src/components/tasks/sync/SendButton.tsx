@@ -2,6 +2,8 @@
 
 import React from 'react'
 
+import { TrackerMark } from '@/components/app/TrackerMark'
+
 import { sendButtonState } from './syncView'
 import type { SendView } from './syncView'
 
@@ -44,6 +46,11 @@ export function SendButton({ view, onSend, onReview, extra }: { view: SendView; 
         }}
       >
         {s.kind === 'sending' ? <span className="gg-send-spin" aria-hidden="true" /> : null}
+        {s.kind === 'ready' || s.kind === 'create' || s.kind === 'conflict' ? (
+          <>
+            <TrackerMark size={16} />{' '}
+          </>
+        ) : null}
         {s.text}
         {s.badge ? <span className="gg-send-n">{s.badge}</span> : null}
       </button>

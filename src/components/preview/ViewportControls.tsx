@@ -150,7 +150,7 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
         </div>
       </details>
 
-      {animation && animation.clips.length > 0 && <ClipControls animation={animation} />}
+      {animation && (animation.clips.length > 0 || (animation.library?.matches.length ?? 0) > 0) && <ClipControls animation={animation} />}
 
       <p className="gg-vp-hint">Drag: rotate · Right-drag: pan · Scroll: zoom</p>
     </>
