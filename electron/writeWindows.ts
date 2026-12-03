@@ -101,16 +101,25 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
     win.webContents.on('render-process-gone', () => finish(false))
     // Main tells the page when ITS gate is open, so the page's Send never looks ready before main would take a press.
     let settledTimer: ReturnType<typeof setTimeout> | undefined
+    // Whether main has said 'settled' since the window last got focus. A page can ask for it (confirm:settled-now): it
+    // may have missed the message, or have blurred and refocused on its own without main's focus changing.
+    let settledSent = false
+    win.webContents.ipc.handle('confirm:settled-now', (event) => ownFrame(event.senderFrame) && settledSent && !win.isDestroyed() && win.isFocused())
     const focusedNow = () => {
       gate.focused()
       clearTimeout(settledTimer)
+      settledSent = false
       settledTimer = setTimeout(() => {
-        if (!win.isDestroyed() && win.isFocused()) win.webContents.send('confirm:settled')
+        if (!win.isDestroyed() && win.isFocused()) {
+          settledSent = true
+          win.webContents.send('confirm:settled')
+        }
       }, SEND_DELAY_MS + 20)
     }
     win.on('focus', focusedNow)
     win.on('blur', () => {
       clearTimeout(settledTimer)
+      settledSent = false
       gate.blurred()
     })
     win.once('closed', () => clearTimeout(settledTimer))

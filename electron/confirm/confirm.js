@@ -132,29 +132,49 @@
     }
     const off = () => {
       clearTimeout(timer)
+      timer = undefined
       pressed = null
       waited = false
+      refresh()
+    }
+    // Main's own state, asked for: the push can have come before this page listened, or the page can have blurred and
+    // refocused with main's focus unchanged (so main says nothing more). With no second running, main's second is the
+    // only one that counts: its answer that it has been focused a second opens Send (the page's focus event can be missed).
+    const askMain = () => {
+      if (typeof api.settledNow !== 'function') return
+      Promise.resolve(api.settledNow()).then(
+        (open) => {
+          if (open === true) settledByMain(true)
+        },
+        () => undefined,
+      )
+    }
+    function settledByMain(asked) {
+      mainSettled = true
+      if (asked === true && !timer && !waited) waited = true
       refresh()
     }
     const arm = () => {
       off()
       timer = setTimeout(() => {
+        timer = undefined
         waited = true
         refresh()
       }, SEND_DELAY_MS + 50)
     }
     if (typeof api.onSettled === 'function') {
-      api.onSettled(() => {
-        mainSettled = true
-        refresh()
-      })
+      api.onSettled(() => settledByMain(false))
     }
-    window.addEventListener('focus', arm)
+    window.addEventListener('focus', () => {
+      arm()
+      askMain()
+    })
     window.addEventListener('blur', () => {
       if (typeof api.onSettled === 'function') mainSettled = false
       off()
     })
     if (document.hasFocus()) arm()
+    askMain()
     cancel.addEventListener('click', () => answer('cancel'))
     const ready = () => confirm.getAttribute('aria-disabled') === 'false'
     const send = () => {

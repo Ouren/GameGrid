@@ -136,7 +136,7 @@ describe('the page', () => {
   afterEach(() => vi.useRealTimers())
 
   /** `accepts`: what main says to an answer (true: taken; false: refused by its own gate). */
-  async function show(model: unknown, accepts: () => boolean = () => true, holdSettled = false) {
+  async function show(model: unknown, accepts: () => boolean = () => true, holdSettled = false, mainOpen?: { value: boolean }) {
     vi.useFakeTimers()
     const html = read('confirm.html')
     document.documentElement.innerHTML = html.slice(html.indexOf('<head>'), html.lastIndexOf('</html>'))
@@ -149,6 +149,7 @@ describe('the page', () => {
         return accepts()
       },
       // Main's word that its own gate is open: at once here, or when the test says (`settle`).
+      ...(mainOpen ? { settledNow: async () => mainOpen.value } : {}),
       onSettled: (callback: () => void) => {
         if (holdSettled) settleNow = callback
         else callback()
@@ -252,6 +253,35 @@ describe('the page', () => {
     expect(named('Send').getAttribute('aria-disabled')).toBe('true')
     settle()
     expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('Send turns on when main settled before the page listened and the page never saw a focus event', async () => {
+    // The page is not focused when it loads, and no focus event comes after.
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    const { named } = await show(write, () => true, true, { value: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('a page that blurred and refocused after main settled asks main, and is not left waiting for a message that was already sent', async () => {
+    const open = { value: true }
+    const { named, settle } = await show(write, () => true, true, open)
+    window.dispatchEvent(new Event('focus'))
+    settle()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('false')
+  })
+
+  it('does not open on an early answer from main: its second is not up', async () => {
+    const open = { value: false }
+    const { named } = await show(write, () => true, true, open)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(named('Send').getAttribute('aria-disabled')).toBe('true')
   })
 
   it('goes back to waiting, with its reason, when main refuses the press; and works again a second later', async () => {

@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('confirmApi', {
   size: (height: number): Promise<unknown> => ipcRenderer.invoke('confirm:size', height),
   answer: (what: 'confirm' | 'cancel'): Promise<boolean> => ipcRenderer.invoke('confirm:answer', what),
   /** Main says its own gate is open (the window has had focus for a second by main's clock). Takes a plain function. */
+  /** Whether main's gate is open right now: for a page that came up, or came back, after main's message. */
+  settledNow: (): Promise<boolean> => ipcRenderer.invoke('confirm:settled-now'),
   onSettled: (callback: () => void): void => {
     ipcRenderer.on('confirm:settled', () => callback())
   },
