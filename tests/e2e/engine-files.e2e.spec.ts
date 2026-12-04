@@ -55,8 +55,11 @@ test('Files leaves the engine files out and says how many, then shows them with 
   await expect(rowFor('icon.png.import')).toHaveCount(0)
   await expect(rowFor('hero.gd.uid')).toHaveCount(0)
 
+  // Saved to the profile in the background; the next test reloads, and a reloaded page renders the saved value once.
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && (r.request().postData() ?? '').includes('"showEngineFiles":true') && r.ok(), { timeout: 60_000 })
   await page.getByTestId('files-engine-show').click()
   await expect(page.getByTestId('files-show-engine')).toBeChecked()
+  await saved
   await expect(rowFor('icon.png.import')).toHaveCount(1)
   await expect(rowFor('hero.gd.uid')).toHaveCount(1)
   await expect(page.getByTestId('files-engine-hidden')).toHaveCount(0)
@@ -72,7 +75,7 @@ test('the switch is kept on the profile across a reload, and the Overview counts
   await page.goto(`${base}/files`)
   // The switch is saved to the profile in the background; the Overview is rendered on the server from the saved
   // value, so wait for that save before opening it (otherwise a busy server can render the old value).
-  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && r.ok(), { timeout: 60_000 })
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && (r.request().postData() ?? '').includes('"showEngineFiles":false') && r.ok(), { timeout: 60_000 })
   await page.getByTestId('files-show-engine').uncheck()
   await expect(rowFor('icon.png.import')).toHaveCount(0, { timeout: 30_000 })
   await saved

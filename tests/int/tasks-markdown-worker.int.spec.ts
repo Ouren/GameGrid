@@ -62,12 +62,16 @@ describe('F1: a page of long bodies never holds the main thread', () => {
       title: `t${i}`, bodyMarkdown: body, labels: [], assignees: [], milestone: null, url: 'https://x.example.test', remoteUpdatedAt: '2026-11-01T00:00:00Z',
     }))
     let prepared: unknown[] = []
+    let total = 0
     const gap = await maxGap(async () => {
+      const t0 = performance.now()
       prepared = await E.prepareBodies(payload, conn.id, items)
+      total = performance.now() - t0
     })
     expect(prepared).toHaveLength(100)
-    // Prepared on the main thread, 100 bodies of 64 KB would hold it for seconds; a busy CI runner alone can make a 150 ms gap.
-    expect(gap, `longest gap ${gap.toFixed(0)} ms`).toBeLessThan(perfBudget(100))
+    // These bodies are past the guard (1,500 lines or 20 KB), so each takes the plain fallback here, a few ms each.
+    // Without the yield between bodies (engine.ts) the longest gap is the whole run: it must stay a small part of it.
+    expect(gap, `longest gap ${gap.toFixed(0)} ms of ${total.toFixed(0)} ms`).toBeLessThan(Math.min(perfBudget(100), Math.max(total / 3, 50)))
   }, 60_000)
 })
 

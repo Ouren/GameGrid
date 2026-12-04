@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { JobCancelledError, JobQueue, type JobContext, type JobKind } from '@/jobs/queue'
 import { WorkerPool } from '@/jobs/workerPool'
@@ -132,17 +132,26 @@ describe('JobQueue cancel and pause', () => {
   })
 
   it('noteUserActivity pauses until input has been quiet, then resumes by itself', async () => {
-    const q = new JobQueue({ busyQuietMs: 80 })
-    q.noteUserActivity()
-    let ran = false
-    q.enqueue('analysis', { key: 'a' }, async () => void (ran = true))
-    await tick(40)
-    q.noteUserActivity() // more input: the quiet period restarts
-    await tick(50)
-    expect(ran).toBe(false)
-    await q.idle()
-    expect(ran).toBe(true)
-    expect(q.status().paused).toEqual([])
+    // Fake timers: the quiet period is about timer order, not about how fast the machine is.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const q = new JobQueue({ busyQuietMs: 80 })
+      q.noteUserActivity()
+      expect(q.status().paused).toEqual(['busy'])
+      let ran = false
+      q.enqueue('analysis', { key: 'a' }, async () => void (ran = true))
+      await vi.advanceTimersByTimeAsync(40)
+      q.noteUserActivity() // more input: the quiet period restarts
+      await vi.advanceTimersByTimeAsync(79) // 119 ms after the first input, 79 after the second
+      expect(ran).toBe(false)
+      expect(q.status().paused).toContain('busy')
+      await vi.advanceTimersByTimeAsync(1)
+      await q.idle()
+      expect(ran).toBe(true)
+      expect(q.status().paused).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a failing job is reported and does not stop the queue', async () => {

@@ -15,6 +15,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { singleWriter, writerClosed, writerReady, writesSettled, type SingleWriterOptions } from '@/lib/singleWriter'
 import { localBackend, threadBackend, writerWorkerPath, type ThreadBackend, type WriterBackend } from '@/lib/writerBackend'
 
+import { perfBudget } from '../helpers/perfBudget'
+
 const dirs: string[] = []
 const cleanup: (() => Promise<unknown> | unknown)[] = []
 afterEach(async () => {
@@ -371,14 +373,24 @@ describe('the writer thread', () => {
     const { client } = await writer(true)
     const tx = await client.transaction()
     await tx.execute(insert(1))
+    // The longest stall of this thread, not a tick count: Windows timers step about 15.6 ms, and a loaded runner fewer.
     let ticks = 0
-    const ticker = setInterval(() => ticks++, 10)
+    let last = performance.now()
+    let longestGapMs = 0
+    const ticker = setInterval(() => {
+      const t = performance.now()
+      longestGapMs = Math.max(longestGapMs, t - last)
+      last = t
+      ticks++
+    }, 10)
     cleanup.push(() => clearInterval(ticker))
     let wrote = false
     const main = client.execute(insert(2)).then(() => (wrote = true))
     await sleep(300) // between two statements of the transaction
     expect(wrote).toBe(false)
-    expect(ticks).toBeGreaterThan(10)
+    // A main write that reached SQLite would hold this thread for busy_timeout (1500 ms): 0 or 1 ticks.
+    expect(ticks).toBeGreaterThan(2)
+    expect(longestGapMs).toBeLessThan(perfBudget(100))
     await tx.execute(insert(3)) // would wait out busy_timeout and fail if the main write were in SQLite
     expect(await count(client)).toBe(0) // reads go straight through
     // A COMMIT that takes a while: many rows to flush.
