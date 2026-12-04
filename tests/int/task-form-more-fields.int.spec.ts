@@ -13,7 +13,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 const state = vi.hoisted(() => ({ moreOpen: false, set: vi.fn() }))
 vi.mock('@/components/app/taskApi', () => ({ apiSend: vi.fn(async () => ({ ok: false, error: 'No.', fieldErrors: { 'customFields.size': 'Required.' } })) }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }), useSearchParams: () => new URLSearchParams(), usePathname: () => '/tasks' }))
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 vi.mock('@/prefs/PrefsProvider', async () => {
   const { DEFAULT_PREFS } = await import('@/prefs/schema')

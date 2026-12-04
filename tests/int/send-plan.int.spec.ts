@@ -149,8 +149,9 @@ describe('Version and Art Review: the version’s name and its review, on each l
     const i = at(task(), item({ fieldValues: values('Grunt v1', 'Approved') }), vctx({ reviewStatus: 'pending', versionName: 'Grunt v2' }))
     // GitHub's review changed and ours didn't: only the version goes.
     expect(changesFor(planLinked(i), i, raw()).fields).toEqual([{ fieldId: 21, value: 'Grunt v2' }])
-    const j = at(task(), row, vctx({ reviewStatus: 'pending', versionName: 'Grunt v1' }))
-    const back: LinkedInput = { ...j, base: { ...agreed, local: { ...agreed.local, artReview: 'approved' } } }
+    // Approved on both sides, then set back to Pending here: the review goes, as GitHub names it.
+    const j = at(task(), item({ fieldValues: values('Grunt v1', 'Approved') }), vctx({ reviewStatus: 'pending', versionName: 'Grunt v1' }))
+    const back: LinkedInput = { ...j, base: { local: { ...agreed.local, artReview: 'approved' }, remote: { ...agreed.remote, artReview: 'approved' }, v: agreed.v } }
     expect(changesFor(planLinked(back), back, raw()).fields).toEqual([{ fieldId: 22, value: 'PENDING' }])
   })
 
