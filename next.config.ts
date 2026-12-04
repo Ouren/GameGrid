@@ -12,6 +12,9 @@ const { version } = JSON.parse(fs.readFileSync(path.join(dirname, 'package.json'
 
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_GG_VERSION: version },
+  // Only the gate sets this, for its own build, after its tsc passed on the same files (scripts/gate.mjs). Every other build,
+  // release and installer ones included, keeps Next's type check.
+  typescript: { ignoreBuildErrors: process.env.GG_GATE_TYPECHECKED === '1' },
   // Payload needs a real Node server; Electron runs the standalone server.js in a utilityProcess.
   output: 'standalone',
   outputFileTracingRoot: path.resolve(dirname),

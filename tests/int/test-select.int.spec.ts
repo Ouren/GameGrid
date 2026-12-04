@@ -5,7 +5,7 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  countsAsPass, describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
+  buildMaySkipTypecheck, countsAsPass, describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
 } from '../../scripts/gate.mjs'
 import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
@@ -861,6 +861,16 @@ describe('two e2e workers', () => {
     expect(e2eRuns(['git', 'ux'], map.twoWorkers)).toEqual([{ workers: 1, specs: ['git', 'ux'] }])
     expect(e2eRuns(['git', 'review'], map.twoWorkers, 1)).toEqual([{ workers: 1, specs: ['git', 'review'] }])
     expect(e2eRuns(['git', 'review'], map.twoWorkers)).toEqual([{ workers: 2, specs: ['git', 'review'] }])
+  })
+})
+
+describe("the build's type check", () => {
+  it('is skipped only when the files are the ones the gate typechecked', () => {
+    expect(buildMaySkipTypecheck('aaa', 'aaa')).toBe(true)
+    expect(buildMaySkipTypecheck('aaa', 'bbb')).toBe(false)
+    // git could not list the files: nothing was shown to be the same.
+    expect(buildMaySkipTypecheck(null, null)).toBe(false)
+    expect(buildMaySkipTypecheck('aaa', null)).toBe(false)
   })
 })
 

@@ -101,6 +101,13 @@ export function staleBuildReason() {
   return newer.length ? `${newer.length} source file(s) are newer than the packaged build, for example ${newer[0]}` : null
 }
 
+/**
+ * Whether the build may skip Next's own type check (next.config.ts, GG_GATE_TYPECHECKED): only when the gate's tsc passed on
+ * the very files the build now reads. `typedInputs` is inputsHash() taken right after that tsc, `inputsNow` the one taken
+ * just before the build. A null hash (git could not list the files) never skips.
+ */
+export const buildMaySkipTypecheck = (typedInputs, inputsNow) => typedInputs !== null && typedInputs === inputsNow
+
 class StepFailed extends Error {}
 
 const timings = []
@@ -117,7 +124,8 @@ async function exec(label, cmd, args, options = {}) {
   if (status !== 0) throw new StepFailed(`${label} failed`)
 }
 
-const npm = (script) => exec(`npm run ${script}`, `npm run ${script}`, [], { shell: true })
+// `env` is added for this one command only: it is never put into the gate's own environment, so no other step inherits it.
+const npm = (script, env) => exec(`npm run ${script}`, `npm run ${script}`, [], { shell: true, ...(env ? { env: { ...process.env, ...env } } : {}) })
 // Tools are started with node and no shell: file names come from git and may hold brackets or spaces.
 const tool = (label, entry, args) =>
   exec(label, process.execPath, [path.join('node_modules', entry), ...args], {
@@ -388,6 +396,7 @@ async function gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, envi
 
   await tool('next typegen', 'next/dist/bin/next', ['typegen'])
   await npm('typecheck')
+  const typedInputs = inputsHash()
   await lintStep(sel.lint)
   await npm('check:no-code-parsing')
   await npm('check:fs-boundary')
@@ -401,7 +410,10 @@ async function gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, envi
       console.log(`\npackage: building (${blocker})`)
       fs.rmSync(INPUTS_FILE, { force: true })
       const inputs = inputsHash()
-      await npm('package:dir')
+      // The build's own type check repeats the gate's tsc on the same files (30 s or more): skipped only if they are unchanged.
+      const skipTypes = buildMaySkipTypecheck(typedInputs, inputs)
+      console.log(skipTypes ? "package: the build skips Next's type check (the gate's typecheck passed on these files)" : "package: the build keeps Next's type check (files changed since the typecheck)")
+      await npm('package:dir', skipTypes ? { GG_GATE_TYPECHECKED: '1' } : undefined)
       // Only if nothing changed while it was building.
       const buildId = buildIds().packaged
       if (inputs && buildId && inputs === inputsHash()) fs.writeFileSync(INPUTS_FILE, JSON.stringify({ inputs, buildId }) + '\n')
