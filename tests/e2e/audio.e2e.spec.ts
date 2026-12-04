@@ -153,9 +153,12 @@ test.describe('audio player', () => {
 
   test('a volume change is remembered for the next file and after a reload, and nothing plays louder', async () => {
     await openFile('sfx/loop.wav')
+    // Saved to the profile in the background; openFile loads a fresh page, which renders the saved value once.
+    const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && /"volume":0\.5(?![0-9])/.test(r.request().postData() ?? '') && r.ok(), { timeout: 60_000 })
     await page.getByRole('slider', { name: 'Volume' }).focus()
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight')
     await expect.poll(() => prop<number>('volume')).toBeCloseTo(0.5, 5)
+    await saved
     await openFile('sfx/other.wav')
     expect(await prop<number>('volume')).toBeCloseTo(0.5, 5)
     await page.reload()
