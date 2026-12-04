@@ -27,8 +27,13 @@ const SKIP_COOKIE = 'gg_skip_picker'
 export function getSkipPicker(): boolean {
   return typeof document !== 'undefined' && document.cookie.split(';').some((c) => c.trim() === `${SKIP_COOKIE}=1`)
 }
+/**
+ * Turning asking back on applies from the next launch: this launch counts as answered, so the picker does not
+ * open over the page the moment the gate next draws (on a slow machine, when its first load lands after the change).
+ */
 export function setSkipPicker(skip: boolean): void {
   document.cookie = `${SKIP_COOKIE}=${skip ? '1' : ''}; Path=/; Max-Age=${skip ? 60 * 60 * 24 * 365 : 0}; SameSite=Lax`
+  if (!skip) markPicked()
 }
 
 /**

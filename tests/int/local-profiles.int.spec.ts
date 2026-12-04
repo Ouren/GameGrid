@@ -35,7 +35,7 @@ vi.mock('@/components/app/profileActions', () => ({ profileFactsFor: (...a: unkn
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 
 import { LocalProfiles } from '@/components/app/LocalProfiles'
-import { ProfileFoot } from '@/components/app/ProfileGate'
+import { ProfileFoot, setSkipPicker } from '@/components/app/ProfileGate'
 import { deleteWarning, usedByText } from '@/components/app/profileView'
 
 beforeAll(() => {
@@ -146,6 +146,16 @@ describe('the sidebar’s profile name', () => {
     await draw(React.createElement(ProfileFoot))
     await settle()
     expect(byId('profile-foot')).toBeNull()
+  })
+})
+
+describe('the "ask at launch" setting', () => {
+  it('turning asking back on counts this launch as answered, so the picker waits for the next launch', () => {
+    api.markPicked.mockClear()
+    setSkipPicker(true)
+    expect(api.markPicked).not.toHaveBeenCalled()
+    setSkipPicker(false)
+    expect(api.markPicked).toHaveBeenCalledTimes(1)
   })
 })
 
