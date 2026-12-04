@@ -18,7 +18,7 @@
   ],
   "twoWorkers": ["audio", "back-to-files", "browse-extras", "engine-files", "git", "git-root", "github-signin", "godot-links", "layout", "naming-audits", "overview-counts", "quake-analyzers", "quake-palette", "render-idle-a", "render-idle-b", "review", "tasks-github", "tasks-t1", "third-party-notices", "top5", "ux", "v1-complete", "viewport", "viewport-reset"],
   "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
-  "none": ["docs/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
+  "none": ["docs/**", "assets/readme/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
     { "when": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/gate-graph.mjs", "scripts/post-local-status.mjs"], "tests": ["tests/int/gate-lock.int.spec.ts", "tests/int/gate-graph.int.spec.ts", "tests/int/test-select.int.spec.ts"] },
