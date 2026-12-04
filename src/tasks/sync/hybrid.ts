@@ -413,7 +413,8 @@ export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): 
       out[f] = 'same'
       continue
     }
-    out[f] = !lc && !rc ? 'same' : !lc ? 'take' : !rc ? 'unsent' : agree(f, task, item, ctx) ? 'same' : 'conflict'
+    // Both sides now hold the same value, whichever of them moved from the base: nothing to take or send.
+    out[f] = !lc && !rc ? 'same' : agree(f, task, item, ctx) ? 'same' : !lc ? 'take' : !rc ? 'unsent' : 'conflict'
   }
   return out
 }

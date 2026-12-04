@@ -296,6 +296,7 @@ export const NOT_SENT_REASONS = [
   'locked',
   'label-gone',
   'invalid',
+  'nothing', // the update holds no change: GitHub is not asked
   'cancelled',
   'expired',
   'busy', // a confirmation or write is already open

@@ -693,8 +693,8 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     const labelNames = op === 'issue.create' ? (a.labels as string[]) : (a.labelsAdd as string[])
     if (labelNames.length) newLabels = await missingLabels(accountId, token, repo.full_name, labelNames)
     if (op === 'issue.update' && callsFor(req, plan).length === 0) {
-      diagnose('nothing to send: GitHub already holds every change')
-      throw stop('invalid')
+      diagnose('nothing to send: the update holds no change')
+      throw stop('nothing')
     }
     if (!auth.session.sameSignIn()) throw stop('signed-out')
     return { repo, issue, current, newLabels, milestoneTitle, plan }
@@ -1069,7 +1069,12 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       let req: WriteRequest
       try {
         req = parseWriteRequest(raw)
-      } catch {
+      } catch (e) {
+        // An update that changes nothing asks GitHub for nothing: that is not a value GitHub refused.
+        if (e instanceof z.ZodError && e.issues.length === 1 && e.issues[0]!.message === 'an update changes something') {
+          diagnose('nothing to send: the update holds no change')
+          return notSent('nothing')
+        }
         return notSent('invalid')
       }
       if (!deps.fieldWrites && ((argsOf(req) as { fields?: unknown[] }).fields?.length ?? 0) > 0) return notSent('invalid')

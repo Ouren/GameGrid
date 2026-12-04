@@ -852,6 +852,18 @@ describe('the first read of GitHub’s status, once per link', () => {
     expect(w.issue1().status).toEqual({ name: 'In progress', category: 'started' })
   })
 
+  it('setting the task to the step GitHub already holds is in step, not a change to send', async () => {
+    const w = await before('in-progress')
+    await first(w, BACKLOG)
+    expect((await w.view()).pending).toEqual(['status'])
+    await update('tasks', w.task.id, { status: 'backlog' })
+    const view = await w.view()
+    expect(view.pending).toEqual([])
+    expect(view.fields.status?.state).toBe('same')
+    await w.sync()
+    expect((await w.view()).fields.status?.state).toBe('same')
+  })
+
   it('a To do task takes another step; the same step is in step; anything else is a conflict', async () => {
     expect(await first(await before('todo'), REVIEW)).toMatchObject({ status: 'in-review', view: { pending: [], conflicts: [] } })
     expect(await first(await before('in-review'), REVIEW)).toMatchObject({ status: 'in-review', view: { pending: [], conflicts: [] } })

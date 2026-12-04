@@ -204,6 +204,7 @@ export const TRACKER_NOT_SENT = [
   'locked',
   'label-gone',
   'invalid',
+  'nothing',
   'cancelled',
   'expired',
   'busy',

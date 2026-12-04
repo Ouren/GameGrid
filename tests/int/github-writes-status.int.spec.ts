@@ -145,6 +145,15 @@ describe('a status GitHub did not take is only unsent', () => {
     expect(await h.writer.write(h.update(1, { status: 'In review' }))).toEqual({ kind: 'not_sent', reason: 'invalid' })
   })
 
+  it('a Send with nothing left to send is "nothing", not a refused value, and asks GitHub for nothing', async () => {
+    const logged: string[] = []
+    const h = await ready({ writer: { log: (l: string) => void logged.push(l) } } as HarnessOptions)
+    const out = await h.writer.write(h.update(1, {}))
+    expect(out).toEqual({ kind: 'not_sent', reason: 'nothing' })
+    expect(logged).toEqual(['github write not sent: nothing to send: the update holds no change'])
+    expect(h.gh.writes()).toHaveLength(0)
+  })
+
   it('an answer lost after it landed: the read says it did, so nothing is unsent', async () => {
     const h = await ready()
     h.gh.intercepts.push((r) => {

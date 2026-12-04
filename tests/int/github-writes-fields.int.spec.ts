@@ -113,10 +113,10 @@ describe('an update that sets Issue Fields', () => {
     expect(h.gh.writes()).toHaveLength(0)
   })
 
-  it('refuses a set that changes nothing', async () => {
+  it('sends nothing for a set that changes nothing, and says so', async () => {
     const h = await ready()
     h.gh.issue(1).fields = { [PRIORITY]: 'Low' }
-    expect(await h.writer.write(update(h, 1, [{ fieldId: PRIORITY, value: 'Low' }]))).toEqual({ kind: 'not_sent', reason: 'invalid' })
+    expect(await h.writer.write(update(h, 1, [{ fieldId: PRIORITY, value: 'Low' }]))).toEqual({ kind: 'not_sent', reason: 'nothing' })
     expect(h.gh.writes()).toHaveLength(0)
   })
 
