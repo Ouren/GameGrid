@@ -13,7 +13,7 @@ Free and open source (GameGrid's own code is MIT). Windows desktop app. No GameG
 
 **[Download the latest release](../../releases/latest)**: a Windows installer, unsigned (see [Get started](#get-started)).
 
-<!-- Screenshot goes here, right under the download line. -->
+<p align="center"><img src="assets/readme/gamegrid-3d-preview.png" alt="GameGrid showing a 3D model of six material test spheres in its viewer, with the library sidebar on the left and the file&#39;s tags, tasks and details on the right" width="900"></p>
 
 ---
 
