@@ -13,6 +13,7 @@ import type { Payload } from 'payload'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 import { useMarkdownWorker } from '../helpers/markdownWorker'
+import { perfBudget } from '../helpers/perfBudget'
 
 tempDb('gg-tasks-md-worker-')
 let payload: Payload
@@ -65,7 +66,8 @@ describe('F1: a page of long bodies never holds the main thread', () => {
       prepared = await E.prepareBodies(payload, conn.id, items)
     })
     expect(prepared).toHaveLength(100)
-    expect(gap, `longest gap ${gap.toFixed(0)} ms`).toBeLessThan(100)
+    // Prepared on the main thread, 100 bodies of 64 KB would hold it for seconds; a busy CI runner alone can make a 150 ms gap.
+    expect(gap, `longest gap ${gap.toFixed(0)} ms`).toBeLessThan(perfBudget(100))
   }, 60_000)
 })
 

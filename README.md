@@ -108,12 +108,14 @@ GameGrid reads and shows Quake maps; it doesn't edit them.
 - See **branches, tags and commits** of local repositories, and which commits touched which assets.
 - `GG-123`-style references link commits to versions, and `GGT-12` to tasks.
 
-### GitHub, read-only
-GitHub is optional, and GameGrid **only reads** from it.
+### GitHub issues, both ways
+GitHub is optional. Nothing goes to GitHub until you press **Send to GitHub** and confirm in GameGrid's own window.
 
-- **Sign in through your own GitHub App**, which you register and install on the repositories you choose ([docs/integrations/github-sign-in.md](docs/integrations/github-sign-in.md)). The sign-in token is encrypted with your operating system's secure storage and saved in GameGrid's data folder.
-- While the app is open it looks for new commits on linked repositories; **Check now** asks at once.
-- **Link tasks to GitHub issues**, or import them, with a preview first. A linked task takes its title, description and open or closed state from the issue, and lists pull requests and commits that mention it. **Sync now** fetches issue changes at once.
+- **Sign in through your own GitHub App**, which you register and install on the repositories you choose ([docs/integrations/github-sign-in.md](docs/integrations/github-sign-in.md)). The sign-in token is encrypted with your operating system's secure storage and saved in GameGrid's data folder, and never leaves the app's main process.
+- **One task, one issue:** a linked task has one set of fields (title, description, status, assignees, labels, milestone, priority, dates, effort and asset). Edit it online or offline; changes made on GitHub come in by themselves, and where both sides changed a field you choose which to keep.
+- **Issue Fields:** priority, dates, effort, the asset's name, and a version's name and review (**Version**, **Art Review**) go into GitHub Issue Fields of the same names.
+- **Import** a repository's issues as tasks, with a preview first. Each repository shows when it last synced, and **Sync now** reads it at once. Turn edits on per project with **Allow edits to GitHub**.
+- While the app is open it looks for new commits on linked repositories, and a linked task lists the pull requests and commits that mention it.
 - **Issue text is shown safely:** it is rebuilt from a short list of allowed formatting, never inserted as web page code. Pictures aren't loaded.
 
 ### Fits how real teams sit
@@ -132,7 +134,7 @@ Studios put unreleased work in GameGrid, so it's built defensively:
 - **Your code stays code.** Scripts and shaders (GDScript, GML, C#, C++, HLSL/GLSL, QuakeC and more) are read only to compute a fingerprint that tracks changes. They aren't parsed or previewed.
 - **Careful with untrusted files.** GameGrid's own 3D, engine and Quake readers have hard limits and are tested on hundreds of broken files. Images, Git history, Markdown, 3D previews and video use established open-source libraries.
 - **Opening files is limited.** "Open in default app" works only for a fixed list of asset and document extensions; program and script file types aren't on it. The file then opens in whatever app Windows associates with it.
-- **Clear licensing.** GameGrid's code is MIT. It ships third-party software under its own licences, including **LGPL** libraries (libvips and others inside it) and one under the **MPL** (cairo). No vendor SDKs are bundled. The licence notices ship with the app and are shown in **Settings > Credits**. Releases made by the release workflow (major version tags) also carry the source of those LGPL and MPL libraries. Automated licence checks run when the app is packaged by the test gate or CI.
+- **Clear licensing.** GameGrid's code is MIT. It ships third-party software under its own licences, including **LGPL** libraries (libvips and others inside it) and one under the **MPL** (cairo). No vendor SDKs are bundled. The licence notices ship with the app and are shown in **Settings > Credits**. Releases made by the release workflow (version tags such as `v1.1.0`) also carry the source of those LGPL and MPL libraries. Automated licence checks run when the app is packaged by the test gate or CI.
 
 ---
 
@@ -143,13 +145,25 @@ Studios put unreleased work in GameGrid, so it's built defensively:
 - **Producers and leads** who need answers ("what's blocked?", "what changed this week?", "is the hero rig approved?") without opening Maya, Blender or the engine.
 - **Larger studios** looking for a lightweight, auditable tool for a single team, an outsourcing partner or a game jam.
 
-GameGrid 1.0 is used by one person per computer. It doesn't sync between computers.
+GameGrid is used by one person per computer. It doesn't sync between computers; a team shares its work through GitHub issues.
+
+---
+
+## Releases
+
+Each release is a version tag with a Windows installer on the repository's Releases page. [CHANGELOG.md](CHANGELOG.md) lists every change.
+
+| Release | Date | Highlights |
+|---|---|---|
+| **v1.1.0** | 2026-12-03 | GitHub issues both ways: one task, one issue, edited offline and sent with **Send to GitHub**, with Issue Fields, GitHub's built-in status, milestones read in, and versions carried to GitHub as **Version** and **Art Review**. Audio preview, player, waveforms and compare. Godot scene cards and Uses / Used by links. GameMaker object and room links. Engine-generated files hidden by default. Deleting assets and versions. A refreshed look, with resizable table columns and an icon for each kind of file. |
+| **v1.0.0** | 2026-11-30 | The first release. Indexing of your own folders without writing into them; readers for glTF, FBX, OBJ, images, video, Godot, GameMaker, Unreal and Quake; the 3D, sprite and video viewers; assets, versions, publishing and review; tasks, notes and custom fields; filters, saved views and highlights; naming rules and audits; git history; GitHub read-only. |
 
 ---
 
 ## Coming next
 
-- **Two-way GitHub Issues and Projects** (planned for 1.1; Projects owned by organisations only).
+- **Comments and history both ways** with GitHub issues, and writing milestones (1.2).
+- **GitHub Projects** (Projects owned by organisations only).
 - **AI agent access:** a secure, read-only connection so assistants can report on and triage your library.
 - **macOS and Linux** builds.
 
@@ -193,7 +207,7 @@ For development, `npm run dev` serves the web UI at http://localhost:3000. Deskt
 
 On a machine with two monitors, the e2e test windows open on the second one without taking focus. `GG_E2E_DISPLAY=primary` keeps them on the main monitor.
 
-**CI** (GitHub Actions): pushes to `main` or a `v1/*` branch, and pull requests to them, run the checks and the tests affected by the changes. A docs-only push runs only the cheap checks. When the app changed, CI also builds it and runs a short set of key app tests. The full e2e suite runs on a major version tag (`v1.0.0`, `v2.0.0`), where it must pass, or in a manual run with `full_e2e` turned on, where it only reports. See [docs/ci.md](docs/ci.md).
+**CI** (GitHub Actions): pushes to `main` or a `v1/*` branch, and pull requests to them, run the checks and the tests affected by the changes. A docs-only push runs only the cheap checks. When the app changed, CI also builds it and runs a short set of key app tests. The full e2e suite runs on a release tag (`v1.0.0`, `v1.1.0`, `v1.0.1`), where it must pass, or in a manual run with `full_e2e` turned on, where it only reports. See [docs/ci.md](docs/ci.md).
 
 Optional tests run against real projects or sample files when you set `GG_REAL_GODOT`, `GG_REAL_GAMEMAKER`, `GG_REAL_UNREAL`, `GG_REAL_QUAKE` or `GG_SAMPLES_DIR`. They are meant to leave those folders untouched.
 
