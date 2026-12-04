@@ -37,5 +37,9 @@ const MOVED = E2E_DISPLAY !== 'primary'
 /** Environment for a packaged-app launch. */
 export const displayEnv = (): Record<string, string> => (MOVED ? { GG_TEST_DISPLAY: E2E_DISPLAY } : {})
 
-/** A window without focus can sit behind others; Windows must not stop drawing it then. */
-const displayArgs = (): string[] => (MOVED ? ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding'] : [])
+/**
+ * A window without focus can sit behind others, or beside several other apps (the gate runs the parallel group four at a
+ * time); Windows must not stop drawing it then, or a check that nothing is drawn while idle would pass for a window that
+ * draws nothing at all. So these two switches are on whatever the display setting.
+ */
+const displayArgs = (): string[] => ['--disable-features=CalculateNativeWinOcclusion', '--disable-renderer-backgrounding']

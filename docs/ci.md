@@ -53,7 +53,7 @@ The e2e specs are grouped by part of the product, in `tests/e2e/areas.json`. A s
 | Suite | What it covers | Specs |
 |---|---|---|
 | `files` | browse, overview, real samples, naming and audits | browse-extras, naming-audits, overview-counts, samples |
-| `viewer` | viewer and 3D | preview, quake-analyzers, quake-palette, quake-viewer, render-idle, viewport |
+| `viewer` | viewer and 3D | preview, quake-analyzers, quake-palette, quake-viewer, render-idle, render-idle-a, render-idle-b, viewport |
 | `shell` | layout and shell | layout, shell-keys, ux |
 | `tasks` | tasks, review, repositories and GitHub | git, git-root, github-signin, review, tasks-github, tasks-t1 |
 | `settings` | settings and notices | quake-palette, third-party-notices |

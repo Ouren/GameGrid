@@ -182,7 +182,7 @@ describe("the gate's own steps", () => {
   })
 
   it('keeps a lone e2e run away from every other step', () => {
-    const nodes = byId(gateNodes(sel({ e2e: { mode: 'selected', specs: ['viewport', 'ux'] } })) as Node[])
+    const nodes = byId(gateNodes(sel({ e2e: { mode: 'selected', specs: ['shell-keys', 'github-write'] } })) as Node[])
     expect(nodes.has('e2e-parallel')).toBe(false)
     expect(nodes.get('e2e-alone')?.after?.length).toBeGreaterThan(5)
   })
