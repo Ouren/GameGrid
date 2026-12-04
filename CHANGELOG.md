@@ -2,9 +2,11 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
-## Unreleased (1.2)
+## 1.1.4 (2026-12-04)
 
 - The **Assignees** column shows people when a tracker is connected: a linked task's GitHub assignees, by the name of the profile Settings matched or by login, and you, as your signed-in GitHub account instead of "Default". Each has a small avatar, fetched from GitHub's avatar host by the app without your token and kept in GameGrid's own data; offline or signed out, initials show.
+- A **Search** box beside the new-task title on Tasks and My tasks filters the list by title and description. It sets the list's "text contains" filter, so it shows in the filter bar and saved views keep it.
+- Fix: a task whose status already matches GitHub (such as Backlog) no longer waits as a change to send, and a Send with nothing left to send says so instead of "the value isn't allowed". A refused or empty send now notes why in the debug log (status code only).
 
 ## 1.1.3 (2026-12-04)
 
