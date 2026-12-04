@@ -117,8 +117,8 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.unit != 'none' }}
     runs-on: windows-latest
-    # The full suite took 18.5 minutes at 4 workers on the v1.1.1 release run.
-    timeout-minutes: 25
+    # The full suite took 18.5 minutes at 4 workers on the v1.1.1 release run, and 23 on main at 9816ed2.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
