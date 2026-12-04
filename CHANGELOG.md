@@ -2,9 +2,9 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
-## 1.1.1 (2026-12-03)
+## 1.1.2 (2026-12-04)
 
-The first published build of 1.1. The `v1.1.0` tag was made, but its release build stopped on test failures that came from the tests, not the app, so no 1.1.0 installer was published. 1.1.1 has the same features, listed below.
+The first published build of 1.1. The `v1.1.0` and `v1.1.1` tags were made, but their release builds stopped on failing tests, so neither has an installer. 1.1.2 has the features listed below, plus one fix found by those tests: turning **Ask who is using GameGrid at launch** back on in Settings no longer opens the profile picker over the page on a slow machine; it asks from the next launch.
 
 ### Godot links
 - A Godot scene's page has a readable card: root node type (or inherited scene), node count, resource type, uid, and the most common node types. A `.import` file's facts show on the file it imports.

@@ -134,7 +134,7 @@ Studios put unreleased work in GameGrid, so it's built defensively:
 - **Your code stays code.** Scripts and shaders (GDScript, GML, C#, C++, HLSL/GLSL, QuakeC and more) are read only to compute a fingerprint that tracks changes. They aren't parsed or previewed.
 - **Careful with untrusted files.** GameGrid's own 3D, engine and Quake readers have hard limits and are tested on hundreds of broken files. Images, Git history, Markdown, 3D previews and video use established open-source libraries.
 - **Opening files is limited.** "Open in default app" works only for a fixed list of asset and document extensions; program and script file types aren't on it. The file then opens in whatever app Windows associates with it.
-- **Clear licensing.** GameGrid's code is MIT. It ships third-party software under its own licences, including **LGPL** libraries (libvips and others inside it) and one under the **MPL** (cairo). No vendor SDKs are bundled. The licence notices ship with the app and are shown in **Settings > Credits**. Releases made by the release workflow (version tags such as `v1.1.1`) also carry the source of those LGPL and MPL libraries. Automated licence checks run when the app is packaged by the test gate or CI.
+- **Clear licensing.** GameGrid's code is MIT. It ships third-party software under its own licences, including **LGPL** libraries (libvips and others inside it) and one under the **MPL** (cairo). No vendor SDKs are bundled. The licence notices ship with the app and are shown in **Settings > Credits**. Releases made by the release workflow (version tags such as `v1.1.2`) also carry the source of those LGPL and MPL libraries. Automated licence checks run when the app is packaged by the test gate or CI.
 
 ---
 
@@ -155,7 +155,7 @@ Each release is a version tag with a Windows installer on the repository's Relea
 
 | Release | Date | Highlights |
 |---|---|---|
-| **v1.1.1** | 2026-12-03 | GitHub issues both ways: one task, one issue, edited offline and sent with **Send to GitHub**, with Issue Fields, GitHub's built-in status, milestones read in, and versions carried to GitHub as **Version** and **Art Review**. Audio preview, player, waveforms and compare. Godot scene cards and Uses / Used by links. GameMaker object and room links. Engine-generated files hidden by default. Deleting assets and versions. A refreshed look, with resizable table columns and an icon for each kind of file. |
+| **v1.1.2** | 2026-12-04 | GitHub issues both ways: one task, one issue, edited offline and sent with **Send to GitHub**, with Issue Fields, GitHub's built-in status, milestones read in, and versions carried to GitHub as **Version** and **Art Review**. Audio preview, player, waveforms and compare. Godot scene cards and Uses / Used by links. GameMaker object and room links. Engine-generated files hidden by default. Deleting assets and versions. A refreshed look, with resizable table columns and an icon for each kind of file. |
 | **v1.0.0** | 2026-11-30 | The first release. Indexing of your own folders without writing into them; readers for glTF, FBX, OBJ, images, video, Godot, GameMaker, Unreal and Quake; the 3D, sprite and video viewers; assets, versions, publishing and review; tasks, notes and custom fields; filters, saved views and highlights; naming rules and audits; git history; GitHub read-only. |
 
 ---
