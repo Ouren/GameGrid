@@ -5,6 +5,8 @@
  */
 import type { Page } from '@playwright/test'
 
+import { STALE_SOCKET_RETRY } from './e2eCi'
+
 export interface FileRow {
   id: number | string
   relPath: string
@@ -17,7 +19,7 @@ export interface FileRow {
 
 /** All files of the app, from REST. */
 export async function listFiles(page: Page, base: string): Promise<FileRow[]> {
-  const res = await page.request.get(`${base}/api/files?limit=0&depth=0&pagination=false`)
+  const res = await page.request.get(`${base}/api/files?limit=0&depth=0&pagination=false`, STALE_SOCKET_RETRY)
   return ((await res.json()) as { docs: FileRow[] }).docs
 }
 

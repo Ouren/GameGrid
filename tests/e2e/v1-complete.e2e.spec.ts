@@ -349,9 +349,12 @@ test.describe('4. custom fields', () => {
       await page.getByTestId('fd-type').selectOption(type)
       if (required) await page.getByTestId('fd-required').check()
       await expect(page.getByTestId('fd-key')).toHaveValue(key, { timeout: 2000 })
+      if (required) await expect(page.getByTestId('fd-required')).toBeChecked({ timeout: 2000 })
     }).toPass({ timeout: 30_000 })
     await page.getByTestId('fd-save').click()
     await expect(fieldRow(key)).toHaveCount(1, { timeout: 30_000 })
+    // What the server stored: a lost "required" fails here, not one test later on the asset form.
+    if (required) await expect(fieldRow(key)).toContainText('required')
   }
 
   test('define two fields on Assets in Settings; a bad key is refused', async () => {
@@ -379,6 +382,7 @@ test.describe('4. custom fields', () => {
     await expect(budget).toBeVisible()
     await expect(url).toBeVisible()
     await expect(page.getByText('Poly budget').first()).toBeVisible()
+    await expect(budget).toHaveAttribute('required', '')
 
     // Required value missing: refused, nothing saved.
     await expect(async () => {
