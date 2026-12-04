@@ -2,7 +2,7 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-03)
 
 ### Godot links
 - A Godot scene's page has a readable card: root node type (or inherited scene), node count, resource type, uid, and the most common node types. A `.import` file's facts show on the file it imports.
