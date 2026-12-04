@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url'
 
 import { parse as parseEnv } from 'dotenv'
 
+import { describeVerdict, runGraph, stepContext, verdict } from './gate-graph.mjs'
 import { runStep, wasInterrupted, withGateLock } from './gate-lock.mjs'
 import { changesSince, checkMap, describe, git, listSpecs, loadMap, mapAt, newFileProblems, select, specName, specPath, suiteSpecs } from './test-select.mjs'
 
@@ -111,14 +112,39 @@ export const buildMaySkipTypecheck = (typedInputs, inputsNow) => typedInputs !==
 class StepFailed extends Error {}
 
 const timings = []
-export const timingReport = (steps) =>
-  [...steps, { label: 'all steps', ms: steps.reduce((a, s) => a + s.ms, 0) }].map((s) => `  ${(s.ms / 1000).toFixed(1).padStart(7)} s  ${s.label}`).join('\n')
+/** With steps that ran side by side the sum is not the time the run took: `elapsedMs` adds the real one. */
+export const timingReport = (steps, elapsedMs) =>
+  [
+    ...steps,
+    { label: elapsedMs === undefined ? 'all steps' : 'all steps added up', ms: steps.reduce((a, s) => a + s.ms, 0) },
+    ...(elapsedMs === undefined ? [] : [{ label: 'the run itself, start to end', ms: elapsedMs }]),
+  ].map((s) => `  ${(s.ms / 1000).toFixed(1).padStart(7)} s  ${s.label}`).join('\n')
+
+/** Where a graph's steps write when they run side by side (null: one at a time, straight to the console). */
+let stepLogDir = null
+const stepLogFile = (id) => path.join(stepLogDir, `${id}.log`)
+const currentStep = () => (stepLogDir ? stepContext.getStore()?.id : undefined)
+
+/** A line of a step's own output: in its log inside a parallel graph, else on the console. */
+function say(text) {
+  const id = currentStep()
+  if (id) fs.appendFileSync(stepLogFile(id), `${text}\n`)
+  else console.log(text)
+}
 
 async function exec(label, cmd, args, options = {}) {
   if (wasInterrupted()) throw new StepFailed('interrupted')
-  console.log(`\n> ${label}`)
+  say(`\n> ${label}`)
   const started = Date.now()
-  const status = await runStep(cmd, args, options)
+  // Side by side, a step's output goes to its own file, and is printed in one piece when the step ends.
+  const id = currentStep()
+  const fd = id ? fs.openSync(stepLogFile(id), 'a') : null
+  let status
+  try {
+    status = await runStep(cmd, args, fd === null ? options : { ...options, stdio: ['ignore', fd, fd] })
+  } finally {
+    if (fd !== null) fs.closeSync(fd)
+  }
   timings.push({ label: label.length > 90 ? `${label.slice(0, 87)}...` : label, ms: Date.now() - started })
   if (wasInterrupted()) throw new StepFailed('interrupted')
   if (status !== 0) throw new StepFailed(`${label} failed`)
@@ -135,13 +161,13 @@ const tool = (label, entry, args) =>
 export async function lintStep({ mode, files }) {
   if (mode === 'all') return npm('lint')
   const mine = files.filter((f) => LINTED.test(f) && fs.existsSync(f))
-  if (!mine.length) return console.log('\nlint: skipped (no changed code)')
+  if (!mine.length) return say('\nlint: skipped (no changed code)')
   await tool(`lint (${mine.length} changed file(s))`, 'eslint/bin/eslint.js', mine)
 }
 
 export async function unitStep({ mode, files }) {
   if (mode === 'all') return npm('test')
-  if (mode === 'none') return console.log('\nunit: skipped (no code changed)')
+  if (mode === 'none') return say('\nunit: skipped (no code changed)')
   await tool(`unit tests related to ${files.length} file(s)`, 'vitest/vitest.mjs', [
     'related', ...files, '--run', '--passWithNoTests', '--config', './vitest.config.mts',
   ])
@@ -172,24 +198,27 @@ export function e2eRuns(selected, twoWorkers, workers = DEFAULT_E2E_WORKERS) {
   return [{ workers, specs: safe }, ...(alone.length ? [{ workers: 1, specs: alone }] : [])]
 }
 
-export async function e2eStep({ mode, specs }, { twoWorkers = loadMap().twoWorkers ?? [], workers = e2eWorkersFrom() } = {}) {
-  if (mode === 'none') return console.log('\ne2e: skipped (no mapped app path or spec changed)')
+/**
+ * The e2e runs as graph steps. `needs` is what must have passed before the parallel group starts. The one-at-a-time run
+ * starts only when every other step has finished, however they ended: it needs the machine and the keyboard to itself,
+ * and one gate names the failures of both runs.
+ */
+export function e2eNodes({ mode, specs }, needs, others, { twoWorkers = loadMap().twoWorkers ?? [], workers = e2eWorkersFrom() } = {}) {
+  if (mode === 'none') return [{ id: 'e2e', needs, run: async () => say('\ne2e: skipped (no mapped app path or spec changed)') }]
   const selected = mode === 'all' ? listSpecs().map(specName).sort() : specs
   // An empty list must never turn into "every spec" or pass without testing.
-  if (!selected.length) throw new StepFailed('e2e was selected, but no spec was named')
-  const failed = []
-  for (const run of e2eRuns(selected, twoWorkers, workers)) {
-    try {
-      await tool(`e2e, ${run.workers} at a time: ${run.specs.join(', ')}`, '@playwright/test/cli.js', [
+  if (!selected.length) return [{ id: 'e2e', needs, run: async () => Promise.reject(new StepFailed('e2e was selected, but no spec was named')) }]
+  const runs = e2eRuns(selected, twoWorkers, workers)
+  return runs.map((run) => {
+    const parallel = run.workers > 1
+    const go = () =>
+      tool(`e2e, ${run.workers} at a time: ${run.specs.join(', ')}`, '@playwright/test/cli.js', [
         'test', '--config=playwright.config.ts', `--workers=${run.workers}`, ...run.specs.map(specPath),
       ])
-    } catch (e) {
-      // The other run still happens, so one gate names every failure.
-      if (!(e instanceof StepFailed) || wasInterrupted()) throw e
-      failed.push(e.message)
-    }
-  }
-  if (failed.length) throw new StepFailed(failed.join('; '))
+    return parallel
+      ? { id: 'e2e-parallel', needs, run: go }
+      : { id: 'e2e-alone', needs, after: [...others, ...(runs.length > 1 ? ['e2e-parallel'] : [])], run: go }
+  })
 }
 
 /** CI: run one step with the selection the plan job made. */
@@ -398,53 +427,153 @@ async function runGate({ full, suites }) {
   const result = gitFile(RESULT_FILE)
   fs.rmSync(result, { force: true })
   timings.length = 0
+  const startedAt = Date.now()
   // Printed after a failed run too.
   try {
     await gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, environmentAtStart })
   } finally {
-    console.log(`\ntime per step:\n${timingReport(timings)}`)
+    endGateRun()
+    console.log(`\ntime per step:\n${timingReport(timings, Date.now() - startedAt)}`)
   }
 }
 
-async function gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, environmentAtStart }) {
-  // First, and never skipped. Also ahead of the unit tests, so that the last test total in the output is theirs.
-  await npm('check:secrets')
-
-  await tool('next typegen', 'next/dist/bin/next', ['typegen'])
-  await npm('typecheck')
-  const typedInputs = inputsHash()
-  await lintStep(sel.lint)
-  await npm('check:no-code-parsing')
-  await npm('check:fs-boundary')
-  await npm('check:asset-licenses')
-  await unitStep(sel.unit)
-
+/**
+ * The steps of one gate run, listed in the order the old gate ran them (GG_GATE_SERIAL=1 runs that order), each with
+ * what it needs. Run as a graph, the checks, the build, the unit tests and the package checks overlap.
+ *  - The build needs the typecheck: `next build` empties .next/types, which tsc reads.
+ *  - The unit tests need the build to be over: third-party-notices.int reads .next/standalone while the build rewrites it.
+ *  - The e2e parallel group needs the package, its smoke check and the unit tests; the one-at-a-time run follows every
+ *    other step (e2eNodes).
+ */
+export function gateNodes(sel, state = {}) {
+  const nodes = [
+    // First, and never skipped.
+    { id: 'secrets', run: () => npm('check:secrets') },
+    { id: 'typegen', run: () => tool('next typegen', 'next/dist/bin/next', ['typegen']) },
+    {
+      id: 'typecheck',
+      needs: ['typegen'],
+      run: async () => {
+        await npm('typecheck')
+        // What the files were when tsc passed on them: the build may skip Next's own check only on these.
+        state.typedInputs = inputsHash()
+      },
+    },
+    { id: 'lint', run: () => lintStep(sel.lint) },
+    { id: 'no-code-parsing', run: () => npm('check:no-code-parsing') },
+    { id: 'fs-boundary', run: () => npm('check:fs-boundary') },
+    { id: 'asset-licenses', run: () => npm('check:asset-licenses') },
+    { id: 'unit', needs: sel.package ? ['build'] : [], run: () => unitStep(sel.unit) },
+  ]
+  let beforeE2e = ['unit']
   if (sel.package) {
-    // A full run always builds. Otherwise the last package serves while everything that goes into it is the same.
-    const blocker = sel.mode === 'changed-only' ? reuseBlocker() : 'a full run always builds'
-    if (blocker) {
-      console.log(`\npackage: building (${blocker})`)
-      fs.rmSync(INPUTS_FILE, { force: true })
-      const inputs = inputsHash()
-      // The build's own type check repeats the gate's tsc on the same files (30 s or more): skipped only if they are unchanged.
-      const skipTypes = buildMaySkipTypecheck(typedInputs, inputs)
-      console.log(skipTypes ? "package: the build skips Next's type check (the gate's typecheck passed on these files)" : "package: the build keeps Next's type check (files changed since the typecheck)")
-      await npm('package:dir', skipTypes ? { GG_GATE_TYPECHECKED: '1' } : undefined)
-      // Only if nothing changed while it was building.
-      const buildId = buildIds().packaged
-      if (inputs && buildId && inputs === inputsHash()) fs.writeFileSync(INPUTS_FILE, JSON.stringify({ inputs, buildId }) + '\n')
-    } else console.log('\npackage: reusing the current build (nothing that goes into it changed)')
-    // It reads .next/standalone, so it can only follow a build.
-    await npm('check:licenses')
-    await npm('smoke:packaged')
-  } else console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
-  await e2eStep(sel.e2e)
+    nodes.push(
+      {
+        id: 'build',
+        needs: ['typecheck'],
+        run: async () => {
+          // A full run always builds. Otherwise the last package serves while everything that goes into it is the same.
+          const blocker = sel.mode === 'changed-only' ? reuseBlocker() : 'a full run always builds'
+          state.building = Boolean(blocker)
+          if (!blocker) return say('\npackage: reusing the current build (nothing that goes into it changed)')
+          say(`\npackage: building (${blocker})`)
+          fs.rmSync(INPUTS_FILE, { force: true })
+          state.inputs = inputsHash()
+          // The build's own type check repeats the gate's tsc on the same files (30 s or more): skipped only if they are unchanged.
+          const skipTypes = buildMaySkipTypecheck(state.typedInputs, state.inputs)
+          say(skipTypes ? "package: the build skips Next's type check (the gate's typecheck passed on these files)" : "package: the build keeps Next's type check (the files changed since the typecheck)")
+          await npm('build', skipTypes ? { GG_GATE_TYPECHECKED: '1' } : undefined)
+        },
+      },
+      {
+        id: 'package',
+        needs: ['build'],
+        run: async () => {
+          if (!state.building) return
+          // What `npm run package:dir` runs after the build.
+          await exec('node scripts/package-dir.mjs', process.execPath, ['scripts/package-dir.mjs'])
+          // Only if nothing changed while it was building.
+          const buildId = buildIds().packaged
+          if (state.inputs && buildId && state.inputs === inputsHash()) fs.writeFileSync(INPUTS_FILE, JSON.stringify({ inputs: state.inputs, buildId }) + '\n')
+        },
+      },
+      // They read .next/standalone and the package, so they can only follow it.
+      { id: 'licenses', needs: ['package'], run: () => npm('check:licenses') },
+      { id: 'smoke', needs: ['package'], run: () => npm('smoke:packaged') },
+    )
+    beforeE2e = ['unit', 'smoke']
+  }
+  nodes.push(...e2eNodes(sel.e2e, beforeE2e, nodes.map((n) => n.id)))
+  return nodes
+}
+
+/**
+ * The vitest and Playwright totals of this run, read from the steps' own logs: vitest's last "Tests N passed" line, and the sum
+ * of every Playwright run's closing "N passed" line. Null where a part that ran has no readable total (never a guess).
+ */
+export function countsFromLogs(sel, readLog) {
+  const text = (id) => readLog(id).replace(/\x1b\[[0-9;]*m/g, '')
+  const last = (t, re) => [...t.matchAll(re)].at(-1)?.[1]
+  let unit = null
+  if (sel.unit.mode !== 'none') {
+    const t = text('unit')
+    unit = /No test files found/.test(t) ? '0' : last(t, /^\s*Tests\s+(\d+) passed\b/gm)
+    if (unit === undefined) return null
+  }
+  let e2e = null
+  if (sel.e2e.mode !== 'none') {
+    const parts = ['e2e-parallel', 'e2e-alone'].map(text).filter(Boolean).map((t) => last(t, /^\s*(\d+) passed \([\d.]+(?:ms|s|m|h)\)\s*$/gm) ?? (/^\s*\d+ skipped\s*$/m.test(t) && !/^\s*\d+ failed\s*$/m.test(t) ? '0' : undefined))
+    if (!parts.length || parts.includes(undefined)) return null
+    e2e = parts.reduce((a, n) => a + Number(n), 0)
+  }
+  return { unit: unit === null ? null : Number(unit), e2e }
+}
+
+/**
+ * Runs the steps (a graph, or the old order with `serial`) and prints each step's block when it ends. Side by side, each step
+ * writes its own log in `logDir` (the git folder, so never the working tree); they stay there for the counts, until the run ends.
+ */
+export async function runGateGraph(nodes, { serial = false, logDir }) {
+  stepLogDir = serial ? null : logDir
+  if (stepLogDir) {
+    fs.rmSync(stepLogDir, { recursive: true, force: true })
+    fs.mkdirSync(stepLogDir, { recursive: true })
+  }
+  const began = Date.now()
+  const clock = () => `${((Date.now() - began) / 1000).toFixed(0).padStart(4)} s`
+  const outcomes = await runGraph(nodes, {
+    serial,
+    stop: wasInterrupted,
+    onStart: (n) => console.log(`[${clock()}] start ${n.id}`),
+    onEnd: (n, o) => {
+      console.log(`[${clock()}] ${o.status}${o.reason ? ` (${o.reason})` : ''} ${n.id}`)
+      const log = stepLogDir && fs.existsSync(stepLogFile(n.id)) ? fs.readFileSync(stepLogFile(n.id), 'utf8') : null
+      if (log) console.log(`\n===== ${n.id} (${o.status}, ${(o.ms / 1000).toFixed(1)} s) =====${log}===== end of ${n.id} =====\n`)
+    },
+  })
+  const v = verdict(nodes, outcomes)
+  // A step that did not run is never a pass: only a graph in which every step passed goes on to record anything.
+  if (!v.ok) throw new StepFailed(describeVerdict(v))
+  return outcomes
+}
+
+/** For tests and the scratch harness: forget where steps were logging. */
+export const endGateRun = () => {
+  stepLogDir = null
+}
+
+async function gateSteps({ file, sel, usedBase, head, dirtyAtStart, result, environmentAtStart }) {
+  const nodes = gateNodes(sel)
+  if (!sel.package) console.log('\npackage, packaged smoke and license check: skipped (no app or e2e change)')
+  await runGateGraph(nodes, { serial: process.env.GG_GATE_SERIAL === '1', logDir: path.join(path.dirname(result), 'gg-gate-logs') })
 
   // Before anything that records the run.
   if (!countsAsPass(sel)) return console.log(`\nthe suites passed\n${suiteNote(sel.suites)}`)
 
   const ran = { unit: sel.unit.mode !== 'none', e2e: sel.e2e.mode !== 'none', package: sel.package }
-  fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran }))
+  // Counts are read from the steps' own logs when they ran side by side (their output reaches the console in blocks, in any order).
+  const counts = stepLogDir ? countsFromLogs(sel, (id) => (fs.existsSync(stepLogFile(id)) ? fs.readFileSync(stepLogFile(id), 'utf8') : '')) : null
+  fs.writeFileSync(result, JSON.stringify({ sha: head, mode: sel.mode, base: usedBase, ran, ...(counts ? { counts } : {}) }))
   console.log(`\ngate passed (${sel.mode})`)
 
   const end = { headAtStart: head, headAtEnd: git(['rev-parse', 'HEAD']).trim(), dirtyAtStart, dirtyAtEnd: dirtyReason() }

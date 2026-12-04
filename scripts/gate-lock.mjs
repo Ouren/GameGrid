@@ -247,20 +247,28 @@ export async function acquireLock({
 }
 
 // A step runs without blocking Node, so that Ctrl+C is seen while it runs and the lock gets released.
-let stepRunning = false
+// The gate may run several steps at once: every live child is kept, not one flag.
+const liveChildren = new Set()
 let interrupted = false
 export const wasInterrupted = () => interrupted
 
+/** Stops a child and everything it started: a packaged app and its server would otherwise keep running and hold the run's folders. */
+export function killTree(child) {
+  if (!child.pid || child.exitCode !== null) return
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+  else child.kill('SIGKILL')
+}
+export const killLiveChildren = () => liveChildren.forEach(killTree)
+export const liveChildCount = () => liveChildren.size
+
 /** Runs one command, showing its output. Resolves with its exit code, or null if it did not start or was killed. */
 export async function runStep(cmd, args, options = {}) {
-  stepRunning = true
-  const status = await new Promise((resolve) => {
+  return new Promise((resolve) => {
     const child = spawn(cmd, args, { stdio: 'inherit', ...options })
-    child.on('error', () => resolve(null))
-    child.on('close', resolve)
+    liveChildren.add(child)
+    child.on('error', () => (liveChildren.delete(child), resolve(null)))
+    child.on('close', (code) => (liveChildren.delete(child), resolve(code)))
   })
-  stepRunning = false
-  return status
 }
 
 const gitText = (args) => {
@@ -281,12 +289,16 @@ export async function withGateLock(noLock, fn) {
   }
   let release = () => undefined
   const onSignal = () => {
-    // Let a running step shut down first. With none, or on a second Ctrl+C, leave at once.
-    if (interrupted || !stepRunning) {
+    // Let the running steps shut down first (the console's Ctrl+C reaches them too). With none, or on a second Ctrl+C,
+    // end every one of them with what they started, and leave at once.
+    if (interrupted || liveChildren.size === 0) {
+      killLiveChildren()
       release()
       process.exit(130)
     }
     interrupted = true
+    // A step that does not stop by itself is ended after a while.
+    setTimeout(killLiveChildren, 15_000).unref()
   }
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']
   for (const s of signals) process.on(s, onSignal)
