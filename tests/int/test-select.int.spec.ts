@@ -5,7 +5,7 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  countsAsPass, describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
+  buildMaySkipTypecheck, countsAsPass, DEFAULT_E2E_WORKERS, describesPackage, dirtyReason, e2eRuns, e2eWorkersFrom, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
 } from '../../scripts/gate.mjs'
 import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
@@ -162,7 +162,7 @@ describe('suites by part of the product', () => {
     ['src/collections/Git.ts', TASKS],
     ['src/collections/Review.ts', ['browse-extras', ...TASKS]],
     ['src/collections/FileEvents.ts', ['top5']],
-    ['src/components/app/AppFrame.tsx', [...suiteSpecs(map, ['shell', 'smoke']), 'overview-counts', 'render-idle'].sort()],
+    ['src/components/app/AppFrame.tsx', [...suiteSpecs(map, ['shell', 'smoke']), 'overview-counts', 'render-idle', 'render-idle-a', 'render-idle-b'].sort()],
     ['src/collections/Files.ts', [...suiteSpecs(map, ['files', 'viewer']), 'top5'].sort()],
     ['src/collections/FileMetadata.ts', suiteSpecs(map, ['files', 'viewer', 'smoke'])],
     ['src/collections/Model.ts', [...new Set([...suiteSpecs(map, ['files', 'tasks', 'smoke']), 'layout'])].sort()],
@@ -449,7 +449,7 @@ describe('narrowed rules', () => {
     const s = run('electron/main.ts')
     expect(s).toMatchObject({ mode: 'changed-only', package: true })
     expect(s.e2e.specs).toEqual(expect.arrayContaining(['shell-keys', 'ux', 'browse-extras', 'github-signin', 'quake-analyzers', 'preview']))
-    for (const slow of ['render-idle', 'viewport']) expect(s.e2e.specs).not.toContain(slow)
+    for (const slow of ['render-idle', 'render-idle-a', 'render-idle-b', 'viewport']) expect(s.e2e.specs).not.toContain(slow)
     expect(unitFiles('electron/main.ts')).toContain('tests/int/brand-icon.int.spec.ts')
   })
 
@@ -838,8 +838,10 @@ describe('sharing a pass between worktrees', () => {
 })
 
 describe('two e2e workers', () => {
-  // The GitHub write specs: main accepts Send only while its window has the system's focus.
-  const alone = ['github-hybrid', 'github-write', 'layout', 'preview', 'quake-viewer', 'render-idle', 'samples', 'shell-keys', 'ux', 'viewport']
+  // The GitHub write specs: main accepts Send only while its window has the system's focus. shell-keys uses the real clipboard,
+  // render-idle holds keys that are released when the window loses focus, quake-viewer holds keys too and checks that the
+  // pointer is NOT taken (which only means something in the window that has the focus), preview checks pixels and animation frames.
+  const alone = ['github-hybrid', 'github-write', 'preview', 'quake-viewer', 'render-idle', 'samples', 'shell-keys']
 
   it('never runs a spec that shares focus, the window, the clipboard, held keys or drawing times with another', () => {
     const named = listSpecs().map((f) => f.split('/').pop())
@@ -847,20 +849,49 @@ describe('two e2e workers', () => {
     for (const name of map.twoWorkers) expect(named, name).toContain(`${name}.e2e.spec.ts`)
   })
 
+  it('keeps the parts of the render-idle spec in exactly the same areas and suites, so a change selects all of them', () => {
+    const parts = listSpecs().map((f) => f.split('/').pop()!.replace('.e2e.spec.ts', '')).filter((n) => /^render-idle/.test(n)).sort()
+    expect(parts).toEqual(['render-idle', 'render-idle-a', 'render-idle-b'])
+    const holders = (name: string) => [...map.areas, ...Object.values(map.suites)].filter((a: { specs?: string[] }) => a.specs?.includes(name))
+    for (const name of parts) {
+      expect(holders(name).length, name).toBeGreaterThan(0)
+      expect(holders(name), name).toEqual(holders('render-idle'))
+    }
+  })
+
   it('runs every selected spec exactly once: the listed ones two at a time, the rest alone', () => {
-    const selected = ['git', 'viewport', 'review', 'brand-new', 'render-idle']
+    const selected = ['git', 'shell-keys', 'review', 'brand-new', 'render-idle']
     const runs = e2eRuns(selected, map.twoWorkers)
     expect(runs).toEqual([
-      { workers: 2, specs: ['git', 'review'] },
-      { workers: 1, specs: ['viewport', 'brand-new', 'render-idle'] },
+      { workers: DEFAULT_E2E_WORKERS, specs: ['git', 'review'] },
+      { workers: 1, specs: ['shell-keys', 'brand-new', 'render-idle'] },
     ])
     expect(runs.flatMap((r) => r.specs).sort()).toEqual([...selected].sort())
   })
 
   it('makes one run, one at a time, when there is nothing to share out or one worker is asked for', () => {
-    expect(e2eRuns(['git', 'ux'], map.twoWorkers)).toEqual([{ workers: 1, specs: ['git', 'ux'] }])
+    expect(e2eRuns(['git', 'shell-keys'], map.twoWorkers)).toEqual([{ workers: 1, specs: ['git', 'shell-keys'] }])
     expect(e2eRuns(['git', 'review'], map.twoWorkers, 1)).toEqual([{ workers: 1, specs: ['git', 'review'] }])
-    expect(e2eRuns(['git', 'review'], map.twoWorkers)).toEqual([{ workers: 2, specs: ['git', 'review'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers)).toEqual([{ workers: DEFAULT_E2E_WORKERS, specs: ['git', 'review'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers, 4)).toEqual([{ workers: 4, specs: ['git', 'review'] }])
+  })
+
+  it('takes the worker count from GG_E2E_WORKERS: 1 to 8, and anything else stops the gate', () => {
+    expect(e2eWorkersFrom({})).toBe(DEFAULT_E2E_WORKERS)
+    expect(e2eWorkersFrom({ GG_E2E_WORKERS: '' })).toBe(DEFAULT_E2E_WORKERS)
+    expect(e2eWorkersFrom({ GG_E2E_WORKERS: '1' })).toBe(1)
+    expect(e2eWorkersFrom({ GG_E2E_WORKERS: '8' })).toBe(8)
+    for (const bad of ['abc', '0', '9', '-1', '2.5', '3x', 'NaN']) expect(() => e2eWorkersFrom({ GG_E2E_WORKERS: bad }), bad).toThrow(/GG_E2E_WORKERS/)
+  })
+})
+
+describe("the build's type check", () => {
+  it('is skipped only when the files are the ones the gate typechecked', () => {
+    expect(buildMaySkipTypecheck('aaa', 'aaa')).toBe(true)
+    expect(buildMaySkipTypecheck('aaa', 'bbb')).toBe(false)
+    // git could not list the files: nothing was shown to be the same.
+    expect(buildMaySkipTypecheck(null, null)).toBe(false)
+    expect(buildMaySkipTypecheck('aaa', null)).toBe(false)
   })
 })
 

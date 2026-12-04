@@ -15,9 +15,13 @@ export default defineConfig({
     reporters: ['default', ...(process.env.GITHUB_ACTIONS ? ['github-actions'] : []), './tests/helpers/tmpReporter.ts'],
     include: ['tests/int/**/*.int.spec.ts'],
     // Separate processes, capped. On Windows, many workers loading native addons (libsql, sharp)
-    // at the same moment occasionally died with 0xC0000005 during file startup; fewer parallel
-    // starts make that race much rarer. Raise the cap only after re-checking full-suite runs.
+    // at the same moment occasionally died with 0xC0000005 during file startup, so the cap was 4. Now each
+    // process loads the addons while holding a lock (vitest.setup.ts, tests/helpers/addonLock.ts), and the cap is 8.
+    // Measured 2026-12-03 on the development PC (16 threads), full suite: 4 workers 311 to 338 s; 8 workers with the
+    // lock 225 s and 229 s (two runs), no crash and no timing failure. Raise the cap again only after re-checking
+    // full-suite runs. pool 'threads' is not an option: tests set environment variables at import, rely on module
+    // singletons, kill child processes and measure memory.
     pool: 'forks',
-    maxWorkers: 4,
+    maxWorkers: 8,
   },
 })

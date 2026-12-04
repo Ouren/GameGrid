@@ -53,7 +53,7 @@ The e2e specs are grouped by part of the product, in `tests/e2e/areas.json`. A s
 | Suite | What it covers | Specs |
 |---|---|---|
 | `files` | browse, overview, real samples, naming and audits | browse-extras, naming-audits, overview-counts, samples |
-| `viewer` | viewer and 3D | preview, quake-analyzers, quake-palette, quake-viewer, render-idle, viewport |
+| `viewer` | viewer and 3D | preview, quake-analyzers, quake-palette, quake-viewer, render-idle, render-idle-a, render-idle-b, viewport |
 | `shell` | layout and shell | layout, shell-keys, ux |
 | `tasks` | tasks, review, repositories and GitHub | git, git-root, github-signin, review, tasks-github, tasks-t1 |
 | `settings` | settings and notices | quake-palette, third-party-notices |
@@ -109,7 +109,9 @@ that no selected test covers. **Run `npm run ci:local:full` before any release b
   same, it is that very build (by its build id), and `.next` still is too. `npm run package:dir` forgets the gate's
   note, so a package built by hand is never reused. The license check and the packaged smoke test run either way. A
   full run always builds.
-- Each run ends with the **time per step**.
+- Each run ends with the **time per step**, the sum of the steps, and the run's own time from start to end (the steps overlap, so the sum is more).
+- **The steps run as a graph** (`scripts/gate-graph.mjs`, steps listed in `gateNodes()` in `scripts/gate.mjs`). A step starts when what it needs has passed: the build needs the typecheck (`next build` empties `.next/types`, which tsc reads), the unit tests need the build to be over (one test reads `.next/standalone`), the licence check and the packaged smoke test need the package, the e2e parallel group needs the unit tests and the smoke test, and the one-at-a-time e2e run starts only when every other step has finished, so it has the machine and the keyboard to itself. The checks, the unit tests and the package steps therefore overlap. Each step writes its own log in the git folder (`gg-gate-logs/`, never the working tree) and the gate prints it as one block when the step ends, with a `[time] start/passed/failed <step>` line. A step that fails marks only the steps that need it `not run (needs X)`; independent steps still run, and the last line names every failure and every step that did not run. **Only a run in which every step passed is a pass**: a step that did not run is never one. The test counts for the status on GitHub are read from the steps' own logs and written to `gg-gate-result.json`, because the blocks reach the console in any order. `GG_GATE_SERIAL=1` runs the old order, one step at a time, stopping at the first failure; use it to compare or to roll back. Ctrl+C reaches every running step, and a step still running after 15 s is ended with the processes it started.
+- **The build's type check:** the gate's build sets `GG_GATE_TYPECHECKED=1` for that one command only when the files are the ones its own typecheck passed on (the inputs hash is compared before the build). `next.config.ts` then skips Next's second type check. Release and installer builds keep it.
 
 ## One gate at a time, and how long it takes
 
@@ -165,8 +167,9 @@ Expect other times on other machines, and as tests are added. A changed-only run
 - **Between releases, GitHub checks only the smoke set.** A passing run, and the baseline it sets, say nothing about
   the other e2e specs.
 - **Locally,** all selected e2e tests block `npm run ci:local`.
-- **Two at a time:** when at least two of the selected specs are listed under `twoWorkers` in the map, the local gate
-  runs those with two Playwright workers, then all others one at a time. The second run happens even if the first
+- **Several at a time:** when at least two of the selected specs are listed under `twoWorkers` in the map, the local gate
+  runs those in one Playwright run with `GG_E2E_WORKERS` workers (a whole number from 1 to 8; 4 unless set; anything else
+  stops the gate before it starts), then all others one at a time. The one-at-a-time run happens even if the first
   fails. A new spec runs alone until it is listed. `GG_E2E_WORKERS=1` runs everything one at a time.
 - **Manual run inputs:** `full` runs everything; `full_e2e` does too, and adds the whole e2e suite; `other_os` adds the
   untested macOS and Linux jobs. See the workflow for `defender_exclusion`.

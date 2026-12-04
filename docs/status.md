@@ -14,7 +14,7 @@ Godot links (branch `v1.1/godot-links`): Godot scenes get a readable card, and e
 
 ## Blockers and gates
 
-- **1.1.1 is tagged (2026-12-03); 1.1.0 was tagged but never published.** The tag's CI runs the full suite before it builds the installer. Next: halving the batch gate time, then the 1.2 backlog. The owner reported the real-GitHub test of one task, one issue done (2026-12-03), and Issue Field values are on for 1.1.
+- **1.1.1 is tagged (2026-12-03); 1.1.0 was tagged but never published.** The tag's CI runs the full suite before it builds the installer. The batch gate's speed-up (branch `v1.1/gate-speed`: a step graph, 4 e2e workers with more specs in parallel, 8 unit workers, no second type check in the gate's build) is merged on main; its full-gate time is still to be measured. Next: the 1.2 backlog. The owner reported the real-GitHub test of one task, one issue done (2026-12-03), and Issue Field values are on for 1.1.
 - **1.1 also needs GitHub's built-in status in place of Stage** (owner, 2026-12-02; built on `v1.1/native-status`, not tried on real GitHub: [integrations/github-status.md](integrations/github-status.md)).
 - **1.1 also reads GitHub's milestones** (owner, 2026-12-02; read side built on `v1.1/milestones-read`, its pages not yet: [integrations/github-hybrid-tasks.md](integrations/github-hybrid-tasks.md) 1a).
 - **1.2, design only:** writing milestones, and comments both ways and the issue history ([integrations/comments-sync.md](integrations/comments-sync.md)): the owner agreed the main points on 2026-12-02; not built until 1.1 is out.

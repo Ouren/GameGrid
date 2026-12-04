@@ -109,7 +109,8 @@ async function main() {
     const stale = staleBuildReason()
     if (stale) refuse(stale)
   }
-  const counts = parseCounts(output, result.ran)
+  // The gate counts from each step's own log when the steps ran side by side: their output reaches the console in blocks, in any order.
+  const counts = result.counts ?? parseCounts(output, result.ran)
   if (!counts) refuse('could not read the test counts from the output')
   const description = describeStatus(result, counts)
   // gh fills in {owner}/{repo} from this checkout.
