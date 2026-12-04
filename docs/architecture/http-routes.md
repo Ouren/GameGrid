@@ -73,6 +73,7 @@ Guard key:
 | Path | Methods | Calls | Guard |
 |---|---|---|---|
 | `/runtime/tasks/query` | GET | `src/tasks/http.ts` `handleQueryTasks()` | read |
+| `/runtime/avatars/:provider/:login` | GET | `src/tasks/people.ts` `handleAvatar()` | read (the cached WebP, or 404; never fetches) |
 | `/runtime/tasks/mine` | GET | `tasks/http.ts` `handleMyTasks()` | read |
 | `/runtime/tasks/:id/move` | POST | `tasks/http.ts` `handleMoveTask()` | SO (in handler) |
 | `/runtime/milestones/:id/progress` | GET | `tasks/http.ts` `handleMilestoneProgress()` | read |

@@ -13,6 +13,7 @@
  */
 
 import { ProviderError } from '../providers/types'
+import { refreshPeople } from '../people'
 import { COLLECTIONS, reconcile, syncConnection, type EngineDeps, type SyncResult } from './engine'
 
 export const TICK_MS = 30_000
@@ -135,6 +136,8 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     if (r.state !== 'idle') return // needs-signin, paused, gone: nothing more to do
     s.failures = 0
     delete s.waitingUntil
+    // Who the people are and their avatars, for the Assignees column: at most every few hours, in the background.
+    void refreshPeople(deps, conn as unknown as Parameters<typeof refreshPeople>[1]).catch(() => undefined)
     // "Sync now": every linked item, at most once per 10 minutes, and only while the budget is free.
     const byHand = force && (!s.lastSyncNowReconcileAt || t.getTime() - new Date(s.lastSyncNowReconcileAt).getTime() >= SYNC_NOW_RECONCILE_MS) && budget.waitMs(t) === 0
     if (byHand || !s.lastReconcileAt || t.getTime() - new Date(s.lastReconcileAt).getTime() >= RECONCILE_EVERY_MS) {

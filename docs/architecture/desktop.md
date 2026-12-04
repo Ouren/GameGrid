@@ -18,6 +18,7 @@ The Electron main process starts the server, opens the one GameGrid window, and 
 | `src/desktop/githubAccountStore.ts` | `createAccountStore()`: one encrypted file of accounts and tokens in userData | `githubBroker.ts` |
 | `src/desktop/githubClientId.ts` | `createClientIdSetting()`: the GitHub App client id in `userData/github-config.json`, or `GG_GITHUB_CLIENT_ID` | `githubBroker.ts` |
 | `src/desktop/githubMockBase.ts` | `decideMockBase()`: the one way to point the broker at a local mock (e2e only) | `main.ts` `githubBroker()` |
+| `src/desktop/githubAvatar.ts` | `fetchAvatar()`: the fixed `github.avatar` op. One avatar from GitHub's avatar host only (`src/github/avatarUrl.ts`), no token, cookie or redirect, 10 s, 256 KB, PNG/JPEG/GIF/WebP; nothing while signed out; any failure is null | `ipcBroker.ts` `OPS` |
 | `src/desktop/ipcBroker.ts` | Both halves of the server-to-main IPC: `OPS` allow-list, `handleBrokerMessage()` (main), `createIpcBroker()` (server) | `main.ts`; `src/payload.config.ts` (server side) |
 | `src/desktop/lifecycle.ts` | `SHUTDOWN_MESSAGE` and the drain/stop time limits shared by both processes | `electron/shutdown.ts`, `src/desktop/shutdown.ts` |
 | `src/desktop/shutdown.ts` | `listenForShutdown()`: the server's half of quitting (stop writes, close the DB, exit) | `src/payload.config.ts` `onInit` |
@@ -69,7 +70,7 @@ Every handler checks that the sender is a GameGrid window and that `event.sender
 
 **GitHub broker** (tokens stay in main):
 1. The server builds a broker with `createIpcBroker()` (only when `hasDesktopParent()`, `src/payload.config.ts`) and sends `{ channel: 'gamegrid', id, op, arg }` over the utilityProcess port.
-2. Main's `server.on('message')` accepts only `isBrokerMessage()` messages, whose `op` must be a key of `OPS`: `github.isConfigured`, `github.accounts`, `github.signIn.start|poll|cancel`, `github.signOut`, `github.request`, and for writes `github.write`, `github.grant.request`, `github.grant.revoke`, `github.grant.state` and `github.abandon`. No op reads or refreshes a token, changes the client id or confirms a write.
+2. Main's `server.on('message')` accepts only `isBrokerMessage()` messages, whose `op` must be a key of `OPS`: `github.isConfigured`, `github.accounts`, `github.signIn.start|poll|cancel`, `github.signOut`, `github.request`, `github.avatar` (one avatar image, no token: `githubAvatar.ts`), and for writes `github.write`, `github.grant.request`, `github.grant.revoke`, `github.grant.state` and `github.abandon`. No op reads or refreshes a token, changes the client id or confirms a write.
 3. `handleBrokerMessage()` never throws; a failure is only a `GitHubError` kind, never response text.
 4. `request()` refuses any method but `GET` and any `body`. `apiUrl()` requires a path on `https://api.github.com` that matches `ROUTES` (user, installations, repos or `/repositories/<id>`, commits, issues, pulls, labels, milestones, assignees, issue comments). No file contents, git objects or archives.
 5. `exchange()` sets `redirect: 'manual'` and a timeout; `readCapped()` caps the body. `parseJson()` drops `temp_clone_token`. `toResponse()` returns only `RESPONSE_HEADERS` (`src/github/broker.ts`), and flags rate limits.

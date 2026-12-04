@@ -1441,6 +1441,22 @@ main .mantine-Table-th {
   background: #3b5bdb;
   border: 2px solid var(--gg-card);
 }
+/* The Assignees cell: avatar and name for each person, wrapping when there are several. */
+.gg-people {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.gg-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.gg-av.gg-av-cell {
+  margin-right: 0;
+  object-fit: cover;
+}
 .gg-assign-add {
   color: var(--mantine-primary-color-filled);
   font-weight: 600;
