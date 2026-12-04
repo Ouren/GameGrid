@@ -1,3 +1,4 @@
+import os from 'os'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -19,9 +20,11 @@ export default defineConfig({
     // process loads the addons while holding a lock (vitest.setup.ts, tests/helpers/addonLock.ts), and the cap is 8.
     // Measured 2026-12-03 on the development PC (16 threads), full suite: 4 workers 311 to 338 s; 8 workers with the
     // lock 225 s and 229 s (two runs), no crash and no timing failure. Raise the cap again only after re-checking
-    // full-suite runs. pool 'threads' is not an option: tests set environment variables at import, rely on module
+    // full-suite runs. Never more workers than cores: GitHub's 4-core Windows runner with 8 forks ran past the unit
+    // job's limit with tests timing out (release run of v1.1.2, 2026-12-04), so CI keeps the 4 it passed with.
+    // pool 'threads' is not an option: tests set environment variables at import, rely on module
     // singletons, kill child processes and measure memory.
     pool: 'forks',
-    maxWorkers: 8,
+    maxWorkers: Math.min(8, os.availableParallelism()),
   },
 })
