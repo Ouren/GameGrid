@@ -73,6 +73,16 @@ export interface TaskUrlState {
   boardBy: BoardBy
 }
 
+/** The text of the filter's search clause (the Search box above the list writes it), or ''. */
+export const taskSearchText = (g: TaskFilterGroup): string => g.clauses.find((c) => c.field === 'text' && c.op === 'contains')?.value ?? ''
+/** The filter with its search clause replaced by `text` (removed when blank); every other clause stays. */
+export const withTaskSearch = (g: TaskFilterGroup, text: string): TaskFilterGroup => ({
+  ...g,
+  clauses: [...g.clauses.filter((c) => !(c.field === 'text' && c.op === 'contains')), ...(text.trim() ? [{ field: 'text' as const, op: 'contains' as const, value: text.trim() }] : [])],
+})
+/** The Search box sends its text to the list with this event. */
+export const TASK_SEARCH_EVENT = 'gg:task-search'
+
 export function readTaskState(params: URLSearchParams): TaskUrlState {
   const filter = readTaskFilter(params)
   // An old link: /tasks?status=done.
@@ -144,6 +154,19 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
     // a second change made right after builds on the first. Next keeps useSearchParams in step.
     window.history.replaceState(null, '', q ? `${pathname}?${q}` : pathname)
   }
+  // The Search box beside the new-task form sends its text here; the list keeps it as a filter in the URL.
+  const latest = useRef({ state, go })
+  useEffect(() => {
+    latest.current = { state, go }
+  })
+  useEffect(() => {
+    const onSearch = (e: Event) => {
+      const { state: s, go: apply } = latest.current
+      apply({ filter: withTaskSearch(s.filter, String((e as CustomEvent<string>).detail ?? '')) })
+    }
+    window.addEventListener(TASK_SEARCH_EVENT, onSearch)
+    return () => window.removeEventListener(TASK_SEARCH_EVENT, onSearch)
+  }, [])
   const group = state.layout === 'board' ? state.boardBy : state.groupBy
   const base = queryUrl(mine ? 'all' : projectId, state.filter, { sort: state.sort.key, dir: state.sort.dir, group, quick: mine })
   const [data, setData] = useState<Loaded | null>(null)

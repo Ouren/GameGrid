@@ -15,6 +15,7 @@ import { TASK_STATUS_LABEL } from './taskStatus'
 import { STATUS_COLOR, STATUS_GLYPH } from './tasksView'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
+import { TaskSearch } from './TaskSearch'
 import { Tip } from './Tip'
 
 
@@ -173,6 +174,7 @@ function TaskForm({ projectId, task, assets, versions, profiles, milestones, lab
             {statusSelect}
             {assignees}
             {submitRow}
+            <TaskSearch />
           </Group>
           <Group justify="space-between" gap="xs">
             <Text size="xs" c="dimmed">
