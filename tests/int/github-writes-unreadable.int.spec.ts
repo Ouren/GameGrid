@@ -39,6 +39,13 @@ describe('a reply main cannot use is not "offline"', () => {
     expect(logged).toHaveLength(1)
   })
 
+  it('a refusal GitHub gives to the write itself: invalid, logged with its status only', async () => {
+    const { h, logged } = await ready()
+    h.gh.intercepts.push((r) => (r.method === 'PATCH' ? json({ message: 'Validation Failed: Secret detail' }, { status: 422 }) : undefined))
+    expect(await h.writer.write(h.update(1, { title: 'x' }))).toEqual(no('invalid'))
+    expect(logged).toEqual(['github write not sent: a 422 refusal'])
+  })
+
   it('a log line holds no token, name or GitHub text', async () => {
     const { h, logged } = await ready()
     h.gh.intercepts.push((r) => (r.path.endsWith('/milestones') ? json([{ title: 'Secret milestone title' }]) : undefined))

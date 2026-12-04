@@ -692,7 +692,10 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     let newLabels: string[] = []
     const labelNames = op === 'issue.create' ? (a.labels as string[]) : (a.labelsAdd as string[])
     if (labelNames.length) newLabels = await missingLabels(accountId, token, repo.full_name, labelNames)
-    if (op === 'issue.update' && callsFor(req, plan).length === 0) throw stop('invalid') // nothing to send
+    if (op === 'issue.update' && callsFor(req, plan).length === 0) {
+      diagnose('nothing to send: GitHub already holds every change')
+      throw stop('invalid')
+    }
     if (!auth.session.sameSignIn()) throw stop('signed-out')
     return { repo, issue, current, newLabels, milestoneTitle, plan }
   }
@@ -811,6 +814,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     if (until !== undefined) return rateLimited(req.accountId, until)
     if (status < 400 || status >= 500 || status === 408) return afterLost(req, auth, fullName)
     if (status === 403 || status === 404 || status === 410) return classify(req, auth, fullName)
+    diagnose(`a ${status} refusal`)
     return notSent('invalid')
   }
 
@@ -890,6 +894,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
             if (until !== undefined) rateLimited(req.accountId, until)
           }
           statusFailed = true
+          diagnose(res.phase === 'response' ? `the status was refused with ${res.status}` : 'the status call got no answer')
           continue
         }
         if (res.phase === 'not_sent') outcome = i === 0 ? notSent('offline') : await lost(i)
