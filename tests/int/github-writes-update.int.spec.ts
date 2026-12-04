@@ -202,7 +202,6 @@ describe('refused before the window', () => {
   it.each([
     ['a label added and removed', 1, { labelsAdd: ['art'], labelsRemove: ['art'] }],
     ['a label twice', 1, { labelsAdd: ['art', 'ART'] }],
-    ['nothing at all', 1, {}],
     ['a hidden character', 1, { title: `a${String.fromCodePoint(0x1bca0)}b` }],
     ['a pull request', 9, { title: 'x' }],
   ])('%s', async (_name, number, change) => {

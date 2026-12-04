@@ -43,6 +43,7 @@ const STOPPED: Partial<Record<NotSentReason, string>> = {
 export function sendFailText(reason: NotSentReason, retryAt?: string, time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString()): string | null {
   if (reason === 'cancelled') return null
   if (reason === 'expired') return 'The confirmation window closed after 10 minutes. Nothing was sent.'
+  if (reason === 'nothing') return 'Nothing to send: GitHub already has these changes. Nothing was sent.'
   if (reason === 'busy') return 'Another GitHub change is waiting for its confirmation. Finish or cancel it first.'
   if (reason === 'no-input') return 'GameGrid only asks you to confirm after you click or press a key in its window. Click Send again. Nothing was sent.'
   if (reason === 'cooling-down') return `You cancelled three confirmations in a row, so GameGrid waits a minute${retryAt ? ` (until ${time(retryAt)})` : ''} before asking again. Nothing was sent.`
