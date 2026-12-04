@@ -1,7 +1,7 @@
 {
   "name": "gamegrid",
   "productName": "GameGrid",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Local-first production tracker for games",
   "license": "MIT",
   "private": true,

@@ -2,7 +2,9 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
-## 1.1.0 (2026-12-03)
+## 1.1.1 (2026-12-03)
+
+The first published build of 1.1. The `v1.1.0` tag was made, but its release build stopped on test failures that came from the tests, not the app, so no 1.1.0 installer was published. 1.1.1 has the same features, listed below.
 
 ### Godot links
 - A Godot scene's page has a readable card: root node type (or inherited scene), node count, resource type, uid, and the most common node types. A `.import` file's facts show on the file it imports.
