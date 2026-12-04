@@ -11,6 +11,8 @@ import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
 import { MoveError, moveTask, parseMove } from './actions'
 import { localYmd } from './dates'
 import { MAX_QUERY_LIMIT, TASK_GROUPS, TASK_SORTS, decodeCursor, milestoneProgress, myTasks, queryTasks, type TaskGroupBy, type TaskSort } from './query'
+import { peopleForRows } from './people'
+import { getTaskSyncRuntime } from './sync/runtime'
 import { TaskFilterLimitError, parseTaskFilter } from './taskFilter'
 
 const ID = /^[1-9]\d{0,14}$/
@@ -62,7 +64,9 @@ export function handleQueryTasks(payload: Payload, req: Request): Promise<Respon
       group: group as TaskGroupBy | undefined,
       quick: quick === '1',
     })
-    return json(result)
+    // The Assignees column: profiles, the linked item's assignees, and "me" as the signed-in tracker account.
+    const people = await peopleForRows(payload, result.rows, me, getTaskSyncRuntime()?.accounts)
+    return json({ ...result, rows: result.rows.map((r) => ({ ...r, people: people.get(r.id) ?? [] })) })
   })
 }
 

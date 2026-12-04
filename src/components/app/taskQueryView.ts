@@ -8,7 +8,10 @@ import { TASK_FIELD_LABEL } from '@/prefs/filterState'
 import type { Move } from './taskApi'
 import type { Named, TaskOptions } from './taskDetailView'
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, localDay, statusWord } from './tasksView'
+import type { PersonView } from '@/tasks/people'
 import { taskWhen } from '@/tasks/taskFilter'
+
+export type { PersonView }
 
 /** One row as /runtime/tasks/query sends it: people, labels and the milestone are ids. */
 export interface QueryRow {
@@ -21,6 +24,8 @@ export interface QueryRow {
   asset: number | null
   version: number | null
   assignees: number[]
+  /** The Assignees column as people: profiles, the linked item's assignees, and "me" as the tracker account (src/tasks/people.ts). */
+  people?: PersonView[]
   labels: number[]
   fileCount: number
   updatedAt: string

@@ -10,6 +10,7 @@ import type { BrokerRequest, GitHubBroker } from '../github/broker'
 import { GitHubError } from '../github/types'
 import type { GitHubErrorKind } from '../github/types'
 import type { GitHubWriterLike, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
+import { fetchAvatar } from './githubAvatar'
 import { WRITE_CALL_TIMEOUT_MS } from './githubWriteLimits'
 import type { GithubWriter } from './githubWrites'
 
@@ -23,6 +24,8 @@ const OPS = {
   'github.signIn.cancel': (b: GitHubBroker, arg: unknown) => b.cancelSignIn(arg as string),
   'github.signOut': (b: GitHubBroker, arg: unknown) => b.signOut(arg as string),
   'github.request': (b: GitHubBroker, arg: unknown) => b.request(arg as BrokerRequest),
+  // One person's avatar from GitHub's avatar host only, with no token, and only while signed in (./githubAvatar.ts).
+  'github.avatar': (b: GitHubBroker, arg: unknown) => fetchAvatar({ fetch: (url, init) => fetch(url, init), accounts: () => b.accounts() }, arg),
   // Writes. Confirming is main's own (./githubWrites.ts). The server can ask for a grant, which only
   // main's window gives, and for a revocation, which only takes permission away.
   'github.write': async (_b: GitHubBroker, arg: unknown, w?: GithubWriter, signal?: AbortSignal): Promise<WriteOutcome> =>
@@ -132,6 +135,7 @@ export function createIpcBroker(port: ParentPort | undefined = parentPort(), opt
     cancelSignIn: (accountId) => call('github.signIn.cancel', accountId),
     signOut: (accountId) => call('github.signOut', accountId),
     request: (r) => call('github.request', r),
+    avatar: (accountId, url) => call<Uint8Array | null>('github.avatar', { accountId, url }).catch(() => null),
     // Once a write is posted, no failure here says whether it was sent.
     write: (r) => call<WriteOutcome>('github.write', r).catch((): WriteOutcome => ({ kind: 'unknown' })),
     requestGrant: (accountId, repoIds) => call<{ granted: boolean }>('github.grant.request', { accountId, repoIds }).catch(() => ({ granted: false })),

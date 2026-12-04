@@ -5,13 +5,14 @@
  */
 import { z } from 'zod'
 
+import { githubAvatarFetchUrl } from '../../github/avatarUrl'
 import { ACCEPTED_PERMISSIONS_HEADER } from '../../github/broker'
 import { REPO_PART, isRepoName } from '../refs'
 import { TASK_LIMITS } from '../constants'
 import { isYmd } from '../dates'
 import { capUtf8, cleanOneLine, cleanText, sliceWhole } from '../remoteText'
 import { ProviderError } from './types'
-import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteMilestone, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider } from './types'
+import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteMilestone, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider, TrackerPerson } from './types'
 
 const API = 'https://api.github.com'
 export const MAX_PAGES_PER_PASS = 10
@@ -95,6 +96,8 @@ const milestoneSchema = z.object({
   closed_issues: z.number().int().nonnegative().optional(),
 })
 const assigneesSchema = z.array(z.object({ login: z.string() }))
+const peopleSchema = z.array(z.object({ login: z.string(), avatar_url: z.string().optional() }))
+const meSchema = z.object({ login: z.string(), name: z.string().nullable().optional(), avatar_url: z.string().optional() })
 
 /** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
 function repoOfUrl(url: string): string | null {
@@ -336,6 +339,42 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
         if (logins.length >= max) return { logins: logins.slice(0, max), capped: true }
       }
       return { logins, capped: Boolean(path) }
+    },
+
+    async people(accountId, fullName, max) {
+      checkRepo(fullName)
+      const out: TrackerPerson[] = []
+      let path: string | null = `/repos/${fullName}/assignees?per_page=100`
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS && out.length < max; page++) {
+        const res = await get(accountId, path)
+        if (res.status !== 200) throw failFor(res, now())
+        for (const a of parse(peopleSchema, res.json)) {
+          const login = cleanOneLine(a.login, 39)
+          // Only GitHub's own avatar host: anything else is dropped, and the person shows initials.
+          const avatarUrl = githubAvatarFetchUrl(a.avatar_url) ? a.avatar_url : undefined
+          if (login) out.push({ login, ...(avatarUrl ? { avatarUrl } : {}) })
+        }
+        path = nextPath(res)
+      }
+      return out.slice(0, max)
+    },
+
+    async me(accountId) {
+      const account = (await deps.broker.accounts()).find((a) => a.accountId === accountId)
+      if (account?.state !== 'signed-in') return null
+      const res = await get(accountId, '/user')
+      if (res.status !== 200) throw failFor(res, now())
+      const u = parse(meSchema, res.json)
+      const login = cleanOneLine(u.login, 39)
+      if (!login) return null
+      const name = u.name ? cleanOneLine(u.name, 100) : ''
+      const avatarUrl = githubAvatarFetchUrl(u.avatar_url) ? u.avatar_url : undefined
+      return { login, ...(name ? { name } : {}), ...(avatarUrl ? { avatarUrl } : {}) }
+    },
+
+    async avatar(accountId, avatarUrl) {
+      if (!deps.broker.avatar || !githubAvatarFetchUrl(avatarUrl)) return null
+      return deps.broker.avatar(accountId, avatarUrl)
     },
 
     async milestones(accountId, fullName) {

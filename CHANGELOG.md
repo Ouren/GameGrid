@@ -2,6 +2,10 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## Unreleased (1.2)
+
+- The **Assignees** column shows people when a tracker is connected: a linked task's GitHub assignees, by the name of the profile Settings matched or by login, and you, as your signed-in GitHub account instead of "Default". Each has a small avatar, fetched from GitHub's avatar host by the app without your token and kept in GameGrid's own data; offline or signed out, initials show.
+
 ## 1.1.3 (2026-12-04)
 
 The first published build of 1.1. The `v1.1.0`, `v1.1.1` and `v1.1.2` tags were made, but their release builds stopped on failing or overloaded tests, so none has an installer. 1.1.3 has the features listed below, plus one fix found by those tests: turning **Ask who is using GameGrid at launch** back on in Settings no longer opens the profile picker over the page on a slow machine; it asks from the next launch.

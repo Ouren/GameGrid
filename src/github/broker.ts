@@ -109,4 +109,9 @@ export interface GitHubBroker {
    * too_large and store_unavailable.
    */
   request(request: BrokerRequest): Promise<BrokerResponse>
+  /**
+   * One person's avatar image, untrusted bytes, from the address GitHub gave in `avatar_url` (only GitHub's
+   * avatar host: src/github/avatarUrl.ts). No token is sent; null while signed out, offline or on any refusal.
+   */
+  avatar?(accountId: string, avatarUrl: string): Promise<Uint8Array | null>
 }

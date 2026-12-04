@@ -16,6 +16,7 @@ import { TaskBoard } from './TaskBoard'
 import type { BoardBy } from './TaskBoard'
 import { TaskFilterBar } from './TaskFilterBar'
 import type { TaskOptions } from './taskDetailView'
+import { AssigneePeople } from './AssigneePeople'
 import { countText, groupLabel, groupRows, loadedText, queryUrl, rowKeys } from './taskQueryView'
 import type { GroupCount, QueryPage, QueryRow, QuickCounts } from './taskQueryView'
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueState, dueText, safeColor, statusWord } from './tasksView'
@@ -260,7 +261,7 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
           {r.projectName || (r.project ? name(options.projects, r.project) : '')}
         </TableTd>
       ) : null}
-      <TableTd>{r.assignees.map((a) => name(options.profiles, a)).join(', ')}</TableTd>
+      <TableTd>{r.people ? <AssigneePeople people={r.people} /> : r.assignees.map((a) => name(options.profiles, a)).join(', ')}</TableTd>
       <TableTd style={{ whiteSpace: 'nowrap' }}>
         {r.priority === 'none' ? null : (
           <>

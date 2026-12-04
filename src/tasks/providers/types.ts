@@ -42,6 +42,18 @@ export interface BrokerResponse {
 export interface GithubBrokerLike {
   accounts(): Promise<BrokerAccount[]>
   request(r: BrokerRequest): Promise<BrokerResponse>
+  /** An avatar image from the tracker's avatar host, with no token (src/desktop/githubAvatar.ts). */
+  avatar?(accountId: string, avatarUrl: string): Promise<Uint8Array | null>
+}
+
+/**
+ * A person as the tracker shows them, for the Assignees column: the login, a display name when the tracker
+ * gives one, and the address of their avatar on the tracker's own avatar host. Never an email.
+ */
+export interface TrackerPerson {
+  login: string
+  name?: string
+  avatarUrl?: string
 }
 
 /** The broker's error kinds, plus the provider's own. */
@@ -294,6 +306,12 @@ export interface TaskProvider {
   repoInfo?(accountId: string, fullName: string): Promise<{ visibility: 'public' | 'internal' | 'private'; push: boolean } | null>
   /** The people GitHub lets be assigned in a repo (§1, T3c): logins only, at most `max`. */
   assignees?(accountId: string, fullName: string, max: number): Promise<{ logins: string[]; capped: boolean }>
+  /** The people who can be assigned in a repo, with their avatar addresses, at most `max`. */
+  people?(accountId: string, fullName: string, max: number): Promise<TrackerPerson[]>
+  /** The signed-in person: who "me" is on this tracker. null when signed out. */
+  me?(accountId: string): Promise<TrackerPerson | null>
+  /** A person's avatar image (untrusted bytes) from an address `people` or `me` gave; null when it can't be had. */
+  avatar?(accountId: string, avatarUrl: string): Promise<Uint8Array | null>
   /** The repo's milestones (open and closed), for sending a task's milestone by title. */
   milestones?(accountId: string, fullName: string): Promise<{ id: number; title: string }[]>
   /** The repo's milestones with their values. `complete`: every page was read, so one that isn't here is gone. */
