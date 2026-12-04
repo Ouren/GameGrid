@@ -5,7 +5,7 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  buildMaySkipTypecheck, countsAsPass, describesPackage, dirtyReason, e2eRuns, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
+  buildMaySkipTypecheck, countsAsPass, DEFAULT_E2E_WORKERS, describesPackage, dirtyReason, e2eRuns, e2eWorkersFrom, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
 } from '../../scripts/gate.mjs'
 import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
@@ -851,7 +851,7 @@ describe('two e2e workers', () => {
     const selected = ['git', 'viewport', 'review', 'brand-new', 'render-idle']
     const runs = e2eRuns(selected, map.twoWorkers)
     expect(runs).toEqual([
-      { workers: 2, specs: ['git', 'review'] },
+      { workers: DEFAULT_E2E_WORKERS, specs: ['git', 'review'] },
       { workers: 1, specs: ['viewport', 'brand-new', 'render-idle'] },
     ])
     expect(runs.flatMap((r) => r.specs).sort()).toEqual([...selected].sort())
@@ -860,7 +860,16 @@ describe('two e2e workers', () => {
   it('makes one run, one at a time, when there is nothing to share out or one worker is asked for', () => {
     expect(e2eRuns(['git', 'ux'], map.twoWorkers)).toEqual([{ workers: 1, specs: ['git', 'ux'] }])
     expect(e2eRuns(['git', 'review'], map.twoWorkers, 1)).toEqual([{ workers: 1, specs: ['git', 'review'] }])
-    expect(e2eRuns(['git', 'review'], map.twoWorkers)).toEqual([{ workers: 2, specs: ['git', 'review'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers)).toEqual([{ workers: DEFAULT_E2E_WORKERS, specs: ['git', 'review'] }])
+    expect(e2eRuns(['git', 'review'], map.twoWorkers, 4)).toEqual([{ workers: 4, specs: ['git', 'review'] }])
+  })
+
+  it('takes the worker count from GG_E2E_WORKERS: 1 to 8, and anything else stops the gate', () => {
+    expect(e2eWorkersFrom({})).toBe(DEFAULT_E2E_WORKERS)
+    expect(e2eWorkersFrom({ GG_E2E_WORKERS: '' })).toBe(DEFAULT_E2E_WORKERS)
+    expect(e2eWorkersFrom({ GG_E2E_WORKERS: '1' })).toBe(1)
+    expect(e2eWorkersFrom({ GG_E2E_WORKERS: '8' })).toBe(8)
+    for (const bad of ['abc', '0', '9', '-1', '2.5', '3x', 'NaN']) expect(() => e2eWorkersFrom({ GG_E2E_WORKERS: bad }), bad).toThrow(/GG_E2E_WORKERS/)
   })
 })
 

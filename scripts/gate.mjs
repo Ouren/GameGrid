@@ -147,18 +147,32 @@ export async function unitStep({ mode, files }) {
   ])
 }
 
+/** How many specs of the parallel group run at once, unless GG_E2E_WORKERS says otherwise. */
+export const DEFAULT_E2E_WORKERS = 4
+export const MAX_E2E_WORKERS = 8
+
+/** GG_E2E_WORKERS: a whole number from 1 (everything one at a time) to 8. Anything else stops the gate: it is never turned into a default. */
+/** @param {Record<string, string | undefined>} [env] */
+export function e2eWorkersFrom(env = process.env) {
+  const raw = env.GG_E2E_WORKERS
+  if (raw === undefined || raw === '') return DEFAULT_E2E_WORKERS
+  const n = /^\d+$/.test(raw.trim()) ? Number(raw) : NaN
+  if (!(n >= 1 && n <= MAX_E2E_WORKERS)) throw new StepFailed(`GG_E2E_WORKERS must be a whole number from 1 to ${MAX_E2E_WORKERS}, not "${raw}"`)
+  return n
+}
+
 /**
- * The selected specs as the runs the gate makes: those the map allows two at a time (when there are at least two),
+ * The selected specs as the runs the gate makes: those the map allows several at a time (when there are at least two),
  * then all the others one at a time. Every selected spec is in exactly one run.
  */
-export function e2eRuns(selected, twoWorkers, workers = 2) {
+export function e2eRuns(selected, twoWorkers, workers = DEFAULT_E2E_WORKERS) {
   const safe = selected.filter((s) => twoWorkers.includes(s))
   if (workers < 2 || safe.length < 2) return [{ workers: 1, specs: selected }]
   const alone = selected.filter((s) => !safe.includes(s))
-  return [{ workers: 2, specs: safe }, ...(alone.length ? [{ workers: 1, specs: alone }] : [])]
+  return [{ workers, specs: safe }, ...(alone.length ? [{ workers: 1, specs: alone }] : [])]
 }
 
-export async function e2eStep({ mode, specs }, { twoWorkers = loadMap().twoWorkers ?? [], workers = Number(process.env.GG_E2E_WORKERS ?? 2) } = {}) {
+export async function e2eStep({ mode, specs }, { twoWorkers = loadMap().twoWorkers ?? [], workers = e2eWorkersFrom() } = {}) {
   if (mode === 'none') return console.log('\ne2e: skipped (no mapped app path or spec changed)')
   const selected = mode === 'all' ? listSpecs().map(specName).sort() : specs
   // An empty list must never turn into "every spec" or pass without testing.
@@ -375,6 +389,8 @@ async function localGate({ full, dryRun, since, suites, noLock }) {
 }
 
 async function runGate({ full, suites }) {
+  // A bad GG_E2E_WORKERS stops the gate now, not after the unit tests and the build.
+  e2eWorkersFrom()
   const environmentAtStart = environmentHash()
   const { file, sel, usedBase } = plan({ full, suites })
   const head = git(['rev-parse', 'HEAD']).trim()
