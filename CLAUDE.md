@@ -7,7 +7,7 @@ GameGrid is an MIT-licensed, local-first production tracker for game teams: a Wi
 - **MIT only, clean-room.** No GPL code. Don't copy code, UI or text from other trackers, engines or editors (ShotGrid and its Toolkit, TrenchBroom, id Software, Autodesk SDKs). Licence notices for bundled packages come from `scripts/third-party-notices.mjs`, and `npm run check:licenses` must pass.
 - **Users' folders are read-only.** GameGrid never writes into a folder the user adds. Its own data, cache and thumbnails live in its app data.
 - **All file access goes through `src/storage`.** `npm run check:fs-boundary` enforces it.
-- **Code files are tracked, never parsed or previewed.** `npm run check:no-code-parsing` enforces it.
+- **Code files are tracked, never parsed or previewed.** Scripts, C/C++ and language shader source (`.gd`, `.gml`, `.cs`, `.cpp`, `.glsl`, `.hlsl`, `.usf`, …) are hashed as opaque files only; `npm run check:no-code-parsing` enforces it and blocks third-party code or shader parser libraries. Godot 4 `.gdshader`/`.gdshaderinc` visual shader assets are carved out and read only by GameGrid's own bounded, clean-room TypeScript reader ([docs/decisions.md](docs/decisions.md), 2026-12-04).
 - **Untrusted input everywhere.** File contents, git repos, GitHub content and the local network are hostile until checked. Readers have size, time and memory limits.
 - **GitHub tokens never leave Electron main.** The server and the renderer reach GitHub only through the broker's fixed set of operations.
 - **No personal data in the repo.** It's public: no names, emails, usernames or personal file paths in code, docs or tests.

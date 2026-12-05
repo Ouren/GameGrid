@@ -1,6 +1,6 @@
 # Frontend: pages, shell and client state
 
-The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 07211b7 (2026-11-30).
+The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 6ddfdc1 (2026-12-05).
 
 ## Main files and entry points
 
@@ -28,8 +28,8 @@ All pages are server components with `dynamic = 'force-dynamic'`. Nav order come
 |---|---|---|
 | `/` Overview | `page.tsx` | Per-source counts by class (Payload `count`), `RuntimeStatus`, `HealthSummary` (audits), `MyTasksCard`, `OverviewRefresh` (refreshes when scans or audits change) |
 | `/sources` | `sources/page.tsx` | Folder list, `AddSourceForm` (POST `/api/folder-sources`), `SourceProject`, `RuntimeStatus` with Rescan and the `SourceLinked` badge, `GitRepos`, `GithubSignInState` |
-| `/files` | `files/page.tsx` | `FileBrowser`: virtualized list (`@tanstack/react-virtual`) in a flex layout, header-sorted columns including Modified, `FilterBar`, `FolderTree` (with honest retry), `SavedViews` (carries Refresh), `SelectionBar` (Create asset, Add version, Link to task, Compare); data from `browserActions.tsx` |
-| `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TaskList` & `FileTaskLink` (`TaskPicker`) at top of side pane, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, `GodotFactsCard`, `GameMakerCard` (raw analyzer JSON folded under Technical details), `UsesPanel` and `UsedByPanel` (`ReferencePanels`), Quake links, `FocusReporter` |
+| `/files` | `files/page.tsx` | `FileBrowser`: virtualized list (`@tanstack/react-virtual`) in a flex layout, header-sorted columns including Modified, view-level `groupSpriteSets` (`src/lib/spriteSets.ts` + `SpriteSetFlipbook.tsx`), `FilterBar`, `FolderTree` (with honest retry), `SavedViews` (carries Refresh), `SelectionBar` (Create asset, Add version, Link to task, Compare); data from `browserActions.tsx` |
+| `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TaskList` & `FileTaskLink` (`TaskPicker`) at top of side pane, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, `GodotFactsCard`, `GameMakerCard`, `UnrealFactsCard` (raw analyzer JSON folded under Technical details), `UsesPanel` and `UsedByPanel` (`ReferencePanels`), Quake links, `FocusReporter` |
 | `/files/[id]/used-by` | `files/[id]/used-by/route.ts` (GET `?after=&limit=`, handler in `src/preview/usedBy.ts`) | `UsedByMore`: the next page of the Used by list |
 | `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NoteThread`, `TaskList` |
 | `/versions`, `/versions/[id]` | `versions/...` | Version list with `ExportSummary`; detail with `ReviewPanel`, `PublishPanel`, `VersionFiles`, `NoteThread` |

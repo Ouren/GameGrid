@@ -1,6 +1,6 @@
 # Runtime (`src/runtime/`)
 
-The in-process runtime: one indexer per folder source, the state the UI reads about them, the event bus that pushes changes to open pages over server-sent events (SSE), and the handlers that serve file bytes, thumbnails and posters. Checked against the code at commit 07211b7 (2026-11-30).
+The in-process runtime: one indexer per folder source, the state the UI reads about them, the event bus that pushes changes to open pages over server-sent events (SSE), and the handlers that serve file bytes, decoded images, thumbnails and posters. Checked against the code at commit 6ddfdc1 (2026-12-05).
 
 ## Main files and entry points
 
@@ -12,7 +12,7 @@ The in-process runtime: one indexer per folder source, the state the UI reads ab
 | `src/runtime/events.ts` | The event bus on `globalThis.__ggEvents`: `publishRuntimeEvent()`, `subscribeRuntimeEvents()`, `runtimeSubscriberCount()` | `index.ts` (publishes `queueStatus` and passes `publishRuntimeEvent` to the lifecycle as its `publish` port), `src/naming/pass.ts` `announceNaming()`; `sse.ts` subscribes |
 | `src/runtime/sse.ts` | `eventStreamResponse()`: the SSE stream with batching, heartbeats and back-pressure | `/runtime/events` route |
 | `src/runtime/shared.ts` | Process-wide `sharedFileAccess()` (one `FileAccess`, one set of mounts), `resetSharedFileAccess()`, `sharedCache()` (from `GG_CACHE_DIR`) | `index.ts`, `fileResponse.ts`, `osPath.ts`, `poster.ts`, `posters.ts` |
-| `src/runtime/fileResponse.ts` | `handleRaw()`, `handleSibling()`, `handleThumbnail()`, `serveFileDoc()`, `parseRange()`, `contentTypeFor()`, `errorResponse()`, `parseId()`, `thumbnailKeyFor()` | `/files/:id/raw`, `/files/:id/sibling`, `/files/:id/thumbnail` |
+| `src/runtime/fileResponse.ts`, `gmThumbnail.ts` | `handleRaw()`, `handleSibling()`, `handleDecodedImage()`, `handleThumbnail()` (delegating GameMaker `.yy` sprites, fonts, tilesets and objects to their resolved image's cached 256 px WebP via `resolveGameMakerThumbnailTarget()`), `serveFileDoc()`, `parseRange()`, `contentTypeFor()`, `errorResponse()`, `parseId()`, `thumbnailKeyFor()` | `/files/:id/raw`, `/files/:id/sibling`, `/files/:id/image`, `/files/:id/thumbnail` |
 | `src/runtime/osPath.ts` | `handleOsPath()`, `tokensMatch()` (constant-time) | `/files/:id/os-path`, called by `electron/main.ts` with `x-gg-main-token` |
 | `src/runtime/poster.ts` | `handlePoster()`: stores an uploaded 512 px WebP poster and a 256 px thumbnail copy | `POST /files/:id/poster` (the hidden poster window) |
 | `src/runtime/posters.ts` | `handlePostersPending()`, `handlePosterFailed()`, retry book-keeping, `POSTER_MAX_BYTES` | `/runtime/posters/pending`, `/runtime/posters/failed`, polled by `electron/main.ts` |
@@ -93,7 +93,7 @@ Why `globalThis`: Next.js may load a module once per bundle (Payload init and ea
 - The `revisions` counter in `index.ts` is a module variable, not on `globalThis`, unlike the rest of the state. If two bundles each ran `startSource()` they would count separately **(unverified whether that can happen; `startRuntime()` runs once from `onInit`)**.
 - `handlePostersPending()` refuses a cross-origin `Origin` but lets a request with no `Origin` through (Electron main sends none). It is a read, so this matches its comment, but it is weaker than `assertSameOrigin()`.
 - `docs/contracts/step-7-preview.md` §1 says the runtime runs `analyzePending` after every `reconciled` event. The code queues jobs through `src/jobs` and runs a full pass only when needed. §2 lists only `bytes=a-b` and image types; the code also takes `bytes=a-` and `bytes=-n` and serves mp4, m4v, webm and mov with their own types.
-- `getRuntimeStatus()` in the contract lists four fields; the built `SourceStatus` also has `revision`, `phase`, `filesSeen`, `filesTotal`, `analysisDone`, `analysisTotal` and `git`.
+- `getRuntimeStatus()` in the contract lists four fields; the built `SourceStatus` also has `revision`, `phase`, `filesSeen`, `filesTotal`, `analysisDone`, `analysisTotal`, `lastReconcile.{unreadableFolders, unreadableTotal}` and `git`.
 
 ## Related docs
 
