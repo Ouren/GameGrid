@@ -1,4 +1,4 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Title } from '@mantine/core'
+import { Group, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Title } from '@mantine/core'
 import { getPayload } from 'payload'
 import React from 'react'
 
@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/app/EmptyState'
 import { GithubSignInState } from '@/components/app/GithubSignInState'
 import { GitRepos } from '@/components/app/GitRepos'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
+import { RemoveSourceButton } from '@/components/app/RemoveSourceButton'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
 import { currentProject } from '@/components/app/serverHelpers'
 import { ShortPath } from '@/components/app/ShortPath'
@@ -39,7 +40,7 @@ export default async function SourcesPage() {
         </div>
       ) : (
         <>
-        <Table mb="sm"aria-label="Folder sources" data-testid="sources-table">
+        <Table mb="sm" aria-label="Folder sources" data-testid="sources-table">
           <TableThead>
             <TableTr>
               <TableTh scope="col">Name</TableTh>
@@ -59,7 +60,10 @@ export default async function SourcesPage() {
                     <SourceProject sourceId={String(s.id)} sourceName={s.name} projectId={projectOf(s.project)} projects={projects} />
                   </TableTd>
                   <TableTd>
-                    <RuntimeStatus sourceId={String(s.id)} beside={<SourceLinked sourceId={String(s.id)} />} />
+                    <Group gap="xs" wrap="wrap" align="center" justify="space-between">
+                      <RuntimeStatus sourceId={String(s.id)} beside={<SourceLinked sourceId={String(s.id)} />} />
+                      <RemoveSourceButton sourceId={String(s.id)} sourceName={s.name} />
+                    </Group>
                   </TableTd>
                 </TableTr>
               )

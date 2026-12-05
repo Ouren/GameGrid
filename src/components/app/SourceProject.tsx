@@ -13,13 +13,17 @@ export function SourceProject({ sourceId, sourceName, projectId, projects }: { s
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
 
-  const change = async (next: number) => {
+  const change = async (next: number | null) => {
     setChosen({ from: projectId, to: next })
     setBusy(true)
     setMsg(null)
     let ok = false
     try {
-      const r = await fetch(`/api/folder-sources/${sourceId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: next }) })
+      const r = await fetch(`/api/folder-sources/${encodeURIComponent(sourceId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project: next }),
+      })
       ok = r.ok
     } catch {
       ok = false
@@ -29,14 +33,30 @@ export function SourceProject({ sourceId, sourceName, projectId, projects }: { s
       setChosen({ from: projectId, to: projectId })
       return setMsg({ text: 'Could not change the project.', bad: true })
     }
-    setMsg({ text: 'Project saved.', bad: false })
+    setMsg({ text: next === null ? 'Unassigned from project.' : 'Project saved.', bad: false })
     router.refresh()
   }
 
   return (
     <Group gap="xs" wrap="nowrap" align="center">
       {value === null ? (
-        <span data-testid="source-unassigned" title="This folder belongs to no project yet"style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '2px solid var(--mantine-color-orange-7)', borderRadius: 4, padding: '0 6px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
+        <span
+          data-testid="source-unassigned"
+          title="This folder belongs to no project yet"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            border: '1px solid var(--gg-warn-bd)',
+            background: 'var(--gg-warn-bg)',
+            color: 'var(--gg-warn)',
+            borderRadius: 4,
+            padding: '0 6px',
+            fontSize: 12,
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+          }}
+        >
           <span aria-hidden="true">{'▲'}</span> Unassigned
         </span>
       ) : null}
@@ -47,9 +67,10 @@ export function SourceProject({ sourceId, sourceName, projectId, projects }: { s
         disabled={busy}
         value={value === null ? '' : String(value)}
         onChange={(e) => {
-          if (e.currentTarget.value) void change(Number(e.currentTarget.value))
+          const next = e.currentTarget.value ? Number(e.currentTarget.value) : null
+          if (next !== value) void change(next)
         }}
-        data={[...(value === null ? [{ value: '', label: 'Choose a project…' }] : []), ...projects.map((p) => ({ value: String(p.id), label: p.name }))]}
+        data={[{ value: '', label: 'Unassigned' }, ...projects.map((p) => ({ value: String(p.id), label: p.name }))]}
       />
       <Text span size="xs" role={msg?.bad ? 'alert' : 'status'} c={msg?.bad ? 'red' : undefined} data-testid="source-project-message">
         {msg?.text ?? ''}
