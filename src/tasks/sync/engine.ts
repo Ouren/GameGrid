@@ -20,10 +20,11 @@ import { descriptorFor } from '../providers/registry'
 import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
 import type { BrokerAccount, GetResult, ItemError, RemoteItemData, ProviderErrorKind, RepoCursor, TaskProvider } from '../providers/types'
 import { reconcile as reconcileFields, type SyncField } from './hybrid'
+import { reconcileCommentsForConnection, syncIssueHistoryForConnection, syncRepoComments } from './comments'
 
 type Doc = Record<string, unknown> & { id: number }
 
-export const COLLECTIONS = { connections: 'task-connections', items: 'remote-items', links: 'task-links' } as const
+export const COLLECTIONS = { connections: 'task-connections', items: 'remote-items', links: 'task-links', comments: 'task-link-comments' } as const
 export const IMPORT_MAX = 500
 export const IMPORT_PREVIEW = 20
 export const RECONCILE_STALE_DAYS = 7
@@ -549,24 +550,49 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
       }
       if (page.notModified) {
         // Nothing changed, but the repo was read: its read time moves on, and an earlier error clears.
-        await saveRepoCursor(payload, conn.id, repo.fullName, { etag: before.etag, since: before.since, readAt: now().toISOString(), ...(before.itemErrors ? { itemErrors: before.itemErrors } : {}) })
-        continue
+        const keepComments = {
+          ...(before.commentsEtag ? { commentsEtag: before.commentsEtag } : {}),
+          ...(before.commentsSince ? { commentsSince: before.commentsSince } : {}),
+        }
+        await saveRepoCursor(payload, conn.id, repo.fullName, { etag: before.etag, since: before.since, ...keepComments, readAt: now().toISOString(), ...(before.itemErrors ? { itemErrors: before.itemErrors } : {}) })
+      } else {
+        const at = now().toISOString()
+        const prepared = await prepareBodies(payload, conn.id, page.items)
+        // The page's mirror rows commit on their own. Then each linked task in its own transaction.
+        // The cursor moves LAST, so a crash or failure in between only re-reads the page next pass.
+        const status = await storePage(payload, conn.id, repo.fullName, prepared, at)
+        if (status.state === 'gone') return { ...result, state: 'gone' }
+        if (status.state === 'ok') {
+          await readFieldValues(deps, conn, status.docs)
+          result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
+          await readMissingStatuses(deps, conn.id, repo.fullName, prepared, status.docs)
+          const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
+          const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
+          const keepComments = {
+            ...(before.commentsEtag ? { commentsEtag: before.commentsEtag } : {}),
+            ...(before.commentsSince ? { commentsSince: before.commentsSince } : {}),
+          }
+          await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, ...keepComments, readAt: at, ...(itemErrors.length ? { itemErrors } : {}) })
+          result.items += status.docs.length
+          result.more ||= page.more
+        }
       }
-      const at = now().toISOString()
-      const prepared = await prepareBodies(payload, conn.id, page.items)
-      // The page's mirror rows commit on their own. Then each linked task in its own transaction.
-      // The cursor moves LAST, so a crash or failure in between only re-reads the page next pass.
-      const status = await storePage(payload, conn.id, repo.fullName, prepared, at)
-      if (status.state === 'gone') return { ...result, state: 'gone' }
-      if (status.state === 'ok') {
-        await readFieldValues(deps, conn, status.docs)
-        result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
-        await readMissingStatuses(deps, conn.id, repo.fullName, prepared, status.docs)
-        const unreadable = (page.unreadable ?? []).map((number) => ({ number, error: 'unreadable', at }))
-        const itemErrors = nextItemErrors(before.itemErrors, status.docs, [...unreadable, ...status.failed])
-        await saveRepoCursor(payload, conn.id, repo.fullName, { ...page.cursor, readAt: at, ...(itemErrors.length ? { itemErrors } : {}) })
-        result.items += status.docs.length
-        result.more ||= page.more
+      // Poll issue comments for linked issues in this repo (best-effort on per-repo errors; account-level stops pass).
+      if (provider.comments) {
+        const liveConn = (await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })) ?? conn
+        const cur = cursorOf(liveConn)[repo.fullName] ?? before
+        try {
+          const cRes = await syncRepoComments(deps, liveConn, repo.fullName, { etag: cur.commentsEtag, since: cur.commentsSince })
+          if (cRes.cursor.etag !== cur.commentsEtag || cRes.cursor.since !== cur.commentsSince) {
+            await saveRepoCursor(payload, conn.id, repo.fullName, {
+              ...cur,
+              ...(cRes.cursor.etag !== undefined ? { commentsEtag: cRes.cursor.etag } : {}),
+              ...(cRes.cursor.since !== undefined ? { commentsSince: cRes.cursor.since } : {}),
+            })
+          }
+        } catch (ce) {
+          if (ce instanceof ProviderError && ACCOUNT_LEVEL.has(ce.kind)) throw ce
+        }
       }
     } catch (e) {
       const kind = e instanceof ProviderError ? e.kind : 'internal'
@@ -595,6 +621,8 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
   if (opts.forceFields || conn.mode === 'two-way' || (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } }))) await readFieldDefs(deps, conn, opts.forceFields)
   // The milestones, read only (at most every 15 minutes; Sync now: always).
   await syncMilestones(deps, conn.id, opts.forceFields)
+  // Read-only issue history for linked issues (capped at newest 200 per issue; ETag-cached; best-effort).
+  await syncIssueHistoryForConnection(deps, conn.id).catch(() => undefined)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -776,6 +804,16 @@ export async function unlinkTask(payload: Payload, taskId: number, profileId?: n
   const item = await one(payload, COLLECTIONS.items, { id: { equals: idOf(link.remoteItem) } })
   await inTransaction(payload, async (req) => {
     await payload.delete({ collection: COLLECTIONS.links as never, id: link.id, req })
+    // Issue history is read-only cached remote data: cleared on unlink (local notes stay untouched).
+    if (item) {
+      await payload.update({
+        collection: COLLECTIONS.items as never,
+        id: item.id,
+        data: { events: null, eventsEtag: null } as never,
+        req,
+        depth: 0,
+      })
+    }
     if (task) {
       await withContext(req, profileId != null ? { ggProfileId: profileId } : {}, () =>
         writeTaskEvents(payload, req, task, [{ field: 'unlink', from: item ? { repo: item.repo, number: item.number } : null, to: null }]),
@@ -1057,6 +1095,8 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
     }
     if (fresh) await applyToLinked(payload, fresh.current, fresh.docs, at)
   }
+  // Single-comment reconcile: a 404 or 410 marks goneOnRemote: true while keeping the local note intact.
+  await reconcileCommentsForConnection(deps, conn.id)
   return { checked, missing, failed }
 }
 

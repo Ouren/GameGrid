@@ -89,6 +89,7 @@ export interface Config {
     'task-connections': TaskConnection;
     'remote-items': RemoteItem;
     'task-links': TaskLink;
+    'task-link-comments': TaskLinkComment;
     'folder-sources': FolderSource;
     assets: Asset;
     versions: Version;
@@ -127,6 +128,7 @@ export interface Config {
     'task-connections': TaskConnectionsSelect<false> | TaskConnectionsSelect<true>;
     'remote-items': RemoteItemsSelect<false> | RemoteItemsSelect<true>;
     'task-links': TaskLinksSelect<false> | TaskLinksSelect<true>;
+    'task-link-comments': TaskLinkCommentsSelect<false> | TaskLinkCommentsSelect<true>;
     'folder-sources': FolderSourcesSelect<false> | FolderSourcesSelect<true>;
     assets: AssetsSelect<false> | AssetsSelect<true>;
     versions: VersionsSelect<false> | VersionsSelect<true>;
@@ -878,6 +880,16 @@ export interface RemoteItem {
     | number
     | boolean
     | null;
+  events?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  eventsEtag?: string | null;
   missing?: boolean | null;
   lastSeenAt?: string | null;
   updatedAt: string;
@@ -956,13 +968,19 @@ export interface Task {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "folder-sources".
+ * via the `definition` "task-link-comments".
  */
-export interface FolderSource {
+export interface TaskLinkComment {
   id: number;
-  project?: (number | null) | Project;
-  name: string;
-  mappings:
+  link: number | TaskLink;
+  note?: (number | null) | Note;
+  remoteId?: string | null;
+  agreedKey?: string | null;
+  remoteAuthor?: string | null;
+  remoteCreatedAt?: string | null;
+  remoteUpdatedAt?: string | null;
+  remoteBodyMarkdown?: string | null;
+  remoteBodyDoc?:
     | {
         [k: string]: unknown;
       }
@@ -971,17 +989,12 @@ export interface FolderSource {
     | number
     | boolean
     | null;
-  caseSensitive: 'auto' | 'true' | 'false';
-  ignore?:
-    | {
-        [k: string]: unknown;
-      }
-    | unknown[]
-    | string
-    | number
-    | boolean
-    | null;
-  gitignore?: boolean | null;
+  remoteBodyTruncated?: boolean | null;
+  remoteBodyUnmappable?: boolean | null;
+  optIn?: boolean | null;
+  goneOnRemote?: boolean | null;
+  deleteOnGithub?: boolean | null;
+  unsureCreate?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1016,6 +1029,37 @@ export interface Note {
       } | null);
   profile?: (number | null) | Profile;
   deleted?: boolean | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "folder-sources".
+ */
+export interface FolderSource {
+  id: number;
+  project?: (number | null) | Project;
+  name: string;
+  mappings:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  caseSensitive: 'auto' | 'true' | 'false';
+  ignore?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  gitignore?: boolean | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1219,6 +1263,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'task-links';
         value: number | TaskLink;
+      } | null)
+    | ({
+        relationTo: 'task-link-comments';
+        value: number | TaskLinkComment;
       } | null)
     | ({
         relationTo: 'folder-sources';
@@ -1666,6 +1714,8 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   url?: T;
   remoteUpdatedAt?: T;
   pullStateCache?: T;
+  events?: T;
+  eventsEtag?: T;
   missing?: T;
   lastSeenAt?: T;
   updatedAt?: T;
@@ -1687,6 +1737,29 @@ export interface TaskLinksSelect<T extends boolean = true> {
   errorKind?: T;
   lastErrorAt?: T;
   errorCount?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "task-link-comments_select".
+ */
+export interface TaskLinkCommentsSelect<T extends boolean = true> {
+  link?: T;
+  note?: T;
+  remoteId?: T;
+  agreedKey?: T;
+  remoteAuthor?: T;
+  remoteCreatedAt?: T;
+  remoteUpdatedAt?: T;
+  remoteBodyMarkdown?: T;
+  remoteBodyDoc?: T;
+  remoteBodyTruncated?: T;
+  remoteBodyUnmappable?: T;
+  optIn?: T;
+  goneOnRemote?: T;
+  deleteOnGithub?: T;
+  unsureCreate?: T;
   updatedAt?: T;
   createdAt?: T;
 }

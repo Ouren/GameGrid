@@ -18,8 +18,8 @@ import { z } from 'zod'
 
 import { GitHubError } from '../github/types'
 import { cleanOneLine } from '../tasks/remoteText'
-import { envelope, envelopeHash, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
-import type { Applied, GitHubWriterLike, Held, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
+import { envelope, envelopeHash, matchesCommentSnapshot, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
+import type { Applied, CommentSnapshot, GitHubWriterLike, Held, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
 import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValuesDetailed, planFields } from '../github/issueFields'
 import type { FieldChange, FieldDef, FieldPlan, FieldScalar, FieldSet } from '../github/issueFields'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type WriterSession } from './githubBroker'
@@ -70,8 +70,8 @@ export interface WriteView {
   args: Record<string, unknown>
   /** null for a create. */
   issue: { number: number; title: string; state: 'open' | 'closed' } | null
-  /** The field being replaced, as GitHub holds it now; null for a create. */
-  current: IssueSnapshot | null
+  /** The field or comment being replaced/deleted, as GitHub holds it now; null for a create. */
+  current: IssueSnapshot | CommentSnapshot | null
   /** An existing issue GameGrid has not written to or created before. */
   newToGameGrid: boolean
   /** Labels the repo doesn't have: the add creates them. */
@@ -161,14 +161,18 @@ interface Route {
 }
 
 const ISSUE = '/repos/{owner}/{repo}/issues/{number}'
+const ISSUE_COMMENT = '/repos/{owner}/{repo}/issues/comments/{commentId}'
 
 const ROUTES: Record<WriteOp, Route> = {
   'issue.create': { method: 'POST', path: '/repos/{owner}/{repo}/issues', body: (a) => ({ title: a.title, body: a.body, labels: a.labels, assignees: a.assignees }) },
   // Its calls are listed by callsFor(), one by one.
   'issue.update': { method: 'PATCH', path: ISSUE },
+  'comment.create': { method: 'POST', path: `${ISSUE}/comments`, body: (a) => ({ body: a.body }) },
+  'comment.update': { method: 'PATCH', path: ISSUE_COMMENT, body: (a) => ({ body: a.body }) },
+  'comment.delete': { method: 'DELETE', path: ISSUE_COMMENT },
 }
 
-const argsOf = (req: WriteRequest) => req.args as unknown as Args & { repoId: number; number?: number }
+const argsOf = (req: WriteRequest) => req.args as unknown as Args & { repoId: number; number?: number; commentId?: number }
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 /** One GitHub call of a write. Fields are picked by name: only what the operation is for is ever sent. */
@@ -207,11 +211,12 @@ function callsFor(req: WriteRequest, plan?: FieldPlan): Call[] {
     // A create carries its field values in the same call (GitHub drops them silently when the owner has no issue fields: main reads them back).
     const withFields = req.op === 'issue.create' && plan?.put
     const withStatus = req.op === 'issue.create' && a.status !== undefined
+    const hasBody = Boolean(route.body || withFields || withStatus)
     const first: Call = {
       method: route.method,
       path: route.path,
       label: String(a.label ?? ''),
-      body: { ...route.body?.(a), ...(withFields ? { issue_field_values: plan.put } : {}), ...(withStatus ? { status: a.status } : {}) },
+      ...(hasBody ? { body: { ...route.body?.(a), ...(withFields ? { issue_field_values: plan.put } : {}), ...(withStatus ? { status: a.status } : {}) } } : {}),
       // Issue fields and statuses are on API version 2026-03-10.
       ...(withFields || withStatus ? { version: ISSUE_FIELDS_API_VERSION } : {}),
     }
@@ -282,6 +287,25 @@ const issueSchema = z.object({
 })
 type Repo = z.infer<typeof repoSchema>
 type Issue = z.infer<typeof issueSchema>
+
+const commentSchema = z.object({
+  id: z.number().int().positive(),
+  body: z.string().nullable().optional(),
+  user: z.object({ id: z.number().int().optional(), login: z.string() }).nullable().optional(),
+  created_at: z.string().optional(),
+  updated_at: z.string().optional(),
+  issue_url: z.string().optional(),
+})
+type Comment = z.infer<typeof commentSchema>
+
+const appliedFromComment = (c: Comment, number?: number): Applied => ({
+  ...(number !== undefined ? { number } : {}),
+  commentId: c.id,
+  commentBody: c.body ?? '',
+  commentAuthor: c.user?.login ?? '',
+  ...(c.created_at ? { commentCreatedAt: c.created_at } : {}),
+  ...(c.updated_at ? { commentUpdatedAt: c.updated_at } : {}),
+})
 
 const userSchema = z.object({ id: z.number().int(), login: z.string().min(1).max(100) })
 const installationsSchema = z.object({
@@ -524,6 +548,13 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     return issue.data
   }
 
+  async function readComment(accountId: string, token: string, fullName: string, id: number): Promise<Comment> {
+    const res = await get(accountId, token, ISSUE_COMMENT, { ...repoValues(fullName), commentId: id })
+    const comment = commentSchema.safeParse(res.json)
+    if (!comment.success || comment.data.id !== id) throw readFailure(res.status, 'not-found')
+    return comment.data
+  }
+
   /** Whether every wanted name is, exactly, in one of the repo's lists. */
   async function listHas(accountId: string, token: string, fullName: string, list: 'labels' | 'assignees', wantedNames: string[]): Promise<boolean> {
     const missing = new Set(wantedNames)
@@ -671,7 +702,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       throw stop('no-grant')
     }
     const issue = a.number === undefined ? null : await readIssue(accountId, token, repo.full_name, a.number)
-    let current: IssueSnapshot | null
+    let current: IssueSnapshot | CommentSnapshot | null
     let milestoneTitle: string | undefined
     // Issue Field values: main reads the owner's definitions and the issue's values, and checks every id, option and kind.
     let plan: FieldPlan | undefined
@@ -690,14 +721,21 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       current = snapshotOf(u, issue!, fieldValues)
       if (!matchesSnapshot(u, (req.expected as { snapshot: IssueSnapshot }).snapshot, current)) throw new Stop({ kind: 'conflict', current })
       if (typeof u.milestone === 'number') milestoneTitle = await milestoneTitleOf(accountId, token, repo.full_name, u.milestone)
+    } else if (op === 'comment.update' || op === 'comment.delete') {
+      const comment = await readComment(accountId, token, repo.full_name, a.commentId as number)
+      if (comment.issue_url && !comment.issue_url.endsWith(`/issues/${a.number}`)) throw stop('invalid')
+      if (!comment.user || (comment.user.id !== undefined && comment.user.id !== auth.userId)) throw stop('no-permission')
+      const commentSnap: CommentSnapshot = { body: comment.body ?? '' }
+      current = commentSnap
+      if (!matchesCommentSnapshot((req.expected as { comment: CommentSnapshot }).comment, commentSnap)) throw new Stop({ kind: 'conflict', current: commentSnap })
     } else {
-      current = null // a create writes no existing field (the parser already requires expected null)
+      current = null // a create writes no existing field or comment (the parser already requires expected null)
     }
-    const people = op === 'issue.create' ? (a.assignees as string[]) : (a.assigneesAdd as string[])
+    const people = op === 'issue.create' ? (a.assignees as string[]) : op === 'issue.update' ? (a.assigneesAdd as string[]) : []
     if (people.length && !(await listHas(accountId, token, repo.full_name, 'assignees', people))) throw stop('invalid')
     // A create or an update may create labels: the window says which are new.
     let newLabels: string[] = []
-    const labelNames = op === 'issue.create' ? (a.labels as string[]) : (a.labelsAdd as string[])
+    const labelNames = op === 'issue.create' ? (a.labels as string[]) : op === 'issue.update' ? (a.labelsAdd as string[]) : []
     if (labelNames.length) newLabels = await missingLabels(accountId, token, repo.full_name, labelNames)
     if (op === 'issue.update' && callsFor(req, plan).length === 0) {
       diagnose('nothing to send: the update holds no change')
@@ -770,10 +808,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     })
   }
 
-  /** Main's read of the field after an answer was lost, if it can make one. */
+  /** Main's read of the field or comment after an answer was lost, if it can make one. */
   async function afterLost(req: WriteRequest, auth: Auth, fullName: string): Promise<WriteOutcome> {
-    const { number } = argsOf(req)
+    const { number, commentId } = argsOf(req)
     try {
+      if ((req.op === 'comment.update' || req.op === 'comment.delete') && commentId !== undefined && auth.session.sameSignIn()) {
+        const c = await readComment(req.accountId, auth.session.accessToken, fullName, commentId)
+        return { kind: 'unknown', current: { body: c.body ?? '' } }
+      }
       if (number !== undefined && auth.session.sameSignIn()) {
         const issue = await readIssue(req.accountId, auth.session.accessToken, fullName, number)
         const values = (req.args as { fields?: unknown[] }).fields?.length ? await readFieldValues(req.accountId, auth.session.accessToken, fullName, number).catch(() => undefined) : undefined
@@ -787,8 +829,23 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
   /** What GitHub holds after a 2xx. Never turns a sent write into anything else. */
   async function readBack(req: WriteRequest, auth: Auth, fullName: string, text: string | undefined): Promise<Applied> {
+    const a = argsOf(req)
+    if (req.op === 'comment.delete') {
+      return { number: a.number, commentId: a.commentId, deleted: true }
+    }
+    if (req.op === 'comment.create' || req.op === 'comment.update') {
+      const parsed = commentSchema.safeParse(parseJson(text))
+      const cid = a.commentId ?? (parsed.success ? parsed.data.id : undefined)
+      if (cid === undefined) return { number: a.number, unverified: true }
+      try {
+        if (auth.session.sameSignIn()) return appliedFromComment(await readComment(req.accountId, auth.session.accessToken, fullName, cid), a.number)
+      } catch {
+        // fall back to the write's own answer
+      }
+      return parsed.success && parsed.data.id === cid ? { ...appliedFromComment(parsed.data, a.number), unverified: true } : { number: a.number, commentId: cid, unverified: true }
+    }
     const parsed = issueSchema.safeParse(parseJson(text))
-    const number = argsOf(req).number ?? (parsed.success ? parsed.data.number : undefined)
+    const number = a.number ?? (parsed.success ? parsed.data.number : undefined)
     if (number === undefined) return { unverified: true }
     try {
       if (auth.session.sameSignIn()) return appliedFrom(await readIssue(req.accountId, auth.session.accessToken, fullName, number))
@@ -800,11 +857,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
   /** A refusal is classified by reading, never assumed. */
   async function classify(req: WriteRequest, auth: Auth, fullName: string): Promise<WriteOutcome> {
-    const { number } = argsOf(req)
+    const { number, commentId } = argsOf(req)
     try {
       if (number !== undefined && auth.session.sameSignIn()) {
         const issue = await readIssue(req.accountId, auth.session.accessToken, fullName, number)
         if (issue.locked) return notSent('locked')
+      }
+      if ((req.op === 'comment.update' || req.op === 'comment.delete') && commentId !== undefined && auth.session.sameSignIn()) {
+        await readComment(req.accountId, auth.session.accessToken, fullName, commentId)
       }
     } catch (e) {
       if (e instanceof Stop && e.outcome.kind === 'not_sent' && e.outcome.reason === 'not-found') return e.outcome
@@ -813,7 +873,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   /** The status decides once headers are in. */
-  async function answered(req: WriteRequest, auth: Auth, fullName: string, before: IssueSnapshot | null, res: { status: number; headers: Headers; text: string | undefined }): Promise<WriteOutcome> {
+  async function answered(req: WriteRequest, auth: Auth, fullName: string, before: IssueSnapshot | CommentSnapshot | null, res: { status: number; headers: Headers; text: string | undefined }): Promise<WriteOutcome> {
     const { status } = res
     if (status >= 200 && status < 300) return { kind: 'sent', applied: await readBack(req, auth, fullName, res.text), before }
     if (status >= 300 && status < 400) return notSent('moved')
@@ -841,7 +901,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     const planned = calls.map((c) => ({
       c,
       // A create's field calls name the new issue, known from the first answer.
-      url: c.afterCreate ? undefined : fillRoute(c.path, { ...repoValues(repo.full_name), number: a.number ?? '', label: c.label ?? '' }),
+      url: c.afterCreate ? undefined : fillRoute(c.path, { ...repoValues(repo.full_name), number: a.number ?? '', commentId: a.commentId ?? '', label: c.label ?? '' }),
       body: c.body ? JSON.stringify(c.body) : undefined,
     }))
     try {

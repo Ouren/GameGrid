@@ -18,6 +18,7 @@ import { inTransaction } from '../../model/tx'
 import { baseOf, contextFor, isBlockedLabel, isCustom, optionsOf, resolveField, shownLocal, shownRemote, statusRead, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
 import { idOf } from '../validate'
 import { COLLECTIONS, linkCreated, markMissing, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type ConnectionRepo, type PendingCreate } from './engine'
+import { historyEventsOf, planCommentsForTask, sendCommentsForTask, syncIssueComments } from './comments'
 import { enqueueResend, pendingSendsOf, setPendingSends, snapshotForItem } from './resendQueue'
 import { changesFor, planCreate, planLinked, sendVerdict, type CreatePlan, type Edits, type Held, type LinkedInput, type RepoMilestones } from './sendPlan'
 import type { SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
@@ -389,7 +390,13 @@ async function planWith(input: LinkedInput, milestones: () => Promise<RepoMilest
 }
 
 /** The page's view of a task's fields against its issue, and whether Send can go: the Send plan, shown. */
-export async function syncView(payload: Payload, writer: TaskWriter | undefined, link: Doc, item: Doc): Promise<TaskSyncView> {
+export async function syncView(
+  payload: Payload,
+  writer: TaskWriter | undefined,
+  link: Doc,
+  item: Doc,
+  opts: { signedInLogin?: string | null; actingProfileId?: number | null } = {},
+): Promise<TaskSyncView> {
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: idOf(link.connection) } })
   const task = await one(payload, 'tasks', { id: { equals: idOf(link.task) } })
   const kind = typeof conn?.provider === 'string' && conn.provider ? conn.provider : 'unknown'
@@ -432,6 +439,14 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
   const why = unavailable ? ('not-found' as const) : sendVerdict(can.edits, !!repo && !repo.noGrant, item)
   const lastError = String(conn.lastError ?? '')
   const queuedResend = pendingSendsOf(conn).some((p) => p.task === task.id)
+  const history = historyEventsOf(item)
+  const commentPlan =
+    desc.capabilities.comments && item.kind === 'issue'
+      ? await planCommentsForTask(payload, conn, link, task.id, {
+          signedInLogin: opts.signedInLogin,
+          actingProfileId: opts.actingProfileId,
+        })
+      : null
   return {
     tracker,
     lastRead: (link.lastSyncedAt as string | null) ?? null,
@@ -443,6 +458,14 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
     conflicts: plan.conflicts,
     canSend: why ? { ok: false, why } : { ok: true },
     ...(queuedResend ? { queuedResend: true } : {}),
+    ...(commentPlan
+      ? {
+          comments: commentPlan.items,
+          pendingComments: commentPlan.pendingCount,
+          heldComments: commentPlan.heldCount,
+        }
+      : {}),
+    ...(history.length ? { history } : {}),
   }
 }
 
@@ -574,6 +597,18 @@ export async function sendTask(
   if (!fresh || !link || !task || !liveConn) return { kind: 'not-sent', reason: 'not-found', held: [] }
 
   const ctx = await contextFor(payload, undefined, liveConn, task)
+  // Sync issue comments before planning so remote edits / conflicts are seen before sending.
+  if (fresh.kind === 'issue' && provider.issueComments) {
+    await syncIssueComments({ payload, provider }, liveConn, repo, number, 'user').catch(() => undefined)
+  }
+  const signedInAccount = deps.accounts ? (await deps.accounts().catch(() => [])).find((a) => a.accountId === accountId) : undefined
+  const signedInLogin = signedInAccount?.login || null
+  const commentPlan =
+    fresh.kind === 'issue'
+      ? await planCommentsForTask(payload, liveConn, link, taskId, { signedInLogin, actingProfileId: opts.profileId ?? null })
+      : null
+  const hasPendingComments = (commentPlan?.pendingCount ?? 0) > 0
+
   // The same plan the page showed, on the fresh read. A milestone not known to be the repository's is
   // looked up in its list; one that can't be read stays here (only-here), as when it lacks the title.
   const { plan, input } = await planWith({ base: baseOf(link), task, item: fresh, ctx, caps: { customFields: writer.customFields, milestones: null } }, async () => {
@@ -586,12 +621,42 @@ export async function sendTask(
   /** Sent in part (a status whose step didn't go): kept unsent afterwards, never settled. */
   const partly: SyncField[] = []
   const changes = changesFor(plan, input, raw)
-  if (!sending.length) return { kind: held.some((h) => h.why === 'conflict') ? 'conflict' : 'nothing', held }
-
   const target = { accountId, repo, repoId: where.repo.repoId, number }
+
+  const runComments = async () =>
+    hasPendingComments
+      ? sendCommentsForTask({ payload, writer }, liveConn, link, target, taskId, {
+          signedInLogin,
+          actingProfileId: opts.profileId ?? null,
+        })
+      : undefined
+
+  if (!sending.length && !hasPendingComments) {
+    const hasCommentConflict = commentPlan?.items.some((c) => c.state === 'conflict') ?? false
+    return { kind: held.some((h) => h.why === 'conflict') || hasCommentConflict ? 'conflict' : 'nothing', held }
+  }
+
+  if (!sending.length) {
+    const comments = await runComments()
+    const totalDone = (comments?.created ?? 0) + (comments?.updated ?? 0) + (comments?.deleted ?? 0)
+    if (totalDone > 0) {
+      await setPendingSends(payload, conn.id, (list) => list.filter((e) => e.task !== taskId)).catch(() => undefined)
+      return { kind: 'sent', sent: [], held, ...(comments ? { comments } : {}) }
+    }
+    if (comments?.stoppedReason) {
+      if (comments.stoppedReason === 'offline' && !opts.skipOfflineEnqueue) {
+        await enqueueResend(conn.id, taskId, snapshotForItem(fresh), { payload, profileId: opts.profileId ?? null, now: deps.now }).catch(() => undefined)
+      }
+      return { kind: 'not-sent', reason: comments.stoppedReason, ...(comments.retryAt ? { retryAt: comments.retryAt } : {}), held, comments }
+    }
+    if (comments && comments.conflicts > 0) return { kind: 'conflict', held, comments }
+    if (comments && comments.unsure > 0) return { kind: 'unknown', held, comments }
+    return { kind: 'nothing', held, ...(comments ? { comments } : {}) }
+  }
+
   const outcome = await writer.send(target, changes, raw, held)
   switch (outcome.kind) {
-    case 'saved':
+    case 'saved': {
       for (const f of sending) await logSent(payload, taskId, `remote:${f}`, { value: shownRemote(f, fresh, ctx) }, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)
       // The task follows what the tracker holds now.
       // A step is never settled: one the tracker ignored or refused stays the task's, unsent.
@@ -601,7 +666,9 @@ export async function sendTask(
       }
       await refresh(deps, conn.id, repo, number, { settle: sending.filter((f) => !partly.includes(f) && !(f === 'status' && changes.step)), keepUnsent: partly })
       await setPendingSends(payload, conn.id, (list) => list.filter((e) => e.task !== taskId)).catch(() => undefined)
-      return { kind: 'sent', sent: sending, held }
+      const comments = await runComments()
+      return { kind: 'sent', sent: sending, held, ...(comments ? { comments } : {}) }
+    }
     case 'conflict':
       await refresh(deps, conn.id, repo, number)
       return { kind: 'conflict', held }

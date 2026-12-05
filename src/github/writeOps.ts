@@ -34,6 +34,7 @@ const login = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,3
 const label = oneLine(50).refine((s) => s !== '.' && s !== '..', 'not a label name')
 const repoId = z.number().int().positive()
 const issueNumber = z.number().int().positive()
+const commentId = z.number().int().positive()
 /**
  * Issue Field values (GitHub Issue Fields, defined on the repository's owner): the field's id, and a
  * value: text, a number, a date `YYYY-MM-DD`, or a single-select option's name; null clears it. Main
@@ -100,6 +101,9 @@ export const WRITE_ARGS = {
         a.labelsAdd.length + a.labelsRemove.length + a.assigneesAdd.length + a.assigneesRemove.length + (a.fields?.length ?? 0) > 0,
       'an update changes something',
     ),
+  'comment.create': z.object({ repoId, number: issueNumber, body: text(65_536, 1) }).strict(),
+  'comment.update': z.object({ repoId, number: issueNumber, commentId, body: text(65_536, 1) }).strict(),
+  'comment.delete': z.object({ repoId, number: issueNumber, commentId }).strict(),
 } as const
 
 export type WriteOp = keyof typeof WRITE_ARGS
@@ -144,6 +148,23 @@ export const ISSUE_SNAPSHOT = z
       .strict(),
   })
   .strict()
+
+export interface CommentSnapshot {
+  body: string
+}
+export const COMMENT_SNAPSHOT = z
+  .object({
+    comment: z
+      .object({
+        body: rawText(262_144),
+      })
+      .strict(),
+  })
+  .strict()
+
+export function matchesCommentSnapshot(expected: CommentSnapshot, current: CommentSnapshot): boolean {
+  return expected.body === current.body
+}
 
 /** The fields an update changes, as IssueSnapshot keys. */
 export function updatedFields(a: WriteArgs<'issue.update'>): (keyof IssueSnapshot)[] {
@@ -216,7 +237,7 @@ export interface WriteRequest<O extends WriteOp = WriteOp> {
    * edited from. Main answers `conflict` when its own read differs (matchesSnapshot). Outside the envelope hash: it can only make main
    * stricter.
    */
-  expected: { snapshot: IssueSnapshot } | null
+  expected: { snapshot: IssueSnapshot } | { comment: CommentSnapshot } | null
   /** What this Send leaves out, for the window's one line. Never enables or blocks anything; outside the envelope hash. */
   held?: Held[]
 }
@@ -224,7 +245,13 @@ export interface WriteRequest<O extends WriteOp = WriteOp> {
 /** Validates a request from the server; throws on anything outside the closed set. */
 export function parseWriteRequest(raw: unknown): WriteRequest {
   const r = z
-    .object({ accountId: z.string().min(1).max(100), op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]), args: z.unknown(), expected: ISSUE_SNAPSHOT.nullable(), held: HELD.optional() })
+    .object({
+      accountId: z.string().min(1).max(100),
+      op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]),
+      args: z.unknown(),
+      expected: z.union([ISSUE_SNAPSHOT, COMMENT_SNAPSHOT]).nullable(),
+      held: HELD.optional(),
+    })
     .strict()
     .parse(raw)
   if (r.op === 'issue.update') {
@@ -233,7 +260,13 @@ export function parseWriteRequest(raw: unknown): WriteRequest {
     if (!snap || updatedFields(args).some((f) => !(f in snap))) throw new Error('expected must be { snapshot } with every field issue.update changes')
     return { ...r, args } as WriteRequest
   }
-  if (r.expected !== null) throw new Error('expected must be null for issue.create')
+  if (r.op === 'comment.update' || r.op === 'comment.delete') {
+    const args = WRITE_ARGS[r.op].parse(r.args)
+    const comment = r.expected && 'comment' in r.expected ? r.expected.comment : null
+    if (!comment) throw new Error(`expected must be { comment } for ${r.op}`)
+    return { ...r, args } as WriteRequest
+  }
+  if (r.expected !== null) throw new Error(`expected must be null for ${r.op}`)
   return { ...r, args: WRITE_ARGS[r.op].parse(r.args) } as WriteRequest
 }
 
@@ -282,6 +315,13 @@ export interface Applied {
   status?: string | null
   /** A status was asked for and GitHub didn't take it (ignored or refused): everything else was sent. */
   statusUnsent?: boolean
+  /** Comment write read-back fields. */
+  commentId?: number
+  commentBody?: string
+  commentAuthor?: string
+  commentCreatedAt?: string
+  commentUpdatedAt?: string
+  deleted?: boolean
 }
 
 /** Why nothing was sent: one closed list (§4). */
@@ -308,13 +348,13 @@ export type NotSentReason = (typeof NOT_SENT_REASONS)[number]
 
 export type WriteOutcome =
   /** Sent. `before`: main's read just before the write, the value it replaced (null for a create). */
-  | { kind: 'sent'; applied: Applied; before: IssueSnapshot | null }
-  /** Main's read differs from `expected`, before the window or at the last read before the fetch. Nothing sent. An update's is a snapshot. */
-  | { kind: 'conflict'; current: IssueSnapshot }
+  | { kind: 'sent'; applied: Applied; before: IssueSnapshot | CommentSnapshot | null }
+  /** Main's read differs from `expected`, before the window or at the last read before the fetch. Nothing sent. */
+  | { kind: 'conflict'; current: IssueSnapshot | CommentSnapshot }
   /** Nothing sent. `retryAt` (at most 1 hour ahead) with 'rate-limited' only. */
   | { kind: 'not_sent'; reason: NotSentReason; retryAt?: string }
   /** The answer was lost: it may or may not have been written. `current` is main's read after it, if it could make one. Never resent by itself. */
-  | { kind: 'unknown'; current?: IssueSnapshot }
+  | { kind: 'unknown'; current?: IssueSnapshot | CommentSnapshot }
 
 /** Whether main may write to a repo, and why not (for the page to say). Read only. */
 export interface WriteState {

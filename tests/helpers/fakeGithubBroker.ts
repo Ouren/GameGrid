@@ -32,6 +32,35 @@ export interface MockIssue {
   updated_at: string
   /** 'gone' answers 410, 'moved' answers 301 for this issue. */
   fate?: 'gone' | 'moved'
+  /** Optional read-only issue history events for GET /repos/:owner/:repo/issues/:n/events. */
+  events?: MockIssueEvent[]
+}
+
+export interface MockComment {
+  id: number
+  issueNumber: number
+  body: string
+  author: string | null
+  created_at: string
+  updated_at: string
+  /** True when the comment lives on a pull request (excluded by issue comments sync). */
+  pull?: boolean
+  /** 'gone' answers 410, 'not_found' answers 404 on single-comment GET. */
+  fate?: 'gone' | 'not_found'
+}
+
+export interface MockIssueEvent {
+  id: number | string
+  event: string
+  actor?: string | null
+  created_at: string
+  label?: { name: string } | null
+  assignee?: { login: string } | null
+  milestone?: { title: string } | null
+  rename?: { from: string; to: string } | null
+  lock_reason?: string | null
+  state_reason?: string | null
+  commit_id?: string | null
 }
 
 export interface MockRepo {
@@ -60,6 +89,8 @@ export interface MockRepo {
   fieldsIgnored?: boolean
   /** For the fake writer: issue numbers whose conversation is locked. */
   locked?: number[]
+  /** Issue and PR comments in this repository. */
+  comments?: MockComment[]
 }
 
 const API = 'https://api.github.com'
@@ -153,6 +184,35 @@ export class FakeGithubBroker implements GithubBrokerLike {
     }
   }
 
+  private commentJson(repo: MockRepo, c: MockComment) {
+    const isPull = c.pull ?? repo.issues.find((i) => i.number === c.issueNumber)?.pull === true
+    return {
+      id: c.id,
+      body: c.body,
+      user: c.author ? { login: c.author } : null,
+      issue_url: `${API}/repos/${repo.fullName}/issues/${c.issueNumber}`,
+      html_url: `https://github.com/${repo.fullName}/${isPull ? 'pull' : 'issues'}/${c.issueNumber}#issuecomment-${c.id}`,
+      created_at: c.created_at,
+      updated_at: c.updated_at,
+    }
+  }
+
+  private eventJson(e: MockIssueEvent) {
+    return {
+      id: e.id,
+      event: e.event,
+      actor: e.actor ? { login: e.actor } : null,
+      created_at: e.created_at,
+      ...(e.label !== undefined ? { label: e.label } : {}),
+      ...(e.assignee !== undefined ? { assignee: e.assignee } : {}),
+      ...(e.milestone !== undefined ? { milestone: e.milestone } : {}),
+      ...(e.rename !== undefined ? { rename: e.rename } : {}),
+      ...(e.lock_reason !== undefined ? { lock_reason: e.lock_reason } : {}),
+      ...(e.state_reason !== undefined ? { state_reason: e.state_reason } : {}),
+      ...(e.commit_id !== undefined ? { commit_id: e.commit_id } : {}),
+    }
+  }
+
   /** The signed-in person's Issue Field definitions (GET /user/issue-fields); null answers 404. */
   issueFields: { id: number; name: string; data_type: 'text' | 'date' | 'single_select' | 'multi_select' | 'number'; options?: { id: number; name: string }[] }[] | null = null
 
@@ -219,6 +279,43 @@ export class FakeGithubBroker implements GithubBrokerLike {
       const pr = repo.issues.find((i) => i.pull && (i.headSha ?? '0123456789abcdef0123456789abcdef01234567').toLowerCase() === sha)
       if (!pr) return this.status(404)
       return this.ok({ total_count: (pr.checkRuns ?? []).length, check_runs: pr.checkRuns ?? [] })
+    }
+    if (rest === '/issues/comments') {
+      const since = url.searchParams.get('since')
+      const list = (repo.comments ?? [])
+        .filter((c) => !c.fate && (!since || c.updated_at >= since))
+        .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id - b.id)
+        .map((c) => this.commentJson(repo, c))
+      const base = r.path.replace(/[?&]page=\d+/, '')
+      return this.page(r.path, list, JSON.stringify([base, list]), r.etag)
+    }
+    const singleComment = /^\/issues\/comments\/(\d+)$/.exec(rest)
+    if (singleComment) {
+      const cid = Number(singleComment[1])
+      const c = (repo.comments ?? []).find((x) => x.id === cid)
+      if (!c || c.fate === 'not_found') return this.status(404)
+      if (c.fate === 'gone') return this.status(410)
+      return this.ok(this.commentJson(repo, c))
+    }
+    const issueCommentsMatch = /^\/issues\/(\d+)\/comments$/.exec(rest)
+    if (issueCommentsMatch) {
+      const num = Number(issueCommentsMatch[1])
+      const issue = repo.issues.find((i) => i.number === num)
+      if (!issue || issue.fate === 'gone') return this.status(404)
+      const list = (repo.comments ?? [])
+        .filter((c) => c.issueNumber === num && !c.fate)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id)
+        .map((c) => this.commentJson(repo, c))
+      return this.page(r.path, list)
+    }
+    const issueEventsMatch = /^\/issues\/(\d+)\/events$/.exec(rest)
+    if (issueEventsMatch) {
+      const num = Number(issueEventsMatch[1])
+      const issue = repo.issues.find((i) => i.number === num)
+      if (!issue || issue.fate === 'gone') return this.status(404)
+      const list = (issue.events ?? []).map((e) => this.eventJson(e))
+      const base = r.path.replace(/[?&]page=\d+/, '')
+      return this.page(r.path, list, JSON.stringify([base, list]), r.etag)
     }
     if (rest === '/issues') {
       const since = url.searchParams.get('since')

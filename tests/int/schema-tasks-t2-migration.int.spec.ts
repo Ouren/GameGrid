@@ -20,6 +20,7 @@ import { down as stepsDown, up as stepsUp } from '@/migrations/20261202_150000_t
 import { down as milestonesDown, up as milestonesUp } from '@/migrations/20261202_160000_milestone_remote'
 import { down as trackerSeamDown, up as trackerSeamUp } from '@/migrations/20261204_150000_tracker_seam'
 import { down as githubDepthDown, up as githubDepthUp } from '@/migrations/20261205_150000_github_depth'
+import { down as commentsHistoryDown, up as commentsHistoryUp } from '@/migrations/20261205_220000_github_comments_history'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -80,14 +81,14 @@ describe('the tasks_t2 migration', () => {
   }, 60_000)
 
   it('is read-only over REST', async () => {
-    for (const slug of ['task-connections', 'remote-items', 'task-links'] as const) {
+    for (const slug of ['task-connections', 'remote-items', 'task-links', 'task-link-comments'] as const) {
       const { access } = payload.collections[slug as keyof typeof payload.collections].config
       for (const op of ['create', 'update', 'delete'] as const) expect(await access[op]({} as never), `${slug} ${op}`).toBe(false)
     }
   })
 
   it('says the same about every foreign key in the newest snapshot, the schema and the database', async () => {
-    const mine = ['task_connections', 'remote_items', 'task_links', 'task_events', 'tasks', 'notes']
+    const mine = ['task_connections', 'remote_items', 'task_links', 'task_link_comments', 'task_events', 'tasks', 'notes']
     type Snapshot = { tables: Record<string, { foreignKeys: Record<string, { columnsFrom: string[]; tableTo: string; onDelete?: string }> }> }
     const line = (table: string, column: string, target: string, onDelete = 'no action') => `${table}.${column} -> ${target} ${onDelete.toLowerCase()}`
     const ofSnapshot = (s: Snapshot) => mine.flatMap((t) => Object.values(s.tables[t]!.foreignKeys).map((k) => line(t, k.columnsFrom.join(), k.tableTo, k.onDelete))).sort()
@@ -113,13 +114,13 @@ describe('the tasks_t2 migration', () => {
     expect(real).toContain('notes.profile_id -> profiles no action')
     expect(ofSnapshot(snapshot)).toEqual(declared)
     expect(ofSnapshot(live)).toEqual(declared)
-    expect(real.filter((k) => k.endsWith(' cascade') && /^(task_connections|remote_items|task_links)\./.test(k)).map((k) => k.split(' ')[0]).sort()).toEqual(
+    expect(real.filter((k) => k.endsWith(' cascade') && /^(task_connections|remote_items|task_links|task_link_comments)\./.test(k)).map((k) => k.split(' ')[0]).sort()).toEqual(
       TASK_SYNC_CASCADES.map(([table, column]) => `${table}.${column}`).sort(),
     )
     expect(real.filter((k) => /^(tasks|notes|task_events)\./.test(k) && k.endsWith(' cascade'))).toEqual([])
     // And what `migrate:create` would write now touches none of these tables.
     const next = await kit.generateMigration(snapshot, live)
-    expect(next.filter((statement) => /task_connections|remote_items|task_links|task_events/.test(statement))).toEqual([])
+    expect(next.filter((statement) => /task_connections|remote_items|task_links|task_link_comments|task_events/.test(statement))).toEqual([])
   }, 60_000)
 
   it('stops start-up when a key it should make cascade is not there', () => {
@@ -141,17 +142,19 @@ describe('the tasks_t2 migration', () => {
   })
 
   it('cascades only into the connection, mirror and link tables', async () => {
-    const mine = ['task_connections', 'remote_items', 'task_links']
+    const mine = ['task_connections', 'remote_items', 'task_links', 'task_link_comments']
     const keys = await db().all<{ child: string; parent: string; col: string; onDelete: string }>(
       sql`SELECT m.name AS child, f."table" AS parent, f."from" AS col, f.on_delete AS onDelete FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table'`,
     )
     // Every foreign key into or out of the new tables, apart from Payload's own lock bookkeeping.
     const touching = keys.filter((k) => (mine.includes(k.child) || mine.includes(k.parent)) && k.child !== 'payload_locked_documents_rels')
     expect(touching.map((k) => `${k.parent} -> ${k.child}.${k.col} ${k.onDelete}`).sort()).toEqual([
+      'notes -> task_link_comments.note_id SET NULL',
       'projects -> task_connections.project_id CASCADE',
       'remote_items -> task_links.remote_item_id CASCADE',
       'task_connections -> remote_items.connection_id CASCADE',
       'task_connections -> task_links.connection_id CASCADE',
+      'task_links -> task_link_comments.link_id CASCADE',
       'tasks -> task_links.task_id CASCADE',
     ])
     expect(keys.filter((k) => k.child === 'payload_locked_documents_rels' && mine.includes(k.parent)).map((k) => k.onDelete)).not.toContain('CASCADE')
@@ -199,6 +202,7 @@ describe('the tasks_t2 migration', () => {
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
     // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(commentsHistoryDown)
     await migrate(githubDepthDown)
     await migrate(trackerSeamDown)
     await migrate(milestonesDown)
@@ -225,14 +229,17 @@ describe('the tasks_t2 migration', () => {
       found: await db().all(sql`SELECT rowid FROM tasks_fts WHERE tasks_fts MATCH 'zeppelin'`),
     })
     const atT1 = async () => {
-      for (const absent of ['task_connections', 'remote_items', 'task_links']) expect(await tables()).not.toContain(absent)
+      for (const absent of ['task_connections', 'remote_items', 'task_links', 'task_link_comments']) expect(await tables()).not.toContain(absent)
       expect(await columns('task_events')).not.toContain('source')
       expect(await columns('payload_locked_documents_rels')).not.toContain('task_links_id')
+      expect(await columns('payload_locked_documents_rels')).not.toContain('task_link_comments_id')
       expect(await db().all(sql`PRAGMA foreign_key_check`)).toEqual([])
     }
     const atT2 = async () => {
-      for (const present of ['task_connections', 'remote_items', 'task_links']) expect(await tables()).toContain(present)
+      for (const present of ['task_connections', 'remote_items', 'task_links', 'task_link_comments']) expect(await tables()).toContain(present)
       expect(await columns('remote_items')).toContain('body_doc')
+      expect(await columns('remote_items')).toContain('events')
+      expect(await columns('remote_items')).toContain('events_etag')
       for (const c of ['error_kind', 'last_error_at', 'error_count']) expect(await columns('task_links')).toContain(c)
       expect(await db().all(sql`SELECT DISTINCT source FROM task_events`)).toEqual([{ source: 'local' }])
       expect(await db().all(sql`PRAGMA foreign_key_check`)).toEqual([])
@@ -244,8 +251,8 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp, stepsUp, milestonesUp, trackerSeamUp, githubDepthUp]
-    const allDown = [githubDepthDown, trackerSeamDown, milestonesDown, stepsDown, hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
+    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp, stepsUp, milestonesUp, trackerSeamUp, githubDepthUp, commentsHistoryUp]
+    const allDown = [commentsHistoryDown, githubDepthDown, trackerSeamDown, milestonesDown, stepsDown, hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
     for (const [steps, check] of [[allUp, atT2], [allDown, atT1], [allUp, atT2]] as const) {
       for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)

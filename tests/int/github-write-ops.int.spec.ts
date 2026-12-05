@@ -29,8 +29,8 @@ const edited = (args: Record<string, unknown>): WriteRequest => {
 const create = (args: Record<string, unknown> = {}): WriteRequest => ({ accountId: ACCOUNT, op: 'issue.create', args: { repoId: 1, title: 't', body: '', labels: [], assignees: [], ...args }, expected: null }) as WriteRequest
 
 describe('the closed set of operations', () => {
-  it('is create and one update of several fields: nothing else', () => {
-    expect([...WRITE_OPS].sort()).toEqual(['issue.create', 'issue.update'])
+  it('is issue create/update and comment create/update/delete: nothing else', () => {
+    expect([...WRITE_OPS].sort()).toEqual(['comment.create', 'comment.delete', 'comment.update', 'issue.create', 'issue.update'])
   })
   it('an update carries its fields’ values as GitHub held them, and changes something', () => {
     const args = { repoId: 1, number: 2, title: 'x', milestone: 4, labelsAdd: ['bug'], labelsRemove: [], assigneesAdd: [], assigneesRemove: [] }

@@ -117,6 +117,8 @@ export interface RemoteItemData {
 export interface RepoCursor {
   etag?: string
   since?: string
+  commentsEtag?: string
+  commentsSince?: string
   /** The last error kind for this repo alone (one failing repo never stops the others). */
   error?: string
   errorAt?: string
@@ -191,6 +193,60 @@ export interface RawIssueFields {
 }
 
 export type GetResult = { item: RemoteItemData; raw?: RawIssueFields } | { missing: true; reason: 'not_found' | 'gone' | 'moved' }
+
+/** One remote issue comment as the provider reads it. Text fields are UNTRUSTED. */
+export interface RemoteCommentData {
+  /** Tracker's comment id (stringified numeric id for GitHub). */
+  remoteId: string
+  /** Container (repo) the comment belongs to. */
+  repo: string
+  /** Issue number the comment belongs to. */
+  issueNumber: number
+  /** Cleaned login of the comment author (or '' for deleted/ghost accounts). */
+  author: string
+  /** Raw Markdown body (capped at MIRROR_BODY_MAX). */
+  bodyMarkdown: string
+  /** True when the remote body exceeded MIRROR_BODY_MAX and was stored cut. */
+  bodyTruncated: boolean
+  /** Raw uncleaned body as returned by the tracker (for pre-write expected checks). */
+  rawBody?: string
+  createdAt: string
+  updatedAt: string
+  /** True when the comment belongs to a pull request (excluded from issue comments sync). */
+  isPullRequest?: boolean
+}
+
+export interface CommentsPage {
+  notModified: boolean
+  comments: RemoteCommentData[]
+  cursor: { etag?: string; since?: string }
+  more: boolean
+}
+
+export type CommentGetResult =
+  | { comment: RemoteCommentData }
+  | { missing: true; reason: 'not_found' | 'gone' }
+
+/** One read-only issue history event from the tracker (capped at newest 200 per issue). */
+export interface RemoteIssueEvent {
+  id: string
+  event: string
+  actor: string | null
+  at: string
+  detail: string | null
+}
+
+export interface IssueEventsResult {
+  notModified: boolean
+  events: RemoteIssueEvent[]
+  etag?: string
+}
+
+export type CommentOutcome =
+  | { kind: 'saved'; commentId: string; body?: string; author?: string; createdAt?: string; updatedAt?: string; deleted?: boolean }
+  | { kind: 'conflict'; currentBody: string }
+  | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
+  | { kind: 'unknown'; currentBody?: string }
 
 export interface RemoteRepo {
   fullName: string
@@ -293,6 +349,10 @@ export interface TaskWriter {
   grants(accountId: string): Promise<{ stopped: boolean; repoIds: number[] }>
   /** A link to an item, or to the container's list of items (for "this may already exist"). */
   issueUrl(repo: string, number?: number): string
+  /** Comment writes through main's confirmation window (optional; supported when descriptor.capabilities.comments is true). */
+  createComment?(target: WriteTarget, body: string): Promise<CommentOutcome>
+  updateComment?(target: WriteTarget, commentId: string, body: string, expectedBody: string): Promise<CommentOutcome>
+  deleteComment?(target: WriteTarget, commentId: string, expectedBody: string): Promise<CommentOutcome>
 }
 
 export interface RepoLabel {
@@ -365,4 +425,12 @@ export interface TaskProvider {
   pullState?(accountId: string, repo: string, number: number, opts?: { etag?: string; cached?: PullStateCacheEntry }): Promise<PullStateResult>
   /** Repository labels (name + hex color), ETag-cached per repo (Plan 3, Task 3). */
   labels?(accountId: string, repo: string, opts?: { refresh?: boolean }): Promise<RepoLabel[]>
+  /** Repo-wide issue comments changed since `cursor`, oldest first, excluding pull request comments. */
+  comments?(accountId: string, repo: string, cursor: { etag?: string; since?: string }): Promise<CommentsPage>
+  /** Comments on one specific issue (for initial link / refresh). */
+  issueComments?(accountId: string, repo: string, number: number): Promise<RemoteCommentData[]>
+  /** Single comment lookup for 404/410 reconcile and pre-write checks. */
+  comment?(accountId: string, repo: string, commentId: string): Promise<CommentGetResult>
+  /** Read-only issue history events, capped at newest 200 per issue. */
+  history?(accountId: string, repo: string, number: number, opts?: { etag?: string }): Promise<IssueEventsResult>
 }

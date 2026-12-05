@@ -27,6 +27,7 @@ import { resolveMilestone } from './sync/milestones'
 import { SYNC_FIELDS, issueFieldsStatus } from './sync/hybrid'
 import { versionTasks } from './sync/versionTasks'
 import { createSyncView, grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
+import { deleteLinkedComment, resolveCommentChoice, setCommentOptIn } from './sync/comments'
 import type { AssignableAnswer } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -491,7 +492,7 @@ export function handleUnlink(payload: Payload, rawId: string, req: Request): Pro
 }
 
 /** GET /runtime/tasks/:id/tracker (alias /github) — the link, remote item (safe doc), PRs and commits. */
-export function handleTaskTracker(payload: Payload, rawId: string): Promise<Response> {
+export function handleTaskTracker(payload: Payload, rawId: string, req?: Request): Promise<Response> {
   return guard(async () => {
     const taskId = idParam(rawId, 'task')
     const task = (await payload.find({ collection: 'tasks', where: { id: { equals: taskId } }, limit: 1, depth: 0 })).docs[0]
@@ -507,8 +508,14 @@ export function handleTaskTracker(payload: Payload, rawId: string): Promise<Resp
     const reg = connProvider ? trackerFor(connProvider) : null
     const writer = reg?.writer ?? getTaskSyncRuntime()?.writer
     const provider = reg?.provider ?? getTaskSyncRuntime()?.provider
+    const accountsFn = reg?.accounts ?? getTaskSyncRuntime()?.accounts
+    const signedInLogin =
+      conn && accountsFn
+        ? ((await accountsFn().catch(() => [])).find((a) => a.accountId === String(conn.accountId))?.login ?? null)
+        : null
+    const actingProfileId = req ? await profileId(payload, req).catch(() => null) : null
     const { pulls, waitingUntil } = await pullsWithStatusForTask(payload, taskId, provider ? { provider } : undefined)
-    const sync = item ? await syncView(payload, writer, link, item) : null
+    const sync = item ? await syncView(payload, writer, link, item, { signedInLogin, actingProfileId }) : null
     if (sync && waitingUntil) sync.waitingUntil = waitingUntil
     const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map((x) => cleanOneLine(String(x), max)).filter(Boolean) : [])
     return json({
@@ -608,6 +615,76 @@ export function handleTrackerResolve(payload: Payload, rawId: string, req: Reque
   })
 }
 export const handleGithubResolve = handleTrackerResolve
+
+/** POST /runtime/tasks/:id/tracker/comments/opt-in — { noteId, optIn }: toggle per-comment tracker opt-in. */
+export function handleCommentOptIn(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const body = await readBody(req)
+    if (!isObj(body) || !Number.isInteger(body.noteId) || (body.noteId as number) < 1 || typeof body.optIn !== 'boolean') {
+      throw new HttpError('expected { noteId, optIn: true | false }')
+    }
+    const res = await setCommentOptIn(payload, taskId, body.noteId as number, body.optIn)
+    if (!res.ok) {
+      if (res.why === 'already-synced') throw new HttpError('This comment is already synced to the tracker.', 409)
+      if (res.why === 'deleted') throw new HttpError('A deleted comment cannot be opted in.', 409)
+      throw new HttpError('No such linked task or note.', 404)
+    }
+    return json(res)
+  })
+}
+
+/** POST /runtime/tasks/:id/tracker/comments/delete — { noteId, choice: 'local-only' | 'also-remote' }. */
+export function handleCommentDelete(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const body = await readBody(req)
+    if (
+      !isObj(body) ||
+      !Number.isInteger(body.noteId) ||
+      (body.noteId as number) < 1 ||
+      (body.choice !== 'local-only' && body.choice !== 'also-remote')
+    ) {
+      throw new HttpError('expected { noteId, choice: local-only | also-remote }')
+    }
+    const res = await deleteLinkedComment(payload, taskId, body.noteId as number, body.choice)
+    if (!res.ok) throw new HttpError('No such linked task or note.', 404)
+    return json(res)
+  })
+}
+
+/** POST /runtime/tasks/:id/tracker/comments/resolve — { noteId, choice: 'mine' | 'theirs' | 'retry' | 'already-sent', remoteId? }. */
+export function handleCommentResolve(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const body = await readBody(req)
+    if (
+      !isObj(body) ||
+      !Number.isInteger(body.noteId) ||
+      (body.noteId as number) < 1 ||
+      (body.choice !== 'mine' && body.choice !== 'theirs' && body.choice !== 'retry' && body.choice !== 'already-sent')
+    ) {
+      throw new HttpError('expected { noteId, choice: mine | theirs | retry | already-sent }')
+    }
+    if (body.remoteId !== undefined && (typeof body.remoteId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.remoteId))) {
+      throw new HttpError('remoteId must be a positive numeric string')
+    }
+    const res = await resolveCommentChoice(payload, taskId, body.noteId as number, body.choice, {
+      ...(typeof body.remoteId === 'string' ? { remoteId: body.remoteId } : {}),
+    })
+    if (!res.ok) {
+      if (res.why === 'invalid-state') throw new HttpError('This comment is not in a conflict or uncertain state.', 409)
+      throw new HttpError('No such linked task or comment.', 404)
+    }
+    return json(res)
+  })
+}
 
 /** Assignable people per repo, kept a day (§1, T3c); "Refresh list" asks again. */
 const ASSIGNABLE_MAX = 500

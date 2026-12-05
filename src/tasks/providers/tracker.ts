@@ -84,7 +84,7 @@ export const githubDescriptor: TrackerDescriptor = {
     milestones: true,
     labels: 'apply',
     assignees: true,
-    comments: false,
+    comments: true,
     pullRequests: true,
     stepStatus: true,
     selfHosted: false,
