@@ -98,6 +98,7 @@ export async function addVersionToAsset(assetId: number, fileIds: number[], desc
     const ids = await usableFileIds(payload, asIds(fileIds))
     if (!ids.length) return { ok: false, error: 'Select at least one file that is not a code file.' }
     const version = await payload.create({ collection: 'versions', data: { asset: asset.id, files: ids, reviewStatus: 'pending', description: String(description ?? '').trim().slice(0, 200) || undefined }, depth: 0 })
+    revalidatePath(`/assets/${asset.id}`)
     revalidatePath('/versions')
     revalidatePath('/files')
     return { ok: true, versionId: Number(version.id) }

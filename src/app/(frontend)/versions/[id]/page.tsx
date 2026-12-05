@@ -6,6 +6,7 @@ import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
 import { CompareAction } from '@/components/app/CompareAction'
+import { counterpart, previousVersion } from '@/components/app/compareTargets'
 import { DeleteEntity } from '@/components/app/DeleteEntity'
 import { VersionForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
@@ -17,9 +18,11 @@ import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHe
 import { PublishPanel, ReviewPanel } from '@/components/app/VersionPanels'
 import { VersionLinkedTasks } from '@/components/app/VersionLinkedTasks'
 import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
+import { VersionPreview, type VersionPreviewItem } from '@/components/app/VersionPreview'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
 import { SplitPane } from '@/components/app/SplitPane'
 import config from '@/payload.config'
+import { getFilePreviews } from '@/preview/filePage'
 import { taskSettings } from '@/tasks/actions'
 
 export const dynamic = 'force-dynamic'
@@ -28,6 +31,7 @@ export const metadata = { title: 'Version' }
 
 const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '')
+const MAX_VERSION_PREVIEW_FILES = 50
 
 export default async function VersionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: raw } = await params
@@ -47,10 +51,65 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
     publishHistory(payload, id),
     getPublishState(payload, fileIds),
   ])
-  // The asset's other versions, for the Compare action.
+  // The asset's other versions, for the Compare action and inline v(n-1) preview compare.
   const siblings = (await payload.find({ collection: 'versions', where: { and: [{ asset: { equals: idOf(version.asset) } }, { id: { not_equals: id } }] }, sort: '-number', limit: 200, depth: 0, select: { number: true, files: true } })).docs
   const siblingFileIds = [...new Set(siblings.flatMap((s) => (s.files ?? []).map(idOf)))]
-  const siblingNames = new Map((siblingFileIds.length ? (await payload.find({ collection: 'files', where: { id: { in: siblingFileIds } }, limit: 0, pagination: false, depth: 0, select: { name: true, status: true } })).docs : []).filter((f) => f.status === 'present').map((f) => [Number(f.id), String(f.name)]))
+  const siblingNames = new Map(
+    (siblingFileIds.length ? (await payload.find({ collection: 'files', where: { id: { in: siblingFileIds } }, limit: 0, pagination: false, depth: 0, select: { name: true, status: true, class: true } })).docs : [])
+      .filter((f) => f.status === 'present' && f.class !== 'code')
+      .map((f) => [Number(f.id), String(f.name)]),
+  )
+  const versionNumber = version.number ?? 0
+  const siblingVersions = siblings.map((s) => ({
+    versionId: Number(s.id),
+    number: s.number ?? 0,
+    files: (s.files ?? []).map(idOf).filter((f) => siblingNames.has(f)).map((f) => ({ id: f, name: siblingNames.get(f)! })),
+  }))
+  const prevCandidate = previousVersion(versionNumber, siblingVersions.filter((v) => v.files.length > 0))
+  const prevVersion = prevCandidate && prevCandidate.number < versionNumber ? prevCandidate : null
+
+  const previewDocs = files.docs.slice(0, MAX_VERSION_PREVIEW_FILES)
+  const truncatedPreviewCount = Math.max(0, files.docs.length - previewDocs.length)
+  const counterparts = new Map<number, { id: number; name: string }>()
+  if (prevVersion) {
+    for (const f of previewDocs) {
+      if (f.status !== 'present' || f.class === 'code') continue
+      const match = counterpart({ id: Number(f.id), name: f.name }, prevVersion.files)
+      if (match) counterparts.set(Number(f.id), match)
+    }
+  }
+  const currentPreviewIds = previewDocs.filter((f) => f.status === 'present' && f.class !== 'code').map((f) => Number(f.id))
+  const prevPreviewIds = [...new Set([...counterparts.values()].map((c) => c.id))]
+  const [currentPreviews, prevPreviews] = await Promise.all([
+    getFilePreviews(payload, currentPreviewIds),
+    getFilePreviews(payload, prevPreviewIds, { inCompare: true }),
+  ])
+  const previewItems: VersionPreviewItem[] = previewDocs.map((f) => {
+    const fid = Number(f.id)
+    const isCode = f.class === 'code'
+    const source = isCode || f.status !== 'present' ? null : (currentPreviews.get(fid) ?? null)
+    const match = prevVersion ? counterparts.get(fid) : undefined
+    const prevSource = match ? prevPreviews.get(match.id) : undefined
+    return {
+      id: fid,
+      name: f.name,
+      relPath: f.relPath,
+      status: f.status,
+      isCode,
+      source,
+      previous:
+        prevVersion && match && prevSource
+          ? {
+              versionId: prevVersion.versionId,
+              versionNumber: prevVersion.number,
+              fileId: match.id,
+              fileName: match.name,
+              source: prevSource,
+            }
+          : null,
+    }
+  })
+
   const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))
   const asset = typeof version.asset === 'object' && version.asset ? version.asset.name : `Asset ${idOf(version.asset)}`
   const status = version.reviewStatus ?? 'pending'
@@ -94,6 +153,13 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         </Group>
         {version.description ? <Text c="dimmed">{version.description}</Text> : null}
       </div>
+
+      <section aria-labelledby="vp-h">
+        <Title order={2} size="h3" id="vp-h" mb="xs">
+          Preview
+        </Title>
+        <VersionPreview versionId={id} versionNumber={versionNumber} items={previewItems} truncatedCount={truncatedPreviewCount} />
+      </section>
 
       <section aria-labelledby="vd-h">
         <Title order={2} size="h3" id="vd-h" mb="xs">
@@ -183,9 +249,9 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         <CompareAction
           versionId={id}
           total={files.docs.length}
-          number={version.number ?? 0}
-          files={files.docs.filter((f) => f.status === 'present').map((f) => ({ id: Number(f.id), name: f.name }))}
-          others={siblings.map((s) => ({ versionId: Number(s.id), number: s.number ?? 0, files: (s.files ?? []).map(idOf).filter((f) => siblingNames.has(f)).map((f) => ({ id: f, name: siblingNames.get(f)! })) }))}
+          number={versionNumber}
+          files={files.docs.filter((f) => f.status === 'present' && f.class !== 'code').map((f) => ({ id: Number(f.id), name: f.name }))}
+          others={siblingVersions}
         />
       </section>
 
