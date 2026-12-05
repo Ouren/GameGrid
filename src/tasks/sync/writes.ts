@@ -12,7 +12,7 @@
 import type { Payload } from 'payload'
 
 import { descriptorFor, trackerFor } from '../providers/registry'
-import { describeTracker } from '../providers/tracker'
+import { describeTracker, type TrackerKind } from '../providers/tracker'
 import { ProviderError, type BrokerAccount, type RawIssueFields, type TaskProvider, type TaskWriter, type TrackerNotSentReason, type TrackerOutcome } from '../providers/types'
 import { inTransaction } from '../../model/tx'
 import { baseOf, contextFor, isBlockedLabel, isCustom, optionsOf, resolveField, shownLocal, shownRemote, statusRead, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
@@ -88,14 +88,59 @@ async function refresh(deps: WriteDeps, connectionId: number, repo: string, numb
 
 // ---- creating an issue from a task ------------------------------------------------------------------
 
+/** Reasons where a create never reached the tracker and should stay queued as 'pending-create' until online/retried. */
+const OFFLINE_QUEUE_REASONS: ReadonlySet<TrackerNotSentReason> = new Set(['offline', 'signed-out', 'rate-limited'])
+
+/** Resolves a project's default online create target (or null when unconfigured / ambiguous across multiple repos). */
+export async function resolveDefaultCreateTarget(
+  payload: Payload,
+  projectId: number,
+): Promise<{ connectionId: number; kind: TrackerKind; repo: string } | null> {
+  const proj = await one(payload, 'projects', { id: { equals: projectId } })
+  const conns = (
+    await payload.find({
+      collection: COLLECTIONS.connections as never,
+      where: { project: { equals: projectId } } as never,
+      limit: 20,
+      depth: 0,
+      overrideAccess: true,
+    } as never)
+  ).docs as unknown as Doc[]
+  const twoWay = conns.filter((c) => c.mode === 'two-way')
+  if (!twoWay.length) return null
+  const defConnId = proj && typeof proj.defaultConnection === 'number' ? proj.defaultConnection : null
+  const defRepo = proj && typeof proj.defaultRepo === 'string' && proj.defaultRepo.trim() ? proj.defaultRepo.trim() : null
+  if (defConnId !== null && defRepo) {
+    const conn = twoWay.find((c) => c.id === defConnId)
+    const repo = conn ? reposOf(conn).find((r) => !r.noGrant && fold(r.fullName) === fold(defRepo)) : undefined
+    if (conn && repo) {
+      const kind: TrackerKind = typeof conn.provider === 'string' && conn.provider ? conn.provider : 'unknown'
+      return { connectionId: conn.id, kind, repo: repo.fullName }
+    }
+  }
+  // When no explicit default is set, only auto-select if there is a single unambiguous granted repo across all two-way connections.
+  const granted: { connectionId: number; kind: TrackerKind; repo: string }[] = []
+  for (const conn of twoWay) {
+    const kind: TrackerKind = typeof conn.provider === 'string' && conn.provider ? conn.provider : 'unknown'
+    for (const r of reposOf(conn)) {
+      if (!r.noGrant) granted.push({ connectionId: conn.id, kind, repo: r.fullName })
+    }
+  }
+  return granted.length === 1 ? granted[0]! : null
+}
+
 /**
  * Creates the task's issue in `repo` through main's window, then links it (§1, §3.4). A create started
  * and never answered (the app stopped mid-create) leaves a marker: the next Create warns "This issue may
- * already exist" and needs `anyway`. A created issue is never lost: linked if the task is still here and
- * unlinked, otherwise named in the answer and the task's change log, and in the mirror (Import) while
- * the connection and repo last.
+ * already exist" and needs `anyway`. When the broker answers offline / signed-out / rate-limited, the
+ * marker stays with `queued: true` so the task stays local with "Will create on <name>" and retries cleanly.
  */
-export async function createIssue(deps: WriteDeps, taskId: number, repo: string, opts: { anyway?: boolean; profileId?: number | null } = {}): Promise<SaveAnswer> {
+export async function createIssue(
+  deps: WriteDeps,
+  taskId: number,
+  repo?: string,
+  opts: { anyway?: boolean; profileId?: number | null; connectionId?: number } = {},
+): Promise<SaveAnswer> {
   return (await create(deps, taskId, repo, opts)).answer
 }
 
@@ -114,14 +159,41 @@ function createHolds(plan: CreatePlan, outcome: TrackerOutcome): { sent: SyncFie
 }
 
 /** createIssue, with what the create carried (Send's `sent`) and what the tracker didn't take (`held`). */
-async function create(deps: WriteDeps, taskId: number, repo: string, opts: { anyway?: boolean; profileId?: number | null }): Promise<{ answer: SaveAnswer; sent: SyncField[]; held: Held[] }> {
+async function create(
+  deps: WriteDeps,
+  taskId: number,
+  repo?: string,
+  opts: { anyway?: boolean; profileId?: number | null; connectionId?: number } = {},
+): Promise<{ answer: SaveAnswer; sent: SyncField[]; held: Held[] }> {
   const { payload, writer } = deps
   const none = (answer: SaveAnswer) => ({ answer, sent: [] as SyncField[], held: [] as Held[] })
   const task = await one(payload, 'tasks', { id: { equals: taskId } })
   if (!task) return none(notSent('not-found'))
   if (await one(payload, COLLECTIONS.links, { task: { equals: taskId } })) return none(notSent('invalid'))
-  const conn = await one(payload, COLLECTIONS.connections, { project: { equals: idOf(task.project) } })
-  const target = conn ? reposOf(conn).find((r) => r.fullName.toLowerCase() === repo.toLowerCase()) : undefined
+  const projId = idOf(task.project)
+  let targetRepo = typeof repo === 'string' && repo.trim() ? repo.trim() : ''
+  let targetConnId = opts.connectionId
+  if (!targetRepo && projId !== null) {
+    const resolved = await resolveDefaultCreateTarget(payload, projId)
+    if (resolved) {
+      targetRepo = resolved.repo
+      targetConnId ??= resolved.connectionId
+    }
+  }
+  const projectConns = (
+    await payload.find({
+      collection: COLLECTIONS.connections as never,
+      where: { project: { equals: projId } } as never,
+      limit: 20,
+      depth: 0,
+      overrideAccess: true,
+    } as never)
+  ).docs as unknown as Doc[]
+  const conn =
+    (targetConnId !== undefined ? projectConns.find((c) => c.id === targetConnId) : undefined) ??
+    (targetRepo ? projectConns.find((c) => reposOf(c).some((r) => fold(r.fullName) === fold(targetRepo))) : undefined) ??
+    projectConns[0]
+  const target = conn && targetRepo ? reposOf(conn).find((r) => fold(r.fullName) === fold(targetRepo)) : undefined
   const refused = sendVerdict(serverEdits(conn, writer), !!target && !target.noGrant)
   if (refused || !conn || !writer || !target) return none(notSent(refused ?? 'no-grant'))
   // The field definitions, if none were read lately: the first Create comes before any sync that reads them.
@@ -140,7 +212,7 @@ async function create(deps: WriteDeps, taskId: number, repo: string, opts: { any
     const plan = await planNow()
     return { answer: await finishCreate(deps, taskId, conn.id, target.fullName, pending.number), sent: plan.sending, held: [] }
   }
-  if (pending && !opts.anyway) return none({ kind: 'unknown', create: { issuesUrl } })
+  if (pending && !pending.queued && !opts.anyway) return none({ kind: 'unknown', create: { issuesUrl } })
 
   await setPendingCreates(payload, conn.id, (list) => [...list.filter((p) => !same(p)), { task: taskId, repo: target.fullName, at: new Date().toISOString() }])
   const plan = await planNow()
@@ -148,7 +220,13 @@ async function create(deps: WriteDeps, taskId: number, repo: string, opts: { any
   const clear = () => setPendingCreates(payload, conn.id, (list) => list.filter((p) => !same(p)))
 
   if (outcome.kind === 'not_sent') {
-    await clear()
+    if (OFFLINE_QUEUE_REASONS.has(outcome.reason)) {
+      await setPendingCreates(payload, conn.id, (list) =>
+        list.map((p) => (same(p) ? { task: taskId, repo: target.fullName, at: p.at, queued: true as const } : p)),
+      )
+    } else {
+      await clear()
+    }
     return none(notSent(outcome.reason, outcome.retryAt))
   }
   const number = outcome.kind === 'saved' ? outcome.number : undefined
@@ -396,8 +474,17 @@ export async function createSyncView(payload: Payload, writer: TaskWriter | unde
     canSend: why ? { ok: false, why } : { ok: true },
     create: {
       repos: granted,
-      // With a number the issue exists and only its link is left (Create links it); without, it may exist.
-      pending: pending && writer ? { repo: pending.repo, at: pending.at, issuesUrl: writer.issueUrl(pending.repo), ...(pending.number !== undefined ? { number: pending.number, issueUrl: writer.issueUrl(pending.repo, pending.number) } : {}) } : null,
+      // With a number the issue exists and only its link is left (Create links it); with queued it waits to send; otherwise it may exist.
+      pending:
+        pending && writer
+          ? {
+              repo: pending.repo,
+              at: pending.at,
+              issuesUrl: writer.issueUrl(pending.repo),
+              ...(pending.number !== undefined ? { number: pending.number, issueUrl: writer.issueUrl(pending.repo, pending.number) } : {}),
+              ...(pending.queued ? { queued: true as const } : {}),
+            }
+          : null,
     },
   }
 }
@@ -419,13 +506,24 @@ async function readValues(deps: WriteDeps, accountId: string, repo: string, numb
  * together. After any answer the issue is read again, so what didn't land is still unsent; nothing is
  * resent by itself. An unlinked task is created (createIssue) with its fields.
  */
-export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: string; anyway?: boolean; profileId?: number | null } = {}): Promise<SendAnswer> {
+export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: string; anyway?: boolean; profileId?: number | null; connectionId?: number } = {}): Promise<SendAnswer> {
   const { payload, provider, writer } = deps
   const where = await linkedIssue(deps, taskId)
   if (!where) {
     if (await one(payload, COLLECTIONS.links, { task: { equals: taskId } })) return { kind: 'not-sent', reason: 'not-found', held: [] }
-    if (!opts.repo) return { kind: 'not-sent', reason: 'invalid', held: [] }
-    const { answer: made, sent, held } = await create(deps, taskId, opts.repo, { anyway: opts.anyway, profileId: opts.profileId })
+    let repo = opts.repo
+    let connectionId = opts.connectionId
+    if (!repo) {
+      const task = await one(payload, 'tasks', { id: { equals: taskId } })
+      const projId = task ? idOf(task.project) : null
+      const resolved = projId !== null ? await resolveDefaultCreateTarget(payload, projId) : null
+      if (resolved) {
+        repo = resolved.repo
+        connectionId ??= resolved.connectionId
+      }
+    }
+    if (!repo) return { kind: 'not-sent', reason: 'invalid', held: [] }
+    const { answer: made, sent, held } = await create(deps, taskId, repo, { anyway: opts.anyway, profileId: opts.profileId, connectionId })
     // `sent` is what the Create plan gave the issue and the tracker took, never a fixed list.
     if (made.kind === 'saved') return { kind: 'sent', sent, held, ...(made.issue ? { issue: made.issue } : {}) }
     if (made.kind === 'not-sent') return { kind: 'not-sent', reason: made.reason, ...(made.retryAt ? { retryAt: made.retryAt } : {}), held: [] }

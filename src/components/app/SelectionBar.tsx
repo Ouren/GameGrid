@@ -10,6 +10,8 @@ import { sameNamedAsset } from '@/naming/assetFromFiles'
 import { compareHref } from './compareTargets'
 import { Hint } from './PageHeader'
 import { addVersionToAsset, createAssetFromFiles, listAssets, suggestAssetFromFiles } from './assetActions'
+import { linkFilesToTask } from './taskApi'
+import { TaskPicker } from './TaskPicker'
 
 const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other']
 
@@ -19,7 +21,7 @@ const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animat
  */
 export function SelectionBar({ selected, onClear }: { selected: number[]; onClear: () => void }) {
   const router = useRouter()
-  const [mode, setMode] = useState<null | 'asset' | 'version'>(null)
+  const [mode, setMode] = useState<null | 'asset' | 'version' | 'task'>(null)
   // The name and type are filled from the selected files. The name is shown as text; changing it is a deliberate step.
   const [name, setName] = useState('')
   const [type, setType] = useState('other')
@@ -32,7 +34,7 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
   const [assets, setAssets] = useState<{ id: number; name: string }[] | null>(null)
   const [assetId, setAssetId] = useState('')
   const [desc, setDesc] = useState('')
-  const [msg, setMsg] = useState<{ text: string; bad: boolean; href?: string } | null>(null)
+  const [msg, setMsg] = useState<{ text: string; bad: boolean; href?: string; linkLabel?: string } | null>(null)
   const [pending, start] = useTransition()
 
   const key = selected.join(',')
@@ -96,12 +98,30 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
   }
 
   const done = (versionId: number, text: string) => {
-    setMsg({ text, bad: false, href: `/versions/${versionId}` })
+    setMsg({ text, bad: false, href: `/versions/${versionId}`, linkLabel: 'Open the version' })
     setMode(null)
     setName('')
     setDesc('')
     onClear()
     router.refresh()
+  }
+
+  const linkSelectedToTask = async (taskId: string) => {
+    setMsg(null)
+    try {
+      const r = await linkFilesToTask(taskId, selected)
+      if (r.added > 0) {
+        const extra = r.already ? ` (${r.already} already linked.)` : ''
+        setMsg({ text: `Linked ${r.added} file${r.added === 1 ? '' : 's'} to the task.${extra}`, bad: false, href: `/tasks/${taskId}`, linkLabel: 'Open the task' })
+        setMode(null)
+        onClear()
+        router.refresh()
+      } else {
+        setMsg({ text: 'Already linked to that task.', bad: false, href: `/tasks/${taskId}`, linkLabel: 'Open the task' })
+      }
+    } catch (e) {
+      setMsg({ text: e instanceof Error ? e.message : 'Could not link files to the task.', bad: true })
+    }
   }
 
   const createAsset = () =>
@@ -132,6 +152,9 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
           <Button size="compact-sm" variant="default" onClick={() => openVersion()} aria-expanded={mode === 'version'} data-testid="add-version-open">
             Add as new version of…
           </Button>
+          <Button size="compact-sm" variant="default" onClick={() => { setMode((m) => (m === 'task' ? null : 'task')); setMsg(null) }} aria-expanded={mode === 'task'} data-testid="link-task-open">
+            Link to task…
+          </Button>
           {selected.length === 2 ? (
             <Button size="compact-sm" variant="default" component={Link} href={compareHref(selected[0]!, selected[1]!)} data-testid="compare-selected">
               Compare
@@ -145,6 +168,7 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
 
       {mode === 'asset' ? <Hint>This makes a new asset with the selected files as version 1. Its name and type come from the files.</Hint> : null}
       {mode === 'version' ? <Hint>The selected files become the chosen asset&rsquo;s next version. The version number is assigned for you.</Hint> : null}
+      {mode === 'task' ? <Hint>Link the selected files to an existing task.</Hint> : null}
 
       {mode === 'asset' ? (
         <form
@@ -240,12 +264,14 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
         </form>
       ) : null}
 
+      {mode === 'task' ? <TaskPicker onPick={linkSelectedToTask} /> : null}
+
       {msg ? (
         <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid="selection-message">
           {msg.text}{' '}
           {msg.href ? (
             <Link className="gg-link" href={msg.href} data-testid="created-link">
-              Open the version
+              {msg.linkLabel ?? 'Open the version'}
             </Link>
           ) : null}
         </Alert>

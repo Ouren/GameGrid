@@ -302,10 +302,11 @@ test.describe('3. tasks', () => {
     await expect(row).toHaveAttribute('data-status', 'todo')
 
     await row.getByTestId('task-edit').click()
-    const form = page.getByTestId('task-edit-form')
-    await form.getByTestId('task-status').selectOption('done')
-    await form.getByTestId('task-save').click()
-    await expect(row).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+    await expect(page).toHaveURL(/\/tasks\/\d+/, { timeout: 30_000 })
+    await page.getByTestId('task-status').selectOption('done')
+    await expect(page.getByTestId('task-saved')).toBeVisible({ timeout: 30_000 })
+    await page.goto(`${base}/assets/${assetId}`)
+    await expect(taskRows().filter({ hasText: 'Fix the pivot ZZT' })).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
     await expect(row.getByTestId('task-status-badge')).toContainText(/done/i)
 
     await page.reload()

@@ -136,8 +136,8 @@ export interface TaskSyncView {
   /** Fields changed on both sides (state 'conflict'). */
   conflicts: HybridField[]
   canSend: { ok: true } | { ok: false; why: NotSentReason }
-  /** For a task not linked yet: the repositories it can be created in, and a create left unanswered. */
-  create?: { repos: string[]; pending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string } | null }
+  /** For a task not linked yet: the repositories it can be created in, and a create left unanswered or queued offline. */
+  create?: { repos: string[]; pending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string; queued?: true } | null }
 }
 
 /**

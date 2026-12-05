@@ -10,6 +10,7 @@ import type { TaskOptions } from './taskDetailView'
 import { applyMove, boardKeys, countText, loadedText, groupLabel, groupRows, moveBody } from './taskQueryView'
 import type { GroupCount, QueryRow } from './taskQueryView'
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_GLYPH, dueText, statusWord } from './tasksView'
+import { SyncBadge } from '@/components/tasks/sync/SyncBadge'
 
 export type BoardBy = 'status' | 'assignee' | 'milestone' | 'when'
 type Key = string | number | null
@@ -133,6 +134,11 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                     {row.dueDate ? ` · ${dueText(row.dueDate, row.status)}` : ''}
                     {showProject && row.projectName ? ` · ${row.projectName}` : ''}
                   </Text>
+                  {row.sync ? (
+                    <div style={{ marginTop: 4 }}>
+                      <SyncBadge sync={row.sync} showLocal={false} />
+                    </div>
+                  ) : null}
                   {readOnly ? null : (
                   <Menu position="bottom-start" withinPortal returnFocus>
                     <Menu.Target>

@@ -11,7 +11,6 @@ import { usePrefs } from '@/prefs/PrefsProvider'
 import { GROUP_BYS, GROUP_LABEL, fileViews, readFilter, readGroupBy, sameFilter, taskViews, writeFilter } from '@/prefs/filterState'
 import type { GroupBy } from '@/prefs/filterState'
 import type { FilterGroup, SavedView } from '@/prefs/filterState'
-import { SORT_KEYS } from '@/prefs/schema'
 
 import { browserInvalidate, browserQuery, browserTree } from './browserActions'
 import type { BrowserGroup, BrowserPage, BrowserQuery, TreeDir } from './browserActions'
@@ -36,9 +35,8 @@ import { useRuntimeEvents } from './useRuntimeEvents'
 type Row = BrowserPage['rows'][number]
 
 const PAGE = 60
-const SORT_LABELS: Record<(typeof SORT_KEYS)[number], string> = { name: 'Name', relPath: 'Path', size: 'Size', assetType: 'Type', mtimeMs: 'Modified' }
 const ROW_H = { compact: 28, comfortable: 36, spacious: 44 } as const
-const LIST_COLS = '24px 36px minmax(160px,2fr) minmax(120px,3fr) 90px 90px minmax(240px,3fr)'
+const LIST_COLS = '24px 36px minmax(160px,2fr) minmax(120px,3fr) 90px 90px 110px minmax(200px,3fr)'
 const LEAD_COLS = '24px 36px'
 /** The track list once the user has dragged a column edge: fr widths, none below 48px. */
 const listCols = (w: number[] | null) => (w ? `${LEAD_COLS} ${w.map((x) => `minmax(48px,${x.toFixed(1)}fr)`).join(' ')}` : LIST_COLS)
@@ -89,9 +87,10 @@ export function FileBrowser() {
   const rowH = ROW_H[prefs.density]
 
   const [q, setQ] = useState(sp.get('q') ?? '')
+  const spKey = sp.toString()
   // Folder and stacked filters live in the URL, so a reload (or a saved view) restores them.
   const folder = sp.get('folder') ?? ''
-  const group = useMemo<FilterGroup>(() => readFilter(new URLSearchParams(sp.toString())), [sp])
+  const group = useMemo<FilterGroup>(() => readFilter(new URLSearchParams(spKey)), [spKey])
   const activeView = sp.get('view')
   const groupBy: GroupBy = readGroupBy(sp)
   const urlWith = useCallback(
@@ -160,9 +159,10 @@ export function FileBrowser() {
   const [engineHidden, setEngineHidden] = useState(0)
   const [selected, setSelected] = useState<number[]>([])
   const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[]; gameMaker: boolean }>({ sources: [], dirs: [], gameMaker: false })
+  const [treeError, setTreeError] = useState(false)
   const [error, setError] = useState(false)
   const [active, setActive] = useState(0)
-  const colW = useGridColumns('files-list', 5)
+  const colW = useGridColumns('files-list', 6)
   const headerRef = useRef<HTMLDivElement>(null)
   const measureCols = () => [...(headerRef.current?.children ?? [])].slice(2).map((c) => c.getBoundingClientRect().width)
   const [, bump] = useReducer((n: number) => n + 1, 0)
@@ -202,14 +202,25 @@ export function FileBrowser() {
     [query],
   )
 
+  const loadTree = useCallback(() => {
+    void browserTree({ showEngine: fb.showEngineFiles, gmIde: fb.gmIdeFolders })
+      .then((next) => {
+        setTree(next)
+        setTreeError(false)
+      })
+      .catch(() => {
+        setTreeError(true)
+      })
+  }, [fb.showEngineFiles, fb.gmIdeFolders])
+
   const refresh = useCallback(() => {
     gen.current++
     pages.current = new Map()
     asked.current = new Set()
     setActive(0)
     void fetchPage(0)
-    void browserTree({ showEngine: fb.showEngineFiles, gmIde: fb.gmIdeFolders }).then(setTree).catch(() => undefined)
-  }, [fetchPage, fb.showEngineFiles, fb.gmIdeFolders])
+    loadTree()
+  }, [fetchPage, loadTree])
 
   // Live updates (B7): file events refresh the list after a short quiet period, so a burst is one refresh.
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -222,7 +233,7 @@ export function FileBrowser() {
         pages.current = new Map()
         asked.current = new Set()
         void fetchPage(0)
-        void browserTree({ showEngine: fb.showEngineFiles, gmIde: fb.gmIdeFolders }).then(setTree).catch(() => undefined)
+        loadTree()
         bump()
       })
     }, 750)
@@ -462,6 +473,7 @@ export function FileBrowser() {
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.typeLabel ?? r.assetType}</span>
         </span>
         <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
+        <span role="gridcell" style={{ whiteSpace: 'nowrap' }}>{r.mtimeMs ? new Date(r.mtimeMs).toLocaleDateString() : ''}</span>
         <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'nowrap', minWidth: 0, gap: 4, alignItems: 'center', height: '100%' }}>
           {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
           {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
@@ -485,11 +497,12 @@ export function FileBrowser() {
               ['relPath', 'Path'],
               ['assetType', 'Type'],
               ['size', 'Size'],
+              ['mtimeMs', 'Modified'],
             ] as const
           ).map(([key, text], col) => {
             const on = fb.sortKey === key
             return (
-              <div key={key} style={{ position: 'relative', minWidth: 0 }}>
+              <div key={key} data-testid={key === 'mtimeMs' ? 'col-modified' : undefined} style={{ position: 'relative', minWidth: 0 }}>
               <button
                 type="button"
                 data-testid={`sort-${key}`}
@@ -527,7 +540,11 @@ export function FileBrowser() {
               </Button>
             ) : (
               <Text size="sm" c="dimmed">
-                Add a folder on the Sources page to see its files here.
+                Add a folder on the{' '}
+                <Link className="gg-link" href="/sources" data-testid="files-empty-sources">
+                  Sources
+                </Link>{' '}
+                page to see its files here.
               </Text>
             )}
           </Stack>
@@ -565,15 +582,9 @@ export function FileBrowser() {
   )
 
   return (
-    <div>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <Group align="flex-end" gap="sm" mb="sm" role="search" aria-label="Filter files">
         <TextInput label="Search" aria-label="Search by name or path" data-testid="files-filter-q" value={q} onChange={(e) => setQ(e.currentTarget.value)} />
-        <NativeSelect label="Sort by" value={fb.sortKey} onChange={(e) => set('fileBrowser', { sortKey: e.currentTarget.value as (typeof SORT_KEYS)[number] })} data={SORT_KEYS.map((k) => ({ value: k, label: SORT_LABELS[k] }))} />
-        <Tip label="Reverse the sort order">
-          <Button variant="default" onClick={() => set('fileBrowser', { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' })} aria-label={`Sort order: ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}. Activate to reverse`}>
-            {fb.sortDir === 'asc' ? 'A to Z' : 'Z to A'}
-          </Button>
-        </Tip>
         <SegmentedControl aria-label="Layout" data-testid="files-layout" value={fb.layout} onChange={(v) => set('fileBrowser', { layout: v as 'grid' | 'list' })} data={[{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }]} />
         <NativeSelect label="Group by" data-testid="group-by" value={groupBy} onChange={(e) => setGroupBy(e.currentTarget.value as GroupBy)} data={GROUP_BYS.map((g) => ({ value: g, label: GROUP_LABEL[g] }))} />
         {grouped ? (
@@ -604,6 +615,7 @@ export function FileBrowser() {
               p.set('view', v.id)
             })
           }}
+          onRefresh={refresh}
         />
         <Tip label="Files the engine writes by itself, such as Godot .import and .uid, Unity .meta, and GameMaker leftovers and sprite images (a sprite shows its own images). Hidden, not removed.">
           <Checkbox
@@ -628,20 +640,22 @@ export function FileBrowser() {
             />
           </Tip>
         ) : null}
-        <Tip label="Reload the list now. It also updates when files change on disk.">
-          <Button variant="default" onClick={refresh} data-testid="files-refresh">
-            Refresh
-          </Button>
-        </Tip>
       </Group>
 
       <FilterBar group={group} onChange={setGroup} ignored={Math.max(0, sp.getAll('c').length - group.clauses.length)} />
       <SelectionBar selected={selected} onClear={() => setSelected([])} />
 
-      <Text size="sm" role="status" aria-live="polite" data-testid="files-count" mb="xs">
-        {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
-        {folder ? ' in the selected folder' : ''}. Code files are not listed.
-      </Text>
+      <Group gap="xs" mb="xs" align="center">
+        <Text size="sm" role={error ? 'alert' : 'status'} aria-live="polite" data-testid="files-count" c={error ? 'red' : undefined}>
+          {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
+          {!error && folder ? ' in the selected folder' : ''}{error ? '' : '. Code files are not listed.'}
+        </Text>
+        {error ? (
+          <Button size="compact-sm" variant="default" data-testid="files-retry" onClick={refresh}>
+            Try again
+          </Button>
+        ) : null}
+      </Group>
       <Group gap="xs" mb="xs" align="center" data-testid="files-engine">
         {!fb.showEngineFiles && engineHidden > 0 ? (
           <Group gap={4} role="status" data-testid="files-engine-hidden" data-count={engineHidden}>
@@ -655,9 +669,9 @@ export function FileBrowser() {
         ) : null}
       </Group>
 
-      <div style={{ height: 'calc(100vh - 245px)', minHeight: 360 }}>
+      <div style={{ flex: 1, minHeight: 360 }}>
         {fb.showTree ? (
-          <SplitPane region="tree" side="left" label="Folders" height="100%" sideChildren={<FolderTree sources={tree.sources} dirs={tree.dirs} selected={folder} onSelect={setFolder} />}>
+          <SplitPane region="tree" side="left" label="Folders" height="100%" sideChildren={<FolderTree sources={tree.sources} dirs={tree.dirs} selected={folder} onSelect={setFolder} error={treeError} onRetry={loadTree} />}>
             {listArea}
           </SplitPane>
         ) : (

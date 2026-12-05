@@ -8,19 +8,32 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 const at = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }) }))
 vi.mock('@/components/tasks/sync/TaskSync', () => ({ useTaskSync: () => at.value }))
 
-import { TaskSyncHeader } from '@/components/tasks/sync/TaskSyncHeader'
+import { TrackerCard } from '@/components/tasks/tracker/TrackerCard'
 
 function drawn(item: { state: 'open' | 'closed'; missing: boolean }, syncState: 'linked' | 'remote-missing') {
   at.value = {
     data: {
       link: { syncState, linkedAt: '2026-12-01T10:00:00Z', lastSyncedAt: null, lastError: null, connection: 1 },
       item: { repo: 'studio/game', number: 1, kind: 'issue', title: 'Jump', url: '', labels: [], assignees: [], milestone: null, ...item },
+      pulls: [],
+      commits: [],
+      willClose: [],
     },
+    connections: [],
+    sync: null,
     view: null,
+    repos: [],
+    repo: '',
+    setRepo: () => {},
+    createPending: null,
+    waiting: false,
+    send: async () => {},
+    reload: async () => {},
   }
-  return renderToStaticMarkup(React.createElement(MantineProvider, null, React.createElement(TaskSyncHeader)))
+  return renderToStaticMarkup(React.createElement(MantineProvider, null, React.createElement(TrackerCard, { taskId: 1, profiles: [] })))
     .replace(/<style[\s\S]*?<\/style>/g, '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')

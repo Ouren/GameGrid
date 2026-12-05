@@ -9,9 +9,20 @@ import type { Move } from './taskApi'
 import type { Named, TaskOptions } from './taskDetailView'
 import { PRIORITY_LABEL, TASK_PRIORITIES, TASK_STATUSES, localDay, statusWord } from './tasksView'
 import type { PersonView } from '@/tasks/people'
+import type { TrackerKind } from '@/tasks/providers/tracker'
 import { taskWhen } from '@/tasks/taskFilter'
 
-export type { PersonView }
+export type { PersonView, TrackerKind }
+
+export type TaskSyncBadgeState = 'in-step' | 'unsent' | 'conflict' | 'remote-missing' | 'pending-create'
+
+export interface TaskRowSync {
+  kind: TrackerKind
+  /** Display item ref (e.g. '#12' or 'PROJ-123'); empty string for 'pending-create' before an item exists. */
+  ref: string
+  state: TaskSyncBadgeState
+  url: string
+}
 
 /** One row as /runtime/tasks/query sends it: people, labels and the milestone are ids. */
 export interface QueryRow {
@@ -29,6 +40,8 @@ export interface QueryRow {
   labels: number[]
   fileCount: number
   updatedAt: string
+  /** Tracker sync state for linked or pending-create tasks; null/undefined for purely local tasks. */
+  sync?: TaskRowSync | null
   /** With every project searched (My tasks): which project the task is in. */
   project?: number
   projectName?: string
@@ -80,6 +93,15 @@ export function valueChoices(field: TaskFilterField, o: TaskOptions): { value: s
       return [{ value: 'overdue', label: 'Overdue' }, { value: 'today', label: 'Today' }, { value: 'next-7-days', label: 'Next 7 days' }, { value: 'this-week', label: 'In the next 7 days' }, { value: 'none', label: 'No date' }, { value: 'day', label: 'On a day…' }]
     case 'linked':
       return [...o.assets.map((a) => ({ value: `asset:${a.id}`, label: `Asset: ${a.name}` })), ...o.versions.map((v) => ({ value: `version:${v.id}`, label: `Version: ${v.name}` }))]
+    case 'sync':
+      return [
+        { value: 'unsent', label: 'Not sent' },
+        { value: 'conflict', label: 'Needs a choice' },
+        { value: 'in-step', label: 'In step' },
+        { value: 'remote-missing', label: 'Gone on tracker' },
+        { value: 'pending-create', label: 'Will create' },
+        { value: 'local', label: 'Local' },
+      ]
     default:
       return null
   }

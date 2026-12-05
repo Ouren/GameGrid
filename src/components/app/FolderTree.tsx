@@ -1,6 +1,6 @@
 'use client'
 
-import { UnstyledButton } from '@mantine/core'
+import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import React, { useMemo, useState } from 'react'
 
 import type { TreeDir } from './browserActions'
@@ -11,13 +11,15 @@ interface Props {
   /** `${sourceId}:${dir}` or '' for everything. */
   selected: string
   onSelect: (folder: string) => void
+  error?: boolean
+  onRetry?: () => void
 }
 
 const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 
 /** A plain tree: text and counts only (no icons), keyboard reachable, one tab stop per item. */
-export function FolderTree({ sources, dirs, selected, onSelect }: Props) {
+export function FolderTree({ sources, dirs, selected, onSelect, error, onRetry }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set())
   const children = useMemo(() => {
     const m = new Map<string, TreeDir[]>()
@@ -74,6 +76,18 @@ export function FolderTree({ sources, dirs, selected, onSelect }: Props) {
 
   return (
     <nav aria-label="Folders">
+      {error ? (
+        <Stack gap={4} mb="xs" role="alert" data-testid="tree-error">
+          <Text size="xs" c="red">
+            Could not load folders.
+          </Text>
+          {onRetry ? (
+            <Button size="compact-xs" variant="default" w="fit-content" data-testid="tree-retry" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null}
+        </Stack>
+      ) : null}
       <ul role="tree" aria-label="Folder tree" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         <li role="treeitem" aria-selected={selected === ''}>
           <UnstyledButton onClick={() => onSelect('')} data-testid="tree-all" style={{ minHeight: 24, padding: '2px 4px', fontWeight: selected === '' ? 700 : 400 }}>

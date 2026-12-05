@@ -13,6 +13,7 @@ import { useRouter } from 'next/navigation'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { apiSend } from '@/components/app/taskApi'
+import { describeTracker } from '@/tasks/providers/tracker'
 import type { HybridField, SendAnswer, TaskSyncView } from '@/tasks/sync/screenTypes'
 
 import { CreatedNotLinked, MayExist } from '../github/writeParts'
@@ -120,7 +121,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
   }, [])
 
   const reload = useCallback(async () => {
-    const [d, c] = await Promise.all([getJson<TaskGithubData>(`/runtime/tasks/${taskId}/github`), getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)])
+    const [d, c] = await Promise.all([getJson<TaskGithubData>(`/runtime/tasks/${taskId}/tracker`), getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)])
     setData(d)
     setConnections((c?.connections ?? []).filter((x) => x.repos.length))
   }, [taskId, projectId])
@@ -186,7 +187,8 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
       }
       // A Done task closes the issue as completed and a Cancelled one as not planned: the status says it.
       const body = linked ? {} : { repo: chosen, anyway }
-      const r = await apiSend<SendAnswer>(`/runtime/tasks/${taskId}/github/send`, 'POST', body, 'GameGrid got no answer. Check the issue on GitHub before sending again.')
+      const serviceName = data?.sync?.tracker?.name ?? describeTracker(connections[0]?.provider ?? 'github').name
+      const r = await apiSend<SendAnswer>(`/runtime/tasks/${taskId}/tracker/send`, 'POST', body, `GameGrid got no answer. Check the issue on ${serviceName} before sending again.`)
       running.current = false
       if (!r.ok) {
         setPhase('failed')
@@ -218,18 +220,18 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
           }
         } else {
           setPhase('failed')
-          setError('GitHub did not answer, so it is not known whether this went through. Check the issue on GitHub before sending again.')
+          setError(`${serviceName} did not answer, so it is not known whether this went through. Check the issue on ${serviceName} before sending again.`)
         }
       }
       await reload()
       router.refresh()
     },
-    [linked, chosen, taskId, reload, router],
+    [linked, chosen, taskId, reload, router, data, connections],
   )
 
   const resolve = useCallback(
     async (field: HybridField, choice: 'mine' | 'theirs') => {
-      const r = await apiSend(`/runtime/tasks/${taskId}/github/resolve`, 'POST', { field, choice }, 'Could not apply your choice.')
+      const r = await apiSend(`/runtime/tasks/${taskId}/tracker/resolve`, 'POST', { field, choice }, 'Could not apply your choice.')
       if (!r.ok) setNotice(r.error)
       await reload()
       router.refresh()
@@ -283,9 +285,12 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     const blocked = !sync.canSend.ok ? cannotWriteText(sync.canSend.why) : undefined
     const conn = connections[0]
     const connKind = conn?.provider ?? 'github'
+    const desc = describeTracker(connKind)
     return {
       tracker: chosen,
       trackerKind: connKind,
+      trackerName: desc.name,
+      itemNoun: desc.itemNoun,
       linked: false,
       ...common,
       conflicts: [],

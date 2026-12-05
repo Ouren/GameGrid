@@ -34,6 +34,7 @@ import * as migration_20261203_120000_file_references from './20261203_120000_fi
 import * as migration_20261203_190710_last_version_number from './20261203_190710_last_version_number';
 import * as migration_20261204_140000_perf_indexes from './20261204_140000_perf_indexes';
 import * as migration_20261204_150000_tracker_seam from './20261204_150000_tracker_seam';
+import * as migration_20261205_040000_project_default_tracker from './20261205_040000_project_default_tracker';
 
 export const migrations = [
   {
@@ -215,5 +216,10 @@ export const migrations = [
     up: migration_20261204_150000_tracker_seam.up,
     down: migration_20261204_150000_tracker_seam.down,
     name: '20261204_150000_tracker_seam'
+  },
+  {
+    up: migration_20261205_040000_project_default_tracker.up,
+    down: migration_20261205_040000_project_default_tracker.down,
+    name: '20261205_040000_project_default_tracker'
   },
 ];

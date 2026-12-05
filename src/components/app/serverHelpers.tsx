@@ -201,3 +201,38 @@ export async function currentPrefs(payload: Payload): Promise<Prefs> {
 
 import { parsePrefs } from '@/prefs/schema'
 import type { Prefs } from '@/prefs/schema'
+import { COLLECTIONS, reposOf } from '@/tasks/sync/engine'
+import { resolveDefaultCreateTarget } from '@/tasks/sync/writes'
+import type { CreateTargetOption, ProjectTrackerInfo } from './tasksView'
+
+/** Loads a project's tracker connection state and default online create target for Tasks pages. */
+export async function loadProjectTrackerInfo(payload: Payload, projectId: number): Promise<ProjectTrackerInfo> {
+  try {
+    const [connsRes, createTarget] = await Promise.all([
+      payload.find({
+        collection: COLLECTIONS.connections as never,
+        where: { project: { equals: projectId } } as never,
+        limit: 20,
+        depth: 0,
+        overrideAccess: true,
+      } as never),
+      resolveDefaultCreateTarget(payload, projectId),
+    ])
+    const conns = connsRes.docs as unknown as (Record<string, unknown> & { id: number })[]
+    const availableTargets: CreateTargetOption[] = []
+    for (const c of conns) {
+      if (c.mode !== 'two-way') continue
+      const kind = typeof c.provider === 'string' && c.provider ? c.provider : 'github'
+      for (const r of reposOf(c)) {
+        if (!r.noGrant) availableTargets.push({ connectionId: Number(c.id), kind, repo: r.fullName })
+      }
+    }
+    return {
+      hasConnection: conns.length > 0,
+      createTarget,
+      availableTargets,
+    }
+  } catch {
+    return { hasConnection: false, createTarget: null, availableTargets: [] }
+  }
+}

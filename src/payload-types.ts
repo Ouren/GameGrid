@@ -227,6 +227,8 @@ export interface Project {
     | number
     | boolean
     | null;
+  defaultConnection?: number | null;
+  defaultRepo?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1310,6 +1312,8 @@ export interface ProjectsSelect<T extends boolean = true> {
   description?: T;
   settings?: T;
   customFields?: T;
+  defaultConnection?: T;
+  defaultRepo?: T;
   updatedAt?: T;
   createdAt?: T;
 }

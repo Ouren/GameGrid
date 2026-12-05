@@ -2,6 +2,15 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## Unreleased
+
+### Online-first tasks and tidier Files & Tasks
+- **Online by default when creating tasks:** When a project has a connected two-way tracker with a default repository (configurable in **Settings, Connections, GitHub**, or a single granted repository), **Create on &lt;tracker&gt;** is ticked by default on **New task**. Offline or signed-out sends keep the local task quietly and mark it **Will create on &lt;tracker&gt;**.
+- **One Tracker badge everywhere:** Tasks show their tracker state in words and glyphs (`Local`, `#12`, `Not sent`, `Needs a choice`, `Gone on &lt;tracker&gt;`, `Will create on &lt;tracker&gt;`) in the Tasks table's **Tracker** column (plus **Not sent** and **Needs a choice** quick filters), on the task board, in `TaskList`, and in the task picker.
+- **One tracker card on each task &amp; one place to edit:** The task status header and link/create panel are combined into a single `TrackerCard` under the task title with a fixed-height loading skeleton, side-by-side **Create** and **Link existing**, and one **Refresh** control. Clicking **Edit** on a task row now opens `/tasks/[id]`, while inline status and assignee selectors handle quick edits in the main list.
+- **Link files and tasks from either side:** Select files in **Files** and click **Link to task…**, or use **Link to a task** inside a file page's **Tasks** panel. Pickers on both `/tasks/[id]` and `/files` distinguish loading, errors (with **Try again**), and empty results honestly.
+- **Tidier Files &amp; Tasks:** Moved **Search** into the Tasks filter bar (`?q=`), added **Modified** and header-based sorting to **Files**, surfaced folder tree errors with retry, folded raw analyzer JSON behind **Technical details** on file pages, and kept plain wording on code files.
+
 ## 1.1.4 (2026-12-04)
 
 - The **Assignees** column shows people when a tracker is connected: a linked task's GitHub assignees, by the name of the profile Settings matched or by login, and you, as your signed-in GitHub account instead of "Default". Each has a small avatar, fetched from GitHub's avatar host by the app without your token and kept in GameGrid's own data; offline or signed out, initials show.

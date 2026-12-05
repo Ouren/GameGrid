@@ -189,6 +189,44 @@ export function issueFieldsStatus(conn: Record<string, unknown>): { read: boolea
   }
 }
 
+export interface SyncContextInputs {
+  conn: Record<string, unknown>
+  /** Existing non-deleted profile id -> name (covering both task assignees and conn.loginMap entries). */
+  profileName: Map<number, string>
+  /** The task's labels: id -> name. */
+  labelNames: Map<number, string>
+  milestone: { title: string; remote?: unknown } | null
+  assetName: string | null
+  version: { number: unknown; reviewStatus: unknown; assetName: string | null } | null
+}
+
+/** Pure SyncContext constructor from pre-loaded SQL join data (used by batched list hydration). */
+export function buildSyncContextFromData(input: SyncContextInputs): SyncContext {
+  const { conn, profileName, labelNames, milestone, assetName, version } = input
+  const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
+  const loginOf = new Map<number, string>()
+  const profileOf = new Map<string, number>()
+  for (const e of map) {
+    if (!profileName.has(Number(e.profile))) continue
+    loginOf.set(Number(e.profile), String(e.login))
+    profileOf.set(fold(String(e.login)), Number(e.profile))
+  }
+  return {
+    loginOf,
+    profileOf,
+    profileName,
+    labelNames,
+    milestoneTitle: milestone ? String(milestone.title) : null,
+    conn,
+    milestoneIn: (repo) => entryIn(milestone ? (milestone as unknown as Doc) : undefined, conn.id as number, repoIdOf(conn, repo)),
+    assetName,
+    versionName: version && version.assetName ? versionName(version.assetName, version.number) : null,
+    reviewStatus: version ? String(version.reviewStatus ?? 'pending') : null,
+    ...fieldDefsOf(conn),
+    defsRead: Array.isArray((conn.issueFields as { defs?: unknown } | null | undefined)?.defs),
+  }
+}
+
 export async function contextFor(payload: Payload, req: PayloadRequest | undefined, conn: Record<string, unknown>, task: Doc): Promise<SyncContext> {
   const map = Array.isArray(conn.loginMap) ? (conn.loginMap as { login: string; profile: number }[]) : []
   const ids = [...new Set([...map.map((e) => Number(e.profile)), ...idsOf(task.assignees)].filter((n) => Number.isInteger(n) && n > 0))]
@@ -417,6 +455,23 @@ export function assess(base: SyncBase, task: Doc, item: Doc, ctx: SyncContext): 
     out[f] = !lc && !rc ? 'same' : agree(f, task, item, ctx) ? 'same' : !lc ? 'take' : !rc ? 'unsent' : 'conflict'
   }
   return out
+}
+
+export type LinkSyncSummaryState = 'in-step' | 'unsent' | 'conflict' | 'remote-missing'
+
+/**
+ * Summarizes one linked task's tracker state from the same `assess()` that `syncView()` uses,
+ * so task list rows and the task detail page never disagree. Pure: no DB or network calls.
+ */
+export function summarizeLinkSync(link: Doc, task: Doc, item: Doc, ctx: SyncContext): LinkSyncSummaryState {
+  if (link.syncState === 'remote-missing' || Boolean(item.missing)) return 'remote-missing'
+  const states = assess(baseOf(link), task, item, ctx)
+  let hasUnsent = false
+  for (const f of SYNC_FIELDS) {
+    if (states[f] === 'conflict') return 'conflict'
+    if (states[f] === 'unsent') hasUnsent = true
+  }
+  return hasUnsent ? 'unsent' : 'in-step'
 }
 
 /** Writes the task the tracker's value of `fields` (the sync's own write: logged as from the tracker). */

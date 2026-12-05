@@ -23,11 +23,13 @@ import { FILTER_OPS, MAX_FILTER_CLAUSES, MAX_FILTER_VALUE } from '../model/filte
 import { DUE_SOON_DAYS, NEXT_DAYS, TASK_PRIORITIES, TASK_STATUSES, TEXT_DESCRIPTION_MIN_CHARS, type TaskWhen } from './constants'
 import { addDays, isYmd } from './dates'
 
-export const TASK_FILTER_FIELDS = ['status', 'assignee', 'priority', 'label', 'milestone', 'due', 'linked', 'text'] as const
+export const TASK_FILTER_FIELDS = ['status', 'assignee', 'priority', 'label', 'milestone', 'due', 'linked', 'text', 'sync'] as const
 export type TaskFilterField = (typeof TASK_FILTER_FIELDS)[number]
 export const TASK_DUE_VALUES = ['overdue', 'today', 'this-week', 'next-7-days', 'none'] as const
+export const TASK_SYNC_VALUES = ['local', 'in-step', 'unsent', 'conflict', 'remote-missing', 'pending-create'] as const
+export type TaskSyncValue = (typeof TASK_SYNC_VALUES)[number]
 
-const EXACT_ONLY: readonly TaskFilterField[] = ['assignee', 'label', 'milestone', 'due', 'linked']
+const EXACT_ONLY: readonly TaskFilterField[] = ['assignee', 'label', 'milestone', 'due', 'linked', 'sync']
 const ID = /^[1-9]\d{0,14}$/
 const LINKED = /^(asset|version|file):([1-9]\d{0,14})$/
 /** Half of a surrogate pair: not text. JS and SQLite would compare it differently, so it is refused. */
@@ -61,6 +63,7 @@ const clauseSchema = z
     if ((c.field === 'label' || c.field === 'milestone') && !(ID.test(c.value) || c.value === 'none')) bad('use an id or none')
     if (c.field === 'due' && !((TASK_DUE_VALUES as readonly string[]).includes(c.value) || isYmd(c.value))) bad('use overdue, today, this-week, next-7-days, none or a YYYY-MM-DD day')
     if (c.field === 'linked' && !LINKED.test(c.value)) bad('use asset:<id>, version:<id> or file:<id>')
+    if (c.field === 'sync' && !(TASK_SYNC_VALUES as readonly string[]).includes(c.value)) bad(`use ${TASK_SYNC_VALUES.join(', ')}`)
   })
 
 export const taskFilterGroupSchema = z.strictObject({
@@ -108,6 +111,8 @@ export interface TaskFacts {
   assignees: number[]
   labels: number[]
   files: number[]
+  /** Tracker sync state for `sync` filter clauses; absent defaults to 'local'. */
+  syncState?: TaskSyncValue
 }
 
 /** Whether a text "contains" value is too short to search descriptions (it searches titles only). */
@@ -120,6 +125,9 @@ export const filterIsTitleOnly = (group: TaskFilterGroup): boolean =>
 /** True when a group has a text contains / not-contains clause: the costly kind, whose counts are capped. */
 export const filterHasTextScan = (group: TaskFilterGroup): boolean =>
   group.clauses.some((c) => c.field === 'text' && (c.op === 'contains' || c.op === 'not-contains'))
+
+/** True when a group has a tracker sync-state clause (evaluated via `assess` over linked/pending candidates). */
+export const filterHasSyncClause = (group: TaskFilterGroup): boolean => group.clauses.some((c) => c.field === 'sync')
 
 /** Lower-cases A-Z only: SQLite's lower() without ICU. */
 export const asciiLower = (s: string): string => s.replace(/[A-Z]/g, (c) => c.toLowerCase())
@@ -159,6 +167,8 @@ function positive(c: TaskFilterClause, t: TaskFacts, ctx: TaskFilterContext): bo
       if (exact) return asciiLower(t.title) === asciiLower(c.value)
       // 1-2 characters: titles only (contract, speed fixes 2).
       return has(t.title, c.value) || (!isTitleOnlyText(c.value) && has(t.descriptionText, c.value))
+    case 'sync':
+      return (t.syncState ?? 'local') === c.value
   }
 }
 

@@ -357,10 +357,27 @@ function ImportIssues({ conn, request, onImported, onRequestDone }: { conn: Task
   )
 }
 
-function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onChange: (c: TaskConnection) => void; onGone: () => void; note?: { msg: Msg; added: string[] } }) {
+function Connected({
+  conn,
+  defaultConnection,
+  defaultRepo,
+  onDefaultChange,
+  onChange,
+  onGone,
+  note,
+}: {
+  conn: TaskConnection
+  defaultConnection: number | null
+  defaultRepo: string | null
+  onDefaultChange: (next: { connection: number | null; repo: string | null }) => void
+  onChange: (c: TaskConnection) => void
+  onGone: () => void
+  note?: { msg: Msg; added: string[] }
+}) {
   const [editing, setEditing] = useState(false)
   const [msg, setMsg] = useState<Msg>(note?.msg ?? null)
   const [syncing, setSyncing] = useState(false)
+  const [savingDefault, setSavingDefault] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [leaving, setLeaving] = useState(false)
   /** The repos the last save added: the import offer is for them first. */
@@ -447,8 +464,21 @@ function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onC
     setEditing(false)
     setAdded(r.doc.added ?? [])
     const saved = r.doc.unlinked ? `Repos saved. ${r.doc.unlinked} task${r.doc.unlinked === 1 ? ' was' : 's were'} unlinked and kept as local tasks.` : 'Repos saved.'
+    if (defaultConnection === conn.id && defaultRepo && !r.doc.connection.repos.some((x) => !x.noGrant && x.fullName === defaultRepo)) {
+      onDefaultChange({ connection: null, repo: null })
+    }
     if (r.doc.added?.length) void refreshGithubStatus()
     setMsg(readAfterSave(saved, r.doc) ?? { text: saved, bad: false })
+  }
+
+  const saveDefaultRepo = async (repo: string) => {
+    const patch = repo ? { defaultConnection: conn.id, defaultRepo: repo } : { defaultConnection: null, defaultRepo: null }
+    setSavingDefault(true)
+    const r = await apiSend(`/api/projects/${conn.project}`, 'PATCH', patch, 'Could not save the default repository.')
+    setSavingDefault(false)
+    if (!r.ok) return setMsg({ text: r.error, bad: true })
+    onDefaultChange({ connection: patch.defaultConnection, repo: patch.defaultRepo })
+    setMsg({ text: repo ? `Default repository for new tasks set to ${repo}.` : 'Default repository cleared.', bad: false })
   }
 
   const disconnect = async () => {
@@ -526,6 +556,20 @@ function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onC
               Change repos
             </Button>
           </div>
+          {conn.mode === 'two-way' && conn.repos.some((r) => !r.noGrant) ? (
+            <Stack gap={2} maw={360}>
+              <NativeSelect
+                size="xs"
+                label="Default repository for new tasks"
+                data-testid="tgh-default-repo"
+                disabled={savingDefault}
+                value={defaultConnection === conn.id && defaultRepo ? defaultRepo : ''}
+                onChange={(e) => void saveDefaultRepo(e.currentTarget.value)}
+                data={[{ value: '', label: '(ask each time)' }, ...conn.repos.filter((r) => !r.noGrant).map((r) => ({ value: r.fullName, label: r.fullName }))]}
+              />
+              <Hint>Checked by default on the New task card so new tasks start online.</Hint>
+            </Stack>
+          ) : null}
         </Stack>
       )}
       <WriteSetup permission={check?.permission ?? null} repos={check?.repos ?? conn.repos} onCheck={() => void checkPermissions()} allowed={conn.mode === 'two-way'} stateText={editsText(conn)} busy={checking ? 'check' : allowing} problem={allowProblem} fieldProblem={fieldsErrorText(conn.fieldsError) ?? missingIssueFieldsText(conn.fieldsOnGithub)} onAllow={() => void setEdits(true)} onTurnOff={() => void setEdits(false)} />
@@ -566,6 +610,7 @@ function Connected({ conn, onChange, onGone, note }: { conn: TaskConnection; onC
 export function TaskGithubSettings({ projectId, projectName }: { projectId: number; projectName: string }) {
   const { status, failed, reload } = useGithubStatus()
   const [conn, setConn] = useState<TaskConnection | null | undefined>(undefined)
+  const [defaultTarget, setDefaultTarget] = useState<{ connection: number | null; repo: string | null }>({ connection: null, repo: null })
   const [error, setError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   /** What the read that connecting ran said, for the connection's message. */
@@ -576,9 +621,11 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
   const focusHeading = () => setTimeout(() => heading.current?.focus(), 0)
 
   const load = useCallback(async () => {
-    const r = await getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)
-    if (r.ok) setConn(r.body.connections[0] ?? null)
-    else setError(r.error)
+    const r = await getJson<{ connections: TaskConnection[]; defaultConnection?: number | null; defaultRepo?: string | null }>(`/runtime/task-connections?project=${projectId}`)
+    if (r.ok) {
+      setConn(r.body.connections[0] ?? null)
+      setDefaultTarget({ connection: r.body.defaultConnection ?? null, repo: r.body.defaultRepo ?? null })
+    } else setError(r.error)
   }, [projectId])
   const retry = () => {
     setError(null)
@@ -618,7 +665,15 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
               {sourcesLine(status).text} The GitHub account is above.
             </Alert>
           ) : null}
-          <Connected conn={conn} note={connectNote} onChange={setConn} onGone={() => (setConn(null), setConnectNote(undefined), focusHeading())} />
+          <Connected
+            conn={conn}
+            defaultConnection={defaultTarget.connection}
+            defaultRepo={defaultTarget.repo}
+            onDefaultChange={setDefaultTarget}
+            note={connectNote}
+            onChange={setConn}
+            onGone={() => (setConn(null), setDefaultTarget({ connection: null, repo: null }), setConnectNote(undefined), focusHeading())}
+          />
         </>
       ) : failed || !status ? (
         failed ? (

@@ -15,9 +15,8 @@ import { loadNotes } from '@/components/app/serverHelpers'
 import { changeText } from '@/components/app/taskDetailView'
 import { taskRef } from '@/components/app/tasksView'
 import { ReplacedDescription } from '@/components/tasks/github/ReplacedDescription'
-import { TaskGithubPanel } from '@/components/tasks/github/TaskGithubPanel'
 import { SendDock, TaskSyncProvider } from '@/components/tasks/sync/TaskSync'
-import { TaskSyncHeader } from '@/components/tasks/sync/TaskSyncHeader'
+import { TrackerCard } from '@/components/tasks/tracker/TrackerCard'
 import config from '@/payload.config'
 import { describeTracker } from '@/tasks/providers/tracker'
 
@@ -101,11 +100,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </Text>
             <CopyText text={taskRef(data.task.ref)} label="Copy ref" testId="task-copy-ref" ariaLabel={`Copy the reference ${taskRef(data.task.ref)}`} />
           </Group>
-          <TaskSyncHeader />
         </div>
+        <TrackerCard taskId={id} profiles={data.options.profiles} />
         <TaskDetail task={data.task} options={data.options} defs={data.defs} />
-        {/* Below the form: it loads after the page, and must not push the form down as it appears. */}
-        <TaskGithubPanel taskId={id} profiles={data.options.profiles} />
         {/* Last in the pane: sticky at its bottom right, and the last tab stop of the page. */}
         <SendDock />
       </Stack>

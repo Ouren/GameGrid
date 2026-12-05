@@ -2,7 +2,7 @@
  * What the task screens share: row shapes, status and priority words, and due-date wording. A plain
  * module (no 'use client'), so server pages and client components both read it.
  */
-import { TASK_STATUS_LABEL } from './taskStatus'
+import { statusWord } from './taskStatus'
 
 export const TASK_STATUSES = ['backlog', 'todo', 'in-progress', 'in-review', 'blocked', 'done', 'cancelled'] as const
 export const TASK_PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent'] as const
@@ -15,9 +15,7 @@ export const STATUS_COLOR: Record<string, string> = { backlog: 'gray', todo: 'gr
 export const PRIORITY_LABEL: Record<string, string> = { none: 'No priority', low: 'Low', medium: 'Medium', high: 'High', urgent: 'Urgent' }
 export const PRIORITY_GLYPH: Record<string, string> = { none: '', low: '▽', medium: '◇', high: '△', urgent: '▲' }
 
-export { TASK_STATUS_LABEL }
-
-export const statusWord = (s: string) => TASK_STATUS_LABEL[s] ?? s
+export { statusWord }
 
 /** The reference a commit can name later (T2). Takes the task's `ref`, not its id. */
 export const taskRef = (ref: number) => `GGT-${ref}`
@@ -54,3 +52,17 @@ export function dueText(due: string | null | undefined, status: string, today = 
 
 /** A colour that is safe to put in a style, or null. */
 export const safeColor = (c: unknown): string | null => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : null)
+
+/** Target option for creating a task on a connected tracker at the same time it is saved locally. */
+export interface CreateTargetOption {
+  connectionId: number
+  kind: string
+  repo: string
+}
+
+/** A project's connected tracker state needed by the Tasks list and New task card. */
+export interface ProjectTrackerInfo {
+  hasConnection: boolean
+  createTarget: CreateTargetOption | null
+  availableTargets: CreateTargetOption[]
+}

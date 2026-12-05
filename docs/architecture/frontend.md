@@ -18,7 +18,7 @@ The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared
 | `src/components/app/runtimeActivity.tsx` | Tells the job queue what the user is doing: `POST /runtime/activity` (modal open, input bursts) and `POST /runtime/focus` (`FocusReporter`, `useVisibleFiles()`) | `AppFrame`, file page, file browser |
 | `src/components/app/useRuntimeEvents.tsx` | One shared `EventSource('/runtime/events')` per page; handlers get a `reconnected` event and refetch | `FileBrowser`, `RuntimeStatus`, `OverviewRefresh`, `GitRepos`, `SourceLinked` |
 | `src/components/app/SourceLinked.tsx`, `sourceLinks.ts` | The "linked" badge beside a source's status on `/sources` (passed to `RuntimeStatus` as `beside`). `summariseLinks()` turns the source's `git-repos` rows (`linksUrl()`: only those with a confirmed `githubRepo`) into the word, the label naming service and repository, and the anchor: the repository's card (`repoCardId()`) or the Git repositories heading (`GIT_SECTION_ID`). Reloads on this source's `sourceStatus` event, `reconnected`, and `LINKS_CHANGED`, which `GitRepos` sends after a link or unlink. An origin suggestion is not a link. `LINK_SERVICES` is where another service goes | `sources/page.tsx` |
-| `src/components/app/serverHelpers.tsx` | Server-side helpers for pages: `currentProjectId()`, `currentProject()`, `currentProfileId()`, `currentPrefs()`, `loadTaskData()`, `loadNotes()`, `fieldDefsFor()`, `explain()` | most pages and server actions |
+| `src/components/app/serverHelpers.tsx` | Server-side helpers for pages: `currentProjectId()`, `currentProject()`, `currentProfileId()`, `currentPrefs()`, `loadTaskData()`, `loadProjectTrackerInfo()`, `loadNotes()`, `fieldDefsFor()`, `explain()` | most pages and server actions |
 
 ## Screens
 
@@ -28,13 +28,13 @@ All pages are server components with `dynamic = 'force-dynamic'`. Nav order come
 |---|---|---|
 | `/` Overview | `page.tsx` | Per-source counts by class (Payload `count`), `RuntimeStatus`, `HealthSummary` (audits), `MyTasksCard`, `OverviewRefresh` (refreshes when scans or audits change) |
 | `/sources` | `sources/page.tsx` | Folder list, `AddSourceForm` (POST `/api/folder-sources`), `SourceProject`, `RuntimeStatus` with Rescan and the `SourceLinked` badge, `GitRepos`, `GithubSignInState` |
-| `/files` | `files/page.tsx` | `FileBrowser`: virtualized list (`@tanstack/react-virtual`), `FilterBar`, `FolderTree`, `SavedViews`, `SelectionBar`; data from the `browserActions.tsx` server actions |
-| `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, `GodotFactsCard`, `GameMakerCard` (facts, events and room counts of a GameMaker resource, built purely from its stored analysis by `describeGameMakerView` in `model/gamemakerView.ts`; it holds no links: sprite, parent, objects placed and the rest are shown only by `UsesPanel` from the reference store; only a name whose path cannot be resolved, so no reference was stored, is shown as plain text; the page fetches `USES_LIMIT` = 1000 Uses rows), `UsesPanel` and `UsedByPanel` (`ReferencePanels`), Quake links, `TaskList`, `FocusReporter` |
+| `/files` | `files/page.tsx` | `FileBrowser`: virtualized list (`@tanstack/react-virtual`) in a flex layout, header-sorted columns including Modified, `FilterBar`, `FolderTree` (with honest retry), `SavedViews` (carries Refresh), `SelectionBar` (Create asset, Add version, Link to task, Compare); data from `browserActions.tsx` |
+| `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TaskList` & `FileTaskLink` (`TaskPicker`) at top of side pane, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, `GodotFactsCard`, `GameMakerCard` (raw analyzer JSON folded under Technical details), `UsesPanel` and `UsedByPanel` (`ReferencePanels`), Quake links, `FocusReporter` |
 | `/files/[id]/used-by` | `files/[id]/used-by/route.ts` (GET `?after=&limit=`, handler in `src/preview/usedBy.ts`) | `UsedByMore`: the next page of the Used by list |
 | `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NoteThread`, `TaskList` |
 | `/versions`, `/versions/[id]` | `versions/...` | Version list with `ExportSummary`; detail with `ReviewPanel`, `PublishPanel`, `VersionFiles`, `NoteThread` |
 | `/compare` | `compare/page.tsx` | Two previews (`CompareWithPrefs`) and a metadata diff (`metadataDiff.ts`) |
-| `/tasks`, `/tasks/mine`, `/tasks/[id]` | `tasks/...` | `TaskBrowser` (list or `TaskBoard`, state in the URL), `MyTasksLists`, `TaskDetail` with `TaskGithubPanel` and `ReplacedDescription` from `src/components/tasks/github/` |
+| `/tasks`, `/tasks/mine`, `/tasks/[id]` | `tasks/...` | `TasksWorkspace` (`NewTask` online-first create default + `TaskBrowser` list/board with `SyncBadge` Tracker column and quick filters, inline status/assignee edits, state in the URL), `TaskDetail` with `TrackerCard` (`src/components/tasks/tracker/`), `SendDock` (`src/components/tasks/sync/`), and `ReplacedDescription` |
 | `/milestones`, `/milestones/[id]` | `milestones/...` | Milestone table and progress (`MilestoneProgress`, `TaskMiniList`) |
 | `/audits` | `audits/page.tsx` | `AuditsView` (with `LargeFileLimits`), `AuditResults`, `WaiversPanel` (fetch the `/runtime/audits` routes) |
 | `/history` | `history/page.tsx` | `RecentChanges` and `HistoryList` (`/runtime/history`) |
@@ -54,7 +54,7 @@ The Payload admin (`/admin`) is in the `(payload)` group, not in the nav.
 3. **Live updates.** `useRuntimeEvents()` turns SSE events into callbacks. `OverviewRefresh` and `ProjectSelector` call `router.refresh()` so server components re-render; `FileBrowser` refetches its rows.
 4. **Client state.**
    - Preferences (theme, density, motion, panel sizes, viewport options, current project, saved views): `usePrefs()`, stored on the profile document. `PrefsProvider` queues saves (`saveQueue.ts`), flushes pending ones on `window.ggFlushPrefs()` before the desktop window closes, and shows `saveError` when a save fails.
-   - Filters and views: in the URL query (`src/prefs/filterState.ts` `readFilter()`, `writeFilter()` for files; `TaskBrowser.tsx` `readTaskState()`, `writeTaskState()` for tasks).
+   - Filters and views: in the URL query (`src/prefs/filterState.ts` `readFilter()`, `writeFilter()` for files; `TaskBrowser.tsx` `readTaskState()`, `writeTaskState()` for tasks, including `?q=` for `TaskSearch`).
    - The profile choice: a cookie (`PROFILE_COOKIE`), set by `/profiles/current`.
    - Everything else is React component state. There is no global store library.
 5. **Desktop-only actions.** `OpenReveal` calls `window.gamegrid.openFile()` / `revealFile()` from `electron/preload.ts`. The page passes a file id only; it never sees a path. The buttons are hidden in a plain browser.

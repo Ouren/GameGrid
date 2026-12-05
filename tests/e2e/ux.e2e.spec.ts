@@ -299,7 +299,8 @@ test.describe('B4 file browser', () => {
     await expect
       .poll(
         async () => {
-          await page.getByTestId('files-refresh').click()
+          await page.getByTestId('view-menu').click()
+          await page.getByTestId('view-refresh').click()
           return /^1 file/.test(await page.getByTestId('files-count').innerText())
         },
         { timeout: 60_000, intervals: [1000, 2000], message: 'the new file to appear after the watcher indexes it and Refresh re-queries' },
