@@ -26,6 +26,9 @@ type Raw = Record<string, unknown>
 const MAX_TEXT = 200
 const MAX_TYPES = 8
 const MAX_SUB_ITEMS = 32
+const MAX_SCENE3D_NODES = 512
+const MAX_SCENE3D_MATERIALS = 64
+const TSCN_EXT = /\.tscn$/i
 const isRaw = (v: unknown): v is Raw => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
 const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -190,17 +193,54 @@ function materialRows(mat: Raw, rows: GodotFactRow[], warnings: string[]): Godot
   return undefined
 }
 
+function scene3dFacts(scene3d: Raw, rows: GodotFactRow[], warnings: string[], alreadyTruncated: boolean): void {
+  if (!Array.isArray(scene3d.nodes)) return
+  let meshes = 0
+  let subScenes = 0
+  let lights = 0
+  for (const rawNode of scene3d.nodes.slice(0, MAX_SCENE3D_NODES)) {
+    if (!isRaw(rawNode)) continue
+    if (
+      (isRaw(rawNode.primitive) && typeof rawNode.primitive.kind === 'string') ||
+      (isRaw(rawNode.meshExt) && typeof rawNode.meshExt.path === 'string')
+    ) {
+      meshes++
+    } else if (isRaw(rawNode.instance) && typeof rawNode.instance.path === 'string') {
+      if (TSCN_EXT.test(rawNode.instance.path)) subScenes++
+      else meshes++
+    }
+    if (isRaw(rawNode.light) && typeof rawNode.light.kind === 'string') lights++
+  }
+  let inlineMaterials = 0
+  if (isRaw(scene3d.subMaterials)) {
+    for (const key of Object.keys(scene3d.subMaterials).slice(0, MAX_SCENE3D_MATERIALS)) {
+      if (isRaw(scene3d.subMaterials[key])) inlineMaterials++
+    }
+  }
+  const parts: string[] = []
+  if (meshes > 0) parts.push(`${num(meshes)} ${meshes === 1 ? 'mesh' : 'meshes'}`)
+  if (subScenes > 0) parts.push(`${num(subScenes)} instanced ${subScenes === 1 ? 'scene' : 'scenes'}`)
+  if (lights > 0) parts.push(`${num(lights)} ${lights === 1 ? 'light' : 'lights'}`)
+  if (inlineMaterials > 0) parts.push(`${num(inlineMaterials)} inline ${inlineMaterials === 1 ? 'material' : 'materials'}`)
+  if (parts.length) rows.push({ label: '3D composition', value: parts.join(' · ') })
+  if (scene3d.truncated === true && !alreadyTruncated) {
+    warnings.push('3D scene preview was capped at the node or material limit.')
+  }
+}
+
 function godotDataFacts(d: Raw): GodotFacts | null {
   if (d.kind !== 'scene' && d.kind !== 'resource') return null
   const scene = d.kind === 'scene'
   const mat = isRaw(d.material) ? d.material : null
   const rows: GodotFactRow[] = []
+  const warnings: string[] = []
   const rootType = text(d.rootType)
   if (scene) {
     if (d.rootInstancesScene === true) rows.push({ label: 'Root', value: 'Inherited scene' })
     else if (rootType) rows.push({ label: 'Root node type', value: rootType })
     const nodes = count(d.nodeCount)
     if (nodes !== null) rows.push({ label: 'Nodes', value: num(nodes) })
+    if (isRaw(d.scene3d)) scene3dFacts(d.scene3d, rows, warnings, d.truncated === true)
   }
   const resourceType = text(d.resourceType)
   if (resourceType) rows.push({ label: 'Resource type', value: resourceType })
@@ -208,7 +248,6 @@ function godotDataFacts(d: Raw): GodotFacts | null {
   if (uid) rows.push({ label: 'Godot uid', value: uid })
   const format = count(d.format)
   if (format !== null) rows.push({ label: 'File format', value: String(format) })
-  const warnings: string[] = []
   const subList = mat ? materialRows(mat, rows, warnings) : undefined
   const skipped = count(d.embeddedCodeSkipped)
   if (skipped) rows.push({ label: 'Embedded scripts or shaders skipped', value: `${num(skipped)} (never read or shown)` })
