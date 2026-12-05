@@ -19,7 +19,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { ensureProfile } from '../helpers/e2eApp'
+import { ensureProfile, waitForAppWindow } from '../helpers/e2eApp'
 import { ACTION_TIMEOUT_MS, displayEnv, launchArgs } from '../helpers/e2eCi'
 
 import { distinctColors } from '../helpers/fixturesPreview'
@@ -91,17 +91,16 @@ test.describe('real samples in the packaged app', () => {
       timeout: 120_000,
     })
     app.context().setDefaultTimeout(ACTION_TIMEOUT_MS)
-    page = await app.firstWindow({ timeout: 120_000 })
+    // Count lost WebGL contexts in every document (the event does not bubble, so capture it).
+    await app.context().addInitScript(() => {
+      ;(window as unknown as { __glLost: number }).__glLost = 0
+      document.addEventListener('webglcontextlost', () => { (window as unknown as { __glLost: number }).__glLost++ }, true)
+    })
+    page = await waitForAppWindow(app)
     page.on('console', (m) => {
       if (m.type() === 'error' || /webglcontextlost|context lost/i.test(m.text())) consoleErrors.push(`${m.type()}: ${m.text().slice(0, 300)}`)
     })
     page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${String(e).slice(0, 300)}`))
-    // Count lost WebGL contexts in every document (the event does not bubble, so capture it).
-    await page.addInitScript(() => {
-      ;(window as unknown as { __glLost: number }).__glLost = 0
-      document.addEventListener('webglcontextlost', () => { (window as unknown as { __glLost: number }).__glLost++ }, true)
-    })
-    await expect.poll(() => page.url(), { timeout: 120_000 }).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
     base = new URL(page.url()).origin
     await ensureProfile(page, base, 'Tester') // the profile gate blocks every page until one is chosen
 

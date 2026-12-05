@@ -43,6 +43,36 @@ export async function setWindowWidth(app: ElectronApplication, page: Page, width
   await expect.poll(() => page.evaluate(() => window.innerWidth), { timeout: 15_000, message: `the window to be ${width}px wide` }).toBe(width)
 }
 
+const APP_URL = /^http:\/\/127\.0\.0\.1:\d+(?:\/|$)/
+
+function isMainAppWindow(w: Page): boolean {
+  if (w.isClosed()) return false
+  const url = w.url()
+  if (!APP_URL.test(url)) return false
+  try {
+    return !new URL(url).pathname.startsWith('/posters/')
+  } catch {
+    return false
+  }
+}
+
+/** Waits past the splash screen (and ignores hidden poster windows) for the main app window. */
+export async function waitForAppWindow(app: ElectronApplication, timeout = 120_000): Promise<Page> {
+  let found: Page | undefined
+  await expect
+    .poll(
+      () => {
+        found = app.windows().find(isMainAppWindow)
+        if (found) return found.url()
+        const urls = app.windows().map((w) => w.url()).join(', ')
+        return `waiting (windows: ${urls || 'none'})`
+      },
+      { timeout, intervals: [200, 500], message: 'the main window to load the local server' },
+    )
+    .toMatch(APP_URL)
+  return found!
+}
+
 /** Launches the packaged app on `userData` (reuse the same folder to test a restart). */
 export async function launchApp(userData: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
   const app = await electron.launch({
@@ -53,8 +83,7 @@ export async function launchApp(userData: string, extraEnv: Record<string, strin
   })
   // The app is launched through the library, so the runner's timeouts do not reach it by themselves.
   app.context().setDefaultTimeout(ACTION_TIMEOUT_MS)
-  const page = await app.firstWindow({ timeout: 120_000 })
-  await expect.poll(() => page.url(), { timeout: 120_000, message: 'the window to load the local server' }).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
+  const page = await waitForAppWindow(app)
   // Wide enough for the normal layout: below 1280 px of content the side panels become drawers.
   await setWindowWidth(app, page, 1600)
   return { app, page, base: new URL(page.url()).origin }

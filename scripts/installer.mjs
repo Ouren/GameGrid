@@ -164,8 +164,31 @@ export async function creditsText(exe, dataDir, launch = startElectron) {
   delete env.GG_SMOKE_OUT // the smoke mode opens no window
   const app = await launch({ executablePath: exe, env, timeout: 120_000 })
   try {
-    const page = await app.firstWindow({ timeout: 120_000 })
-    await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+/, { timeout: 120_000 })
+    let page
+    if (typeof app.windows === 'function') {
+      const deadline = Date.now() + 120_000
+      const isMain = (w) => {
+        if (w.isClosed()) return false
+        const u = w.url()
+        if (!/^http:\/\/127\.0\.0\.1:\d+(?:\/|$)/.test(u)) return false
+        try {
+          return !new URL(u).pathname.startsWith('/posters/')
+        } catch {
+          return false
+        }
+      }
+      while (!page && Date.now() < deadline) {
+        page = app.windows().find(isMain)
+        if (!page) await new Promise((r) => setTimeout(r, 200))
+      }
+      if (!page) {
+        const urls = app.windows().map((w) => w.url()).join(', ') || 'none'
+        throw new Error(`the main window did not load the local server (open windows: ${urls})`)
+      }
+    } else {
+      page = await app.firstWindow({ timeout: 120_000 })
+      await page.waitForURL(/^http:\/\/127\.0\.0\.1:\d+/, { timeout: 120_000 })
+    }
     await page.goto(`${new URL(page.url()).origin}/settings`, { waitUntil: 'networkidle', timeout: 120_000 })
     await page.getByTestId('notices-toggle').click({ timeout: 60_000 })
     const shown = page.getByTestId('notices-text')

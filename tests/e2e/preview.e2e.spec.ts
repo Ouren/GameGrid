@@ -15,7 +15,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { ensureProfile } from '../helpers/e2eApp'
+import { ensureProfile, waitForAppWindow } from '../helpers/e2eApp'
 import { ACTION_TIMEOUT_MS, displayEnv, launchArgs } from '../helpers/e2eCi'
 
 import {
@@ -105,11 +105,8 @@ test.beforeAll(async () => {
     timeout: 120_000,
   })
   app.context().setDefaultTimeout(ACTION_TIMEOUT_MS)
-  page = await app.firstWindow({ timeout: 120_000 })
+  page = await waitForAppWindow(app)
   page.on('pageerror', (e) => pageErrors.push(String(e)))
-  await expect.poll(() => page.url(), { timeout: 120_000, message: 'the window to load the local server' }).toMatch(
-    /^http:\/\/127\.0\.0\.1:\d+/,
-  )
   base = new URL(page.url()).origin
   await ensureProfile(page, base, 'Tester') // the profile gate blocks every page until one is chosen
 
