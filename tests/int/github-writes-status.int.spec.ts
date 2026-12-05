@@ -94,7 +94,7 @@ describe('an update with a status', () => {
       ['POST', '/issues/1/labels', '{"labels":["art"]}', '2022-11-28'],
       ['PATCH', '/issues/1', '{"status":"In progress"}', '2026-03-10'],
     ])
-    expect(slept).toEqual([1000, 1000])
+    expect(slept).toEqual([200, 200])
   })
 
   it('a reopen and a status are two calls, the reopen first, shown as two changes', async () => {

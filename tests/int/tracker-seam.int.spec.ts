@@ -26,7 +26,7 @@ describe('tracker descriptors & registry (pure)', () => {
 
   it('parses GitHub, GitLab (subgroups & self-hosted), Forgejo and Gitea refs without guessing unknown hosts', () => {
     expect(githubDescriptor.parseRef('studio/game#12')).toEqual({ container: 'studio/game', key: '12', number: 12 })
-    expect(githubDescriptor.parseRef('https://github.com/studio/game/issues/12')).toEqual({ container: 'studio/game', key: '12', number: 12 })
+    expect(githubDescriptor.parseRef('https://github.com/example-owner/example-repo/issues/12')).toEqual({ container: 'example-owner/example-repo', key: '12', number: 12 })
     expect(githubDescriptor.parseRef('https://example.invalid/studio/game/issues/12')).toBeNull()
 
     expect(gitlabDescriptor.parseRef('org/games/fps#42')).toEqual({ container: 'org/games/fps', key: '42', number: 42 })

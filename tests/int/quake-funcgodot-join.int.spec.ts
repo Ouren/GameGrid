@@ -420,7 +420,7 @@ describe('findFuncGodotScenes', () => {
 
     await analyzePending(deps, { sourceId })
 
-    expect(await godotRow(rel)).toMatchObject({ analyzerVersion: 4, error: null })
+    expect(await godotRow(rel)).toMatchObject({ analyzerVersion: 5, error: null })
     expect((await effectiveTags(payload, target)).map((t) => t.name).sort()).toEqual(['godot', 'my-level'])
     const r = await join()
     expect(await sceneNames(r)).toEqual(LINKED)

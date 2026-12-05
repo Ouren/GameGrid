@@ -413,7 +413,7 @@ describe('analysis cancel reaches the analyzer and stores nothing', () => {
   })
 
   it.each(['throws', 'returns'] as const)('an analyzer that %s after the cancel leaves no row, thumbnail or error', async (how) => {
-    for (const existing of [undefined, { id: 7, checksum: 'old', analyzerVersion: 1 } as Row]) {
+    for (const existing of [undefined, { id: 7, analyzer: 'one', checksum: 'old', analyzerVersion: 1 } as Row]) {
       const seen: (AbortSignal | undefined)[] = []
       const second: (AbortSignal | undefined)[] = []
       const { writes, deps } = fakeDeps([waiting('one', how, seen), waiting('two', how, second)], existing)
@@ -444,7 +444,7 @@ describe('analysis cancel reaches the analyzer and stores nothing', () => {
   ])('a %s that fails while a cancel arrives is still recorded, so the file is done again', async (_name, step) => {
     const ctrl = new AbortController()
     const analyzer: Analyzer = { id: 'a', version: 2, accepts: () => true, analyze: async () => ({ metadata: {}, tags: [], thumbnail: new Uint8Array([1]) }) }
-    const { deps } = fakeDeps([analyzer], { id: 7, checksum: 'old', analyzerVersion: 1 })
+    const { deps } = fakeDeps([analyzer], { id: 7, analyzer: 'a', checksum: 'old', analyzerVersion: 1 })
     const updates: Record<string, unknown>[] = []
     const fake = deps as unknown as { cache: { put: () => Promise<void> }; payload: { update: (a: { data: Record<string, unknown> }) => Promise<void> } }
     if (step === 'cache') {
