@@ -1,6 +1,6 @@
 # Desktop shell (Electron main, preload, GitHub broker and writer)
 
-The Electron main process starts the server, opens the one GameGrid window, and keeps everything a page must never hold: OS paths, the shell, and GitHub tokens. It is also the only place that changes GitHub: an issue write is sent only after the person confirms it in main's own window. Checked against the code at commit 541b252 (2026-12-01).
+The Electron main process starts the server, opens the one GameGrid window (preceded by a lightweight startup splash), and keeps everything a page must never hold: OS paths, the shell, and GitHub tokens. It is also the only place that changes GitHub: an issue write is sent only after the person confirms it in main's own window. Checked against the code at commit 6ddfdc1 (2026-12-05).
 
 ## Main files and entry points
 
@@ -40,18 +40,20 @@ The Electron main process starts the server, opens the one GameGrid window, and 
 | `electron/writeWindows.ts` | `createWriteWindows()`: the confirmation and grant `BrowserWindow`s and their input and IPC | `githubWriting.ts` |
 | `electron/confirm-preload.ts` | The windows' `window.confirmApi`: `model`, `theme`, `size`, `answer` | The confirmation windows |
 | `electron/confirm/` (`confirm.html`, `confirm.js`, `confirm.css`) | The windows' page, bundled with the app (copied to `dist-electron/confirm`), never served by the local server; sets text only | `writeWindows.ts` |
+| `electron/splash/` (`splash.html`, `splash.css`) | The frameless 480x300 startup splash page, copied to `dist-electron/splash` with the light and dark brand wordmarks (`scripts/build-electron.mjs`) | `main.ts` `createSplashWindow()` |
 
 ## How data flows
 
 **Start-up** (`main.ts`, `app.whenReady()`):
 1. `app.requestSingleInstanceLock()`. A second instance quits, so two processes never share one SQLite file.
 2. `setPackagedMenu()` runs before `ready`: packaged builds get no menu (macOS keeps only the app and edit menus).
-3. `startServer()` calls `singleWriterEnabled()` first, so `GG_SINGLE_WRITER=off` is refused in the main process where an error box can say why (`src/lib/writerMode.ts`).
-4. `freePort()` listens on port 0 on `HOST = '127.0.0.1'` and takes the port the OS gives.
-5. `utilityProcess.fork()` runs the Next standalone `server.js` (packaged: `resources/server`; dev: `.next/standalone`). The env sets `HOSTNAME=127.0.0.1`, `PORT`, `DATABASE_URL` (`userData/gamegrid.db`), `PAYLOAD_SECRET` (from `payloadSecret()`, a per-install random file `userData/payload-secret`, mode 0600), `GG_CACHE_DIR` (`userData/cache`), `GG_USER_DATA_DIR`, `GG_MAIN_TOKEN`, `GG_AUTOSTART=1`, `GG_WORKER_DIR` and `NEXT_TELEMETRY_DISABLED=1`.
-6. The server's stdout and stderr go through `plainText()` into `userData/logs/server.log`.
-7. `healthOrExit(waitForHealth(base), serverExited)` polls `/health` every 300 ms for up to 90 s, and fails at once if the server exits.
-8. `createWindow()` then `startPosterLoop()`. On any failure, `startupFailure()` builds an error box that names the log file but never quotes it, and the app exits 1.
+3. Except in smoke mode (`GG_SMOKE_OUT`), `createSplashWindow()` opens a frameless, non-resizable 480x300 sandboxed `BrowserWindow` (`splash/splash.html`, background `#171B25` dark or `#ffffff` light via `splashBg()`, navigation and popups denied, `showInactive()` on a test display). Closing the splash before `appWindow` exists aborts startup cleanly.
+4. `startServer()` calls `singleWriterEnabled()` first, so `GG_SINGLE_WRITER=off` is refused in the main process where an error box can say why (`src/lib/writerMode.ts`).
+5. `freePort()` listens on port 0 on `HOST = '127.0.0.1'` and takes the port the OS gives.
+6. `utilityProcess.fork()` runs the Next standalone `server.js` (packaged: `resources/server`; dev: `.next/standalone`). The env sets `HOSTNAME=127.0.0.1`, `PORT`, `DATABASE_URL` (`userData/gamegrid.db`), `PAYLOAD_SECRET` (from `payloadSecret()`, a per-install random file `userData/payload-secret`, mode 0600), `GG_CACHE_DIR` (`userData/cache`), `GG_USER_DATA_DIR`, `GG_MAIN_TOKEN`, `GG_AUTOSTART=1`, `GG_WORKER_DIR` and `NEXT_TELEMETRY_DISABLED=1`.
+7. The server's stdout and stderr go through `plainText()` into `userData/logs/server.log`.
+8. `setSplashStatus()` sets `#status` to `Starting local server…`, and `healthOrExit(waitForHealth(base), serverExited)` polls `/health` every 300 ms for up to 90 s, failing at once if the server exits.
+9. `setSplashStatus()` updates to `Loading workspace…`, then `createWindow()` and `startPosterLoop()`. `createWindow()` starts hidden (`show: false`), reveals on `ready-to-show` or after `SPLASH_HANDOFF_TIMEOUT_MS` (5,000 ms), and closes the splash window on handoff. On any startup failure, the splash window is destroyed, `startupFailure()` builds an error box that names the log file without quoting it, and the app exits 1.
 
 **The window** (`createWindow()`): 1280x800, `minWidth` 1024, `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, DevTools only when unpackaged. `will-navigate` keeps the window on `isAppOrigin()` URLs; other `https://` links and every `window.open` go to `shell.openExternal()`, and the in-app open is denied. Closing the window quits the app.
 
@@ -72,7 +74,7 @@ Every handler checks that the sender is a GameGrid window and that `event.sender
 1. The server builds a broker with `createIpcBroker()` (only when `hasDesktopParent()`, `src/payload.config.ts`) and sends `{ channel: 'gamegrid', id, op, arg }` over the utilityProcess port.
 2. Main's `server.on('message')` accepts only `isBrokerMessage()` messages, whose `op` must be a key of `OPS`: `github.isConfigured`, `github.accounts`, `github.signIn.start|poll|cancel`, `github.signOut`, `github.request`, `github.avatar` (one avatar image, no token: `githubAvatar.ts`), and for writes `github.write`, `github.grant.request`, `github.grant.revoke`, `github.grant.state` and `github.abandon`. No op reads or refreshes a token, changes the client id or confirms a write.
 3. `handleBrokerMessage()` never throws; a failure is only a `GitHubError` kind, never response text.
-4. `request()` refuses any method but `GET` and any `body`. `apiUrl()` requires a path on `https://api.github.com` that matches `ROUTES` (user, installations, repos or `/repositories/<id>`, commits, issues, pulls, labels, milestones, assignees, issue comments). No file contents, git objects or archives.
+4. `request()` refuses any method but `GET` and any `body`. `apiUrl()` requires a path on `https://api.github.com` that matches `ROUTES`: `/user`, `/user/installations`, `/user/installations/:id/repositories`, repo or `/repositories/:id` endpoints (`commits`, `issues`, `pulls`, `labels`, `milestones`, `assignees`), `/issues/comments` and `/issues/:n` (`/comments`, `/issue-field-values`), linked pull request reads (`/pulls/:n`, `/pulls/:n/reviews`, `/commits/:sha/check-runs`), and Issue Field definitions (`/user/issue-fields`, `/orgs/:org/issue-fields`). No file contents, git objects or archives.
 5. `exchange()` sets `redirect: 'manual'` and a timeout; `readCapped()` caps the body. `parseJson()` drops `temp_clone_token`. `toResponse()` returns only `RESPONSE_HEADERS` (`src/github/broker.ts`), and flags rate limits.
 6. Refresh: early when the token expires within `REFRESH_EARLY_MS`, or once after a 401. One refresh per account at a time (`refresh()`), and the new pair is saved before it is used.
 7. Sign-in is GitHub's device flow (`startSignIn()`, `pollSignIn()`); no client secret. Poll interval is enforced in main. v1 has one account, `DEFAULT_ACCOUNT_ID = 'github-app:default'` (`known()`).
@@ -128,7 +130,7 @@ Every handler checks that the sender is a GameGrid window and that `event.sender
 - `tests/int/github-broker.int.spec.ts`: device flow, races, sign-out, refresh, the request rules, the mock base, store migration, client id change, and the IPC halves.
 - `tests/int/quit-drain.int.spec.ts`: `listenForShutdown()` and `stopServer()`.
 - `tests/int/origin-check.int.spec.ts`, `open-allowlist.int.spec.ts`, `startup-failure.int.spec.ts`, `window-keys.int.spec.ts`, `log-colour.int.spec.ts`, `writer-mode.int.spec.ts`, `brand-icon.int.spec.ts`.
-- e2e (packaged app): `tests/e2e/github-signin.e2e.spec.ts` (against the mock base), `tasks-github.e2e.spec.ts`, `shell-keys.e2e.spec.ts` (no menu, no DevTools, zoom keys, close quits).
+- e2e (packaged app): `tests/e2e/github-signin.e2e.spec.ts` (against the mock base), `tasks-github.e2e.spec.ts` (including linked PR status, reviews, check-runs and repo labels), `shell-keys.e2e.spec.ts` (no menu, no DevTools, zoom keys, close quits). `tests/helpers/e2eApp.ts` `waitForAppWindow()` waits past the splash window and ignores `/posters/` windows; `tests/helpers/e2eCi.ts` `gpuArgs()` passes `--disable-gpu-shader-disk-cache` so reusing `userData` across restarts on a secondary Windows display cannot crash the GPU process.
 - `scripts/smoke-packaged.mjs` drives smoke mode: round trip, writer, Markdown worker, refusing `GG_SINGLE_WRITER=off`, and a quit during many writes (`GG_SMOKE_QUIT_WRITES`).
 
 - `tests/int/github-writes.int.spec.ts` (the writer, grants, outcomes, late Send and the IPC halves, against a mock GitHub in `tests/helpers/githubWriteMock.ts`), `github-write-ops.int.spec.ts` (the contract), `github-write-content.int.spec.ts` (the content check and its worker), `github-hidden-chars.int.spec.ts` (every default-ignorable and format code point, and emoji), `github-confirm-model.int.spec.ts`, `github-confirm-window.int.spec.ts` (the gate and the page), `github-confirm-theme.int.spec.ts`, `github-input-recency.int.spec.ts`.

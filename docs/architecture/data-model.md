@@ -1,6 +1,6 @@
 # Data model
 
-The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit 07211b7 (2026-11-30).
+The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit 6ddfdc1 (2026-12-05).
 
 What each entity means to a user is in [../agents/concepts.md](../agents/concepts.md) and [../context.md §4](../context.md#4-data-model-outline). This page covers how they are stored and guarded.
 
@@ -11,7 +11,7 @@ What each entity means to a user is in [../agents/concepts.md](../agents/concept
 | `src/payload.config.ts` | Registers every collection, the SQLite adapter (WAL on, `busyTimeout`, transactions on, `push: false`), GraphQL off, and `onInit` (database wrappers, then `migrate()`, then the runtime) | Payload, the Next.js server |
 | `src/collections/Projects.ts` | `projects`; refuses delete while tasks, milestones or labels point at it (`refuseWhileTracked`) | Payload |
 | `src/collections/Files.ts`, `FileEvents.ts`, `FileMetadata.ts` | The file index, its append-only history, analyzer output | Written by the indexer, the analysis runner and `src/naming/pass.ts` |
-| `src/collections/References.ts` | `file-references`, `file-keys`: engine-neutral references between files and the keys that identify files (see [references.md](references.md)) | Written by `src/model/references.ts`, through the analysis runner |
+| `src/collections/References.ts`, `ClipLinks.ts` | `file-references`, `file-keys` (engine-neutral references and keys; see [references.md](references.md)); `clip-links` (user-chosen or rejected external animation clip pairings per model) | Written by `src/model/references.ts` and `src/preview/clipMatches.ts` |
 | `src/collections/Git.ts` | `git-repos`, `git-commits` | Written by `src/git` |
 | `src/collections/Model.ts` | `folder-sources`, `assets`, `versions`, `tasks`, `notes`, `field-definitions`, `tags`, `tag-assignments`, `tag-overrides` | Payload; hooks call `src/model/*` and `src/tasks/hooks` |
 | `src/collections/Review.ts` | `version-reviews`, `publishes` | Written by `src/model/review.ts`, `publish.ts` |
@@ -29,13 +29,13 @@ Access is one of two patterns. **Open**: read, create, update and delete all ret
 
 | Slug | Access | Hooks and rules (source) |
 |---|---|---|
-| `projects` | open | `customFieldsHook('projects')`; `refuseWhileTracked` before delete |
+| `projects` | open | `customFieldsHook('projects')`; optional `defaultConnection` and `defaultRepo` for online-first task creation; `refuseWhileTracked` before delete |
 | `folder-sources` | open | Validates `mappings` (`mappingsSchema`, per-OS, at least one) and `ignore`; refuses a root that is or sits inside the app's data (`rootHoldsAppData`); `defaultSourceProject`; `afterChange`/`afterDelete` added by `withRuntimeHooks` |
 | `files` | read-only | Unique `(sourceId, identityKey)`; `namingStatus`/`namingSeverity` copied from the naming result |
 | `file-events` | read-only | Append-only by access; types `added`, `changed`, `moved`, `removed`, `restored` |
 | `file-metadata` | read-only | Unique `(fileRecordId, analyzer)` |
 | `file-references`, `file-keys` | read-only | `file-references` is indexed on `sourceFileId`, `targetFileId` and `(sourceFileId, analyzer)`; `file-keys` on `writerFileId`, `key`, `ownerFileId` and `(writerFileId, analyzer)`; nothing is unique |
-| `git-repos`, `git-commits` | read-only | No email addresses stored (comment in `Git.ts`). `git-repos.scanFailure` (JSON `{ reason, key, failures }`, written by `src/git/sync.ts`) records why the last read failed; null once a read succeeds. A refused worktree link is `{ reason: 'link-refused', link }`. `git-repos.linkedRepoKey` says which repository the row was read from: `in-folder`, or a hash naming a worktree's outside repository |
+| `git-repos`, `git-commits` | read-only | No email addresses stored (comment in `Git.ts`). `git-repos.scanFailure` (JSON `{ reason, key, failures }`, written by `src/git/sync.ts`) records why the last read failed; null once a read succeeds. A refused worktree link is `{ reason: 'link-refused', link }`. `git-repos.linkedRepoKey` says which repository the row was read from: `in-folder`, or a hash naming a worktree's outside repository; `remoteProvider` and `instanceUrl` widen the row for non-GitHub hosts |
 | `assets` | open | `customFieldsHook('assets')` |
 | `versions` | open | `number` counts up per asset on create, never renumbered and never reused (the asset keeps its hidden `lastVersionNumber`, raised in the creating transaction, so a deleted version's number stays taken); `reviewStatus` has field access create/update false |
 | `tasks` | open | `taskHooks` (from `src/tasks/hooks`), `customFieldsHook('tasks')`, `assignTaskRef`; `ref`, `descriptionText`, `owner` are not writable by requests; `maxRows` from `TASK_LIMITS` |
@@ -48,7 +48,7 @@ Access is one of two patterns. **Open**: read, create, update and delete all ret
 | `publishes` | read-only | `beforeDelete` always refuses |
 | `milestones`, `task-labels` | open | `milestoneHooks`/`labelHooks`; a hidden key column (`nameKeyOf`) with a unique `(project, key)` index makes names unique per project regardless of case |
 | `task-events` | read-only | Hooks refuse update and delete on the local API too; `task` is a plain number (the task ref) so the log outlives the task |
-| `task-connections`, `remote-items`, `task-links` | read-only | No token stored; `taskSyncCascades` makes five foreign keys `ON DELETE CASCADE` and stops start-up if one is missing |
+| `task-connections`, `remote-items`, `task-links` | read-only | No token stored; `task-connections` carries `mode`, `pendingCreates`, `pendingSends` (persisted offline resend queue), and widen-only `instanceUrl`/`providerConfig`; `remote-items` carries `bodyTruncated`, `remoteKey`, and `pullStateCache`; `taskSyncCascades` makes five foreign keys `ON DELETE CASCADE` and stops start-up if one is missing |
 | `profiles` | open | See [prefs-and-profiles.md](prefs-and-profiles.md) |
 | `users` | Payload default | `auth: true`, no extra fields |
 
@@ -67,10 +67,17 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## Migrations
 
-- Kept in `src/migrations/`, named `YYYYMMDD_HHMMSS_<name>.ts`. Generated ones have a matching `.json` drizzle snapshot. Hand-written ones have none: `20261125_050000_source_project_backfill`, `20261125_070000_task_assignees_from_owner`, `20261125_080000_task_search` (FTS5 trigram table and triggers), `20261126_012300_commit_refs_ggt`.
+- Kept in `src/migrations/`, named `YYYYMMDD_HHMMSS_<name>.ts`. Generated ones have a matching `.json` drizzle snapshot. Hand-written SQL migrations have none (e.g. `20261125_050000_source_project_backfill`, `20261125_070000_task_assignees_from_owner`, `20261125_080000_task_search`, `20261126_012300_commit_refs_ggt`, and the 1.1–1.2 widen/index migrations below).
 - `push: false`: dev, tests and the packaged app all build the schema from the same migrations. A new one is made with `npm run payload -- migrate:create <name>` (comment in `payload.config.ts`) and must be added to `src/migrations/index.ts`.
 - They run in order at every start, in `onInit`, after `reportFailedCommits()`, so a failed COMMIT stops the run instead of logging "Migrated".
-- The list (the first 25): initial, files, model, analysis, git_profiles, review_publish, notes_author, field_definitions_order, file_events_history, audits, audit_run_stale, files_naming_columns, audit_runs_status_index, audit_run_chunks, source_project_backfill, tasks_t1, task_ref, task_assignees_from_owner, task_search, tasks_t2, commit_refs_ggt, task_links_item_unique, task_links_error_kind, remote_items_body_doc, git_scan_failure (adds `git_repos.scan_failure`).
+- All 38 migrations in `src/migrations/index.ts`:
+  - **1–25 (1.0):** `initial`, `files`, `model`, `analysis`, `git_profiles`, `review_publish`, `notes_author`, `field_definitions_order`, `file_events_history`, `audits`, `audit_run_stale`, `files_naming_columns`, `audit_runs_status_index`, `audit_run_chunks`, `source_project_backfill`, `tasks_t1`, `task_ref`, `task_assignees_from_owner`, `task_search`, `tasks_t2`, `commit_refs_ggt`, `task_links_item_unique`, `task_links_error_kind`, `remote_items_body_doc`, `git_scan_failure`.
+  - **26–34 (1.1):** `20261201_065907_git_linked_repo_key`, `20261201_120000_two_way_sync`, `20261202_054737_hybrid_tasks`, `20261202_150000_task_steps`, `20261202_160000_milestone_remote`, `20261202_230000_profiles_deleted`, `20261203_002759_clip_links`, `20261203_120000_file_references`, `20261203_190710_last_version_number`.
+  - **35–38 (1.2):**
+    - `20261204_140000_perf_indexes`: composite and lookup indexes `file_metadata_analyzer_idx` (`file_metadata(analyzer)`), `file_metadata_thumbnail_key_idx` (`file_metadata(thumbnail_key)`), `sourceId_status_class_idx` (`files(source_id, status, class)`), and `status_class_ext_idx` (`files(status, class, ext)`).
+    - `20261204_150000_tracker_seam`: widen-only columns `task_connections.instance_url`, `task_connections.provider_config`, `remote_items.remote_key`, `git_repos.remote_provider`, and `git_repos.instance_url`.
+    - `20261205_040000_project_default_tracker`: `projects.default_connection` and `projects.default_repo` for online-first task creation.
+    - `20261205_150000_github_depth`: `task_connections.pending_sends` (persisted offline resend queue, default `'[]'`) and `remote_items.pull_state_cache` (conditional PR status/review/check-runs cache).
 
 ## Invariants and limits
 

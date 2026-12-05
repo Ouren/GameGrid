@@ -17,7 +17,7 @@ An MIT-licensed production tracker for game teams: a **Windows desktop app** for
 - **Tags:** some are derived from file contents. A user's override is stored apart from the derived value, so re-analysis doesn't undo it.
 - **Notes:** threaded notes, no realtime co-editing.
 - **GitHub:** read-only in 1.0, through a GitHub App each user or team registers themselves. GameGrid signs in with the device flow and polls while it is open; there are no webhooks and no writes.
-- **Code files** (scripts, shaders) are tracked, never parsed or previewed.
+- **Code files** (scripts, C/C++ and language shader source such as `.gd`, `.gml`, `.cs`, `.cpp`, `.glsl`, `.hlsl`, `.usf`) are tracked, never parsed or previewed. (In 1.2, Godot 4 `.gdshader` and `.gdshaderinc` visual shader assets were carved out and read only by GameGrid's own bounded, clean-room TypeScript reader; see [decisions.md](decisions.md), 2026-12-04.)
 
 ## 3. What 1.0 ships
 
@@ -55,7 +55,7 @@ An MIT-licensed production tracker for game teams: a **Windows desktop app** for
 - Keep the core MIT. Check every new dependency's license before adding it. Flag anything GPL or proprietary.
 - Don't copy code from Shotgun Pipeline Toolkit. Work from public docs only.
 - Don't bundle the Autodesk FBX SDK.
-- Don't parse or preview code files (scripts, shaders). Track only visual assets.
+- Don't parse or preview code files (scripts, C/C++, non-Godot shader source) or depend on third-party code/shader parser libraries. Track only visual assets (with Godot 4 `.gdshader`/`.gdshaderinc` handled solely by GameGrid's own bounded reader).
 - Keep storage and file access behind adapter interfaces. No hard-coded local paths outside the adapter.
 - Treat engine-file parsing as untrusted input: parsers should fail safely on malformed files.
 - Don't let tag re-analysis overwrite user overrides.

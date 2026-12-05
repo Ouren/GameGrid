@@ -1,8 +1,8 @@
 # Database layer
 
-How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code at commit 07211b7 (2026-11-30).
+How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code at commit 6ddfdc1 (2026-12-05).
 
-The collections themselves are in [data-model.md](data-model.md).
+The collections and the 38 schema/index migrations (`src/migrations/index.ts`, including the 1.2 hot-path indexes in `20261204_140000_perf_indexes` and schema widenings `20261204_150000_tracker_seam`, `20261205_040000_project_default_tracker`, `20261205_150000_github_depth`) are in [data-model.md](data-model.md).
 
 ## Main files and entry points
 
@@ -63,7 +63,7 @@ Three separate failures are handled:
 
 ## Code files are hashed only
 
-`src/lib/codeFiles.ts` is the one place code extensions may appear (scripts, QuakeC, C and C++, shader source); `scripts/check-no-code-parsing.mjs` (`npm run check:no-code-parsing`) fails the gate if they appear elsewhere. `src/storage/classify.ts` gives such files class `code`. `src/storage/local.ts` refuses `openRead` and `readBytes` on them (`CodeFileRefusedError`) but allows `hash()` and `osPath()`. `src/analysis/runner.ts` never hands them to an analyzer, and `src/storage/gitFs.ts` refuses to read them. File access in general stays in `src/storage` (`check:fs-boundary`).
+`src/lib/codeFiles.ts` is the one place code extensions may appear (scripts, QuakeC, C and C++, and non-Godot shader source such as `.glsl`, `.hlsl`, `.usf`, `.shader`; Godot 4 `.gdshader`/`.gdshaderinc` visual shader assets are carved out and read only by GameGrid's own bounded TypeScript reader, [../decisions.md](../decisions.md) 2026-12-04); `scripts/check-no-code-parsing.mjs` (`npm run check:no-code-parsing`) fails the gate if code extensions appear elsewhere or if any code/shader parser package is imported. `src/storage/classify.ts` gives matching files class `code`. `src/storage/local.ts` refuses `openRead` and `readBytes` on them (`CodeFileRefusedError`) but allows `hash()` and `osPath()`. `src/analysis/runner.ts` never hands them to an analyzer, and `src/storage/gitFs.ts` refuses to read them. File access in general stays in `src/storage` (`check:fs-boundary`).
 
 ## How it is tested
 

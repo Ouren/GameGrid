@@ -1,8 +1,8 @@
 # Preview
 
-The preview decides, on the server, what the browser should draw for a file (a "preview source"), and draws it in the browser: 3D models with three.js, sprites with PixiJS, images, video, Quake maps and WAD texture sheets. It also renders 3D poster thumbnails in a hidden window.
+The preview decides, on the server, what the browser should draw for a file (a "preview source"), and draws it in the browser: 3D models with three.js, Godot materials and shaders in WebGL2, sprites with PixiJS, GameMaker rooms/tilesets/fonts/paths/curves on 2D canvas, images (including decoded TGA/DDS/PCX/BMP/TIFF and Unreal embedded thumbnails), video, audio with waveforms, and Quake maps and WAD texture sheets. It also renders 3D poster thumbnails in a hidden window.
 
-Checked against the code at commit 07211b7 (2026-11-30).
+Checked against the code at commit 6ddfdc1 (2026-12-05).
 
 ## Main files and entry points
 
@@ -11,7 +11,11 @@ Server side, `src/preview/` (no three.js):
 | File | What it does | Who calls it |
 |---|---|---|
 | `index.ts` | `getPreviewSource(payload, id, deps?)`: picks a `PreviewSource` from the `files` record and stored `file-metadata` rows. `MODEL_PREVIEW_MAX_BYTES`. | `filePage.ts`, `src/app/(frontend)/compare/page.tsx`, `src/app/(frontend)/posters/[id]/page.tsx`. |
-| `types.ts` | The `PreviewSource` union and `ModelSource` (mesh, fbx, obj, stl, ply, dae). | Server and client. |
+| `types.ts` | The `PreviewSource` union (including `GodotMaterialSource`, `GodotShaderSource`, `gm-*` kinds, `audio`) and `ModelSource` (mesh, fbx, obj, stl, ply, dae). | Server and client. |
+| `audio.ts`, `audioPlayback.ts` | `audioSource()` from stored `audio` metadata (`peaks`, `loop`, `facts`, `playable`) and playback helpers. | `index.ts`, `AudioPlayer.tsx`. |
+| `gamemaker.ts` | `gamemakerPreviewSource()`: builds `sprite` (sprites and objects, with layer fallback, bbox/origin/9-slice, durations), `gm-room`, `gm-tileset`, `gm-font`, `gm-path`, `gm-curve` or `audio` (`GMSound`) sources. | `index.ts`. |
+| `godotMaterial.ts`, `godotShader.ts` | `godotMaterialSource()`, `godotShaderFileSource()`, `godotShaderMaterialSource()`: resolves external/procedural textures, `#include` files, `shader_parameter/*` overrides and up to 10 linked `ShaderMaterial` files. | `index.ts`. |
+| `clipLibrary.ts`, `clipMatches.ts`, `usedBy.ts` | Skeleton/joint clip matching across project glTFs (`GET/POST /files/:id/clip-matches`, reading `.glb.import` names via `glbImport.ts`) and paged `GET /files/:id/used-by`. | Routes; `MeshViewer.tsx`, `UsedByMore`. |
 | `filePage.ts` | `getFilePagePreview()` with a `FileAccess` of its own for one request; `getFilePageWithLinks()` adds the FuncGodot links. | `src/app/(frontend)/files/[id]/page.tsx`. |
 | `uri.ts` | `mapGltfUri()`, `mapFbxUri()`, `mapDaeUri()` (drops `file:` and uses the base name): the URL policy for sub-resources (textures, buffers, MTL, COLLADA images). | `src/components/preview/loadModel.ts`, `loadSimpleModels.ts`. |
 | `viewport.ts` | Zod schema, defaults and `parseViewport()` for the viewport preferences (camera speeds, grid, background, view mode, FOV, tone mapping, exposure, lighting, fly camera). | `src/prefs/schema.ts`, the viewers. |
@@ -39,8 +43,11 @@ Client side, `src/components/preview/` (`'use client'`):
 | `loadSimpleModels.ts` | OBJ (+ MTL), STL and PLY loaders. `TEXTURE_WAIT_MS` 20,000. Runs `scanStl()`/`scanPly()` first, so a file the analyzer refuses is not drawn. | `loadModel.ts`. |
 | `Lighting.tsx` | Turns a lighting preset into a RoomEnvironment or drei Lightformers, a key light and a ground. | `MeshViewer.tsx` (the poster uses its own fixed lights). |
 | `ViewportControls.tsx`, `useViewportPrefs.ts` | The viewer's toolbar; the saved `viewport` preferences, applied live. | `MeshViewer.tsx`. |
-| `SpritePlayer.tsx` | PixiJS `AnimatedSprite`, nearest-neighbour scaling, play/pause, frame counter. | `PreviewPanel.tsx`. |
+| `SpritePlayer.tsx` | PixiJS sprite viewer: nearest-neighbour scaling, play/pause, frame stepping and clickable frame strip, animation picker (`animations`), live loop/once/ping-pong toggle, variable `frameDurations`, `AtlasTexture` `frameRegions`, `gridSlice` strips/sheets, missing-composite layer compositing, Origin/Collision/Mask/9-slice overlays, and Compare `sync.play`. Also powers `src/components/app/SpriteSetFlipbook.tsx` for loose-image sprite sets (`src/lib/spriteSets.ts`). | `PreviewPanel.tsx`, `SpriteSetFlipbook.tsx`. |
+| `AudioPlayer.tsx` | `<audio>` over `/files/:id/raw` (never autoplays; profile volume default 25%), waveform scrub bar, loop markers, and Compare sync. | `PreviewPanel.tsx`. |
 | `VideoPlayer.tsx` | The browser's `<video>` with frame stepping; follows frames with `requestVideoFrameCallback` when there is one. | `PreviewPanel.tsx`. |
+| `godot/` | `MaterialViewer.tsx` (`buildGodotMaterial.ts`, `proceduralTextures.ts`: lit 3D sphere/cube/quad preview for `StandardMaterial3D`, `ORMMaterial3D`, `CanvasItemMaterial` and Sky, supporting TGA/DDS/BMP/TIFF textures via `/files/:id/image`) and `ShaderViewer.tsx` (`buildGodotShader.ts`: live WebGL2 preview via `shaderTranspile.ts` with interactive uniform controls and linked `ShaderMaterial` presets). | `PreviewPanel.tsx`. |
+| `gamemaker/` | `GmRoomViewer.tsx` (`gmRoomViewer.worker.ts`, `runGmRoomWorker.ts`: worker-decoded 2D room viewer for `$GMR*` and legacy layers), `GmTilesetViewer.tsx`, `GmFontViewer.tsx`, `GmPathViewer.tsx`, `GmCurveViewer.tsx`. | `PreviewPanel.tsx`. |
 | `CompareView.tsx` | Two previews side by side, optionally synced. | `src/components/app/CompareWithPrefs.tsx`. |
 | `PosterRenderer.tsx` | Renders one model to a square WebP and POSTs it. Publishes `data-poster-state`. | `src/components/app/PosterHost.tsx`. |
 | `quake/` | The Quake map viewer (`QuakeMapViewer.tsx`), the WAD sheet (`QuakeWadViewer.tsx`), their worker (`quakeViewer.worker.ts`, `runQuakeWorker.ts`), fly camera, panels and texture loading. | `PreviewPanel.tsx`. |
@@ -55,10 +62,12 @@ Client side, `src/components/preview/` (`'use client'`):
 | png, jpg, jpeg, webp, gif | `image` | The raw URL. |
 | tga, dds, pcx, bmp, tif, tiff (and dib, targa) | `image` | `/files/<id>/image`, a PNG decoded on request ([http-routes.md](./http-routes.md)). `none` over 256 MiB, or when the `image` row says `decodable: false` (DDS BC7 and others). |
 | mp4, m4v, webm, mov | `video` | Raw URL (Range requests, no size cap). `fps`, `width`, `height`, `durationS` from the `video` row when present. |
+| wav, wave, ogg, opus, mp3, flac, aif, aiff, aifc, m4a | `audio` | Raw URL (Range requests), with `peaks`, `loop`, `durationS`, `facts` and `playable` from the `audio` row when present. |
 | fbx | `fbx` | `none` over 128 MiB, or when the `fbx` row has an error; `unitScaleCm` and `upAxis` from the row. |
 | obj, stl, ply, dae | `obj` / `stl` / `ply` / `dae` | `none` over 128 MiB. |
-| yy | `sprite` | GameMaker sprites only: frames from `frameFiles`; fps from `playbackSpeed` when `playbackSpeedType` is 0, else 15, clamped 1 to 60. Rooms and others: `none`. |
-| tscn, tres | `mesh`, `sprite` or `image` | A scene uses its first resolved `.glb`/`.gltf` ext resource; SpriteFrames or a sprite scene uses resolved `Texture2D` resources (fps 5). Otherwise `none`. |
+| yy | `sprite`, `gm-room`, `gm-tileset`, `gm-font`, `gm-path`, `gm-curve` or `audio` | Sprites and objects (with inherited sprite + mask) use `sprite`; rooms (`none` in Compare), tilesets, fonts, paths, animation curves and sounds use their matching viewer (`src/preview/gamemaker.ts`). `/files/:id/thumbnail` delegates `.yy` sprites, fonts, tilesets and objects to the underlying image's 256 px WebP (`src/runtime/gmThumbnail.ts`). |
+| tscn, tres, material | `godot-material`, `godot-shader`, `mesh`, `sprite` or `image` | Materials use `godot-material` (or `godot-shader` for `ShaderMaterial`); a `.tscn` scene uses its first resolved `.glb`/`.gltf` ext resource; `SpriteFrames` plays all animations in real order with fps, loop, `frameDurations` and `AtlasTexture` `frameRegions`; sprite scenes fall back to resolved `Texture2D` resources (fps 5). Otherwise `none`. |
+| gdshader, gdshaderinc | `godot-shader` | Live WebGL2 shader preview with resolved `#include`s, uniform controls, and linked `ShaderMaterial` presets (`none` for `.gdshaderinc` includes alone when not directly previewable, showing compatibility notes). |
 | uasset, umap | `image` | `/files/<id>/thumbnail`, the embedded WebP thumbnail cached by the `unreal` analyzer (works in File Detail and Compare); `none` when unanalyzed, unsupported, errored, or when the package embeds no thumbnail. |
 | map | `quake-map` | Needs `deps.access`; see Quake below. |
 | wad | `quake-wad` | Needs `deps.access`. |
@@ -98,15 +107,15 @@ Code files give `none` ("excluded (code)"), and so do files not present. Any thr
 
 ## How it is tested
 
-- Unit and integration: `tests/int/preview-source.int.spec.ts` (sources, `uri.ts`, `sync.ts`, `viewport.ts`, `videoTime.ts`, `fbxPaths.ts`, `fbxDisplay.ts`, `objFaces.ts`, lighting presets, `posterCacheKey()`), `server-page-file-access.int.spec.ts`, `posters-pending.int.spec.ts`, `thumbnail-route.int.spec.ts`, `prefs.int.spec.ts`.
+- Unit and integration: `tests/int/preview-source.int.spec.ts` (sources, `uri.ts`, `sync.ts`, `viewport.ts`, `videoTime.ts`, `fbxPaths.ts`, `fbxDisplay.ts`, `objFaces.ts`, lighting presets, `posterCacheKey()`), `preview-godot-material.int.spec.ts`, `engine-godot-shader.int.spec.ts`, `godot-spriteframes.int.spec.ts`, `sprite-sets.int.spec.ts`, `legacy-images.int.spec.ts`, `dae.int.spec.ts`, `clip-library.int.spec.ts`, `clip-matches.int.spec.ts`, `server-page-file-access.int.spec.ts`, `posters-pending.int.spec.ts`, `thumbnail-route.int.spec.ts`, `prefs.int.spec.ts`.
 - Quake: `quake-preview-source`, `quake-wad-lookup`, `quake-palette-choice`, `quake-palette-settings`, `quake-links`, `quake-viewer-page` (`fetchCapped`), `quake-viewer-scene`, `quake-viewer-notices`, `quake-wad-viewer`, `quake-browser-safety`, `quake-fly`, `quake-ui`, `quake-views`, `ui-quake-facts` (all `tests/int/`).
 - End to end: `tests/e2e/preview.e2e.spec.ts`, `viewport.e2e.spec.ts`, `render-idle.e2e.spec.ts` (an idle model draws nothing), `quake-viewer.e2e.spec.ts`, `quake-palette.e2e.spec.ts`, `samples.e2e.spec.ts`. Fixtures: `tests/helpers/fixturesPreview.ts`, `fixturesQuakeRoom.ts`, `viewportOverlays.ts`.
 
 ## Known gaps
 
-- FBX animation is not played; glTF clips are.
-- Maps and WADs are not available in Compare.
-- GameMaker rooms and full Godot scene composition give `none`.
+- FBX animation is not played; glTF and COLLADA `.dae` clips are.
+- Quake maps, WADs and GameMaker rooms give `none` in Compare.
+- Full Godot `.tscn` scene composition gives `none` (individual mesh/sprite references, materials, shaders and `SpriteFrames` preview).
 - WebGL context loss shows "Preview paused" with a "Reload preview" button that remounts the canvas; there is no automatic restore.
 - Not built (planned or dropped in the old design): turntable capture, onion skin, a GPU memory budget, particles. No code for any of them was found in `src/`.
 

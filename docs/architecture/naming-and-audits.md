@@ -1,6 +1,6 @@
 # Naming schemas and audits
 
-Naming checks every indexed file name against a project's rules; audits answer questions about a project (naming, portability, duplicates, large files) from the index. **Both are read-only on user folders: they only report and suggest. Nothing is renamed, moved, written or deleted, and a suggestion is text for the user to copy.** Checked against the code at commit 07211b7 (2026-11-30).
+Naming checks every indexed file name against a project's rules; audits answer questions about a project (naming, portability, duplicates, large files, missing references, possibly unused files, and stale exports) from the index. **Both are read-only on user folders: they only report and suggest. Nothing is renamed, moved, written or deleted, and a suggestion is text for the user to copy.** Checked against the code at commit 6ddfdc1 (2026-12-05).
 
 The one file read from a user folder is `.gamegrid/naming.json`. Everything else comes from the index in SQLite. Results are written only to GameGrid's own database.
 
@@ -20,7 +20,7 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 | `src/naming/http.ts` | Route handlers for `/naming/schema`, `/naming/preview`, `/naming/propose` | `src/app/(frontend)/naming/*/route.ts` |
 | `src/storage/projectConfig.ts` | `readRepoNaming()`: reads `.gamegrid/naming.json` through a mounted root | `active.ts` |
 | `src/audits/types.ts` | `Audit`, `Finding`, `AuditContext`, run shapes | all of `src/audits` |
-| `src/audits/registry.ts` | `AUDITS` = naming, portability, duplicates, large-files; `findAudit()` | `run.ts`, `waivers.ts`, `export.ts` |
+| `src/audits/registry.ts` | `AUDITS` = naming, portability, duplicates, large-files, missing-references, possibly-unused, stale-exports; `findAudit()` | `run.ts`, `waivers.ts`, `export.ts` |
 | `src/audits/run.ts` | `startAudit()`, `execute()`, compare with last run, `loadRun()`, `runPage()`, `listAudits()`, `runAfterScan()`, `markRunsStale()` | `http.ts`, `src/runtime/sourceLifecycle.ts`, `projectMove.ts` |
 | `src/audits/store.ts` | Plain-SQL chunked storage of a run's lists: `saveResult()`, `readRunList()`, `deleteRuns()`, `setRunsStale()` | `run.ts` |
 | `src/audits/waivers.ts` | `addWaiver()`, `removeWaiver()`, `listWaivers()`, `waiversFor()`, `fingerprint()` | `http.ts`, `run.ts` |
@@ -29,7 +29,11 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 | `src/audits/naming.ts` | Audit `naming` (A1, cheap) | registry |
 | `src/audits/portability.ts` | Audit `portability` (A2, cheap) | registry |
 | `src/audits/duplicates.ts` | Audit `duplicates` (A3, not cheap) | registry |
+| `src/audits/missingReferences.ts` | Audit `missing-references` (A4, not cheap) | registry |
+| `src/audits/possiblyUnused.ts` | Audit `possibly-unused` (A5, not cheap; skips script-reading engine folders) | registry |
 | `src/audits/largeFiles.ts` | Audit `large-files` (A8, cheap) | registry |
+| `src/audits/staleExports.ts` | Audit `stale-exports` (A9, cheap) | registry |
+| `src/audits/util.ts` | `yieldNow()`: cooperative event-loop yield + abort check | `missingReferences.ts`, `possiblyUnused.ts`, `staleExports.ts` |
 | `src/audits/projectMove.ts` | Not an audit: when a folder source changes project, re-runs naming, marks runs stale, re-runs after-scan audits | `src/runtime/index.ts` (folder-sources change hook) |
 | `src/audits/collections.ts` | Collections `audit-runs`, `audit-run-chunks`, `audit-waivers`, all REST read-only | `src/payload.config.ts` |
 
@@ -72,7 +76,10 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 - `naming`: one `naming-fail` finding per failing file, with the rule's severity and the suggestion; `naming-not-covered` info per folder; `naming-no-schema` if there are no rules. Skips `.gamegrid/`.
 - `portability`: for each file and folder segment, once: `reserved-name`, `trailing-dot-space`, `invalid-char`, `segment-too-long` (over `MAX_SEGMENT_BYTES = 255` UTF-8 bytes) as errors; `non-ascii` as info; `case-collision` (same folder, NFC lower-case equal) as error; `path-too-long` (root length on this OS plus relative path over `MAX_FULL_PATH = 260`) as warning.
 - `duplicates`: groups by checksum and size, size over 0, two or more files; one info finding per file, most wasted bytes first. Code files are included by path and checksum only.
-- `large-files`: warning when a file is over the limit for its kind (`DEFAULT_LIMITS` in MB: image 50, texture 50, mesh 200, video 500, other 500; project values in `projects.settings.audits.largeFiles`, then run params); plus `folder-size` info for the `TOP_FOLDERS = 20` biggest folders.
+- `missing-references` (A4): queries `usesOf()` (`src/model/references.ts`) per file (yielding every 200 files) and emits a `missing-reference` warning for each unresolved `state === 'missing'` target (`kind`, `targetPath`, `targetKey`).
+- `possibly-unused` (A5): queries `usedBy(..., { excludeKinds: SIDECAR_KINDS, limit: 1 })` per file and emits a `possibly-unused` info finding when `total === 0`. Strictly skips any file inside a Godot, Unity, GameMaker or Unreal project folder (`SCRIPT_READING_ENGINES` / `underScriptEngine()` via `engineMarker()`), because scripts are never parsed so absence of an indexed reference proves nothing there.
+- `large-files` (A8): warning when a file is over the limit for its kind (`DEFAULT_LIMITS` in MB: image 50, texture 50, mesh 200, video 500, other 500; project values in `projects.settings.audits.largeFiles`, then run params); plus `folder-size` info for the `TOP_FOLDERS = 20` biggest folders.
+- `stale-exports` (A9, cheap): looks up the `stale-export` derived tag (`effectiveTagNamesFor(..., [{ value: STALE_TAG, exact: true }])`) and emits a `stale-export` warning for each present file whose authoring source is newer.
 
 ## Invariants and limits
 
@@ -90,13 +97,13 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 
 - `tests/int/naming.int.spec.ts`: compiler, evaluator, suggester, schema. `tests/int/naming-default-severity.int.spec.ts`.
 - `tests/int/naming-fuzz.int.spec.ts`: 1500 seeded cases, each within 50 ms, only `NamingError` thrown, and linear step counts when the name doubles.
-- `tests/int/audits.int.spec.ts`: naming pass and its tag rows, `readRepoNaming()`, naming routes, run compare and waivers, chunked storage, pruning, after-scan audits, routes and cross-origin refusal, waiver paging, project move, `csvCell()`, each audit, and 50k-file timings (preview within 2 s, duplicates under 3 s).
+- `tests/int/audits.int.spec.ts` and `tests/int/n3-audits.int.spec.ts`: naming pass and its tag rows, `readRepoNaming()`, naming routes, run compare and waivers, chunked storage, pruning, after-scan audits, routes and cross-origin refusal, waiver paging, project move, `csvCell()`, each audit (including A4 `missing-references`, A5 `possibly-unused` skipping Godot/Unity/GameMaker/Unreal folders, and A9 `stale-exports`), and 50k-file timings (preview within 2 s, duplicates under 3 s).
 - `tests/int/ui-naming.int.spec.ts`, `project-settings.int.spec.ts`, `source-default-project.int.spec.ts`.
 - e2e: `tests/e2e/naming-audits.e2e.spec.ts`, with a `readOnlyGuard` snapshot of the fixture folder before and after.
 
 ## Known gaps
 
-- Only the four audits in `registry.ts` exist. Other audit ids from the plan are not built (planned).
+- Seven audits exist in `registry.ts` (A1–A5, A8, A9). Other audit ids from the original plan (A6, A7) are not built.
 - `proposeRule()` reads names from the whole folder subtree (prefix match on `rel_path`), not just the folder itself.
 - A naming-pass result whose file moved to another source is "left to its own source" (`pass.ts` comment); whether it is ever cleaned up is **(unverified)**.
 - Contract performance targets "naming pass over 50k under 5 s" are only reported by the 50k test, not asserted **(unverified)**.

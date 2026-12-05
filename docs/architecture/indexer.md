@@ -1,6 +1,6 @@
 # Indexer (`src/indexer/`)
 
-The indexer keeps the `files` collection in step with one folder source: it walks the root, hashes what is new or changed, detects renames and moves so record ids survive, and writes the diff to SQLite with a history row per change. `exportLinks.ts` then derives export-to-authoring links from the index alone. Checked against the code at commit 07211b7 (2026-11-30).
+The indexer keeps the `files` collection in step with one folder source: it walks the root, hashes what is new or changed, detects renames and moves so record ids survive, and writes the diff to SQLite with a history row per change. `exportLinks.ts` then derives export-to-authoring links from the index alone. Checked against the code at commit 6ddfdc1 (2026-12-05).
 
 ## Main files and entry points
 
@@ -15,8 +15,8 @@ The indexer keeps the `files` collection in step with one folder source: it walk
 
 1. **Start.** `src/runtime/index.ts` `startSource()` builds a `FolderSource` with `toStorageSource()` and calls `createIndexer({ payload, adapter: localAdapter, source, watchMode: 'native' })`, then hands it to `createSourceLifecycle()` (`src/runtime/sourceLifecycle.ts`), whose `start()` registers the listeners and calls `start()` without awaiting it. `start()` runs a first `reconcile`, starts the watcher if the root is mounted, and sets the health timer.
 2. **Mount.** `index.ts` `ensureMounted()` calls `adapter.mount()` and stores `rootIdentity()` as the baseline. A failed mount calls `goLost()`.
-3. **Disk.** `reconcile.ts` `reconcileRoot()` loads the ignore matcher (`loadIgnoreMatcher()`), then walks `root.list()` with `exclude` set to it. Folders are not stored. Each file goes into a map keyed by `identityKey(rel, caseSensitive)`. Folders that could not be read are collected; if the root itself is unreadable it throws `RootUnavailableError`.
-4. **Second look.** If a record the index knows (not `missing`, not under an unreadable folder) is absent from the listing, the root is listed once more. A rename during the first walk can miss a file under both names.
+3. **Disk.** `reconcile.ts` `reconcileRoot()` loads the ignore matcher (`loadIgnoreMatcher()`), then walks `root.list()` (`listDisk()`) with `exclude` set to it. Folders are not stored. Each file goes into a map keyed by `identityKey(rel, caseSensitive)`. Folders or entries that could not be read are collected via `onError` (`unreadable`, `report.errors++`), reset cleanly if a second walk runs; if the root itself is unreadable (`''`) it throws `RootUnavailableError`.
+4. **Second look.** If a record the index knows (not `missing`, and not `underUnreadable(r.relPath)`) is absent from the listing, `listDisk(false)` walks the root once more. A rename during the first walk can miss a file under both names. Unique unreadable paths are then sorted into `report.unreadableTotal` and `report.unreadableFolders` (capped at `UNREADABLE_REPORT_LIMIT` = 50).
 5. **Index.** `loadRecords()` pages through `files` for this source (1000 per page).
 6. **Classify the diff.** For each disk entry: no record means an *add*. A different fingerprint (`size`, `mtimeMs`, `fileId`), a missing checksum, or `status: 'error'` means *hash it*. Otherwise only bookkeeping: a newer classifier result, an exact `fileId` over a rounded one, revival from `missing`/`offline` (counted `restored` only from `missing`), or a case-only rename (same `identityKey`, new `relPath`, counted `moved`). Records with no disk entry, and not under an unreadable folder, are *vanished*.
 7. **Moves, step one.** Vanished records and adds are matched one-to-one on `fileId|size|mtimeMs` (`matchUnique()`), then again against ids stored rounded by older indexes (`roundedId()`). Only a unique candidate on both sides matches.
@@ -24,7 +24,7 @@ The indexer keeps the `files` collection in step with one folder source: it walk
 9. **Moves, step two.** Remaining vanished files and hashed adds are matched on a checksum unique on both sides. Duplicates are never guessed.
 10. **Mass-delete guard.** If more than `MASS_DELETE_RATIO` of the live records would become `missing`, nothing is written and the report says `guarded: true`.
 11. **Write.** Ops become `payload.update` / `payload.create` on `files` in batches of `BATCH_SIZE`, each batch in one transaction (`inTransaction()`, started under `withTransactionSignal()` so a stopped scan does not wait for its turn). Each op with an event also creates a `file-events` row (`added`, `changed`, `moved`, `removed`, `restored`, with `fromPath`/`toPath`, previous and new size and checksum). `setImmediate` runs between batches so requests get in. Vanished records get `status: 'missing'`; nothing is deleted.
-12. **Report.** `reconcileRoot()` returns a `ReconcileReport` (counts, `errors`, `guarded`, `durationMs`) and passes per-file `IndexerChange`s to `onChanges`. `index.ts` emits `changes` and `reconciled`. The runtime turns changes into live events (one summary per kind above `MAX_PER_FILE_EVENTS` = 200, defined in `src/runtime/sourceLifecycle.ts` and re-exported by `src/runtime/index.ts`), then runs analysis, `linkExports()`, the naming check and a git scan.
+12. **Report.** `reconcileRoot()` returns a `ReconcileReport` (counts, `errors`, `unreadableTotal`, `unreadableFolders`, `guarded`, `durationMs`) and passes per-file `IndexerChange`s to `onChanges`. `index.ts` emits `changes` and `reconciled`. `/runtime/status` exposes `lastReconcile.{unreadableTotal, unreadableFolders}` so `RuntimeStatus.tsx` on `/sources` displays `▲ N folder(s) couldn't be read: … (and K more)`. The runtime turns changes into live events (one summary per kind above `MAX_PER_FILE_EVENTS` = 200, defined in `src/runtime/sourceLifecycle.ts` and re-exported by `src/runtime/index.ts`), then runs analysis, `linkExports()`, the naming check and a git scan.
 
 **Watching and recovery** (`index.ts`):
 
@@ -45,7 +45,7 @@ The indexer keeps the `files` collection in step with one folder source: it walk
 - **Ignored files** get no record: excluded folders are never entered.
 - **No deletes.** Vanished files become `missing`; an unreachable root becomes `offline`. Unique index `(sourceId, identityKey)`; other indexes `checksum`, `(sourceId, fileId)`, `(sourceId, status)` (`Files.ts`). `file-events` is indexed by `(fileRecordId, at)` and `(sourceId, at)`.
 - **Logs** carry source ids and quoted root-relative paths only, at most `DEBUG_DECISION_LINES` per scan. `goLost()` does not log the reason because it can hold an absolute path.
-- Constants (`reconcile.ts`): `BATCH_SIZE` = 500, `HASH_CONCURRENCY` = 4, `MASS_DELETE_RATIO` = 0.5, `DEBUG_DECISION_LINES` = 100; `loadRecords()` page size 1000; `hashStable()` 3 attempts.
+- Constants (`reconcile.ts`): `BATCH_SIZE` = 500, `HASH_CONCURRENCY` = 4, `MASS_DELETE_RATIO` = 0.5, `UNREADABLE_REPORT_LIMIT` = 50, `DEBUG_DECISION_LINES` = 100; `loadRecords()` page size 1000; `hashStable()` 3 attempts.
 - Defaults (`index.ts` `IndexerOptions`): `debounceMs` 300, `healthIntervalMs` 5000, `writeFinishMs` 2000, `watchMode` `'native'`, `overflowThreshold` 5000; `SETTLE_MARGIN_MS` = 500.
 - Export links (`exportLinks.ts`): `STALE_AFTER_MS` = 60 000 (authoring newer than the export by this much makes it stale), `MAX_LINKS` = 20 per export, write chunks of 400, `EXPORT_LINKS_VERSION` = 1.
 
@@ -55,13 +55,13 @@ The indexer keeps the `files` collection in step with one folder source: it walk
 - `tests/int/indexer-followup.int.spec.ts`: the follow-up scan; a rename while the folder is being listed.
 - `tests/int/indexer-gap.int.spec.ts`: a file that appears before the watcher is ready; files written behind a watcher-caused scan; exact file ids; upgrading a database with rounded ids.
 - `tests/int/indexer-watch.int.spec.ts`: overflow and watcher behaviour.
-- `tests/int/source-save-during-scan.int.spec.ts`, `tests/int/rescan.int.spec.ts`, `tests/int/runtime.int.spec.ts`: the indexer as driven by the runtime.
+- `tests/int/source-save-during-scan.int.spec.ts`, `tests/int/rescan.int.spec.ts`, `tests/int/runtime.int.spec.ts`, `tests/int/unreadable-folders.int.spec.ts`: the indexer as driven by the runtime, including unreadable-folder preservation and `RuntimeStatus` reporting.
 - `tests/int/export-links.int.spec.ts`: `linkStem`, `findExportLinks`, `linkExports` on an index.
 - e2e: `tests/e2e/areas.json` maps `src/indexer/**` to the `files` and `smoke` suites plus the `git-root` spec; `top5` asserts history and stale exports.
 
 ## Known gaps
 
-- **Unreadable folders and files leave no record.** A folder `list()` cannot open is reported through `onError`; new files inside it are never indexed, and records already under it are left unchanged (not marked missing or error). An entry whose `lstat` fails for a reason other than "not found" is treated the same way. Only a file that lists but fails to hash gets `status: 'error'`.
+- **Unreadable folders leave no per-file record, but surface on Sources.** A folder `list()` cannot open is reported in `ReconcileReport.{unreadableTotal, unreadableFolders}` and shown on `/sources` (`N folders couldn't be read`); new files inside it cannot be indexed until permissions are restored, while records already indexed under it stay intact (never marked `missing` or `error`). Only a file that lists but fails to hash gets `status: 'error'`.
 - **Missing records are kept for good.** No purge or grace-period code exists in `src/` (by grep). file-io.md open question 4 is unresolved in code.
 - **The mass-delete guard only refuses.** It writes nothing and sets `guarded: true`. The "ask the user" prompt in file-io.md §4 was not found in this folder **(unverified whether the UI shows it)**.
 - **Hashing runs on the server thread's event loop** (streamed `node:crypto` reads, 4 at a time), not in the `worker_threads` pool file-io.md §5 planned.

@@ -2,16 +2,22 @@
 
 GameGrid's tasks sync with GitHub Issues today. This page says what another tracker (GitLab, Jira, Linear…) must provide, and the rules every tracker follows. It describes the seams that exist; it is not a plan to add one.
 
-## The two interfaces (server side)
+## Descriptors, registry and the two server interfaces
 
-Both live in `src/tasks/providers/types.ts`. The sync engine (`src/tasks/sync/engine.ts`) and the write flow (`src/tasks/sync/writes.ts`) talk only to these; nothing in them names a tracker.
+Client-safe tracker metadata lives in `src/tasks/providers/tracker.ts`, live registration in `src/tasks/providers/registry.ts` (`globalThis.__ggTrackerRegistry`), and the server-side read/write interfaces in `src/tasks/providers/types.ts`. The sync engine (`src/tasks/sync/engine.ts`), query hydration (`src/tasks/query.ts`), routes (`src/tasks/httpSync.ts`), and the write flow (`src/tasks/sync/writes.ts`) talk only to these; nothing in them hard-codes GitHub.
 
-**`TaskProvider`: reads.** It turns the tracker into `RemoteItemData` and never touches the database.
+**`TrackerDescriptor` & `TrackerCapabilities` (`tracker.ts`).** Pure, browser-safe description of a tracker (`BUILT_IN_DESCRIPTORS` ships descriptors for `github`, `gitlab`, `forgejo`, and `gitea`, with `fallbackDescriptor()` for unknown kinds):
+- Nouns (`itemNoun`, `containerNoun`, `changeRequestNoun`), `defaultBaseUrl`, `parseRef(input, containers, baseUrl)` -> `RemoteRef` (`{ container, key, number? }`), `itemUrl()`, and `containerUrl()`.
+- `capabilities`: `customFields`, `milestones`, `labels` (`'none' | 'apply' | 'manage'`), `assignees`, `comments`, `pullRequests`, `stepStatus`, `selfHosted`, and `maxBody` (`MIRROR_BODY_MAX` = 65,536 for GitHub/Forgejo/Gitea, 1,000,000 for GitLab).
+
+**`TaskProvider`: reads (`types.ts`).** It turns the tracker into `RemoteItemData` and never touches the database.
+- `id` (`TrackerKind`) and optional `describe()` -> `TrackerDescriptor`.
 - `changes(accountId, repo, cursor)`: everything changed since the cursor, oldest first, in pages.
 - `get(accountId, repo, number)`: one item, plus its fields exactly as the tracker returned them (`raw`), which a write compares against.
 - `listRepos`, `resolveRepo`: the containers the account can reach, and renames.
-- Optional, for writes: `repoInfo` (who can see a container, whether the person can push), `assignees` (who can be assigned), `appCanWriteIssues` (whether the app's own permission allows writes), `milestones` (to send a milestone by title).
-- Optional, for custom fields: `issueFieldDefs` (the tracker's field definitions: id, name, type, options) and `issueFieldValues` (one item's values). Without them, priority, dates, effort, the stage and the asset name stay local.
+- Optional, for people and avatars: `people`, `me`, `avatar` (re-encoded server-side to cached 44 px WebP, never fetched with a token).
+- Optional, for writes and metadata: `repoInfo` (visibility and push access), `assignees`, `appCanWriteIssues`, `milestones` and `milestoneList`, `labels` (ETag-cached repository labels with hex colours), and `pullState` (PR lifecycle `open|draft|merged|closed`, review state `none|approved|changes|pending`, and check-runs `none|pass|fail|running`, returning `{ unavailable: true }` or `{ waitingUntil }` without throwing).
+- Optional, for custom fields: `issueFieldDefs` (the tracker's field definitions: id, name, type, options) and `issueFieldValues` (one item's values). Without them, priority, dates, effort, the asset name and version fields stay local.
 
 **`TaskWriter`: writes.** A linked task's fields are edited locally and synced by state ([github-hybrid-tasks.md](github-hybrid-tasks.md)); the writer only sends what the person pressed Send for. Every write is one call that waits for the person's confirmation and answers one of four outcomes:
 - `saved`: written; with the value it replaced (for the change log).
@@ -23,7 +29,7 @@ Its methods:
 - `send(target, changes, raw)`: every unsent change of one item, in one confirmation (`TrackerChanges`: title, description, state, a milestone the tracker has, labels and assignees to add and remove, custom field values).
 - `create(target, fields)`: a new item from a task (title, description, assignees, labels, custom field values). A create answers `saved` with the new item's number.
 - `customFields`: whether `send` and `create` may carry custom field values. Off until the tracker's writes of them are proven; the fields are then held, never sent by surprise.
-- `requestGrant(accountId, containerIds)` and `revoke(accountId, containerId?)`: the person's permission to write, given in main's window.
+- `requestGrant(accountId, containerIds)`, `revoke(accountId, containerId?)`, and `grants(accountId)`: the person's permission to write, given and queried in main.
 - `issueUrl(container, number?)`: a link to an item, or to the container's list of items (shown when a create may already exist).
 
 Whether a write can go now (signed in, online, granted) is not a method: each call answers it, as `not_sent` with its reason. The tracker's own rules (how a value is compared, its state names and reasons, its Markdown, its label case rules) live inside its implementation, never in the shared code. GitHub's is `src/tasks/providers/githubWriter.ts`, over the contract in `src/github/writeOps.ts`.
@@ -40,8 +46,8 @@ The server and the page never hold a token and never call the tracker directly. 
 
 1. **Tokens stay in main.** The server and the renderer reach a tracker only through main's fixed operations.
 2. **Every write is confirmed by the person in main's window**, with Cancel as the default. No standing approvals, no background writes.
-3. **Online only, one write at a time.** A write that can't go fails with a clear message; nothing is queued.
-4. **Never resent by itself.** A lost answer is read again and shown; a create that may exist warns before it can be made again.
+3. **One write at a time; offline sends only re-ask.** A Send pressed while offline persists the task id and expected remote snapshot in `task-connections.pendingSends` (`src/tasks/sync/resendQueue.ts`); on reconnect the scheduler checks the snapshot and offers at most 5 queued tasks per tick through main's confirmation window, skipping into conflict if the remote item changed meanwhile. Nothing is ever sent without main's window.
+4. **Never resent silently.** A lost answer is read again and shown; a create that may exist (`pendingCreates`) warns before it can be made again.
 5. **A conflict asks the person.** The write carries the value the person edited from; if the tracker holds something else, both are shown.
 6. **The task follows the tracker.** After a write, the item is read again and the task takes what the tracker holds; the replaced value is kept in the change log.
 7. **Untrusted input.** Everything the tracker returns is hostile until checked: size limits, plain text, Markdown only through the worker with its time limit.
@@ -52,5 +58,5 @@ The server and the page never hold a token and never call the tracker directly. 
 1. A provider (`TaskProvider`) and its tests against a mock server with no network.
 2. Main's side: the named operations, grants, confirmation window and content checks for that tracker, with a security review.
 3. A `TaskWriter` over main's operations, and its tests against a fake writer.
-4. The provider id on the connection (`task-connections.provider`), and the setup screens.
+4. Register the live tracker with `registerTracker({ descriptor, provider, writer, accounts })` (`src/tasks/providers/registry.ts`), wire `task-connections.provider` (plus `instanceUrl` / `providerConfig` for self-hosted instances), and add the setup screens.
 5. The change log needs nothing new: a write's entries use the tracker-neutral names `remote:<field>[:element][:unsure|:mine-kept]` and `remote-created` (source `sent`).

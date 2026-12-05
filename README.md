@@ -77,7 +77,7 @@ Named profiles for shared workstations, resizable and collapsible panels, backgr
 ## Built to be trusted
 
 - **Local only.** The server listens only on your machine and refuses other host names and other web origins.
-- **Your code stays code.** Scripts and shaders are fingerprinted to track changes, never parsed or previewed.
+- **Your code stays code.** Scripts and language shader source (`.gd`, `.gml`, `.cs`, `.cpp`, `.glsl`, `.hlsl`, `.usf`, …) are fingerprinted to track changes, never parsed or previewed. Godot 4 `.gdshader` and `.gdshaderinc` visual shader assets are read only by GameGrid's own bounded, clean-room reader.
 - **Untrusted files are handled with limits.** GameGrid's own 3D, engine and Quake readers have hard limits and are tested on hundreds of broken files; images, Git history, Markdown and video use established open-source libraries. "Open in default app" works only for a fixed list of asset and document types.
 - **Clear licensing.** GameGrid's code is MIT. It ships third-party software under its own licences, including **LGPL** libraries (libvips and others) and one under the **MPL** (cairo). No vendor SDKs are bundled. The notices ship with the app, in **Settings > Credits**. Releases made by the release workflow (version tags such as `v1.1.3`) also carry the source of those LGPL and MPL libraries. Automated licence checks run when the app is packaged by the test gate or CI.
 
@@ -89,6 +89,7 @@ Each release is a version tag with a Windows installer on the Releases page. [CH
 
 | Release | Date | Highlights |
 |---|---|---|
+| **v1.1.4** | 2026-12-04 | People and cached avatars in the Assignees column when a tracker is connected, a search box on Tasks and My tasks, and a fix for tasks whose status already matches GitHub. |
 | **v1.1.3** | 2026-12-04 | GitHub issues both ways: one task, one issue, with Issue Fields, built-in status, milestones and versions. Audio preview and compare. Godot scene cards and Uses / Used by links. GameMaker links. Engine-generated files hidden by default. Deleting assets and versions. Resizable columns and an icon for each kind of file. |
 | **v1.0.0** | 2026-11-30 | The first release: indexing without writing into your folders, format readers, 3D / sprite / video viewers, versions, publishing and review, tasks and notes, filters and saved views, naming rules and audits, git history, GitHub read-only. |
 

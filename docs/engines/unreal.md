@@ -295,4 +295,28 @@ Safety rules for this path:
 
 ## 8. Not verified (consolidated list)
 
-All `[U]` items above, in particular: the numeric `FileVersionUE5` per engine minor; all import and export entry strides and their version gates; `PackageFlags` bit values; the custom-version `-2` format; the field order after `ImportOffset`; cooked `SerialOffset` arithmetic; `.uptnl` and payload file types; every command-line flag and Python class name in §6. **Nothing here has been run against a real asset.**
+All `[U]` items above were written before implementation. See **§9 As-built notes** below for what was verified and shipped through Wave 3 (`6ddfdc1`).
+
+---
+
+## 9. As-built notes (UE 5.0–5.7 summary v3, thumbnails, references, `.umap` & `.uproject`)
+
+- **Package header reader (`src/engine/unreal/summary.ts`, `src/analysis/unreal.ts` v3)**:
+  - Analyzes both `.uasset` and `.umap` packages, reading at most `LIMITS.unrealHeaderBytes` (8 MiB) from the start of the file via `FileAccess.openRead` (draining ranged streams to EOF without cancelling). Huge map headers over 8 MiB degrade cleanly with `headerTruncated: true` instead of failing.
+  - Supports `LegacyFileVersion == -8`, `FileVersionUE4` in `504..1000`, and `FileVersionUE5` in `1000..1018` (**UE 5.0 through UE 5.7**): verified against real UE files for `1004`, `1007`, `1009` and `1013`, and spec-verified against UAssetAPI (MIT) through `1018` (`1014` `MetaDataOffset` after `ImportOffset`, `1015` `VERSE_CELLS` `CellExport`/`CellImport` before `DependsOffset`, while `1016`–`1018` sit after `ThumbnailTableOffset`).
+  - Unsupported packages succeed with `supported: false`, tag `unreal-unsupported-version`, and a typed `unsupportedReason`: `'unversioned'` (`0/0` cooked packages), `'legacy-ue4'` (`LegacyFileVersion == -7`), or `'unknown-version'` (`1019+` or older). Byte-swapped magic (`0xC1832A9E`) throws a clear `EngineParseError('unreal', ...)`.
+  - Reads through `ThumbnailTableOffset`, plus NameMap, ImportTable, `SoftPackageReferences` (`FileVersionUE4 >= 518` when inside the header buffer), and ExportTable; `.uexp`/`.ubulk` property bodies are never read.
+  - Class tags (`unrealClassTag()`): `ue-static-mesh`, `ue-skeletal-mesh`, `ue-texture`, `ue-material`, `ue-material-instance`, `ue-blueprint`, `ue-niagara`, `ue-animation`, `ue-sound`, `ue-map` (`World` / `.umap`), `ue-redirector` (`ObjectRedirector`), and `ue-other`.
+  - On `.umap` packages (`PKG_ContainsMap` or `.umap`), detects `hasWorldPartition` and counts direct actor exports of `PersistentLevel` (`actorCount` and `actorClasses`, capped at `LIMITS.storedKeys` = 500).
+- **Embedded thumbnails & Preview/Compare (`src/engine/unreal/thumbnail.ts`, `src/analysis/unrealThumbnail.ts`, `src/preview/index.ts`)**:
+  - When `ThumbnailTableOffset > 0`, the analyzer performs up to two bounded ranged reads: `parseThumbnailTable()` (`maxTableBytes` 256 KiB, `maxEntries` 256) and `parseObjectThumbnail()` (`maxImageBytes` 4 MiB, `maxDimension` 2048 px), supporting PNG, negative-height JPEG, and raw BGRA `FObjectThumbnail` records.
+  - `unrealThumbnail.ts` encodes the extracted image with `sharp` to a 256 px WebP in the app cache (`hasThumbnail: true`), powering thumbnails in **Files** and full `image` previews (`/files/:id/thumbnail`) in **File Detail** and **Compare** (with clear empty-state reasons for unversioned, UE4, unsupported, or thumbnail-less packages).
+- **Dependency links (`src/engine/unreal/refs.ts`, `src/analysis/unrealKinds.ts`)**:
+  - `deriveUnrealRoots()` resolves `/Game/...` and `/<Plugin>/...` mounts across standard `<Project>/Content/...`, plugin `<Project>/Plugins/<P>/Content/...`, and direct `Content/`-only folder sources (ignoring `/Script`, `/Engine`, `/Memory`, `/Temp`, `/Transient`).
+  - `buildUnrealReferences()` emits engine-neutral reference-store entries (`material`, `texture`, `mesh`, `animation`, `audio`, `blueprint`, `level`, `soft-ref`, `uses`) for hard imports and `SoftPackageReferences`, powering **Uses** and **Used by** on file pages and N3 `missing-references` audits (while N3 `possibly-unused` skips Unreal project folders because C++/Blueprint graphs are not parsed).
+- **Project & plugin descriptors (`src/engine/unreal/project.ts`, `src/analysis/unrealProject.ts`)**:
+  - `unreal-project` (v1) parses `.uproject` and `.uplugin` JSON descriptors (`UNREAL_PROJECT_MAX_BYTES` = 256 KiB), extracting `fileVersion`, `engineAssociation`, `friendlyName`, `versionName`, `category`, `description`, `canContainContent`, `isBetaVersion`, `modules` (names/types/phases only; `Source/` is never read) and `plugins` (enabled state), tagging `unreal` + `ue-project` or `ue-plugin`.
+- **Engine-file hiding & UI (`src/lib/engineFiles.ts`, `src/components/app/UnrealFactsCard.tsx`)**:
+  - Inside a folder with a `.uproject`, `ue-ofpa` hides UE5 World Partition One File Per Actor/Object split packages (`Content/__ExternalActors__/**`, `Content/__ExternalObjects__/**`, including under `Plugins/<P>/Content/...`) and `ue-cooked-companion` hides `*.uexp`, `*.ubulk`, `*.uptnl` and `*.upayload` by default (`showEngineFiles` brings them back).
+  - `UnrealFactsCard` (`src/components/app/unrealFactsView.ts`) renders structured package, map (`actorCount`, `actorClasses`, World Partition), project and plugin facts on `/files/[id]`, with raw analyzer JSON folded under Technical details.
+  - Covered by `tests/int/engine-unreal-unit.int.spec.ts`, `engine-files.int.spec.ts`, `preview-source.int.spec.ts`, and `real-unreal.int.spec.ts`.
