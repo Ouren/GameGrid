@@ -1,5 +1,7 @@
 # GameMaker project formats: review notes for step 6
 
+> **Status (2026-12-05): built in 1.0–1.2 (`gamemaker` v6).** See §8 (as-built notes) at the bottom of this page and [../architecture/engine.md](../architecture/engine.md), [../architecture/analysis.md](../architecture/analysis.md), [../architecture/engine-files.md](../architecture/engine-files.md), and [../architecture/preview.md](../architecture/preview.md). Sections 1–7 preserve the original pre-1.0 reference notes.
+
 Author: GameMaker Engine specialist (advisory). Parser owner: Engine-specific File Types session.
 Sources: `docs/areas/engine-file-types.md`, `docs/contracts/step-6-engine.md` (§3), and general knowledge of GameMaker (2.3 to 2024.x). No real project, EULA or package was opened for this note, and nothing was fetched from the web.
 **Everything here is from memory unless marked "verified". Treat every field name and number as unverified until it is checked against a project the owner made in their own install (open question A9).**

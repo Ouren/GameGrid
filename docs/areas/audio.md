@@ -1,9 +1,6 @@
 # Area: Audio (1.1; planned as 1.1.1)
 
-Status: built on branch `claude/v1-1-1-audio-516577`. The owner moved it into 1.1 on 2026-12-02, and it merges through the lead's gate.
-The lead's decisions on §10 are in §11. Model: the video support shipped in 1.0
-(`src/analysis/video.ts`, `src/preview/index.ts`, `src/runtime/fileResponse.ts`,
-`src/components/preview/VideoPlayer.tsx`).
+> **Status (2026-12-05): shipped in 1.1.3 (2026-12-04).** Built and merged to `main`; for the current code map see [docs/architecture/analysis.md](../architecture/analysis.md) and [docs/architecture/preview.md](../architecture/preview.md). The sections below preserve the 1.1 design and the lead's §11 decisions.
 
 The owner's brief: "1.1.1 should support audio, as there is already video support."
 

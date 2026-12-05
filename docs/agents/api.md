@@ -1,6 +1,6 @@
 # GameGrid API surfaces
 
-Part 1 covers what **exists today** on `v1/completion`, with each claim cited to its source file. Part 2 covers what is **planned** for agents. Nothing in Part 2 exists yet.
+Part 1 covers what **exists today** on `main` (checked against commit `312324d`, 2026-12-05), with each claim cited to its source file. Part 2 covers what is **planned** for agents. Nothing in Part 2 exists yet.
 
 ## Part 1: exists today
 
@@ -26,12 +26,13 @@ Access per collection, as set in `src/collections/*.ts`:
 
 | Collection | REST read | REST write |
 |---|---|---|
-| `files`, `file-events`, `file-metadata`, `git-repos`, `git-commits`, `tag-assignments`, `version-reviews` | yes | **no** (written by the app only) |
+| `files`, `file-events`, `file-metadata`, `file-references`, `file-keys`, `clip-links`, `git-repos`, `git-commits`, `tag-assignments`, `version-reviews`, `task-events`, `task-connections`, `remote-items`, `task-links`, `task-link-comments`, `audit-runs`, `audit-run-chunks`, `audit-waivers` | yes | **no** (written by the app only) |
 | `publishes` | yes | **no** (use the publish route) |
-| `projects`, `folder-sources`, `assets`, `versions`, `tasks`, `notes`, `field-definitions`, `tags`, `tag-overrides`, `profiles` | yes | yes by collection access, but **only with a same-origin `Origin`** (see below) |
-| `versions.reviewStatus` (field) | yes | no (use the review route) |
+| `projects`, `folder-sources`, `assets`, `versions`, `tasks`, `milestones`, `task-labels`, `notes`, `field-definitions`, `tags`, `tag-overrides`, `profiles` | yes | yes by collection access, but **only with a same-origin `Origin`** (see below) |
+| `users` | authenticated only | Payload admin only (unused by the product UI) |
+| `versions.reviewStatus`, `tasks.ref`, `milestones.remote` (fields) | yes | no (server-controlled) |
 
-> **Guard on `/api` (`src/proxy.ts`):** every request needs a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`). Every `/api` POST/PATCH/PUT/DELETE, needs an `Origin` equal to the `Host`, or it gets 403. This is fixed on `v1/completion` (uncommitted, v1 gate), pending the packaged-app check; see [security.md §6](security.md#6-known-gaps). **Agents must not write through `/api`**, and must never fake an `Origin` to get past the guard. Agent writes come through the planned `/agent/v1` with its own token.
+> **Guard on `/api` (`src/proxy.ts`):** every request needs a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`). Every `/api` POST/PATCH/PUT/DELETE needs an `Origin` equal to the `Host`, or it gets 403 (`tests/int/proxy-guard.int.spec.ts`). **Agents must not write through `/api`**, and must never fake an `Origin` to get past the guard. Agent writes come through the planned `/agent/v1` with its own token.
 
 Tips that hold today:
 - Use `depth=0` to get ids and not nested documents. It is faster and returns less untrusted text.
@@ -42,7 +43,7 @@ GraphQL is switched off (`graphQL: { disable: true }` in `src/payload.config.ts`
 
 ### 1.4 GameGrid's own routes
 
-All of them live in `src/app/(frontend)/**/route.ts`. Every **POST** route runs `assertSameOrigin` (`src/runtime/http.ts`): the `Origin` header must be present and must match the server's own host, or the route answers **403**. A request with no `Origin` (curl, another local program) is refused.
+All 66 route files live in `src/app/(frontend)/**/route.ts` (full list in [../architecture/http-routes.md](../architecture/http-routes.md)). Every **non-GET** route (`POST`, `PATCH`, `DELETE`) runs `assertSameOrigin` (`src/runtime/http.ts`): the `Origin` header must be present and must match the server's own host, or the route answers **403**. A request with no `Origin` (curl, another local program) is refused.
 
 | Route | Method | What it does | Source |
 |---|---|---|---|
@@ -50,15 +51,19 @@ All of them live in `src/app/(frontend)/**/route.ts`. Every **POST** route runs 
 | `/runtime/status` | GET | Per-source state, phase and counts. No paths | `src/runtime/state.ts` |
 | `/runtime/events` | GET | **SSE** live feed (see 1.5) | `src/runtime/sse.ts` |
 | `/files/:id/raw` | GET | File bytes (Range and ETag). **403 for code files**. Unknown types are served as `application/octet-stream` with a sandbox CSP | `src/runtime/fileResponse.ts` |
-| `/files/:id/sibling?ref=` | GET | A file referenced from another file (e.g. a glTF's texture), resolved inside the root | same |
-| `/files/:id/thumbnail` | GET | The cached 256 px WebP, or 404. Never generated on request | same |
+| `/files/:id/image` | GET | Re-encoded PNG preview for older image formats (BMP, TGA, PCX, DDS, TIFF) | `src/runtime/imageResponse.ts` |
+| `/files/:id/sibling?ref=` | GET | A file referenced from another file (e.g. a glTF's texture), resolved inside the root | `src/runtime/fileResponse.ts` |
+| `/files/:id/thumbnail` | GET | The cached 256 px WebP, or 404. Never generated on request | `src/runtime/fileResponse.ts` |
+| `/files/:id/used-by` | GET | Paged reverse-reference lookup (`file-references`) | `files/[id]/used-by/route.ts` |
 | `/files/:id/os-path` | GET | **Electron main only.** Needs `x-gg-main-token`, otherwise answers 404 | `src/runtime/osPath.ts` |
-| `/profiles/current` | GET / POST | Read or switch the current profile (cookie `gg_profile`) | `profiles/current/route.ts` |
+| `/profiles/current`, `/profiles`, `/profiles/:id` | GET / POST / PATCH / DELETE | Read, create, switch, rename or soft-delete profiles | `profiles/**/route.ts` |
 | `/versions/:id/review` | POST | `{ status, note? }`: sets the review status and appends history | `versions/[id]/review/route.ts`, `src/model/review.ts` |
 | `/versions/:id/publish` | POST | `{ fileId, note? }`: publishes one file and supersedes the previous publish | `versions/[id]/publish/route.ts`, `src/model/publish.ts` |
-| `/runtime/sources/:id/rescan` | POST | Starts a scan now | `runtime/sources/[id]/rescan/route.ts` |
+| `/runtime/sources/:id/rescan`, `/runtime/folder-sources/:id` | GET / POST / DELETE | Start a scan now, or preview/confirm removing a watched folder source | `runtime/**/route.ts` |
+| `/runtime/tasks/**` | GET / POST / PATCH / DELETE | Task CRUD, filtered queries (`/runtime/tasks/query`), labels, milestones, and two-way tracker/comment sync | `runtime/tasks/**/route.ts`, `src/tasks/http.ts`, `src/tasks/httpSync.ts` |
+| `/runtime/audits/**`, `/runtime/naming/**` | GET / POST / DELETE | Run project audits, manage waivers, export reports, and save naming rules | `runtime/audits/**`, `runtime/naming/**` |
 | `/runtime/focus`, `/runtime/activity` | POST | UI hints to the job queue | `runtime/focus`, `runtime/activity` |
-| `/runtime/posters/pending`, `/runtime/posters/failed`, `/files/:id/poster` | GET / POST | Background 3D poster loop (Electron) | `src/runtime/posters.ts`, `src/runtime/poster.ts` |
+| `/runtime/posters/pending`, `/runtime/posters/failed`, `/files/:id/poster` | GET / POST | Background 3D/2D poster loop (Electron) | `src/runtime/posters.ts`, `src/runtime/poster.ts` |
 | `/git/github/:action`, `/git/repos/:id/github` | GET / POST | GitHub sign-in, polling and repo linking | `git/**/route.ts` |
 
 The app's own pages write through **Next.js server actions** (`src/components/app/*Actions.tsx`, e.g. `tagActions.tsx`: `addTag`, `hideTag`, `resetTag`; `reviewActions.tsx`: `changeReview`, `markPublished`, `exportSummary`). Server actions are internal to the UI and are **not** an API for agents.

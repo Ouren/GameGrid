@@ -1,6 +1,8 @@
 # Unity engine support: what it would look like and what it costs
 
-Status: proposal for the owner. Unity is **not** in v1 scope (context §2 lists Godot, GameMaker, Unreal). Nothing here is planned work.
+> **Status (2026-12-05): proposal only (not built), except engine-file hiding.** Query-time hiding of Unity-generated `.meta`, `Library/`, `Temp/` and `obj/` inside folders containing `ProjectSettings/ProjectVersion.txt` shipped in 1.1.3 ([../architecture/engine-files.md](../architecture/engine-files.md)). Unity YAML scene/prefab/material parsing below is not built.
+
+Status: proposal for the owner. Unity content parsing is **not** in v1/1.2 scope (context §2 lists Godot, GameMaker, Unreal). Nothing below is planned work.
 
 Source basis: written from general knowledge of Unity's file formats. No web lookups or Unity installs were used, so anything not obvious from the repo docs is marked **(unverified)** and should be checked against a real project before building.
 

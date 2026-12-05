@@ -1,6 +1,6 @@
 # Frontend: pages, shell and client state
 
-The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 328047b (2026-12-05).
+The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 312324d (2026-12-05).
 
 ## Main files and entry points
 
@@ -34,7 +34,7 @@ All pages are server components with `dynamic = 'force-dynamic'`. Nav order come
 | `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NewVersionForm` (`+ New version` inline file quick-pick and search via `addVersionToAsset` / `searchFilesToAdd`), `NoteThread`, `TaskList` |
 | `/versions`, `/versions/[id]` | `versions/...` | Version list with `ExportSummary`; detail with `VersionPreview` (inline `PreviewWithPrefs`, multi-file switcher and 1-click inline `CompareWithPrefs` toggle against `v(n-1)`), `ReviewPanel`, `PublishPanel`, `VersionFiles`, `NoteThread` |
 | `/compare` | `compare/page.tsx` | Two previews (`CompareWithPrefs`) and a metadata diff (`metadataDiff.ts`) |
-| `/tasks`, `/tasks/mine`, `/tasks/[id]` | `tasks/...` | `TasksWorkspace` (`NewTask` online-first create default + `RepoLabelPicker` + `TaskBrowser` list/board with `SyncBadge` Tracker column and quick filters, inline status/assignee edits, state in the URL), `TaskDetail` with `TrackerCard` (PR state/review/checks, `waitingUntil`, `queuedResend`), `RepoLabelPicker`, `SendDock` (`src/components/tasks/sync/`), and `ReplacedDescription` |
+| `/tasks`, `/tasks/mine`, `/tasks/[id]` | `tasks/...` | `TasksWorkspace` (`NewTask` online-first create default + `RepoLabelPicker` + `TaskBrowser` list/board with `SyncBadge` Tracker column and quick filters, inline status/assignee edits, state in the URL), `TaskDetail` with `TrackerCard` (PR state/review/checks, `waitingUntil`, `queuedResend`), `RepoLabelPicker`, `NoteThread` (with per-note `Comment on <tracker>` opt-in, sync badges, conflict/delete choices and mention-safe `Quote` via `commentSyncView.ts`), `SendDock` (`SendButton` and `TaskSync` counting field and comment sends/conflicts/holds), `TaskChangeLog` (including read-only `Issue history from <Tracker>`), and `ReplacedDescription` |
 | `/milestones`, `/milestones/[id]` | `milestones/...` | Milestone table and progress (`MilestoneProgress`, `TaskMiniList`) |
 | `/audits` | `audits/page.tsx` | `AuditsView` (with `LargeFileLimits`), `AuditResults`, `WaiversPanel` (fetch the `/runtime/audits` routes) |
 | `/history` | `history/page.tsx` | `RecentChanges` and `HistoryList` (`/runtime/history`) |
@@ -71,8 +71,8 @@ The Payload admin (`/admin`) is in the `(payload)` group, not in the nav.
 
 ## How it is tested
 
-- E2E suites (`tests/e2e/areas.json` `suites`): `shell` (`layout`, `shell-keys`, `ux`), `files` (`browse-extras`, `naming-audits`, `overview-counts`, `samples`), `viewer` (`preview`, `quake-*`, `render-idle`, `viewport`), `tasks` (`git`, `git-root`, `github-signin`, `review`, `tasks-github`, `tasks-t1`), `settings` (`quake-palette`, `third-party-notices`), `smoke` (`top5`, `v1-complete`).
-- Unit and integration: `tests/int/ui-*.int.spec.ts` (forms, GitHub, naming, new version, Quake facts, review fixes including the 1280 px breakpoint and modal pause, source actions, tasks, task panel, tracker card, version preview, notices, top-5, app version), `tests/int/prefs.int.spec.ts`, `tests/int/prefs-save-queue.int.spec.ts`, `tests/int/prefs-flush-registry.int.spec.ts`, `tests/int/filter-state.int.spec.ts`, `tests/int/saved-views-menu.int.spec.ts`, `tests/int/overview-signature.int.spec.ts`, `tests/int/profiles.int.spec.ts`.
+- E2E suites (`tests/e2e/areas.json` `suites`): `shell` (`layout`, `shell-keys`, `ux`), `files` (`back-to-files`, `browse-extras`, `engine-files`, `godot-links`, `naming-audits`, `overview-counts`, `samples`), `viewer` (`audio`, `godot-material-shader`, `preview`, `quake-*`, `render-idle*`, `viewport`, `viewport-reset`), `tasks` (`git`, `git-root`, `github-signin`, `github-write`, `github-hybrid`, `review`, `tasks-github`, `tasks-t1`), `settings` (`quake-palette`, `third-party-notices`), `smoke` (`top5`, `v1-complete`).
+- Unit and integration: `tests/int/ui-*.int.spec.ts` (forms, GitHub, GitHub comments, task sync, naming, new version, Quake facts, review fixes including the 1280 px breakpoint and modal pause, source actions, tasks, task panel, tracker card, version preview, notices, top-5, app version), `tests/int/prefs.int.spec.ts`, `tests/int/prefs-save-queue.int.spec.ts`, `tests/int/prefs-flush-registry.int.spec.ts`, `tests/int/filter-state.int.spec.ts`, `tests/int/saved-views-menu.int.spec.ts`, `tests/int/overview-signature.int.spec.ts`, `tests/int/profiles.int.spec.ts`.
 
 ## Known gaps
 

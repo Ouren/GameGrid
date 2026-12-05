@@ -1,6 +1,6 @@
 # Background jobs (`src/jobs/`)
 
-`src/jobs/` decides when background work runs and keeps CPU-heavy or risky work off the server's event loop. It has an in-memory priority queue with per-kind limits, a small `worker_threads` pool with cancel and hard time limits, offload helpers for the FBX scan and Quake map geometry, and the worker entry scripts. Git reads run in a separate child process; its entry script and guard live here too. Checked against the code at commit 07211b7 (2026-11-30).
+`src/jobs/` decides when background work runs and keeps CPU-heavy or risky work off the server's event loop. It has an in-memory priority queue with per-kind limits, a small `worker_threads` pool with cancel and hard time limits, offload helpers for the FBX scan and Quake map geometry, and the worker entry scripts. Git reads run in a separate child process; its entry script and guard live here too. Checked against the code at commit 312324d (2026-12-05).
 
 ## Main files and entry points
 
@@ -14,6 +14,7 @@
 | `src/jobs/workers/fbxScan.worker.ts` | Worker thread: `scanFbx()` on a transferred buffer. | `WorkerPool` in `offload.ts` |
 | `src/jobs/workers/quakeMap.worker.ts` | Worker thread: `analyzeQuakeMap()`; moves the thumbnail's RGBA buffer back. | `WorkerPool` in `offload.ts` |
 | `src/jobs/workers/markdown.worker.ts` | Worker thread: GitHub Markdown to a safe note document. Warms up before it says it is ready. | `src/tasks/markdownBody.ts` (its own `MarkdownWorker`, not `WorkerPool`) |
+| `src/jobs/workers/githubContent.worker.ts` | Worker thread (Electron main process): bounded content check for outgoing GitHub issue and comment writes. | `src/desktop/githubContentCheck.ts` (built to `dist-electron/github-content.worker.cjs`) |
 | `src/jobs/workers/git.worker.ts` | **Child process** entry: reads refs or history with isomorphic-git through `gitFs`, then answers once. | `src/git/offload.ts` `inReader()` (via `fork`) |
 | `src/jobs/workers/gitGuard.ts` | `installGitGuard()`: caps the size of any object the git reader unpacks or rebuilds (`MAX_INFLATED_BYTES`). | `git.worker.ts` at start |
 | `src/storage/processWatchdog.ts` | `PROCESS_WATCHDOG`: source of a watchdog thread (run with `eval`) that kills its own process past a memory cap or lifetime. In `src/storage` because it writes to stderr through `node:fs`. | `git.worker.ts` |
@@ -84,7 +85,7 @@
 
 - **The queue is in memory.** Jobs are lost on restart; the runtime queues them again after the next scan. The durable SQLite `jobs` table, retries with backoff and scanner backpressure from `docs/areas/optimizer.md` §2.4 are not built.
 - **The `poster` kind has no caller** in `src/` (by grep); posters are rendered elsewhere. `src/runtime/posters.ts` only reads whether the queue is paused.
-- **No shutdown caller** for `closeWorkers()`, `resetJobQueue()`, `closeMarkdownWorker()` or `closeGitWorker()` in `src/` or `electron/` outside their own files (by grep; tests may call them). Worker threads end with the server process. A git reader left behind ends itself: the server's `disconnect` exits it, and the watchdog kills it past its lifetime.
+- **Shutdown cleanup:** `src/payload.config.ts` `listenForShutdown` calls `stopRuntime()`, `closeWorkers()` and `closeMarkdownWorker()` on quit; `resetJobQueue()` and `closeGitWorker()` have no production caller (each git reader exits after its own read, and its watchdog kills it past its lifetime).
 - **`manual` pause** exists in the queue, but nothing in `src/` sets it (by grep); the activity route sets only `modal` and `busy`.
 - **In-thread runs have no hard kill.** Without `GG_WORKER_DIR` the FBX scan has no time limit and the Quake run only its own clock; git reads have soft limits only.
 - **Hashing is not here.** File hashing runs in the indexer on the server thread (see [indexer.md](indexer.md)), not as a job.

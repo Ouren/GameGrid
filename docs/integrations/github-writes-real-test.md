@@ -1,25 +1,19 @@
-# Real-GitHub test of one task, one issue (1.1)
+# Real-GitHub test of one task, one issue (1.1) and comments & history (1.2)
 
-The owner's test of 1.1's GitHub sync against a real repository, through the app, before 1.1 is released. A task linked to an issue has one set of fields, edited in GameGrid online or offline, and nothing goes to GitHub until you press **Send to GitHub** and confirm in GameGrid's own window. Nothing here uses `gh`, a script or GitHub's API directly.
+The owner's test of GameGrid's GitHub sync against a real repository, through the app. A task linked to an issue has one set of fields, edited in GameGrid online or offline, and nothing goes to GitHub until you press **Send to GitHub** and confirm in GameGrid's own window. Nothing here uses `gh`, a script or GitHub's API directly.
 
 Use a **private** test repository you own. Use test titles only, never a local path or a task's real text, and assign only your own account.
 
-How it works: [github-hybrid-tasks.md](github-hybrid-tasks.md) (the design) and [../architecture/task-sync.md](../architecture/task-sync.md) (the code). The earlier per-field test passed on 2026-12-02 ([status](../status.md)).
+How it works: [github-hybrid-tasks.md](github-hybrid-tasks.md), [github-status.md](github-status.md), [comments-sync.md](comments-sync.md), and [../architecture/task-sync.md](../architecture/task-sync.md). The 1.1 tests passed on 2026-12-02 and 2026-12-03 ([status](../status.md)).
 
 ## 1. Setup
 
 Already done:
 - **App permissions.** Repository permission **Issues: Read and write**, and account permission **Issue fields: Read and write** ([github-app-setup.md](github-app-setup.md)). If you changed the App's permissions since you last signed in, accept them on the App's installation, then sign in to GitHub in GameGrid again.
-- **Issue Fields.** Six fields on your account (your account settings, **Issue fields**), each **Restricted**: **Asset** (text), **Stage** (single select: To do, In progress, Blocked), **Priority** (single select), **Start date** (date), **Due date** (date), **Effort** (single select).
+- **Issue Fields.** Up to seven fields on your account (your account settings, **Issue fields**), each **Restricted**: **Asset** (text), **Version** (text), **Art Review** (single select: Pending, Needs changes, Approved), **Priority** (single select), **Start date** (date), **Due date** (date), **Effort** (single select). Open work steps (**Backlog**, **To do**, **In progress**, **In review**, plus **Blocked** via label `blocked`) use GitHub's built-in issue status ([github-status.md](github-status.md)).
 
 Before the test:
-1. **Start GameGrid with Issue Field values switched on.** GameGrid doesn't send Issue Field values yet unless it is started with `GG_ISSUE_FIELD_WRITES=1` (otherwise the fields show "Not sent yet: GameGrid will send this once Issue Fields are switched on"). Use the same installed build that ships. Close GameGrid first (a second copy quits at once), then in PowerShell:
-
-   ```powershell
-   $env:GG_ISSUE_FIELD_WRITES = '1'; & "$env:LOCALAPPDATA\Programs\GameGrid\GameGrid.exe"
-   ```
-
-   The switch lasts only for that start: GameGrid opened from the Start menu sends no Issue Field values. Only Electron main reads it, never a page or a project file.
+1. **Start GameGrid normally.** Issue Field writes have been **on by default** since `1.1.3` (`GG_ISSUE_FIELD_WRITES=0` in Electron main's environment turns them off if needed). Close any running copy first (a second copy quits at once).
 2. **The repository.** In its **Settings → General → Features**, **Issues** is on. Make sure it has a label to test with, and one milestone, say `Test milestone`.
 3. **Connect.** In GameGrid's **Settings**, under the project's GitHub issues: connect the project, tick the test repository, **Save repos**, **Sync now**. **Check permissions** should say the App can write issues and mark the repository **PRIVATE**.
 4. **Allow edits.** Press **Allow edits to GitHub**. GameGrid's window, **Allow GameGrid to write**, names your account and the repository. Choose **Allow**.
@@ -38,7 +32,18 @@ Each Send opens one window, **Confirm sending to GitHub**, listing every change 
 | 6 | Turn the network off (Windows: airplane mode). Change two fields. Close GameGrid and open it again: the changes are still there. Press **Send to GitHub** | It says **Offline · 2 changes kept until you Send**, and nothing is sent. Turn the network on and press Send: both go, in one window |
 | 7 | Start a change, press Send, and in the window press **Cancel** (once more with **Esc**) | Nothing changes on GitHub; the change stays on the task, still marked |
 | 8 | Set Status to **Cancelled**, then Send | GitHub shows the issue closed as **not planned** |
-| 9 | Reopen it on GitHub (and set its Stage to Blocked there). Press **Sync now** in Settings | The task's Status becomes **Blocked**, with no mark |
+| 9 | Reopen it on GitHub (and add the label `blocked` there). Press **Sync now** in Settings | The task's Status becomes **Blocked**, with no mark |
+
+## 2a. Two-way comments and issue history (1.2)
+
+| # | In GameGrid / GitHub | Expected |
+|---|---|---|
+| 10 | Write a local note on the linked task without ticking **Comment on GitHub**. Press **Send to GitHub** | Nothing is sent: local studio notes stay private |
+| 11 | Write a second note with **Comment on GitHub** ticked (including `@your-login`), then press **Send to GitHub** | Main's confirmation window shows **Add a comment**, the full text, and the `@mention` warning; after **Send**, the comment appears on GitHub and shows **In step** |
+| 12 | Edit that comment on GitHub and also edit it differently in GameGrid, then press **Send to GitHub** | Marked as a comment conflict with both versions shown (**Keep mine** and **Use GitHub’s**) |
+| 13 | Delete an opted-in synced comment in GameGrid and choose **Delete here only**, then create another synced comment and choose **Delete here and on GitHub at next Send** + **Send** | The first stays on GitHub and is not re-imported; the second opens **Delete a comment** in main's window and removes the comment on GitHub |
+| 14 | Add a comment directly on GitHub, press **Sync now**, then delete that comment on GitHub and press **Sync now** | First sync brings it into the note thread; after remote deletion, GameGrid keeps the local note text and marks it **Deleted on GitHub** |
+| 15 | Open the task's change log after label/status changes on GitHub | **Issue history from GitHub (read-only)** shows the remote events (deduplicating changes GameGrid itself sent), and clears if you unlink the task |
 
 **If a field write is refused (403):** GitHub may also want the App's account permission **Issue fields: Read and write**, not only Read. Change it in the App's settings, accept it on the installation, sign in to GameGrid again, and repeat that step. Tell the lead, so the setup docs say so.
 
@@ -54,5 +59,5 @@ Use a physical keyboard and mouse, not a remote session.
 
 1. On GitHub, add a comment to each issue the test created: `Test of GameGrid's sync. Safe to ignore.` Close each one.
 2. Record the issue numbers, with the results of sections 2 and 3, in the status note for 1.1.
-3. Close GameGrid and start it normally from the Start menu (Issue Field values off until the release decides). Turn **Allow edits to GitHub** off if you don't want edits from this project; that also takes back GameGrid's own permission to write.
+3. Close GameGrid and start it normally from the Start menu. Turn **Allow edits to GitHub** off if you don't want edits from this project; that also takes back GameGrid's own permission to write.
 4. Keep **Issue fields** at **Read and write** if you continue sending Issue Field values (or drop back to **Read** if you want read-only Issue Fields).

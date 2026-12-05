@@ -1,6 +1,6 @@
-# Setting up the GameGrid GitHub App (read and link)
+# Setting up the GameGrid GitHub App
 
-> **Status:** available (T2: reading and linking GitHub issues). The app-side steps are for whoever administers your GitHub organisation; the GameGrid steps are for each person.
+> **Status:** available (reading, linking and importing GitHub issues, pull request status/checks and repository labels, plus optional two-way issue and comment sync when **Allow edits to GitHub** is turned on). The app-side steps are for whoever administers your GitHub organisation or account; the GameGrid steps are for each person.
 
 GameGrid reads your GitHub issues and pull requests through a **GitHub App** that your organisation installs. Each person signs in with their own GitHub account on their own computer. GameGrid has no server: nothing goes through us, and your sign-in is kept in your computer's secure storage, never in GameGrid's database.
 
@@ -28,7 +28,7 @@ On GitHub: **Organisation settings → Developer settings → GitHub Apps → Ne
 | Repository → Pull requests | **Read** | Showing which pull requests mention a task's issue |
 | Account → Issue fields | **Read and write** | Reading and sending your own Issue Fields (Priority, Start date, Due date, Effort, Asset, Version, Art Review) so a task's fields can match them. Only for repositories under your own account |
 
-**Leave everything else at "No access"**, including organisation permissions. GameGrid uses write permissions (**Issues** and **Issue fields**) only for the changes a person sends with **Send to GitHub** and confirms in GameGrid's own window. It never deletes anything on GitHub.
+**Leave everything else at "No access"**, including organisation permissions. GameGrid uses write permissions (**Issues** and **Issue fields**) only for the changes a person sends with **Send to GitHub** and confirms in GameGrid's own window. It never deletes issues, milestones or labels on GitHub (a comment you authored and opted in can be deleted on GitHub only if you choose **Delete here and on GitHub at next Send** and confirm it in main's window).
 
 After creating it, copy the App's **Client ID** (not the client secret; GameGrid never needs a secret). Each person enters it under **Settings → GitHub → GitHub App Client ID** ([github-sign-in.md](github-sign-in.md) has the details, and the `github-config.json` alternative).
 
@@ -45,18 +45,18 @@ From the App's page: **Install App** → your organisation → **Only select rep
 
 ## What GameGrid does with GitHub
 
-- It reads issues and pull requests of connected repos about every 5 minutes while it's open, or when you click **Sync now**. It stays well inside GitHub's usage limits and slows down by itself if they run low.
-- On a linked task, the **title, description, open/closed state and matched assignees come from GitHub**. Those fields show "Edit on GitHub". While the issue is open you can still move the task between To do, In progress and Blocked. Priority, due date, local labels, milestones and asset links stay yours.
+- It reads issues, issue comments, issue history, milestones, labels and pull requests of connected repos about every 5 minutes while it's open, or when you click **Sync now**. It stays well inside GitHub's usage limits and slows down by itself if they run low.
+- With **Allow edits to GitHub** off (read mode), the title, description, open/closed state and matched assignees follow GitHub, while local-only fields stay yours. With **Allow edits to GitHub** on ([github-hybrid-tasks.md](github-hybrid-tasks.md)), a linked task is one task and one issue: edit any field offline, opt individual task notes in with **Comment on GitHub** ([comments-sync.md](comments-sync.md)), and press **Send to GitHub** to confirm in GameGrid's own window.
 - Linking shows you first what it will replace. Your old title and description are kept in the task's history.
-- Issue text is shown as formatted text (headings, lists, bold, links and code; a table shows as plain text rows). It is never inserted as web page code. Pictures don't load; a label says there is an image on GitHub. `https` links open in your normal browser, never inside GameGrid. Other links don't open. Very long or very complex issue text (roughly over 20 KB) is shown unformatted, as plain paragraphs, so a huge issue can never slow GameGrid down.
-- A linked task's page lists the pull requests and commits that mention the issue or name the task's reference (for example `GGT-12`), and which of them will close the issue.
+- Issue and comment text is shown as formatted text (headings, lists, bold, links and code; a table shows as plain text rows). It is never inserted as web page code. Pictures don't load; a label says there is an image on GitHub. `https` links open in your normal browser, never inside GameGrid. Other links don't open. Very long or very complex text (roughly over 20 KB) is shown unformatted, as plain paragraphs, so a huge issue can never slow GameGrid down.
+- A linked task's page lists the pull requests (with their state, review status and CI checks) and commits that mention the issue or name the task's reference (for example `GGT-12`), and which of them will close the issue.
 
 ## What GameGrid never does
 
-- **Write to GitHub.** It has no permission to, and the desktop app refuses any GitHub call that isn't a read.
-- **Delete anything.** If an issue is deleted or moved on GitHub, the task stays in GameGrid, marked "missing on GitHub". Disconnecting a repo keeps every task as a local task.
+- **Write to GitHub in the background or without your confirmation.** Nothing goes to GitHub unless **Allow edits to GitHub** is granted in GameGrid's own window and you press **Send** there. In read mode, the desktop app refuses every write.
+- **Delete issues or local records when remote items disappear.** If an issue or comment is deleted on GitHub, the task or local note stays in GameGrid, marked as missing or deleted on GitHub. Disconnecting a repo keeps every task as a local task. (Only your own opted-in issue comment can be deleted on GitHub, and only when you explicitly choose **Delete here and on GitHub at next Send** and confirm.)
 - **Look at repos you didn't connect,** or keep your sign-in anywhere but your computer's secure storage.
-- **Send your files, paths or profile names** to GitHub.
+- **Send your files, paths, private local notes or profile names** to GitHub.
 
 ## Removing access
 

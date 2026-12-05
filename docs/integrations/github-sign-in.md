@@ -32,7 +32,9 @@ Under **Permissions**, set these four repository permissions as shown. Leave eve
 | **Metadata** | Read-only | GitHub requires it |
 | **Contents** | Read-only | Used only for commit history from GitHub on private repositories. Branches, tags and history from folders on your computer don't need it. |
 | **Issues** | Read and write | Reading, linking and importing issues, and the issue edits you confirm (see [What GameGrid writes](#what-gamegrid-writes)). Choose **Read-only** if you never want GameGrid to change an issue. |
-| **Pull requests** | Read-only | Showing pull requests that mention a task's issue |
+| **Pull requests** | Read-only | Showing pull requests (and their review and check status) that mention a task's issue |
+
+If you also use GitHub **Issue Fields** on repositories under your personal account, set **Account permissions → Issue fields** to **Read and write** (or **Read-only** if you never send Issue Field values).
 
 If you change a permission on an App that is already installed, GitHub asks whoever installed it to approve the new permission before it applies.
 
@@ -86,9 +88,9 @@ Once signed in:
 
 ## What GameGrid writes
 
-GameGrid changes GitHub only when you ask for a change in the app and then confirm it in the desktop app's own window. It works only while you're online. Nothing is queued, sent in the background or sent again by itself.
+GameGrid changes GitHub only when you press **Send to GitHub** (or **Create on GitHub…**) in the app and then confirm it in the desktop app's own window. Task and note edits save locally at once, online or offline; nothing is ever sent in the background or without main's confirmation window (if you press **Send** while offline, GameGrid remembers the task and offers the confirmation window once you're back online, skipping safely if the issue changed on GitHub meanwhile).
 
-**What it can change:** an issue's title, description, open or closed state, labels and assignees, and it can create an issue. It can't delete, lock or transfer anything, comment, or create labels or milestones.
+**What it can change:** creating an issue; editing an issue's title, description, open/closed state and close reason, built-in issue status, labels (including labels GitHub creates at Send), assignees, milestone (when the repository already has that milestone), and Issue Field values; and creating, editing or deleting your own opted-in issue comments (**Comment on GitHub**; deleting on GitHub happens only when you choose **Delete here and on GitHub at next Send** and confirm). It can't delete, lock or transfer issues, post local notes you didn't opt in, or create/delete milestones yet.
 
 **First, you allow repositories.** In a GameGrid window you see each repository, whether it's public, and its owner type, and choose **Allow**. The App must have Issues read and write on it. Signing out, signing in again (even as yourself) or changing the Client ID removes this permission. So does a repository changing between public, internal and private. To stop GameGrid changing a connection's issues, turn off **Allow edits to GitHub** for it. Turning it on again needs your **Allow** in the desktop window.
 

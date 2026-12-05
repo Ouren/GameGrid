@@ -18,7 +18,7 @@ The short rule: **check what changed, once, in a batch.** The details of the gat
 ## Choosing the size of a batch gate
 
 1. `npm run ci:local -- --dry-run` first. Read **why** each area was chosen.
-2. If it says "full" or "every spec", look for the line that caused it: a migration, or a new file no area names. Add the file to an area in `tests/e2e/areas.json` in the same change, as narrowly as you can justify. A file with no area runs every spec.
+2. If it says "full" or "every spec", look for the line that caused it: a `runAll` config file, or a new file no area names. Add the file to an area in `tests/e2e/areas.json` in the same change, as narrowly as you can justify. A file with no area runs every spec.
 3. Until the map is fixed, run only what the batch touches: `npm run ci:local -- --suite=<name>,<name>`. It records no pass, so the release commit's full gate still covers the rest.
 4. Tests that need window focus fail while someone uses the computer. If they are the only failures, rerun those specs alone once, when the keyboard is free. They are the specs that run one at a time at the end of the gate; the others run several at a time and do not need the keyboard.
 

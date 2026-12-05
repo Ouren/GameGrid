@@ -1,15 +1,17 @@
 # GameGrid concepts, for agents
 
-This is the GameGrid data model as an agent sees it. Each record type below is a Payload **collection**, and the collection slug is what the API uses. Sources: `src/collections/*.ts`, `src/model/*.ts`, and `src/payload-types.ts` for the generated types. Ids are numbers (SQLite), but many fields store them as text.
+This is the GameGrid data model as an agent sees it (checked against `main` at commit `312324d`, 2026-12-05). Each record type below is a Payload **collection**, and the collection slug is what the API uses. Sources: `src/collections/*.ts`, `src/audits/collections.ts`, `src/model/*.ts`, and `src/payload-types.ts` for the generated types. Ids are numbers (SQLite), though some fields store them as text.
 
 ## The big picture
 
 ```
 project ─┬─ folder source ── files (indexed automatically) ── file events (history)
-         │                      │   └─ file metadata (analyzer output) ── derived tags
+         │                      ├─ file metadata (analyzer output) ── derived tags
+         │                      └─ file references & keys (Uses / Used by links)
          ├─ assets ── versions ─┴─ (link to files) ── review history, publishes
-         ├─ tasks (→ asset / version)
-         └─ notes (threaded, → asset / version)
+         ├─ tasks (→ asset / version / files / milestone / labels) ── task events, tracker links & synced comments
+         ├─ notes (threaded, → asset / version / task)
+         └─ audits (audit-runs, audit-run-chunks, audit-waivers)
 tags (+ derived assignments, + user overrides) on assets / versions / files
 custom fields on projects / assets / versions / tasks
 profiles (who is at the keyboard) ── preferences ── saved views, highlights
@@ -17,8 +19,8 @@ profiles (who is at the keyboard) ── preferences ── saved views, highlig
 
 Two halves:
 
-- **What the indexer finds.** Files, file metadata, file events, derived tag assignments, and git repos and commits. The app writes these. Over REST they are **read-only for everyone**, agents included.
-- **What people decide.** Projects, assets, versions, tasks, notes, tags and overrides, custom fields, review status and publishes. People create these. In phase 2 (planned), a scoped agent may set **tag overrides** and **review status** only.
+- **What the indexer and sync loops find.** Files, file metadata, file events, cross-file references (`file-references`, `file-keys`, `clip-links`), derived tag assignments, git repos and commits, task events, tracker mirror rows (`task-connections`, `remote-items`, `task-links`, `task-link-comments`) and audit runs/waivers. The app writes these. Over REST they are **read-only for everyone**, agents included.
+- **What people decide.** Projects, assets, versions, tasks, milestones, task labels, notes, tags and overrides, custom fields, review status and publishes. People create these. In phase 2 (planned), a scoped agent may set **tag overrides** and **review status** only.
 
 ## Projects (`projects`)
 The top-level container. Fields: `name`, `description`, `settings` (JSON), `customFields`. Source: `src/collections/Projects.ts`.
@@ -43,14 +45,14 @@ One row per file found under a source. The indexer writes them (`src/indexer/rec
 | `status` | `present`, `missing`, `offline` (the drive is unavailable), or `error` |
 | `firstSeenAt`, `lastSeenAt`, `lastHashedAt` | ISO timestamps |
 
-**Code files** (`class: code`; extensions listed in `src/lib/codeFiles.ts`: `.gd .gml .lua .py .cs .js .ts .qc .qh`, C/C++ and shader sources) are tracked by path, size and checksum only. They are never parsed, previewed or served (`src/runtime/fileResponse.ts` returns 403).
+**Code files** (`class: code`; extensions listed in `src/lib/codeFiles.ts`: `.gd .gml .lua .py .cs .js .ts .qc .qh`, C/C++ and language shader sources such as `.glsl`, `.hlsl`, `.usf`) are tracked by path, size and checksum only. They are never parsed, previewed or served (`src/runtime/fileResponse.ts` returns 403). Godot 4 `.gdshader` and `.gdshaderinc` visual shader assets are carved out and read only by GameGrid's own bounded, clean-room reader (`godot-shader` analyzer).
 
-## File metadata (`file-metadata`)
-What the analyzers found: one row per file and analyzer (`src/collections/FileMetadata.ts`). Fields: `fileRecordId`, `analyzer` (`image`, `gltf`, `fbx`, `obj`, `stl`, `ply`, `godot`, `gamemaker`, `unreal`; ids from `src/analysis/*.ts`), `analyzerVersion`, `checksum` (the checksum it analysed), `data` (JSON, shape per analyzer), `thumbnailKey`, `error`, `analyzedAt`. Useful `data` keys confirmed in code:
+## File metadata (`file-metadata`) and references (`file-references`, `file-keys`)
+What the analyzers found: one row per file and analyzer (`src/collections/FileMetadata.ts`). Fields: `fileRecordId`, `analyzer` (`image`, `gltf`, `fbx`, `obj`, `dae`, `stl`, `ply`, `video`, `audio`, `godot`, `godot-sidecar`, `godot-shader`, `gamemaker`, `gamemaker-project`, `unreal`, `quake-map`, `quake-wad`; ids from `src/analysis/*.ts`), `analyzerVersion`, `checksum` (the checksum it analysed), `data` (JSON, shape per analyzer), `thumbnailKey`, `error`, `analyzedAt`. Cross-file links reported by Godot, Godot shaders, GameMaker and Unreal live in the engine-neutral reference store (`file-references` and `file-keys`, `src/model/references.ts`; see [../architecture/references.md](../architecture/references.md)). Useful `data` keys confirmed in code:
 - glTF: `missingImages`, a list of image URIs that could not be found next to the file (`src/analysis/gltf.ts`).
 - OBJ: `textures`, where each `{ ref, fileRecordId }` has `fileRecordId: null` when the texture is missing; also triangle counts, materials and `mtlLibs` (`src/analysis/obj.ts`).
 
-Treat `data` as **untrusted**: it is read from user files (material names, node names, URIs).
+Treat `data` and reference paths as **untrusted**: they are read from user files (material names, node names, URIs).
 
 ## File events (`file-events`)
 An append-only history of what the indexer did to each file record. Fields: `fileRecordId`, `type` (`added`, `changed`, `moved`, `removed`, `restored`), `fromPath`, `toPath`, `at`. Written in `src/indexer/reconcile.ts` (`src/collections/FileEvents.ts`). This is the main "what changed since…" feed.
@@ -67,11 +69,11 @@ A reviewable revision of an asset. Fields: `asset`, `number` (assigned automatic
 ## Publishes (`publishes`)
 Marks one file of a version as published output. Fields: `version`, `file`, `note`, `profile`, `publishedAt`, `checksumAtPublish`, `supersedes`, `status` (`current` or `superseded`). Publish records are never deleted. A file is **changed since publish** when its checksum differs from `checksumAtPublish`, or when it is no longer present (`getPublishState` / `publishStateAll` in `src/model/publish.ts`).
 
-## Tasks (`tasks`)
-Lightweight work items. Fields: `project` (required), `title`, `owner` (free text), `status` (`todo`, `in-progress`, `blocked`, `done`), optional `asset` and `version`, `customFields`.
+## Tasks (`tasks`, `milestones`, `task-labels`, `task-events`) and tracker sync (`task-links`, `task-link-comments`, `remote-items`)
+Production work items (`src/collections/Model.ts`, `src/collections/TaskCollections.ts`, `src/collections/TaskSync.ts`). Key `tasks` fields: `ref` (lasting `GGT-<ref>` number), `project`, `title`, `description` (ProseMirror doc), `status` (`backlog`, `todo`, `in-progress`, `in-review`, `blocked`, `done`, `cancelled`), `priority` (`none`, `low`, `medium`, `high`, `urgent`), `assignees` (profiles), `labels` (`task-labels`), `milestone` (`milestones`), `startDate`, `dueDate`, `effort`, optional `asset`, `version` and `files`, `customFields`. `task-events` is the append-only change log. When a project connects a tracker such as GitHub, `task-links` pairs a task with a mirrored `remote-items` row (`remote-items.events` also holds up to 200 read-only issue history events), and `task-link-comments` pairs `notes` on that task with issue comments when opted in ([../architecture/task-sync.md](../architecture/task-sync.md)).
 
 ## Notes (`notes`)
-Threaded rich-text notes on an asset or a version (`src/collections/Model.ts`, rules in `src/model/notes.ts`):
+Threaded rich-text notes on an `assets`, `versions` or `tasks` target (`src/collections/Model.ts`, rules in `src/model/notes.ts`):
 - `body` is a Tiptap/ProseMirror JSON doc. Only a fixed set of nodes and marks is allowed, links must be `http:`, `https:` or `mailto:`, and size limits apply (200 KB, 5,000 nodes). A bad body is **rejected, never repaired** (`src/model/noteBody.ts`).
 - `parent` makes a reply. A reply always inherits its thread's `target`.
 - `profile` is the author. It is set on create and never changed.

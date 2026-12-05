@@ -2,7 +2,7 @@
 
 Analysis reads each indexed, non-code file once per checksum and stores what it found: one `file-metadata` row per file and analyzer, derived tags, and for some formats a 256 px WebP thumbnail in the app cache.
 
-Checked against the code at commit 328047b (2026-12-05).
+Checked against the code at commit 312324d (2026-12-05).
 
 ## Main files and entry points
 

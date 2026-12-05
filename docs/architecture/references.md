@@ -2,7 +2,7 @@
 
 An engine-neutral store for "this file refers to that file, of this kind", so that any analyzer can report references and any file page can show "Used by". Engines (Godot, GameMaker, others) only provide strings. Nothing in the tables, the module or the panel names an engine.
 
-Checked against the code on the branch `v1.1/godot-links`, made from 9112dea (2026-12-03). The Godot analyzer (version 4) and the `godot-sidecar` analyzer report into it; the file-page panels and the used-by route are built; the e2e spec is written but not run.
+Checked against the code at commit 312324d (2026-12-05). The Godot (`godot` v7, `godot-shader` v1, `godot-sidecar` v2), GameMaker (`gamemaker` v6) and Unreal (`unreal` v3) analyzers report into it; the file-page panels, the `/files/:id/used-by` route, and the `missing-references` and `possibly-unused` audits read it.
 
 ## Main files
 
@@ -21,7 +21,7 @@ Checked against the code on the branch `v1.1/godot-links`, made from 9112dea (20
 
 `file-keys` (`file_keys`), one row per key a file declares: `writerFileId` (indexed; the file whose analysis wrote the row), `analyzer`, `key` (indexed), `ownerFileId` (indexed; the file the key identifies, null until resolved), `ownerPath` (indexed; the targeted relink asks for rows by it). Composite index `(writerFileId, analyzer)`. Not unique on `key`: copied packs repeat keys.
 
-Ids are file record ids as text. File records are never deleted (a gone file becomes `missing`), so rows stay; reads only count a source whose record is `present`.
+Ids are file record ids as text. During scans, file records are never deleted (a gone file becomes `missing`), so rows stay and reads only count a source whose record is `present`; removing a folder source via `removeFolderSource()` (`src/model/folderSourceDelete.ts`) deletes that source's `file-references` and `file-keys` rows cleanly.
 
 ## Analyzer contract
 
@@ -71,7 +71,7 @@ A key row's owner is its `ownerPath` resolved like a path, or the writer file it
 
 - `usedBy(payload, targetFileId, { excludeKinds?, kinds?, limit = 50, afterId? })` returns `{ total, totalIsLowerBound, byKind, rows, nextAfterId? }`. It is an indexed lookup on `targetFileId`, never a scan of files, and only rows whose source is present count. At most 5000 reference rows are looked at per pass; if more exist, `totalIsLowerBound` is true. The counts always start from the first row, also on a call with `afterId` (that call scans from the start for them, then lists the page).
 - `usesOf(payload, sourceFileId, { limit = 200 })` returns rows in analyzer, then `ordinal` order, each with a `state`: `ok`, `case`, `moved` (found by key although a path was given), `ambiguous`, `missing` (unresolved, or the target is not present) or `unknown-target` (the stored id no longer exists), and the target's `{ id, name, relPath, assetType, status }` or the stored `targetPath` and `targetKey`.
-- `deleteForAnalyzer` and `deleteForFile` clean up (`deleteForFile` returns the analyzers that have a metadata row for the file, not only those with reference or key rows). File records are not deleted today. The runner uses `deleteForAnalyzer` on `notApplicable` and when an analyzer stops accepting a renamed file (its tags, row and thumbnail go with them), and `deleteForFile` for a file that is `missing` (its analyses are marked out of date, so they run again when it returns). The analysis pass walks only present non-code files, so the runtime queues a removed file (or one renamed to a code name) once through `enqueueRetire` (its own job key, `retire:<id>`, so that it is never merged into a running analysis of the same file), and the runner retires it. A row stored before the location marker (`_relPath` in its data) existed is re-run by the analyzer version bump (godot 4, godot-sidecar 2), not by the move check.
+- `deleteForAnalyzer` and `deleteForFile` clean up (`deleteForFile` returns the analyzers that have a metadata row for the file, not only those with reference or key rows). During scans, file records are marked `missing` rather than deleted (only removing an entire folder source deletes its rows via `removeFolderSource()`). The runner uses `deleteForAnalyzer` on `notApplicable` and when an analyzer stops accepting a renamed file (its tags, row and thumbnail go with them), and `deleteForFile` for a file that is `missing` (its analyses are marked out of date, so they run again when it returns). The analysis pass walks only present non-code files, so the runtime queues a removed file (or one renamed to a code name) once through `enqueueRetire` (its own job key, `retire:<id>`, so that it is never merged into a running analysis of the same file), and the runner retires it. A row stored before the location marker (`_relPath` in its data) existed is re-run by the analyzer version bump (now `godot` 7, `godot-sidecar` 2), not by the move check.
 - **Stale results are dropped.** A run notes the source's invalidation generation (`invalidationMark`) before it reads anything. `invalidateAnalyses(deps, { sourceId, analyzer, exts, folders? })` records a generation for the folders it covers (`noteInvalidation`; the runtime also notes it the moment a `project.godot` change arrives) and marks only the stored analyses of files under those folders out of date. Right before it writes, a run checks that no later invalidation covers its file and that the file is still present, not code and at the same path; otherwise it stores nothing and reports `{ analyzer, error: 'superseded' }` (`SUPERSEDED`), and the runtime runs that file again. After its writes it checks once more: an invalidation that came in meanwhile sets the row's version to 0, and a file that went meanwhile is retired.
 - A file whose path changes with the same bytes is analysed again: a result that emits references or keys stores the path it was built from in its data (`_relPath`, reserved).
 - `usedBy` counts only rows of present sources against the 5000-row cap; rows of missing sources are skipped, with a read bound of ten times the cap.
@@ -92,7 +92,7 @@ The Godot card (`godotFactsView.ts`, `GodotFactsCard.tsx`) words the stored `god
 
 ## Tests
 
-`tests/int/references.int.spec.ts` (validation, a seeded random loop, replace semantics, resolution, relink, both reads, the runner with a stub analyzer) and `tests/int/references-migration.int.spec.ts` (up, down, up).
+`tests/int/references.int.spec.ts` (validation, a seeded random loop, replace semantics, resolution, relink, both reads, the runner with a stub analyzer), `tests/int/references-migration.int.spec.ts` (up, down, up), `tests/int/godot-links-ui.int.spec.ts`, and packaged e2e `tests/e2e/godot-links.e2e.spec.ts` and `godot-material-shader.e2e.spec.ts`.
 
 
 Known limits: a reference is re-resolved only while it is unresolved or its target is gone, or when a file arrives, moves or declares its key (the targeted pass), so one resolved by key is not moved to a nearer owner that appears later; a case-only difference between a written path and a new file at it is not found by the targeted pass (the periodic relink only revisits unresolved rows).

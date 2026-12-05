@@ -1,5 +1,7 @@
 # Godot 4 formats: reference and review notes
 
+> **Status (2026-12-05): built in 1.0–1.2 (`godot` v7, `godot-shader` v1, `godot-sidecar` v2).** See the as-built section at the bottom of this page and [../architecture/engine.md](../architecture/engine.md), [../architecture/analysis.md](../architecture/analysis.md), [../architecture/references.md](../architecture/references.md), and [../architecture/preview.md](../architecture/preview.md). Sections 1–6 preserve the original pre-1.0 reference notes.
+
 Author: Godot Engine specialist session. Audience: the Engine-specific File Types session (parser owner) and reviewers.
 Written from memory of Godot 4.x source and docs; **no real Godot export was read** (A9 is open). Everything marked **(unverified)** must be checked against a real file or the Godot source (`resource_format_text.cpp`, `variant_parser.cpp`) before code depends on it.
 Contract: `docs/contracts/step-6-engine.md` §2. Scope: `docs/areas/engine-file-types.md`.
