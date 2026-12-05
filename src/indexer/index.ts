@@ -82,6 +82,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
   let watcher: WatchHandle | null = null
   let watchIgnore: IgnoreMatcher | null = null
   let lost = false
+  let hadUnreadable = false
   let started = false
   let abort = new AbortController()
   let queue: Promise<unknown> = Promise.resolve()
@@ -272,7 +273,9 @@ export function createIndexer(opts: IndexerOptions): Indexer {
         'indexer',
         `source ${source.id}: ${kind} ended in ${report.durationMs} ms: ${report.added} added, ${report.changed} changed, ${report.removed} removed, ${report.moved} moved, ${report.restored} restored, ${report.errors} errors${report.guarded ? ', refused by the mass-delete guard' : ''}`,
       )
-      const quiet =!announced && report.added + report.changed + report.removed + report.moved + report.restored === 0
+      const hasUnreadable = (report.unreadableTotal ?? 0) > 0
+      const quiet = !announced && report.added + report.changed + report.removed + report.moved + report.restored === 0 && !hasUnreadable && !hadUnreadable
+      hadUnreadable = hasUnreadable
       if (!quiet) emit('reconciled', report)
       scheduleFollowUp(report, isFollowUp, fromWatcher)
       if (wasLost) await startWatcher()

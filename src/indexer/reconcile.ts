@@ -21,6 +21,10 @@ export interface ReconcileReport {
   /** True when the mass-delete guard stopped the run: nothing was written. */
   guarded: boolean
   durationMs: number
+  /** Sorted, root-relative paths of folders or entries that could not be read (capped). */
+  unreadableFolders?: string[]
+  /** Total unique unreadable paths seen in this scan. */
+  unreadableTotal?: number
 }
 
 /** One thing the indexer did to one file, for live updates. Paths are root-relative. */
@@ -44,6 +48,8 @@ export const DEBUG_DECISION_LINES = 100
 export const HASH_CONCURRENCY = 4
 /** Delete more than this share of a root's records and the run is refused. */
 export const MASS_DELETE_RATIO = 0.5
+/** Most unreadable folder paths kept on a ReconcileReport for UI display. */
+export const UNREADABLE_REPORT_LIMIT = 50
 
 type EventType = 'added' | 'changed' | 'moved' | 'removed' | 'restored'
 type Data = Record<string, unknown>
@@ -209,6 +215,9 @@ export async function reconcileRoot(opts: {
     await listDisk(false)
     if (unreadable.includes('' as RelPath)) throw new RootUnavailableError(sourceId, 'the root folder cannot be read')
   }
+  const uniqueUnreadable = [...new Set(unreadable)].sort()
+  report.unreadableTotal = uniqueUnreadable.length
+  report.unreadableFolders = uniqueUnreadable.slice(0, UNREADABLE_REPORT_LIMIT)
 
   const stamp = nowIso()
   const ops: Op[] = []

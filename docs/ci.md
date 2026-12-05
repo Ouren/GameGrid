@@ -189,6 +189,7 @@ Before pushing the tag:
 
 1. Set the version in `package.json` (and the lock file) to the tag's version.
 2. Add a `## N.M.P` section to `CHANGELOG.md`. It becomes the release notes.
+3. Run `npm run release:tag -- vN.M.P` from a clean `main` checkout. It verifies `release-notes.mjs`, pushes `main` alone, then creates and pushes `refs/tags/vN.M.P` so GitHub Actions triggers the release build.
 
 The run checks both within minutes (`node scripts/release-notes.mjs vN.M.P` does the same locally). After every job
 has passed, including the full e2e, `windows installer (release)` builds the installer with a read-only token and
