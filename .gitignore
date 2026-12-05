@@ -10,6 +10,9 @@ build/
 !.env.example
 tests/fixtures/engine-real/
 .claude/settings.local.json
+.claude/launch.json
+.claude/plans/
+docs/superpowers/
 release/
 # Crash dumps Git Bash leaves behind: untracked, they stopped the gate from recording a pass.
 *.stackdump
