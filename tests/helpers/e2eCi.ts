@@ -15,8 +15,10 @@ export const ACTION_TIMEOUT_MS = 30_000 * TIMEOUT_SCALE
  * Chromium switches for the packaged app: WebGL must work without a real GPU, so Chromium may fall back to
  * SwiftShader. Do not force it with --use-angle=swiftshader: on the Windows runner, tests that took 1 to 3 s
  * without that switch took up to 108 s with it (Actions runs 45583562193 and 45661060423).
+ * Disabling the GPU shader disk cache avoids a Windows Electron 45.4.1 GPU process 0xC0000005 crash when
+ * reusing the same userData folder across app restarts on a secondary display.
  */
-export const gpuArgs = (): string[] => ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader']
+export const gpuArgs = (): string[] => ['--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', '--disable-gpu-shader-disk-cache']
 
 /** Every switch a test launch passes. */
 export const launchArgs = (): string[] => [...gpuArgs(), ...displayArgs()]
