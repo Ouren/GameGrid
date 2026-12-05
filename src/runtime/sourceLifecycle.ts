@@ -105,6 +105,11 @@ const folderOf = (relPath: string): string => relPath.slice(0, Math.max(0, relPa
 /** A Godot project file: a move of it changes the paths that scenes below it refer to. */
 const isProjectFile = (relPath: string): boolean => relPath.slice(relPath.lastIndexOf('/') + 1).toLowerCase() === 'project.godot'
 
+/** Above this many changed files in one scan, a paginated full pass is cheaper than an explicit id list. */
+const MAX_INCREMENTAL_ANALYSIS = 500
+/** Sidecar/companion files whose change can affect analysis of sibling files in the same source. */
+const affectsSiblings = (relPath: string): boolean => /\.mtl$/i.test(relPath)
+
 export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLifecycle {
   const { sourceId: id, payload, doc, indexer, status, publish, log, nextRevision, analysis } = options
   const ports: LifecyclePorts = { ...realPorts, ...options.ports }
@@ -125,10 +130,12 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
   const outstanding = new Set<JobHandle<unknown>>()
   let analyzing = false
   let again = false
-  // A pass over the whole source costs a job per file, so it runs only when something may need it:
-  // on the first scan, after the root returns, and after a scan that found new content or names.
-  // Otherwise only what failed is tried again.
+  // A pass over the whole source costs a job per file, so it runs only when needed: on the first
+  // scan, after the root returns, when a project/companion file moves, or on huge scans. Normal
+  // incremental edits only queue the files that changed (plus any that failed earlier).
   let fullPassDue = true
+  let sawChanges = false
+  const pendingAnalysis = new Set<string>()
   const failedAnalyses = new Set<string>()
   const changedFiles = new Set<string | number>()
   let namingHash: string | undefined
@@ -156,9 +163,10 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
       do {
         again = false
         await invalidation // a rerun because a result was superseded must see the marking, too
-        const ids = fullPassDue ? undefined : [...failedAnalyses]
+        const ids = fullPassDue ? undefined : [...new Set([...pendingAnalysis, ...failedAnalyses])]
         if (ids?.length === 0) break
         fullPassDue = false
+        pendingAnalysis.clear()
         failedAnalyses.clear()
         // The job queue decides when each file runs (visible items first, CPU limits, pauses).
         const handles = await ports.enqueueAnalysisPending(deps, { sourceId: id, ids, ...injected })
@@ -337,9 +345,16 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
       })
       indexer.on('changes', ({ changes }) => {
         if (stopped) return
+        sawChanges = true
         for (const c of changes) {
           changedFiles.add(c.fileId)
           if (c.type !== 'removed' && c.type !== 'changed') arrived.add(String(c.fileId))
+          if (c.type !== 'removed' && !isCodeFile(c.relPath)) pendingAnalysis.add(String(c.fileId))
+          if (affectsSiblings(c.relPath) || (c.fromPath && affectsSiblings(c.fromPath))) fullPassDue = true
+        }
+        if (pendingAnalysis.size > MAX_INCREMENTAL_ANALYSIS) {
+          fullPassDue = true
+          pendingAnalysis.clear()
         }
         const deps = analysis()
         // A file that is gone, or now has a code name, is not a source of references or keys any more: the analysis
@@ -394,10 +409,13 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
         if (status.state !== 'offline') status.state = 'watching'
         status.phase = 'idle'
         publishStatus()
-        // Moved counts: a new name can make a different analyzer accept the file.
-        if (report.added + report.changed + report.moved + report.restored > 0) fullPassDue = true
+        // Moved counts: a new name can make a different analyzer accept the file. When the scan
+        // reported per-file changes, queue only those non-code ids; otherwise fall back to a full pass.
+        const hadChangesEvent = sawChanges
+        sawChanges = false
+        if (report.added + report.changed + report.moved + report.restored > 0 && !hadChangesEvent) fullPassDue = true
         if (needsFullRelink(report)) relinkDue = true // an edit alone is covered by the targeted pass
-        if (fullPassDue || failedAnalyses.size) void analyze()
+        if (fullPassDue || pendingAnalysis.size || failedAnalyses.size) void analyze()
         link()
         checkNaming()
         syncGit()

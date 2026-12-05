@@ -3,6 +3,7 @@
  * revision 7). Shared by the /runtime routes (Task Tracking) and the components (UX/UI): types only,
  * importing no server code, so client components can use them. Nothing GitHub wrote is ever HTML here.
  */
+import type { TrackerCapabilities, TrackerKind } from '../providers/tracker'
 import type { TrackerNotSentReason } from '../providers/types'
 
 /** Why a write was not sent: one closed list, the same for every tracker. */
@@ -100,10 +101,25 @@ export interface HybridFieldView {
   options?: string[]
 }
 
-/** GET /runtime/tasks/:id/github `sync`: one field set, and what the Send button needs. */
+/** The tracker metadata shown on a task sync view. */
+export interface TaskSyncTracker {
+  kind: TrackerKind
+  name: string
+  itemNoun: string
+  containerNoun: string
+  capabilities: TrackerCapabilities
+  /** True when the connection's provider is not currently registered (e.g. disabled/removed plugin). */
+  unavailable?: boolean
+  label: string
+  repo: string
+  number: number
+  url: string
+}
+
+/** GET /runtime/tasks/:id/tracker `sync`: one field set, and what the Send button needs. */
 export interface TaskSyncView {
-  /** The linked issue; null for a task not linked yet (Send creates it). */
-  tracker: { kind: 'github'; label: string; repo: string; number: number; url: string } | null
+  /** The linked item; null for a task not linked yet (Send creates it). */
+  tracker: TaskSyncTracker | null
   /** When GameGrid last read the issue. */
   lastRead: string | null
   /** false when the last read failed for the network; null when not known. */

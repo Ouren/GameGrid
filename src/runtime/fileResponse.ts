@@ -12,6 +12,7 @@ import {
   RootUnavailableError,
 } from '../storage'
 import type { FileAccess, FileDoc } from '../storage'
+import { resolveGameMakerThumbnailTarget } from './gmThumbnail'
 import { sharedCache, sharedFileAccess } from './shared'
 
 const TYPES: Record<string, string> = {
@@ -158,19 +159,37 @@ export const thumbnailKeyFor = (checksum: string): string | null => {
   return m ? `thumbnails/${m[1]}-256.webp` : null
 }
 
-/** GET /files/:id/thumbnail: the cached WebP, or 404. It never generates anything on request. */
+/** GET /files/:id/thumbnail: the cached WebP, or 404. For GameMaker .yy assets, delegates to the underlying sprite/atlas image's cached thumbnail. Never generates anything on request. */
 export async function handleThumbnail(payload: Payload, rawId: string, req: Request): Promise<Response> {
   const id = parseId(rawId)
   if (id === null) return fail(404, 'not found')
   try {
-    const doc = await sharedFileAccess(payload).get(id) // refuses code files (403) and files that are not present (404)
+    const access = sharedFileAccess(payload)
+    const doc = await access.get(id) // refuses code files (403) and files that are not present (404)
     if (!doc) return fail(404, 'not found')
-    const key = doc.checksum ? thumbnailKeyFor(doc.checksum) : null
     const cache = sharedCache()
-    if (!key || !cache) return fail(404, 'no thumbnail')
-    const bytes = await cache.get(key)
-    if (!bytes) return fail(404, 'no thumbnail')
-    const etag = `"${doc.checksum}-256"`
+    if (!cache) return fail(404, 'no thumbnail')
+
+    let checksum = doc.checksum
+    const key = checksum ? thumbnailKeyFor(checksum) : null
+    let bytes = key ? await cache.get(key) : null
+
+    if (!bytes && (doc.ext ?? '').replace(/^\./, '').toLowerCase() === 'yy') {
+      const targetId = await resolveGameMakerThumbnailTarget(payload, doc.id).catch(() => null)
+      if (targetId !== null) {
+        const target = await access.get(targetId).catch(() => null)
+        if (target && target.checksum) {
+          const tKey = thumbnailKeyFor(target.checksum)
+          if (tKey) {
+            bytes = await cache.get(tKey)
+            if (bytes) checksum = target.checksum
+          }
+        }
+      }
+    }
+
+    if (!bytes || !checksum) return fail(404, 'no thumbnail')
+    const etag = `"${checksum}-256"`
     const headers: Record<string, string> = {
       'Content-Type': 'image/webp',
       'Content-Length': String(bytes.length),

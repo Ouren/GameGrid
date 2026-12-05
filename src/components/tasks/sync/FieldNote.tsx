@@ -11,7 +11,7 @@ import type { FieldSync } from './syncView'
  * too, or "Stays in GameGrid" for data that never goes there. Words always carry the meaning; the tint
  * only supports them.
  */
-export function FieldNote(props: { field: string; label: string; sync: FieldSync | undefined; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
+export function FieldNote(props: { field: string; label: string; sync: FieldSync | undefined; trackerName?: string; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
   const stays = props.sync?.labelStays ? (
     <p className="gg-fnote" data-testid={`note-${props.field}-label`}>
       {LABEL_STAYS_TEXT}
@@ -28,7 +28,7 @@ export function FieldNote(props: { field: string; label: string; sync: FieldSync
   )
 }
 
-function FieldState({ field, label, sync, onUndo, onKeepMine, onUseTheirs }: { field: string; label: string; sync: FieldSync | undefined; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
+function FieldState({ field, label, sync, trackerName = 'GitHub', onUndo, onKeepMine, onUseTheirs }: { field: string; label: string; sync: FieldSync | undefined; trackerName?: string; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
   if (!sync || sync.state === 'same') return null
   if (sync.state === 'local') {
     return (
@@ -54,14 +54,14 @@ function FieldState({ field, label, sync, onUndo, onKeepMine, onUseTheirs }: { f
     )
   }
   return (
-    <div className="gg-fconflict" role="group" aria-label={`${label}: your value and GitHub's differ`} data-testid={`note-${field}`} data-state="conflict">
+    <div className="gg-fconflict" role="group" aria-label={`${label}: your value and ${trackerName}'s differ`} data-testid={`note-${field}`} data-state="conflict">
       <div className="gg-fboth">
         <div>
           <b>Yours</b>
           {sync.mine}
         </div>
         <div>
-          <b>On GitHub</b>
+          <b>On {trackerName}</b>
           {sync.theirs}
         </div>
       </div>
@@ -70,7 +70,7 @@ function FieldState({ field, label, sync, onUndo, onKeepMine, onUseTheirs }: { f
           Keep mine
         </button>
         <button type="button" className="gg-minibtn" onClick={onUseTheirs}>
-          Use GitHub&rsquo;s
+          Use {trackerName}&rsquo;s
         </button>
       </div>
     </div>

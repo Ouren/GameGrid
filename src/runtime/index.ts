@@ -17,7 +17,7 @@ import { getJobQueue } from '../jobs'
 import { toStorageSource } from '../model/folderSources'
 import { writesSettled } from '../lib/singleWriter'
 import { createCacheStore, localAdapter } from '../storage'
-import { publishRuntimeEvent } from './events'
+import { publishRuntimeEvent, runtimeSubscriberCount } from './events'
 import { resetSharedFileAccess, sharedFileAccess } from './shared'
 import { getRuntime, setRuntime } from './state'
 import type { Runtime, SourceEntry } from './state'
@@ -29,8 +29,12 @@ export type { RuntimeEvent, RuntimeEventName } from './events'
 
 export { MAX_PER_FILE_EVENTS } from './sourceLifecycle'
 
-/** One count for all sources, so that a restarted source never repeats a number its earlier run used. */
-let revisions = 0
+/** One count for all sources on globalThis so Next.js route/server bundle splits never repeat a revision. */
+const G = globalThis as unknown as { __ggRevisions?: number }
+const bumpRevision = (): number => {
+  G.__ggRevisions = (G.__ggRevisions ?? 0) + 1
+  return G.__ggRevisions
+}
 
 const log = (what: string, e: unknown) => console.error(`[runtime] ${what}:`, e instanceof Error ? e.name : 'unknown error')
 
@@ -92,7 +96,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     status,
     publish: publishRuntimeEvent,
     log,
-    nextRevision: () => ++revisions,
+    nextRevision: bumpRevision,
     analysis: () => rt.analysis,
   })
   entry.stop = () => lifecycle.stop()
@@ -104,10 +108,16 @@ export async function startRuntime(payload: Payload): Promise<void> {
   if (getRuntime()) return
   const rt: Runtime = { payload, entries: new Map() }
   setRuntime(rt) // set first so a second call during start-up is a no-op
-  // Counts only: how busy the background queue is (never file names or paths).
-  rt.stopQueueFeed = getJobQueue().subscribe((q) =>
-    publishRuntimeEvent({ name: 'queueStatus', data: { sourceId: '*', queued: q.queued, running: q.running, paused: q.paused } }),
-  )
+  // Counts only: how busy the background queue is (never file names or paths). Skip work when no client
+  // is subscribed or nothing changed since the last broadcast.
+  let lastQueueSig = ''
+  rt.stopQueueFeed = getJobQueue().subscribe((q) => {
+    if (runtimeSubscriberCount() === 0) return
+    const sig = `${q.queued}|${q.running}|${q.paused ? 1 : 0}`
+    if (sig === lastQueueSig) return
+    lastQueueSig = sig
+    publishRuntimeEvent({ name: 'queueStatus', data: { sourceId: '*', queued: q.queued, running: q.running, paused: q.paused } })
+  })
   try {
     try {
       rt.analysis = { payload, access: sharedFileAccess(payload), cache: createCacheStore(), analyzers: defaultAnalyzers.map(withDebugTiming) }

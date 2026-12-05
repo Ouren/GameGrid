@@ -42,19 +42,31 @@ export default async function OverviewPage() {
   // the profile shows them; they stay indexed.
   const showEngine = (await currentPrefs(payload)).fileBrowser.showEngineFiles
   const classifier = showEngine ? null : await loadEngineClassifier(payload)
+  // Single grouped query for present file counts per (source_id, class) instead of 3*N count queries.
+  const countMap = new Map<string, number>()
+  const client = (payload.db as unknown as { client?: { execute?: (sql: string) => Promise<{ rows: Record<string, unknown>[] }> } }).client
+  if (client?.execute && sources.docs.length > 0) {
+    const res = await client.execute(`SELECT source_id, class, COUNT(*) AS n FROM files WHERE status = 'present' GROUP BY source_id, class`)
+    for (const row of res.rows) {
+      countMap.set(`${String(row.source_id)}:${String(row.class)}`, Number(row.n ?? 0))
+    }
+  }
   const rows = await Promise.all(
     sources.docs.map(async (s) => {
-      const counts = await Promise.all(
-        CLASSES.map(async (c) => {
-          const r = await payload.count({
-            collection: 'files',
-            where: { and: [{ sourceId: { equals: String(s.id) } }, { status: { equals: 'present' } }, { class: { equals: c.value } }] },
-          })
-          return r.totalDocs
-        }),
-      )
-      const hiddenByClass = classifier?.any ? await engineHiddenCounts(payload, String(s.id), { classifier }) : {}
-      return { id: String(s.id), name: s.name, counts: counts.map((n, i) => n - (hiddenByClass[CLASSES[i].value] ?? 0)), hidden: Object.values(hiddenByClass).reduce((a, b) => a + b, 0) }
+      const sid = String(s.id)
+      const counts = client?.execute
+        ? CLASSES.map((c) => countMap.get(`${sid}:${c.value}`) ?? 0)
+        : await Promise.all(
+            CLASSES.map(async (c) => {
+              const r = await payload.count({
+                collection: 'files',
+                where: { and: [{ sourceId: { equals: sid } }, { status: { equals: 'present' } }, { class: { equals: c.value } }] },
+              })
+              return r.totalDocs
+            }),
+          )
+      const hiddenByClass = classifier?.any ? await engineHiddenCounts(payload, sid, { classifier }) : {}
+      return { id: sid, name: s.name, counts: counts.map((n, i) => n - (hiddenByClass[CLASSES[i].value] ?? 0)), hidden: Object.values(hiddenByClass).reduce((a, b) => a + b, 0) }
     }),
   )
   const engineHidden = rows.reduce((a, r) => a + r.hidden, 0)

@@ -119,6 +119,7 @@ class LocalRoot implements MountedRoot {
 
   async *list(opts: ListOptions = {}): AsyncIterable<FileStat> {
     const { signal, onError, exclude } = opts
+    const STAT_BATCH = 24
     const walk = async function* (this: LocalRoot, dirRel: string): AsyncGenerator<FileStat> {
       let dir: fs.Dir
       try {
@@ -127,21 +128,45 @@ class LocalRoot implements MountedRoot {
         onError?.(dirRel as RelPath, e as Error)
         return
       }
-      for await (const entry of dir) {
-        signal?.throwIfAborted()
-        const rel = assertRelPath((dirRel ? `${dirRel}/` : '') + entry.name)
-        let s: fs.BigIntStats
-        try {
-          s = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel), { bigint: true })
-        } catch (e) {
-          if (!isNotFound(e)) onError?.(rel, e as Error) // vanished mid-scan: just skip it
-          continue
+      const pending: RelPath[] = []
+      const flush = async (): Promise<(FileStat | null)[]> => {
+        const batch = pending.splice(0, pending.length)
+        return Promise.all(
+          batch.map(async (rel) => {
+            try {
+              const s = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel), { bigint: true })
+              return toFileStat(rel, s)
+            } catch (e) {
+              if (!isNotFound(e)) onError?.(rel, e as Error) // vanished mid-scan: just skip it
+              return null
+            }
+          }),
+        )
+      }
+      try {
+        for await (const entry of dir) {
+          signal?.throwIfAborted()
+          pending.push(assertRelPath((dirRel ? `${dirRel}/` : '') + entry.name))
+          if (pending.length < STAT_BATCH) continue
+          for (const st of await flush()) {
+            signal?.throwIfAborted()
+            if (!st || this.isAppOwned(st.rel) || exclude?.(st.rel, st.kind)) continue
+            yield st
+            if (st.kind === 'dir') yield* walk.call(this, st.rel)
+          }
         }
-        signal?.throwIfAborted()
-        const st = toFileStat(rel, s)
-        if (this.isAppOwned(rel) || exclude?.(rel, st.kind)) continue // pruned: an excluded folder is never entered
-        yield st
-        if (s.isDirectory()) yield* walk.call(this, rel)
+      } catch (e) {
+        // Ensure any still-open handle is closed when aborted mid-walk.
+        await dir.close().catch(() => undefined)
+        throw e
+      }
+      if (pending.length) {
+        for (const st of await flush()) {
+          signal?.throwIfAborted()
+          if (!st || this.isAppOwned(st.rel) || exclude?.(st.rel, st.kind)) continue
+          yield st
+          if (st.kind === 'dir') yield* walk.call(this, st.rel)
+        }
       }
     }
     signal?.throwIfAborted()

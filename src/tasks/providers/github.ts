@@ -12,12 +12,13 @@ import { TASK_LIMITS } from '../constants'
 import { isYmd } from '../dates'
 import { capUtf8, cleanOneLine, cleanText, sliceWhole } from '../remoteText'
 import { ProviderError } from './types'
+import { githubDescriptor } from './tracker'
 import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteMilestone, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider, TrackerPerson } from './types'
 
 const API = 'https://api.github.com'
 export const MAX_PAGES_PER_PASS = 10
 /** GitHub's own limit for an issue body, in characters (two-way design §2.4). Longer bodies are stored cut, and flagged. */
-export const BODY_MAX = 65_536
+export const BODY_MAX = githubDescriptor.capabilities.maxBody
 export const TITLE_MAX = 256
 
 const issueSchema = z.object({
@@ -204,6 +205,7 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
 
   return {
     id: 'github',
+    describe: () => githubDescriptor,
 
     async changes(accountId, repo, cursor: RepoCursor): Promise<RepoPage> {
       checkRepo(repo)
@@ -422,8 +424,12 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       return { items, complete: !path && !unread }
     },
 
-    async issueFieldDefs(accountId) {
-      const res = await get(accountId, '/user/issue-fields?per_page=100')
+    async issueFieldDefs(accountId, owner) {
+      const path =
+        owner?.type === 'Organization' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner.login)
+          ? `/orgs/${owner.login}/issue-fields?per_page=100`
+          : '/user/issue-fields?per_page=100'
+      const res = await get(accountId, path)
       if (res.status !== 200) {
         const e = failFor(res, now())
         throw new ProviderError(e.kind, e.retryAt, res.status, res.headers[ACCEPTED_PERMISSIONS_HEADER])

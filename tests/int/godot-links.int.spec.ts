@@ -73,14 +73,14 @@ const SCENE = `[gd_scene load_steps=5 format=3 uid="uid://sceneown1"]
 describe('godot analyzer version 3: references and keys', () => {
   it('maps res:// into a nested project and gives each ext resource a kind', async () => {
     const r = await run({ 'game/project.godot': '', 'game/scenes/level.tscn': SCENE }, 'game/scenes/level.tscn')
-    expect(godotAnalyzer.version).toBe(4)
+    expect(godotAnalyzer.version).toBe(5)
     // A uid is unique in its Godot project: the key and the references to keys carry the project folder.
     expect(r.keys).toEqual([{ key: 'uid://sceneown1', scope: 'game' }])
     expect(r.references).toEqual([
       { kind: 'inherits', targetPath: 'game/scenes/base.tscn', targetKey: 'uid://basescene', scope: 'game' }, // the root node instances it
       { kind: 'instances', targetPath: 'game/scenes/prop.tscn', targetKey: 'uid://propscene', scope: 'game' },
       { kind: 'script', targetPath: 'game/scripts/hero.gd' },
-      { kind: 'uses', targetPath: 'game/art/a%20b.png', targetKey: 'uid://tex1', scope: 'game' }, // '%' stays literal; the duplicate collapses
+      { kind: 'texture', targetPath: 'game/art/a%20b.png', targetKey: 'uid://tex1', scope: 'game' }, // '%' stays literal; the duplicate collapses
     ])
     const ext = r.metadata.extResources as { path: string; uid?: string }[]
     expect(ext[0]!.uid).toBe('uid://basescene')
@@ -90,12 +90,12 @@ describe('godot analyzer version 3: references and keys', () => {
   it('maps res:// in a top-level project; no project.godot gives keys only', async () => {
     const files = { 'project.godot': '', 'level.tscn': SCENE }
     const top = await run(files, 'level.tscn')
-    expect(top.references).toContainEqual({ kind: 'uses', targetPath: 'art/a%20b.png', targetKey: 'uid://tex1' })
+    expect(top.references).toContainEqual({ kind: 'texture', targetPath: 'art/a%20b.png', targetKey: 'uid://tex1' })
     const lone = await run({ 'x/level.tscn': SCENE }, 'x/level.tscn')
     expect(lone.references).toEqual([
       { kind: 'inherits', targetKey: 'uid://basescene' },
       { kind: 'instances', targetKey: 'uid://propscene' },
-      { kind: 'uses', targetKey: 'uid://tex1' },
+      { kind: 'texture', targetKey: 'uid://tex1' },
     ])
   })
 
@@ -134,10 +134,10 @@ describe('godot analyzer version 3: references and keys', () => {
     const r = await run(files, 'l.tscn')
     expect(r.keys).toEqual([])
     expect(r.references).toEqual([
-      { kind: 'uses', targetKey: 'uid://ok1' }, // the path was too long to store: the key stays
-      { kind: 'uses', targetPath: 'backslash.png' }, // the reader decodes the escape: no backslash is left in the path
+      { kind: 'texture', targetKey: 'uid://ok1' }, // the path was too long to store: the key stays
+      { kind: 'texture', targetPath: 'backslash.png' }, // the reader decodes the escape: no backslash is left in the path
       { kind: 'script', targetPath: 'scripts/s.gd', targetKey: 'uid://scr1' },
-      { kind: 'uses', targetPath: 'a/c.png' },
+      { kind: 'texture', targetPath: 'a/c.png' },
     ])
     const ext = r.metadata.extResources as { uid?: string }[]
     expect(ext.map((e) => e.uid)).toEqual(['uid://ok1', undefined, undefined, undefined, undefined, 'uid://scr1', undefined, undefined])
@@ -151,7 +151,7 @@ describe('godot analyzer version 3: references and keys', () => {
 [node name="Root" type="Node"]
 `
     const r = await run({ 'project.godot': '', 'l.tscn': text, 'a.gd': 'x', 'b.cs': 'x', 'c.gdshader': 'x' }, 'l.tscn')
-    expect((r.references ?? []).map((x) => x.kind)).toEqual(['script', 'script', 'uses']) // a shader is not a script
+    expect((r.references ?? []).map((x) => x.kind)).toEqual(['script', 'script', 'shader']) // a shader is not a script
     expect(r.w.readBytes.mock.calls.map((c) => c[0])).toEqual([r.w.ids.get('l.tscn')])
     expect(r.w.access.openRead).not.toHaveBeenCalled()
   })
@@ -179,7 +179,7 @@ describe('godot analyzer version 3: references and keys', () => {
     const tres = `[gd_resource type="SpriteFrames" format=3 uid="uid://frames1"]\n[ext_resource type="Texture2D" uid="uid://tex9" path="res://art/h.png" id="1"]\n[resource]\n`
     const r = await run({ 'project.godot': '', 'f.tres': tres }, 'f.tres')
     expect(r.keys).toEqual([{ key: 'uid://frames1' }])
-    expect(r.references).toEqual([{ kind: 'uses', targetPath: 'art/h.png', targetKey: 'uid://tex9' }])
+    expect(r.references).toEqual([{ kind: 'texture', targetPath: 'art/h.png', targetKey: 'uid://tex9' }])
   })
 })
 
@@ -280,7 +280,7 @@ describe('godot sidecar analyzer', () => {
 [node name="Root" type="Node"]
 `
     const r = await run({ 'project.godot': '', 'l.tscn': text }, 'l.tscn')
-    expect(r.references).toEqual([{ kind: 'uses', targetPath: 'art/ok.png' }])
+    expect(r.references).toEqual([{ kind: 'texture', targetPath: 'art/ok.png' }])
     expect(r.metadata.rejectedReferences).toBe(2)
     expect(godotFacts('godot', r.metadata)?.warnings.join(' ')).toContain('2 references were not kept')
     const clean = await run({ 'project.godot': '', 'l.tscn': SCENE }, 'l.tscn')
@@ -295,7 +295,7 @@ describe('godot sidecar analyzer', () => {
 [node name="Root" type="Node"]
 `
     const r = await run({ 'project.godot': '', 'l.tscn': text }, 'l.tscn')
-    expect(r.references).toEqual([{ kind: 'uses', targetKey: 'uid://keptbykey' }])
+    expect(r.references).toEqual([{ kind: 'texture', targetKey: 'uid://keptbykey' }])
     expect(r.metadata.rejectedReferences).toBe(1)
     expect(godotFacts('godot', r.metadata)?.warnings.join(' ')).toContain('1 reference was not kept')
   })
@@ -421,7 +421,7 @@ describe('godot references end to end', () => {
     })
     await w.settle()
     const scene = await w.idOf('game/scenes/level.tscn')
-    expect(await uses(scene)).toEqual([{ kind: 'uses', state: 'moved', via: 'key', target: 'game/new/a.png' }])
+    expect(await uses(scene)).toEqual([{ kind: 'texture', state: 'moved', via: 'key', target: 'game/new/a.png' }])
   })
 
   it('a case-only difference resolves as case, an exact path as ok', async () => {
@@ -441,10 +441,10 @@ describe('godot references end to end', () => {
     const w = await world({ 'project.godot': 'config_version=5\n', 'level.tscn': sceneWith('res://art/late.png', 'uid://lateuid1') })
     await w.settle()
     const scene = await w.idOf('level.tscn')
-    expect(await uses(scene)).toEqual([{ kind: 'uses', state: 'missing', via: null, target: null }])
+    expect(await uses(scene)).toEqual([{ kind: 'texture', state: 'missing', via: null, target: null }])
     w.put({ 'art/late.png': await pngBytes(8, 8) })
     await w.settle()
-    expect(await uses(scene)).toEqual([{ kind: 'uses', state: 'ok', via: 'path', target: 'art/late.png' }])
+    expect(await uses(scene)).toEqual([{ kind: 'texture', state: 'ok', via: 'path', target: 'art/late.png' }])
   })
 
   it('hidden .import and .uid files reach the sidecar analyzer, and no code file is read', async () => {
@@ -480,9 +480,9 @@ describe('godot references end to end', () => {
     const before = (await effectiveTags(payload, target)).map((t) => t.name).sort()
     const report = await runAnalysis(w.deps(), scene)
     expect(report.ran).toContain('godot')
-    expect(await uses(scene)).toEqual([{ kind: 'uses', state: 'ok', via: 'path', target: 'art/a.png' }])
+    expect(await uses(scene)).toEqual([{ kind: 'texture', state: 'ok', via: 'path', target: 'art/a.png' }])
     const row = (await payload.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: scene } }, { analyzer: { equals: 'godot' } }] }, limit: 1, depth: 0, overrideAccess: true })).docs[0]!
-    expect(row.analyzerVersion).toBe(4)
+    expect(row.analyzerVersion).toBe(5)
     expect((await effectiveTags(payload, target)).map((t) => t.name).sort()).toEqual(before)
   })
 })

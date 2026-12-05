@@ -12,7 +12,14 @@ import { isShutdownMessage, SERVER_DRAIN_MS } from './lifecycle'
 
 type Closable = { close: () => void }
 
-async function closeDatabase(client: Closable): Promise<boolean> {
+async function closeDatabase(client: Closable, cleanup?: () => Promise<void>): Promise<boolean> {
+  if (cleanup) {
+    try {
+      await cleanup()
+    } catch {
+      // Best-effort worker/runtime cleanup must never block flushing and closing the database.
+    }
+  }
   await stopWrites(client)
   client.close()
   await writerClosed(client)
@@ -37,12 +44,16 @@ function within(ms: number, work: Promise<boolean>): Promise<boolean> {
   })
 }
 
-export function listenForShutdown(port: ParentPort, client: Closable, opts: { capMs?: number; exit?: (code: number) => void } = {}): void {
+export function listenForShutdown(
+  port: ParentPort,
+  client: Closable,
+  opts: { capMs?: number; exit?: (code: number) => void; cleanup?: () => Promise<void> } = {},
+): void {
   const exit = opts.exit ?? ((code: number) => process.exit(code))
   let asked = false
   port.on('message', (e) => {
     if (asked || !isShutdownMessage(e.data)) return
     asked = true
-    void within(opts.capMs ?? SERVER_DRAIN_MS, closeDatabase(client)).then((ok) => exit(ok ? 0 : 1))
+    void within(opts.capMs ?? SERVER_DRAIN_MS, closeDatabase(client, opts.cleanup)).then((ok) => exit(ok ? 0 : 1))
   })
 }

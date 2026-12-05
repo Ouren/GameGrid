@@ -10,6 +10,7 @@
 import type { Payload } from 'payload'
 
 import { applyDerivedTags } from '../model/tags'
+import { inTransaction } from '../model/tx'
 import type { File as FileRecord } from '../payload-types'
 
 export const EXPORT_LINKS_ANALYZER = 'export-links'
@@ -195,21 +196,30 @@ export async function linkExports(payload: Payload, sourceId: string, opts: { si
   const updated = new Set<string>()
   const analyzedAt = new Date().toISOString()
 
+  const toWrite: { key: string; link: ExportLink; row?: { id: number | string; data: unknown } }[] = []
   for (const [key, link] of wanted) {
     const row = rows.get(key)
     if (row && signature((row.data as ExportLinksData | null)?.authoring) === signature(link.authoring)) continue
+    toWrite.push({ key, link, row })
+  }
+  for (const batch of chunks(toWrite)) {
     signal?.throwIfAborted()
-    const data = { authoring: link.authoring } as unknown as Record<string, unknown>
-    const checksum = byKey.get(key)!.checksum || 'none'
-    if (row) await payload.update({ collection: 'file-metadata', id: row.id, data: { data, checksum, analyzedAt }, depth: 0 })
-    else {
-      await payload.create({
-        collection: 'file-metadata',
-        data: { fileRecordId: key, analyzer: EXPORT_LINKS_ANALYZER, analyzerVersion: EXPORT_LINKS_VERSION, checksum, data, analyzedAt },
-        depth: 0,
-      })
-    }
-    updated.add(key)
+    await inTransaction(payload, async (req) => {
+      for (const { key, link, row } of batch) {
+        const data = { authoring: link.authoring } as unknown as Record<string, unknown>
+        const checksum = byKey.get(key)!.checksum || 'none'
+        if (row) await payload.update({ collection: 'file-metadata', id: row.id, data: { data, checksum, analyzedAt }, req, depth: 0 })
+        else {
+          await payload.create({
+            collection: 'file-metadata',
+            data: { fileRecordId: key, analyzer: EXPORT_LINKS_ANALYZER, analyzerVersion: EXPORT_LINKS_VERSION, checksum, data, analyzedAt },
+            req,
+            depth: 0,
+          })
+        }
+        updated.add(key)
+      }
+    })
   }
 
   const gone = [...rows].filter(([key]) => !wanted.has(key))
@@ -220,11 +230,15 @@ export async function linkExports(payload: Payload, sourceId: string, opts: { si
   }
 
   const stale = new Set([...wanted].filter(([, l]) => l.stale).map(([key]) => key))
-  for (const key of new Set([...stale, ...tagged])) {
-    if (stale.has(key) === tagged.has(key)) continue
+  const tagDiffs = [...new Set([...stale, ...tagged])].filter((key) => stale.has(key) !== tagged.has(key))
+  for (const batch of chunks(tagDiffs)) {
     signal?.throwIfAborted()
-    await applyDerivedTags(payload, { relationTo: 'files', value: byKey.get(key)!.id }, EXPORT_LINKS_ANALYZER, stale.has(key) ? [STALE_TAG] : [])
-    updated.add(key)
+    await inTransaction(payload, async (req) => {
+      for (const key of batch) {
+        await applyDerivedTags(payload, { relationTo: 'files', value: byKey.get(key)!.id }, EXPORT_LINKS_ANALYZER, stale.has(key) ? [STALE_TAG] : [], req)
+        updated.add(key)
+      }
+    })
   }
 
   return { linked: wanted.size, stale: stale.size, updated: updated.size }

@@ -54,17 +54,27 @@ export function redactContext(env: Env = process.env, home: string = os.homedir(
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+const homePatternCache = new Map<string, RegExp | null>()
+
 /**
  * Matches the home folder as logs write it: either slash, doubled backslashes (JSON), and %20 for spaces.
  * It must end at a path boundary, so home `/home/sam` does not eat `/home/samantha`.
  */
 function homePattern(ctx: RedactContext): RegExp | null {
+  const cacheKey = `${ctx.foldCase ? '1' : '0'}:${ctx.home}`
+  if (homePatternCache.has(cacheKey)) return homePatternCache.get(cacheKey) ?? null
   const parts = ctx.home.split(/[\\/]+/).filter(Boolean)
   // A home of "/" or "C:\" would match every path.
-  if (parts.length === 0 || (parts.length === 1 && /^[A-Za-z]:$/.test(parts[0]!))) return null
+  if (parts.length === 0 || (parts.length === 1 && /^[A-Za-z]:$/.test(parts[0]!))) {
+    homePatternCache.set(cacheKey, null)
+    return null
+  }
   const body = parts.map((p) => escapeRegex(p).replace(/ /g, '(?: |%20)')).join('(?:\\\\{1,2}|/)')
   const lead = /^[\\/]/.test(ctx.home) ? '(?:\\\\{1,4}|/)' : ''
-  return new RegExp(`${lead}${body}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, ctx.foldCase ? 'gi' : 'g')
+  const re = new RegExp(`${lead}${body}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, ctx.foldCase ? 'gi' : 'g')
+  if (homePatternCache.size > 32) homePatternCache.clear()
+  homePatternCache.set(cacheKey, re)
+  return re
 }
 
 export function redactLine(line: string, ctx: RedactContext = redactContext()): string {

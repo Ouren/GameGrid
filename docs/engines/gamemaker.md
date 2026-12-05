@@ -139,3 +139,16 @@ Synthetic fixtures only (A9). Build them by hand from this note, then compare to
 6. Rooms and objects: metadata only in v1 (recommended), or list the objects used in a room as linked Files?
 7. Should an object's event `.gml` paths be listed in the UI (path only), or hidden? (Ties to area question 7 on code files.)
 8. Store the IDE version as a derived tag (`gm:ide=…`)?
+
+## 8. As-built notes (analyzer v6 & enhanced rendering)
+
+- **Parser & analyzer (`src/engine/gamemaker/yy.ts`, `helpers.ts`, `model.ts`, `src/analysis/gamemaker.ts` v6)**:
+  - Both legacy (`resourceType`) and 2023+ (`$GM*`, `%Name`) markers are supported at the root and on all nested room layers, assets, and sequence tracks.
+  - Full resource coverage: `GMSprite` (layers + layer fallback when composite PNG is absent, sprite type bitmap/SWF/Spine, bbox, 9-slice, playback mode, variable per-frame durations, texture group), `GMRoom` (nested layers, `GMRAssetLayer` sprites/sequences, `GMRPathLayer`, `parentRoom`, views, persistent, creation-code presence flag only), `GMObject` (flags, variables, expanded event labels), `GMProject` (`.yyp` room order, texture/audio groups, configs, included file count), `GMTileSet`, `GMSound` (sibling audio resolution), `GMFont` (glyph table + `<name>.png` atlas resolution), `GMPath`, `GMAnimCurve`, `GMSequence`, `GMParticleSystem`, `GMShader` (type enum only; `.vsh`/`.fsh` excluded as code in `src/lib/codeFiles.ts`), `GMTimeline` (step numbers only), `GMScript`, `GMNote`, and `GMExtension`.
+- **Thumbnails & browser integration (`src/runtime/gmThumbnail.ts`, `src/runtime/fileResponse.ts`, `src/components/app/browserActions.tsx`)**:
+  - `GET /files/:id/thumbnail` delegates `.yy` sprites, fonts, tilesets, and objects (with cycle-safe parent inheritance) to the resolved underlying image file's cached 256px WebP thumbnail, avoiding cache duplication and staying fresh when frame PNGs change.
+  - The Files browser surfaces GameMaker subtypes and matching icons via `loadEngineSubtypes()`.
+- **Rendering (`src/preview/gamemaker.ts`, `src/engine/gamemaker/roomDecode.ts`, `src/components/preview/gamemaker/`)**:
+  - `SpritePlayer`: frame stepping, scrubber, keyboard controls, FPS override, ping-pong/once/variable frame durations, zoom & background switcher, Origin/Collision/Mask/9-slice overlays, layer toggles, and Compare `sync.play`.
+  - `GMObject` previews via its sprite (or inherited parent sprite) with optional collision mask overlay; `GMSound` delegates to `AudioPlayer`; `GMTileSet`, `GMFont`, `GMPath`, and `GMAnimCurve` each render in dedicated 2D canvas viewers.
+  - `GMRoom` renders in `GmRoomViewer` (worker-decoded via `roomDecode.ts` supporting both `TileSerialiseData` and RLE `TileCompressedData` with `MAX_ROOM_TILES` bomb caps, mirror/flip/rotate tile bitflags, depth-sorted layers, pan/zoom, layer toggles, viewport/grid/label overlays, and click-to-inspect).

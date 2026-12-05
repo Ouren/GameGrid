@@ -24,7 +24,19 @@ export async function loadProfiles(): Promise<ProfilesState | null> {
   }
 }
 
+/** Flushes any debounced preference writes (panel widths, fly speed) to the CURRENT profile before switching or reloading. */
+export async function flushPendingPrefs(): Promise<void> {
+  if (typeof window === 'undefined') return
+  const w = window as Window & { ggFlushPrefs?: () => Promise<void> }
+  try {
+    await w.ggFlushPrefs?.()
+  } catch {
+    // Switching profiles must still proceed even if a pending save failed.
+  }
+}
+
 export async function switchProfile(id: string | number): Promise<boolean> {
+  await flushPendingPrefs()
   const res = await fetch('/profiles/current', { method: 'POST', headers: json, body: JSON.stringify({ id }) }).catch(() => null)
   return !!res?.ok
 }

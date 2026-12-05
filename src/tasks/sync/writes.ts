@@ -11,6 +11,8 @@
  */
 import type { Payload } from 'payload'
 
+import { descriptorFor, trackerFor } from '../providers/registry'
+import { describeTracker } from '../providers/tracker'
 import { ProviderError, type BrokerAccount, type RawIssueFields, type TaskProvider, type TaskWriter, type TrackerNotSentReason, type TrackerOutcome } from '../providers/types'
 import { inTransaction } from '../../model/tx'
 import { baseOf, contextFor, isBlockedLabel, isCustom, optionsOf, resolveField, shownLocal, shownRemote, statusRead, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
@@ -311,10 +313,27 @@ async function planWith(input: LinkedInput, milestones: () => Promise<RepoMilest
 export async function syncView(payload: Payload, writer: TaskWriter | undefined, link: Doc, item: Doc): Promise<TaskSyncView> {
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: idOf(link.connection) } })
   const task = await one(payload, 'tasks', { id: { equals: idOf(link.task) } })
-  const tracker = { kind: 'github' as const, label: `${String(item.repo)}#${Number(item.number)}`, repo: String(item.repo), number: Number(item.number), url: String(item.url ?? '') }
+  const kind = typeof conn?.provider === 'string' && conn.provider ? conn.provider : 'unknown'
+  const registered = trackerFor(kind)
+  const desc = registered?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
+  const unavailable = !registered && !writer
+  const tracker: TaskSyncView['tracker'] = {
+    kind,
+    name: desc.name,
+    itemNoun: desc.itemNoun,
+    containerNoun: desc.containerNoun,
+    capabilities: desc.capabilities,
+    ...(unavailable ? { unavailable: true } : {}),
+    label: `${String(item.repo)}#${Number(item.number)}`,
+    repo: String(item.repo),
+    number: Number(item.number),
+    url: String(item.url ?? ''),
+  }
   if (!conn || !task) return { tracker, lastRead: null, reachable: null, fields: {}, pending: [], held: [], conflicts: [], canSend: { ok: false, why: 'not-found' } }
   const ctx = await contextFor(payload, undefined, conn, task)
-  const { plan } = await planWith({ base: baseOf(link), task, item, ctx, caps: { customFields: writer?.customFields === true, milestones: null } }, async () => knownMilestones(conn, item.repo))
+  const effectiveWriter = writer ?? registered?.writer
+  const allowCustom = desc.capabilities.customFields && effectiveWriter?.customFields === true
+  const { plan } = await planWith({ base: baseOf(link), task, item, ctx, caps: { customFields: allowCustom, milestones: null } }, async () => knownMilestones(conn, item.repo))
   const fields: TaskSyncView['fields'] = {}
   for (const f of SYNC_FIELDS) {
     const p = plan.fields[f]
@@ -329,9 +348,9 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
       ...(options ? { options } : {}),
     }
   }
-  const can = await writability(writer, conn)
+  const can = await writability(effectiveWriter, conn)
   const repo = can.repos.find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
-  const why = sendVerdict(can.edits, !!repo && !repo.noGrant, item)
+  const why = unavailable ? ('not-found' as const) : sendVerdict(can.edits, !!repo && !repo.noGrant, item)
   const lastError = String(conn.lastError ?? '')
   return {
     tracker,
@@ -492,7 +511,8 @@ export async function resolveConflict(deps: WriteDeps, taskId: number, field: Sy
     const find1 = async (collection: string, id: unknown) => (await payload.find({ collection: collection as never, where: { id: { equals: idOf(id) } } as never, limit: 1, depth: 0, req })).docs[0] as unknown as Doc | undefined
     const [conn, task, item] = [await find1(COLLECTIONS.connections, link.connection), await find1('tasks', link.task), await find1(COLLECTIONS.items, link.remoteItem)]
     if (!conn || !task || !item) return { ok: false }
-    const context = { ggSync: true, ggSource: 'github', ...(profileId != null ? { ggProfileId: profileId } : {}) }
+    const sourceKind = typeof conn.provider === 'string' && conn.provider ? conn.provider : 'remote'
+    const context = { ggSync: true, ggSource: sourceKind, ...(profileId != null ? { ggProfileId: profileId } : {}) }
     return (await resolveField(payload, req, conn, link, task, item, field, choice, context)) === 'ok' ? { ok: true } : { ok: false, why: 'no-match' as const }
   })
 }

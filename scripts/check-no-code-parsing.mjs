@@ -1,4 +1,5 @@
-// Gate: GameGrid never parses or previews code files (scripts, C/C++, shader source).
+// Gate: GameGrid never parses or previews code files (scripts, C/C++, non-Godot shader source).
+// Godot 4 .gdshader/.gdshaderinc are visual shader assets parsed only by our own clean-room TS reader (docs/decisions.md 2026-12-04).
 // 1. Code-file extensions may appear as string literals only in src/lib/codeFiles.ts.
 // 2. No source file may import a code or shader parser library.
 // 3. No dependency in package.json may be a code or shader parser.
@@ -8,7 +9,7 @@ import path from 'node:path'
 const root = process.cwd()
 const ALLOWED_FILE = path.join(root, 'src', 'lib', 'codeFiles.ts')
 const SCAN_DIRS = ['src', 'electron']
-const CODE_EXT = /['"`]\.(gd|gml|lua|py|cs|c|cc|cpp|cxx|h|hh|hpp|hxx|inl|gdshader|gdshaderinc|glsl|vert|frag|hlsl|hlsli|usf|ush|shader|cginc|wgsl|metal)['"`]/i
+const CODE_EXT = /['"`]\.(gd|gml|lua|py|cs|c|cc|cpp|cxx|h|hh|hpp|hxx|inl|glsl|vert|frag|vsh|fsh|hlsl|hlsli|usf|ush|shader|cginc|wgsl|metal)['"`]/i
 const PARSERS = /^(tree-sitter.*|web-tree-sitter|@?gdtoolkit.*|gdscript.*|glslang.*|@?shaderc.*|glsl-parser|@shaderfrog\/.*|hlsl.*|naga.*|tsc-glsl.*|cpp-parser.*|libclang.*|@babel\/parser|acorn|esprima|typescript-estree)$/i
 
 const failures = []

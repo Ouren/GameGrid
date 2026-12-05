@@ -32,6 +32,8 @@ import * as migration_20261202_230000_profiles_deleted from './20261202_230000_p
 import * as migration_20261203_002759_clip_links from './20261203_002759_clip_links';
 import * as migration_20261203_120000_file_references from './20261203_120000_file_references';
 import * as migration_20261203_190710_last_version_number from './20261203_190710_last_version_number';
+import * as migration_20261204_140000_perf_indexes from './20261204_140000_perf_indexes';
+import * as migration_20261204_150000_tracker_seam from './20261204_150000_tracker_seam';
 
 export const migrations = [
   {
@@ -203,5 +205,15 @@ export const migrations = [
     up: migration_20261203_190710_last_version_number.up,
     down: migration_20261203_190710_last_version_number.down,
     name: '20261203_190710_last_version_number'
+  },
+  {
+    up: migration_20261204_140000_perf_indexes.up,
+    down: migration_20261204_140000_perf_indexes.down,
+    name: '20261204_140000_perf_indexes'
+  },
+  {
+    up: migration_20261204_150000_tracker_seam.up,
+    down: migration_20261204_150000_tracker_seam.down,
+    name: '20261204_150000_tracker_seam'
   },
 ];

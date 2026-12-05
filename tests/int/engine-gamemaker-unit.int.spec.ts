@@ -344,3 +344,152 @@ describe('IDE root and odd parents (gamemaker)', () => {
     for (const bad of ['../Game.yyp', 'a/Game.yyp', '/Game.yyp', 'C:/Game.yyp', 'Game.yy', '.yyp', 'Game.yyp/../x', 'folders/../Game.yyp']) expect(await folderOf(bad), bad).toBeUndefined()
   })
 })
+
+describe('enhanced GameMaker resource coverage (v6)', () => {
+  it('detects modern 2023+ $GMR* room layers without resourceType and extracts asset/path/parentRoom refs', async () => {
+    const room = JSON.stringify({
+      $GMRoom: 'v1',
+      '%Name': 'rm_modern',
+      roomSettings: { Width: 800, Height: 600, persistent: true },
+      parentRoom: { name: 'rm_base', path: 'rooms/rm_base/rm_base.yy' },
+      layers: [
+        { $GMRBackgroundLayer: '', spriteId: { name: 's_bg', path: 'sprites/s_bg/s_bg.yy' } },
+        { $GMRTileLayer: '', tilesetId: { name: 'ts_1', path: 'tilesets/ts_1/ts_1.yy' } },
+        {
+          $GMRAssetLayer: '',
+          assets: [
+            { $GMRSpriteGraphic: '', spriteId: { name: 's_prop', path: 'sprites/s_prop/s_prop.yy' } },
+            { $GMRSequenceInstance: '', sequenceId: { name: 'seq_intro', path: 'sequences/seq_intro/seq_intro.yy' } },
+          ],
+        },
+        { $GMRPathLayer: '', pathId: { name: 'pth_patrol', path: 'paths/pth_patrol/pth_patrol.yy' } },
+      ],
+    })
+    const { access, docOf } = fakeAccess({ 'g/rooms/rm_modern/rm_modern.yy': room })
+    const r = await gamemakerAnalyzer.analyze({ file: docOf('g/rooms/rm_modern/rm_modern.yy'), access })
+    expect(r.metadata.layerKinds).toEqual({ Background: 1, Tile: 1, Asset: 1, Path: 1 })
+    expect(r.metadata.persistent).toBe(true)
+    expect(r.references).toEqual([
+      { kind: 'background', targetPath: 'g/sprites/s_bg/s_bg.yy' },
+      { kind: 'tileset', targetPath: 'g/tilesets/ts_1/ts_1.yy' },
+      { kind: 'asset-sprite', targetPath: 'g/sprites/s_prop/s_prop.yy' },
+      { kind: 'sequence', targetPath: 'g/sequences/seq_intro/seq_intro.yy' },
+      { kind: 'path', targetPath: 'g/paths/pth_patrol/pth_patrol.yy' },
+      { kind: 'parent-room', targetPath: 'g/rooms/rm_base/rm_base.yy' },
+    ])
+  })
+
+  it('falls back to layer PNG when sprite composite PNG is missing and reads bbox/nineSlice/durations', async () => {
+    const spr = JSON.stringify({
+      $GMSprite: 'v2',
+      '%Name': 'spr_layers',
+      width: 16,
+      height: 16,
+      bboxMode: 2,
+      bbox_left: 1,
+      bbox_top: 2,
+      bbox_right: 14,
+      bbox_bottom: 15,
+      nineSlice: { enabled: true, left: 3, top: 3, right: 3, bottom: 3 },
+      layers: [
+        { $GMImageLayer: '', '%Name': 'lay1', displayName: 'Base', visible: true, opacity: 100 },
+        { $GMImageLayer: '', '%Name': 'lay2', displayName: 'Glow', visible: true, opacity: 60 },
+      ],
+      frames: [{ $GMSpriteFrame: '', '%Name': 'fr1' }, { $GMSpriteFrame: '', '%Name': 'fr2' }],
+      sequence: {
+        playback: 2,
+        playbackSpeed: 12,
+        playbackSpeedType: 0,
+        tracks: [
+          {
+            $GMSpriteFramesTrack: '',
+            keyframes: {
+              Keyframes: [
+                { Length: 1, Channels: { '0': { Id: { name: 'fr1' } } } },
+                { Length: 3, Channels: { '0': { Id: { name: 'fr2' } } } },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    const { access, docOf, ids } = fakeAccess({
+      'g/sprites/spr_layers/spr_layers.yy': spr,
+      'g/sprites/spr_layers/layers/fr1/lay1.png': 'p',
+      'g/sprites/spr_layers/fr2.png': 'p',
+      'g/sprites/spr_layers/layers/fr2/lay2.png': 'p',
+    })
+    const r = await gamemakerAnalyzer.analyze({ file: docOf('g/sprites/spr_layers/spr_layers.yy'), access })
+    expect(r.metadata.frameFiles).toEqual([
+      { ref: 'fr1.png', fileRecordId: ids.get('g/sprites/spr_layers/layers/fr1/lay1.png'), fromLayer: true },
+      { ref: 'fr2.png', fileRecordId: ids.get('g/sprites/spr_layers/fr2.png') },
+    ])
+    expect(r.metadata.bbox).toEqual({ left: 1, top: 2, right: 14, bottom: 15 })
+    expect(r.metadata.nineSlice).toEqual({ enabled: true, left: 3, top: 3, right: 3, bottom: 3 })
+    expect(r.metadata.frameDurations).toEqual([1, 3])
+    expect(r.metadata.playback).toBe(2)
+    expect(r.metadata.layerFiles).toHaveLength(2)
+  })
+
+  it('analyzes tilesets, sounds, fonts, paths, animcurves, sequences, particles, shaders, timelines, scripts, and project room order', async () => {
+    const fMap: Record<string, string> = {
+      'g/Game.yyp': JSON.stringify({
+        $GMProject: 'v1',
+        name: 'Game',
+        resources: [],
+        RoomOrderNodes: [{ roomId: { name: 'rm_1', path: 'rooms/rm_1/rm_1.yy' } }],
+        TextureGroups: [{ name: 'Default' }],
+        AudioGroups: [{ name: 'audiogroup_default' }],
+      }),
+      'g/tilesets/ts_1/ts_1.yy': JSON.stringify({ $GMTileSet: '', name: 'ts_1', spriteId: { name: 's_ts', path: 'sprites/s_ts/s_ts.yy' }, tileWidth: 16, tileHeight: 16, tile_count: 64 }),
+      'g/sounds/snd_1/snd_1.yy': JSON.stringify({ $GMSound: '', name: 'snd_1', soundFile: 'snd_1.wav', sampleRate: 44100, compression: 0, type: 1, volume: 0.8 }),
+      'g/sounds/snd_1/snd_1.wav': 'RIFF',
+      'g/fonts/fnt_1/fnt_1.yy': JSON.stringify({ $GMFont: '', name: 'fnt_1', fontName: 'Consolas', size: 12, glyphs: { '65': { character: 65, x: 0, y: 0, w: 8, h: 12, shift: 9, offset: 0 } } }),
+      'g/fonts/fnt_1/fnt_1.png': 'PNG',
+      'g/paths/pth_1/pth_1.yy': JSON.stringify({ $GMPath: '', name: 'pth_1', closed: true, kind: 1, precision: 4, points: [{ x: 0, y: 0, speed: 100 }] }),
+      'g/animcurves/ac_1/ac_1.yy': JSON.stringify({ $GMAnimCurve: '', name: 'ac_1', function: 1, channels: [{ name: 'c0', colour: 0xff00ff00, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }] }),
+      'g/sequences/seq_1/seq_1.yy': JSON.stringify({
+        $GMSequence: 'v1',
+        name: 'seq_1',
+        length: 60,
+        playbackSpeed: 30,
+        tracks: [{ $GMGraphicTrack: '', keyframes: { Keyframes: [{ Channels: { '0': { Id: { name: 's_a', path: 'sprites/s_a/s_a.yy' } } } }] } }],
+      }),
+      'g/particles/ps_1/ps_1.yy': JSON.stringify({ $GMParticleSystem: '', name: 'ps_1', emitters: [{ name: 'e1', spriteId: { name: 's_p', path: 'sprites/s_p/s_p.yy' } }] }),
+      'g/shaders/shd_1/shd_1.yy': JSON.stringify({ $GMShader: '', name: 'shd_1', type: 1 }),
+      'g/timelines/tl_1/tl_1.yy': JSON.stringify({ $GMTimeline: '', name: 'tl_1', momentList: [{ moment: 10 }, { moment: 30 }] }),
+      'g/scripts/scr_1/scr_1.yy': JSON.stringify({ $GMScript: '', name: 'scr_1', isDnD: false }),
+    }
+    const { access, docOf, ids } = fakeAccess(fMap)
+    const run = (p: string) => gamemakerAnalyzer.analyze({ file: docOf(p), access })
+
+    const proj = await run('g/Game.yyp')
+    expect(proj.references).toEqual([{ kind: 'room-order', targetPath: 'g/rooms/rm_1/rm_1.yy' }])
+    expect(proj.metadata.textureGroups).toEqual(['Default'])
+
+    const ts = await run('g/tilesets/ts_1/ts_1.yy')
+    expect(ts.tags).toEqual(['gamemaker', 'gm-tileset'])
+    expect(ts.references).toEqual([{ kind: 'tileset-sprite', targetPath: 'g/sprites/s_ts/s_ts.yy' }])
+
+    const snd = await run('g/sounds/snd_1/snd_1.yy')
+    expect(snd.tags).toEqual(['gamemaker', 'gm-sound'])
+    expect(snd.metadata.soundFileRecordId).toBe(ids.get('g/sounds/snd_1/snd_1.wav'))
+
+    const fnt = await run('g/fonts/fnt_1/fnt_1.yy')
+    expect(fnt.tags).toEqual(['gamemaker', 'gm-font'])
+    expect(fnt.metadata.atlasFileRecordId).toBe(ids.get('g/fonts/fnt_1/fnt_1.png'))
+    expect(fnt.metadata.glyphCount).toBe(1)
+
+    expect((await run('g/paths/pth_1/pth_1.yy')).tags).toEqual(['gamemaker', 'gm-path'])
+    expect((await run('g/animcurves/ac_1/ac_1.yy')).tags).toEqual(['gamemaker', 'gm-animcurve'])
+    const seq = await run('g/sequences/seq_1/seq_1.yy')
+    expect(seq.tags).toEqual(['gamemaker', 'gm-sequence'])
+    expect(seq.references).toEqual([{ kind: 'sprite', targetPath: 'g/sprites/s_a/s_a.yy' }])
+    const ps = await run('g/particles/ps_1/ps_1.yy')
+    expect(ps.tags).toEqual(['gamemaker', 'gm-particles'])
+    expect(ps.references).toEqual([{ kind: 'particle-sprite', targetPath: 'g/sprites/s_p/s_p.yy' }])
+    expect((await run('g/shaders/shd_1/shd_1.yy')).tags).toEqual(['gamemaker', 'gm-shader'])
+    expect((await run('g/timelines/tl_1/tl_1.yy')).metadata.moments).toEqual([10, 30])
+    expect((await run('g/scripts/scr_1/scr_1.yy')).tags).toEqual(['gamemaker', 'gm-script'])
+  })
+})

@@ -42,9 +42,28 @@ interface M {
 
 function fake(files: F[], meta: M[]): Payload {
   return {
-    async find(args: { collection: string; where: Record<string, { equals: unknown }> }) {
-      if (args.collection === 'files') return { docs: files.filter((f) => f.id === args.where.id!.equals) }
-      return { docs: meta.filter((m) => m.fileRecordId === args.where.fileRecordId!.equals) }
+    async find(args: {
+      collection: string
+      where: {
+        id?: { equals?: unknown; in?: unknown[] }
+        fileRecordId?: { equals?: unknown }
+        analyzer?: { equals?: unknown }
+        and?: { fileRecordId?: { equals?: unknown }; analyzer?: { equals?: unknown } }[]
+      }
+    }) {
+      if (args.collection === 'files') {
+        if (args.where.id?.in) {
+          const wanted = new Set(args.where.id.in.map(String))
+          return { docs: files.filter((f) => wanted.has(String(f.id))) }
+        }
+        return { docs: files.filter((f) => f.id === args.where.id?.equals) }
+      }
+      const clauses = args.where.and ?? [args.where]
+      const fileRecordId = clauses.find((c) => c.fileRecordId)?.fileRecordId?.equals
+      const analyzer = clauses.find((c) => c.analyzer)?.analyzer?.equals
+      return {
+        docs: meta.filter((m) => (fileRecordId === undefined || m.fileRecordId === fileRecordId) && (analyzer === undefined || m.analyzer === analyzer)),
+      }
     },
   } as unknown as Payload
 }

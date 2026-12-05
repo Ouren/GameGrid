@@ -40,8 +40,8 @@ const REFRESH_EARLY_MS = 5 * 60_000
 const MAX_LIST_PAGES = 10
 const MAX_SEEN = 5000
 const MAX_GRANT_REPOS = 100
-/** Between the calls of one update: GitHub asks for a second between writes. */
-const STEP_GAP_MS = 1000
+/** Between the calls of one update: short gap to stay polite while avoiding multi-second stalls. */
+const STEP_GAP_MS = 200
 
 /** The check on the exact content of a write. Anything but { ok: true } refuses. */
 export type ContentCheck = (request: WriteRequest) => Promise<{ ok: true; warnings: string[] } | { ok: false }>
@@ -565,9 +565,16 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
   // ---------------------------------------------------------------- who is writing
 
-  /** The owner's Issue Field definitions. Unreadable or unfamiliar: nothing is sent. */
-  async function readDefs(accountId: string, token: string): Promise<Map<number, FieldDef>> {
-    const res = await get(accountId, token, '/user/issue-fields', {}, '?per_page=100', ISSUE_FIELDS_API_VERSION)
+  /** The owner's Issue Field definitions (org first when org-owned, falling back to personal on 404). */
+  async function readDefs(accountId: string, token: string, repo?: Repo): Promise<Map<number, FieldDef>> {
+    const owner = repo?.full_name.split('/')[0]
+    const isOrg = repo?.owner?.type === 'Organization' && owner && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner)
+    let res = isOrg
+      ? await get(accountId, token, '/orgs/{owner}/issue-fields', { owner }, '?per_page=100', ISSUE_FIELDS_API_VERSION)
+      : await get(accountId, token, '/user/issue-fields', {}, '?per_page=100', ISSUE_FIELDS_API_VERSION)
+    if (isOrg && res.status === 404) {
+      res = await get(accountId, token, '/user/issue-fields', {}, '?per_page=100', ISSUE_FIELDS_API_VERSION)
+    }
     if (res.status !== 200) throw readFailure(res.status, 'invalid')
     const defs = parseDefs(res.json)
     if (!defs) throw stop('invalid')
@@ -671,7 +678,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     let fieldValues: Record<string, FieldScalar> | undefined
     const sets = (req.args as { fields?: FieldSet[] }).fields ?? []
     if (sets.length) {
-      const defs = await readDefs(accountId, token)
+      const defs = await readDefs(accountId, token, repo)
       const held = op === 'issue.create' ? { values: {}, unread: 0 } : await readFieldState(accountId, token, repo.full_name, a.number as number)
       fieldValues = held.values
       // A PUT replaces every value: with one main can't read, nothing is sent (see planFields).

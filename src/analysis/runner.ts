@@ -135,7 +135,7 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
 
   const key = String(file.id)
   const since = invalidationMark(String(file.sourceId)) // before any analyzer reads what an invalidation changes
-  // What is stored for this file, read once and only when some analyzer does not accept it.
+  // Read all stored metadata rows for this file once (indexed on fileRecordId) and reuse for every analyzer.
   let storedBy: Map<string, StoredRow> | undefined
   const storedRows = async (): Promise<Map<string, StoredRow>> =>
     (storedBy ??= new Map(
@@ -156,14 +156,7 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
         report.skipped.push(analyzer.id) // not hashed yet; analysis is keyed by checksum
         continue
       }
-      const existing = (
-        await payload.find({
-          collection: 'file-metadata',
-          where: { and: [{ fileRecordId: { equals: key } }, { analyzer: { equals: analyzer.id } }] },
-          limit: 1,
-          depth: 0,
-        })
-      ).docs[0] as unknown as StoredRow | undefined
+      const existing = (await storedRows()).get(analyzer.id)
       // A move with the same bytes still changes what was built from the path (target and owner paths).
       const moved = existing?.data?.[LOCATION] !== undefined && existing.data[LOCATION] !== file.relPath
       if (existing && !existing.error && existing.checksum === checksum && existing.analyzerVersion === analyzer.version && !moved) {

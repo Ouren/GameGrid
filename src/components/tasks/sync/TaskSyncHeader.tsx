@@ -19,13 +19,16 @@ export function TaskSyncHeader() {
   const [busy, setBusy] = useState(false)
   const link = t.data?.link
   const item = t.data?.item
+  const tracker = t.sync?.tracker
+  const trackerKind = tracker?.kind ?? 'github'
+  const trackerName = tracker?.name ?? 'GitHub'
   const n = t.view?.pending.length ?? 0
   const state = link ? syncStateText(link, item ?? null) : null
 
   const refresh = async () => {
     if (!link) return
     setBusy(true)
-    await apiSend(`/runtime/task-connections/${link.connection}/sync`, 'POST', undefined, 'Could not read GitHub now.')
+    await apiSend(`/runtime/task-connections/${link.connection}/sync`, 'POST', undefined, `Could not read ${trackerName} now.`)
     setBusy(false)
     await t.reload()
   }
@@ -52,7 +55,7 @@ export function TaskSyncHeader() {
               <Badge variant="light" color={item.missing ? 'gray' : item.state === 'closed' ? 'grape' : 'green'} data-testid="tgh-issue-state">
                 {item.kind === 'pull' ? 'Pull request' : 'Issue'} {item.missing ? 'missing' : item.state === 'closed' ? 'closed' : 'open'}
               </Badge>
-              <TrackerMark size={16} />
+              <TrackerMark tracker={trackerKind} size={16} />
               {item.url.startsWith('https://') ? (
                 <a className="gg-link" href={item.url} target="_blank" rel="noreferrer noopener" data-testid="tgh-issue-link">
                   {issueRef(item.repo, item.number)}
@@ -66,6 +69,7 @@ export function TaskSyncHeader() {
             </>
           ) : null}
           <Text size="sm" c={state?.attention ? undefined : 'dimmed'} span role="status" data-testid="tgh-link-state">
+            {tracker?.unavailable ? `${trackerName} is not available right now. ` : ''}
             {t.view && !t.view.online ? 'Offline. ' : ''}
             {state?.text}
           </Text>

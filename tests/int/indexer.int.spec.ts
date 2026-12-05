@@ -289,12 +289,14 @@ describe('classifier and ignore rules', () => {
   it('code files get class "code" and their bytes are never read', async () => {
     const spy = spyAdapter()
     const { env, reconcile } = setup('code', { adapter: spy.adapter })
-    const code = ['scripts/player.gd', 'scripts/enemy.gml', 'src/main.cs', 'src/native.cpp', 'shaders/water.gdshader', 'shaders/fx.glsl', 'shaders/lit.hlsl']
+    const code = ['scripts/player.gd', 'scripts/enemy.gml', 'src/main.cs', 'src/native.cpp', 'shaders/fx.glsl', 'shaders/lit.hlsl']
     for (const c of code) write(env.root, c, 'secret source text')
+    write(env.root, 'shaders/water.gdshader', 'shader_type spatial;\n')
     await reconcile()
     for (const c of code) expect(await findRec(payload, env.sourceId, c), c).toMatchObject({ class: 'code', status: 'present' })
+    expect(await findRec(payload, env.sourceId, 'shaders/water.gdshader')).toMatchObject({ class: 'asset', assetType: 'gdshader', status: 'present' })
     expect(await findRec(payload, env.sourceId, 'chars/hero/hero.glb')).toMatchObject({ class: 'asset' })
-    const codeExt = /\.(gd|gml|cs|cpp|gdshader|glsl|hlsl)$/
+    const codeExt = /\.(gd|gml|cs|cpp|glsl|hlsl)$/
     const reads = spy.calls.filter((c) => (c.method === 'openRead' || c.method === 'readBytes') && codeExt.test(c.rel))
     expect(reads).toEqual([])
     await expectIndexMatchesDisk(payload, env.sourceId, env.root)

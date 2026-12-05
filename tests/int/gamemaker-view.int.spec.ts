@@ -26,7 +26,11 @@ describe('gamemaker view labels', () => {
     expect(gmEventText({ type: 3, num: 0 })).toBe('Step')
     expect(gmEventText({ type: 2, num: 3 })).toBe('Alarm 3')
     expect(gmEventText({ type: 4, num: 0, collision: 'o_wall' })).toBe('Collision with o_wall')
-    expect(gmEventText({ type: 12, num: 0 })).toBe('Event 12')
+    expect(gmEventText({ type: 12, num: 0 })).toBe('Clean up')
+    expect(gmEventText({ type: 7, num: 4 })).toBe('Room start')
+    expect(gmEventText({ type: 7, num: 12 })).toBe('User event 2')
+    expect(gmEventText({ type: 9, num: 32 })).toBe('Key press 32')
+    expect(gmEventText({ type: 99, num: 0 })).toBe('Event 99')
   })
 
   it('resolves a project path next to the resource, and refuses anything that leaves the project', () => {

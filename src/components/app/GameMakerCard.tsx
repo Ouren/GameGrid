@@ -1,4 +1,4 @@
-import { Table, TableTbody, TableTd, TableTh, TableTr, Text } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
 import React from 'react'
 
 import type { GmView } from '@/model/gamemakerView'
@@ -11,17 +11,38 @@ const KIND_TITLE = new Map<string, string>([
   ['object', 'GameMaker object'],
   ['room', 'GameMaker room'],
   ['project', 'GameMaker project'],
+  ['tileset', 'GameMaker tileset'],
+  ['sound', 'GameMaker sound'],
+  ['font', 'GameMaker font'],
+  ['path', 'GameMaker path'],
+  ['animcurve', 'GameMaker animation curve'],
+  ['sequence', 'GameMaker sequence'],
+  ['particles', 'GameMaker particle system'],
+  ['shader', 'GameMaker shader'],
+  ['timeline', 'GameMaker timeline'],
+  ['script', 'GameMaker script'],
+  ['note', 'GameMaker note'],
+  ['extension', 'GameMaker extension'],
 ])
 
 /** A GameMaker resource in plain words: its facts, where it sits in the IDE, and what it holds (what it links to is in the Uses panel). */
 export function GameMakerCard({ view }: { view: GmView }) {
   const title = KIND_TITLE.get(view.resourceType) ?? 'GameMaker resource'
+  const folderSegs = view.folder ? view.folder.split('/') : []
   return (
     <div data-testid="gm-card">
-      <Text fw={600}>{title}</Text>
-      {view.folder ? (
+      <Title order={3} size="h5">
+        {title}
+      </Title>
+      {folderSegs.length ? (
         <Text size="sm" c="dimmed" data-testid="gm-folder">
-          In the IDE folder {view.folder.split('/').join(' › ')}
+          In the IDE folder{' '}
+          {folderSegs.map((seg, i) => (
+            <React.Fragment key={`${i}-${seg}`}>
+              {i > 0 ? <span aria-hidden="true"> › </span> : null}
+              {seg}
+            </React.Fragment>
+          ))}
         </Text>
       ) : null}
       {view.facts.length ? (
@@ -41,10 +62,10 @@ export function GameMakerCard({ view }: { view: GmView }) {
       ))}
       {view.sections.map((s) => (
         <div key={s.heading} data-testid="gm-section">
-          <Text size="sm" fw={500} mt="xs">
+          <Title order={4} size="h6" mt="xs">
             {s.heading}
-          </Text>
-          <ul aria-label={s.heading} style={{ margin: 0, paddingLeft: 18, maxHeight: 240, overflowY: 'auto' }}>
+          </Title>
+          <ul tabIndex={0} aria-label={s.heading} style={{ margin: 0, paddingLeft: 18, maxHeight: 240, overflowY: 'auto' }}>
             {(s.items ?? []).map((it, i) => (
               <li key={`${i}-${it}`}>
                 <Text size="sm">{it}</Text>

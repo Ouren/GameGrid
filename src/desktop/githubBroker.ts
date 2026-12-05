@@ -35,13 +35,18 @@ const ROUTES = [
   `${REPO}(?:/(?:commits|issues|pulls|labels|milestones|assignees))?`,
   `${REPO}/issues/comments`,
   `${REPO}/issues/\\d+(?:/comments)?`,
-  // Issue Fields (API version 2026-03-10): the owner's definitions and one issue's values. Reads only.
+  // Issue Fields (API version 2026-03-10): personal or org definitions and one issue's values. Reads only.
   '/user/issue-fields',
+  '/orgs/(?!\\.{1,2}$)[A-Za-z0-9][A-Za-z0-9-]{0,38}/issue-fields',
   `${REPO}/issues/\\d+/issue-field-values`,
 ].map((r) => new RegExp(`^${r}$`))
 
-/** The two Issue Field routes (the ones in ROUTES above): the only ones whose 403 carries the permissions header. */
-const ISSUE_FIELD_ROUTES = [new RegExp('^/user/issue-fields$'), new RegExp(`^${REPO}/issues/\\d+/issue-field-values$`)]
+/** The Issue Field routes (the ones in ROUTES above): the only ones whose 403 carries the permissions header. */
+const ISSUE_FIELD_ROUTES = [
+  new RegExp('^/user/issue-fields$'),
+  new RegExp('^/orgs/(?!\\.{1,2}$)[A-Za-z0-9][A-Za-z0-9-]{0,38}/issue-fields$'),
+  new RegExp(`^${REPO}/issues/\\d+/issue-field-values$`),
+]
 
 /** An issue, and a repository's issue list: read on the newer API version, which carries the built-in status. */
 const ISSUE_READ = new RegExp(`^${REPO}/issues(?:/\\d+)?$`)

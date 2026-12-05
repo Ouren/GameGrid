@@ -10,7 +10,7 @@ import { posterCacheKey } from '../preview/poster'
 import { sharedCache, sharedFileAccess } from './shared'
 import { errorResponse, parseId, thumbnailKeyFor } from './fileResponse'
 import { assertSameOrigin } from './http'
-import { clearPosterFailure, POSTER_MAX_BYTES } from './posters'
+import { clearPosterFailure, POSTER_MAX_BYTES, posterHexFor } from './posters'
 
 export const MAX_POSTER_BYTES = 2 * 1024 * 1024
 /** The same list, and the same size limits, as /runtime/posters/pending: one source of truth. */
@@ -63,7 +63,7 @@ export async function handlePoster(payload: Payload, rawId: string, req: Request
     const ext = (doc.ext ?? '').toLowerCase()
     if (!POSTER_EXTENSIONS.has(ext)) return fail(400, 'this file type has no poster')
     if (doc.size > POSTER_MAX_BYTES[ext]) return fail(400, 'this file is too large to preview')
-    const hex = /^sha256:([0-9a-f]{64})$/.exec(doc.checksum ?? '')?.[1]
+    const hex = await posterHexFor(payload, doc)
     const cache = sharedCache()
     if (!hex || !cache) return fail(404, 'no cache available for this file')
     const body = await readCapped(req, MAX_POSTER_BYTES)

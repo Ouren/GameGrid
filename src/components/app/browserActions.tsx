@@ -9,6 +9,7 @@
 import { getPayload } from 'payload'
 
 import { createEngineClassifier } from '@/lib/engineFiles'
+import type { FileKind } from '@/lib/fileKind'
 import { gmIdeTreePaths } from '@/lib/gamemakerView'
 import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
@@ -75,7 +76,16 @@ export interface BrowserPage {
   /** Engine files that match this query but are left out (0 when they are shown). */
   engineHidden: number
   offset: number
-  rows: (BrowserRow & { tags: BrowserTag[]; review?: { status: string; versionId: number | string }; highlight?: Highlight; publish?: 'published' | 'changed' })[]
+  rows: (BrowserRow & {
+    tags: BrowserTag[]
+    review?: { status: string; versionId: number | string }
+    highlight?: Highlight
+    publish?: 'published' | 'changed'
+    /** Engine-derived display subtype (e.g. "StandardMaterial3D", "spatial shader"). */
+    typeLabel?: string
+    /** Engine-derived icon hint (e.g. "material" for a .tres holding a Godot material). */
+    kindHint?: FileKind
+  })[]
   facets: { types: string[]; statuses: string[] }
 }
 
@@ -88,6 +98,8 @@ export interface TreeDir {
 type P = Awaited<ReturnType<typeof getPayload>>
 
 const TTL_MS = 2000
+/** Pre-built natural collator: avoids rebuilding ICU options on every comparator call during 50k-row sorts. */
+const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 /** The row list, plus the ids of engine files among them (see src/lib/engineFiles.ts); those stay in `rows`. */
 interface Loaded {
   rows: BrowserRow[]
@@ -95,13 +107,19 @@ interface Loaded {
   /** GameMaker resource file id -> the path it has in the IDE's folder tree (project folder, IDE folder, name). */
   ide: Map<number, string>
 }
-let cache: ({ at: number } & Loaded) | null = null
-let inflight: Promise<Loaded> | null = null
+interface BrowserCacheSlot {
+  cache: ({ at: number } & Loaded) | null
+  inflight: Promise<Loaded> | null
+}
+// Shared across Next.js route/action bundles so browserInvalidate() always reaches browserQuery().
+const G = globalThis as unknown as { __ggBrowserCache?: BrowserCacheSlot }
+const slot = (): BrowserCacheSlot => (G.__ggBrowserCache ??= { cache: null, inflight: null })
 
 async function loadRows(payload: P, force: boolean): Promise<Loaded> {
-  if (!force && cache && Date.now() - cache.at < TTL_MS) return cache
-  if (inflight) return inflight
-  inflight = (async () => {
+  const s = slot()
+  if (!force && s.cache && Date.now() - s.cache.at < TTL_MS) return s.cache
+  if (s.inflight) return s.inflight
+  s.inflight = (async () => {
     const res = await payload.find({
       collection: 'files',
       where: { class: { not_equals: 'code' } },
@@ -125,12 +143,12 @@ async function loadRows(payload: P, force: boolean): Promise<Loaded> {
     // Markers (project.godot ...) are in the rows themselves, so no extra query finds them.
     const classifier = createEngineClassifier(rows.filter((r) => r.status !== 'missing'))
     const hidden = new Set([...(await engineHiddenIds(payload, rows, { classifier }))].map(Number))
-    cache = { at: Date.now(), rows, hidden, ide: await loadIdePaths(payload, rows) }
-    return cache
+    s.cache = { at: Date.now(), rows, hidden, ide: await loadIdePaths(payload, rows) }
+    return s.cache
   })().finally(() => {
-    inflight = null
+    s.inflight = null
   })
-  return inflight
+  return s.inflight
 }
 
 /** Where GameMaker files sit in the IDE's own folder tree: see `gmIdeTreePaths`. Skipped when no GameMaker project is in the index. */
@@ -269,7 +287,7 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   rows = [...rows].sort((a, b) => {
     const x = a[key]
     const y = b[key]
-    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' })
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : NATURAL_COLLATOR.compare(String(x), String(y))
     return (c || a.id - b.id) * dir
   })
 
@@ -287,7 +305,7 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
       if (e) e.n++
       else order.set(l.label, { label: l.label, unset: l.unset, n: 1 })
     }
-    const sorted = [...order.values()].sort((a, b) => Number(a.unset) - Number(b.unset) || a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }))
+    const sorted = [...order.values()].sort((a, b) => Number(a.unset) - Number(b.unset) || NATURAL_COLLATOR.compare(a.label, b.label))
     const rank = new Map(sorted.map((g, i) => [g.label, i]))
     rows = [...rows].sort((a, b) => rank.get(labels.get(a.id)!.label)! - rank.get(labels.get(b.id)!.label)!)
     const collapsed = new Set(query.collapsed ?? [])
@@ -304,11 +322,12 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   } catch {
     rules = []
   }
-  const [tagMap, reviews, publishes, marks] = await Promise.all([
+  const [tagMap, reviews, publishes, marks, engineSubtypes] = await Promise.all([
     effectiveTagsMany(payload, slice.map((r) => ({ relationTo: 'files' as const, value: r.id }))),
     reviewStatusForFiles(payload, slice.map((r) => r.id)),
     getPublishState(payload, slice.map((r) => r.id)),
     highlightFiles(payload, slice, rules),
+    loadEngineSubtypes(payload, slice),
   ])
 
   return {
@@ -316,18 +335,77 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
     total: rows.length,
     engineHidden,
     offset,
-    rows: slice.map((r) => ({
-      ...r,
-      review: reviews.get(String(r.id)),
-      highlight: marks.get(String(r.id)),
-      publish: publishes.get(String(r.id))?.published ? (publishes.get(String(r.id))?.changedSincePublish ? ('changed' as const) : ('published' as const)) : undefined,
-      tags: (tagMap.get(targetKeyOf({ relationTo: 'files', value: r.id })) ?? []).map((t) => ({ name: t.name, source: t.source, overridden: t.overridden })),
-    })),
+    rows: slice.map((r) => {
+      const sub = engineSubtypes.get(r.id)
+      return {
+        ...r,
+        review: reviews.get(String(r.id)),
+        highlight: marks.get(String(r.id)),
+        publish: publishes.get(String(r.id))?.published ? (publishes.get(String(r.id))?.changedSincePublish ? ('changed' as const) : ('published' as const)) : undefined,
+        tags: (tagMap.get(targetKeyOf({ relationTo: 'files', value: r.id })) ?? []).map((t) => ({ name: t.name, source: t.source, overridden: t.overridden })),
+        ...(sub?.typeLabel ? { typeLabel: sub.typeLabel } : {}),
+        ...(sub?.kindHint ? { kindHint: sub.kindHint } : {}),
+      }
+    }),
     facets: {
       types: [...new Set(visible.map((r) => r.assetType))].sort(),
       statuses: [...new Set(visible.map((r) => r.status))].sort(),
     },
   }
+}
+
+const SUBTYPE_EXTS = new Set(['tres', 'material', 'gdshader', 'gdshaderinc', 'yy', 'yyp'])
+const MATERIAL_TYPE_RE = /(?:Material(2D|3D)?|VisualShader)$/
+const GM_SUBTYPES = new Map<string, { typeLabel: string; kindHint?: FileKind }>([
+  ['sprite', { typeLabel: 'GM sprite', kindHint: 'image' }],
+  ['tileset', { typeLabel: 'GM tileset', kindHint: 'image' }],
+  ['room', { typeLabel: 'GM room', kindHint: 'scene' }],
+  ['object', { typeLabel: 'GM object', kindHint: 'engine' }],
+  ['project', { typeLabel: 'GM project', kindHint: 'engine' }],
+  ['sound', { typeLabel: 'GM sound', kindHint: 'audio' }],
+  ['font', { typeLabel: 'GM font', kindHint: 'font' }],
+  ['path', { typeLabel: 'GM path', kindHint: 'animation' }],
+  ['animcurve', { typeLabel: 'GM curve', kindHint: 'animation' }],
+  ['sequence', { typeLabel: 'GM sequence', kindHint: 'animation' }],
+  ['timeline', { typeLabel: 'GM timeline', kindHint: 'animation' }],
+  ['particles', { typeLabel: 'GM particles', kindHint: 'engine' }],
+  ['shader', { typeLabel: 'GM shader', kindHint: 'shader' }],
+  ['script', { typeLabel: 'GM script', kindHint: 'code' }],
+  ['note', { typeLabel: 'GM note', kindHint: 'document' }],
+  ['extension', { typeLabel: 'GM extension', kindHint: 'engine' }],
+])
+
+/** Loads lightweight engine display subtypes (Godot material/shader class, GameMaker resource kind) for one visible slice. */
+async function loadEngineSubtypes(payload: P, slice: BrowserRow[]): Promise<Map<number, { typeLabel?: string; kindHint?: FileKind }>> {
+  const ids = slice.filter((r) => SUBTYPE_EXTS.has(r.ext.toLowerCase())).map((r) => String(r.id))
+  const out = new Map<number, { typeLabel?: string; kindHint?: FileKind }>()
+  if (!ids.length) return out
+  const res = await payload.find({
+    collection: 'file-metadata',
+    where: { and: [{ fileRecordId: { in: ids } }, { analyzer: { in: ['godot', 'godot-shader', 'gamemaker'] } }] },
+    select: { fileRecordId: true, analyzer: true, data: true, error: true },
+    limit: 0,
+    pagination: false,
+    depth: 0,
+  })
+  for (const m of res.docs) {
+    if (m.error || !m.data || typeof m.data !== 'object') continue
+    const d = m.data as Record<string, unknown>
+    const id = Number(m.fileRecordId)
+    if (m.analyzer === 'godot' && typeof d.resourceType === 'string' && d.resourceType) {
+      const rt = d.resourceType.slice(0, 64)
+      const isMat = MATERIAL_TYPE_RE.test(rt) || d.material !== undefined
+      const isAnim = rt === 'Animation' || rt === 'AnimationLibrary'
+      out.set(id, { typeLabel: rt, ...(isMat ? { kindHint: 'material' } : isAnim ? { kindHint: 'animation' } : {}) })
+    } else if (m.analyzer === 'godot-shader') {
+      const st = typeof d.shaderType === 'string' && d.shaderType ? `${d.shaderType} shader` : d.isInclude === true ? 'shader include' : 'gdshader'
+      out.set(id, { typeLabel: st, kindHint: 'shader' })
+    } else if (m.analyzer === 'gamemaker' && typeof d.resourceType === 'string' && d.resourceType) {
+      const gm = GM_SUBTYPES.get(d.resourceType)
+      if (gm) out.set(id, gm)
+    }
+  }
+  return out
 }
 
 /** Folders per source with the number of files at or below each. */
@@ -359,5 +437,5 @@ export async function browserTree(opts: { showEngine?: boolean; gmIde?: boolean 
 
 /** Drops the cached row list so the next query sees the latest index (used by live updates). */
 export async function browserInvalidate(): Promise<void> {
-  cache = null
+  slot().cache = null
 }

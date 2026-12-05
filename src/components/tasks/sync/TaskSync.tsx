@@ -85,6 +85,7 @@ async function getJson<T>(url: string): Promise<T | null> {
 const SENT_SHOWN_MS = 4000
 const POLL_MS = 30_000
 const BODY_WHY = ['does-not-round-trip', 'cut', 'not-read-yet'] as const
+const CUSTOM_FIELD_KEYS = new Set<FieldKey>(['priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview'])
 
 export function TaskSyncProvider({ taskId, projectId, children }: { taskId: number; projectId: number; children: React.ReactNode }) {
   const router = useRouter()
@@ -236,7 +237,19 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     [taskId, reload, router],
   )
 
-  const notes = useMemo(() => (sync ? fieldSyncs(sync.fields) : {}), [sync])
+  const notes = useMemo(() => {
+    if (!sync) return {}
+    const all = fieldSyncs(sync.fields)
+    const caps = sync.tracker?.capabilities
+    if (!caps) return all
+    const filtered: Partial<Record<FieldKey, FieldSync>> = {}
+    for (const [k, v] of Object.entries(all) as [FieldKey, FieldSync][]) {
+      if (!caps.customFields && CUSTOM_FIELD_KEYS.has(k) && v.state === 'local') continue
+      if (!caps.milestones && k === 'milestone' && v.state === 'local') continue
+      filtered[k] = v
+    }
+    return filtered
+  }, [sync])
 
   const view = useMemo<SendView | null>(() => {
     if (!data || !sync) return null
@@ -253,15 +266,32 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     const common = { online: online && !serverOffline, retryable: online && serverOffline, phase, pending: sendable, ...(heldHere.length ? { held: heldHere } : {}), conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
     if (data.link) {
       const item = data.item
-      if (!item || item.missing) return null
+      if (!item || item.missing || sync.tracker?.unavailable) return null
       const blocked = !sync.canSend.ok ? cannotWriteText(sync.canSend.why) : undefined
-      return { tracker: sync.tracker?.repo ?? item.repo, linked: true, ...common, ...(blocked ? { blocked } : {}) }
+      return {
+        tracker: sync.tracker?.repo ?? item.repo,
+        trackerKind: sync.tracker?.kind,
+        trackerName: sync.tracker?.name,
+        itemNoun: sync.tracker?.itemNoun,
+        linked: true,
+        ...common,
+        ...(blocked ? { blocked } : {}),
+      }
     }
     if (!sync.create || !repos.length) return null
     // Not allowed to write (signed out, no grant): the button stays, blocked, with the reason and where to fix it.
     const blocked = !sync.canSend.ok ? cannotWriteText(sync.canSend.why) : undefined
-    return { tracker: chosen, linked: false, ...common, conflicts: [], ...(blocked ? { blocked } : {}) }
-  }, [data, sync, repos.length, chosen, online, learnedOffline, phase, error, sentCount])
+    const conn = connections[0]
+    const connKind = conn?.provider ?? 'github'
+    return {
+      tracker: chosen,
+      trackerKind: connKind,
+      linked: false,
+      ...common,
+      conflicts: [],
+      ...(blocked ? { blocked } : {}),
+    }
+  }, [data, sync, repos.length, chosen, online, learnedOffline, phase, error, sentCount, connections])
 
   const liveNotice = stateNotice && sync ? liveNoticeText(stateNotice, sync) : null
   const unmatched = unmatchedAssignees(sync?.fields)

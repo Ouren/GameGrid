@@ -174,7 +174,7 @@ describe('fixtures, end to end', () => {
     const files: FileBytes = {}
     for (const f of [...Object.values(f3), ...Object.values(f2)]) Object.assign(files, f.files)
     files['scripts/player.gd'] = 'extends Node\nvar secret = 1\n'
-    files['shaders/water.gdshader'] = 'shader_type spatial;\n'
+    files['shaders/water.hlsl'] = 'float4 main() : SV_Target { return 0; }\n'
     files['docs/readme.xyz'] = 'unknown type'
     w = await mkWorld(files, { outside: f3.escape!.outside, shared: true })
     before = listing(w.env.root)
@@ -265,7 +265,7 @@ describe('fixtures, end to end', () => {
   })
 
   it('never reads or analyzes code files', async () => {
-    const codeIds = [await w.fileId('scripts/player.gd'), await w.fileId('shaders/water.gdshader')]
+    const codeIds = [await w.fileId('scripts/player.gd'), await w.fileId('shaders/water.hlsl')]
     expect(w.reads.filter((r) => codeIds.includes(r))).toEqual([])
     expect(w.analyzed.filter((a) => codeIds.includes(a.fileId))).toEqual([])
     for (const id of codeIds) expect(await rowsFor(id)).toEqual([])

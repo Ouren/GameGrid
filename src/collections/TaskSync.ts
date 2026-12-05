@@ -7,7 +7,9 @@
 import type { SQLiteSchemaHook } from '@payloadcms/db-sqlite'
 import type { CollectionConfig } from 'payload'
 
-import { BODY_MAX } from '../tasks/providers/github'
+import { MIRROR_BODY_MAX } from '../tasks/providers/tracker'
+
+const TRACKER_KIND_RE = /^[a-z][a-z0-9-]{0,31}$/
 
 const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
 
@@ -18,13 +20,22 @@ export const TaskConnections: CollectionConfig = {
   indexes: [{ fields: ['project', 'provider'], unique: true }],
   fields: [
     { name: 'project', type: 'relationship', relationTo: 'projects', required: true },
-    { name: 'provider', type: 'select', options: ['github'], required: true },
+    {
+      name: 'provider',
+      type: 'text',
+      required: true,
+      validate: (v: unknown) => (typeof v === 'string' && TRACKER_KIND_RE.test(v) ? true : 'Invalid tracker provider id'),
+    },
+    /** Optional base URL for self-hosted trackers (GitLab, Forgejo, Gitea, etc.). */
+    { name: 'instanceUrl', type: 'text' },
     /** The broker's id for the account. Never a token. */
     { name: 'accountId', type: 'text', required: true },
-    /** The GitHub user id when connected. */
+    /** The remote user id when connected (number for GitHub/GitLab/Forgejo). */
     { name: 'accountUserId', type: 'number' },
     /** [{ fullName: 'owner/name', repoId }], picked by the user. */
     { name: 'repos', type: 'json', defaultValue: [] },
+    /** Provider-specific configuration bag (field mappings, workflow rules, self-hosted metadata). */
+    { name: 'providerConfig', type: 'json' },
     /** 'two-way' only after Set up two-way sync, and main's own grant (two-way design §1.2). Display state: main decides what may be written. */
     { name: 'mode', type: 'select', options: ['read', 'two-way'], defaultValue: 'read', required: true },
     { name: 'pollSec', type: 'number', defaultValue: 300, min: 60, required: true },
@@ -67,14 +78,16 @@ export const RemoteItems: CollectionConfig = {
     { name: 'remoteId', type: 'text', required: true },
     { name: 'repo', type: 'text', required: true },
     { name: 'number', type: 'number', required: true },
-    { name: 'kind', type: 'select', options: ['issue', 'pull'] },
+    /** Optional non-numeric display/lookup key (e.g. 'FAKE-7', 'PROJ-123') for trackers without integer numbers. */
+    { name: 'remoteKey', type: 'text' },
+    { name: 'kind', type: 'text' },
     { name: 'state', type: 'select', options: ['open', 'closed'] },
     { name: 'stateReason', type: 'text' },
     { name: 'title', type: 'text' },
-    /** UNTRUSTED text from GitHub, kept raw and capped by the writer. Never render it as it is. */
+    /** UNTRUSTED text from the tracker, kept raw and capped by the writer. Never render it as it is. */
     // Payload's own limit for a textarea is 40,000 characters: a longer description failed the whole
-    // page's save. The provider cuts at GitHub's limit and flags the row.
-    { name: 'bodyMarkdown', type: 'textarea', maxLength: BODY_MAX },
+    // page's save. The provider cuts at MIRROR_BODY_MAX and flags the row.
+    { name: 'bodyMarkdown', type: 'textarea', maxLength: MIRROR_BODY_MAX },
     /**
      * bodyMarkdown as a safe note document (contract §6), made ONCE when the mirror row is written,
      * so views, links and retries never parse remote Markdown again (lead S2 review, blocker 8).

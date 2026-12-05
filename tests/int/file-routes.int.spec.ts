@@ -50,7 +50,7 @@ beforeAll(async () => {
   write('models/hero.gltf', Buffer.from('{"asset":{"version":"2.0"}}'))
   write('models/hero.bin', bytes(64, 3))
   write('models/vector.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'))
-  write('models/script.gdshader', Buffer.from('void fragment() {}'))
+  write('models/script.hlsl', Buffer.from('float4 main() : SV_Target { return 0; }'))
   write('player.gd', Buffer.from('extends Node'))
   write('later-gone.png', bytes(50, 4))
   write('empty.png', Buffer.alloc(0))
@@ -132,11 +132,11 @@ describe('GET /files/:id/raw', () => {
   })
 
   it('refuses code files with 403 and says nothing about them', async () => {
-    for (const rel of ['player.gd', 'models/script.gdshader']) {
+    for (const rel of ['player.gd', 'models/script.hlsl']) {
       const r = await getRaw(ids[rel])
       expect(r.status).toBe(403)
       await expectNoLeaks(r)
-      expect(await r.clone().text()).not.toMatch(/player|script|fragment|extends/)
+      expect(await r.clone().text()).not.toMatch(/player|script|SV_Target|extends/)
     }
   })
 
@@ -240,7 +240,7 @@ describe('GET /files/:id/sibling', () => {
   })
 
   it('403 for a code file sibling, and svg siblings are still opaque', async () => {
-    expect((await getSibling(hero(), 'script.gdshader')).status).toBe(403)
+    expect((await getSibling(hero(), 'script.hlsl')).status).toBe(403)
     const svg = await getSibling(hero(), 'vector.svg')
     expect(svg.headers.get('content-type')).toBe('application/octet-stream')
   })

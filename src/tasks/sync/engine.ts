@@ -16,6 +16,7 @@ import type { NoteDoc } from '../../model/noteBody'
 import { bodyToDocSafe, mirrorBodyDoc, type ParsePriority } from '../markdownBody'
 import { taskTitleFromRemote } from '../remoteText'
 import { idOf, idsOf } from '../validate'
+import { descriptorFor } from '../providers/registry'
 import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
 import type { BrokerAccount, GetResult, ItemError, RemoteItemData, ProviderErrorKind, RepoCursor, TaskProvider } from '../providers/types'
 import { reconcile as reconcileFields, type SyncField } from './hybrid'
@@ -95,10 +96,13 @@ async function withContext<T>(req: PayloadRequest, ctx: Record<string, unknown>,
   }
 }
 
-/** Context for writes the engine makes on behalf of the remote. */
-const remoteCtx = (profileId?: number | null, keepOld = false) => ({
+/** Provider kind of a connection document. */
+const providerOf = (conn: Doc): string => (typeof conn.provider === 'string' && conn.provider ? conn.provider : 'github')
+
+/** Context for writes the engine makes on behalf of the remote tracker. */
+const remoteCtx = (source: string, profileId?: number | null, keepOld = false) => ({
   ggSync: true,
-  ggSource: 'github',
+  ggSource: source,
   ...(profileId != null ? { ggProfileId: profileId } : {}),
   ...(keepOld ? { ggKeepOld: true } : {}),
 })
@@ -242,7 +246,7 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
         const task = live ? await one(payload, 'tasks', { id: { equals: idOf(live.task) } }, req) : undefined
         if (!live || !task) return false
         // One task, one issue: the tracker's value where only it changed; unsent changes and conflicts stay.
-        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(), settle: opts.settle, keepUnsent: opts.keepUnsent })
+        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(providerOf(conn)), settle: opts.settle, keepUnsent: opts.keepUnsent })
         await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
         return changed
       })
@@ -727,7 +731,10 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   if (!task) throw new SyncError('no such task', 404)
   if (idOf(task.project) !== idOf(conn.project)) throw new SyncError('The task and the connection belong to different projects.')
   if (await one(payload, COLLECTIONS.links, { task: { equals: task.id } })) throw new SyncError('This task is already linked. Unlink it first.', 409)
-  const ref = parseIssueRef(input.ref, reposOf(conn).map((r) => r.fullName))
+  const repoNames = reposOf(conn).map((r) => r.fullName)
+  const desc = provider.describe?.() ?? descriptorFor(provider.id)
+  const parsed = desc ? desc.parseRef(input.ref, repoNames, typeof conn.instanceUrl === 'string' ? conn.instanceUrl : undefined) : null
+  const ref = parsed && parsed.number !== undefined ? { repo: parsed.container, number: parsed.number } : parseIssueRef(input.ref, repoNames)
   if ('error' in ref) throw new SyncError(ref.error)
 
   const stored = await one(payload, COLLECTIONS.items, { and: [{ connection: { equals: conn.id } }, { repo: { equals: ref.repo } }, { number: { equals: ref.number } }] })
@@ -749,11 +756,12 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
   await inTransaction(payload, async (req) => {
     const doc = fetched ? (await upsertItems(payload, req, conn.id, [fetched], at))[0] : (stored as Doc)
     const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: doc.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })) as unknown as Doc
+    const sourceKind = providerOf(conn)
     if (changes.length) {
-      await withContext(req, remoteCtx(input.profileId, true), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
+      await withContext(req, remoteCtx(sourceKind, input.profileId, true), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
     }
     await settleNewLink(payload, req, conn, link, task.id, doc)
-    await withContext(req, { ggSource: 'github', ...(input.profileId != null ? { ggProfileId: input.profileId } : {}) }, () =>
+    await withContext(req, { ggSource: sourceKind, ...(input.profileId != null ? { ggProfileId: input.profileId } : {}) }, () =>
       writeTaskEvents(payload, req, task, [{ field: 'link', from: null, to: { repo: summary.repo, number: summary.number } }]),
     )
   })
@@ -868,7 +876,7 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
       try {
         await inTransaction(payload, async (req) => {
           const target = targetFields(item, null, loginMapOf(conn), known)
-          const task = (await withContext(req, remoteCtx(profileId), () =>
+          const task = (await withContext(req, remoteCtx(providerOf(conn), profileId), () =>
             payload.create({ collection: 'tasks', data: { project: idOf(conn.project), ...target, priority: 'none' } as never, req, depth: 0 }),
           )) as unknown as Doc
           const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: task.id, connection: conn.id, remoteItem: item.id, base: target, syncState: 'linked', linkedAt: at, lastSyncedAt: at } as never, req, depth: 0 })) as unknown as Doc
@@ -1119,7 +1127,7 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
  */
 async function settleNewLink(payload: Payload, req: PayloadRequest, conn: Doc, link: Doc, taskId: number, item: Doc, opts: { preferLocal?: boolean } = {}): Promise<void> {
   const task = await one(payload, 'tasks', { id: { equals: taskId } }, req)
-  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx(), ...opts })
+  if (task) await reconcileFields(payload, req, conn, link, task, item, { context: remoteCtx(providerOf(conn)), ...opts })
 }
 
 /**

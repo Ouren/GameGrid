@@ -6,8 +6,9 @@ import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
 import { FileTabs } from '@/components/app/FileTabs'
-import { GameIcon } from '@/components/app/GameIcon'
 import { GameMakerCard } from '@/components/app/GameMakerCard'
+import { TypeIcon } from '@/components/app/TypeIcon'
+import type { FileKind } from '@/lib/fileKind'
 import { Hint } from '@/components/app/PageHeader'
 import { LinkedFiles, StaleBadge } from '@/components/app/LinkedFiles'
 import { loadLinkedFiles } from '@/components/app/loadLinkedFiles'
@@ -81,13 +82,29 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     : undefined
   const importFacts = importRow && !importRow.error ? godotFacts('godot-sidecar', importRow.data) : null
   // Used by is shown when something refers to the file, or when the file is itself a Godot file (so "nothing refers to it" can be said).
-  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker')
+  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker')
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
   const namingRow = metadata.docs.find((m) => m.analyzer === 'naming')
   const naming = await loadNamingView(payload, file.sourceId, namingRow?.data)
   // Links and naming have their own sections; the other analyzers' output is shown as data.
   const analysis = metadata.docs.filter((m) => m !== linksRow && m !== namingRow)
+  const godotRow = analysis.find((m) => m.analyzer === 'godot' && !m.error)?.data as Record<string, unknown> | undefined
+  const godotShaderRow = analysis.find((m) => m.analyzer === 'godot-shader' && !m.error)?.data as Record<string, unknown> | undefined
+  const subtypeLabel =
+    typeof godotRow?.resourceType === 'string' && godotRow.resourceType
+      ? godotRow.resourceType.slice(0, 64)
+      : typeof godotShaderRow?.shaderType === 'string' && godotShaderRow.shaderType
+        ? `${godotShaderRow.shaderType} shader`
+        : godotShaderRow?.isInclude === true
+          ? 'shader include'
+          : null
+  const kindHint: FileKind | undefined =
+    godotShaderRow
+      ? 'shader'
+      : godotRow && (/(?:Material(2D|3D)?|VisualShader)$/.test(String(godotRow.resourceType ?? '')) || godotRow.material !== undefined)
+        ? 'material'
+        : undefined
   const gmRow = analysis.find((m) => m.analyzer === 'gamemaker' && !m.error)
   const gmView = gmRow ? describeGameMakerView(file.relPath, gmRow.data) : null
   const isStale = tags.some((t) => t.name === STALE_TAG)
@@ -162,7 +179,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           <TableTbody>
             <TableTr>
               <TableTh scope="row">Type</TableTh>
-              <TableTd>{isCode ? 'excluded (code)' : file.assetType}</TableTd>
+              <TableTd>{isCode ? 'excluded (code)' : subtypeLabel ? `${subtypeLabel} (${file.assetType})` : file.assetType}</TableTd>
             </TableTr>
             <TableTr>
               <TableTh scope="row">Size</TableTh>
@@ -247,7 +264,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       <div>
         <BackLink list="/files" label="Back to files" />
         <Group gap="sm" mt="xs" wrap="nowrap" align="center">
-          <GameIcon name="files" size={36} />
+          <TypeIcon type={file.assetType} name={file.name} hint={kindHint} size={32} />
           <Title order={1} data-testid="file-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             {file.name}
           </Title>

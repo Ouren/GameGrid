@@ -3,20 +3,19 @@ import React from 'react'
 
 import { PosterHost } from '@/components/app/PosterHost'
 import config from '@/payload.config'
-import { getPreviewSource } from '@/preview'
-import type { ModelSource } from '@/preview/types'
-import { isPosterable } from '@/preview/poster'
+import { getFilePagePreview } from '@/preview/filePage'
+import { isPosterable, type PosterableSource } from '@/preview/poster'
 
 export const dynamic = 'force-dynamic'
 
-type Posterable = ModelSource
+type Posterable = PosterableSource
 
 async function lookup(id: number): Promise<{ source: Posterable | null; problem?: string }> {
   try {
     const payload = await getPayload({ config: await config })
-    const source = await getPreviewSource(payload, id)
+    const source = await getFilePagePreview(payload, id)
     if (isPosterable(source)) return { source }
-    return { source: null, problem: source.kind === 'none' ? source.reason : 'not a 3D file' }
+    return { source: null, problem: source.kind === 'none' ? source.reason : 'not a posterable file' }
   } catch {
     return { source: null, problem: 'could not read the file record' }
   }

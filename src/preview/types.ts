@@ -1,3 +1,10 @@
+import type {
+  GodotCanvasMaterialData,
+  GodotPbrMaterialData,
+  GodotShaderParam,
+  GodotSkyMaterialData,
+  ProceduralTextureDef,
+} from '@/engine/godot/material'
 import type { AudioFacts } from './audio'
 
 /** Most files the palette list holds (GET /quake/palette), beside a saved choice from past it. */
@@ -20,12 +27,113 @@ export interface QuakePaletteFields {
   paletteWrongSize?: { relPath: string; size: number }
 }
 
-/** Preview sources: what the client viewers draw. Contract: docs/contracts/step-7-preview.md §3. */
+/** Resolved Godot material preview source (StandardMaterial3D, ORMMaterial3D, CanvasItemMaterial, Sky). */
+export interface GodotMaterialSource {
+  kind: 'godot-material'
+  fileRecordId: string | number
+  material: GodotPbrMaterialData | GodotCanvasMaterialData | GodotSkyMaterialData
+  textures: Record<string, { url?: string; procedural?: ProceduralTextureDef; rawPath?: string }>
+  missingSlots: { slot: string; rawPath: string; reason: string }[]
+}
+
+/** Resolved Godot 4 shader or ShaderMaterial preview source. */
+export interface GodotShaderSource {
+  kind: 'godot-shader'
+  fileRecordId: string | number
+  /** App route `/files/<id>/raw` for a `.gdshader` file; absent when using `embeddedCode`. */
+  shaderUrl?: string
+  /** Bounded embedded `[sub_resource type="Shader"]` source when previewing a `ShaderMaterial`. */
+  embeddedCode?: string
+  shaderType: 'spatial' | 'canvas_item' | 'sky' | 'particles' | 'fog' | 'unknown'
+  renderModes: string[]
+  usesTime: boolean
+  /** Pre-resolved `res://...` `#include` map -> `/files/<id>/raw`. */
+  includes: Record<string, string>
+  /** Missing `#include` paths that could not be resolved inside the Godot project. */
+  missingIncludes: string[]
+  /** When previewing a `ShaderMaterial`, its overridden `shader_parameter/*` values. */
+  materialParams?: GodotShaderParam[]
+  /** Resolved textures for `ShaderMaterial` texture parameters (keyed by uniform name). */
+  materialTextures?: Record<string, { url?: string; procedural?: ProceduralTextureDef; rawPath?: string }>
+  /** Missing texture parameters on a `ShaderMaterial`. */
+  missingTextures?: { slot: string; rawPath: string; reason: string }[]
+  /** For standalone `.gdshader` files: up to 10 `ShaderMaterial` files that use this shader. */
+  linkedMaterials?: { id: string | number; name: string; relPath: string }[]
+  /** Static compatibility classification from the analyzer. */
+  compatibility: 'full' | 'partial' | 'unsupported'
+  compatibilityNotes: string[]
+}
 export type PreviewSource =
   | { kind: 'mesh'; glbUrl: string; resolveBase: string; fileRecordId: string | number }
   | { kind: 'fbx'; url: string; resolveBase: string; fileRecordId: string | number; unitScaleCm?: number; upAxis?: number }
   | { kind: 'obj' | 'stl' | 'ply'; url: string; resolveBase: string; fileRecordId: string | number }
-  | { kind: 'sprite'; frames: string[]; fps: number; width?: number; height?: number }
+  | {
+      kind: 'sprite'
+      frames: string[]
+      fps: number
+      width?: number
+      height?: number
+      origin?: { x: number; y: number }
+      bbox?: { left: number; top: number; right: number; bottom: number }
+      nineSlice?: { left: number; top: number; right: number; bottom: number }
+      playback?: 'loop' | 'once' | 'pingpong'
+      frameDurations?: number[]
+      speedNote?: string
+      maskBbox?: { left: number; top: number; right: number; bottom: number }
+      layers?: { name: string; displayName?: string; visible: boolean; opacity: number; frames: (string | null)[] }[]
+    }
+  | {
+      kind: 'gm-tileset'
+      name: string
+      imageUrl: string
+      width?: number
+      height?: number
+      tileWidth: number
+      tileHeight: number
+      xoff: number
+      yoff: number
+      hsep: number
+      vsep: number
+      tileCount?: number
+      animations?: { name: string; frames: number[] }[]
+      animationSpeed?: number
+    }
+  | {
+      kind: 'gm-font'
+      name: string
+      fontName?: string
+      size?: number
+      atlasUrl: string
+      glyphs: { ch: number; x: number; y: number; w: number; h: number; shift: number; offset: number }[]
+    }
+  | {
+      kind: 'gm-path'
+      name: string
+      closed: boolean
+      pathKind: number
+      precision: number
+      points: { x: number; y: number; speed: number }[]
+    }
+  | {
+      kind: 'gm-curve'
+      name: string
+      curveFunction: number
+      channels: { name: string; colour: number; points: { x: number; y: number }[] }[]
+    }
+  | {
+      kind: 'gm-room'
+      name: string
+      url: string
+      fileRecordId: string | number
+      width: number
+      height: number
+      sprites: Record<string, { url: string; width?: number; height?: number; xorigin?: number; yorigin?: number }>
+      tilesets: Record<string, { spritePath: string; tileWidth: number; tileHeight: number; xoff: number; yoff: number; hsep: number; vsep: number; outColumns?: number }>
+      objects: Record<string, { name: string; spritePath: string | null; visible?: boolean; fileId: string | number }>
+      paths: Record<string, { closed: boolean; kind: number; precision: number; points: { x: number; y: number; speed: number }[] }>
+      missingSprites: string[]
+      incomplete?: boolean
+    }
   | { kind: 'image'; url: string }
   | { kind: 'video'; url: string; fps?: number; width?: number; height?: number; durationS?: number }
   /**
@@ -69,6 +177,8 @@ export type PreviewSource =
     })
   /** The texture sheet of a .wad. Never a ModelSource. The palette is for a WAD2. */
   | (QuakePaletteFields & { kind: 'quake-wad'; name: string; url: string; fileRecordId: string | number; paletteUrl?: string; paletteUnsearched?: boolean })
+  | GodotMaterialSource
+  | GodotShaderSource
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */

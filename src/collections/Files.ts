@@ -13,6 +13,8 @@ export const Files: CollectionConfig = {
     { fields: ['checksum'] },
     { fields: ['sourceId', 'fileId'] },
     { fields: ['sourceId', 'status'] },
+    { fields: ['sourceId', 'status', 'class'] },
+    { fields: ['status', 'class', 'ext'] },
   ],
   fields: [
     { name: 'sourceId', type: 'text', required: true },

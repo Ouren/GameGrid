@@ -6,15 +6,21 @@
  * They are kept here until that module lands (step S4), then re-exported from it.
  */
 import type { HeldWhy, HybridField } from '../sync/screenTypes'
+import { MIRROR_BODY_MAX, type TrackerDescriptor, type TrackerKind } from './tracker'
+
+export { MIRROR_BODY_MAX }
+export type { RemoteRef, TrackerCapabilities, TrackerDescriptor, TrackerKind } from './tracker'
 
 /** A signed-in account as main reports it. Never a token. */
 export interface BrokerAccount {
   accountId: string
-  kind: 'github-app'
-  /** '' until GET /user has succeeded. */
+  kind: string
+  /** '' until the account identity read has succeeded. */
   login: string
   label: string
-  userId?: number
+  userId?: number | string
+  /** Base URL for self-hosted services (GitLab, Forgejo, Gitea, etc.). */
+  instanceUrl?: string
   state: 'signed-in' | 'needs-signin'
   expiresAt?: string
 }
@@ -228,8 +234,6 @@ export const TRACKER_NOT_SENT = [
   // GameGrid's own too: main could not be asked which repositories it may write to.
   'grant-unknown',
 ] as const
-/** The mirror keeps at most this many characters of a description; a longer one is stored cut, and flagged. */
-export const MIRROR_BODY_MAX = 65_536
 export type TrackerNotSentReason = (typeof TRACKER_NOT_SENT)[number]
 
 /**
@@ -291,9 +295,11 @@ export interface TaskWriter {
   issueUrl(repo: string, number?: number): string
 }
 
-/** A read-mode task provider (contract §3). Writes arrive in T3. */
+/** A read-mode task provider (contract §3). Writes arrive through TaskWriter. */
 export interface TaskProvider {
-  readonly id: 'github'
+  readonly id: TrackerKind
+  /** Describes the tracker's display nouns, ref syntax, URLs and capabilities. */
+  describe?(): TrackerDescriptor
   /** Everything in one repo changed since `cursor`, oldest first, in pages. */
   changes(accountId: string, repo: string, cursor: RepoCursor): Promise<RepoPage>
   /** One item, for link and the daily reconcile. */
@@ -317,10 +323,10 @@ export interface TaskProvider {
   /** The repo's milestones with their values. `complete`: every page was read, so one that isn't here is gone. */
   milestoneList?(accountId: string, fullName: string): Promise<{ items: RemoteMilestone[]; complete: boolean }>
   /**
-   * The signed-in person's own Issue Field definitions (a personal account's fields). Throws as other
-   * reads do, with the HTTP status: an unreadable list is never an empty one.
+   * Issue Field definitions for a personal account or an organization owner (`owner` optional for org repos).
+   * Throws as other reads do, with the HTTP status: an unreadable list is never an empty one.
    */
-  issueFieldDefs?(accountId: string): Promise<IssueFieldDef[]>
+  issueFieldDefs?(accountId: string, owner?: { login: string; type?: 'User' | 'Organization' }): Promise<IssueFieldDef[]>
   /** One issue's Issue Field values, by field id. Throws as other reads do. */
   issueFieldValues?(accountId: string, fullName: string, number: number): Promise<Record<string, IssueFieldValue>>
   /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */

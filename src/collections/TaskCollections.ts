@@ -142,10 +142,15 @@ export const TaskEvents: CollectionConfig = {
     { name: 'from', type: 'json', validate: () => true },
     { name: 'to', type: 'json', validate: () => true },
     /**
-     * Where the change came from. A synced change ('github') has no profile. 'sent': a recovery copy
-     * of the tracker's value a write replaced (design revision 7 §3.1), field 'remote:<field>'.
+     * Where the change came from: 'local', 'sent' (recovery copy of a replaced remote value), or a
+     * tracker provider id ('github', 'gitlab', 'forgejo', 'gitea', ...). A synced change has no profile.
      */
-    { name: 'source', type: 'select', options: ['local', 'github', 'sent'], defaultValue: 'local' },
+    {
+      name: 'source',
+      type: 'text',
+      defaultValue: 'local',
+      validate: (v: unknown) => (v === undefined || v === null || (typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v)) ? true : 'Invalid event source'),
+    },
   ],
 }
 

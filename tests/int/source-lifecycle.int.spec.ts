@@ -392,7 +392,7 @@ describe('arrived files', () => {
 // ---- (e) changes then reconciled during a running pass ----
 
 describe('a scan during a running pass', () => {
-  it('the full pass that the scan asked for is not lost: exactly one rerun, full', async () => {
+  it('the incremental pass that the scan asked for is not lost: exactly one rerun, only for the changed file', async () => {
     const calls: string[] = []
     const gate = deferred<never[]>()
     let n = 0
@@ -414,9 +414,32 @@ describe('a scan during a running pass', () => {
     gate.resolve([])
     await waitFor(() => n === 2, 'the rerun')
     await settle()
-    expect(flow(calls)).toEqual(['pending:full', 'pending:full']) // full, not [failed]; and no third
+    expect(flow(calls)).toEqual(['pending:full', 'pending:ids=5']) // incremental, not a full 50k scan; and no third
     expect(h.status.phase).toBe('idle')
     expect(h.status.pendingAnalysis).toBe(0)
+    await h.lc.stop()
+  })
+
+  it('editing a single non-code file after startup queues only that file id, and editing a code file queues nothing', async () => {
+    const calls: string[] = []
+    const h = setup({ calls })
+    h.indexer.emit('reconciled', rec())
+    await waitFor(() => calls.includes('pending:full'), 'first full pass')
+    await settle()
+
+    // Editing one image queues only that id.
+    h.indexer.emit('changes', { changes: [ch('changed', 42, 'hero.png')] })
+    h.indexer.emit('reconciled', rec({ changed: 1 }))
+    await waitFor(() => calls.includes('pending:ids=42'), 'incremental analysis pass')
+    await settle()
+
+    // Editing a code file queues no analysis pass at all.
+    const countBefore = h.ports.enqueueAnalysisPending.mock.calls.length
+    h.indexer.emit('changes', { changes: [ch('changed', 99, 'scripts/player.gd')] })
+    h.indexer.emit('reconciled', rec({ changed: 1 }))
+    await settle()
+    expect(h.ports.enqueueAnalysisPending).toHaveBeenCalledTimes(countBefore)
+    expect(flow(calls)).toEqual(['pending:full', 'pending:ids=42'])
     await h.lc.stop()
   })
 

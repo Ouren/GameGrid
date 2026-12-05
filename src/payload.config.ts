@@ -15,8 +15,10 @@ import { modelCollections } from './collections/Model'
 import { createIpcBroker, hasDesktopParent, parentPort } from './desktop/ipcBroker'
 import { listenForShutdown } from './desktop/shutdown'
 import { startGithubPolling } from './github'
+import { closeWorkers } from './jobs/offload'
+import { closeMarkdownWorker } from './tasks/markdownBody'
 import { startTaskSync } from './tasks/sync/start'
-import { folderSourceHooks, startRuntime } from './runtime'
+import { folderSourceHooks, startRuntime, stopRuntime } from './runtime'
 import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
@@ -97,7 +99,14 @@ export default buildConfig({
     // Before any transaction, migrations included: Payload otherwise reports a failed COMMIT as success.
     reportFailedCommits(payload.db)
     // From here, so that a quit during a migration lets the step being committed finish.
-    if (hasDesktopParent()) listenForShutdown(parentPort()!, client)
+    if (hasDesktopParent()) {
+      listenForShutdown(parentPort()!, client, {
+        cleanup: async () => {
+          await stopRuntime().catch(() => undefined)
+          await Promise.all([closeWorkers().catch(() => undefined), closeMarkdownWorker().catch(() => undefined)])
+        },
+      })
+    }
     // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
     await payload.db.migrate({ migrations: migrations as unknown as Migration[] })
     // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.

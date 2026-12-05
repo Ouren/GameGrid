@@ -4,9 +4,11 @@
  * pages of the `files` index (newest first), asks the cache only "does this key exist", and stops
  * as soon as it has `limit` items. Nothing here walks the whole table or lists the cache folder.
  */
+import { createHash } from 'node:crypto'
 import type { Payload, Where } from 'payload'
 
 import { getJobQueue } from '../jobs'
+import { usesOf } from '../model/references'
 import { posterCacheKey } from '../preview/poster'
 import type { CacheStore } from '../storage'
 import { parseId } from './fileResponse'
@@ -24,7 +26,12 @@ export const POSTER_MAX_BYTES: Record<string, number> = {
   obj: 128 * MB,
   stl: 128 * MB,
   ply: 128 * MB,
+  tres: 32 * MB,
+  material: 32 * MB,
+  gdshader: 256 * 1024,
 }
+const GODOT_POSTER_EXTS = new Set(['tres', 'material', 'gdshader'])
+const DEP_REF_KINDS = new Set(['texture', 'shader', 'include', 'material', 'uses'])
 const PAGE = 100
 const MAX_PAGES = 10 // up to 1000 newest candidates per call, however big the library is
 export const MAX_LIMIT = 20
@@ -55,7 +62,7 @@ const isDone = (hex: string): boolean => {
 }
 
 /** Raise this when the renderer changes, so files that failed before are tried again. */
-export const POSTER_RENDERER_VERSION = 1
+export const POSTER_RENDERER_VERSION = 2
 /** After a failure a file is not offered again for this long; after the last try, not until it changes. */
 export const POSTER_RETRY_DELAYS_MS: readonly number[] = [60_000, 10 * 60_000]
 export const POSTER_MAX_TRIES = POSTER_RETRY_DELAYS_MS.length + 1
@@ -100,7 +107,7 @@ export async function handlePosterFailed(payload: Payload, req: Request): Promis
   if (id === null || typeof body?.reason !== 'string' || !REASON.test(body.reason)) return bad()
   try {
     const doc = await payload.findByID({ collection: 'files', id, depth: 0, disableErrors: true })
-    const hex = doc ? eligible(doc) : null
+    const hex = doc ? await posterHexFor(payload, doc) : null
     if (!hex) return Response.json({ error: 'not found' }, { status: 404, headers })
     recordPosterFailure(hex)
     return new Response(null, { status: 204, headers })
@@ -109,8 +116,70 @@ export async function handlePosterFailed(payload: Payload, req: Request): Promis
   }
 }
 
-async function needsPoster(cache: CacheStore, f: Candidate): Promise<boolean> {
-  const hex = eligible(f)
+/**
+ * Computes the poster cache hex for a file. For Godot materials and shaders, folds in the checksums
+ * of resolved dependency files (textures, shaders, includes) so editing a dependency invalidates
+ * the cached poster automatically.
+ */
+export async function posterHexFor(payload: Payload, f: Candidate): Promise<string | null> {
+  const baseHex = eligible(f)
+  if (!baseHex) return null
+  const ext = (f.ext ?? '').toLowerCase()
+  if (!GODOT_POSTER_EXTS.has(ext)) return baseHex
+  const uses = await usesOf(payload, String(f.id), { limit: 64 }).catch(() => [])
+  const depIds = [...new Set(uses.filter((u) => DEP_REF_KINDS.has(u.kind) && u.target?.status === 'present').map((u) => u.target!.id))]
+  if (depIds.length === 0) return baseHex
+  const depsRes = await payload
+    .find({
+      collection: 'files',
+      where: { id: { in: depIds } },
+      select: { checksum: true },
+      limit: depIds.length,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    .catch(() => null)
+  const depHashes = (depsRes?.docs ?? [])
+    .map((d) => String((d as { checksum?: unknown }).checksum ?? ''))
+    .filter(Boolean)
+    .sort()
+  if (depHashes.length === 0) return baseHex
+  return createHash('sha256').update(baseHex).update('\0').update(depHashes.join('\0')).digest('hex')
+}
+
+/** Filters `.tres`/`.material`/`.gdshader` candidates to those with a previewable material or shader row. */
+async function isGodotCandidatePosterable(payload: Payload, f: Candidate): Promise<boolean> {
+  const ext = (f.ext ?? '').toLowerCase()
+  if (!GODOT_POSTER_EXTS.has(ext)) return true
+  const analyzer = ext === 'gdshader' ? 'godot-shader' : 'godot'
+  const res = await payload
+    .find({
+      collection: 'file-metadata',
+      where: { and: [{ fileRecordId: { equals: String(f.id) } }, { analyzer: { equals: analyzer } }] },
+      select: { data: true, error: true },
+      limit: 1,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    .catch(() => null)
+  const row = res?.docs[0] as { data?: unknown; error?: string | null } | undefined
+  if (!row || row.error || !row.data || typeof row.data !== 'object') return false
+  const data = row.data as Record<string, unknown>
+  if (ext === 'gdshader') {
+    return data.compatibility === 'full' || data.compatibility === 'partial'
+  }
+  const mat = data.material as Record<string, unknown> | undefined
+  if (!mat || typeof mat !== 'object') return false
+  return mat.previewSupport === 'full' || mat.previewSupport === 'partial' || mat.previewSupport === 'shader'
+}
+
+async function needsPoster(payload: Payload, cache: CacheStore, f: Candidate): Promise<boolean> {
+  const baseHex = eligible(f)
+  if (!baseHex) return false
+  if (!(await isGodotCandidatePosterable(payload, f))) return false
+  const hex = await posterHexFor(payload, f)
   if (!hex || isDone(hex) || isHeldBack(hex)) return false
   const key = posterCacheKey(hex)
   if (!key) return false
@@ -158,7 +227,7 @@ export async function handlePostersPending(payload: Payload, req: Request): Prom
     const key = String(f.id)
     if (seen.has(key)) return items.length >= limit
     seen.add(key)
-    if (await needsPoster(cache, f)) items.push({ fileRecordId: f.id })
+    if (await needsPoster(payload, cache, f)) items.push({ fileRecordId: f.id })
     return items.length >= limit
   }
 

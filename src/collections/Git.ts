@@ -26,6 +26,10 @@ export const GitRepos: CollectionConfig = {
     { name: 'linkedRepoKey', type: 'text' },
     /** Why the last read failed: { reason, key, failures } (src/git/sync.ts). Null once a read succeeds. */
     { name: 'scanFailure', type: 'json' },
+    /** Remote host provider id ('github', 'gitlab', 'forgejo', 'gitea', ...). */
+    { name: 'remoteProvider', type: 'text' },
+    /** Optional base URL for self-hosted remote repositories. */
+    { name: 'instanceUrl', type: 'text' },
     /** "owner/name", set only after the user confirms a suggested match. Never automatic. */
     { name: 'githubRepo', type: 'text' },
     { name: 'originSuggestion', type: 'text' },
@@ -52,6 +56,12 @@ export const GitCommits: CollectionConfig = {
     { name: 'linkedFiles', type: 'json' },
     /** Ids like "GG-123" found in the message. */
     { name: 'explicitRefs', type: 'json' },
-    { name: 'source', type: 'select', required: true, options: ['local', 'github'], defaultValue: 'local' },
+    {
+      name: 'source',
+      type: 'text',
+      required: true,
+      defaultValue: 'local',
+      validate: (v: unknown) => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v) ? true : 'Invalid commit source'),
+    },
   ],
 }

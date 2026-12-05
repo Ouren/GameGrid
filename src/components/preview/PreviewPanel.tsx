@@ -3,7 +3,7 @@
 import dynamic from 'next/dynamic'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { isPosterable as isModelSource } from '@/preview/poster'
+import { isModelSource } from '@/preview/poster'
 import type { ViewSync } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 import { parseViewport, type ViewportPrefs } from '@/preview/viewport'
@@ -18,6 +18,13 @@ const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.Sprite
 // Lazy: the map viewer and its worker load only for a .map.
 const QuakeMapViewer = dynamic(() => import('./quake/QuakeMapViewer').then((m) => m.QuakeMapViewer), { ssr: false })
 const QuakeWadViewer = dynamic(() => import('./quake/QuakeWadViewer').then((m) => m.QuakeWadViewer), { ssr: false })
+const MaterialViewer = dynamic(() => import('./godot/MaterialViewer').then((m) => m.MaterialViewer), { ssr: false })
+const ShaderViewer = dynamic(() => import('./godot/ShaderViewer').then((m) => m.ShaderViewer), { ssr: false })
+const GmTilesetViewer = dynamic(() => import('./gamemaker/GmTilesetViewer').then((m) => m.GmTilesetViewer), { ssr: false })
+const GmFontViewer = dynamic(() => import('./gamemaker/GmFontViewer').then((m) => m.GmFontViewer), { ssr: false })
+const GmPathViewer = dynamic(() => import('./gamemaker/GmPathViewer').then((m) => m.GmPathViewer), { ssr: false })
+const GmCurveViewer = dynamic(() => import('./gamemaker/GmCurveViewer').then((m) => m.GmCurveViewer), { ssr: false })
+const GmRoomViewer = dynamic(() => import('./gamemaker/GmRoomViewer').then((m) => m.GmRoomViewer), { ssr: false })
 
 
 /**
@@ -98,11 +105,18 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
     >
       <PreviewErrorBoundary>
         {isModelSource(source) && <MeshViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
-        {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} />}
+        {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} sync={sync?.play} />}
         {source.kind === 'video' && <VideoPlayer source={source} onRendered={onRendered} onFrame={onFrame} sync={sync?.play} />}
         {source.kind === 'audio' && <AudioPlayer source={source} onRendered={onRendered} sync={sync?.play} audible={audible} changedFacts={changedFacts} />}
         {source.kind === 'quake-map' && <QuakeMapViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} />}
         {source.kind === 'quake-wad' && <QuakeWadViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
+        {source.kind === 'godot-material' && <MaterialViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
+        {source.kind === 'godot-shader' && <ShaderViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
+        {source.kind === 'gm-tileset' && <GmTilesetViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'gm-font' && <GmFontViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'gm-path' && <GmPathViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'gm-curve' && <GmCurveViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'gm-room' && <GmRoomViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
       </PreviewErrorBoundary>
       {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}
       {source.kind === 'none' && <p role="status">{source.reason === 'excluded (code)' ? 'excluded (code)' : `No preview: ${source.reason}`}</p>}

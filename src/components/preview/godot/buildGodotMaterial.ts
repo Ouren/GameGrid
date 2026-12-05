@@ -1,0 +1,377 @@
+/**
+ * Builds Three.js preview scenes & materials from a `GodotMaterialSource` (shared by MaterialViewer
+ * and PosterRenderer). Pure Three.js; disposes every texture, geometry and material on cleanup.
+ */
+import * as THREE from 'three'
+
+import type { GodotMaterialSource } from '@/preview/types'
+import type { GodotBlendMode, GodotCullMode, GodotPbrMaterialData, GodotSkyMaterialData, GodotTextureFilter } from '@/engine/godot/material'
+
+import { buildProceduralTexture, extractChannelTexture, makeMissingTexture, makeTestTexture } from './proceduralTextures'
+
+export type PreviewShape = 'sphere' | 'cube' | 'cylinder' | 'plane' | 'torus-knot'
+
+export const PREVIEW_SHAPES: readonly { id: PreviewShape; label: string }[] = [
+  { id: 'sphere', label: 'Sphere' },
+  { id: 'cube', label: 'Cube' },
+  { id: 'cylinder', label: 'Cylinder' },
+  { id: 'plane', label: 'Plane' },
+  { id: 'torus-knot', label: 'Torus Knot' },
+]
+
+export interface BuiltGodotMaterial {
+  scene: THREE.Group
+  material: THREE.Material
+  radius: number
+  isSky: boolean
+  is2d: boolean
+  /** Disposes all GPU resources created for this preview. */
+  dispose: () => void
+  /** Rebuilds only the mesh geometry when the user switches shapes (no texture reload). */
+  setShape: (shape: PreviewShape) => void
+  /** Updates UV repeat multiplier (1x / 2x) live. */
+  setTiling: (mult: number) => void
+}
+
+function makeGeometry(shape: PreviewShape): THREE.BufferGeometry {
+  let g: THREE.BufferGeometry
+  switch (shape) {
+    case 'cube':
+      g = new THREE.BoxGeometry(1.5, 1.5, 1.5, 16, 16, 16)
+      break
+    case 'cylinder':
+      g = new THREE.CylinderGeometry(0.85, 0.85, 1.65, 64, 16)
+      break
+    case 'plane':
+      g = new THREE.PlaneGeometry(2.0, 2.0, 32, 32)
+      break
+    case 'torus-knot':
+      g = new THREE.TorusKnotGeometry(0.62, 0.22, 160, 32)
+      break
+    default:
+      g = new THREE.SphereGeometry(0.95, 64, 48)
+      break
+  }
+  // AO maps in Three.js sample uv1 (or uv in newer versions); duplicating uv ensures compatibility.
+  const uv = g.getAttribute('uv')
+  if (uv && !g.getAttribute('uv1')) g.setAttribute('uv1', uv)
+  try {
+    g.computeTangents()
+  } catch {
+    // Non-indexed or degenerate geometry: normal maps fall back to derivative tangents.
+  }
+  return g
+}
+
+function applyFilter(tex: THREE.Texture, filter: GodotTextureFilter): void {
+  if (filter === 'nearest') {
+    tex.magFilter = THREE.NearestFilter
+    tex.minFilter = THREE.NearestFilter
+    tex.generateMipmaps = false
+  } else if (filter === 'nearest-mipmap' || filter === 'nearest-mipmap-aniso') {
+    tex.magFilter = THREE.NearestFilter
+    tex.minFilter = THREE.NearestMipmapLinearFilter
+  } else if (filter === 'linear') {
+    tex.magFilter = THREE.LinearFilter
+    tex.minFilter = THREE.LinearFilter
+    tex.generateMipmaps = false
+  } else {
+    tex.magFilter = THREE.LinearFilter
+    tex.minFilter = THREE.LinearMipmapLinearFilter
+  }
+}
+
+function toThreeSide(cull: GodotCullMode): THREE.Side {
+  if (cull === 'front') return THREE.BackSide
+  if (cull === 'disabled') return THREE.DoubleSide
+  return THREE.FrontSide
+}
+
+function toThreeBlending(blend: GodotBlendMode): THREE.Blending {
+  if (blend === 'add') return THREE.AdditiveBlending
+  if (blend === 'sub') return THREE.SubtractiveBlending
+  if (blend === 'mul') return THREE.MultiplyBlending
+  return THREE.NormalBlending
+}
+
+async function loadImageTexture(url: string, srgb: boolean, signal: AbortSignal): Promise<THREE.Texture | null> {
+  const res = await fetch(url, { signal })
+  if (!res.ok) return null
+  const blob = await res.blob()
+  if (signal.aborted) return null
+  let bmp: ImageBitmap
+  try {
+    bmp = await createImageBitmap(blob)
+  } catch {
+    return null
+  }
+  if (signal.aborted) {
+    bmp.close()
+    return null
+  }
+  const tex = new THREE.Texture(bmp)
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.flipY = true
+  tex.needsUpdate = true
+  return tex
+}
+
+function buildSkyMaterial(sky: GodotSkyMaterialData, panoTex: THREE.Texture | null): THREE.Material {
+  if (sky.materialType === 'PanoramaSkyMaterial' && panoTex) {
+    panoTex.mapping = THREE.EquirectangularReflectionMapping
+    return new THREE.MeshBasicMaterial({ map: panoTex, side: THREE.BackSide })
+  }
+  const [stR, stG, stB] = sky.skyTopColor
+  const [shR, shG, shB] = sky.skyHorizonColor
+  const [gbR, gbG, gbB] = sky.groundBottomColor
+  const [ghR, ghG, ghB] = sky.groundHorizonColor
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uSkyTop: { value: new THREE.Color(stR, stG, stB) },
+      uSkyHorizon: { value: new THREE.Color(shR, shG, shB) },
+      uSkyCurve: { value: sky.skyCurve },
+      uGroundBottom: { value: new THREE.Color(gbR, gbG, gbB) },
+      uGroundHorizon: { value: new THREE.Color(ghR, ghG, ghB) },
+      uGroundCurve: { value: sky.groundCurve },
+      uEnergy: { value: sky.energyMultiplier },
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSkyTop;
+      uniform vec3 uSkyHorizon;
+      uniform float uSkyCurve;
+      uniform vec3 uGroundBottom;
+      uniform vec3 uGroundHorizon;
+      uniform float uGroundCurve;
+      uniform float uEnergy;
+      varying vec3 vDir;
+      void main() {
+        float y = normalize(vDir).y;
+        vec3 col;
+        if (y >= 0.0) {
+          float t = 1.0 - pow(1.0 - clamp(y, 0.0, 1.0), 1.0 / max(uSkyCurve, 0.001));
+          col = mix(uSkyHorizon, uSkyTop, t);
+        } else {
+          float t = 1.0 - pow(1.0 - clamp(-y, 0.0, 1.0), 1.0 / max(uGroundCurve, 0.001));
+          col = mix(uGroundHorizon, uGroundBottom, t);
+        }
+        gl_FragColor = vec4(col * uEnergy, 1.0);
+      }
+    `,
+  })
+}
+
+export async function buildGodotMaterialScene(
+  source: GodotMaterialSource,
+  signal: AbortSignal,
+  initialShape: PreviewShape = 'sphere',
+): Promise<BuiltGodotMaterial> {
+  const ownedTextures: THREE.Texture[] = []
+  const uvScaledTextures: THREE.Texture[] = []
+  const track = <T extends THREE.Texture>(t: T, scaleUv = true): T => {
+    ownedTextures.push(t)
+    if (scaleUv) uvScaledTextures.push(t)
+    return t
+  }
+
+  const loadSlot = async (slot: string, srgb: boolean, filter?: GodotTextureFilter, uvScale?: [number, number, number], uvOffset?: [number, number, number]): Promise<THREE.Texture | null> => {
+    const entry = source.textures[slot]
+    if (!entry) return null
+    let tex: THREE.Texture | null = null
+    if (entry.url) tex = await loadImageTexture(entry.url, srgb, signal)
+    else if (entry.procedural) tex = buildProceduralTexture(entry.procedural, srgb)
+    if (!tex) return null
+    if (filter) applyFilter(tex, filter)
+    if (uvScale) tex.repeat.set(uvScale[0], uvScale[1])
+    if (uvOffset) tex.offset.set(uvOffset[0], uvOffset[1])
+    return track(tex)
+  }
+
+  const matData = source.material
+  const root = new THREE.Group()
+  let threeMat: THREE.Material
+  let isSky = false
+  let is2d = false
+  let baseUvScale: [number, number] = [1, 1]
+
+  if (matData.materialType === 'ProceduralSkyMaterial' || matData.materialType === 'PanoramaSkyMaterial' || matData.materialType === 'PhysicalSkyMaterial') {
+    isSky = true
+    const pano = matData.materialType === 'PanoramaSkyMaterial' ? await loadSlot('panorama', true) : null
+    threeMat = buildSkyMaterial(matData, pano)
+    const geo = new THREE.SphereGeometry(6, 48, 32)
+    const mesh = new THREE.Mesh(geo, threeMat)
+    root.add(mesh)
+    return {
+      scene: root,
+      material: threeMat,
+      radius: 1.5,
+      isSky: true,
+      is2d: false,
+      setShape: () => undefined,
+      setTiling: () => undefined,
+      dispose: () => {
+        geo.dispose()
+        threeMat.dispose()
+        for (const t of ownedTextures) {
+          if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
+          t.dispose()
+        }
+      },
+    }
+  }
+
+  if (matData.materialType === 'CanvasItemMaterial') {
+    is2d = true
+    const testTex = track(makeTestTexture('soft-circle'), false)
+    threeMat = new THREE.MeshBasicMaterial({
+      map: testTex,
+      transparent: true,
+      side: THREE.DoubleSide,
+      blending: toThreeBlending(matData.blendMode),
+      premultipliedAlpha: matData.blendMode === 'premult-alpha',
+    })
+    const geo = new THREE.PlaneGeometry(1.8, 1.8)
+    const mesh = new THREE.Mesh(geo, threeMat)
+    mesh.position.y = 1.0
+    root.add(mesh)
+    return {
+      scene: root,
+      material: threeMat,
+      radius: 1.2,
+      isSky: false,
+      is2d: true,
+      setShape: () => undefined,
+      setTiling: () => undefined,
+      dispose: () => {
+        geo.dispose()
+        threeMat.dispose()
+        for (const t of ownedTextures) t.dispose()
+      },
+    }
+  }
+
+  // PBR 3D material: StandardMaterial3D or ORMMaterial3D
+  const pbr: GodotPbrMaterialData = matData as GodotPbrMaterialData
+  baseUvScale = [pbr.uv1Scale[0], pbr.uv1Scale[1]]
+  const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex] = await Promise.all([
+    loadSlot('albedo', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    loadSlot('orm', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    loadSlot('metallic', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    loadSlot('roughness', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    pbr.normalEnabled ? loadSlot('normal', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+    pbr.emissionEnabled ? loadSlot('emission', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+    pbr.aoEnabled ? loadSlot('ao', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+    pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+  ])
+
+  const missingAlbedo = !albedoTex && Boolean(pbr.albedoTexture)
+  const mapTex = albedoTex ?? (missingAlbedo ? track(makeMissingTexture()) : null)
+  const [ar, ag, ab, aa] = pbr.albedoColor
+  const color = new THREE.Color().setRGB(ar, ag, ab, THREE.SRGBColorSpace)
+  const side = toThreeSide(pbr.cullMode)
+  const blending = toThreeBlending(pbr.blendMode)
+  const transparent = pbr.transparency === 'alpha' || pbr.transparency === 'alpha-depth-pre-pass' || pbr.blendMode !== 'mix'
+  const alphaTest = pbr.transparency === 'alpha-scissor' ? pbr.alphaScissorThreshold : 0
+  const alphaHash = pbr.transparency === 'alpha-hash'
+
+  if (pbr.shadingMode === 'unshaded') {
+    threeMat = new THREE.MeshBasicMaterial({
+      color,
+      opacity: aa,
+      transparent,
+      alphaTest,
+      side,
+      blending,
+      ...(mapTex ? { map: mapTex } : {}),
+    })
+  } else {
+    // Channel packing: ORMMaterial3D natively matches Three.js (R=AO, G=Roughness, B=Metallic).
+    // StandardMaterial3D lets artists pick any channel (default R=0), so we extract into RGB when needed.
+    let metalnessMap: THREE.Texture | null = ormTex
+    let roughnessMap: THREE.Texture | null = ormTex
+    let aoMap: THREE.Texture | null = pbr.aoEnabled && ormTex ? ormTex : null
+
+    if (!metalnessMap && metalRaw) {
+      metalnessMap = pbr.metallicTextureChannel === 2 ? metalRaw : track(extractChannelTexture(metalRaw, pbr.metallicTextureChannel) ?? metalRaw)
+    }
+    if (!roughnessMap && roughRaw) {
+      roughnessMap = pbr.roughnessTextureChannel === 1 ? roughRaw : track(extractChannelTexture(roughRaw, pbr.roughnessTextureChannel) ?? roughRaw)
+    }
+    if (!aoMap && aoRaw) {
+      aoMap = pbr.aoTextureChannel === 0 ? aoRaw : track(extractChannelTexture(aoRaw, pbr.aoTextureChannel) ?? aoRaw)
+    }
+
+    const [er, eg, eb] = pbr.emissionColor
+    const emissive = pbr.emissionEnabled ? new THREE.Color().setRGB(er, eg, eb, THREE.SRGBColorSpace) : new THREE.Color(0x000000)
+
+    threeMat = new THREE.MeshPhysicalMaterial({
+      color,
+      opacity: aa,
+      transparent,
+      alphaTest,
+      alphaHash,
+      side,
+      blending,
+      metalness: pbr.metallic,
+      roughness: pbr.roughness,
+      specularIntensity: pbr.metallicSpecular * 2,
+      ...(mapTex ? { map: mapTex } : {}),
+      ...(metalnessMap ? { metalnessMap } : {}),
+      ...(roughnessMap ? { roughnessMap } : {}),
+      ...(normalTex ? { normalMap: normalTex, normalScale: new THREE.Vector2(pbr.normalScale, pbr.normalScale) } : {}),
+      ...(pbr.emissionEnabled ? { emissive, emissiveIntensity: pbr.emissionEnergy, ...(emissionTex ? { emissiveMap: emissionTex } : {}) } : {}),
+      ...(aoMap ? { aoMap, aoMapIntensity: Math.max(0.25, 1 - pbr.aoLightAffect) } : {}),
+      ...(pbr.clearcoatEnabled
+        ? {
+            clearcoat: pbr.clearcoat,
+            clearcoatRoughness: pbr.clearcoatRoughness,
+            ...(clearcoatTex ? { clearcoatMap: clearcoatTex } : {}),
+          }
+        : {}),
+      ...(pbr.rimEnabled ? { sheen: Math.min(1, pbr.rim), sheenRoughness: 0.4, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 1 - pbr.rimTint) } : {}),
+    })
+  }
+
+  let currentGeo = makeGeometry(initialShape)
+  const mesh = new THREE.Mesh(currentGeo, threeMat)
+  mesh.position.y = 1.0
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  root.add(mesh)
+
+  return {
+    scene: root,
+    material: threeMat,
+    radius: 1.0,
+    isSky,
+    is2d,
+    setShape: (nextShape: PreviewShape) => {
+      const nextGeo = makeGeometry(nextShape)
+      mesh.geometry = nextGeo
+      currentGeo.dispose()
+      currentGeo = nextGeo
+    },
+    setTiling: (mult: number) => {
+      for (const t of uvScaledTextures) {
+        t.repeat.set(baseUvScale[0] * mult, baseUvScale[1] * mult)
+        t.needsUpdate = true
+      }
+    },
+    dispose: () => {
+      currentGeo.dispose()
+      threeMat.dispose()
+      for (const t of ownedTextures) {
+        if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
+        t.dispose()
+      }
+    },
+  }
+}

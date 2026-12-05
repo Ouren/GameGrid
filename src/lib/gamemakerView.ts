@@ -25,19 +25,137 @@ export function gmSpeedText(speed: unknown, type: unknown): string | null {
   return `${speed}`
 }
 
-const EVENT_NAMES = new Map<number, string>([[0, 'Create'], [1, 'Destroy'], [2, 'Alarm'], [3, 'Step'], [4, 'Collision'], [5, 'Keyboard'], [6, 'Mouse'], [7, 'Other'], [8, 'Draw']])
-const STEP_PARTS = new Map<number, string>([[1, 'Begin step'], [2, 'End step']])
-/** Draw events (type 8) by their number. */
-const DRAW_PARTS = new Map<number, string>([[0, 'Draw'], [64, 'Draw GUI'], [65, 'Window resize'], [72, 'Draw begin'], [73, 'Draw end'], [74, 'Draw GUI begin'], [75, 'Draw GUI end'], [76, 'Pre-draw'], [77, 'Post-draw']])
+const PLAYBACK_MODES = new Map<number, string>([
+  [0, 'Play once'],
+  [1, 'Loop'],
+  [2, 'Ping-pong'],
+])
+export const gmPlaybackText = (playback: unknown): string | null =>
+  typeof playback === 'number' ? (PLAYBACK_MODES.get(playback) ?? null) : null
 
-/** "Create", "Alarm 3", "Begin step", "Draw GUI", "Collision with o_wall". Numbers GameGrid is not sure of are shown as "Event 12". */
+const SPRITE_TYPES = new Map<number, string>([
+  [0, 'Bitmap'],
+  [1, 'SWF vector'],
+  [2, 'Spine skeletal'],
+])
+export const gmSpriteTypeText = (spriteType: unknown): string | null =>
+  typeof spriteType === 'number' ? (SPRITE_TYPES.get(spriteType) ?? null) : null
+
+const BBOX_MODES = new Map<number, string>([
+  [0, 'Automatic'],
+  [1, 'Full image'],
+  [2, 'Manual'],
+])
+export const gmBboxModeText = (mode: unknown): string | null =>
+  typeof mode === 'number' ? (BBOX_MODES.get(mode) ?? null) : null
+
+const SHADER_TYPES = new Map<number, string>([
+  [1, 'GLSL ES'],
+  [2, 'HLSL 11'],
+  [3, 'GLSL'],
+])
+export const gmShaderTypeText = (shaderType: unknown): string | null =>
+  typeof shaderType === 'number' ? (SHADER_TYPES.get(shaderType) ?? `Type ${shaderType}`) : null
+
+const SOUND_COMPRESSIONS = new Map<number, string>([
+  [0, 'Uncompressed'],
+  [1, 'Compressed'],
+  [2, 'Uncompressed on load'],
+  [3, 'Compressed streamed'],
+])
+export const gmSoundCompressionText = (c: unknown): string | null =>
+  typeof c === 'number' ? (SOUND_COMPRESSIONS.get(c) ?? null) : null
+
+const SOUND_CHANNELS = new Map<number, string>([
+  [0, 'Mono'],
+  [1, 'Stereo'],
+  [2, '3D'],
+])
+export const gmSoundChannelText = (c: unknown): string | null =>
+  typeof c === 'number' ? (SOUND_CHANNELS.get(c) ?? null) : null
+
+const CURVE_FUNCTIONS = new Map<number, string>([
+  [0, 'Linear'],
+  [1, 'Smooth (Catmull-Rom)'],
+  [2, 'Bezier'],
+])
+export const gmCurveFunctionText = (fn: unknown): string | null =>
+  typeof fn === 'number' ? (CURVE_FUNCTIONS.get(fn) ?? null) : null
+
+export const gmPathKindText = (kind: unknown): string | null =>
+  kind === 0 ? 'Straight lines' : kind === 1 ? 'Smooth curve' : null
+
+const EVENT_NAMES = new Map<number, string>([
+  [0, 'Create'],
+  [1, 'Destroy'],
+  [2, 'Alarm'],
+  [3, 'Step'],
+  [4, 'Collision'],
+  [5, 'Keyboard'],
+  [6, 'Mouse'],
+  [7, 'Other'],
+  [8, 'Draw'],
+  [9, 'Key press'],
+  [10, 'Key release'],
+  [12, 'Clean up'],
+  [13, 'Gesture'],
+])
+const STEP_PARTS = new Map<number, string>([
+  [1, 'Begin step'],
+  [2, 'End step'],
+])
+/** Draw events (type 8) by their number. */
+const DRAW_PARTS = new Map<number, string>([
+  [0, 'Draw'],
+  [64, 'Draw GUI'],
+  [65, 'Window resize'],
+  [72, 'Draw begin'],
+  [73, 'Draw end'],
+  [74, 'Draw GUI begin'],
+  [75, 'Draw GUI end'],
+  [76, 'Pre-draw'],
+  [77, 'Post-draw'],
+])
+/** Common Other / Async events (type 7) by their number. */
+const OTHER_PARTS = new Map<number, string>([
+  [0, 'Outside room'],
+  [1, 'Intersect boundary'],
+  [2, 'Game start'],
+  [3, 'Game end'],
+  [4, 'Room start'],
+  [5, 'Room end'],
+  [7, 'Animation end'],
+  [8, 'End of path'],
+  [62, 'Async HTTP'],
+  [63, 'Async dialog'],
+  [68, 'Async networking'],
+  [70, 'Async social'],
+  [72, 'Async save/load'],
+  [73, 'Async audio recording'],
+  [74, 'Async audio playback'],
+  [75, 'Async system'],
+  [76, 'Broadcast message'],
+])
+
+/** "Create", "Alarm 3", "Begin step", "Draw GUI", "Collision with o_wall". Numbers GameGrid is not sure of are shown as "Event 14". */
 export function gmEventText(e: { type: number; num: number; collision?: string }): string {
   if (e.type === 3) return STEP_PARTS.get(e.num) ?? 'Step'
   if (e.type === 8) return DRAW_PARTS.get(e.num) ?? `Event 8 (${e.num})`
+  if (e.type === 7) {
+    if (e.num >= 10 && e.num <= 25) return `User event ${e.num - 10}`
+    return OTHER_PARTS.get(e.num) ?? `Other ${e.num}`
+  }
   const name = EVENT_NAMES.get(e.type)
   if (!name) return `Event ${e.type}`
   if (e.type === 4) return e.collision ? `Collision with ${e.collision}` : 'Collision'
-  return e.type === 2 || e.type === 5 || e.type === 6 || e.type === 7 ? `${name} ${e.num}` : name
+  return e.type === 2 || e.type === 5 || e.type === 6 || e.type === 9 || e.type === 10 || e.type === 13 ? `${name} ${e.num}` : name
+}
+
+function validProjectRefParts(ref: unknown): string[] | null {
+  if (typeof ref !== 'string' || !ref || ref.length > 400 || ref.includes('\\') || ref.startsWith('/')) return null
+  const parts = ref.split('/')
+  if (parts.some((p) => p === '' || p === '.' || p === '..' || /^[a-zA-Z]:/.test(p))) return null
+  return parts
 }
 
 /**
@@ -47,12 +165,23 @@ export function gmEventText(e: { type: number; num: number; collision?: string }
  * path inside the project.
  */
 export function gmResolveProjectPath(fileRelPath: string, ref: unknown): string | null {
-  if (typeof ref !== 'string' || !ref || ref.length > 400 || ref.includes('\\') || ref.startsWith('/')) return null
-  const parts = ref.split('/')
-  if (parts.some((p) => p === '' || p === '.' || p === '..' || /^[a-zA-Z]:/.test(p))) return null
+  const parts = validProjectRefParts(ref)
+  if (!parts) return null
   const own = fileRelPath.split('/')
   if (own.length < 3) return null
   return [...own.slice(0, -3), ...parts].join('/')
+}
+
+/**
+ * Resolves a project-relative reference ("rooms/r_start/r_start.yy") held by the `.yyp` file itself,
+ * which sits directly inside the project root folder (`<project>/Game.yyp`).
+ */
+export function gmResolveFromProjectRoot(yypRelPath: string, ref: unknown): string | null {
+  const parts = validProjectRefParts(ref)
+  if (!parts) return null
+  const own = yypRelPath.split('/')
+  if (own.length < 1) return null
+  return [...own.slice(0, -1), ...parts].join('/')
 }
 
 const dirName = (rel: string): string => {

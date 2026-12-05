@@ -4,6 +4,7 @@
  * resolved only through FileAccess.resolveSibling. Contract: docs/contracts/step-6-engine.md §2.
  */
 import { EngineParseError } from '@/engine/errors'
+import { extractGodotMaterial, materialExternalTextures, type GodotMaterialData } from '@/engine/godot/material'
 import { parseGodotText, type GodotDoc, type GodotExtResource, type GodotMapString, type GodotNode } from '@/engine/godot/parse'
 import { capText, LIMITS } from '@/engine/limits'
 import { isGodotUid, isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
@@ -12,7 +13,7 @@ import { CodeFileExcludedError, OffLimitsRefError, type FileAccess } from '@/sto
 
 import type { Analyzer, FileDoc, ReferenceOut } from './types'
 
-const EXTS = new Set(['tscn', 'tres'])
+const EXTS = new Set(['tscn', 'tres', 'material'])
 const MAX_RESOLVED = 500 // distinct paths resolved per file (each is an index lookup)
 const MAX_LISTED = 1000 // ext resources listed in metadata
 const MAX_PROJECT_CLIMB = 32
@@ -49,6 +50,10 @@ function resRemainder(path: string): string | null {
 // ------------------------------------------------------------------ references (docs/architecture/references.md)
 
 const SCRIPT_PATH = /\.(gd|cs)$/i
+const SHADER_PATH = /\.(gdshader|gdshaderinc)$/i
+const MATERIAL_PATH = /\.material$/i
+const MATERIAL_EXT_TYPE = /(?:Material(2D|3D)?|VisualShader)$/
+const TEXTURE_EXT_TYPE = /^(?:Texture2D|CompressedTexture2D|ImageTexture|Cubemap|Texture3D|TextureLayered|PortableCompressedTexture2D)$/
 const BAD_IN_PATH = /[\u0000-\u001f\u007f-\u009f\\:]/
 
 /**
@@ -84,7 +89,7 @@ export function projectScope(file: FileDoc, up: number): string {
   return folders.slice(0, Math.max(0, folders.length - up)).join('/')
 }
 
-type RefKind = 'inherits' | 'instances' | 'script' | 'uses'
+type RefKind = 'inherits' | 'instances' | 'script' | 'shader' | 'material' | 'texture' | 'uses'
 
 /**
  * What the scene's ext resources refer to, one entry per distinct (kind, path, key). Nothing is opened:
@@ -115,6 +120,9 @@ function referencesOf(doc: GodotDoc, file: FileDoc, up: number | null): { refs: 
     if (unique && inherited === e.id) kind = 'inherits'
     else if (unique && instanced.has(e.id)) kind = 'instances'
     else if (e.type === 'Script' || e.type === 'CSharpScript' || SCRIPT_PATH.test(e.path)) kind = 'script'
+    else if (e.type === 'Shader' || e.type === 'ShaderInclude' || SHADER_PATH.test(e.path)) kind = 'shader'
+    else if (MATERIAL_EXT_TYPE.test(e.type) || MATERIAL_PATH.test(e.path)) kind = 'material'
+    else if (TEXTURE_EXT_TYPE.test(e.type)) kind = 'texture'
     else kind = 'uses'
     const id = JSON.stringify([kind, targetPath ?? null, key ?? null])
     if (seen.has(id)) continue
@@ -232,8 +240,8 @@ const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprit
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. */
-  version: 4,
+  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. */
+  version: 5,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -307,6 +315,9 @@ export const godotAnalyzer: Analyzer = {
     if (allSubTypes.length > LIMITS.storedKeys || allSubTypes.some((s) => s.length > LIMITS.storedString)) truncated = true
     const subTypes = allSubTypes.slice(0, LIMITS.storedKeys).map(capText)
 
+    const material: GodotMaterialData | null = extractGodotMaterial(doc)
+    if (doc.resourcePropsTruncated) truncated = true
+
     const metadata: Record<string, unknown> = {
       kind: doc.kind,
       nodeCount: doc.nodes.length,
@@ -323,6 +334,7 @@ export const godotAnalyzer: Analyzer = {
     if (doc.uid) metadata.uid = capText(doc.uid)
     if (doc.resourceType) metadata.resourceType = capText(doc.resourceType)
     if (doc.scriptClass && !scriptClassCut) metadata.scriptClass = doc.scriptClass
+    if (material) metadata.material = material
     if (mapNodes.nodes.length) metadata.mapNodes = mapNodes.nodes
     if (Object.keys(funcGodot.dirs).length) metadata.funcGodot = funcGodot.dirs
     if (truncated || doc.extResources.length > MAX_LISTED || (doc.uid ?? '').length > LIMITS.storedString || (doc.resourceType ?? '').length > LIMITS.storedString) metadata.truncated = true
@@ -336,7 +348,31 @@ export const godotAnalyzer: Analyzer = {
     if (types.has('AnimationPlayer') || types.has('AnimatedSprite2D') || types.has('AnimatedSprite3D') || resType === 'Animation' || resType === 'SpriteFrames') {
       tags.push('animated')
     }
-    if (/Material(2D|3D)?$/.test(resType)) tags.push('material')
+    if (/Material(2D|3D)?$/.test(resType) || resType === 'VisualShader' || material) {
+      tags.push('material')
+      if (material) {
+        tags.push('godot-material')
+        if (material.materialType === 'StandardMaterial3D') tags.push('material:pbr')
+        else if (material.materialType === 'ORMMaterial3D') tags.push('material:pbr', 'material:orm')
+        else if (material.materialType === 'CanvasItemMaterial') tags.push('material:canvas')
+        else if (material.materialType === 'ProceduralSkyMaterial' || material.materialType === 'PanoramaSkyMaterial' || material.materialType === 'PhysicalSkyMaterial') tags.push('material:sky')
+        else if (material.materialType === 'ShaderMaterial') tags.push('material:shader-backed')
+        else if (material.materialType === 'VisualShader') tags.push('material:visual-shader')
+
+        if (material.materialType === 'StandardMaterial3D' || material.materialType === 'ORMMaterial3D') {
+          if (material.shadingMode === 'unshaded') tags.push('material:unlit')
+          if (material.transparency === 'alpha' || material.transparency === 'alpha-depth-pre-pass') tags.push('material:alpha-blend')
+          else if (material.transparency === 'alpha-scissor' || material.transparency === 'alpha-hash') tags.push('material:alpha-mask')
+          if (material.cullMode === 'disabled') tags.push('material:double-sided')
+        }
+        // Check if any referenced external texture failed to resolve by path (when project.godot exists).
+        if (up !== null) {
+          const resolvedIds = new Set(extResources.filter((e) => e.fileRecordId !== null).map((e) => e.path))
+          const extTex = materialExternalTextures(material)
+          if (extTex.some((t) => !resolvedIds.has(t.ref.path))) tags.push('material:missing-textures')
+        }
+      }
+    }
     const scope = up === null ? '' : projectScope(file, up)
     const keys = doc.uid !== undefined && isGodotUid(doc.uid) ? [scope ? { key: doc.uid, scope } : { key: doc.uid }] : []
     return { tags, metadata, references: links.refs, keys }

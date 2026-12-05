@@ -33,7 +33,23 @@ describe('GameMaker links come from the store', () => {
   })
 
   it('has readable labels for every GameMaker kind', () => {
-    expect(Object.keys(GAMEMAKER_KINDS).sort()).toEqual(['background', 'collision', 'instance', 'mask', 'parent-object', 'sprite', 'tileset'])
+    expect(Object.keys(GAMEMAKER_KINDS).sort()).toEqual([
+      'asset-sprite',
+      'background',
+      'collision',
+      'instance',
+      'mask',
+      'parent-object',
+      'parent-room',
+      'particle-sprite',
+      'path',
+      'room-order',
+      'sequence',
+      'sound',
+      'sprite',
+      'tileset',
+      'tileset-sprite',
+    ])
     for (const [k, want] of Object.entries(GAMEMAKER_KINDS)) expect(referenceKindLabels(k), k).toEqual(want)
   })
 })

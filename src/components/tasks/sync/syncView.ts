@@ -4,6 +4,7 @@
  * The data side (one merged record per task, pending changes, conflicts) is Task Tracking's, served as
  * TaskSyncView (src/tasks/sync/screenTypes.ts); this is the page's reading of it.
  */
+import type { TrackerKind } from '@/tasks/providers/tracker'
 import type { HeldWhy, HybridField, HybridFieldView } from '@/tasks/sync/screenTypes'
 
 /** The fields kept in step with the tracker, and the ones that never leave GameGrid. */
@@ -53,9 +54,15 @@ export interface FieldSync {
 export type SendPhase = 'idle' | 'sending' | 'failed' | 'sent'
 
 export interface SendView {
-  /** The tracker's name for this task: "e2e-org/fields" for a linked task, or the repo it would be created in. */
+  /** The tracker's container name for this task: "org/repo" for a linked task, or the target container for a create. */
   tracker: string
-  /** Whether the task is linked to an issue. An unlinked task is "created" instead of "updated". */
+  /** Tracker provider id (defaults to 'github'). */
+  trackerKind?: TrackerKind
+  /** Human-readable tracker name (defaults to 'GitHub'). */
+  trackerName?: string
+  /** Singular item noun (defaults to 'issue'). */
+  itemNoun?: string
+  /** Whether the task is linked to a remote item. An unlinked task is "created" instead of "updated". */
   linked: boolean
   online: boolean
   phase: SendPhase
@@ -208,11 +215,13 @@ const names = (keys: FieldKey[]) => keys.map((k) => FIELD_LABEL[k]).join(', ')
 export function sendButtonState(v: SendView): SendButtonState {
   const n = v.pending.length
   const c = v.conflicts.length
+  const serviceName = v.trackerName ?? 'GitHub'
+  const noun = v.itemNoun ?? 'issue'
   const base = { summaryTitle: null, summary: null, summaryIsConflict: false } as const
   const kept = (k: number) => plural(k, 'change')
 
   if (v.phase === 'sending') {
-    const text = v.linked ? `Sending ${kept(n)}…` : 'Creating the issue…'
+    const text = v.linked ? `Sending ${kept(n)}…` : `Creating the ${noun}…`
     return { ...base, kind: 'sending', text, badge: null, inactive: true, announce: text }
   }
   if (v.phase === 'sent') {
@@ -240,11 +249,11 @@ export function sendButtonState(v: SendView): SendButtonState {
     return { ...base, kind: 'blocked', text, badge: null, inactive: true, summaryTitle: v.blocked, summary: 'Your changes are kept on this computer.', announce: `Can’t send now. ${v.blocked}` }
   }
   if (v.phase === 'failed') {
-    const text = v.linked ? `Could not send · ${kept(n)} kept. Try again` : 'Could not create the issue. Try again'
-    return { ...base, kind: 'failed', text, badge: null, inactive: false, summaryTitle: v.error ?? 'The change was not sent.', summary: 'Your changes are kept on this computer.', announce: v.linked ? `Could not send. ${kept(n)} kept.` : 'Could not create the issue.' }
+    const text = v.linked ? `Could not send · ${kept(n)} kept. Try again` : `Could not create the ${noun}. Try again`
+    return { ...base, kind: 'failed', text, badge: null, inactive: false, summaryTitle: v.error ?? 'The change was not sent.', summary: 'Your changes are kept on this computer.', announce: v.linked ? `Could not send. ${kept(n)} kept.` : `Could not create the ${noun}.` }
   }
   if (!v.linked) {
-    const text = 'Create on GitHub…'
+    const text = `Create on ${serviceName}…`
     const what = n ? { summaryTitle: `Create will send: ${plural(n, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
     return { ...what, kind: 'create', text, badge: `in ${v.tracker}`, inactive: false, announce: `Create this task on ${v.tracker}. Opens a confirmation first.` }
   }

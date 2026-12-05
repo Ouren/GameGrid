@@ -1040,6 +1040,85 @@ main .mantine-Table-th {
   max-width: calc(100% - 28px);
 }
 
+.gg-vp-bottom {
+  bottom: 10px;
+  left: 10px;
+  right: 10px;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.gg-vp-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #5c6370;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.gg-vp-btn:hover {
+  background: #343a46;
+}
+
+/* Pressed/expanded state uses filled tile + border + bottom bar + bold text, never colour alone. */
+.gg-vp-btn[aria-pressed='true'],
+.gg-vp-btn[aria-expanded='true'] {
+  background: #1c4f82;
+  border-color: #74c0fc;
+  font-weight: 600;
+}
+
+.gg-vp-btn[aria-pressed='true']::after,
+.gg-vp-btn[aria-expanded='true']::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 1px;
+  height: 2px;
+  background: #fff;
+}
+
+.gg-vp-btn:focus-visible {
+  outline: 2px solid #ffd43b;
+  outline-offset: 1px;
+}
+
+.gg-vp-lost {
+  margin: 72px 16px 16px;
+  padding: 12px 14px;
+  color: var(--mantine-color-text);
+  background: var(--gg-card);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: 8px;
+}
+
+@media (forced-colors: active) {
+  .gg-vp-bar,
+  .gg-vp-btn {
+    border-color: ButtonText;
+  }
+
+  .gg-vp-btn[aria-pressed='true'],
+  .gg-vp-btn[aria-expanded='true'] {
+    border-color: Highlight;
+  }
+
+  .gg-vp-btn[aria-pressed='true']::after,
+  .gg-vp-btn[aria-expanded='true']::after {
+    background: Highlight;
+  }
+}
+
 .gg-vp-tool {
   position: relative;
   display: inline-grid;

@@ -163,10 +163,10 @@ describe('embedded and referenced code', () => {
     expect(JSON.stringify(tags)).not.toContain('GG_')
   })
 
-  it('.gd, .gml and shader files are never read, analyzed or given a row', async () => {
+  it('.gd, .gml and non-Godot shader code files are never read, analyzed or given a row', async () => {
     const codeIds = [
       await fileId('godot/scripts/player.gd'),
-      await fileId('godot/shaders/water.gdshader'),
+      await fileId('shaders/water.hlsl'),
       await fileId('gm/objects/obj_player/Create_0.gml'),
     ]
     for (const id of codeIds) {

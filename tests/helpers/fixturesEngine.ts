@@ -441,7 +441,7 @@ export async function buildEngineFixtures(): Promise<Record<string, EngineFixtur
     files: { 'godot/art/crate_mat.tres': GODOT.material },
     main: 'godot/art/crate_mat.tres',
     expected: {
-      tags: ['godot', 'godot-resource', 'material'],
+      tags: ['godot', 'godot-material', 'godot-resource', 'material', 'material:pbr'],
       metadata: { kind: 'resource', format: 3, resourceType: 'StandardMaterial3D' },
     },
   }
@@ -607,7 +607,7 @@ export async function buildEngineFixtures(): Promise<Record<string, EngineFixtur
   out.codeFiles = {
     files: {
       'godot/scripts/player.gd': `extends Node\n# ${MARKERS.gdFile}\n`,
-      'godot/shaders/water.gdshader': `shader_type spatial;\n// ${MARKERS.shader}\n`,
+      'shaders/water.hlsl': `float4 main() : SV_Target { return 0; }\n// ${MARKERS.shader}\n`,
     },
     main: 'godot/scripts/player.gd',
     expected: { tags: [], metadata: {} },

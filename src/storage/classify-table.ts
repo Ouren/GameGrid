@@ -11,8 +11,9 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   // 2D
   png: 'png', jpg: 'jpg', jpeg: 'jpg', webp: 'webp', gif: 'gif', tga: 'tga', bmp: 'bmp',
   psd: 'psd', kra: 'kra', aseprite: 'aseprite', exr: 'exr', hdr: 'hdr', svg: 'svg',
-  // engine text files
-  tscn: 'tscn', tres: 'tres', scn: 'scn', yy: 'yy', yyp: 'yyp',
+  // engine text files & Godot visual materials/shaders
+  tscn: 'tscn', tres: 'tres', material: 'material', scn: 'scn', yy: 'yy', yyp: 'yyp',
+  gdshader: 'gdshader', gdshaderinc: 'gdshaderinc',
   // Quake family. The names say nothing more: .map is also a source map or a linker map, and only
   // the analyzer's tags identify a Quake file.
   map: 'map', wad: 'wad',

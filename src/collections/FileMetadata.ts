@@ -11,11 +11,11 @@ export const FileMetadata: CollectionConfig = {
   indexes: [{ fields: ['fileRecordId', 'analyzer'], unique: true }],
   fields: [
     { name: 'fileRecordId', type: 'text', required: true, index: true },
-    { name: 'analyzer', type: 'text', required: true },
+    { name: 'analyzer', type: 'text', required: true, index: true },
     { name: 'analyzerVersion', type: 'number', required: true },
     { name: 'checksum', type: 'text', required: true },
     { name: 'data', type: 'json' },
-    { name: 'thumbnailKey', type: 'text' },
+    { name: 'thumbnailKey', type: 'text', index: true },
     { name: 'error', type: 'text' },
     { name: 'analyzedAt', type: 'date', required: true },
   ],

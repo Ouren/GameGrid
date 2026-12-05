@@ -10,8 +10,8 @@ export const CODE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.qc', '.qh',
   // C and C++
   '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl',
-  // shader source
-  '.gdshader', '.gdshaderinc', '.glsl', '.vert', '.frag', '.hlsl', '.hlsli', '.usf', '.ush', '.shader', '.cginc', '.wgsl', '.metal', '.comp', '.fx', '.shadergraph', '.shadersubgraph',
+  // shader source (Godot 4 .gdshader/.gdshaderinc are visual shader assets; see docs/decisions.md 2026-12-04)
+  '.glsl', '.vert', '.frag', '.vsh', '.fsh', '.hlsl', '.hlsli', '.usf', '.ush', '.shader', '.cginc', '.wgsl', '.metal', '.comp', '.fx', '.shadergraph', '.shadersubgraph',
 ])
 
 export function isCodeFile(fileName: string): boolean {

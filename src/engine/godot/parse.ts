@@ -14,6 +14,7 @@ export type GodotValue =
   | GodotValue[]
   | { [key: string]: GodotValue }
   | { ref: 'ext' | 'sub'; id: string }
+  | { ctor: string; args: number[] }
   | { opaque: string }
 
 export interface GodotExtResource {
@@ -26,6 +27,10 @@ export interface GodotSubResource {
   id: string
   type: string
   skippedCode?: true
+  /** Kept properties for material & procedural texture sub-resources (only when relevant). */
+  props?: Record<string, GodotValue>
+  /** Embedded Shader `code` body, only populated when `parseGodotText` is called with `keepEmbeddedShader: true`. */
+  shaderCode?: string
 }
 export interface GodotNode {
   name: string
@@ -65,12 +70,69 @@ export interface GodotDoc {
   funcGodot?: GodotFuncGodotDirs
   /** Type of the `[resource]` section's resource (same as the header's for .tres). */
   resourceSectionType?: string
+  /** Kept `[resource]` properties for supported material resource types. */
+  resourceProps?: Record<string, GodotValue>
+  /** True if the `[resource]` property cap was reached. */
+  resourcePropsTruncated?: true
   extResources: GodotExtResource[]
   subResources: GodotSubResource[]
   nodes: GodotNode[]
   /** Code-bearing sub-resources and properties whose bodies were consumed and discarded. */
   embeddedCodeSkipped: number
 }
+
+export interface ParseGodotOptions {
+  /**
+   * When true, captures `code` inside `[sub_resource type="Shader"]` (up to `MAX_EMBEDDED_SHADER_BYTES`)
+   * for `ShaderMaterial` previews. Default false: code bodies are consumed and discarded without decoding.
+   * GDScript / CSharpScript / script/source are ALWAYS skipped regardless of this option.
+   */
+  keepEmbeddedShader?: boolean
+}
+
+export const MAX_EMBEDDED_SHADER_BYTES = 256 * 1024
+
+export const MATERIAL_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+  'StandardMaterial3D',
+  'ORMMaterial3D',
+  'CanvasItemMaterial',
+  'ShaderMaterial',
+  'ProceduralSkyMaterial',
+  'PanoramaSkyMaterial',
+  'PhysicalSkyMaterial',
+  'VisualShader',
+  'FogMaterial',
+  'ParticleProcessMaterial',
+])
+
+const PROCEDURAL_SUB_TYPES: ReadonlySet<string> = new Set([
+  'Gradient',
+  'GradientTexture1D',
+  'GradientTexture2D',
+  'FastNoiseLite',
+  'NoiseTexture2D',
+  'StandardMaterial3D',
+  'ORMMaterial3D',
+  'CanvasItemMaterial',
+  'ShaderMaterial',
+])
+
+const NUMERIC_CTORS: ReadonlySet<string> = new Set([
+  'Color',
+  'Vector2',
+  'Vector2i',
+  'Vector3',
+  'Vector3i',
+  'Vector4',
+  'Vector4i',
+  'PackedFloat32Array',
+  'PackedColorArray',
+])
+
+const MAX_CTOR_NUMS = 64
+const MAX_RESOURCE_PROPS = 256
+const MAX_SUB_PROPS = 64
+const MAX_KEPT_SUBS = 32
 
 const CODE_TYPES = new Set(['GDScript', 'Shader', 'ShaderInclude', 'CSharpScript'])
 const CODE_KEYS = new Set(['script/source', 'code', 'source_code', 'expression', 'custom_code'])
@@ -83,14 +145,23 @@ const SETTINGS_CLASS = 'FuncGodotMapSettings'
 
 type Attrs = Record<string, GodotValue>
 /** The one section of a kind whose named properties are kept; null: every value is only consumed. */
-type KeepTarget = { node: GodotNode } | { settingsOf: GodotDoc } | null
+type KeepTarget =
+  | { node: GodotNode }
+  | { settingsOf: GodotDoc }
+  | { resourcePropsOf: GodotDoc; count: number }
+  | { subPropsOf: GodotSubResource; count: number }
+  | { embeddedShaderOf: GodotSubResource }
+  | null
 
 class Parser {
   i = 0
   sections = 0
+  keptSubs = 0
   readonly s: string
-  constructor(s: string) {
+  readonly keepEmbeddedShader: boolean
+  constructor(s: string, opts: ParseGodotOptions = {}) {
     this.s = s
+    this.keepEmbeddedShader = opts.keepEmbeddedShader === true
   }
 
   fail(msg: string): never {
@@ -247,8 +318,51 @@ class Parser {
       const rid = this.refId(() => (keep ? this.string(true) : (this.string(false), '')))
       return { ref: id === 'ExtResource' ? 'ext' : 'sub', id: rid ?? '' }
     }
+    if (keep && NUMERIC_CTORS.has(id)) {
+      const nums = this.readNumericCtorArgs()
+      if (nums !== null) return { ctor: id, args: nums }
+      return { opaque: id }
+    }
     this.skipParens()
     return { opaque: id }
+  }
+
+  /**
+   * Reads a numeric constructor's `(...)` arguments (Color, Vector2/3/4, PackedFloat32Array, PackedColorArray).
+   * Always consumes through the matching `)`. Returns null if any arg is non-numeric/non-finite or count > MAX_CTOR_NUMS.
+   */
+  readNumericCtorArgs(): number[] | null {
+    const start = this.i
+    this.i++ // '('
+    const args: number[] = []
+    const s = this.s
+    for (;;) {
+      this.ws()
+      if (s[this.i] === ')') {
+        this.i++
+        return args
+      }
+      const num = this.match(NUMBER)
+      if (num === null) {
+        this.i = start
+        this.skipParens()
+        return null
+      }
+      const v = Number(num)
+      if (!Number.isFinite(v) || args.length >= MAX_CTOR_NUMS) {
+        this.i = start
+        this.skipParens()
+        return null
+      }
+      args.push(v)
+      this.ws()
+      if (s[this.i] === ',') this.i++
+      else if (s[this.i] !== ')') {
+        this.i = start
+        this.skipParens()
+        return null
+      }
+    }
   }
 
   /**
@@ -271,17 +385,27 @@ class Parser {
     return rid
   }
 
-  /** A string of at most LIMITS.storedString characters as written: measured first, decoded only then. */
-  cappedString(): string | null {
+  /** A string of at most `maxLen` characters as written: measured first, decoded only then. */
+  cappedString(maxLen: number = LIMITS.storedString): string | null {
     const start = this.i
     this.string(false)
-    if (this.i - start - 2 > LIMITS.storedString) return null
+    if (this.i - start - 2 > maxLen) return null
     // Without an escape the value is the text as written: one slice. string(true) builds a character
     // at a time, which holds many times the string's size while the document is kept.
     const written = this.s.slice(start + 1, this.i - 1)
     if (!written.includes('\\')) return written
     this.i = start
     return this.string(true)
+  }
+
+  /** Reads a capped property value for material/procedural sections (never allocates giant strings/arrays). */
+  materialValue(): GodotValue {
+    this.ws()
+    if (this.s[this.i] === '"') {
+      const str = this.cappedString()
+      return str === null ? { opaque: 'long-string' } : str
+    }
+    return this.value(0, true)
   }
 
   mapString(): GodotMapString {
@@ -311,10 +435,36 @@ class Parser {
       if (key === 'local_map_file') return void ((target.node.mapFile ??= {}).localMap = this.mapString())
       if (key === 'global_map_file') return void ((target.node.mapFile ??= {}).globalMap = this.mapString())
       if (key === 'map_settings') return void ((target.node.mapFile ??= {}).settings = this.mapSettingsRef())
-    } else if (target) {
+    } else if (target && 'settingsOf' in target) {
       const doc = target.settingsOf
       if (key === 'base_texture_dir') return void ((doc.funcGodot ??= {}).baseTextureDir = this.mapString())
       if (key === 'base_material_dir') return void ((doc.funcGodot ??= {}).baseMaterialDir = this.mapString())
+    } else if (target && 'embeddedShaderOf' in target) {
+      if (key === 'code') {
+        this.ws()
+        if (this.s[this.i] === '"') {
+          const code = this.cappedString(MAX_EMBEDDED_SHADER_BYTES)
+          if (code !== null) target.embeddedShaderOf.shaderCode = code
+          return
+        }
+      }
+    } else if (target && 'resourcePropsOf' in target) {
+      if (!CODE_KEYS.has(key) && key.length <= LIMITS.storedString) {
+        if (target.count < MAX_RESOURCE_PROPS) {
+          const props = (target.resourcePropsOf.resourceProps ??= Object.create(null) as Record<string, GodotValue>)
+          if (!(key in props)) target.count++
+          props[key] = this.materialValue()
+          return
+        }
+        target.resourcePropsOf.resourcePropsTruncated = true
+      }
+    } else if (target && 'subPropsOf' in target) {
+      if (!CODE_KEYS.has(key) && key.length <= LIMITS.storedString && target.count < MAX_SUB_PROPS) {
+        const props = (target.subPropsOf.props ??= Object.create(null) as Record<string, GodotValue>)
+        if (!(key in props)) target.count++
+        props[key] = this.materialValue()
+        return
+      }
     }
     this.value(0, false)
   }
@@ -358,10 +508,16 @@ class Parser {
         if (id === undefined) this.fail('sub_resource needs an id')
         const type = text(attrs.type) ?? ''
         subIndex = doc.subResources.push({ id, type }) - 1
-        if (CODE_TYPES.has(type)) {
+        const sub = doc.subResources[subIndex]!
+        if (this.keepEmbeddedShader && doc.kind === 'resource' && doc.resourceType === 'ShaderMaterial' && type === 'Shader') {
+          target = { embeddedShaderOf: sub }
+        } else if (CODE_TYPES.has(type)) {
           codeSection = true
-          doc.subResources[subIndex].skippedCode = true
+          sub.skippedCode = true
           doc.embeddedCodeSkipped++
+        } else if (doc.kind === 'resource' && MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '') && PROCEDURAL_SUB_TYPES.has(type) && this.keptSubs < MAX_KEPT_SUBS) {
+          this.keptSubs++
+          target = { subPropsOf: sub, count: 0 }
         }
       } else if (tag === 'node') {
         const name = text(attrs.name)
@@ -376,6 +532,7 @@ class Parser {
       } else if (tag === 'resource') {
         doc.resourceSectionType = doc.resourceType
         if (doc.kind === 'resource' && doc.scriptClass === SETTINGS_CLASS) target = { settingsOf: doc }
+        else if (doc.kind === 'resource' && MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '')) target = { resourcePropsOf: doc, count: 0 }
       }
       this.body(doc, codeSection, subIndex, target)
     }
@@ -401,7 +558,8 @@ class Parser {
       if (s[this.i] !== '=') this.fail('expected "=" after property name')
       this.i++
       this.property(codeSection ? null : target, key)
-      if (!codeSection && CODE_KEYS.has(key)) {
+      const keptEmbeddedShader = target !== null && 'embeddedShaderOf' in target && key === 'code'
+      if (!codeSection && !keptEmbeddedShader && CODE_KEYS.has(key)) {
         doc.embeddedCodeSkipped++
         if (subIndex >= 0) doc.subResources[subIndex].skippedCode = true
       }
@@ -443,11 +601,11 @@ function text(v: GodotValue | undefined): string | undefined {
 }
 
 /** Parses a .tscn/.tres text. Throws EngineParseError and nothing else. */
-export function parseGodotText(input: string): GodotDoc {
+export function parseGodotText(input: string, opts: ParseGodotOptions = {}): GodotDoc {
   try {
     const src = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input
     assertTextWithinLimits('godot', src, false) // the reader is linear, so long lines (big packed arrays) are harmless
-    return new Parser(src).run()
+    return new Parser(src, opts).run()
   } catch (e) {
     if (e instanceof EngineParseError) throw e
     throw new EngineParseError('godot', 'could not be parsed')

@@ -3,9 +3,9 @@
 import React, { useEffect } from 'react'
 
 import { PosterRenderer } from '@/components/preview/PosterRenderer'
-import type { ModelSource } from '@/preview/types'
+import type { PosterableSource } from '@/preview/poster'
 
-type Source = ModelSource
+type Source = PosterableSource
 
 const short = (s: string) => s.replace(/[^\w .:-]/g, '').slice(0, 80) || 'error'
 

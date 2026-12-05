@@ -128,10 +128,11 @@ describe('godotAnalyzer', () => {
     'proj/scenes/level.tscn': SCENE,
   }
 
-  it('accepts only tscn and tres', () => {
-    const { docOf } = fakeAccess({ 'a.tscn': '', 'b.tres': '', 'c.gd': '', 'd.glb': '' })
+  it('accepts tscn, tres and material', () => {
+    const { docOf } = fakeAccess({ 'a.tscn': '', 'b.tres': '', 'm.material': '', 'c.gd': '', 'd.glb': '' })
     expect(godotAnalyzer.accepts(docOf('a.tscn'))).toBe(true)
     expect(godotAnalyzer.accepts(docOf('b.tres'))).toBe(true)
+    expect(godotAnalyzer.accepts(docOf('m.material'))).toBe(true)
     expect(godotAnalyzer.accepts(docOf('c.gd'))).toBe(false)
     expect(godotAnalyzer.accepts(docOf('d.glb'))).toBe(false)
   })
@@ -178,7 +179,7 @@ describe('godotAnalyzer', () => {
     const rf = await godotAnalyzer.analyze({ file: docOf('f.tres'), access })
     expect(rf.tags).toEqual(['godot', 'godot-resource', 'has-sprite', 'animated'])
     const rm = await godotAnalyzer.analyze({ file: docOf('m.tres'), access })
-    expect(rm.tags).toEqual(['godot', 'godot-resource', 'material'])
+    expect(rm.tags).toEqual(['godot', 'godot-resource', 'material', 'godot-material', 'material:pbr'])
     const rs = await godotAnalyzer.analyze({ file: docOf('s.tscn'), access })
     expect(rs.tags).toEqual(['godot', 'godot-scene', 'has-sprite', 'animated'])
   })

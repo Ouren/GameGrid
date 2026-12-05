@@ -19,6 +19,7 @@ import { TaskGithubPanel } from '@/components/tasks/github/TaskGithubPanel'
 import { SendDock, TaskSyncProvider } from '@/components/tasks/sync/TaskSync'
 import { TaskSyncHeader } from '@/components/tasks/sync/TaskSyncHeader'
 import config from '@/payload.config'
+import { describeTracker } from '@/tasks/providers/tracker'
 
 export const dynamic = 'force-dynamic'
 
@@ -60,7 +61,11 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                     {e.field === 'description' ? <ReplacedDescription from={e.from} /> : null}
                     <Text size="xs" c="dimmed">
                       {e.who ? `${e.who} · ` : ''}
-                      {e.source === 'github' ? <span data-testid="task-log-from-github">from GitHub · </span> : null}
+                      {e.source && e.source !== 'local' && e.source !== 'sent' ? (
+                        <span data-testid={e.source === 'github' ? 'task-log-from-github' : 'task-log-from-tracker'}>
+                          from {describeTracker(e.source).name} ·{' '}
+                        </span>
+                      ) : null}
                       <time dateTime={e.at}>{Number.isFinite(Date.parse(e.at)) ? new Date(e.at).toLocaleString() : e.at}</time>
                     </Text>
                   </li>

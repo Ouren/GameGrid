@@ -124,7 +124,7 @@ describe('FileAccess', () => {
     w('models/hero.bin', 'BINDATA')
     w('models/My Tex.png', 'PNG')
     w('models/ünï.png', 'U')
-    w('models/shader.gdshader', 'void fragment(){}')
+    w('models/shader.hlsl', 'float4 main() : SV_Target { return 0; }')
     w('top.png', 'TOP')
     w('gone.png', 'GONE')
     fs.mkdirSync(path.join(tmp, 'outside'))
@@ -170,7 +170,7 @@ describe('FileAccess', () => {
   })
 
   it('refuses code files everywhere', async () => {
-    const id = ids['models/shader.gdshader']
+    const id = ids['models/shader.hlsl']
     await expect(access.get(id)).rejects.toBeInstanceOf(CodeFileExcludedError)
     await expect(access.readBytes(id)).rejects.toBeInstanceOf(CodeFileExcludedError)
     await expect(access.openRead(id)).rejects.toBeInstanceOf(CodeFileExcludedError)
@@ -205,11 +205,11 @@ describe('FileAccess', () => {
   })
 
   it('does not hand out a code file as a sibling', async () => {
-    await expect(access.resolveSibling(ids['models/hero.gltf'], 'shader.gdshader')).rejects.toBeInstanceOf(CodeFileExcludedError)
+    await expect(access.resolveSibling(ids['models/hero.gltf'], 'shader.hlsl')).rejects.toBeInstanceOf(CodeFileExcludedError)
   })
 
   it('refuses to resolve from a code or missing base', async () => {
-    await expect(access.resolveSibling(ids['models/shader.gdshader'], 'hero.bin')).rejects.toBeInstanceOf(CodeFileExcludedError)
+    await expect(access.resolveSibling(ids['models/shader.hlsl'], 'hero.bin')).rejects.toBeInstanceOf(CodeFileExcludedError)
     await expect(access.resolveSibling(ids['gone.png'], 'hero.bin')).rejects.toBeInstanceOf(FileNotFoundError)
   })
 })

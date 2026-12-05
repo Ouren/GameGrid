@@ -419,6 +419,8 @@ export interface GitRepo {
     | number
     | boolean
     | null;
+  remoteProvider?: string | null;
+  instanceUrl?: string | null;
   githubRepo?: string | null;
   originSuggestion?: string | null;
   githubEtag?: string | null;
@@ -474,7 +476,7 @@ export interface GitCommit {
     | number
     | boolean
     | null;
-  source: 'local' | 'github';
+  source: string;
   updatedAt: string;
   createdAt: string;
 }
@@ -721,7 +723,7 @@ export interface TaskEvent {
     | number
     | boolean
     | null;
-  source?: ('local' | 'github' | 'sent') | null;
+  source?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -732,10 +734,20 @@ export interface TaskEvent {
 export interface TaskConnection {
   id: number;
   project: number | Project;
-  provider: 'github';
+  provider: string;
+  instanceUrl?: string | null;
   accountId: string;
   accountUserId?: number | null;
   repos?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  providerConfig?:
     | {
         [k: string]: unknown;
       }
@@ -798,7 +810,8 @@ export interface RemoteItem {
   remoteId: string;
   repo: string;
   number: number;
-  kind?: ('issue' | 'pull') | null;
+  remoteKey?: string | null;
+  kind?: string | null;
   state?: ('open' | 'closed') | null;
   stateReason?: string | null;
   title?: string | null;
@@ -1433,6 +1446,8 @@ export interface GitReposSelect<T extends boolean = true> {
   lastScanAt?: T;
   linkedRepoKey?: T;
   scanFailure?: T;
+  remoteProvider?: T;
+  instanceUrl?: T;
   githubRepo?: T;
   originSuggestion?: T;
   githubEtag?: T;
@@ -1585,9 +1600,11 @@ export interface TaskEventsSelect<T extends boolean = true> {
 export interface TaskConnectionsSelect<T extends boolean = true> {
   project?: T;
   provider?: T;
+  instanceUrl?: T;
   accountId?: T;
   accountUserId?: T;
   repos?: T;
+  providerConfig?: T;
   mode?: T;
   pollSec?: T;
   loginMap?: T;
@@ -1609,6 +1626,7 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   remoteId?: T;
   repo?: T;
   number?: T;
+  remoteKey?: T;
   kind?: T;
   state?: T;
   stateReason?: T;

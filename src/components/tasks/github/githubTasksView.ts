@@ -34,8 +34,12 @@ export interface LoginMapEntry {
 
 /** A connection as GET /runtime/task-connections answers it. */
 export interface TaskConnection {
-  /** 'two-way': edits to GitHub were turned on. Whether they are allowed now is `edits` and each repo's noGrant. */
+  /** 'two-way': edits to the tracker were turned on. Whether they are allowed now is `edits` and each repo's noGrant. */
   mode?: string
+  /** Tracker provider id ('github', 'gitlab', 'forgejo', 'gitea', ...). */
+  provider?: string
+  /** Optional base URL for self-hosted trackers. */
+  instanceUrl?: string | null
   /** What main says now; 'unknown' when it could not be asked. */
   edits?: 'off' | 'on' | 'stopped' | 'unknown'
   id: number

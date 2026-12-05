@@ -85,7 +85,7 @@ describe('one confirmation, several calls', () => {
   it('leaves a gap between calls, and sends the body only when it is changed', async () => {
     const h = await ready()
     await h.writer.write(update(h, 1, { body: 'a new body', labelsAdd: ['art'] }))
-    expect(slept).toEqual([1000])
+    expect(slept).toEqual([200])
     expect(JSON.parse(h.gh.writes()[0]!.body!)).toEqual({ body: 'a new body' })
   })
 

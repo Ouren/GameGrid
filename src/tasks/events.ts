@@ -115,8 +115,9 @@ export async function writeTaskEvents(payload: Payload, req: PayloadRequest | un
   // The task's lasting number (File IO's `ref`): row ids can be reused after a delete, refs never are.
   const taskId = idOf(task.ref) ?? idOf(task)
   const taskTitle = String(task.title ?? '').slice(0, TASK_LIMITS.titleMax)
-  // Changes the sync engine applies on behalf of GitHub are marked as such (T2 contract §1).
-  const source = (req?.context as { ggSource?: unknown } | undefined)?.ggSource === 'github' ? 'github' : 'local'
+  // Changes the sync engine applies on behalf of a tracker carry its provider id in req.context.ggSource.
+  const rawSource = (req?.context as { ggSource?: unknown } | undefined)?.ggSource
+  const source = typeof rawSource === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(rawSource) ? rawSource : 'local'
   for (const r of rows) {
     await payload.create({
       collection: 'task-events' as never,
@@ -130,5 +131,5 @@ export async function writeTaskEvents(payload: Payload, req: PayloadRequest | un
 /** The log for one task (by its `ref`), newest first. */
 export async function taskEvents(payload: Payload, taskRef: number, limit = 200) {
   const res = await payload.find({ collection: 'task-events' as never, where: { task: { equals: taskRef } } as never, sort: '-id', limit, depth: 0 })
-  return res.docs as unknown as { id: number; task: number; taskTitle: string; at: string; source?: 'local' | 'github'; profile?: number | null; field: string; from: unknown; to: unknown }[]
+  return res.docs as unknown as { id: number; task: number; taskTitle: string; at: string; source?: string; profile?: number | null; field: string; from: unknown; to: unknown }[]
 }

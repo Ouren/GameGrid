@@ -67,11 +67,12 @@ export async function applyDerivedTags(
   target: TagTarget,
   analyzer: string,
   tagNames: readonly string[],
+  outerReq?: PayloadRequest,
 ): Promise<void> {
   if (!analyzer.trim()) throw new Error('An analyzer name is required')
   const wanted = normalizeNames(tagNames)
   const targetKey = targetKeyOf(target)
-  await inTransaction(payload, async (req) => {
+  const run = async (req: PayloadRequest) => {
     const have = await payload.find({
       collection: 'tag-assignments',
       where: { and: [{ targetKey: { equals: targetKey } }, { analyzer: { equals: analyzer } }] },
@@ -97,7 +98,9 @@ export async function applyDerivedTags(
         depth: 0,
       })
     }
-  })
+  }
+  if (outerReq) await run(outerReq)
+  else await inTransaction(payload, run)
 }
 
 /** Sets the user's override for one tag on one target. `null` removes the override. */

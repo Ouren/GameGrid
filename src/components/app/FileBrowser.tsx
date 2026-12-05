@@ -24,6 +24,7 @@ import { useListMemory } from './BackLink'
 import { consumeRestore, rememberList } from './listMemory'
 import { SelectionBar } from './SelectionBar'
 import { SplitPane } from './SplitPane'
+import type { FileKind } from '@/lib/fileKind'
 import { TypeIcon } from './TypeIcon'
 import { FolderTree } from './FolderTree'
 import { FileNamingBadge } from './NamingBadge'
@@ -58,7 +59,7 @@ export function formatSize(n: number, mode: 'iec' | 'si'): string {
 }
 
 /** Thumbnail from /files/:id/thumbnail; a text placeholder until the route exists or when it fails. */
-function Thumb({ id, ext, size, type, name }: { id: number; ext: string; size: number; type: string; name: string }) {
+function Thumb({ id, ext, size, type, name, hint }: { id: number; ext: string; size: number; type: string; name: string; hint?: FileKind }) {
   const [failed, setFailed] = useState(false)
   const box: React.CSSProperties = { width: size, height: size, flex: `0 0 ${size}px`, display: 'grid', placeItems: 'center', background: 'var(--mantine-color-default-hover)', overflow: 'hidden', borderRadius: 4 }
   return (
@@ -66,11 +67,11 @@ function Thumb({ id, ext, size, type, name }: { id: number; ext: string; size: n
       {failed ? (
         size >= 64 ? (
           <span style={{ display: 'grid', placeItems: 'center', gap: 4 }}>
-            <TypeIcon type={type} name={name} size={Math.round(size / 2)} />
+            <TypeIcon type={type} name={name} hint={hint} size={Math.round(size / 2)} />
             <span style={{ fontSize: 12, opacity: 0.8 }}>{ext ? ext.replace(/^\./, '').toUpperCase() : 'FILE'}</span>
           </span>
         ) : (
-          <TypeIcon type={type} name={name} size={size} />
+          <TypeIcon type={type} name={name} hint={hint} size={size} />
         )
       ) : (
         // eslint-disable-next-line @next/next/no-img-element -- local thumbnail route; next/image would try to optimise it
@@ -415,12 +416,12 @@ export function FileBrowser() {
             <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
             <span className="gg-sr">Select</span>
           </label>
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} size={thumb} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={r.kindHint} size={thumb} />
           <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.name}
           </Link>
-          <Text size="xs" c="dimmed">
-            {r.assetType} &middot; {formatSize(r.size, sizeMode)}
+          <Text size="xs" c="dimmed" title={r.typeLabel ? `${r.assetType} · ${r.typeLabel}` : undefined} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {r.typeLabel ?? r.assetType} &middot; {formatSize(r.size, sizeMode)}
             {r.status !== 'present' ? ` · ${r.status}` : ''}
           </Text>
           <Group gap={4}>
@@ -445,7 +446,7 @@ export function FileBrowser() {
           <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
         </span>
         <span role="gridcell">
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} size={Math.min(32, rowH - 4)} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={r.kindHint} size={Math.min(32, rowH - 4)} />
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1}>
@@ -456,9 +457,9 @@ export function FileBrowser() {
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {r.relPath}
         </span>
-        <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <TypeIcon type={r.assetType} name={r.name} size={16} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.assetType}</span>
+        <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }} title={r.typeLabel ? `${r.assetType} · ${r.typeLabel}` : undefined}>
+          <TypeIcon type={r.assetType} name={r.name} hint={r.kindHint} size={16} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.typeLabel ?? r.assetType}</span>
         </span>
         <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
         <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'nowrap', minWidth: 0, gap: 4, alignItems: 'center', height: '100%' }}>

@@ -7,6 +7,9 @@
 import type { Payload } from 'payload'
 
 import { audioSource } from './audio'
+import { gamemakerPreviewSource } from './gamemaker'
+import { godotMaterialSource } from './godotMaterial'
+import { godotShaderFileSource, godotShaderMaterialSource } from './godotShader'
 import { quakeMapSource, quakeWadSource, type QuakePreviewDeps } from './quake'
 import type { PreviewSource } from './types'
 
@@ -18,6 +21,7 @@ type Id = string | number
 interface FileRow {
   id: Id
   name: string
+  relPath?: string
   ext?: string | null
   class: string
   status: string
@@ -34,7 +38,6 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const MESH_EXTS = new Set(['glb', 'gltf'])
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov'])
 const AUDIO_EXTS = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a'])
-const DEFAULT_GM_FPS = 15
 const DEFAULT_GODOT_FPS = 5
 const MAX_FRAMES = 1024
 
@@ -55,13 +58,13 @@ async function getFile(payload: Payload, id: Id): Promise<FileRow | null> {
 async function getAnalysisRow(payload: Payload, id: Id, analyzer: string): Promise<{ analyzer: string; data?: unknown; error?: string | null } | null> {
   const res = await payload.find({
     collection: 'file-metadata',
-    where: { fileRecordId: { equals: String(id) } },
+    where: { and: [{ fileRecordId: { equals: String(id) } }, { analyzer: { equals: analyzer } }] },
     depth: 0,
-    limit: 0,
+    limit: 1,
     pagination: false,
     overrideAccess: true,
   })
-  return (res.docs as unknown as { analyzer: string; data?: unknown; error?: string | null }[]).find((r) => r.analyzer === analyzer) ?? null
+  return (res.docs[0] as unknown as { analyzer: string; data?: unknown; error?: string | null } | undefined) ?? null
 }
 
 /** The analyzer's metadata, or null when it has not run or failed. */
@@ -80,35 +83,19 @@ async function usableRef(payload: Payload, id: unknown, exts: Set<string>): Prom
   return usable(f) && exts.has(extOf(f)) ? f : null
 }
 
-const clampFps = (n: number) => Math.min(60, Math.max(1, n))
-
-async function gamemaker(payload: Payload, file: FileRow): Promise<PreviewSource> {
-  const meta = await getMetadata(payload, file.id, 'gamemaker')
-  if (!meta) return none('not analyzed yet')
-  if (meta.resourceType === 'room') return none('GameMaker rooms are not previewed in v1')
-  if (meta.resourceType !== 'sprite') return none('only GameMaker sprites are previewed')
-  const entries = Array.isArray(meta.frameFiles) ? meta.frameFiles.slice(0, MAX_FRAMES) : []
-  const frames: string[] = []
-  for (const e of entries) {
-    if (!isObj(e)) continue
-    const f = await usableRef(payload, e.fileRecordId, IMAGE_EXTS)
-    if (f) frames.push(rawUrl(f.id))
-  }
-  if (!frames.length) return none('sprite has no resolvable frames')
-  const speed = meta.playbackSpeed
-  const type = meta.playbackSpeedType
-  const perSecond = type === 0 || type === '0'
-  const fps = perSecond && typeof speed === 'number' && Number.isFinite(speed) ? clampFps(speed) : DEFAULT_GM_FPS
-  const out: PreviewSource = { kind: 'sprite', frames, fps }
-  if (typeof meta.width === 'number' && meta.width > 0) out.width = meta.width
-  if (typeof meta.height === 'number' && meta.height > 0) out.height = meta.height
-  return out
-}
-
-async function godot(payload: Payload, file: FileRow): Promise<PreviewSource> {
+async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): Promise<PreviewSource> {
   const meta = await getMetadata(payload, file.id, 'godot')
   if (!meta) return none('not analyzed yet')
   const ext = Array.isArray(meta.extResources) ? meta.extResources.filter(isObj) : []
+
+  // Godot material resource (.tres / .material): StandardMaterial3D, ORMMaterial3D, CanvasItemMaterial, Sky, or ShaderMaterial.
+  if (isObj(meta.material)) {
+    if (meta.material.materialType === 'ShaderMaterial') {
+      return await godotShaderMaterialSource(payload, file, meta, deps.access)
+    }
+    const matSrc = await godotMaterialSource(payload, file, meta)
+    if (matSrc) return matSrc
+  }
 
   // Scene with a mesh: the first resolved .glb/.gltf resource.
   if (extOf(file) === 'tscn') {
@@ -199,8 +186,9 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (AUDIO_EXTS.has(ext)) return await audio(payload, file)
     if (ext === 'fbx') return await fbx(payload, file)
     if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply')
-    if (ext === 'yy') return await gamemaker(payload, file)
-    if (ext === 'tscn' || ext === 'tres') return await godot(payload, file)
+    if (ext === 'yy') return await gamemakerPreviewSource(payload, file, { inCompare: deps.inCompare })
+    if (ext === 'tscn' || ext === 'tres' || ext === 'material') return await godot(payload, file, deps)
+    if (ext === 'gdshader' || ext === 'gdshaderinc') return await godotShaderFileSource(payload, file)
     if (ext === 'map') return await quakeMapSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
     if (ext === 'wad') return await quakeWadSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
   } catch {

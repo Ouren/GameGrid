@@ -15,7 +15,8 @@
 import type { Payload } from 'payload'
 
 import { debugLog } from '../runtime/logs'
-import type { FolderSource, MountedRoot, StorageAdapter, WatchHandle } from '../storage'
+import { loadIgnoreMatcher } from '../storage'
+import type { FolderSource, IgnoreMatcher, MountedRoot, StorageAdapter, WatchHandle } from '../storage'
 import { markOffline, reconcileRoot } from './reconcile'
 import type { IndexerChange, ReconcileReport, ScanProgress } from './reconcile'
 
@@ -79,6 +80,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
   let root: MountedRoot | null = null
   let baseline: string | null = null
   let watcher: WatchHandle | null = null
+  let watchIgnore: IgnoreMatcher | null = null
   let lost = false
   let started = false
   let abort = new AbortController()
@@ -154,9 +156,18 @@ export function createIndexer(opts: IndexerOptions): Indexer {
     return true
   }
 
+  async function refreshWatchIgnore(r: MountedRoot) {
+    try {
+      watchIgnore = await loadIgnoreMatcher(r, source)
+    } catch {
+      // Keep the previous matcher if rules cannot be read right now.
+    }
+  }
+
   async function startWatcher() {
     if (!root || watchMode === 'off' || watcher || !started) return
     const r = root
+    await refreshWatchIgnore(r)
     try {
       watcher = await r.watch(
         () => {
@@ -174,6 +185,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
           mode: watchMode,
           pollIntervalMs: opts.pollIntervalMs,
           writeFinishMs,
+          exclude: (rel, kind) => watchIgnore?.(rel, kind) ?? false,
           onError: () => schedule(), // a watcher error is just another reason to look at the disk
         },
       )
@@ -264,6 +276,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
       if (!quiet) emit('reconciled', report)
       scheduleFollowUp(report, isFollowUp, fromWatcher)
       if (wasLost) await startWatcher()
+      else if (watcher && root) await refreshWatchIgnore(root)
       return report
     })
   }
@@ -315,6 +328,7 @@ export function createIndexer(opts: IndexerOptions): Indexer {
       }
       root = null
       baseline = null
+      watchIgnore = null
       queued = 0
       abort = new AbortController() // a later on-demand reconcile() must not start aborted
     },

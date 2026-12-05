@@ -11,13 +11,15 @@ import { getCurrentProfile, IN_USE } from '../profiles'
 import { assertSameOrigin } from '../runtime/http'
 import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
 import { mirrorBodyDoc } from './markdownBody'
+import { descriptorFor, trackerFor } from './providers/registry'
+import { describeTracker } from './providers/tracker'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
 import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, importableCounts, linkTask, readFieldDefs, repoSyncStatus, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
 import type { ConnectionRepo, ImportFilter, SyncResult } from './sync/engine'
 import { commitsForTask, pullsForTask } from './sync/links'
-import { getTaskSyncRuntime } from './sync/runtime'
+import { getTaskSyncRuntime, getTrackerRuntime } from './sync/runtime'
 import { forgetLogins } from './sync/forget'
 import { inTransaction } from '../model/tx'
 import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
@@ -34,11 +36,31 @@ const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/
 const query = (req: Request) => new URL(req.url).searchParams
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-/** The sync pieces, or a 503 when this build has none (before step S4, or GitHub not set up). */
-function runtime() {
+/** The sync pieces for a tracker kind, or a 503 when this build has none. */
+function runtime(kind?: string) {
+  const reg = getTrackerRuntime(kind)
   const rt = getTaskSyncRuntime()
-  if (!rt) throw new HttpError('GitHub is not set up in this copy of GameGrid.', 503)
-  return rt
+  if (reg) {
+    return {
+      descriptor: reg.descriptor,
+      provider: reg.provider,
+      writer: reg.writer,
+      accounts: reg.accounts ?? rt?.accounts ?? (async () => []),
+      scheduler: rt && rt.provider.id === reg.descriptor.kind ? rt.scheduler : undefined,
+    }
+  }
+  if (!kind && rt) {
+    return {
+      descriptor: rt.provider.describe?.() ?? describeTracker(rt.provider.id),
+      provider: rt.provider,
+      writer: rt.writer,
+      accounts: rt.accounts,
+      scheduler: rt.scheduler,
+    }
+  }
+  const desc = kind ? descriptorFor(kind) : null
+  const label = desc ? `${desc.name} is not set up in this copy of GameGrid.` : kind ? 'This tracker is not available in this copy of GameGrid.' : 'GitHub is not set up in this copy of GameGrid.'
+  throw new HttpError(label, 503)
 }
 
 /** Unique indexes two racing requests can hit: the first one won (review nit). */
@@ -91,14 +113,26 @@ async function connection(payload: Payload, id: number): Promise<Doc> {
  * bring in (importItems' own rules).
  */
 async function connectionOut(payload: Payload, c: Doc) {
-  const { edits, repos } = await writability(getTaskSyncRuntime()?.writer, c)
+  const kind = typeof c.provider === 'string' && c.provider ? c.provider : 'github'
+  const reg = trackerFor(kind)
+  const desc = reg?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
+  const writer = reg?.writer ?? (getTaskSyncRuntime()?.provider.id === kind ? getTaskSyncRuntime()?.writer : undefined)
+  const { edits, repos } = await writability(writer, c)
   const importable = await importableCounts(payload, c)
-  return { ...connectionRow(c), repos: repos.map((r) => ({ ...r, sync: repoSyncStatus(c, r.fullName) })), edits, importable, fieldsOnGithub: issueFieldsStatus(c) }
+  return {
+    ...connectionRow(c),
+    tracker: { kind: desc.kind, name: desc.name, itemNoun: desc.itemNoun, containerNoun: desc.containerNoun, capabilities: desc.capabilities, unavailable: !reg && !writer },
+    repos: repos.map((r) => ({ ...r, sync: repoSyncStatus(c, r.fullName) })),
+    edits,
+    importable,
+    fieldsOnGithub: issueFieldsStatus(c),
+  }
 }
 const connectionRow = (c: Doc) => ({
   id: c.id,
   project: c.project,
   provider: c.provider,
+  instanceUrl: typeof c.instanceUrl === 'string' ? c.instanceUrl : null,
   accountId: c.accountId,
   mode: c.mode,
   pollSec: c.pollSec,
@@ -156,14 +190,24 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
     if (!Number.isInteger(project) || project < 1) throw new HttpError('project must be a project id')
     if (!(await payload.find({ collection: 'projects', where: { id: { equals: project } }, limit: 1, depth: 0 })).docs.length) throw new HttpError('no such project', 404)
     if (typeof body.accountId !== 'string' || !body.accountId) throw new HttpError('accountId is required')
-    const account = (await runtime().accounts()).find((a) => a.accountId === body.accountId)
-    if (!account) throw new HttpError('no such GitHub account', 404)
-    if (account.state !== 'signed-in') throw new HttpError('Sign in to GitHub first.', 409)
+    const requestedProvider = typeof body.provider === 'string' && body.provider.trim() ? body.provider.trim().toLowerCase() : 'github'
+    const rt = runtime(requestedProvider)
+    const account = (await rt.accounts()).find((a) => a.accountId === body.accountId)
+    if (!account) throw new HttpError(`no such ${rt.descriptor.name} account`, 404)
+    if (account.state !== 'signed-in') throw new HttpError(`Sign in to ${rt.descriptor.name} first.`, 409)
     const repos = parseRepos(body.repos ?? [])
-    if ((await connectionsOf(payload, project)).length) throw new HttpError('This project is already connected to GitHub.', 409)
+    if ((await connectionsOf(payload, project)).some((c) => String(c.provider) === requestedProvider)) throw new HttpError(`This project is already connected to ${rt.descriptor.name}.`, 409)
+    const instanceUrl = typeof body.instanceUrl === 'string' && body.instanceUrl.trim() ? body.instanceUrl.trim() : account.instanceUrl
     const created = (await payload.create({
       collection: COLLECTIONS.connections as never,
-      data: { project, provider: 'github', accountId: account.accountId, ...(account.userId !== undefined ? { accountUserId: account.userId } : {}), repos } as never,
+      data: {
+        project,
+        provider: requestedProvider,
+        ...(instanceUrl ? { instanceUrl } : {}),
+        accountId: account.accountId,
+        ...(typeof account.userId === 'number' ? { accountUserId: account.userId } : {}),
+        repos,
+      } as never,
       depth: 0,
     })) as unknown as Doc
     // Connecting adds repos: they are read at once, as a save that adds repos is, and nothing is imported by itself.
@@ -439,8 +483,8 @@ export function handleUnlink(payload: Payload, rawId: string, req: Request): Pro
   })
 }
 
-/** GET /runtime/tasks/:id/github — the link, the remote item (body as a safe document), PRs and commits. */
-export function handleTaskGithub(payload: Payload, rawId: string): Promise<Response> {
+/** GET /runtime/tasks/:id/tracker (alias /github) — the link, remote item (safe doc), PRs and commits. */
+export function handleTaskTracker(payload: Payload, rawId: string): Promise<Response> {
   return guard(async () => {
     const taskId = idParam(rawId, 'task')
     const task = (await payload.find({ collection: 'tasks', where: { id: { equals: taskId } }, limit: 1, depth: 0 })).docs[0]
@@ -451,6 +495,9 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
       return json({ link: null, item: null, pulls: [], commits, willClose: [], sync: await createSyncView(payload, getTaskSyncRuntime()?.writer, task as unknown as Doc) })
     }
     const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
+    const conn = (await payload.findByID({ collection: COLLECTIONS.connections as never, id: Number(link.connection), depth: 0 }).catch(() => null)) as unknown as Doc | null
+    const connProvider = typeof conn?.provider === 'string' && conn.provider ? conn.provider : undefined
+    const writer = (connProvider ? trackerFor(connProvider)?.writer : undefined) ?? getTaskSyncRuntime()?.writer
     const pulls = await pullsForTask(payload, taskId)
     const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map((x) => cleanOneLine(String(x), max)).filter(Boolean) : [])
     return json({
@@ -469,13 +516,14 @@ export function handleTaskGithub(payload: Payload, rawId: string): Promise<Respo
         body: mirrorBodyDoc(item),
       },
       // One task, one issue: the fields not in step, for the Send button.
-      sync: item ? await syncView(payload, getTaskSyncRuntime()?.writer, link, item) : null,
+      sync: item ? await syncView(payload, writer, link, item) : null,
       pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
       commits,
       willClose: [...commits.filter((c) => c.closes).map((c) => `commit ${c.oid.slice(0, 7)}`), ...pulls.filter((p) => p.closes).map((p) => `${p.repo}#${p.number}`)],
     })
   })
 }
+export const handleTaskGithub = handleTaskTracker
 
 /** GET /runtime/versions/:id/tasks — the version's linked tasks, each with its issue and Send state (read only). */
 export function handleVersionTasks(payload: Payload, rawId: string): Promise<Response> {
@@ -512,11 +560,9 @@ export function handleResolveMilestone(payload: Payload, rawId: string, req: Req
 const HYBRID_FIELDS: ReadonlySet<string> = new Set(SYNC_FIELDS)
 
 /**
- * POST /runtime/tasks/:id/github/send — { repo?, anyway? }: every unsent change, in one confirmation
- * (github-hybrid-tasks.md). How an issue closes comes from the task's status (Done: completed, Cancelled:
- * not planned), so the request carries no close reason.
+ * POST /runtime/tasks/:id/tracker/send (alias /github/send) — { repo?, anyway? }: every unsent change, in one confirmation.
  */
-export function handleGithubSend(payload: Payload, rawId: string, req: Request): Promise<Response> {
+export function handleTrackerSend(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
     const refused = assertSameOrigin(req)
     if (refused) return refused
@@ -533,9 +579,10 @@ export function handleGithubSend(payload: Payload, rawId: string, req: Request):
     return json(answer)
   })
 }
+export const handleGithubSend = handleTrackerSend
 
-/** POST /runtime/tasks/:id/github/resolve — { field, choice: 'mine' | 'theirs' }: the person's choice in a conflict. No network. */
-export function handleGithubResolve(payload: Payload, rawId: string, req: Request): Promise<Response> {
+/** POST /runtime/tasks/:id/tracker/resolve (alias /github/resolve) — { field, choice: 'mine' | 'theirs' }: no network. */
+export function handleTrackerResolve(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
     const refused = assertSameOrigin(req)
     if (refused) return refused
@@ -543,11 +590,12 @@ export function handleGithubResolve(payload: Payload, rawId: string, req: Reques
     const body = await readBody(req)
     if (!isObj(body) || typeof body.field !== 'string' || !HYBRID_FIELDS.has(body.field) || (body.choice !== 'mine' && body.choice !== 'theirs')) throw new HttpError('expected { field, choice: mine | theirs }')
     const done = await resolveConflict(writeDeps(payload), taskId, body.field as never, body.choice, await profileId(payload, req))
-    if (!done.ok && done.why === 'no-match') throw new HttpError('GameGrid has nothing matching GitHub’s value here: change it in GameGrid or on GitHub.', 409)
+    if (!done.ok && done.why === 'no-match') throw new HttpError('GameGrid has nothing matching the tracker’s value here: change it in GameGrid or on the tracker.', 409)
     if (!done.ok) throw new HttpError('This task is not linked.', 404)
     return json(done)
   })
 }
+export const handleGithubResolve = handleTrackerResolve
 
 /** Assignable people per repo, kept a day (§1, T3c); "Refresh list" asks again. */
 const ASSIGNABLE_MAX = 500
