@@ -1,6 +1,6 @@
 # Git and GitHub
 
-Local git repositories found in folder sources are read (never written) with isomorphic-git, and their branches, tags and commits are stored in `git-repos` and `git-commits`, linked to files and versions. Commits of repos the user links to GitHub are also polled from GitHub's API through a broker in the desktop app's main process, sharing one rate budget with issue sync. Checked against the code at commit 312324d (2026-12-05).
+Local git repositories found in folder sources are read (never written) with isomorphic-git, and their branches, tags and commits are stored in `git-repos` and `git-commits`, linked to files and versions. Commits of repos the user links to GitHub are also polled from GitHub's API through a broker in the desktop app's main process, sharing one rate budget with issue sync. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 This page covers the server side. The main-process half of the broker (tokens, device-flow sign-in, the allowed routes) is in [desktop.md](desktop.md).
 
@@ -21,7 +21,7 @@ This page covers the server side. The main-process half of the broker (tokens, d
 | `src/storage/gitFs.ts` | `gitFs()`: read-only, root-confined `fs` for isomorphic-git; `linkWorktree()` | `handle.ts`, `git.worker.ts` |
 | `src/git/sync.ts` | `syncSource()`, `syncRepo()`, `storeCommitsForRepo()`, `linkCommitsToVersions()`, `fileIdsForPaths()`, `parseGithubRemote()`, `linkGithubRepo()` | `runtime.ts`; `src/github/poller.ts`; `src/app/(frontend)/git/repos/[id]/github/route.ts` |
 | `src/collections/Git.ts` | `git-repos` (`scanFailure`, `linkedRepoKey`, plus widen-only `remoteProvider` and `instanceUrl`) and `git-commits`, REST read-only | `payload.config.ts` |
-| `src/github/writeOps.ts` | The issue-and-comment write contract shared by the server and main: ops (`issue.create`, `issue.update`, `comment.create`, `comment.update`, `comment.delete`), argument checks, `envelope()`, outcomes, `GitHubWriterLike` (1.1–1.2; see [task-sync.md](task-sync.md)) | task sync's GitHub writer, main's writer, `src/desktop/ipcBroker.ts` |
+| `src/github/writeOps.ts` | The issue, comment and milestone write contract shared by the server and main: ops (`issue.create`, `issue.update`, `comment.create`, `comment.update`, `comment.delete`, `milestone.create`, `milestone.update`, `milestone.delete`), argument checks, `envelope()`, outcomes, `GitHubWriterLike` (1.1–1.2; see [task-sync.md](task-sync.md)) | task sync's GitHub writer, main's writer, `src/desktop/ipcBroker.ts` |
 | `src/github/invisibleText.ts` | `hidesCharacters()` (text that would hide characters from the person confirming a write) and `showInvisible()` | `writeOps.ts`; main's content check and confirmation window |
 | `src/github/avatarUrl.ts` | `githubAvatarFetchUrl()`: the only image address GameGrid fetches for a GitHub person (https, `avatars.githubusercontent.com`, `/u/<id>` or `/in/<id>`, `v`, `s=64`) | `src/tasks/providers/github.ts`, `src/desktop/githubAvatar.ts` |
 | `src/github/broker.ts` | `GitHubBroker` interface, `BrokerRequest`/`BrokerResponse`, `RESPONSE_HEADERS`, `DEFAULT_ACCOUNT_ID` | adapter, service, `src/desktop/ipcBroker.ts` |

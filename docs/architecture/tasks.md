@@ -1,6 +1,6 @@
 # Local tasks (T1)
 
-Local producer tasks: the rules behind `tasks`, `milestones`, `task-labels`, threaded task `notes` and the `task-events` change log, the task filter and its SQL query (including single-join tracker sync badges), the board move, bidirectional file↔task linking, online-first defaults, review-to-task, and the safe Markdown pipeline that turns remote issue and comment text into ProseMirror documents. Everything here works with no network and no tracker. Checked against the code at commit 312324d (2026-12-05).
+Local producer tasks: the rules behind `tasks`, `milestones`, `task-labels`, threaded task `notes` and the `task-events` change log, the task filter and its SQL query (including single-join tracker sync badges), the board move, bidirectional file↔task linking, online-first defaults, review-to-task, and the safe Markdown pipeline that turns remote issue and comment text into ProseMirror documents. Everything here works with no network and no tracker. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 GitHub issue sync (T2) builds on this and is described in [task-sync.md](task-sync.md).
 

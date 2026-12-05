@@ -1,6 +1,6 @@
 # Runtime (`src/runtime/`)
 
-The in-process runtime: one indexer per folder source, the state the UI reads about them, the event bus that pushes changes to open pages over server-sent events (SSE), and the handlers that serve file bytes, decoded images, thumbnails and posters. Checked against the code at commit 312324d (2026-12-05).
+The in-process runtime: one indexer per folder source, the state the UI reads about them, the event bus that pushes changes to open pages over server-sent events (SSE), and the handlers that serve file bytes, decoded images, thumbnails and posters. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 
@@ -12,7 +12,7 @@ The in-process runtime: one indexer per folder source, the state the UI reads ab
 | `src/runtime/events.ts` | The event bus on `globalThis.__ggEvents`: `publishRuntimeEvent()`, `subscribeRuntimeEvents()`, `runtimeSubscriberCount()` | `index.ts` (publishes `queueStatus` and passes `publishRuntimeEvent` to the lifecycle as its `publish` port), `src/naming/pass.ts` `announceNaming()`; `sse.ts` subscribes |
 | `src/runtime/sse.ts` | `eventStreamResponse()`: the SSE stream with batching, heartbeats and back-pressure | `/runtime/events` route |
 | `src/runtime/shared.ts` | Process-wide `sharedFileAccess()` (one `FileAccess`, one set of mounts), `resetSharedFileAccess()`, `sharedCache()` (from `GG_CACHE_DIR`) | `index.ts`, `fileResponse.ts`, `osPath.ts`, `poster.ts`, `posters.ts` |
-| `src/runtime/fileResponse.ts`, `gmThumbnail.ts` | `handleRaw()`, `handleSibling()`, `handleDecodedImage()`, `handleThumbnail()` (delegating GameMaker `.yy` sprites, fonts, tilesets and objects to their resolved image's cached 256 px WebP via `resolveGameMakerThumbnailTarget()`), `serveFileDoc()`, `parseRange()`, `contentTypeFor()`, `errorResponse()`, `parseId()`, `thumbnailKeyFor()` | `/files/:id/raw`, `/files/:id/sibling`, `/files/:id/image`, `/files/:id/thumbnail` |
+| `src/runtime/fileResponse.ts`, `gmThumbnail.ts` | `handleRaw()`, `handleSibling()`, `handleDecodedImage()`, `handleThumbnail()` (delegating GameMaker `.yy` sprites, fonts, tilesets and objects to their resolved image's cached 256 px WebP via `resolveGameMakerThumbnailTarget()`, and rendering/caching server-side composited 256 px WebP room overview thumbnails under `thumbnails/gm-room-v1-<sha256>-256.webp` via `renderGameMakerRoomThumbnail()`), `serveFileDoc()`, `parseRange()`, `contentTypeFor()`, `errorResponse()`, `parseId()`, `thumbnailKeyFor()` | `/files/:id/raw`, `/files/:id/sibling`, `/files/:id/image`, `/files/:id/thumbnail` |
 | `src/runtime/osPath.ts` | `handleOsPath()`, `tokensMatch()` (constant-time) | `/files/:id/os-path`, called by `electron/main.ts` with `x-gg-main-token` |
 | `src/runtime/poster.ts` | `handlePoster()`: stores an uploaded 512 px WebP poster and a 256 px thumbnail copy | `POST /files/:id/poster` (the hidden poster window) |
 | `src/runtime/posters.ts` | `handlePostersPending()`, `handlePosterFailed()`, retry book-keeping, `POSTER_MAX_BYTES` | `/runtime/posters/pending`, `/runtime/posters/failed`, polled by `electron/main.ts` |

@@ -28,7 +28,7 @@ On GitHub: **Organisation settings → Developer settings → GitHub Apps → Ne
 | Repository → Pull requests | **Read** | Showing which pull requests mention a task's issue |
 | Account → Issue fields | **Read and write** | Reading and sending your own Issue Fields (Priority, Start date, Due date, Effort, Asset, Version, Art Review) so a task's fields can match them. Only for repositories under your own account |
 
-**Leave everything else at "No access"**, including organisation permissions. GameGrid uses write permissions (**Issues** and **Issue fields**) only for the changes a person sends with **Send to GitHub** and confirms in GameGrid's own window. It never deletes issues, milestones or labels on GitHub (a comment you authored and opted in can be deleted on GitHub only if you choose **Delete here and on GitHub at next Send** and confirm it in main's window).
+**Leave everything else at "No access"**, including organisation permissions. GameGrid uses write permissions (**Issues** and **Issue fields**) only for the changes a person sends with **Send to GitHub** and confirms in GameGrid's own window. It never deletes issues or labels on GitHub (an opted-in comment you authored, or a milestone, is deleted on GitHub only when you explicitly choose a remote-delete option and confirm it in main's window).
 
 After creating it, copy the App's **Client ID** (not the client secret; GameGrid never needs a secret). Each person enters it under **Settings → GitHub → GitHub App Client ID** ([github-sign-in.md](github-sign-in.md) has the details, and the `github-config.json` alternative).
 
@@ -54,7 +54,7 @@ From the App's page: **Install App** → your organisation → **Only select rep
 ## What GameGrid never does
 
 - **Write to GitHub in the background or without your confirmation.** Nothing goes to GitHub unless **Allow edits to GitHub** is granted in GameGrid's own window and you press **Send** there. In read mode, the desktop app refuses every write.
-- **Delete issues or local records when remote items disappear.** If an issue or comment is deleted on GitHub, the task or local note stays in GameGrid, marked as missing or deleted on GitHub. Disconnecting a repo keeps every task as a local task. (Only your own opted-in issue comment can be deleted on GitHub, and only when you explicitly choose **Delete here and on GitHub at next Send** and confirm.)
+- **Delete issues or local records when remote items disappear.** If an issue, comment or milestone is deleted on GitHub, the task, local note or milestone stays in GameGrid, marked as missing or deleted on GitHub. Disconnecting a repo keeps every task and milestone locally. (Only your own opted-in issue comment, or a milestone when you explicitly pick **Remove from GitHub (keep here)** or **Delete here and on GitHub**, can be removed on GitHub, and only after confirmation in main's window.)
 - **Look at repos you didn't connect,** or keep your sign-in anywhere but your computer's secure storage.
 - **Send your files, paths, private local notes or profile names** to GitHub.
 

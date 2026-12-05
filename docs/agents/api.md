@@ -1,6 +1,6 @@
 # GameGrid API surfaces
 
-Part 1 covers what **exists today** on `main` (checked against commit `312324d`, 2026-12-05), with each claim cited to its source file. Part 2 covers what is **planned** for agents. Nothing in Part 2 exists yet.
+Part 1 covers what **exists today** on `main` (checked against commit `4c6cdd3`, 2026-12-05), with each claim cited to its source file. Part 2 covers what is **planned** for agents. Nothing in Part 2 exists yet.
 
 ## Part 1: exists today
 
@@ -43,7 +43,7 @@ GraphQL is switched off (`graphQL: { disable: true }` in `src/payload.config.ts`
 
 ### 1.4 GameGrid's own routes
 
-All 66 route files live in `src/app/(frontend)/**/route.ts` (full list in [../architecture/http-routes.md](../architecture/http-routes.md)). Every **non-GET** route (`POST`, `PATCH`, `DELETE`) runs `assertSameOrigin` (`src/runtime/http.ts`): the `Origin` header must be present and must match the server's own host, or the route answers **403**. A request with no `Origin` (curl, another local program) is refused.
+All 69 route files live in `src/app/(frontend)/**/route.ts` (full list in [../architecture/http-routes.md](../architecture/http-routes.md)). Every **non-GET** route (`POST`, `PATCH`, `DELETE`) runs `assertSameOrigin` (`src/runtime/http.ts`): the `Origin` header must be present and must match the server's own host, or the route answers **403**. A request with no `Origin` (curl, another local program) is refused.
 
 | Route | Method | What it does | Source |
 |---|---|---|---|

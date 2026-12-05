@@ -2,7 +2,7 @@
 
 > **Status: built, on `main` (2026-12-02).** The owner's answers: only on Send; labels created, milestones local; Issue Fields found by configurable name (defaults Stage, Priority, Start date, Due date, Effort, Asset). Issue Field values are sent only once the owner's real test confirms GitHub's API ([github-writes-real-test.md](github-writes-real-test.md)). It replaces the 1.1 decision "online only, no offline outbox, nothing stored to send later" ([github-two-way-sync.md](github-two-way-sync.md), revision 7). Written by Task Tracking & Integrations. The task page and the floating Send button are UX/UI's; main's window and its checks are the GitHub Czar's.
 
-> **Decided since:** GitHub's built-in status replaces the Stage field in 1.1 ([github-status.md](github-status.md)), and Issue Field writes turned on by default in 1.1.0/1.1.3 after passing the real-GitHub test. Two-way issue comments and read-only issue history are built on `main` in 1.2 ([comments-sync.md](comments-sync.md)).
+> **Decided since:** GitHub's built-in status replaces the Stage field in 1.1 ([github-status.md](github-status.md)), and Issue Field writes turned on by default in 1.1.0/1.1.3 after passing the real-GitHub test. Two-way issue comments, read-only issue history, and explicit milestone writes are built on `main` in 1.2 ([comments-sync.md](comments-sync.md)).
 
 The owner's direction (2026-12-02): no data entered twice; edits stored offline and synced online; fields with the same job merged; GitHub Issue Fields for GameGrid data that issues lack; one pinned **Send to GitHub** button on the task.
 
@@ -37,7 +37,7 @@ What a Send can put on GitHub, in full: the title, the description, open or clos
 
 ## 1a. Milestones: read in 1.1, written in 1.2
 
-> **Decided (owner, 2026-12-02):** a connection's GitHub milestones come into its project in 1.1, reading only. Writing is 1.2 ([comments-sync.md](comments-sync.md)): one made in GameGrid is created on GitHub only when it is sent, never by itself. Reading is built (`src/tasks/sync/milestones.ts`); the Milestones pages are UX/UI's.
+> **Decided (owner, 2026-12-02; both halves built):** a connection's GitHub milestones come into its project in 1.1 (`src/tasks/sync/milestones.ts`), and explicit milestone writes shipped in 1.2 (`src/tasks/sync/milestoneWrites.ts`, [comments-sync.md](comments-sync.md)): one made or edited in GameGrid goes to GitHub only when explicitly sent from Milestones (or **Send milestone to GitHub first** on a task), never implicitly during a task Send.
 
 Title, description, due date and open or closed come in, and the issue counts GitHub lists with them. A project's milestones come only from its own connection, through the tracker seam (`provider.milestones`).
 

@@ -1,6 +1,6 @@
 # Storage layer (`src/storage/`)
 
-The storage layer is the only code in `src/` that may touch the filesystem. It mounts a user's folder source read-only, lists, stats, hashes and streams files under rules that keep reads inside the root and keep code files closed, and it also holds the few narrow readers and writers for GameGrid's own data. Checked against the code at commit 312324d (2026-12-05).
+The storage layer is the only code in `src/` that may touch the filesystem. It mounts a user's folder source read-only, lists, stats, hashes and streams files under rules that keep reads inside the root and keep code files closed, and it also holds the few narrow readers and writers for GameGrid's own data. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 

@@ -2,7 +2,7 @@
 
 An engine-neutral store for "this file refers to that file, of this kind", so that any analyzer can report references and any file page can show "Used by". Engines (Godot, GameMaker, others) only provide strings. Nothing in the tables, the module or the panel names an engine.
 
-Checked against the code at commit 312324d (2026-12-05). The Godot (`godot` v7, `godot-shader` v1, `godot-sidecar` v2), GameMaker (`gamemaker` v6) and Unreal (`unreal` v3) analyzers report into it; the file-page panels, the `/files/:id/used-by` route, and the `missing-references` and `possibly-unused` audits read it.
+Checked against the code at commit 4c6cdd3 (2026-12-05). The Godot (`godot` v7, `godot-shader` v1, `godot-sidecar` v2), GameMaker (`gamemaker` v6) and Unreal (`unreal` v3) analyzers report into it; the file-page panels, the `/files/:id/used-by` route, and the `missing-references` and `possibly-unused` audits read it.
 
 ## Main files
 

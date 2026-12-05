@@ -1,6 +1,6 @@
-# Comments and issue history (1.2)
+# Comments, issue history, and milestone writes (1.2)
 
-> **Status: built on `main` at commit `312324d` (2026-12-05) for two-way issue comments and read-only issue history; milestone writes (§ "Milestones: the write side") remain design-only for Wave 5B.** All four open points in § "Decided, and proposed" were decided by the owner on 2026-12-02 and 2026-12-03. For as-built code details (`src/tasks/sync/comments.ts`, `task-link-comments`, `MAX_COMMENTS_PER_SEND = 10`, `MAX_ISSUE_HISTORY_EVENTS = 200`, `comment.{create,update,delete}`), see [../architecture/task-sync.md](../architecture/task-sync.md) and [../architecture/desktop.md](../architecture/desktop.md). It builds on [github-hybrid-tasks.md](github-hybrid-tasks.md): edits are local until **Send**, confirmed in main's window, synced by state.
+> **Status: built on `main` at commit `4c6cdd3` (2026-12-05) for two-way issue comments, read-only issue history, and explicit milestone writes.** All points below are decided and implemented (`src/tasks/sync/comments.ts`, `src/tasks/sync/milestoneWrites.ts`, `src/github/writeOps.ts`); see [../architecture/task-sync.md](../architecture/task-sync.md) and [../architecture/desktop.md](../architecture/desktop.md). It builds on [github-hybrid-tasks.md](github-hybrid-tasks.md): edits are local until **Send**, confirmed in main's window, synced by state.
 
 **The decision:** comments on a linked task and its issue sync both ways, sent with the same Send and confirmation. GitHub's issue history is shown in the task's change log, read only. GameGrid's own log is never posted.
 
@@ -34,7 +34,7 @@ A comment is a task note, as today, with an optional tracker side: the remote id
 
 ## Main's window
 
-Each comment is shown in full (scrolling), with its kind (new, edit, delete) and the issue; then the fields, as today. Comments count against the same limits as the rest of one Send; more than 10 waits for the next one. Main reads again just before sending, and refuses an edit whose text on GitHub is no longer the one it was made from. Comment writes and deletes are new named ops with their own tests; nothing else gains a delete.
+Each comment is shown in full (scrolling), with its kind (new, edit, delete) and the issue; then the fields, as today. Comments count against the same limits as the rest of one Send; more than 10 waits for the next one. Main reads again just before sending, and refuses an edit whose text on GitHub is no longer the one it was made from. Comment and milestone writes and deletes are named ops on main's writer (`comment.{create,update,delete}`, `milestone.{create,update,delete}`) with their own tests; issues and labels have no delete op.
 
 A create of a comment whose answer is lost is **unsure**: main re-reads the latest comments, matches by author and text, and the person decides. It is never sent twice by itself.
 
@@ -46,24 +46,25 @@ An unsent comment is task state, like an unsent field: kept locally, counted on 
 
 The issue's events (labels, assignments, closes, renames and so on) are shown in the task's change log, marked with the tracker and its actor's login. Read only, never mixed into GameGrid's own rows, never restorable, never posted. Read in the background with a page cap and a per-issue limit (*proposed:* the newest 200), kept on the mirror and dropped with an unlink. A change GameGrid itself sent shows once.
 
-## Milestones: the write side (1.2, design only — Wave 5B)
+## Milestones: the write side (1.2, built)
 
-Reading milestones is 1.1 ([github-hybrid-tasks.md](github-hybrid-tasks.md), 1a). In 1.2, a milestone's unsent fields, and a new one, go to GitHub **only when the person sends them**, in main's window, one milestone per confirmation line.
+Reading milestones shipped in 1.1 ([github-hybrid-tasks.md](github-hybrid-tasks.md), 1a). In 1.2 (`src/tasks/sync/milestoneWrites.ts`), a milestone's unsent fields, and a new milestone, go to GitHub **only when the person explicitly sends them**, in main's confirmation window, one milestone per confirmation.
 
-- **Create** (decided): never by itself, also not when a task using it is sent. Sending such a task says the milestone is only in GameGrid and offers to send it first.
-- **Edit:** title, description, due date, open or closed; main reads again just before and refuses a change whose value there is no longer the one edited from.
-- **Delete** (*proposed*): asks first, as for comments; never by itself. Tasks keep the local one.
-- **Several repositories** (*proposed*): an edit goes to the source repository; the others only if chosen.
-- A create whose answer is lost is unsure: main re-reads the list and matches by title; it is never created twice by itself.
-- New named ops on main's writer, with their own tests; permission: Issues write.
+- **Create (decided & built):** never by itself, and never implicitly when a task using it is sent. Sending such a task shows `LocalOnlyMilestoneNotice` (**Send milestone to GitHub first**) and keeps the milestone held (`only-here`) until the milestone itself is sent.
+- **Edit (decided & built):** title, description, due date (`YYYY-MM-DD` normalized against GitHub's ISO `due_on`), open or closed; main reads the single milestone (`GET /repositories/{repoId}/milestones/{n}`) just before sending and refuses a change whose value on GitHub no longer matches `expected`.
+- **Delete (decided & built):** asks first with three choices: **Delete here only** (`local-only`), **Remove from &lt;tracker&gt; (keep here)** (`remote-only`, keeping the local milestone and tasks intact), or **Delete here and on &lt;tracker&gt;** (`also-remote`, deleting locally only after all chosen remote deletes succeed). Never happens by itself.
+- **Several repositories (decided & built):** an edit defaults to the source repository (or the single granted repository when creating); additional granted repositories are written only when ticked in `MilestoneSyncActions`.
+- **Uncertain create (decided & built):** a create whose answer was lost sets `unsureCreate: true` (`afterLost` in main checks the milestone list by title; in the UI, **Already on &lt;tracker&gt;** matches by case-insensitive title via `resolveUnsureMilestone`, or **Retry** clears the marker for the next explicit Send). It is never created twice by itself.
+- **Main's writer ops:** `milestone.create`, `milestone.update`, `milestone.delete` (`src/github/writeOps.ts`, `src/desktop/githubWrites.ts`); permission: Issues write.
 
 ## The tracker seam
 
-Optional on the provider: `comments(since)`, `comment(id)`, `history`. Optional on the writer: create, edit and delete a comment. A tracker without them shows no comment sync. The shared layer names no tracker. Reads go through main's broker, so its route list gains one history route.
+Optional on the provider: `comments(since)`, `issueComments(number)`, `comment(id)`, `history(number)`. Optional on the writer: `createComment`, `updateComment`, `deleteComment`, and `createMilestone`, `updateMilestone`, `deleteMilestone`. A tracker without them shows no comment or milestone write UI. The shared layer names no tracker. Reads go through main's broker (`${REPO}/issues/\d+/events`, `${REPO}/issues/comments/\d+`, `${REPO}/milestones/\d+`).
 
-## Decided (owner, 2026-12-02 and 2026-12-03)
+## Decided (owner, 2026-12-02 to 2026-12-05)
 
 1. Decided (owner, 2026-12-02): opt in per comment (`Comment on <tracker>`).
-2. Decided (owner, 2026-12-02): a delete asks first (`Delete here only` vs `Delete here and on <tracker> at next Send`). Deleting on GitHub too is allowed when chosen, and never happens by itself.
+2. Decided (owner, 2026-12-02): comment and milestone deletes ask first (`local-only` vs remote removal, plus `remote-only` on milestones) and never happen by themselves.
 3. Decided (owner, 2026-12-03): issue history shows at most the newest 200 events per issue (`MAX_ISSUE_HISTORY_EVENTS = 200`), read-only, cleared on unlink.
 4. Decided (owner, 2026-12-03): comments on pull requests are left out (issues only).
+5. Decided (owner, 2026-12-02 / 2026-12-05): milestones are never auto-created during task Send; edits default to the source repository with opt-in checkboxes for additional repositories, and uncertain creates resolve via title match or explicit retry.

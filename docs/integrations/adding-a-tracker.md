@@ -30,6 +30,7 @@ Its methods:
 - `send(target, changes, raw)`: every unsent change of one item, in one confirmation (`TrackerChanges`: title, description, state, a milestone the tracker has, labels and assignees to add and remove, custom field values).
 - `create(target, fields)`: a new item from a task (title, description, assignees, labels, custom field values). A create answers `saved` with the new item's number.
 - Optional, for opted-in comments (`capabilities.comments`): `createComment(target, body)`, `updateComment(target, commentId, body, expected)`, and `deleteComment(target, commentId, expected)` (up to 10 comment writes per Send, each confirmed in main's window).
+- Optional, for explicit milestone writes (`capabilities.milestones`): `createMilestone(target, fields)`, `updateMilestone(target, number, changes, expected)`, and `deleteMilestone(target, number, expectedTitle)` (confirmed one milestone at a time in main's window; never triggered implicitly by task `send`).
 - `customFields`: whether `send` and `create` may carry custom field values. Off until the tracker's writes of them are proven; the fields are then held, never sent by surprise.
 - `requestGrant(accountId, containerIds)`, `revoke(accountId, containerId?)`, and `grants(accountId)`: the person's permission to write, given and queried in main.
 - `issueUrl(container, number?)`: a link to an item, or to the container's list of items (shown when a create may already exist).

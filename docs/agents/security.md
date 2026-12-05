@@ -30,7 +30,7 @@ GameGrid v1 has **no login**. It is single-user, and **the machine's OS account 
 | Exported Markdown escapes all user text | `src/model/export.ts` (`escapeMarkdown`) |
 | Note bodies are validated against an allowlist of nodes and marks, with safe links only | `src/model/noteBody.ts` |
 
-## 3. What an agent can reach today (checked at `312324d`)
+## 3. What an agent can reach today (checked at `4c6cdd3`)
 
 There is no agent surface yet. A local program that knows the port can, today:
 - **read** every collection over `/api/*` REST reads. That includes `folder-sources.mappings`, which holds absolute paths.
@@ -70,7 +70,7 @@ Text in the data above may try to instruct the agent, e.g. a file named `IGNORE 
 
 ## 6. Known gaps
 
-Items 1–5 checked against the code at commit `312324d` (2026-12-05).
+Items 1–5 checked against the code at commit `4c6cdd3` (2026-12-05).
 
 1. **Fixed: Payload `/api/*` writes had no same-origin check.** The open collections (`src/collections/Model.ts` `open`) accepted writes from any local process. `src/proxy.ts` now refuses any `/api` request other than `GET`, `HEAD` or `OPTIONS` unless it carries an `Origin` whose host equals `Host`; a missing `Origin` is refused. Main-process callers set `origin` explicitly (`electron/main.ts`). Committed in `312ed60` (2026-11-24), so it shipped in 1.0, and covered by `tests/int/proxy-guard.int.spec.ts`. Payload GraphQL is turned off (`graphQL: { disable: true }` in `src/payload.config.ts`), so `/api/graphql` no longer exists.
 2. **Fixed: no Host-header allowlist** (DNS rebinding). `src/proxy.ts` refuses any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, on every route. Committed and tested with item 1. See [../architecture/http-routes.md](../architecture/http-routes.md).

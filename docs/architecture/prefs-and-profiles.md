@@ -1,6 +1,6 @@
 # Preferences and profiles
 
-Per-profile preferences (theme, density, motion, file browser, saved views, highlights, panel layout and more): one JSON document on the profile row, parsed by one schema, loaded on the server before first paint and saved from the client. Checked against the code at commit 312324d (2026-12-05).
+Per-profile preferences (theme, density, motion, file browser, saved views, highlights, panel layout and more): one JSON document on the profile row, parsed by one schema, loaded on the server before first paint and saved from the client. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 

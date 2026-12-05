@@ -1,6 +1,6 @@
 # GameGrid concepts, for agents
 
-This is the GameGrid data model as an agent sees it (checked against `main` at commit `312324d`, 2026-12-05). Each record type below is a Payload **collection**, and the collection slug is what the API uses. Sources: `src/collections/*.ts`, `src/audits/collections.ts`, `src/model/*.ts`, and `src/payload-types.ts` for the generated types. Ids are numbers (SQLite), though some fields store them as text.
+This is the GameGrid data model as an agent sees it (checked against `main` at commit `4c6cdd3`, 2026-12-05). Each record type below is a Payload **collection**, and the collection slug is what the API uses. Sources: `src/collections/*.ts`, `src/audits/collections.ts`, `src/model/*.ts`, and `src/payload-types.ts` for the generated types. Ids are numbers (SQLite), though some fields store them as text.
 
 ## The big picture
 
