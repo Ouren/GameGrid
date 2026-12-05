@@ -396,8 +396,9 @@ describe('Sync now reconciles every linked item, at most once per 10 minutes (le
 
     let clock = new Date()
     const gets: string[] = []
+    const singleIssue = new RegExp(`^/repos/${repos[0].fullName}/issues/\\d+$`)
     broker.onRequest = (p) => {
-      if (p.startsWith(`/repos/${repos[0].fullName}/issues/`)) gets.push(p) // single issues only: the list has a query
+      if (singleIssue.test(p)) gets.push(p) // single issues only (exclude list queries, /issues/comments, /issues/:n/events)
     }
     const sched = S.createTaskSyncScheduler({ ...deps, now: () => clock, schedule: () => () => undefined })
     await sched.syncNow(conn.id)
