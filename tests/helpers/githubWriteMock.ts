@@ -74,8 +74,8 @@ export function createWriteGithub() {
     labels: ['bug', 'art'],
     assignees: ['ada', 'bo'],
     milestones: [
-      { number: 3, title: 'Alpha' },
-      { number: 4, title: 'Beta' },
+      { number: 3, title: 'Alpha', description: 'First milestone', due_on: '2026-12-24T23:59:59Z', state: 'open' as 'open' | 'closed' },
+      { number: 4, title: 'Beta', description: null as string | null, due_on: null as string | null, state: 'open' as 'open' | 'closed' },
     ],
     issues: [] as WIssue[],
     comments: [] as WComment[],
@@ -147,8 +147,40 @@ export function createWriteGithub() {
     const rest = r.path.slice(base.length + 1)
     if (r.method === 'GET' && rest === 'labels') return list(repo.labels.map((name) => ({ name })))
     if (r.method === 'GET' && rest === 'assignees') return list(repo.assignees.map((login) => ({ login })))
-    if (r.method === 'GET' && rest === 'milestones') return list(repo.milestones.map((m) => ({ ...m, state: 'open' })))
+    if (r.method === 'GET' && rest === 'milestones') return list(repo.milestones.map((m) => ({ ...m })))
     const sent = r.body ? (JSON.parse(r.body) as Record<string, unknown>) : {}
+    if (r.method === 'POST' && rest === 'milestones') {
+      const nextNum = Math.max(0, ...repo.milestones.map((m) => m.number)) + 1
+      const made = {
+        number: nextNum,
+        title: String(sent.title ?? ''),
+        description: sent.description === undefined ? null : (sent.description as string | null),
+        due_on: sent.due_on === undefined ? null : (sent.due_on as string | null),
+        state: (sent.state === 'closed' ? 'closed' : 'open') as 'open' | 'closed',
+      }
+      repo.milestones.push(made)
+      return json(made, { status: 201 })
+    }
+    const singleMilestone = /^milestones\/(\d+)$/.exec(rest)
+    if (singleMilestone) {
+      const num = Number(singleMilestone[1])
+      const idx = repo.milestones.findIndex((m) => m.number === num)
+      if (idx === -1) return notFound()
+      const ms = repo.milestones[idx]!
+      if (r.method === 'GET') return json({ ...ms })
+      if (r.method === 'PATCH') {
+        if (sent.title !== undefined) ms.title = String(sent.title)
+        if (sent.description !== undefined) ms.description = sent.description as string | null
+        if (sent.due_on !== undefined) ms.due_on = sent.due_on as string | null
+        if (sent.state === 'open' || sent.state === 'closed') ms.state = sent.state
+        return json({ ...ms })
+      }
+      if (r.method === 'DELETE') {
+        repo.milestones.splice(idx, 1)
+        return new Response(null, { status: 204 })
+      }
+      return notFound()
+    }
     if (r.method === 'POST' && rest === 'issues') {
       const made = issue(Math.max(...repo.issues.map((i) => i.number)) + 1, {
         title: sent.title as string,

@@ -3,11 +3,11 @@
  * (src/github/writeOps.ts). Everything GitHub-only lives here: the named ops, `expected` from GitHub's
  * raw values, state_reason, label and login case, and the Markdown a description is sent as. Server only.
  */
-import type { CommentSnapshot, GitHubWriterLike, Held, HeldField, IssueSnapshot, WriteOutcome } from '../../github/writeOps'
+import type { CommentSnapshot, GitHubWriterLike, Held, HeldField, IssueSnapshot, MilestoneSnapshot, WriteOutcome } from '../../github/writeOps'
 import { normalState } from '../../github/writeOps'
 import { docToMarkdown } from '../markdownOut'
 import type { HeldWhy, HybridField } from '../sync/screenTypes'
-import type { CommentOutcome, RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteTarget } from './types'
+import type { CommentOutcome, MilestoneCreateInput, MilestoneExpected, MilestoneOutcome, MilestoneUpdateInput, RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteTarget } from './types'
 
 /** Main's answer in tracker-neutral terms. The page reads the item again after any answer, so values aren't mapped. */
 function outcome(o: WriteOutcome): TrackerOutcome {
@@ -100,6 +100,27 @@ function commentOutcome(o: WriteOutcome, fallbackId?: string): CommentOutcome {
   }
 }
 
+function milestoneOutcome(o: WriteOutcome, fallbackNumber?: number): MilestoneOutcome {
+  switch (o.kind) {
+    case 'sent':
+      return {
+        kind: 'saved',
+        number: o.applied.milestoneNumber ?? fallbackNumber ?? 0,
+        ...(o.applied.milestoneTitle !== undefined ? { title: o.applied.milestoneTitle } : {}),
+        ...(o.applied.milestoneDescription !== undefined ? { description: o.applied.milestoneDescription } : {}),
+        ...(o.applied.milestoneDueOn !== undefined ? { dueOn: o.applied.milestoneDueOn } : {}),
+        ...(o.applied.milestoneState !== undefined ? { state: o.applied.milestoneState } : {}),
+        ...(o.applied.deleted ? { deleted: true } : {}),
+      }
+    case 'conflict':
+      return { kind: 'conflict', current: (o.current ?? {}) as MilestoneExpected }
+    case 'not_sent':
+      return { kind: 'not_sent', reason: o.reason, ...(o.retryAt ? { retryAt: o.retryAt } : {}) }
+    case 'unknown':
+      return { kind: 'unknown', ...(o.current ? { current: o.current as MilestoneSnapshot } : {}) }
+  }
+}
+
 /** `customFields`: whether Issue Field values are sent (main's decision, src/desktop/fieldWrites.ts). Off unless said. */
 export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields?: boolean } = {}): TaskWriter {
   return {
@@ -127,6 +148,34 @@ export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields
       if (!Number.isInteger(cid) || cid < 1) return { kind: 'not_sent', reason: 'invalid' }
       const o = await call(() => w.write({ accountId: target.accountId, op: 'comment.delete', args: { repoId: target.repoId, number: Number(target.number), commentId: cid }, expected: { comment: { body: expectedBody } } }))
       return commentOutcome(o, commentId)
+    },
+    async createMilestone(target, input: MilestoneCreateInput) {
+      const args = {
+        repoId: target.repoId,
+        title: input.title,
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.dueOn !== undefined ? { dueOn: input.dueOn } : {}),
+        ...(input.state !== undefined ? { state: input.state } : {}),
+      }
+      const o = await call(() => w.write({ accountId: target.accountId, op: 'milestone.create', args, expected: null }))
+      return milestoneOutcome(o)
+    },
+    async updateMilestone(target, input: MilestoneUpdateInput, expected: MilestoneExpected) {
+      const args = {
+        repoId: target.repoId,
+        number: input.number,
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.dueOn !== undefined ? { dueOn: input.dueOn } : {}),
+        ...(input.state !== undefined ? { state: input.state } : {}),
+      }
+      const o = await call(() => w.write({ accountId: target.accountId, op: 'milestone.update', args, expected: { milestone: expected } }))
+      return milestoneOutcome(o, input.number)
+    },
+    async deleteMilestone(target, number, expectedTitle) {
+      if (!Number.isInteger(number) || number < 1) return { kind: 'not_sent', reason: 'invalid' }
+      const o = await call(() => w.write({ accountId: target.accountId, op: 'milestone.delete', args: { repoId: target.repoId, number }, expected: { milestone: { title: expectedTitle } } }))
+      return milestoneOutcome(o, number)
     },
     requestGrant: (accountId, repoIds) => w.requestGrant(accountId, repoIds),
     revoke: (accountId, repoId) => w.revoke(accountId, repoId),

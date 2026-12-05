@@ -7,10 +7,14 @@ import type { Payload, PayloadRequest } from 'payload'
 
 import { nameKeyOf } from '../../collections/TaskCollections'
 import { inTransaction } from '../../model/tx'
-import type { RemoteMilestone, TaskProvider } from '../providers/types'
+import { descriptorFor, trackerFor } from '../providers/registry'
+import { describeTracker } from '../providers/tracker'
+import type { RemoteMilestone, TaskProvider, TaskWriter } from '../providers/types'
 import { idOf } from '../validate'
 import { COLLECTIONS, reposOf } from './engine'
 import { assessMilestone, entriesOf, keepMine, keyOf, MILESTONE_FIELDS, nextBase, sourceOf, type MilestoneEntry, type MilestoneField, type MilestoneFieldState, type MilestoneStates } from './milestoneEntries'
+import { getTaskSyncRuntime } from './runtime'
+import { writability } from './writes'
 
 type Doc = Record<string, unknown> & { id: number }
 type Deps = { payload: Payload; provider: TaskProvider; now?: () => Date }
@@ -61,7 +65,7 @@ async function storeList(payload: Payload, req: PayloadRequest, connectionId: nu
   const all = await milestonesOf(payload, project, req)
   const here = (e: MilestoneEntry) => e.connection === conn.id && e.repoId === repoId
   const byNumber = new Map<number, Doc>()
-  for (const m of all) for (const e of entriesOf(m)) if (here(e) && !e.clash) byNumber.set(e.number, m)
+  for (const m of all) for (const e of entriesOf(m)) if (here(e) && !e.clash && !e.unsureCreate) byNumber.set(e.number, m)
   const byTitle = new Map(all.map((m) => [nameKeyOf(String(m.title)), m]))
   const put: Put = async (m, entries, more = {}) => void Object.assign(m, await save(payload, req, m.id, { remote: entries, ...more }))
 
@@ -78,21 +82,21 @@ async function storeList(payload: Payload, req: PayloadRequest, connectionId: nu
     })
     let m = byNumber.get(item.number)
     if (m) {
-      const old = entriesOf(m).find((e) => here(e) && !e.clash && e.number === item.number)!
+      const old = entriesOf(m).find((e) => here(e) && !e.clash && !e.unsureCreate && e.number === item.number)!
       // A rename there: the mirrored issues follow at once, so no task shows as changed by it.
       if (old.title !== item.title)
         await payload.update({ collection: COLLECTIONS.items as never, where: { and: [{ connection: { equals: conn.id } }, { repo: { equals: repo.fullName } }, { milestone: { equals: old.title } }] } as never, data: { milestone: item.title } as never, depth: 0, req })
       await put(m, entriesOf(m).map((e) => (e === old ? fresh(old) : e)))
     } else {
       const named = byTitle.get(nameKeyOf(item.title))
-      if (named && entriesOf(named).some((e) => here(e) && !e.clash && !e.gone)) {
+      if (named && entriesOf(named).some((e) => here(e) && !e.clash && !e.gone && !e.unsureCreate)) {
         // That title is taken here by another of this repository's milestones: told on it, never merged or doubled.
         await put(named, [...entriesOf(named).filter((e) => !(here(e) && e.clash && e.number === item.number)), { ...fresh(), clash: true }])
         continue
       }
       if (named) {
         m = named
-        await put(m, [...entriesOf(m).filter((e) => !(here(e) && (e.gone || e.clash))), fresh()])
+        await put(m, [...entriesOf(m).filter((e) => !(here(e) && (e.gone || e.clash || e.unsureCreate))), fresh()])
       } else {
         const e = fresh()
         m = (await payload.create({ collection: 'milestones', data: { project, ...e.values, remote: [e] } as never, depth: 0, req, overrideAccess: true } as never)) as unknown as Doc
@@ -109,7 +113,9 @@ async function storeList(payload: Payload, req: PayloadRequest, connectionId: nu
   const missing = (e: MilestoneEntry) => list.complete && here(e) && !listed.has(e.number)
   for (const m of all) {
     const was = entriesOf(m)
-    const now = was.filter((e) => !(e.clash && here(e) && (byNumber.has(e.number) || missing(e)))).map((e) => (!e.gone && !e.clash && missing(e) ? { ...e, gone: true as const } : e))
+    const now = was
+      .filter((e) => !(e.clash && here(e) && (byNumber.has(e.number) || missing(e))))
+      .map((e) => (!e.gone && !e.clash && !e.unsureCreate && missing(e) ? { ...e, gone: true as const } : e))
     if (now.length !== was.length || now.some((e, i) => e !== was[i])) await put(m, now)
   }
 }
@@ -157,23 +163,38 @@ export interface MilestoneRemoteView {
   gone: boolean
   /** Other milestones of the same title there, as 'owner/name #n': not merged. */
   clashes: string[]
-  /** Fields that differ: 'local' stays in GameGrid (nothing is sent), 'conflict' is the person's to choose. */
+  /** Fields that differ: 'local' stays in GameGrid until sent, 'conflict' is the person's to choose. */
   fields: Partial<Record<MilestoneField, { state: Exclude<MilestoneFieldState, 'same'>; local: string | null; remote: string | null }>>
+  /** Repositories where a milestone.create returned 'unknown' and waits for user resolution. */
+  unsureCreates?: { repo: string; at: string }[]
 }
 export interface ProjectMilestonesView {
   /** null: the project has no connection, so milestones come from GameGrid only. */
   connection: { id: number; repos: string[] } | null
   milestones: Record<number, MilestoneRemoteView>
+  /** Display name of the project's connected tracker (e.g. 'GitHub'). */
+  trackerName?: string
+  /** True when the connection has two-way edits on and at least one granted repository. */
+  canWrite?: boolean
+  /** Repositories granted for writes on this connection. */
+  grantedRepos?: string[]
 }
 
 const text = (v: unknown) => (typeof v === 'string' && v ? v : null)
 
 /** GET side of the Milestones pages: each milestone's tracker side. No network. */
-export async function projectMilestonesView(payload: Payload, project: number): Promise<ProjectMilestonesView> {
+export async function projectMilestonesView(payload: Payload, project: number, writer?: TaskWriter): Promise<ProjectMilestonesView> {
   const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: project } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
   if (!conn) return { connection: null, milestones: {} }
   const repos = reposOf(conn)
   const nameOf = (id: number) => repos.find((r) => r.repoId === id)?.fullName
+  const kind = typeof conn.provider === 'string' && conn.provider ? conn.provider : 'unknown'
+  const reg = trackerFor(kind)
+  const desc = reg?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
+  const effectiveWriter = writer ?? reg?.writer ?? (getTaskSyncRuntime()?.provider.id === kind ? getTaskSyncRuntime()?.writer : undefined)
+  const can = await writability(effectiveWriter, conn)
+  const grantedRepos = can.edits === 'on' ? can.repos.filter((r) => !r.noGrant).map((r) => r.fullName) : []
+  const canWrite = can.edits === 'on' && grantedRepos.length > 0 && desc.capabilities.milestones && Boolean(effectiveWriter?.createMilestone)
   const all = await milestonesOf(payload, project)
   const byTitle = new Map(all.map((m) => [nameKeyOf(String(m.title)), m]))
   const milestones: Record<number, MilestoneRemoteView> = {}
@@ -189,15 +210,25 @@ export async function projectMilestonesView(payload: Payload, project: number): 
         if (s === 'local' || s === 'conflict') fields[f] = { state: s, local: text(m[f]), remote: text(source.values[f]) }
       }
     }
+    const unsureCreates = mine
+      .filter((e) => e.unsureCreate)
+      .map((e) => ({ repo: nameOf(e.repoId)!, at: e.unsureAt ?? e.readAt }))
     milestones[m.id] = {
       source: source ? { repo: nameOf(source.repoId)!, number: source.number, counts: source.counts, readAt: source.readAt } : null,
-      repos: mine.filter((e) => !e.gone && !e.clash).map((e) => nameOf(e.repoId)!),
-      gone: !source && mine.some((e) => e.gone),
+      repos: mine.filter((e) => !e.gone && !e.clash && !e.unsureCreate).map((e) => nameOf(e.repoId)!),
+      gone: !source && !unsureCreates.length && mine.some((e) => e.gone),
       clashes: mine.filter((e) => e.clash).map((e) => `${nameOf(e.repoId)!} #${e.number}`),
       fields,
+      ...(unsureCreates.length ? { unsureCreates } : {}),
     }
   }
-  return { connection: { id: conn.id, repos: repos.map((r) => r.fullName) }, milestones }
+  return {
+    connection: { id: conn.id, repos: repos.map((r) => r.fullName) },
+    milestones,
+    trackerName: desc.name,
+    canWrite,
+    grantedRepos,
+  }
 }
 
 /** The person's choice where a milestone differs: the source's value, or their own (which stays in GameGrid). No network. */

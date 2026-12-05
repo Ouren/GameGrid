@@ -33,6 +33,7 @@ const ROUTES = [
   '/user/installations',
   '/user/installations/\\d+/repositories',
   `${REPO}(?:/(?:commits|issues|pulls|labels|milestones|assignees))?`,
+  `${REPO}/milestones/\\d+`,
   `${REPO}/issues/comments`,
   `${REPO}/issues/comments/\\d+`,
   `${REPO}/issues/\\d+(?:/(?:comments|events))?`,

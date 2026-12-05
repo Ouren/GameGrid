@@ -18,8 +18,8 @@ import { z } from 'zod'
 
 import { GitHubError } from '../github/types'
 import { cleanOneLine } from '../tasks/remoteText'
-import { envelope, envelopeHash, matchesCommentSnapshot, matchesSnapshot, normalState, parseWriteRequest, updatedFields } from '../github/writeOps'
-import type { Applied, CommentSnapshot, GitHubWriterLike, Held, IssueSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
+import { envelope, envelopeHash, matchesCommentSnapshot, matchesMilestoneSnapshot, matchesSnapshot, normalState, parseWriteRequest, updatedFields, updatedMilestoneFields } from '../github/writeOps'
+import type { Applied, CommentSnapshot, GitHubWriterLike, Held, IssueSnapshot, MilestoneSnapshot, NotSentReason, WriteArgs, WriteOp, WriteOutcome, WriteRequest, WriteState } from '../github/writeOps'
 import { ISSUE_FIELDS_API_VERSION, parseDefs, parseValuesDetailed, planFields } from '../github/issueFields'
 import type { FieldChange, FieldDef, FieldPlan, FieldScalar, FieldSet } from '../github/issueFields'
 import { FETCH_TIMEOUT_MS, MAX_RESPONSE_BYTES, type GithubWriterPort, type WriterSession } from './githubBroker'
@@ -48,8 +48,16 @@ export type ContentCheck = (request: WriteRequest) => Promise<{ ok: true; warnin
 
 /** Until the real checks exist, nothing with text or a label name can be sent. */
 export const refuseAllContent: ContentCheck = async ({ args }) => {
-  const a = args as { title?: unknown; body?: unknown; label?: unknown; labels?: unknown[]; labelsAdd?: unknown[]; labelsRemove?: unknown[]; fields?: { value: unknown }[] }
-  const plain = a.title === undefined && a.body === undefined && a.label === undefined && !a.labels?.length && !a.labelsAdd?.length && !a.labelsRemove?.length && !a.fields?.some((f) => typeof f.value === 'string')
+  const a = args as { title?: unknown; body?: unknown; description?: unknown; label?: unknown; labels?: unknown[]; labelsAdd?: unknown[]; labelsRemove?: unknown[]; fields?: { value: unknown }[] }
+  const plain =
+    a.title === undefined &&
+    a.body === undefined &&
+    (a.description === undefined || a.description === null) &&
+    a.label === undefined &&
+    !a.labels?.length &&
+    !a.labelsAdd?.length &&
+    !a.labelsRemove?.length &&
+    !a.fields?.some((f) => typeof f.value === 'string')
   return plain ? { ok: true, warnings: [] } : { ok: false }
 }
 
@@ -68,10 +76,12 @@ export interface WriteView {
   repo: RepoShown
   op: WriteOp
   args: Record<string, unknown>
-  /** null for a create. */
+  /** null for a create or milestone op. */
   issue: { number: number; title: string; state: 'open' | 'closed' } | null
-  /** The field or comment being replaced/deleted, as GitHub holds it now; null for a create. */
-  current: IssueSnapshot | CommentSnapshot | null
+  /** For milestone.update / milestone.delete: the milestone as GitHub holds it. */
+  milestone?: { number: number; title: string; state: 'open' | 'closed' } | null
+  /** The field, comment, or milestone being replaced/deleted, as GitHub holds it now; null for a create. */
+  current: IssueSnapshot | CommentSnapshot | MilestoneSnapshot | null
   /** An existing issue GameGrid has not written to or created before. */
   newToGameGrid: boolean
   /** Labels the repo doesn't have: the add creates them. */
@@ -162,6 +172,27 @@ interface Route {
 
 const ISSUE = '/repos/{owner}/{repo}/issues/{number}'
 const ISSUE_COMMENT = '/repos/{owner}/{repo}/issues/comments/{commentId}'
+const MILESTONES = '/repos/{owner}/{repo}/milestones'
+const MILESTONE = '/repos/{owner}/{repo}/milestones/{number}'
+
+const toGithubDueOn = (dueOn: string | null | undefined): string | null | undefined =>
+  dueOn === undefined ? undefined : dueOn === null ? null : `${dueOn}T23:59:59Z`
+
+const fromGithubDueOn = (dueOn: string | null | undefined): string | null => {
+  if (typeof dueOn !== 'string' || dueOn.length < 10) return null
+  const day = dueOn.slice(0, 10)
+  const t = Date.parse(`${day}T00:00:00Z`)
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === day ? day : null
+}
+
+const isMilestoneOp = (op: WriteOp): boolean => op === 'milestone.create' || op === 'milestone.update' || op === 'milestone.delete'
+
+const milestoneBody = (a: Args): Record<string, unknown> => ({
+  ...(a.title !== undefined ? { title: a.title } : {}),
+  ...(a.state !== undefined ? { state: a.state } : {}),
+  ...(a.description !== undefined ? { description: a.description ?? '' } : {}),
+  ...(a.dueOn !== undefined ? { due_on: toGithubDueOn(a.dueOn as string | null) } : {}),
+})
 
 const ROUTES: Record<WriteOp, Route> = {
   'issue.create': { method: 'POST', path: '/repos/{owner}/{repo}/issues', body: (a) => ({ title: a.title, body: a.body, labels: a.labels, assignees: a.assignees }) },
@@ -170,6 +201,9 @@ const ROUTES: Record<WriteOp, Route> = {
   'comment.create': { method: 'POST', path: `${ISSUE}/comments`, body: (a) => ({ body: a.body }) },
   'comment.update': { method: 'PATCH', path: ISSUE_COMMENT, body: (a) => ({ body: a.body }) },
   'comment.delete': { method: 'DELETE', path: ISSUE_COMMENT },
+  'milestone.create': { method: 'POST', path: MILESTONES, body: milestoneBody },
+  'milestone.update': { method: 'PATCH', path: MILESTONE, body: milestoneBody },
+  'milestone.delete': { method: 'DELETE', path: MILESTONE },
 }
 
 const argsOf = (req: WriteRequest) => req.args as unknown as Args & { repoId: number; number?: number; commentId?: number }
@@ -305,6 +339,36 @@ const appliedFromComment = (c: Comment, number?: number): Applied => ({
   commentAuthor: c.user?.login ?? '',
   ...(c.created_at ? { commentCreatedAt: c.created_at } : {}),
   ...(c.updated_at ? { commentUpdatedAt: c.updated_at } : {}),
+})
+
+const milestoneSchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  description: z.string().nullable().optional(),
+  due_on: z.string().nullable().optional(),
+  state: z.enum(['open', 'closed']),
+})
+type RemoteMilestoneObj = z.infer<typeof milestoneSchema>
+
+const milestoneSnapshotOf = (m: RemoteMilestoneObj, fields?: readonly (keyof MilestoneSnapshot)[]): MilestoneSnapshot => {
+  const full: MilestoneSnapshot = {
+    title: m.title,
+    description: m.description ?? null,
+    dueOn: fromGithubDueOn(m.due_on),
+    state: m.state,
+  }
+  if (!fields) return full
+  const out: MilestoneSnapshot = {}
+  for (const f of fields) out[f] = full[f] as never
+  return out
+}
+
+const appliedFromMilestone = (m: RemoteMilestoneObj): Applied => ({
+  milestoneNumber: m.number,
+  milestoneTitle: m.title,
+  milestoneDescription: m.description ?? null,
+  milestoneDueOn: fromGithubDueOn(m.due_on),
+  milestoneState: m.state,
 })
 
 const userSchema = z.object({ id: z.number().int(), login: z.string().min(1).max(100) })
@@ -555,6 +619,26 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     return comment.data
   }
 
+  async function readMilestone(accountId: string, token: string, fullName: string, number: number): Promise<RemoteMilestoneObj> {
+    const res = await get(accountId, token, MILESTONE, { ...repoValues(fullName), number })
+    const m = milestoneSchema.safeParse(res.json)
+    if (!m.success || m.data.number !== number) throw readFailure(res.status, 'not-found')
+    return m.data
+  }
+
+  async function findMilestoneByTitle(accountId: string, token: string, fullName: string, title: string): Promise<RemoteMilestoneObj | null> {
+    const want = title.trim().toLowerCase()
+    for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+      const res = await get(accountId, token, MILESTONES, repoValues(fullName), `?state=all&per_page=100&page=${page}`)
+      const items = z.array(milestoneSchema).safeParse(res.json)
+      if (!items.success) return null
+      const found = items.data.find((m) => m.title.trim().toLowerCase() === want)
+      if (found) return found
+      if (items.data.length < 100) break
+    }
+    return null
+  }
+
   /** Whether every wanted name is, exactly, in one of the repo's lists. */
   async function listHas(accountId: string, token: string, fullName: string, list: 'labels' | 'assignees', wantedNames: string[]): Promise<boolean> {
     const missing = new Set(wantedNames)
@@ -701,8 +785,9 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       revokeNow(accountId, a.repoId, 'no-grant')
       throw stop('no-grant')
     }
-    const issue = a.number === undefined ? null : await readIssue(accountId, token, repo.full_name, a.number)
-    let current: IssueSnapshot | CommentSnapshot | null
+    const issue = !isMilestoneOp(op) && a.number !== undefined ? await readIssue(accountId, token, repo.full_name, a.number) : null
+    let milestone: RemoteMilestoneObj | null = null
+    let current: IssueSnapshot | CommentSnapshot | MilestoneSnapshot | null
     let milestoneTitle: string | undefined
     // Issue Field values: main reads the owner's definitions and the issue's values, and checks every id, option and kind.
     let plan: FieldPlan | undefined
@@ -728,8 +813,25 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       const commentSnap: CommentSnapshot = { body: comment.body ?? '' }
       current = commentSnap
       if (!matchesCommentSnapshot((req.expected as { comment: CommentSnapshot }).comment, commentSnap)) throw new Stop({ kind: 'conflict', current: commentSnap })
+    } else if (op === 'milestone.update') {
+      const u = req.args as WriteArgs<'milestone.update'>
+      milestone = await readMilestone(accountId, token, repo.full_name, u.number)
+      const fields = updatedMilestoneFields(u)
+      const mSnap = milestoneSnapshotOf(milestone, fields)
+      current = mSnap
+      if (!matchesMilestoneSnapshot(fields, (req.expected as { milestone: MilestoneSnapshot }).milestone, mSnap)) {
+        throw new Stop({ kind: 'conflict', current: mSnap })
+      }
+    } else if (op === 'milestone.delete') {
+      const d = req.args as WriteArgs<'milestone.delete'>
+      milestone = await readMilestone(accountId, token, repo.full_name, d.number)
+      const mSnap = milestoneSnapshotOf(milestone)
+      current = mSnap
+      if (!matchesMilestoneSnapshot(['title'], (req.expected as { milestone: MilestoneSnapshot }).milestone, mSnap)) {
+        throw new Stop({ kind: 'conflict', current: mSnap })
+      }
     } else {
-      current = null // a create writes no existing field or comment (the parser already requires expected null)
+      current = null // a create writes no existing field, comment, or milestone (the parser already requires expected null)
     }
     const people = op === 'issue.create' ? (a.assignees as string[]) : op === 'issue.update' ? (a.assigneesAdd as string[]) : []
     if (people.length && !(await listHas(accountId, token, repo.full_name, 'assignees', people))) throw stop('invalid')
@@ -742,7 +844,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       throw stop('nothing')
     }
     if (!auth.session.sameSignIn()) throw stop('signed-out')
-    return { repo, issue, current, newLabels, milestoneTitle, plan }
+    return { repo, issue, milestone, current, newLabels, milestoneTitle, plan }
   }
 
   // ---------------------------------------------------------------- the window
@@ -785,7 +887,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       time: new Date(now()).toISOString(),
       op: req.op,
       repoId: a.repoId,
-      number: a.number ?? applied?.number ?? null,
+      number: a.number ?? applied?.number ?? applied?.milestoneNumber ?? null,
       accountUserId: userId,
       argsHash: envelopeHash(req, { apiBase, accountUserId: userId }),
       status,
@@ -808,10 +910,20 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     })
   }
 
-  /** Main's read of the field or comment after an answer was lost, if it can make one. */
+  /** Main's read of the field, comment, or milestone after an answer was lost, if it can make one. */
   async function afterLost(req: WriteRequest, auth: Auth, fullName: string): Promise<WriteOutcome> {
-    const { number, commentId } = argsOf(req)
+    const a = argsOf(req)
+    const { number, commentId } = a
     try {
+      if (req.op === 'milestone.create' && auth.session.sameSignIn()) {
+        const found = await findMilestoneByTitle(req.accountId, auth.session.accessToken, fullName, String(a.title ?? ''))
+        if (found) return { kind: 'unknown', current: milestoneSnapshotOf(found) }
+        return { kind: 'unknown' }
+      }
+      if ((req.op === 'milestone.update' || req.op === 'milestone.delete') && number !== undefined && auth.session.sameSignIn()) {
+        const m = await readMilestone(req.accountId, auth.session.accessToken, fullName, number)
+        return { kind: 'unknown', current: milestoneSnapshotOf(m) }
+      }
       if ((req.op === 'comment.update' || req.op === 'comment.delete') && commentId !== undefined && auth.session.sameSignIn()) {
         const c = await readComment(req.accountId, auth.session.accessToken, fullName, commentId)
         return { kind: 'unknown', current: { body: c.body ?? '' } }
@@ -830,6 +942,20 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   /** What GitHub holds after a 2xx. Never turns a sent write into anything else. */
   async function readBack(req: WriteRequest, auth: Auth, fullName: string, text: string | undefined): Promise<Applied> {
     const a = argsOf(req)
+    if (req.op === 'milestone.delete') {
+      return { milestoneNumber: a.number, deleted: true }
+    }
+    if (req.op === 'milestone.create' || req.op === 'milestone.update') {
+      const parsed = milestoneSchema.safeParse(parseJson(text))
+      const num = a.number ?? (parsed.success ? parsed.data.number : undefined)
+      if (num === undefined) return { unverified: true }
+      try {
+        if (auth.session.sameSignIn()) return appliedFromMilestone(await readMilestone(req.accountId, auth.session.accessToken, fullName, num))
+      } catch {
+        // fall back to the write's own answer
+      }
+      return parsed.success && parsed.data.number === num ? { ...appliedFromMilestone(parsed.data), unverified: true } : { milestoneNumber: num, unverified: true }
+    }
     if (req.op === 'comment.delete') {
       return { number: a.number, commentId: a.commentId, deleted: true }
     }
@@ -859,6 +985,12 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   async function classify(req: WriteRequest, auth: Auth, fullName: string): Promise<WriteOutcome> {
     const { number, commentId } = argsOf(req)
     try {
+      if (isMilestoneOp(req.op)) {
+        if ((req.op === 'milestone.update' || req.op === 'milestone.delete') && number !== undefined && auth.session.sameSignIn()) {
+          await readMilestone(req.accountId, auth.session.accessToken, fullName, number)
+        }
+        return notSent('no-permission')
+      }
       if (number !== undefined && auth.session.sameSignIn()) {
         const issue = await readIssue(req.accountId, auth.session.accessToken, fullName, number)
         if (issue.locked) return notSent('locked')
@@ -873,7 +1005,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   }
 
   /** The status decides once headers are in. */
-  async function answered(req: WriteRequest, auth: Auth, fullName: string, before: IssueSnapshot | CommentSnapshot | null, res: { status: number; headers: Headers; text: string | undefined }): Promise<WriteOutcome> {
+  async function answered(req: WriteRequest, auth: Auth, fullName: string, before: IssueSnapshot | CommentSnapshot | MilestoneSnapshot | null, res: { status: number; headers: Headers; text: string | undefined }): Promise<WriteOutcome> {
     const { status } = res
     if (status >= 200 && status < 300) return { kind: 'sent', applied: await readBack(req, auth, fullName, res.text), before }
     if (status >= 300 && status < 400) return notSent('moved')
@@ -1071,7 +1203,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     if (checked.ok !== true) return notSent('invalid')
 
     const view = await signedIn(job, async (auth): Promise<WriteView> => {
-      const { repo, issue, current, newLabels, milestoneTitle, plan } = await look(job, req, auth)
+      const { repo, issue, milestone, current, newLabels, milestoneTitle, plan } = await look(job, req, auth)
       const res = await get(accountId, auth.session.accessToken, '/user')
       const user = userSchema.safeParse(res.json)
       if (!user.success) throw readFailure(res.status)
@@ -1084,6 +1216,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         op,
         args: structuredClone(a),
         issue: issue && { number: issue.number, title: issue.title, state: issue.state },
+        ...(milestone ? { milestone: { number: milestone.number, title: milestone.title, state: milestone.state } } : {}),
         current,
         newLabels,
         ...(milestoneTitle !== undefined ? { milestoneTitle } : {}),

@@ -24,6 +24,10 @@ export interface MilestoneEntry {
   gone?: true
   /** Another of the tracker's milestones in that repository now has this title: told, never merged. */
   clash?: true
+  /** A milestone.create returned 'unknown' (lost answer): never auto-resent until resolved. */
+  unsureCreate?: true
+  /** ISO timestamp when an unsure create was recorded. */
+  unsureAt?: string
 }
 
 /** A key no value has: a side that counts as changed until the two agree. */
@@ -32,7 +36,7 @@ export type MilestoneFieldState = 'same' | 'local' | 'conflict'
 export type MilestoneStates = Record<MilestoneField, MilestoneFieldState | 'take'>
 
 export const entriesOf = (m: Doc | undefined): MilestoneEntry[] => (Array.isArray(m?.remote) ? (m.remote as MilestoneEntry[]) : [])
-export const usable = (e: MilestoneEntry) => !e.gone && !e.clash
+export const usable = (e: MilestoneEntry) => !e.gone && !e.clash && !e.unsureCreate
 /** The entry of a milestone in one repository, when the tracker still has it. */
 export const entryIn = (m: Doc | undefined, connection: number, repoId: number | undefined): MilestoneEntry | undefined =>
   entriesOf(m).find((e) => e.connection === connection && e.repoId === repoId && usable(e))
