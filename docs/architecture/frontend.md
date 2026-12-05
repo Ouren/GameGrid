@@ -1,6 +1,6 @@
 # Frontend: pages, shell and client state
 
-The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 6ddfdc1 (2026-12-05).
+The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 09c9c73 (2026-12-05).
 
 ## Main files and entry points
 
@@ -27,12 +27,12 @@ All pages are server components with `dynamic = 'force-dynamic'`. Nav order come
 | Route | Page file | Main pieces |
 |---|---|---|
 | `/` Overview | `page.tsx` | Per-source counts by class (Payload `count`), `RuntimeStatus`, `HealthSummary` (audits), `MyTasksCard`, `OverviewRefresh` (refreshes when scans or audits change) |
-| `/sources` | `sources/page.tsx` | Folder list, `AddSourceForm` (POST `/api/folder-sources`), `SourceProject`, `RuntimeStatus` with Rescan and the `SourceLinked` badge, `GitRepos`, `GithubSignInState` |
+| `/sources` | `sources/page.tsx` | Folder list, `AddSourceForm` (POST `/api/folder-sources`), `SourceProject` (with `Unassigned` option and badge), `RemoveSourceButton` (inline-confirmed dry-run counts + safe DB removal via `/runtime/folder-sources/:id`), `RuntimeStatus` with Rescan and the `SourceLinked` badge, `GitRepos`, `GithubSignInState` |
 | `/files` | `files/page.tsx` | `FileBrowser`: virtualized list (`@tanstack/react-virtual`) in a flex layout, header-sorted columns including Modified, view-level `groupSpriteSets` (`src/lib/spriteSets.ts` + `SpriteSetFlipbook.tsx`), `FilterBar`, `FolderTree` (with honest retry), `SavedViews` (carries Refresh), `SelectionBar` (Create asset, Add version, Link to task, Compare); data from `browserActions.tsx` |
 | `/files/[id]` | `files/[id]/page.tsx` | `FileTabs` (preview and change history), `PreviewWithPrefs`, `TaskList` & `FileTaskLink` (`TaskPicker`) at top of side pane, `TagEditor`, `NamingSection`, `LinkedFiles`, `OpenReveal`, `QuakeFactsCard`, `GodotFactsCard`, `GameMakerCard`, `UnrealFactsCard` (raw analyzer JSON folded under Technical details), `UsesPanel` and `UsedByPanel` (`ReferencePanels`), Quake links, `FocusReporter` |
 | `/files/[id]/used-by` | `files/[id]/used-by/route.ts` (GET `?after=&limit=`, handler in `src/preview/usedBy.ts`) | `UsedByMore`: the next page of the Used by list |
-| `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NoteThread`, `TaskList` |
-| `/versions`, `/versions/[id]` | `versions/...` | Version list with `ExportSummary`; detail with `ReviewPanel`, `PublishPanel`, `VersionFiles`, `NoteThread` |
+| `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NewVersionForm` (`+ New version` inline file quick-pick and search via `addVersionToAsset` / `searchFilesToAdd`), `NoteThread`, `TaskList` |
+| `/versions`, `/versions/[id]` | `versions/...` | Version list with `ExportSummary`; detail with `VersionPreview` (inline `PreviewWithPrefs`, multi-file switcher and 1-click inline `CompareWithPrefs` toggle against `v(n-1)`), `ReviewPanel`, `PublishPanel`, `VersionFiles`, `NoteThread` |
 | `/compare` | `compare/page.tsx` | Two previews (`CompareWithPrefs`) and a metadata diff (`metadataDiff.ts`) |
 | `/tasks`, `/tasks/mine`, `/tasks/[id]` | `tasks/...` | `TasksWorkspace` (`NewTask` online-first create default + `RepoLabelPicker` + `TaskBrowser` list/board with `SyncBadge` Tracker column and quick filters, inline status/assignee edits, state in the URL), `TaskDetail` with `TrackerCard` (PR state/review/checks, `waitingUntil`, `queuedResend`), `RepoLabelPicker`, `SendDock` (`src/components/tasks/sync/`), and `ReplacedDescription` |
 | `/milestones`, `/milestones/[id]` | `milestones/...` | Milestone table and progress (`MilestoneProgress`, `TaskMiniList`) |
@@ -72,7 +72,7 @@ The Payload admin (`/admin`) is in the `(payload)` group, not in the nav.
 ## How it is tested
 
 - E2E suites (`tests/e2e/areas.json` `suites`): `shell` (`layout`, `shell-keys`, `ux`), `files` (`browse-extras`, `naming-audits`, `overview-counts`, `samples`), `viewer` (`preview`, `quake-*`, `render-idle`, `viewport`), `tasks` (`git`, `git-root`, `github-signin`, `review`, `tasks-github`, `tasks-t1`), `settings` (`quake-palette`, `third-party-notices`), `smoke` (`top5`, `v1-complete`).
-- Unit and integration: `tests/int/ui-*.int.spec.ts` (forms, GitHub, naming, Quake facts, review fixes including the 1280 px breakpoint and modal pause, tasks, task panel, notices, top-5, app version), `tests/int/prefs.int.spec.ts`, `tests/int/prefs-save-queue.int.spec.ts`, `tests/int/prefs-flush-registry.int.spec.ts`, `tests/int/filter-state.int.spec.ts`, `tests/int/saved-views-menu.int.spec.ts`, `tests/int/overview-signature.int.spec.ts`, `tests/int/profiles.int.spec.ts`.
+- Unit and integration: `tests/int/ui-*.int.spec.ts` (forms, GitHub, naming, new version, Quake facts, review fixes including the 1280 px breakpoint and modal pause, source actions, tasks, task panel, tracker card, version preview, notices, top-5, app version), `tests/int/prefs.int.spec.ts`, `tests/int/prefs-save-queue.int.spec.ts`, `tests/int/prefs-flush-registry.int.spec.ts`, `tests/int/filter-state.int.spec.ts`, `tests/int/saved-views-menu.int.spec.ts`, `tests/int/overview-signature.int.spec.ts`, `tests/int/profiles.int.spec.ts`.
 
 ## Known gaps
 
