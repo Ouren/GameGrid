@@ -25,12 +25,15 @@ import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { QuakeLinks } from '@/components/preview/quake/QuakeLinks'
 import { QuakeLinksLoader } from '@/components/preview/quake/QuakeLinksLoader'
 import { linksRevision } from '@/preview/quakeLinks'
+import '@/analysis/unrealKinds'
 import { GodotFactsCard } from '@/components/app/GodotFactsCard'
 import { godotFacts } from '@/components/app/godotFactsView'
 import { SIDECAR_KINDS } from '@/components/app/godotReferenceKinds'
 import { UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
 import { quakeFacts } from '@/components/app/quakeFactsView'
+import { UnrealFactsCard } from '@/components/app/UnrealFactsCard'
+import { unrealFacts, unrealSubtypeAndKind } from '@/components/app/unrealFactsView'
 import { effectiveTags, versionsForFile } from '@/model'
 import { describeGameMakerView } from '@/model/gamemakerView'
 import { USES_LIMIT, usedBy, usesOf } from '@/model/references'
@@ -82,8 +85,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     ? (await payload.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: sidecarId } }, { analyzer: { equals: 'godot-sidecar' } }] }, limit: 1, pagination: false, depth: 0 })).docs[0]
     : undefined
   const importFacts = importRow && !importRow.error ? godotFacts('godot-sidecar', importRow.data) : null
-  // Used by is shown when something refers to the file, or when the file is itself a Godot file (so "nothing refers to it" can be said).
-  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker')
+  // Used by is shown when something refers to the file, or when the file is itself an engine file that emits references (so "nothing refers to it" can be said).
+  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker' || m.analyzer === 'unreal')
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
   const namingRow = metadata.docs.find((m) => m.analyzer === 'naming')
@@ -92,6 +95,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const analysis = metadata.docs.filter((m) => m !== linksRow && m !== namingRow)
   const godotRow = analysis.find((m) => m.analyzer === 'godot' && !m.error)?.data as Record<string, unknown> | undefined
   const godotShaderRow = analysis.find((m) => m.analyzer === 'godot-shader' && !m.error)?.data as Record<string, unknown> | undefined
+  const unrealRow = analysis.find((m) => m.analyzer === 'unreal' && !m.error)?.data
+  const unrealMeta = unrealSubtypeAndKind(unrealRow)
   const subtypeLabel =
     typeof godotRow?.resourceType === 'string' && godotRow.resourceType
       ? godotRow.resourceType.slice(0, 64)
@@ -99,13 +104,13 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         ? `${godotShaderRow.shaderType} shader`
         : godotShaderRow?.isInclude === true
           ? 'shader include'
-          : null
+          : unrealMeta.subtypeLabel
   const kindHint: FileKind | undefined =
     godotShaderRow
       ? 'shader'
       : godotRow && (/(?:Material(2D|3D)?|VisualShader)$/.test(String(godotRow.resourceType ?? '')) || godotRow.material !== undefined)
         ? 'material'
-        : undefined
+        : unrealMeta.kindHint
   const gmRow = analysis.find((m) => m.analyzer === 'gamemaker' && !m.error)
   const gmView = gmRow ? describeGameMakerView(file.relPath, gmRow.data) : null
   const isStale = tags.some((t) => t.name === STALE_TAG)
@@ -212,7 +217,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
             {analysis.map((m) => {
               const qFacts = m.error ? null : quakeFacts(m.analyzer, m.data)
               const gFacts = m.error || qFacts ? null : godotFacts(m.analyzer, m.data)
-              const facts = qFacts ?? gFacts
+              const uFacts = m.error || qFacts || gFacts ? null : unrealFacts(m.analyzer, m.data)
+              const facts = qFacts ?? gFacts ?? uFacts
               const stored = (
                 <Code block aria-label={`${m.analyzer} metadata`}>
                   {JSON.stringify(m.data ?? {}, null, 2)}
@@ -222,7 +228,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                 <div key={m.id} data-testid="metadata-block">
                   {facts ? (
                     <>
-                      {qFacts ? <QuakeFactsCard facts={qFacts} /> : <GodotFactsCard facts={gFacts!} />}
+                      {qFacts ? <QuakeFactsCard facts={qFacts} /> : gFacts ? <GodotFactsCard facts={gFacts} /> : <UnrealFactsCard facts={uFacts!} />}
                       <details data-testid="technical-details">
                         <summary>Technical details</summary>
                         {stored}

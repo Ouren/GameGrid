@@ -198,8 +198,8 @@ describe.skipIf(!REAL)('real Unreal project (read-only)', () => {
 
       assertUnchanged(guardRoot, before)
 
-      // Gate: .umap gets no row, and every .uasset ends as a row (a result or a recorded error).
-      expect(umapRows.length).toBe(0)
+      // Gate: every .uasset and .umap ends as a row (a result or a recorded error).
+      expect(umapRows.length).toBe(umaps.length)
       expect(noRow).toBe(0)
     },
     TIMEOUT,

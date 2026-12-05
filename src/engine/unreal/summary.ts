@@ -1,10 +1,10 @@
-// Unreal 5 .uasset package-summary reader (runbook step 6, contract docs/contracts/step-6-engine.md section 4).
+// Unreal 5 .uasset / .umap package-summary reader (runbook step 6, contract docs/contracts/step-6-engine.md section 4).
 //
-// Reads only the header region at the start of a .uasset: the package file summary (up through
-// ThumbnailTableOffset), the name map, the import table and the export table. Property bodies (.uexp)
-// are never read. The input is untrusted: every offset, count and FString length is checked against
-// the bytes, no loop is longer than the bytes allow, and bad input throws EngineParseError and
-// nothing else.
+// Reads only the header region at the start of a .uasset or .umap: the package file summary (up
+// through ThumbnailTableOffset), the name map, the import table, the soft package reference list
+// (when inside the header), and the export table. Property bodies (.uexp) are never read. The input
+// is untrusted: every offset, count and FString length is checked against the bytes, no loop is
+// longer than the bytes allow, and bad input throws EngineParseError and nothing else.
 //
 // Layout reference: the public FPackageFileSummary / FObjectImport / FObjectExport serialization as
 // documented by UAssetAPI (https://github.com/atenfyr/UAssetAPI, MIT license). No code is copied.
@@ -36,6 +36,7 @@ export const SUPPORTED_UE5_MAX = 1018
 // Per-version gates following UAssetAPI (MIT) ObjectVersion / ObjectVersionUE5 layout.
 const UE4_ADDED_SEARCHABLE_NAMES = 510
 const UE4_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID = 516
+const UE4_ADDED_SOFT_OBJECT_PATH_FNAME = 518 // SoftPackageReferences stored as FName[] (8 B each)
 const UE4_NON_OUTER_PACKAGE_IMPORT = 520
 const UE5_OPTIONAL_RESOURCES = 1003 // import bImportOptional; export bGeneratePublicHash
 const UE5_REMOVE_OBJECT_EXPORT_PACKAGE_GUID = 1005
@@ -50,6 +51,8 @@ const MAX_FSTRING = 4096
 const MAX_CLASS_NAME = 256
 const MAX_CLASSES = 100
 const MAX_TEXTURE_REFS = 200
+const MAX_PACKAGE_REFS = 2000
+const MAX_DECLARED_HEADER_BYTES = 512 * 1024 * 1024
 const INT32_MIN = -2147483648
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
@@ -60,6 +63,15 @@ function sanitizeText(s: string, maxLen: number): string {
 }
 
 export type UassetUnsupportedReason = 'unversioned' | 'legacy-ue4' | 'unknown-version'
+
+export interface UnrealPackageRef {
+  /** Package path as stored in the header (e.g. "/Game/Materials/M_Rock", "/MyPlugin/Props/SM_Crate"). */
+  packagePath: string
+  /** Primary imported object class in that package (e.g. "Material", "Texture2D", "World"), or null for bare/soft refs. */
+  className: string | null
+  /** True when read from SoftPackageReferences rather than the hard ImportTable. */
+  soft: boolean
+}
 
 export interface UassetSummaryUnsupported {
   supported: false
@@ -80,7 +92,7 @@ export interface UassetSummarySupported {
   names: number
   imports: number
   exports: number
-  /** Class of the main asset ("StaticMesh", "Material", ...), or null when it could not be determined. */
+  /** Class of the main asset ("StaticMesh", "Material", "World", ...), or null when it could not be determined. */
   assetClass: string | null
   /** Object name of the main asset export (e.g. "SM_Crate"), or null when it could not be determined. */
   assetName: string | null
@@ -88,8 +100,20 @@ export interface UassetSummarySupported {
   importClasses: string[]
   /** Unique package paths of imported textures, sorted (useful for materials and instances), max 200. */
   textureRefs: string[]
+  /** Non-engine package references from ImportTable and SoftPackageReferences, sorted (max 2000). */
+  packageRefs: UnrealPackageRef[]
   /** Absolute byte offset of the embedded FThumbnailTable, or null when absent. */
   thumbnailTableOffset: number | null
+  /** True when PKG_CONTAINS_MAP is set or the main asset class is World. */
+  isMap: boolean
+  /** True when WorldPartition appears in imports or exports (UE5 OFPA map). */
+  hasWorldPartition: boolean
+  /** For maps with a readable PersistentLevel export, the count of direct exports in it; otherwise null. */
+  actorCount: number | null
+  /** For maps with a readable PersistentLevel export, actor class -> count (top LIMITS.storedKeys). */
+  actorClasses: Record<string, number>
+  /** True when totalHeaderSize exceeded the 8 MiB header cap and tables past the cap were not read. */
+  headerTruncated?: true
 }
 export type UassetSummary = UassetSummaryUnsupported | UassetSummarySupported
 
@@ -178,12 +202,39 @@ export function exportStride(ue5: number): number {
   return exportLayout(ue5).stride
 }
 
-function checkCount(r: Reader, count: number, limit: number, minEntry: number, what: string): void {
+function checkCount(r: Reader, count: number, limit: number, minEntry: number, what: string, maxBytes = r.bytes.byteLength): void {
   if (!Number.isInteger(count) || count < 0 || count > limit) r.fail(`${what} count out of range`)
-  if (count * minEntry > r.bytes.byteLength) r.fail(`${what} count larger than the header`)
+  if (count * minEntry > maxBytes) r.fail(`${what} count larger than the header`)
+}
+
+const IGNORED_MOUNTS = new Set(['script', 'engine', 'memory', 'temp', 'transient', 'extraroot'])
+
+function isUserPackagePath(pkg: string): boolean {
+  if (!pkg.startsWith('/')) return false
+  const slash = pkg.indexOf('/', 1)
+  if (slash <= 1 || slash >= pkg.length - 1) return false
+  const mount = pkg.slice(1, slash).toLowerCase()
+  return !IGNORED_MOUNTS.has(mount)
+}
+
+/** Preference rank when a single imported package contains multiple imported objects. */
+function classRank(cls: string | null): number {
+  if (!cls) return 0
+  if (cls === 'World') return 10
+  if (cls === 'StaticMesh' || cls === 'SkeletalMesh' || cls === 'Skeleton' || cls === 'PhysicsAsset') return 9
+  if (cls.startsWith('Material')) return 8
+  if (cls.startsWith('Texture')) return 7
+  if (cls.startsWith('Anim') || cls.startsWith('BlendSpace') || cls.startsWith('AimOffset') || cls === 'PoseAsset' || cls.startsWith('ControlRig')) return 6
+  if (cls.startsWith('Sound') || cls.startsWith('MetaSound')) return 6
+  if (cls.startsWith('Niagara')) return 6
+  if (cls === 'Blueprint' || cls === 'WidgetBlueprint' || cls === 'AnimBlueprint' || cls === 'LevelScriptBlueprint') return 5
+  if (cls === 'BlueprintGeneratedClass' || cls.endsWith('_C')) return 4
+  if (cls === 'Package' || cls === 'Class') return 1
+  return 2
 }
 
 export function readUassetSummary(input: Uint8Array): UassetSummary {
+  const hitHeaderCap = input.byteLength >= LIMITS.unrealHeaderBytes
   const bytes = input.byteLength > LIMITS.unrealHeaderBytes ? input.subarray(0, LIMITS.unrealHeaderBytes) : input
   const r = new Reader(bytes)
   if (bytes.byteLength < 4) r.fail('file too short', 0)
@@ -249,7 +300,8 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
   const dependsOffset = r.i32() // table right after the exports (or after Verse cells); used to cross-check export size
   // SoftPackageReferencesCount/Offset, optional SearchableNamesOffset (UE4 >= 510), and ThumbnailTableOffset
   // immediately follow DependsOffset and precede the volatile UE 5.4+ summary fields.
-  r.skip(8) // SoftPackageReferencesCount, SoftPackageReferencesOffset
+  const softPackageRefsCount = r.i32()
+  const softPackageRefsOffset = r.i32()
   if (ue4 >= UE4_ADDED_SEARCHABLE_NAMES) r.skip(4) // SearchableNamesOffset
   const rawThumbOffset = r.i32()
   const thumbnailTableOffset = rawThumbOffset > 0 ? rawThumbOffset : null
@@ -257,6 +309,39 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
   // Tables must lie after the summary and inside the declared header.
   const summaryEnd = r.pos
   if (totalHeaderSize < summaryEnd) r.fail('total header size is smaller than the summary', summaryEnd)
+
+  // Huge non-OFPA maps can legitimately have headers larger than our 8 MiB read cap: degrade cleanly
+  // to summary-only metadata (keeping counts and thumbnailTableOffset) instead of failing the file.
+  if (hitHeaderCap && totalHeaderSize > bytes.byteLength && totalHeaderSize <= MAX_DECLARED_HEADER_BYTES) {
+    checkCount(r, nameCount, LIMITS.unrealNames, 6, 'name', totalHeaderSize)
+    checkCount(r, importCount, LIMITS.unrealImports, 28, 'import', totalHeaderSize)
+    checkCount(r, exportCount, LIMITS.unrealExports, 40, 'export', totalHeaderSize)
+    return {
+      supported: true,
+      legacyVersion: legacy,
+      fileVersionUE4: ue4,
+      fileVersionUE5: ue5,
+      licenseeVersion: licensee,
+      totalHeaderSize,
+      packageName,
+      packageFlags,
+      names: nameCount,
+      imports: importCount,
+      exports: exportCount,
+      assetClass: null,
+      assetName: null,
+      importClasses: [],
+      textureRefs: [],
+      packageRefs: [],
+      thumbnailTableOffset,
+      isMap: (packageFlags & PKG_CONTAINS_MAP) !== 0,
+      hasWorldPartition: false,
+      actorCount: null,
+      actorClasses: {},
+      headerTruncated: true,
+    }
+  }
+
   const seekTable = (offset: number, what: string) => {
     if (!Number.isInteger(offset) || offset < summaryEnd || offset > totalHeaderSize) r.fail(`${what} offset outside the header`, offset)
     r.seek(offset)
@@ -301,7 +386,22 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
 
   const classSet = new Set<string>()
   const textureRefSet = new Set<string>()
+  const hardPkgBest = new Map<string, string | null>()
+  let hasWorldPartition = false
+
+  const outerPackageOf = (startOuter: number): string | null => {
+    let cur = startOuter
+    for (let steps = 0; steps < 8 && cur < 0 && cur > INT32_MIN; steps++) {
+      const imp = imports[-cur - 1]
+      if (!imp) return null
+      if (imp.className === 'Package' && imp.objectName.startsWith('/')) return imp.objectName
+      cur = imp.outer
+    }
+    return null
+  }
+
   for (const imp of imports) {
+    if (imp.objectName === 'WorldPartition' || imp.className === 'WorldPartition') hasWorldPartition = true
     if (imp.className === 'Class' && imp.objectName !== '' && imp.objectName !== 'Package') {
       const clean = sanitizeText(imp.objectName, MAX_CLASS_NAME)
       if (clean) classSet.add(clean)
@@ -313,45 +413,126 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
         if (clean) textureRefSet.add(clean)
       }
     }
+    if (imp.className === 'Package' && imp.outer === 0 && isUserPackagePath(imp.objectName)) {
+      const cleanPkg = sanitizeText(imp.objectName, MAX_FSTRING)
+      if (cleanPkg && !hardPkgBest.has(cleanPkg)) hardPkgBest.set(cleanPkg, null)
+    } else if (imp.outer < 0 && imp.outer > INT32_MIN) {
+      const rawPkg = outerPackageOf(imp.outer)
+      if (rawPkg && isUserPackagePath(rawPkg)) {
+        const cleanPkg = sanitizeText(rawPkg, MAX_FSTRING)
+        const cleanCls = sanitizeText(imp.className, MAX_CLASS_NAME) || null
+        if (cleanPkg) {
+          const prev = hardPkgBest.get(cleanPkg) ?? null
+          if (!hardPkgBest.has(cleanPkg) || classRank(cleanCls) > classRank(prev)) {
+            hardPkgBest.set(cleanPkg, cleanCls)
+          }
+        }
+      }
+    }
   }
   const importClasses = [...classSet].sort().slice(0, MAX_CLASSES)
   const textureRefs = [...textureRefSet].sort().slice(0, MAX_TEXTURE_REFS)
 
-  // Main asset class & name, from the export table only (never guessed from the imports): the export
-  // flagged bIsAsset, else the first export whose outer is the package. A negative ClassIndex names
-  // an import, a positive one names another export (e.g. "BP_X_C"). If the table does not fit in the
-  // header, or the index does not resolve, the class stays null.
+  // Optional SoftPackageReferences table (TArray<FName> for UE4 >= 518) when valid and inside the header.
+  const softPkgSet = new Set<string>()
+  if (
+    ue4 >= UE4_ADDED_SOFT_OBJECT_PATH_FNAME &&
+    softPackageRefsCount > 0 &&
+    softPackageRefsCount <= LIMITS.unrealImports &&
+    softPackageRefsOffset >= summaryEnd &&
+    softPackageRefsOffset <= totalHeaderSize &&
+    softPackageRefsOffset + softPackageRefsCount * 8 <= bytes.byteLength &&
+    softPackageRefsOffset + softPackageRefsCount * 8 <= totalHeaderSize
+  ) {
+    r.seek(softPackageRefsOffset)
+    for (let i = 0; i < softPackageRefsCount; i++) {
+      const raw = fnameAt(r.i32(), r.i32())
+      if (raw && isUserPackagePath(raw)) {
+        const clean = sanitizeText(raw, MAX_FSTRING)
+        if (clean) softPkgSet.add(clean)
+      }
+    }
+  }
+
+  const packageRefs: UnrealPackageRef[] = []
+  for (const pkg of [...hardPkgBest.keys()].sort()) {
+    if (packageRefs.length >= MAX_PACKAGE_REFS) break
+    packageRefs.push({ packagePath: pkg, className: hardPkgBest.get(pkg) ?? null, soft: false })
+  }
+  for (const pkg of [...softPkgSet].sort()) {
+    if (packageRefs.length >= MAX_PACKAGE_REFS) break
+    if (!hardPkgBest.has(pkg)) packageRefs.push({ packagePath: pkg, className: null, soft: true })
+  }
+
+  // Main asset class & name, plus PersistentLevel actor breakdown for maps, from the export table only.
+  // A negative ClassIndex names an import, a positive one names another export (e.g. "BP_X_C").
   let assetClass: string | null = null
   let assetName: string | null = null
+  let isMap = (packageFlags & PKG_CONTAINS_MAP) !== 0
+  let actorCount: number | null = null
+  const actorClasses: Record<string, number> = {}
   const { stride, isAssetAt } = exportLayout(ue5)
   if (exportCount > 0) {
     seekTable(exportOffset, 'export table')
-    // When the depends table (or Verse cell export table) follows the exports, the distance to it must
-    // equal exportCount * stride; if not, the version's export layout is not the one we know.
     const nextTable = ue5 >= UE5_VERSE_CELLS && cellExportCount > 0 && cellExportOffset > exportOffset ? cellExportOffset : dependsOffset
     const sizeAgrees = nextTable <= exportOffset || nextTable - exportOffset === exportCount * stride
     if (sizeAgrees && exportCount * stride <= totalHeaderSize - exportOffset && exportCount * stride <= r.remaining()) {
       const dv = new DataView(bytes.buffer, bytes.byteOffset + exportOffset, exportCount * stride)
-      let pick = -1
-      for (let i = 0; i < exportCount; i++) {
-        if (dv.getInt32(i * stride + isAssetAt, true) !== 0) {
-          pick = i
-          break
-        }
-        if (pick < 0 && dv.getInt32(i * stride + 12, true) === 0) pick = i // first package-level export; keep looking for bIsAsset
-      }
-      if (pick >= 0) {
-        const rawObjName = fnameAt(dv.getInt32(pick * stride + 16, true), dv.getInt32(pick * stride + 20, true))
-        assetName = sanitizeText(rawObjName, MAX_CLASS_NAME) || null
-        const classIndex = dv.getInt32(pick * stride, true)
+      const resolveExportClass = (classIndex: number): string | null => {
         if (classIndex < 0 && classIndex > INT32_MIN) {
-          const rawClass = imports[-classIndex - 1]?.objectName ?? ''
-          assetClass = sanitizeText(rawClass, MAX_CLASS_NAME) || null
-        } else if (classIndex > 0 && classIndex <= exportCount) {
-          const base = (classIndex - 1) * stride
-          const rawClass = fnameAt(dv.getInt32(base + 16, true), dv.getInt32(base + 20, true))
-          assetClass = sanitizeText(rawClass, MAX_CLASS_NAME) || null
+          return sanitizeText(imports[-classIndex - 1]?.objectName ?? '', MAX_CLASS_NAME) || null
         }
+        if (classIndex > 0 && classIndex <= exportCount) {
+          const base = (classIndex - 1) * stride
+          return sanitizeText(fnameAt(dv.getInt32(base + 16, true), dv.getInt32(base + 20, true)), MAX_CLASS_NAME) || null
+        }
+        return null
+      }
+
+      let pickAsset = -1
+      let pickOuter = -1
+      let persistentLevelIdx = -1
+      let fallbackLevelIdx = -1
+      for (let i = 0; i < exportCount; i++) {
+        const off = i * stride
+        if (pickAsset < 0 && dv.getInt32(off + isAssetAt, true) !== 0) {
+          pickAsset = i
+        }
+        if (pickOuter < 0 && dv.getInt32(off + 12, true) === 0) pickOuter = i
+        const objName = fnameAt(dv.getInt32(off + 16, true), dv.getInt32(off + 20, true))
+        if (objName === 'PersistentLevel' && persistentLevelIdx < 0) persistentLevelIdx = i
+        else if (fallbackLevelIdx < 0 && resolveExportClass(dv.getInt32(off, true)) === 'Level') fallbackLevelIdx = i
+        if (!hasWorldPartition && (objName === 'WorldPartition' || resolveExportClass(dv.getInt32(off, true)) === 'WorldPartition')) {
+          hasWorldPartition = true
+        }
+      }
+      const pick = pickAsset >= 0 ? pickAsset : pickOuter
+      if (pick >= 0) {
+        const off = pick * stride
+        const rawObjName = fnameAt(dv.getInt32(off + 16, true), dv.getInt32(off + 20, true))
+        assetName = sanitizeText(rawObjName, MAX_CLASS_NAME) || null
+        assetClass = resolveExportClass(dv.getInt32(off, true))
+      }
+      if (assetClass === 'World') isMap = true
+
+      const levelIdx = persistentLevelIdx >= 0 ? persistentLevelIdx : fallbackLevelIdx
+      if (isMap && levelIdx >= 0) {
+        const levelPkgIdx = levelIdx + 1
+        const counts = new Map<string, number>()
+        let totalActors = 0
+        for (let i = 0; i < exportCount; i++) {
+          if (i === levelIdx) continue
+          const off = i * stride
+          if (dv.getInt32(off + 12, true) !== levelPkgIdx) continue
+          totalActors++
+          const cls = resolveExportClass(dv.getInt32(off, true)) ?? 'Unknown'
+          counts.set(cls, (counts.get(cls) ?? 0) + 1)
+        }
+        actorCount = totalActors
+        const sorted = [...counts.entries()]
+          .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+          .slice(0, LIMITS.storedKeys)
+        for (const [k, v] of sorted) Object.defineProperty(actorClasses, k, { value: v, enumerable: true, configurable: true, writable: true })
       }
     }
   }
@@ -372,7 +553,12 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
     assetName,
     importClasses,
     textureRefs,
+    packageRefs,
     thumbnailTableOffset,
+    isMap,
+    hasWorldPartition,
+    actorCount,
+    actorClasses,
   }
 }
 

@@ -16,6 +16,7 @@ export type {
   UassetSummarySupported,
   UassetSummaryUnsupported,
   UassetUnsupportedReason,
+  UnrealPackageRef,
 } from './summary'
 export {
   parseObjectThumbnail,
@@ -24,3 +25,7 @@ export {
   UNREAL_THUMBNAIL_LIMITS,
 } from './thumbnail'
 export type { ParsedObjectThumbnail, ThumbnailTableEntry, UnrealThumbnailFormat } from './thumbnail'
+export { buildUnrealReferences, deriveUnrealRoots, unrealRefKind } from './refs'
+export type { UnrealReferenceOut, UnrealRefKind, UnrealRoots } from './refs'
+export { parseUnrealProject, UNREAL_PROJECT_MAX_BYTES } from './project'
+export type { UnrealModuleInfo, UnrealPluginRef, UnrealProjectSummary } from './project'

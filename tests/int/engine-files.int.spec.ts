@@ -65,6 +65,38 @@ describe('engine file rules (pure)', () => {
     expect(h('elsewhere/sprites/s_a/' + guid(1) + '.png')).toBeNull() // no .yyp above it
   })
 
+  it('Unreal: hides UE5 World Partition OFPA files and cooked split companions inside a .uproject, never real assets', () => {
+    const u = createEngineClassifier([{ sourceId: 'u', relPath: 'ue/MyGame.uproject' }])
+    const h = (rel: string) => u.reasonFor('u', rel)?.rule ?? null
+    for (const rel of [
+      'ue/Content/__ExternalActors__/Maps/Main/A/BC/1234.uasset',
+      'ue/content/__externalobjects__/Maps/Main/0/1/ABCD.uasset',
+      'ue/Plugins/MyPlug/Content/__ExternalActors__/Maps/Sub/0/1/5678.uasset',
+    ]) {
+      expect(h(rel), rel).toBe('ue-ofpa')
+    }
+    for (const rel of [
+      'ue/Content/Meshes/SM_Rock.uexp',
+      'ue/Content/Textures/T_Rock.ubulk',
+      'ue/Content/Textures/T_Rock.uptnl',
+      'ue/Content/Meshes/SM_Rock.upayload',
+      'ue/Content/Meshes/SM_Rock.UEXP',
+    ]) {
+      expect(h(rel), rel).toBe('ue-cooked-companion')
+    }
+    for (const rel of [
+      'ue/MyGame.uproject',
+      'ue/Plugins/MyPlug/MyPlug.uplugin',
+      'ue/Content/Meshes/SM_Rock.uasset',
+      'ue/Content/Maps/Main.umap',
+      'ue/Plugins/MyPlug/Content/Props/SM_Crate.uasset',
+      'outside/Content/__ExternalActors__/Maps/Main/1234.uasset',
+      'outside/Content/Meshes/SM_Rock.uexp',
+    ]) {
+      expect(h(rel), rel).toBeNull()
+    }
+  })
+
   it('never hides content files or the project markers themselves', () => {
     for (const rel of ['game/hero.tscn', 'game/a.tres', 'game/icon.png', 'game/project.godot', 'unity/Assets/a.prefab', 'unity/Assets/a.asset', 'unity/Assets/a.unity', 'unity/Assets/a.mat', 'unity/ProjectSettings/ProjectVersion.txt']) {
       expect(hidden('s', rel), rel).toBeNull()

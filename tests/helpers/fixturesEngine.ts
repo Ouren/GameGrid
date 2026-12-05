@@ -539,9 +539,9 @@ export async function buildEngineFixtures(): Promise<Record<string, EngineFixtur
     expected: { tags: [], metadata: {} },
   }
   out.ueMap = {
-    files: { 'unreal/Content/Maps/Empty.umap': new Uint8Array(0) },
+    files: { 'unreal/Content/Maps/Empty.umap': buildUasset({ assetClass: 'World', packageName: '/Game/Maps/Empty' }) },
     main: 'unreal/Content/Maps/Empty.umap',
-    expected: { tags: [], metadata: {} },
+    expected: { tags: ['ue-map', 'unreal'], metadata: { supported: true, assetClass: 'World', isMap: true } },
   }
 
   out.ueExportWins = {
