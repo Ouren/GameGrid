@@ -25,3 +25,17 @@ GameGrid is an MIT-licensed, local-first production tracker for game teams: a Wi
 3. **Decisions** (lasting choices and why): [docs/decisions.md](docs/decisions.md). User-facing changes are in [CHANGELOG.md](CHANGELOG.md).
 
 When a change moves code, update the map. When it changes a blocker, a milestone or removes something on purpose, update the status. When it makes a lasting decision, add a line to the decisions log.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues via the `gh` CLI. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See [docs/agents/triage-labels.md](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root, alongside [docs/agents/concepts.md](docs/agents/concepts.md) and [docs/decisions.md](docs/decisions.md)). See [docs/agents/domain.md](docs/agents/domain.md).
