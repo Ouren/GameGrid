@@ -7,18 +7,15 @@ import { BackLink } from '@/components/app/BackLink'
 import { CopyText } from '@/components/app/CopyText'
 import { GameIcon } from '@/components/app/GameIcon'
 import { NoteThread } from '@/components/app/NoteThread'
-import { Hint } from '@/components/app/PageHeader'
 import { SplitPane } from '@/components/app/SplitPane'
 import { TaskDetail } from '@/components/app/TaskDetail'
 import { loadTaskDetail } from '@/components/app/loadTaskDetail'
 import { loadNotes } from '@/components/app/serverHelpers'
-import { changeText } from '@/components/app/taskDetailView'
 import { taskRef } from '@/components/app/tasksView'
-import { ReplacedDescription } from '@/components/tasks/github/ReplacedDescription'
+import { TaskChangeLog } from '@/components/tasks/sync/TaskChangeLog'
 import { SendDock, TaskSyncProvider } from '@/components/tasks/sync/TaskSync'
 import { TrackerCard } from '@/components/tasks/tracker/TrackerCard'
 import config from '@/payload.config'
-import { describeTracker } from '@/tasks/providers/tracker'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,7 +31,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const notes = await loadNotes(payload, 'tasks', id)
 
   return (
-    <TaskSyncProvider taskId={id} projectId={data.task.projectId}>
+    <TaskSyncProvider taskId={id} projectId={data.task.projectId} profiles={data.options.profiles}>
     <SplitPane
       region="aside"
       side="right"
@@ -52,37 +49,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             <Title order={2} size="h3" id="tl-h" mb="xs">
               Change log
             </Title>
-            {data.log.length ? (
-              <ol data-testid="task-log" style={{ margin: 0, paddingLeft: 18 }}>
-                {data.log.map((e) => (
-                  <li key={e.id} data-testid="task-log-row" data-field={e.field} style={{ overflowWrap: 'anywhere', marginBottom: 4 }}>
-                    <Text size="sm">{changeText(e, data.options)}</Text>
-                    {e.field === 'description' ? <ReplacedDescription from={e.from} /> : null}
-                    <Text size="xs" c="dimmed">
-                      {e.who ? `${e.who} · ` : ''}
-                      {e.source && e.source !== 'local' && e.source !== 'sent' ? (
-                        <span data-testid={e.source === 'github' ? 'task-log-from-github' : 'task-log-from-tracker'}>
-                          from {describeTracker(e.source).name} ·{' '}
-                        </span>
-                      ) : null}
-                      <time dateTime={e.at}>{Number.isFinite(Date.parse(e.at)) ? new Date(e.at).toLocaleString() : e.at}</time>
-                    </Text>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <>
-                <Text size="sm" data-testid="task-log-empty">
-                  No changes recorded.
-                </Text>
-                <Hint>Later changes to this task are listed here.</Hint>
-              </>
-            )}
-            {data.logTotal > data.log.length ? (
-              <Text size="xs">
-                Showing the newest {data.log.length} of {data.logTotal}.
-              </Text>
-            ) : null}
+            <TaskChangeLog log={data.log} logTotal={data.logTotal} options={data.options} />
           </section>
         </Stack>
       }

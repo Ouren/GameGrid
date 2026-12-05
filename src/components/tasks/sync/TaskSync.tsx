@@ -19,6 +19,7 @@ import type { HybridField, SendAnswer, TaskSyncView } from '@/tasks/sync/screenT
 import { CreatedNotLinked, MayExist } from '../github/writeParts'
 import { cannotWriteText, sendFailText } from '../github/writeText'
 import type { TaskConnection, TaskGithubData } from '../github/githubTasksView'
+import { commentSendSummaryText } from './commentSyncView'
 import { SendButton } from './SendButton'
 import { fieldSyncs, liveNoticeText, unmatchedAssignees } from './syncView'
 import type { FieldKey, FieldSync, SendPhase, SendView } from './syncView'
@@ -31,6 +32,8 @@ type Held = Extract<SendAnswer, { kind: 'nothing' }>['held']
 type CreatePending = NonNullable<NonNullable<TaskSyncView['create']>['pending']>
 
 interface TaskSyncValue {
+  taskId: number
+  profiles: readonly { id: number; name: string }[]
   /** undefined while loading, null when it could not be read. */
   data: TaskGithubData | null | undefined
   connections: TaskConnection[]
@@ -76,6 +79,11 @@ export function useTaskSync(): TaskSyncValue {
   return v
 }
 
+/** Optional variant for components like NoteThread that also mount outside TaskSyncProvider (assets, versions). */
+export function useOptionalTaskSync(): TaskSyncValue | null {
+  return useContext(Ctx)
+}
+
 async function getJson<T>(url: string): Promise<T | null> {
   try {
     const r = await fetch(url, { cache: 'no-store' })
@@ -90,7 +98,9 @@ const POLL_MS = 30_000
 const BODY_WHY = ['does-not-round-trip', 'cut', 'not-read-yet'] as const
 const CUSTOM_FIELD_KEYS = new Set<FieldKey>(['priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview'])
 
-export function TaskSyncProvider({ taskId, projectId, children }: { taskId: number; projectId: number; children?: React.ReactNode }) {
+const EMPTY_PROFILES: readonly { id: number; name: string }[] = []
+
+export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES, children }: { taskId: number; projectId: number; profiles?: readonly { id: number; name: string }[]; children?: React.ReactNode }) {
   const router = useRouter()
   const [data, setData] = useState<TaskGithubData | null | undefined>(undefined)
   const [connections, setConnections] = useState<TaskConnection[]>([])
@@ -198,18 +208,22 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
         setError(r.error)
       } else {
         const a = r.doc
+        const commentSentCount = (a.comments?.created ?? 0) + (a.comments?.updated ?? 0) + (a.comments?.deleted ?? 0)
+        const commentSummary = commentSendSummaryText(a.comments, serviceName)
         if (a.kind === 'sent') {
-          setSentCount(a.sent.length)
+          setSentCount(a.sent.length + commentSentCount)
           setPhase('sent')
           if (a.held.length) setStateNotice({ held: a.held, conflict: false })
+          if (commentSummary) setNotice(commentSummary)
           setTimeout(() => setPhase('idle'), SENT_SHOWN_MS)
         } else if (a.kind === 'nothing') {
           setPhase('idle')
           if (a.held.length) setStateNotice({ held: a.held, conflict: false })
-          else setNotice('Nothing to send.')
+          else setNotice(commentSummary ?? 'Nothing to send.')
         } else if (a.kind === 'conflict') {
           setPhase('idle')
           setStateNotice({ held: a.held, conflict: true })
+          if (commentSummary) setNotice(commentSummary)
         } else if (a.kind === 'not-sent') {
           if (a.reason === 'offline') setLearnedOffline(true)
           if (a.reason === 'label-gone') {
@@ -220,14 +234,17 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
           if (a.reason === 'offline') {
             setPhase('idle')
             setNotice('Offline: nothing was sent. Your changes are kept, and GameGrid will ask to send them once you are online.')
-          } else if (why === null) setPhase('idle')
-          else {
+          } else if (why === null) {
+            setPhase('idle')
+            if (commentSummary) setNotice(commentSummary)
+          } else {
             setPhase('failed')
-            setError(why)
+            setError(commentSummary ? `${why} ${commentSummary}` : why)
           }
         } else {
           setPhase('failed')
-          setError(`${serviceName} did not answer, so it is not known whether this went through. Check the issue on ${serviceName} before sending again.`)
+          const baseErr = `${serviceName} did not answer, so it is not known whether this went through. Check the issue on ${serviceName} before sending again.`
+          setError(commentSummary ? `${baseErr} ${commentSummary}` : baseErr)
         }
       }
       await reload()
@@ -272,6 +289,10 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     const heldFields = new Set((sync as TaskSyncView & { held?: { field: HybridField }[] }).held?.map((h) => h.field) ?? [])
     const sendable = (sync.pending as FieldKey[]).filter((k) => !sync.fields[k as HybridField]?.note && !heldFields.has(k as HybridField))
     const heldHere = (sync.pending as FieldKey[]).filter((k) => !sendable.includes(k))
+    const commentsCapable = Boolean(sync.tracker?.capabilities.comments)
+    const pendingComments = commentsCapable ? (sync.pendingComments ?? 0) : 0
+    const commentConflicts = commentsCapable ? (sync.comments?.filter((c) => c.state === 'conflict').length ?? 0) : 0
+    const heldComments = commentsCapable ? (sync.heldComments ?? 0) : 0
     const common = { online: online && !serverOffline, retryable: online && serverOffline, phase, pending: sendable, ...(heldHere.length ? { held: heldHere } : {}), conflicts: sync.conflicts as FieldKey[], ...(error ? { error } : {}), ...(sentCount !== undefined ? { sentCount } : {}) }
     if (data.link) {
       const item = data.item
@@ -284,6 +305,9 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
         itemNoun: sync.tracker?.itemNoun,
         linked: true,
         ...common,
+        ...(pendingComments ? { pendingComments } : {}),
+        ...(commentConflicts ? { commentConflicts } : {}),
+        ...(heldComments ? { heldComments } : {}),
         ...(blocked ? { blocked } : {}),
       }
     }
@@ -312,6 +336,8 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
   const bodyLocked = description && description.state === 'local-only' && description.note && (BODY_WHY as readonly string[]).includes(description.note) ? (description.note as (typeof BODY_WHY)[number]) : null
 
   const value: TaskSyncValue = {
+    taskId,
+    profiles,
     data,
     connections,
     sync,

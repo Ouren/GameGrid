@@ -94,6 +94,9 @@ test.beforeAll(async () => {
       const list = issues.filter((i) => !since || i.updated_at >= since).sort((a, b) => a.updated_at.localeCompare(b.updated_at))
       return send(200, list.map(issueJson))
     }
+    if (route === `/repos/${REPO}/issues/comments`) return send(200, [])
+    if (new RegExp(`^/repos/${REPO}/issues/(\\d+)/comments$`).test(route)) return send(200, [])
+    if (new RegExp(`^/repos/${REPO}/issues/(\\d+)/events$`).test(route)) return send(200, [])
     const one = new RegExp(`^/repos/${REPO}/issues/(\\d+)$`).exec(route)
     if (one) {
       const i = issues.find((x) => x.number === Number(one[1]))

@@ -22,7 +22,7 @@ export function SendButton({ view, onSend, onReview, extra }: { view: SendView; 
         <div className={`gg-send-summary${s.summaryIsConflict ? ' gg-send-summary-bad' : ''}`} data-testid="send-summary">
           <b>{s.summaryTitle}</b>
           {s.summary}
-          {view.conflicts.length > 0 && onReview ? (
+          {(view.conflicts.length + (view.commentConflicts ?? 0)) > 0 && onReview ? (
             <>
               {' '}
               <button type="button" className="gg-linkbtn" data-testid="send-review" onClick={onReview}>

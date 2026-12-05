@@ -22,7 +22,9 @@ const REPO_ID = 903
 const WEB = ['https://github', 'com'].join('.')
 
 type MockIssue = { number: number; title: string; body: string; state: 'open' | 'closed'; state_reason: string | null; labels: string[]; assignees: string[]; milestone: string | null; status: string; updated_at: string }
+type MockComment = { id: number; issueNumber: number; body: string; user: { id: number; login: string }; created_at: string; updated_at: string }
 const issues: MockIssue[] = [{ number: 1, title: 'Jump feels floaty', body: 'Gravity is too low.', state: 'open', state_reason: null, labels: ['bug'], assignees: [], milestone: null, status: 'Todo', updated_at: '2026-11-20T10:00:00Z' }]
+const mockComments: MockComment[] = []
 const REPO_LABELS = ['bug', 'feel']
 const MILESTONES = [{ number: 1, title: 'Alpha' }]
 const ASSIGNABLE = ['e2e-user']
@@ -179,6 +181,61 @@ test.beforeAll(async () => {
           return send(201, issueJson(made))
         }
         return send(200, issues.map(issueJson))
+      }
+      const commentJson = (c: MockComment) => ({
+        id: c.id,
+        body: c.body,
+        user: c.user,
+        issue_url: `https://api.github.com/repos/${REPO}/issues/${c.issueNumber}`,
+        html_url: `${WEB}/${REPO}/issues/${c.issueNumber}#issuecomment-${c.id}`,
+        created_at: c.created_at,
+        updated_at: c.updated_at,
+      })
+      if (route === `/repos/${REPO}/issues/comments` && req.method === 'GET') {
+        const since = url.searchParams.get('since')
+        return send(200, mockComments.filter((c) => !since || c.updated_at >= since).map(commentJson))
+      }
+      const singleComment = new RegExp(`^/repos/${REPO}/issues/comments/(\\d+)$`).exec(route)
+      if (singleComment) {
+        const cid = Number(singleComment[1])
+        const idx = mockComments.findIndex((c) => c.id === cid)
+        if (idx === -1) return send(404, {})
+        const c = mockComments[idx]!
+        if (req.method === 'GET') return send(200, commentJson(c))
+        if (req.method === 'PATCH') {
+          c.body = String((JSON.parse(sent || '{}') as { body?: string }).body ?? '')
+          c.updated_at = new Date().toISOString()
+          return send(200, commentJson(c))
+        }
+        if (req.method === 'DELETE') {
+          mockComments.splice(idx, 1)
+          res.writeHead(204).end()
+          return
+        }
+        return send(404, {})
+      }
+      const issueComments = new RegExp(`^/repos/${REPO}/issues/(\\d+)/comments$`).exec(route)
+      if (issueComments) {
+        const num = Number(issueComments[1])
+        if (!issues.some((x) => x.number === num)) return send(404, {})
+        if (req.method === 'GET') return send(200, mockComments.filter((c) => c.issueNumber === num).map(commentJson))
+        if (req.method === 'POST') {
+          const now = new Date().toISOString()
+          const made: MockComment = {
+            id: Math.max(500, ...mockComments.map((c) => c.id)) + 1,
+            issueNumber: num,
+            body: String((JSON.parse(sent || '{}') as { body?: string }).body ?? ''),
+            user: { id: 42, login: 'e2e-user' },
+            created_at: now,
+            updated_at: now,
+          }
+          mockComments.push(made)
+          return send(201, commentJson(made))
+        }
+        return send(404, {})
+      }
+      if (new RegExp(`^/repos/${REPO}/issues/(\\d+)/events$`).test(route) && req.method === 'GET') {
+        return send(200, [])
       }
       const m = new RegExp(`^/repos/${REPO}/issues/(\\d+)(/labels(?:/(.+))?|/assignees)?$`).exec(route)
       const i = m ? issues.find((x) => x.number === Number(m[1])) : undefined
