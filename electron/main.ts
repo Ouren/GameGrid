@@ -5,7 +5,7 @@
  * Smoke mode (GG_SMOKE_OUT=<file>): no window; does a Payload write/read round trip over HTTP,
  * writes the result as JSON to that file, and quits. Used by scripts/smoke-packaged.mjs.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -97,6 +97,7 @@ let githubWriter: GithubWriter | undefined
 const issueFieldWrites = issueFieldWritesOn(process.env)
 /** The GameGrid window: GitHub's confirmation windows belong to it, and only input in it counts. */
 let appWindow: BrowserWindow | undefined
+let splashWindow: BrowserWindow | undefined
 const input = createInputRecency()
 
 function serverDir(): string {
@@ -448,12 +449,65 @@ function saveBeforeClose(win: BrowserWindow, base: string): void {
   })
 }
 
+const SPLASH_WIDTH = 480
+const SPLASH_HEIGHT = 300
+const SPLASH_HANDOFF_TIMEOUT_MS = 5_000
+
+function splashBg(): string {
+  return nativeTheme.shouldUseDarkColors ? '#171B25' : '#ffffff'
+}
+
+function createSplashWindow(): BrowserWindow {
+  const testArea = testDisplayArea()
+  const win = new BrowserWindow({
+    width: SPLASH_WIDTH,
+    height: SPLASH_HEIGHT,
+    ...(testArea
+      ? {
+          x: Math.round(testArea.x + (testArea.width - SPLASH_WIDTH) / 2),
+          y: Math.round(testArea.y + (testArea.height - SPLASH_HEIGHT) / 2),
+        }
+      : { center: true }),
+    frame: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    show: false,
+    backgroundColor: splashBg(),
+    title: 'GameGrid',
+    icon: APP_ICON,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: false,
+    },
+  })
+  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return
+    if (testArea) win.showInactive()
+    else win.show()
+  })
+  void win.loadFile(path.join(__dirname, 'splash', 'splash.html'))
+  return win
+}
+
+function setSplashStatus(win: BrowserWindow | undefined, text: string): void {
+  if (!win || win.isDestroyed()) return
+  const js = `(() => { const el = document.getElementById('status'); if (el) el.textContent = ${JSON.stringify(text)}; })()`
+  void win.webContents.executeJavaScript(js).catch(() => undefined)
+}
+
 function createWindow(base: string): void {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
-    ...(testArea ? { x: testArea.x, y: testArea.y, show: false } : {}),
+    ...(testArea ? { x: testArea.x, y: testArea.y } : {}),
+    show: false,
+    backgroundColor: splashBg(),
     minWidth: 1024,
     title: 'GameGrid',
     icon: APP_ICON,
@@ -489,7 +543,19 @@ function createWindow(base: string): void {
     return { action: 'deny' }
   })
   saveBeforeClose(win, base)
-  if (testArea) win.showInactive()
+  let revealed = false
+  const reveal = () => {
+    if (revealed || win.isDestroyed()) return
+    revealed = true
+    if (testArea) win.showInactive()
+    else win.show()
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.close()
+    }
+    splashWindow = undefined
+  }
+  win.once('ready-to-show', reveal)
+  setTimeout(reveal, SPLASH_HANDOFF_TIMEOUT_MS)
   void win.loadURL(base)
 }
 
@@ -629,6 +695,14 @@ if (!app.requestSingleInstanceLock()) {
   setPackagedMenu()
 
   void app.whenReady().then(async () => {
+    let splashClosedByUser = false
+    if (!smokeOut) {
+      splashWindow = createSplashWindow()
+      splashWindow.on('closed', () => {
+        if (!appWindow) splashClosedByUser = true
+        splashWindow = undefined
+      })
+    }
     try {
       const base = await startServer()
       if (smokeOut) {
@@ -636,10 +710,18 @@ if (!app.requestSingleInstanceLock()) {
         app.quit()
         return
       }
+      if (splashClosedByUser) return
+      setSplashStatus(splashWindow, 'Starting local server\u2026')
       await healthOrExit(waitForHealth(base), serverExited)
+      if (splashClosedByUser) return
+      setSplashStatus(splashWindow, 'Loading workspace\u2026')
       createWindow(base)
       startPosterLoop(base)
     } catch (err) {
+      if (splashWindow && !splashWindow.isDestroyed()) {
+        splashWindow.destroy()
+        splashWindow = undefined
+      }
       const box = startupFailure(err, serverLogFile())
       // Smoke mode has no one to click a box away, so it records what the box would say.
       if (smokeOut) fs.writeFileSync(smokeOut, JSON.stringify({ ok: false, error: String(err), startupBox: box }, null, 2))

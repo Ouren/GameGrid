@@ -1,0 +1,131 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --muted: #5c6068;
+  --line: #d4d7dd;
+  --track: #e6e8ec;
+  --accent: #2A55D8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171B25;
+    --fg: #ececec;
+    --muted: #a6afbf;
+    --line: #333B4D;
+    --track: #242A38;
+    --accent: #7C9CFF;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  border: 1px solid var(--line);
+}
+
+.splash {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 40px;
+  gap: 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wordmark {
+  display: block;
+  width: 280px;
+  height: auto;
+}
+
+.wordmark-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .wordmark-light {
+    display: none;
+  }
+
+  .wordmark-dark {
+    display: block;
+  }
+}
+
+.progress-track {
+  width: 260px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+  position: relative;
+}
+
+.progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 42%;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: splash-slide 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+@keyframes splash-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar {
+    left: 29%;
+    width: 42%;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .progress-track {
+    border: 1px solid CanvasText;
+  }
+
+  .progress-bar {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
+
+.status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+  text-align: center;
+}
