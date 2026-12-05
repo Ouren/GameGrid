@@ -136,10 +136,13 @@ describe('no committed tokens, client secrets or real repository URLs', () => {
   it('src/, tests/, electron/ and scripts/ are clean', () => {
     const findings = findSecrets(['src', 'tests', 'electron', 'scripts'], (file, line) => {
       const f = file.replace(/\\/g, '/')
-      // One exact exception, nothing broader (a new GitHub URL anywhere else still fails): the required MIT
-      // attribution credit, that one file and that one URL. The URL is assembled here so this spec does not
+      // Exact narrow exception, nothing broader (a new GitHub URL anywhere else still fails): the required MIT
+      // attribution credit in the Unreal binary-layout readers. The URL is assembled here so this spec does not
       // itself contain it.
-      return f.endsWith('src/engine/unreal/summary.ts') && line.includes(['github.com', 'atenfyr', 'UAssetAPI'].join('/'))
+      return (
+        (f.endsWith('src/engine/unreal/summary.ts') || f.endsWith('src/engine/unreal/thumbnail.ts')) &&
+        line.includes(['github.com', 'atenfyr', 'UAssetAPI'].join('/'))
+      )
     })
     expect(findings, JSON.stringify(findings, null, 2)).toEqual([])
   })
