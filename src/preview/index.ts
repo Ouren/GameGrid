@@ -113,10 +113,64 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
     }
   }
 
-  // SpriteFrames (first animation only: textures in file order) or a sprite scene.
+  // SpriteFrames (real animation order, speed, loop, durations, AtlasTexture regions) or a sprite scene.
   const isSpriteFrames = meta.resourceType === 'SpriteFrames'
   const nodeTypes = isObj(meta.nodeTypes) ? Object.keys(meta.nodeTypes) : []
   const hasSpriteNode = nodeTypes.some((t) => t === 'Sprite2D' || t === 'Sprite3D' || t === 'AnimatedSprite2D' || t === 'AnimatedSprite3D')
+  if (isSpriteFrames && Array.isArray(meta.spriteFrames)) {
+    const clampFps = (n: number) => Math.min(60, Math.max(1, n))
+    type SfAnimOut = {
+      name: string
+      frames: string[]
+      fps: number
+      playback?: 'loop' | 'once'
+      frameDurations?: number[]
+      frameRegions?: ({ x: number; y: number; w: number; h: number } | null)[]
+    }
+    const resolvedAnims: SfAnimOut[] = []
+    for (const rawAnim of meta.spriteFrames) {
+      if (!isObj(rawAnim) || !Array.isArray(rawAnim.frames)) continue
+      const urls: string[] = []
+      const durations: number[] = []
+      const regions: ({ x: number; y: number; w: number; h: number } | null)[] = []
+      for (const rawFrame of rawAnim.frames.slice(0, MAX_FRAMES)) {
+        if (!isObj(rawFrame)) continue
+        const f = await usableRef(payload, rawFrame.fileRecordId, IMAGE_EXTS)
+        if (!f) continue
+        urls.push(rawUrl(f.id))
+        const dur = typeof rawFrame.duration === 'number' && Number.isFinite(rawFrame.duration) && rawFrame.duration > 0 ? rawFrame.duration : 1
+        durations.push(dur)
+        const reg = isObj(rawFrame.region) && typeof rawFrame.region.x === 'number' && typeof rawFrame.region.y === 'number' && typeof rawFrame.region.w === 'number' && typeof rawFrame.region.h === 'number'
+          ? { x: rawFrame.region.x, y: rawFrame.region.y, w: rawFrame.region.w, h: rawFrame.region.h }
+          : null
+        regions.push(reg)
+      }
+      if (!urls.length) continue
+      const spd = typeof rawAnim.speed === 'number' && Number.isFinite(rawAnim.speed) && rawAnim.speed > 0 ? clampFps(rawAnim.speed) : DEFAULT_GODOT_FPS
+      const animOut: SfAnimOut = {
+        name: typeof rawAnim.name === 'string' && rawAnim.name ? rawAnim.name : `anim_${resolvedAnims.length}`,
+        frames: urls,
+        fps: spd,
+        playback: rawAnim.loop === false ? 'once' : 'loop',
+      }
+      if (durations.some((d) => Math.abs(d - 1) > 1e-4)) animOut.frameDurations = durations
+      if (regions.some((r) => r !== null)) animOut.frameRegions = regions
+      resolvedAnims.push(animOut)
+    }
+    if (resolvedAnims.length > 0) {
+      const primary = resolvedAnims[0]!
+      const out: Extract<PreviewSource, { kind: 'sprite' }> = {
+        kind: 'sprite',
+        frames: primary.frames,
+        fps: primary.fps,
+        ...(primary.playback ? { playback: primary.playback } : {}),
+        ...(primary.frameDurations ? { frameDurations: primary.frameDurations } : {}),
+        ...(primary.frameRegions ? { frameRegions: primary.frameRegions } : {}),
+        ...(resolvedAnims.length > 1 ? { animations: resolvedAnims } : {}),
+      }
+      return out
+    }
+  }
   if (isSpriteFrames || hasSpriteNode) {
     const urls: string[] = []
     for (const e of ext) {

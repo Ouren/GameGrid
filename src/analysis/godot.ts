@@ -6,6 +6,7 @@
 import { EngineParseError } from '@/engine/errors'
 import { extractGodotMaterial, materialExternalTextures, type GodotMaterialData } from '@/engine/godot/material'
 import { parseGodotText, type GodotDoc, type GodotExtResource, type GodotMapString, type GodotNode } from '@/engine/godot/parse'
+import { extractGodotSpriteFrames } from '@/engine/godot/spriteFrames'
 import { capText, LIMITS } from '@/engine/limits'
 import { isGodotUid, isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
 import { hasUnsafeChars, REFERENCE_LIMITS } from '@/model/references'
@@ -240,8 +241,8 @@ const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprit
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. */
-  version: 5,
+  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. */
+  version: 6,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -318,6 +319,25 @@ export const godotAnalyzer: Analyzer = {
     const material: GodotMaterialData | null = extractGodotMaterial(doc)
     if (doc.resourcePropsTruncated) truncated = true
 
+    const extIdToFileId = new Map<string, string | number | null>()
+    doc.extResources.slice(0, MAX_LISTED).forEach((e, idx) => {
+      const stored = extResources[idx]
+      if (stored && !extIdToFileId.has(e.id)) extIdToFileId.set(e.id, stored.fileRecordId)
+    })
+    const rawSf = resType === 'SpriteFrames' ? extractGodotSpriteFrames(doc) : []
+    const spriteFrames = rawSf.length
+      ? rawSf.map((anim) => ({
+          name: capText(anim.name),
+          speed: anim.speed,
+          loop: anim.loop,
+          frames: anim.frames.map((fr) => ({
+            fileRecordId: extIdToFileId.get(fr.extId) ?? null,
+            ...(Math.abs(fr.duration - 1) > 1e-4 ? { duration: fr.duration } : {}),
+            ...(fr.region ? { region: fr.region } : {}),
+          })),
+        }))
+      : undefined
+
     const metadata: Record<string, unknown> = {
       kind: doc.kind,
       nodeCount: doc.nodes.length,
@@ -335,6 +355,7 @@ export const godotAnalyzer: Analyzer = {
     if (doc.resourceType) metadata.resourceType = capText(doc.resourceType)
     if (doc.scriptClass && !scriptClassCut) metadata.scriptClass = doc.scriptClass
     if (material) metadata.material = material
+    if (spriteFrames) metadata.spriteFrames = spriteFrames
     if (mapNodes.nodes.length) metadata.mapNodes = mapNodes.nodes
     if (Object.keys(funcGodot.dirs).length) metadata.funcGodot = funcGodot.dirs
     if (truncated || doc.extResources.length > MAX_LISTED || (doc.uid ?? '').length > LIMITS.storedString || (doc.resourceType ?? '').length > LIMITS.storedString) metadata.truncated = true

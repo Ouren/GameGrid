@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
+import type { SpriteSetSummary } from '@/lib/spriteSets'
 import { GROUP_BYS, GROUP_LABEL, fileViews, readFilter, readGroupBy, sameFilter, taskViews, writeFilter } from '@/prefs/filterState'
 import type { GroupBy } from '@/prefs/filterState'
 import type { FilterGroup, SavedView } from '@/prefs/filterState'
@@ -23,6 +24,7 @@ import { useListMemory } from './BackLink'
 import { consumeRestore, rememberList } from './listMemory'
 import { SelectionBar } from './SelectionBar'
 import { SplitPane } from './SplitPane'
+import { SpriteSetFlipbook } from './SpriteSetFlipbook'
 import type { FileKind } from '@/lib/fileKind'
 import { TypeIcon } from './TypeIcon'
 import { FolderTree } from './FolderTree'
@@ -158,6 +160,8 @@ export function FileBrowser() {
   const [total, setTotal] = useState<number | null>(null)
   const [engineHidden, setEngineHidden] = useState(0)
   const [selected, setSelected] = useState<number[]>([])
+  const [expandedSets, setExpandedSets] = useState<string[]>([])
+  const [flipbookSet, setFlipbookSet] = useState<SpriteSetSummary | null>(null)
   const [tree, setTree] = useState<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[]; gameMaker: boolean }>({ sources: [], dirs: [], gameMaker: false })
   const [treeError, setTreeError] = useState(false)
   const [error, setError] = useState(false)
@@ -174,8 +178,23 @@ export function FileBrowser() {
   const { ref: sizeRef, width } = useElementSize()
 
   const query = useCallback(
-    (page: number): BrowserQuery => ({ q: dq, folder, sortKey: fb.sortKey, sortDir: fb.sortDir, filters: group, groupBy, collapsed, highlights: prefs.highlights, showEngine: fb.showEngineFiles, gmIde: fb.gmIdeFolders, offset: page * PAGE, limit: PAGE }),
-    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir, fb.showEngineFiles, fb.gmIdeFolders],
+    (page: number): BrowserQuery => ({
+      q: dq,
+      folder,
+      sortKey: fb.sortKey,
+      sortDir: fb.sortDir,
+      filters: group,
+      groupBy,
+      collapsed,
+      highlights: prefs.highlights,
+      showEngine: fb.showEngineFiles,
+      gmIde: fb.gmIdeFolders,
+      groupSpriteSets: fb.groupSpriteSets,
+      expandedSets,
+      offset: page * PAGE,
+      limit: PAGE,
+    }),
+    [dq, folder, group, groupBy, collapsed, prefs.highlights, fb.sortKey, fb.sortDir, fb.showEngineFiles, fb.gmIdeFolders, fb.groupSpriteSets, expandedSets],
   )
 
   const fetchPage = useCallback(
@@ -345,6 +364,12 @@ export function FileBrowser() {
   const opened = (id: number) => rememberList('/files', scope, { search: sp.toString() ? `?${sp.toString()}` : '', openedId: id, scroll: scroller.current?.scrollTop ?? 0 })
 
   const toggle = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+  const toggleMany = (ids: number[]) =>
+    setSelected((cur) => {
+      const allIn = ids.every((id) => cur.includes(id))
+      return allIn ? cur.filter((x) => !ids.includes(x)) : [...new Set([...cur, ...ids])]
+    })
+  const toggleSpriteSet = (key: string) => setExpandedSets((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]))
 
   const move = (to: number) => {
     if (total === null || total === 0) return
@@ -363,11 +388,26 @@ export function FileBrowser() {
       case 'ArrowUp':
         move(active - cols)
         break
-      case 'ArrowRight':
+      case 'ArrowRight': {
+        const r = rowAt(active)
+        if (cols === 1 && r?.spriteSet?.kind === 'sequence' && !expandedSets.includes(r.spriteSet.key)) {
+          toggleSpriteSet(r.spriteSet.key)
+          break
+        }
         if (cols > 1) move(active + 1)
         else return
         break
-      case 'ArrowLeft':
+      }
+      case 'ArrowLeft': {
+        const r = rowAt(active)
+        if (cols === 1 && r?.spriteSet?.kind === 'sequence' && expandedSets.includes(r.spriteSet.key)) {
+          toggleSpriteSet(r.spriteSet.key)
+          break
+        }
+        if (cols === 1 && r?.spriteSetChildOf && expandedSets.includes(r.spriteSetChildOf)) {
+          toggleSpriteSet(r.spriteSetChildOf)
+          break
+        }
         if (cols > 1) move(active - 1)
         else if (grouped) {
           // In a grouped list, Left collapses the group of the active file.
@@ -375,6 +415,7 @@ export function FileBrowser() {
           if (g) toggleGroup(g.key)
         } else return
         break
+      }
       case 'PageDown':
         move(active + page)
         break
@@ -389,14 +430,21 @@ export function FileBrowser() {
         break
       case ' ': {
         const r = rowAt(active)
-        if (r) toggle(r.id)
+        if (r) {
+          if (r.spriteSet?.kind === 'sequence') toggleMany(r.spriteSet.memberIds)
+          else toggle(r.id)
+        }
         break
       }
       case 'Enter': {
         const r = rowAt(active)
         if (r) {
-          opened(r.id)
-          router.push(`/files/${r.id}`)
+          if (r.spriteSet?.kind === 'sequence') {
+            setFlipbookSet(r.spriteSet)
+          } else {
+            opened(r.id)
+            router.push(`/files/${r.id}`)
+          }
         }
         break
       }
@@ -420,25 +468,124 @@ export function FileBrowser() {
       )
     }
     const outline = isActive ? '2px solid var(--mantine-primary-color-filled)' : '2px solid transparent'
+    const rowKey = r.spriteSetChildOf ? `${r.spriteSetChildOf}:${r.id}` : r.spriteSet ? `set:${r.spriteSet.key}` : r.id
+    const setInfo = r.spriteSet
+    const isSeq = setInfo?.kind === 'sequence'
+    const isSetExpanded = Boolean(isSeq && setInfo && expandedSets.includes(setInfo.key))
+    const isChecked = isSeq && setInfo ? setInfo.memberIds.every((id) => selected.includes(id)) : selected.includes(r.id)
+    const onCheck = () => (isSeq && setInfo ? toggleMany(setInfo.memberIds) : toggle(r.id))
+    const badgeStyle: React.CSSProperties = {
+      fontSize: 11,
+      fontWeight: 600,
+      padding: '1px 6px',
+      borderRadius: 4,
+      background: 'var(--gg-tint, var(--mantine-primary-color-light))',
+      border: '1px solid var(--mantine-primary-color-filled)',
+      whiteSpace: 'nowrap',
+      flex: '0 0 auto',
+    }
+    const toggleBtnStyle: React.CSSProperties = {
+      background: 'none',
+      border: 0,
+      padding: 0,
+      color: 'inherit',
+      font: 'inherit',
+      cursor: 'pointer',
+      fontWeight: 600,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+      minWidth: 0,
+      textAlign: 'left',
+    }
+    const flipbookBtnStyle: React.CSSProperties = {
+      fontSize: 11,
+      padding: '1px 6px',
+      borderRadius: 4,
+      border: '1px solid var(--mantine-color-default-border, #666)',
+      background: 'var(--gg-card, transparent)',
+      color: 'inherit',
+      cursor: 'pointer',
+      flex: '0 0 auto',
+    }
     if (card) {
       return (
-        <div key={r.id} role="gridcell" data-testid="file-row" data-file-id={r.id} {...common} style={{ width: thumb + 8, outline, borderRadius: 6, padding: 4, background: 'var(--gg-card)', border: '1px solid var(--mantine-color-default-border)', boxSizing: 'content-box' }}>
-          <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-            <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
-            <span className="gg-sr">Select</span>
-          </label>
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={r.kindHint} size={thumb} />
-          <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {r.name}
-          </Link>
+        <div
+          key={rowKey}
+          role="gridcell"
+          data-testid={r.spriteSetChildOf ? 'sprite-set-child' : 'file-row'}
+          data-file-id={r.id}
+          {...common}
+          style={{
+            width: thumb + 8,
+            outline,
+            borderRadius: 6,
+            padding: 4,
+            background: 'var(--gg-card)',
+            border: r.spriteSetChildOf ? '1px solid var(--mantine-primary-color-filled)' : '1px solid var(--mantine-color-default-border)',
+            boxSizing: 'content-box',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+            <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+              <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${setInfo ? setInfo.label : r.name}`} checked={isChecked} onChange={onCheck} />
+              <span className="gg-sr">Select</span>
+            </label>
+            {setInfo ? (
+              <span data-testid="sprite-set-badge" style={badgeStyle}>
+                {setInfo.frameCount} frames
+              </span>
+            ) : null}
+          </div>
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={thumb} />
+          {isSeq && setInfo ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+              <button
+                type="button"
+                data-testid="sprite-set-toggle"
+                aria-expanded={isSetExpanded}
+                aria-label={`${isSetExpanded ? 'Collapse' : 'Expand'} ${setInfo.label} (${setInfo.frameCount} frames)`}
+                onClick={() => toggleSpriteSet(setInfo.key)}
+                style={{ ...toggleBtnStyle, fontSize: 13, flex: 1 }}
+              >
+                <span aria-hidden="true">{isSetExpanded ? '\u25BE' : '\u25B8'}</span> {setInfo.label}
+              </button>
+              <button
+                type="button"
+                data-testid="sprite-set-preview"
+                aria-label={`Preview ${setInfo.label} flipbook (${setInfo.frameCount} frames)`}
+                onClick={() => setFlipbookSet(setInfo)}
+                style={flipbookBtnStyle}
+              >
+                Flipbook
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+              <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
+                {r.name}
+              </Link>
+              {setInfo ? (
+                <button
+                  type="button"
+                  data-testid="sprite-set-preview"
+                  aria-label={`Preview ${setInfo.label} flipbook (${setInfo.frameCount} frames)`}
+                  onClick={() => setFlipbookSet(setInfo)}
+                  style={flipbookBtnStyle}
+                >
+                  Flipbook
+                </button>
+              ) : null}
+            </div>
+          )}
           <Text size="xs" c="dimmed" title={r.typeLabel ? `${r.assetType} · ${r.typeLabel}` : undefined} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {r.typeLabel ?? r.assetType} &middot; {formatSize(r.size, sizeMode)}
+            {setInfo ? 'sprite set' : (r.typeLabel ?? r.assetType)} &middot; {formatSize(r.size, sizeMode)}
             {r.status !== 'present' ? ` · ${r.status}` : ''}
           </Text>
           <Group gap={4}>
             {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
             {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
-          <FileNamingBadge tags={r.tags} />
+            <FileNamingBadge tags={r.tags} />
             {r.publish ? <PublishBadge state={r.publish} /> : null}
           </Group>
         </div>
@@ -446,31 +593,86 @@ export function FileBrowser() {
     }
     return (
       <div
-        key={r.id}
+        key={rowKey}
         role="row"
-        data-testid="file-row"
+        data-testid={r.spriteSetChildOf ? 'sprite-set-child' : 'file-row'}
         data-file-id={r.id}
         {...common}
-        style={{ ...EDGE, display: 'grid', gridTemplateColumns: listCols(colW.widths), gap: 'var(--gg-gap)', alignItems: 'center', height: rowH, outline, outlineOffset: -2 }}
+        style={{
+          ...EDGE,
+          display: 'grid',
+          gridTemplateColumns: listCols(colW.widths),
+          gap: 'var(--gg-gap)',
+          alignItems: 'center',
+          height: rowH,
+          outline,
+          outlineOffset: -2,
+          ...(r.spriteSetChildOf ? { paddingLeft: 26, borderLeft: '2px solid var(--mantine-primary-color-filled)' } : {}),
+        }}
       >
         <span role="gridcell">
-          <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${r.name}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />
+          <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${setInfo ? setInfo.label : r.name}`} checked={isChecked} onChange={onCheck} />
         </span>
         <span role="gridcell">
-          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={r.kindHint} size={Math.min(32, rowH - 4)} />
+          <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={Math.min(32, rowH - 4)} />
         </span>
-        <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1}>
-            {r.name}
-          </Link>
-          {r.status !== 'present' ? <Text span size="xs"> ({r.status})</Text> : null}
+        <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+          {isSeq && setInfo ? (
+            <>
+              <button
+                type="button"
+                data-testid="sprite-set-toggle"
+                aria-expanded={isSetExpanded}
+                aria-label={`${isSetExpanded ? 'Collapse' : 'Expand'} ${setInfo.label} (${setInfo.frameCount} frames)`}
+                onClick={() => toggleSpriteSet(setInfo.key)}
+                style={toggleBtnStyle}
+              >
+                <span aria-hidden="true">{isSetExpanded ? '\u25BE' : '\u25B8'}</span> {setInfo.label}
+              </button>
+              <span data-testid="sprite-set-badge" style={badgeStyle}>
+                {setInfo.frameCount} frames
+              </span>
+              <button
+                type="button"
+                data-testid="sprite-set-preview"
+                aria-label={`Preview ${setInfo.label} flipbook (${setInfo.frameCount} frames)`}
+                onClick={() => setFlipbookSet(setInfo)}
+                style={flipbookBtnStyle}
+              >
+                Flipbook
+              </button>
+            </>
+          ) : (
+            <>
+              <Link className="gg-link" href={`/files/${r.id}`} onClick={() => opened(r.id)} data-testid="file-link" tabIndex={-1} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                {r.name}
+              </Link>
+              {setInfo ? (
+                <>
+                  <span data-testid="sprite-set-badge" style={badgeStyle}>
+                    {setInfo.frameCount} frames
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="sprite-set-preview"
+                    aria-label={`Preview ${setInfo.label} flipbook (${setInfo.frameCount} frames)`}
+                    onClick={() => setFlipbookSet(setInfo)}
+                    style={flipbookBtnStyle}
+                  >
+                    Flipbook
+                  </button>
+                </>
+              ) : null}
+              {r.status !== 'present' ? <Text span size="xs"> ({r.status})</Text> : null}
+            </>
+          )}
         </span>
         <span role="gridcell" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {r.relPath}
         </span>
         <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }} title={r.typeLabel ? `${r.assetType} · ${r.typeLabel}` : undefined}>
-          <TypeIcon type={r.assetType} name={r.name} hint={r.kindHint} size={16} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.typeLabel ?? r.assetType}</span>
+          <TypeIcon type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={16} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{setInfo ? 'sprite set' : (r.typeLabel ?? r.assetType)}</span>
         </span>
         <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
         <span role="gridcell" style={{ whiteSpace: 'nowrap' }}>{r.mtimeMs ? new Date(r.mtimeMs).toLocaleDateString() : ''}</span>
@@ -617,6 +819,15 @@ export function FileBrowser() {
           }}
           onRefresh={refresh}
         />
+        <Tip label="Group numbered loose image sequences (hero_run_01..08.png) and named sprite strips/sheets into expandable flipbook rows. View only — nothing on disk is changed.">
+          <Checkbox
+            size="sm"
+            label="Group sprite sets"
+            data-testid="files-group-sprites"
+            checked={fb.groupSpriteSets}
+            onChange={(e) => set('fileBrowser', { groupSpriteSets: e.currentTarget.checked })}
+          />
+        </Tip>
         <Tip label="Files the engine writes by itself, such as Godot .import and .uid, Unity .meta, and GameMaker leftovers and sprite images (a sprite shows its own images). Hidden, not removed.">
           <Checkbox
             size="sm"
@@ -678,6 +889,7 @@ export function FileBrowser() {
           listArea
         )}
       </div>
+      <SpriteSetFlipbook set={flipbookSet} onClose={() => setFlipbookSet(null)} />
     </div>
   )
 }

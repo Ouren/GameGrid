@@ -11,6 +11,7 @@ import { getPayload } from 'payload'
 import { createEngineClassifier } from '@/lib/engineFiles'
 import type { FileKind } from '@/lib/fileKind'
 import { gmIdeTreePaths } from '@/lib/gamemakerView'
+import { groupSpriteSets, type SpriteSetSummary } from '@/lib/spriteSets'
 import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
 import config from '@/payload.config'
@@ -53,6 +54,10 @@ export interface BrowserQuery {
   highlights?: unknown
   /** Show GameMaker resources in the folders of GameMaker's own IDE (from the project) instead of the folders on disk. Default on. */
   gmIde?: boolean
+  /** Group loose numbered image sequences and named strips/sheets into expandable sprite sets (view-only). Default on. */
+  groupSpriteSets?: boolean
+  /** Keys of currently expanded multi-file sprite sets. */
+  expandedSets?: string[]
   /** Include the files the engine writes by itself (.import, .uid, Unity .meta ...). Off by default: they are hidden, not removed. */
   showEngine?: boolean
   sortKey?: 'name' | 'relPath' | 'size' | 'assetType' | 'mtimeMs'
@@ -85,6 +90,10 @@ export interface BrowserPage {
     typeLabel?: string
     /** Engine-derived icon hint (e.g. "material" for a .tres holding a Godot material). */
     kindHint?: FileKind
+    /** View-level sprite set summary for grouped loose image sequences and named strips/sheets. */
+    spriteSet?: SpriteSetSummary
+    /** Key of the expanded sprite set this child frame row belongs to. */
+    spriteSetChildOf?: string
   })[]
   facets: { types: string[]; statuses: string[] }
 }
@@ -291,31 +300,38 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
     return (c || a.id - b.id) * dir
   })
 
+  // View-level sprite set grouping: collapses numbered loose image sequences in one folder and annotates named strips/sheets.
+  type ViewRow = BrowserRow & { spriteSet?: SpriteSetSummary; spriteSetChildOf?: string }
+  let viewRows: ViewRow[] =
+    query.groupSpriteSets === false
+      ? rows
+      : groupSpriteSets(rows, { expanded: new Set(query.expandedSets ?? []) }).rows
+
   // Grouping: order the rows by group (label order, unset last), keeping the sort order inside each group.
   let groups: BrowserGroup[] | undefined
   const by = GROUP_BYS.includes(query.groupBy as GroupBy) ? (query.groupBy as GroupBy) : 'none'
   if (by !== 'none') {
-    const labelOf = await groupLabeler(payload, by, rows, folderDir, pathOf)
+    const labelOf = await groupLabeler(payload, by, viewRows, folderDir, pathOf)
     const order = new Map<string, { label: string; unset: boolean; n: number }>()
-    const labels = new Map<number, { label: string; unset: boolean }>()
-    for (const r of rows) {
+    const labels = new Map<ViewRow, { label: string; unset: boolean }>()
+    for (const r of viewRows) {
       const l = labelOf(r)
-      labels.set(r.id, l)
+      labels.set(r, l)
       const e = order.get(l.label)
       if (e) e.n++
       else order.set(l.label, { label: l.label, unset: l.unset, n: 1 })
     }
     const sorted = [...order.values()].sort((a, b) => Number(a.unset) - Number(b.unset) || NATURAL_COLLATOR.compare(a.label, b.label))
     const rank = new Map(sorted.map((g, i) => [g.label, i]))
-    rows = [...rows].sort((a, b) => rank.get(labels.get(a.id)!.label)! - rank.get(labels.get(b.id)!.label)!)
+    viewRows = [...viewRows].sort((a, b) => rank.get(labels.get(a)!.label)! - rank.get(labels.get(b)!.label)!)
     const collapsed = new Set(query.collapsed ?? [])
     groups = sorted.map((g) => ({ key: g.label, label: g.label, count: g.n, collapsed: collapsed.has(g.label) }))
-    rows = rows.filter((r) => !collapsed.has(labels.get(r.id)!.label))
+    viewRows = viewRows.filter((r) => !collapsed.has(labels.get(r)!.label))
   }
 
   const offset = Math.max(0, Math.floor(query.offset ?? 0))
   const limit = Math.min(200, Math.max(1, Math.floor(query.limit ?? 60)))
-  const slice = rows.slice(offset, offset + limit)
+  const slice = viewRows.slice(offset, offset + limit)
   let rules: ReturnType<typeof parseHighlightRules> = []
   try {
     rules = parseHighlightRules(query.highlights ?? [])
@@ -332,7 +348,7 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
 
   return {
     groups,
-    total: rows.length,
+    total: viewRows.length,
     engineHidden,
     offset,
     rows: slice.map((r) => {

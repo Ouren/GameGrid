@@ -78,6 +78,21 @@ export type PreviewSource =
       nineSlice?: { left: number; top: number; right: number; bottom: number }
       playback?: 'loop' | 'once' | 'pingpong'
       frameDurations?: number[]
+      /** Optional per-frame crop regions (e.g. Godot AtlasTexture frames). */
+      frameRegions?: ({ x: number; y: number; w: number; h: number } | null)[]
+      /** Uniform grid slice of a single strip/sheet image (e.g. hero_strip8.png or walk_4x2_sheet.png). */
+      gridSlice?: { cols: number; rows: number }
+      /** Frame indices whose composite PNG was missing and should be composited from visible `layers`. */
+      compositeMissingFrames?: number[]
+      /** Additional animations (e.g. Godot SpriteFrames with multiple named animations). */
+      animations?: {
+        name: string
+        frames: string[]
+        fps: number
+        playback?: 'loop' | 'once' | 'pingpong'
+        frameDurations?: number[]
+        frameRegions?: ({ x: number; y: number; w: number; h: number } | null)[]
+      }[]
       speedNote?: string
       maskBbox?: { left: number; top: number; right: number; bottom: number }
       layers?: { name: string; displayName?: string; visible: boolean; opacity: number; frames: (string | null)[] }[]

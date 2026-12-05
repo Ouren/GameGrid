@@ -148,11 +148,13 @@ async function spritePreviewFromMeta(
   const byId = await usableRefsById(payload, allIds, IMAGE_EXTS)
   const frames: string[] = []
   const keptIndices: number[] = []
+  const compositeMissingFrames: number[] = []
   entries.forEach((e, idx) => {
     if (!isObj(e)) return
     const id = e.fileRecordId
     const f = typeof id === 'string' || typeof id === 'number' ? byId.get(String(id)) : undefined
     if (f) {
+      if (e.fromLayer === true) compositeMissingFrames.push(frames.length)
       frames.push(rawUrl(f.id))
       keptIndices.push(idx)
     }
@@ -186,7 +188,7 @@ async function spritePreviewFromMeta(
   }
   if (type === 1 || type === '1') out.speedNote = 'Speed is set per game step; previewed at 15 fps'
   if (extra.maskBbox) out.maskBbox = extra.maskBbox
-  if (rawLayerFiles.length > 1) {
+  if (rawLayerFiles.length > 0 && (rawLayerFiles.length > 1 || compositeMissingFrames.length > 0)) {
     const layers = rawLayerFiles
       .map((lf) => ({
         name: typeof lf.name === 'string' ? lf.name : 'layer',
@@ -200,7 +202,10 @@ async function spritePreviewFromMeta(
         }),
       }))
       .filter((l) => l.frames.some((u) => u !== null))
-    if (layers.length > 1) out.layers = layers
+    if (layers.length > 1 || (layers.length > 0 && compositeMissingFrames.length > 0)) {
+      out.layers = layers
+      if (compositeMissingFrames.length > 0) out.compositeMissingFrames = compositeMissingFrames
+    }
   }
   return out
 }
