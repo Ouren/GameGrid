@@ -14,12 +14,13 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 
 import { apiSend } from '@/components/app/taskApi'
 import { describeTracker } from '@/tasks/providers/tracker'
-import type { HybridField, SendAnswer, TaskSyncView } from '@/tasks/sync/screenTypes'
+import type { HybridField, LocalOnlyMilestoneHint, SendAnswer, TaskSyncView } from '@/tasks/sync/screenTypes'
 
 import { CreatedNotLinked, MayExist } from '../github/writeParts'
 import { cannotWriteText, sendFailText } from '../github/writeText'
 import type { TaskConnection, TaskGithubData } from '../github/githubTasksView'
 import { commentSendSummaryText } from './commentSyncView'
+import { localOnlyMilestoneText } from './milestoneWriteView'
 import { SendButton } from './SendButton'
 import { fieldSyncs, liveNoticeText, unmatchedAssignees } from './syncView'
 import type { FieldKey, FieldSync, SendPhase, SendView } from './syncView'
@@ -62,6 +63,8 @@ interface TaskSyncValue {
   optionsOf: (field: HybridField) => string[] | undefined
   /** Increments when a Send returns label-gone so repository label pickers reload immediately. */
   labelRefreshSeq?: number
+  /** Local-only milestone blocking attachment on this linked task until explicitly sent first. */
+  localOnlyMilestone: LocalOnlyMilestoneHint | null
   waiting: boolean
   /**
    * What has to finish before a Send goes: the page's own save of the fields just edited, so the Send
@@ -110,9 +113,11 @@ export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES,
   const [notice, setNotice] = useState<string | null>(null)
   // What the last Send held back or found in conflict is drawn from what is true now, not from that moment.
   const [stateNotice, setStateNotice] = useState<{ held: Held; conflict: boolean } | null>(null)
+  const [sendMilestoneHint, setSendMilestoneHint] = useState<LocalOnlyMilestoneHint | null>(null)
   const clearNotice = useCallback(() => {
     setNotice((n) => (n === null ? n : null))
     setStateNotice((n) => (n === null ? n : null))
+    setSendMilestoneHint((h) => (h === null ? h : null))
   }, [])
   // A notice about a Send is about that moment: it does not stay up for good beside what is true now.
   useEffect(() => {
@@ -136,6 +141,7 @@ export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES,
   const reload = useCallback(async () => {
     const [d, c] = await Promise.all([getJson<TaskGithubData>(`/runtime/tasks/${taskId}/tracker`), getJson<{ connections: TaskConnection[] }>(`/runtime/task-connections?project=${projectId}`)])
     setData(d)
+    setSendMilestoneHint(d?.sync?.localOnlyMilestone ?? null)
     setConnections((c?.connections ?? []).filter((x) => x.repos.length))
   }, [taskId, projectId])
 
@@ -208,8 +214,10 @@ export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES,
         setError(r.error)
       } else {
         const a = r.doc
+        setSendMilestoneHint(a.localOnlyMilestone ?? null)
         const commentSentCount = (a.comments?.created ?? 0) + (a.comments?.updated ?? 0) + (a.comments?.deleted ?? 0)
-        const commentSummary = commentSendSummaryText(a.comments, serviceName)
+        const msSummary = a.localOnlyMilestone ? localOnlyMilestoneText(a.localOnlyMilestone, serviceName) : null
+        const commentSummary = [commentSendSummaryText(a.comments, serviceName), msSummary].filter(Boolean).join(' ') || null
         if (a.kind === 'sent') {
           setSentCount(a.sent.length + commentSentCount)
           setPhase('sent')
@@ -357,6 +365,7 @@ export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES,
     bodyLocked,
     optionsOf: (field) => sync?.fields[field]?.options,
     labelRefreshSeq,
+    localOnlyMilestone: sync?.localOnlyMilestone ?? sendMilestoneHint,
     waiting: phase === 'sending',
     registerBeforeSend,
   }

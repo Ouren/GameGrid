@@ -26,7 +26,8 @@ type MockComment = { id: number; issueNumber: number; body: string; user: { id: 
 const issues: MockIssue[] = [{ number: 1, title: 'Jump feels floaty', body: 'Gravity is too low.', state: 'open', state_reason: null, labels: ['bug'], assignees: [], milestone: null, status: 'Todo', updated_at: '2026-11-20T10:00:00Z' }]
 const mockComments: MockComment[] = []
 const REPO_LABELS = ['bug', 'feel']
-const MILESTONES = [{ number: 1, title: 'Alpha' }]
+type MockMilestone = { number: number; title: string; description: string | null; due_on: string | null; state: 'open' | 'closed' }
+const MILESTONES: MockMilestone[] = [{ number: 1, title: 'Alpha', description: null, due_on: null, state: 'open' }]
 const ASSIGNABLE = ['e2e-user']
 const CATEGORY: Record<string, string> = { Backlog: 'backlog', Todo: 'planned', 'In progress': 'started', 'In review': 'started', Done: 'completed', 'Not planned': 'not_planned' }
 const issueJson = (i: MockIssue) => ({
@@ -172,7 +173,43 @@ test.beforeAll(async () => {
       if (route === `/repositories/${REPO_ID}` || route === `/repos/${REPO}`) return send(200, repoJson)
       if (route === `/repos/${REPO}/labels`) return send(200, REPO_LABELS.map((name) => ({ name })))
       if (route === `/repos/${REPO}/assignees`) return send(200, ASSIGNABLE.map((login) => ({ login })))
-      if (route === `/repos/${REPO}/milestones`) return send(200, MILESTONES)
+      if (route === `/repos/${REPO}/milestones`) {
+        if (req.method === 'POST') {
+          const b = JSON.parse(sent || '{}') as { title?: string; description?: string | null; due_on?: string | null; state?: 'open' | 'closed' }
+          const made: MockMilestone = {
+            number: Math.max(0, ...MILESTONES.map((m) => m.number)) + 1,
+            title: String(b.title ?? ''),
+            description: b.description === undefined ? null : b.description,
+            due_on: b.due_on === undefined ? null : b.due_on,
+            state: b.state === 'closed' ? 'closed' : 'open',
+          }
+          MILESTONES.push(made)
+          return send(201, made)
+        }
+        return send(200, MILESTONES)
+      }
+      const singleMilestone = new RegExp(`^/repos/${REPO}/milestones/(\\d+)$`).exec(route)
+      if (singleMilestone) {
+        const mNum = Number(singleMilestone[1])
+        const mIdx = MILESTONES.findIndex((m) => m.number === mNum)
+        if (mIdx === -1) return send(404, {})
+        const ms = MILESTONES[mIdx]!
+        if (req.method === 'GET') return send(200, ms)
+        if (req.method === 'PATCH') {
+          const b = JSON.parse(sent || '{}') as Partial<MockMilestone>
+          if (b.title !== undefined) ms.title = String(b.title)
+          if (b.description !== undefined) ms.description = b.description
+          if (b.due_on !== undefined) ms.due_on = b.due_on
+          if (b.state === 'open' || b.state === 'closed') ms.state = b.state
+          return send(200, ms)
+        }
+        if (req.method === 'DELETE') {
+          MILESTONES.splice(mIdx, 1)
+          res.writeHead(204).end()
+          return
+        }
+        return send(404, {})
+      }
       if (route === `/repos/${REPO}/issues`) {
         if (req.method === 'POST') {
           const a = JSON.parse(sent) as { title: string; body: string; labels?: string[]; assignees?: string[]; status?: string }

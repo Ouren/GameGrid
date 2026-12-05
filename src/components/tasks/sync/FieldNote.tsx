@@ -2,6 +2,9 @@
 
 import React from 'react'
 
+import type { LocalOnlyMilestoneHint } from '@/tasks/sync/screenTypes'
+
+import { LocalOnlyMilestoneNotice } from './LocalOnlyMilestoneNotice'
 import { LABEL_STAYS_TEXT, localNoteText } from './syncView'
 import type { FieldSync } from './syncView'
 
@@ -11,20 +14,37 @@ import type { FieldSync } from './syncView'
  * too, or "Stays in GameGrid" for data that never goes there. Words always carry the meaning; the tint
  * only supports them.
  */
-export function FieldNote(props: { field: string; label: string; sync: FieldSync | undefined; trackerName?: string; onUndo?: () => void; onKeepMine?: () => void; onUseTheirs?: () => void }) {
+export function FieldNote(props: {
+  field: string
+  label: string
+  sync: FieldSync | undefined
+  trackerName?: string
+  localOnlyMilestone?: LocalOnlyMilestoneHint | null
+  onMilestoneSent?: () => Promise<void> | void
+  onUndo?: () => void
+  onKeepMine?: () => void
+  onUseTheirs?: () => void
+}) {
   const stays = props.sync?.labelStays ? (
     <p className="gg-fnote" data-testid={`note-${props.field}-label`}>
       {LABEL_STAYS_TEXT}
     </p>
   ) : null
-  const main = <FieldState {...props} />
-  return stays ? (
+  const msPrompt = props.localOnlyMilestone ? (
+    <LocalOnlyMilestoneNotice
+      hint={props.localOnlyMilestone}
+      trackerName={props.trackerName}
+      onSent={props.onMilestoneSent}
+    />
+  ) : null
+  const main = props.localOnlyMilestone && props.sync?.note === 'only-here' ? null : <FieldState {...props} />
+  if (!stays && !msPrompt) return main
+  return (
     <>
       {main}
+      {msPrompt}
       {stays}
     </>
-  ) : (
-    main
   )
 }
 

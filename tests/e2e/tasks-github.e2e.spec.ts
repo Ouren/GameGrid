@@ -108,6 +108,8 @@ test.beforeAll(async () => {
         { name: 'vfx', color: '5319e7' },
       ])
     }
+    if (route === `/repos/${REPO}/milestones`) return send(200, [])
+    if (new RegExp(`^/repos/${REPO}/milestones/(\\d+)$`).test(route)) return send(404, {})
     const pr = new RegExp(`^/repos/${REPO}/pulls/(\\d+)$`).exec(route)
     if (pr) {
       const i = issues.find((x) => x.pull && x.number === Number(pr[1]))

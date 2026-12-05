@@ -348,10 +348,30 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   // GitHub having no field of that name is the same for several fields: it is said once, under the Properties
   // card, and a field keeps its own line only when it has something different to say.
   const missing = missingFieldKeys(sync.notes, MISSING_ORDER)
+  const trackerName = sync.sync?.tracker?.name ?? 'GitHub'
   const note = (key: FieldKey) => {
     if (missing.includes(key)) return null
     const h = isSynced(key) ? key : null
-    return <FieldNote field={key} label={FIELD_LABEL[key]} sync={sync.notes[key]} onUndo={h && !ONE_WAY_FIELDS.has(h) ? () => void sync.resolve(h, 'theirs') : undefined} onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined} onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined} />
+    return (
+      <FieldNote
+        field={key}
+        label={FIELD_LABEL[key]}
+        sync={sync.notes[key]}
+        trackerName={trackerName}
+        localOnlyMilestone={key === 'milestone' ? sync.localOnlyMilestone : undefined}
+        onMilestoneSent={
+          key === 'milestone'
+            ? async () => {
+                await sync.reload()
+                router.refresh()
+              }
+            : undefined
+        }
+        onUndo={h && !ONE_WAY_FIELDS.has(h) ? () => void sync.resolve(h, 'theirs') : undefined}
+        onKeepMine={h ? () => void sync.resolve(h, 'mine') : undefined}
+        onUseTheirs={h ? () => void sync.resolve(h, 'theirs') : undefined}
+      />
+    )
   }
   const stays = (key: FieldKey) => (sync.sync ? <FieldNote field={key} label={FIELD_LABEL[key]} sync={{ state: 'local' }} /> : null)
   // Art Review is the version's review, sent with this task; GitHub's value never changes it, but is shown when it differs.
