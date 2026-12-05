@@ -79,7 +79,7 @@ export function GodotFactsCard({ facts }: { facts: GodotFacts }) {
         </>
       ) : null}
       {facts.warnings.length ? (
-        <div aria-label={`${facts.title} warnings`} style={{ marginTop: 6 }}>
+        <div style={{ marginTop: 6 }}>
           {facts.warnings.map((w, i) => (
             <Hint key={i}>{w}</Hint>
           ))}
