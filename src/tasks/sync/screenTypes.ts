@@ -136,6 +136,10 @@ export interface TaskSyncView {
   /** Fields changed on both sides (state 'conflict'). */
   conflicts: HybridField[]
   canSend: { ok: true } | { ok: false; why: NotSentReason }
+  /** True when an offline Send for this task is persisted in pendingSends and will be offered when back online. */
+  queuedResend?: boolean
+  /** ISO timestamp when tracker rate budget is exhausted (show "Waiting for <tracker> until <time>"). */
+  waitingUntil?: string
   /** For a task not linked yet: the repositories it can be created in, and a create left unanswered or queued offline. */
   create?: { repos: string[]; pending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string; queued?: true } | null }
 }

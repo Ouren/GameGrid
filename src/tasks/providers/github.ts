@@ -13,7 +13,24 @@ import { isYmd } from '../dates'
 import { capUtf8, cleanOneLine, cleanText, sliceWhole } from '../remoteText'
 import { ProviderError } from './types'
 import { githubDescriptor } from './tracker'
-import type { BrokerResponse, GetResult, GithubBrokerLike, RemoteItemData, RemoteMilestone, RemoteRepo, RepoCursor, RepoPage, RepoResolution, TaskProvider, TrackerPerson } from './types'
+import type {
+  BrokerResponse,
+  GetResult,
+  GithubBrokerLike,
+  PullChecksState,
+  PullLifecycleState,
+  PullReviewState,
+  PullStateResult,
+  RemoteItemData,
+  RemoteMilestone,
+  RemoteRepo,
+  RepoCursor,
+  RepoLabel,
+  RepoPage,
+  RepoResolution,
+  TaskProvider,
+  TrackerPerson,
+} from './types'
 
 const API = 'https://api.github.com'
 export const MAX_PAGES_PER_PASS = 10
@@ -99,6 +116,77 @@ const milestoneSchema = z.object({
 const assigneesSchema = z.array(z.object({ login: z.string() }))
 const peopleSchema = z.array(z.object({ login: z.string(), avatar_url: z.string().optional() }))
 const meSchema = z.object({ login: z.string(), name: z.string().nullable().optional(), avatar_url: z.string().optional() })
+const pullDetailSchema = z.object({
+  state: z.enum(['open', 'closed']),
+  draft: z.boolean().optional(),
+  merged: z.boolean().optional(),
+  merged_at: z.string().nullable().optional(),
+  updated_at: z.string().optional(),
+  requested_reviewers: z.array(z.unknown()).optional(),
+  requested_teams: z.array(z.unknown()).optional(),
+  head: z.object({ sha: z.string().regex(/^[0-9a-fA-F]{7,40}$/) }).optional(),
+})
+const pullReviewsSchema = z.array(
+  z.object({
+    state: z.string(),
+    user: z.object({ login: z.string() }).nullable().optional(),
+  }),
+)
+const checkRunsSchema = z.object({
+  check_runs: z.array(
+    z.object({
+      status: z.string(),
+      conclusion: z.string().nullable().optional(),
+    }),
+  ),
+})
+const repoLabelsSchema = z.array(
+  z.object({
+    name: z.string().max(100),
+    color: z.string().max(16).optional(),
+  }),
+)
+const HEX_COLOR = /^[0-9a-fA-F]{6}$/
+const FAIL_CONCLUSIONS = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'])
+const PASS_CONCLUSIONS = new Set(['success', 'neutral', 'skipped'])
+
+function summarizeReviews(
+  reviews: z.infer<typeof pullReviewsSchema>,
+  hasRequested: boolean,
+): PullReviewState {
+  const latestByUser = new Map<string, string>()
+  let anonIndex = 0
+  let hasPending = false
+  for (const r of reviews) {
+    const st = r.state.toUpperCase()
+    if (st === 'PENDING') {
+      hasPending = true
+      continue
+    }
+    if (st !== 'APPROVED' && st !== 'CHANGES_REQUESTED' && st !== 'DISMISSED') continue
+    const key = r.user?.login ? r.user.login.toLowerCase() : `__anon_${++anonIndex}`
+    latestByUser.set(key, st)
+  }
+  const states = [...latestByUser.values()]
+  if (states.includes('CHANGES_REQUESTED')) return 'changes'
+  if (states.includes('APPROVED')) return 'approved'
+  if (hasRequested || hasPending) return 'pending'
+  return 'none'
+}
+
+function summarizeChecks(runs: z.infer<typeof checkRunsSchema>['check_runs']): PullChecksState {
+  if (!runs.length) return 'none'
+  let hasRunning = false
+  let hasPass = false
+  for (const r of runs) {
+    const conc = (r.conclusion ?? '').toLowerCase()
+    if (conc && FAIL_CONCLUSIONS.has(conc)) return 'fail'
+    if (r.status.toLowerCase() !== 'completed') hasRunning = true
+    else if (PASS_CONCLUSIONS.has(conc)) hasPass = true
+  }
+  if (hasRunning) return 'running'
+  return hasPass ? 'pass' : 'none'
+}
 
 /** The repo part of an issue's html_url (`https://github.com/<owner>/<name>/...`), when it is one. */
 function repoOfUrl(url: string): string | null {
@@ -173,6 +261,7 @@ export interface GithubProviderDeps {
 
 export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
   const now = deps.now ?? (() => new Date())
+  const labelCache = new Map<string, { etag?: string; labels: RepoLabel[] }>()
 
   async function get(accountId: string, path: string, etag?: string): Promise<BrokerResponse> {
     const wait = deps.budget?.waitMs(now()) ?? 0
@@ -462,6 +551,130 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       const list = parse(installationsSchema, res.json).installations
       if (!list.some((i) => i.permissions)) return null
       return list.some((i) => i.permissions?.issues === 'write')
+    },
+
+    async pullState(accountId, repo, number, opts): Promise<PullStateResult> {
+      if (!isRepoName(repo) || !Number.isInteger(number) || number < 1) return { unavailable: true }
+      const budgetWait = (): string | null => {
+        const w = deps.budget?.waitMs(now()) ?? 0
+        return w > 0 ? new Date(now().getTime() + w).toISOString() : null
+      }
+      const initialWait = budgetWait()
+      if (initialWait) return { waitingUntil: initialWait }
+
+      try {
+        const prRes = await get(accountId, `/repos/${repo}/pulls/${number}`, opts?.etag)
+        if (prRes.status === 304 && opts?.cached) {
+          return {
+            state: opts.cached.state,
+            review: opts.cached.review,
+            checks: opts.cached.checks,
+            updatedAt: opts.cached.updatedAt,
+            etag: prRes.headers.etag ?? opts.etag,
+            notModified: true,
+          }
+        }
+        if (prRes.status === 404 || prRes.status === 410 || prRes.status === 301 || prRes.status === 302 || prRes.status === 307) {
+          return { unavailable: true }
+        }
+        if (prRes.status !== 200) {
+          const err = failFor(prRes, now())
+          if (err.kind === 'rate_limited') {
+            return { waitingUntil: (err.retryAt ?? new Date(now().getTime() + 60_000)).toISOString() }
+          }
+          return { unavailable: true }
+        }
+
+        const pr = parse(pullDetailSchema, prRes.json)
+        const state: PullLifecycleState =
+          pr.merged || pr.merged_at ? 'merged' : pr.state === 'closed' ? 'closed' : pr.draft ? 'draft' : 'open'
+        const etag = prRes.headers.etag ?? opts?.etag
+        const updatedAt = pr.updated_at
+
+        // Unchanged since cached: skip reviews and check-runs GETs.
+        if (opts?.cached && updatedAt && updatedAt === opts.cached.updatedAt) {
+          return {
+            state,
+            review: opts.cached.review,
+            checks: opts.cached.checks,
+            updatedAt,
+            ...(etag ? { etag } : {}),
+          }
+        }
+
+        const waitBeforeReviews = budgetWait()
+        if (waitBeforeReviews) return { waitingUntil: waitBeforeReviews }
+
+        let review: PullReviewState = 'none'
+        const hasRequested = (pr.requested_reviewers?.length ?? 0) + (pr.requested_teams?.length ?? 0) > 0
+        const revRes = await get(accountId, `/repos/${repo}/pulls/${number}/reviews?per_page=100`)
+        if (revRes.status === 200) {
+          const parsed = pullReviewsSchema.safeParse(revRes.json)
+          if (parsed.success) review = summarizeReviews(parsed.data, hasRequested)
+        } else if (revRes.status === 403 || revRes.status === 429) {
+          const err = failFor(revRes, now())
+          if (err.kind === 'rate_limited') {
+            return { waitingUntil: (err.retryAt ?? new Date(now().getTime() + 60_000)).toISOString() }
+          }
+          if (hasRequested) review = 'pending'
+        } else if (hasRequested) {
+          review = 'pending'
+        }
+
+        let checks: PullChecksState = 'none'
+        if (pr.head?.sha) {
+          const waitBeforeChecks = budgetWait()
+          if (waitBeforeChecks) return { waitingUntil: waitBeforeChecks }
+          const chkRes = await get(accountId, `/repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100`)
+          if (chkRes.status === 200) {
+            const parsed = checkRunsSchema.safeParse(chkRes.json)
+            if (parsed.success) checks = summarizeChecks(parsed.data.check_runs)
+          } else if (chkRes.status === 403 || chkRes.status === 429) {
+            const err = failFor(chkRes, now())
+            if (err.kind === 'rate_limited') {
+              return { waitingUntil: (err.retryAt ?? new Date(now().getTime() + 60_000)).toISOString() }
+            }
+          }
+        }
+
+        return {
+          state,
+          review,
+          checks,
+          ...(updatedAt ? { updatedAt } : {}),
+          ...(etag ? { etag } : {}),
+        }
+      } catch (e) {
+        if (e instanceof ProviderError && e.kind === 'rate_limited') {
+          return { waitingUntil: (e.retryAt ?? new Date(now().getTime() + 60_000)).toISOString() }
+        }
+        return { unavailable: true }
+      }
+    },
+
+    async labels(accountId, fullName, opts): Promise<RepoLabel[]> {
+      checkRepo(fullName)
+      const cacheKey = `${accountId}:${fullName.toLowerCase()}`
+      const cached = opts?.refresh ? undefined : labelCache.get(cacheKey)
+      let path: string | null = `/repos/${fullName}/labels?per_page=100`
+      const out: RepoLabel[] = []
+      let etag: string | undefined
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path, page === 1 ? cached?.etag : undefined)
+        if (page === 1 && res.status === 304 && cached) return cached.labels.map((l) => ({ ...l }))
+        if (res.status !== 200) throw failFor(res, now())
+        if (page === 1) etag = res.headers.etag
+        for (const raw of parse(repoLabelsSchema, res.json)) {
+          const name = cleanOneLine(raw.name, 50)
+          if (!name) continue
+          const rawColor = (raw.color ?? '').replace(/^#/, '')
+          const color = HEX_COLOR.test(rawColor) ? rawColor.toLowerCase() : '888888'
+          out.push({ name, color })
+        }
+        path = nextPath(res)
+      }
+      labelCache.set(cacheKey, { etag, labels: out })
+      return out.map((l) => ({ ...l }))
     },
   }
 }

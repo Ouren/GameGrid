@@ -18,6 +18,7 @@ import { BODY_READ_ONLY } from '../tasks/github/writeText'
 import { FieldNote } from '../tasks/sync/FieldNote'
 import { useTaskSync } from '../tasks/sync/TaskSync'
 import { FIELD_LABEL, missingFieldKeys, missingFieldsText, unmatchedText } from '../tasks/sync/syncView'
+import { RepoLabelPicker } from '../tasks/tracker/RepoLabelPicker'
 import type { FieldKey } from '../tasks/sync/syncView'
 import { ONE_WAY_FIELDS, type HybridField } from '@/tasks/sync/screenTypes'
 
@@ -473,6 +474,16 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
                 footer={
                   <>
                     <NewTaskLabel projectId={d.projectId} labels={allLabels} chosen={d.labels} sendable={sync.view !== null} onTick={tickLabel} onMade={(l) => (setMadeLabels((m) => [...m, l]), tickLabel(l.id))} />
+                    <RepoLabelPicker
+                      projectId={d.projectId}
+                      taskId={task.id}
+                      repo={sync.sync?.tracker?.repo ?? (sync.repo || undefined)}
+                      refreshSeq={sync.labelRefreshSeq ?? 0}
+                      labels={allLabels}
+                      chosen={d.labels}
+                      onToggle={(id, checked) => set({ labels: checked ? (d.labels.includes(id) ? d.labels : [...d.labels, id]) : d.labels.filter((x) => x !== id) })}
+                      onMade={(l) => (setMadeLabels((m) => [...m, l]), tickLabel(l.id))}
+                    />
                     <Hint>
                       Rename, recolour or delete labels in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.
                     </Hint>

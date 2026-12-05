@@ -295,6 +295,36 @@ export interface TaskWriter {
   issueUrl(repo: string, number?: number): string
 }
 
+export interface RepoLabel {
+  name: string
+  /** Six-character hex color without leading '#' (e.g. 'd73a4a'). */
+  color: string
+}
+
+export type PullLifecycleState = 'open' | 'draft' | 'merged' | 'closed'
+export type PullReviewState = 'none' | 'approved' | 'changes' | 'pending'
+export type PullChecksState = 'none' | 'pass' | 'fail' | 'running'
+
+export interface PullStateCacheEntry {
+  updatedAt: string
+  etag?: string
+  state: PullLifecycleState
+  review: PullReviewState
+  checks: PullChecksState
+}
+
+export type PullStateResult =
+  | {
+      state: PullLifecycleState
+      review: PullReviewState
+      checks: PullChecksState
+      updatedAt?: string
+      etag?: string
+      notModified?: boolean
+    }
+  | { unavailable: true }
+  | { waitingUntil: string }
+
 /** A read-mode task provider (contract §3). Writes arrive through TaskWriter. */
 export interface TaskProvider {
   readonly id: TrackerKind
@@ -331,4 +361,8 @@ export interface TaskProvider {
   issueFieldValues?(accountId: string, fullName: string, number: number): Promise<Record<string, IssueFieldValue>>
   /** Whether the GitHub App may write issues (Issues: read and write) in any installation; null when it can't be read. */
   appCanWriteIssues?(accountId: string): Promise<boolean | null>
+  /** Live PR lifecycle, review decision, and check-runs summary for a pull request (Plan 3, Task 1). Never throws. */
+  pullState?(accountId: string, repo: string, number: number, opts?: { etag?: string; cached?: PullStateCacheEntry }): Promise<PullStateResult>
+  /** Repository labels (name + hex color), ETag-cached per repo (Plan 3, Task 3). */
+  labels?(accountId: string, repo: string, opts?: { refresh?: boolean }): Promise<RepoLabel[]>
 }

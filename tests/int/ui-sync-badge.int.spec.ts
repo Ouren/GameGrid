@@ -108,6 +108,7 @@ describe('SyncBadge & Tracker column', () => {
         React.createElement(SyncBadge, { sync: null }),
         React.createElement(SyncBadge, { sync: { kind: 'github', ref: '#12', state: 'in-step', url: 'https://github.com/example-owner/example-repo/issues/12' } }),
         React.createElement(SyncBadge, { sync: { kind: 'github', ref: '#13', state: 'unsent', url: 'https://github.com/example-owner/example-repo/issues/13' } }),
+        React.createElement(SyncBadge, { sync: { kind: 'github', ref: '#13', state: 'unsent', queuedResend: true, url: 'https://github.com/example-owner/example-repo/issues/13' } }),
         React.createElement(SyncBadge, { sync: { kind: 'github', ref: '#14', state: 'conflict', url: 'https://github.com/example-owner/example-repo/issues/14' } }),
         React.createElement(SyncBadge, { sync: { kind: 'gitlab', ref: '#15', state: 'remote-missing', url: 'https://gitlab.com/o/r/-/issues/15' } }),
         React.createElement(SyncBadge, { sync: { kind: 'gitlab', ref: '', state: 'pending-create', url: '' } }),
@@ -115,7 +116,7 @@ describe('SyncBadge & Tracker column', () => {
     )
 
     const badges = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="sync-badge"]'))
-    expect(badges).toHaveLength(6)
+    expect(badges).toHaveLength(7)
     expect(badges[0]!.dataset.state).toBe('local')
     expect(badges[0]!.textContent).toBe('Local')
 
@@ -127,16 +128,21 @@ describe('SyncBadge & Tracker column', () => {
 
     expect(badges[2]!.dataset.state).toBe('unsent')
     expect(badges[2]!.textContent).toContain('#13 · Not sent')
+    expect(badges[2]!.textContent).not.toContain('will ask to send when online')
 
-    expect(badges[3]!.dataset.state).toBe('conflict')
-    expect(badges[3]!.textContent).toContain('#14 · Needs a choice')
+    expect(badges[3]!.dataset.state).toBe('unsent')
+    expect(badges[3]!.dataset.queuedResend).toBe('true')
+    expect(badges[3]!.textContent).toContain('#13 · Not sent · will ask to send when online')
 
-    expect(badges[4]!.dataset.state).toBe('remote-missing')
-    expect(badges[4]!.textContent).toContain('#15 · Gone on GitLab')
-    expect(badges[4]!.textContent).not.toContain('GitHub')
+    expect(badges[4]!.dataset.state).toBe('conflict')
+    expect(badges[4]!.textContent).toContain('#14 · Needs a choice')
 
-    expect(badges[5]!.dataset.state).toBe('pending-create')
-    expect(badges[5]!.textContent).toContain('Will create on GitLab')
+    expect(badges[5]!.dataset.state).toBe('remote-missing')
+    expect(badges[5]!.textContent).toContain('#15 · Gone on GitLab')
+    expect(badges[5]!.textContent).not.toContain('GitHub')
+
+    expect(badges[6]!.dataset.state).toBe('pending-create')
+    expect(badges[6]!.textContent).toContain('Will create on GitLab')
   })
 
   it('shows Tracker column when connected and filters to unsent when clicking Not sent quick chip', async () => {

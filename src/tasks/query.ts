@@ -183,6 +183,8 @@ export interface TaskRowSync {
   ref: string
   state: TaskSyncBadgeState
   url: string
+  /** True when an offline Send for this task is persisted in pendingSends and will be offered when online. */
+  queuedResend?: boolean
 }
 
 export interface TaskRowOut {
@@ -281,6 +283,7 @@ type HydrateRow = {
   conn_repos: unknown
   conn_login_map: unknown
   conn_issue_fields: unknown
+  conn_pending_sends: unknown
   project_pending: unknown
 }
 
@@ -339,6 +342,7 @@ async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
                r.status_category AS remote_status_category, r.url AS remote_url, r.missing AS remote_missing,
                c.id AS conn_id, c.provider AS conn_provider, c.instance_url AS conn_instance_url,
                c.repos AS conn_repos, c.login_map AS conn_login_map, c.issue_fields AS conn_issue_fields,
+               c.pending_sends AS conn_pending_sends,
                CASE WHEN l.id IS NULL THEN (
                  SELECT json_group_array(json_object('provider', pc.provider, 'instanceUrl', pc.instance_url, 'pendingCreates', pc.pending_creates))
                  FROM ${T.taskConnections} pc
@@ -480,7 +484,9 @@ async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
       const url = r.remote_url
         ? String(r.remote_url)
         : desc.itemUrl({ container: String(r.remote_repo ?? ''), key: r.remote_key ? String(r.remote_key) : String(r.remote_number ?? ''), number: Number(r.remote_number ?? 0) }, baseUrl)
-      sync = { kind, ref, state: summarizeLinkSync(linkDoc, taskDoc, itemDoc, ctx), url }
+      const pendingSends = parseJson<{ task?: number }[]>(r.conn_pending_sends)
+      const queuedResend = Array.isArray(pendingSends) && pendingSends.some((p) => Number(p?.task) === id)
+      sync = { kind, ref, state: summarizeLinkSync(linkDoc, taskDoc, itemDoc, ctx), url, ...(queuedResend ? { queuedResend: true } : {}) }
     } else {
       sync = pendingSyncForTask(id, r.project_pending)
     }

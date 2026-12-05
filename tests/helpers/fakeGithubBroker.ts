@@ -21,6 +21,14 @@ export interface MockIssue {
   /** GitHub's built-in status; left out: the answer doesn't carry one. */
   status?: { name: string; category: string } | null
   pull?: boolean
+  /** Pull request metadata (Plan 3, Task 1): draft/merged/headSha/reviews/checkRuns. */
+  draft?: boolean
+  merged?: boolean
+  merged_at?: string | null
+  headSha?: string
+  requestedReviewers?: string[]
+  reviews?: { state: string; user?: { login: string } | null }[]
+  checkRuns?: { status: string; conclusion?: string | null }[]
   updated_at: string
   /** 'gone' answers 410, 'moved' answers 301 for this issue. */
   fate?: 'gone' | 'moved'
@@ -32,8 +40,10 @@ export interface MockRepo {
   issues: MockIssue[]
   /** When set, /repos/<fullName>... answers 301 pointing here. */
   renamedTo?: string
-  /** For the fake writer (fakeGithubWriter.ts): the repo's labels (default: those used on its issues). */
+  /** For the fake writer and label picker: the repo's labels (string names or { name, color }). */
   labels?: string[]
+  /** Optional rich label colors by name for GET /repos/:owner/:repo/labels. */
+  labelColors?: Record<string, string>
   /** For the fake writer: the repo's milestones. */
   milestones?: { number: number; title: string; description?: string | null; due_on?: string | null; state?: 'open' | 'closed'; open_issues?: number; closed_issues?: number }[]
   /** For the fake writer: the signed-in person lacks push access, so labels, milestone and assignees are silently dropped (§6.1). */
@@ -171,7 +181,45 @@ export class FakeGithubBroker implements GithubBrokerLike {
       return this.ok({ id: repo.id, full_name: repo.fullName, private: visibility !== 'public', visibility, permissions: { push: !repo.noPush } })
     }
     if (rest === '/assignees') return this.page(r.path, (repo.assignable ?? []).map((login) => ({ login })))
+    if (rest === '/labels') {
+      const names = repo.labels ?? [...new Set(repo.issues.flatMap((i) => i.labels ?? []))]
+      const list = names.map((name) => ({ name, color: repo.labelColors?.[name] ?? '0e8a16' }))
+      const base = r.path.replace(/[?&]page=\d+/, '')
+      return this.page(r.path, list, JSON.stringify([base, list]), r.etag)
+    }
     if (rest === '/milestones') return this.page(r.path, (repo.milestones ?? []).map((x) => ({ state: 'open', description: null, due_on: null, open_issues: 0, closed_issues: 0, ...x })))
+    const prReviews = /^\/pulls\/(\d+)\/reviews$/.exec(rest)
+    if (prReviews) {
+      const pr = repo.issues.find((i) => i.number === Number(prReviews[1]) && i.pull)
+      if (!pr || pr.fate === 'gone') return this.status(404)
+      return this.ok(pr.reviews ?? [])
+    }
+    const prDetail = /^\/pulls\/(\d+)$/.exec(rest)
+    if (prDetail) {
+      const pr = repo.issues.find((i) => i.number === Number(prDetail[1]) && i.pull)
+      if (!pr || pr.fate === 'gone') return this.status(404)
+      if (pr.fate === 'moved') return this.status(301, { movedTo: `/repos/elsewhere/other/pulls/${pr.number}` })
+      const payload = {
+        number: pr.number,
+        state: pr.state ?? 'open',
+        draft: pr.draft ?? false,
+        merged: pr.merged ?? false,
+        merged_at: pr.merged_at ?? (pr.merged ? pr.updated_at : null),
+        updated_at: pr.updated_at,
+        requested_reviewers: (pr.requestedReviewers ?? []).map((login) => ({ login })),
+        head: { sha: pr.headSha ?? '0123456789abcdef0123456789abcdef01234567' },
+      }
+      const etag = `W/"${createHash('sha1').update(JSON.stringify(payload)).digest('hex')}"`
+      if (r.etag && r.etag === etag) return this.status(304, { headers: { etag } })
+      return this.ok(payload, { etag })
+    }
+    const chkRuns = /^\/commits\/([0-9a-fA-F]{7,40})\/check-runs$/.exec(rest)
+    if (chkRuns) {
+      const sha = chkRuns[1].toLowerCase()
+      const pr = repo.issues.find((i) => i.pull && (i.headSha ?? '0123456789abcdef0123456789abcdef01234567').toLowerCase() === sha)
+      if (!pr) return this.status(404)
+      return this.ok({ total_count: (pr.checkRuns ?? []).length, check_runs: pr.checkRuns ?? [] })
+    }
     if (rest === '/issues') {
       const since = url.searchParams.get('since')
       const list = repo.issues

@@ -93,13 +93,28 @@ export interface RemoteItemView {
   body: Record<string, unknown> | null
 }
 
+export interface TaskPullView {
+  repo: string
+  number: number
+  title: string
+  state: string
+  url: string
+  closes: boolean
+  review?: 'none' | 'approved' | 'changes' | 'pending'
+  checks?: 'none' | 'pass' | 'fail' | 'running'
+  unavailable?: boolean
+  waitingUntil?: string
+}
+
 /** GET /runtime/tasks/:id/github */
 export interface TaskGithubData {
   link: { syncState: string; linkedAt: string | null; lastSyncedAt: string | null; lastError: string | null; connection: number } | null
   item: RemoteItemView | null
-  pulls: { repo: string; number: number; title: string; state: string; url: string; closes: boolean }[]
+  pulls: TaskPullView[]
   commits: { oid: string; subject: string; authorName: string; authoredAt: string; closes: boolean }[]
   willClose: string[]
+  /** ISO timestamp when tracker rate budget is exhausted during PR/status polling. */
+  waitingUntil?: string
   /** The task's fields against its issue, and what Send needs (null when the task has no tracker to send to). */
   sync?: TaskSyncView | null
 }

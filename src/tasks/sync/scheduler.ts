@@ -12,9 +12,11 @@
  * Server only.
  */
 
-import { ProviderError } from '../providers/types'
+import { ProviderError, type TaskWriter } from '../providers/types'
 import { refreshPeople } from '../people'
 import { COLLECTIONS, reconcile, syncConnection, type EngineDeps, type SyncResult } from './engine'
+import { drainResends, pendingSendsOf } from './resendQueue'
+import { getTrackerRuntime } from './runtime'
 
 export const TICK_MS = 30_000
 export const MAX_FAILURES = 3
@@ -37,6 +39,8 @@ const freeBudget: BudgetLike = { waitMs: () => 0, stretch: () => 1 }
 export interface SchedulerDeps extends EngineDeps {
   budget?: BudgetLike
   tickMs?: number
+  /** Optional writer for draining queued offline sends after a successful sync tick. */
+  writer?: TaskWriter
   /** Injected for tests; defaults to setTimeout. Must return a cancel function. */
   schedule?: (fn: () => void, ms: number) => () => void
 }
@@ -138,6 +142,12 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     delete s.waitingUntil
     // Who the people are and their avatars, for the Assignees column: at most every few hours, in the background.
     void refreshPeople(deps, conn as unknown as Parameters<typeof refreshPeople>[1]).catch(() => undefined)
+    // Offer persisted offline sends once the tracker is reachable again (every send still asks main's window).
+    const freshConn = (await deps.payload.findByID({ collection: COLLECTIONS.connections as never, id: conn.id, depth: 0 }).catch(() => null)) as Conn | null
+    const writer = deps.writer ?? getTrackerRuntime(deps.provider.id)?.writer
+    if (freshConn && writer && pendingSendsOf(freshConn).length > 0) {
+      await drainResends(conn.id, { payload: deps.payload, provider: deps.provider, writer, accounts: deps.accounts, now: deps.now }).catch(() => undefined)
+    }
     // "Sync now": every linked item, at most once per 10 minutes, and only while the budget is free.
     const byHand = force && (!s.lastSyncNowReconcileAt || t.getTime() - new Date(s.lastSyncNowReconcileAt).getTime() >= SYNC_NOW_RECONCILE_MS) && budget.waitMs(t) === 0
     if (byHand || !s.lastReconcileAt || t.getTime() - new Date(s.lastReconcileAt).getTime() >= RECONCILE_EVERY_MS) {

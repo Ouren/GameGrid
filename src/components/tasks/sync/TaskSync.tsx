@@ -57,6 +57,8 @@ interface TaskSyncValue {
   bodyLocked: 'does-not-round-trip' | 'cut' | 'not-read-yet' | null
   /** The tracker's option names for a select field (Priority, Effort), when it has them. */
   optionsOf: (field: HybridField) => string[] | undefined
+  /** Increments when a Send returns label-gone so repository label pickers reload immediately. */
+  labelRefreshSeq?: number
   waiting: boolean
   /**
    * What has to finish before a Send goes: the page's own save of the fields just edited, so the Send
@@ -88,7 +90,7 @@ const POLL_MS = 30_000
 const BODY_WHY = ['does-not-round-trip', 'cut', 'not-read-yet'] as const
 const CUSTOM_FIELD_KEYS = new Set<FieldKey>(['priority', 'startDate', 'dueDate', 'effort', 'asset', 'version', 'artReview'])
 
-export function TaskSyncProvider({ taskId, projectId, children }: { taskId: number; projectId: number; children: React.ReactNode }) {
+export function TaskSyncProvider({ taskId, projectId, children }: { taskId: number; projectId: number; children?: React.ReactNode }) {
   const router = useRouter()
   const [data, setData] = useState<TaskGithubData | null | undefined>(undefined)
   const [connections, setConnections] = useState<TaskConnection[]>([])
@@ -110,6 +112,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
   }, [notice])
   const [online, setOnline] = useState(true)
   const [learnedOffline, setLearnedOffline] = useState(false)
+  const [labelRefreshSeq, setLabelRefreshSeq] = useState(0)
   const [repo, setRepo] = useState('')
   const running = useRef(false)
   const beforeSend = useRef<(() => Promise<boolean>) | null>(null)
@@ -209,10 +212,14 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
           setStateNotice({ held: a.held, conflict: true })
         } else if (a.kind === 'not-sent') {
           if (a.reason === 'offline') setLearnedOffline(true)
+          if (a.reason === 'label-gone') {
+            setLabelRefreshSeq((n) => n + 1)
+            window.dispatchEvent(new CustomEvent('gg:tracker-labels-refresh', { detail: { taskId } }))
+          }
           const why = sendFailText(a.reason, a.retryAt)
           if (a.reason === 'offline') {
             setPhase('idle')
-            setNotice('Offline: nothing was sent. Your changes are kept, and Send can be pressed again once you are online.')
+            setNotice('Offline: nothing was sent. Your changes are kept, and GameGrid will ask to send them once you are online.')
           } else if (why === null) setPhase('idle')
           else {
             setPhase('failed')
@@ -323,6 +330,7 @@ export function TaskSyncProvider({ taskId, projectId, children }: { taskId: numb
     reload,
     bodyLocked,
     optionsOf: (field) => sync?.fields[field]?.options,
+    labelRefreshSeq,
     waiting: phase === 'sending',
     registerBeforeSend,
   }

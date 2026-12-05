@@ -35,6 +35,7 @@ import * as migration_20261203_190710_last_version_number from './20261203_19071
 import * as migration_20261204_140000_perf_indexes from './20261204_140000_perf_indexes';
 import * as migration_20261204_150000_tracker_seam from './20261204_150000_tracker_seam';
 import * as migration_20261205_040000_project_default_tracker from './20261205_040000_project_default_tracker';
+import * as migration_20261205_150000_github_depth from './20261205_150000_github_depth';
 
 export const migrations = [
   {
@@ -221,5 +222,10 @@ export const migrations = [
     up: migration_20261205_040000_project_default_tracker.up,
     down: migration_20261205_040000_project_default_tracker.down,
     name: '20261205_040000_project_default_tracker'
+  },
+  {
+    up: migration_20261205_150000_github_depth.up,
+    down: migration_20261205_150000_github_depth.down,
+    name: '20261205_150000_github_depth'
   },
 ];

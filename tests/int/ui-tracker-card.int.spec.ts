@@ -106,7 +106,7 @@ describe('TrackerCard', () => {
       },
       connections: [],
       sync: {
-        tracker: { kind: 'github', name: 'GitHub', itemNoun: 'issue', containerNoun: 'repository', capabilities: { customFields: true, milestones: true, labels: 'apply', assignees: true, comments: false, pullRequests: false, stepStatus: true, selfHosted: false, maxBody: 65536 }, label: '#12', repo: 'example-owner/example-repo', number: 12, url: 'https://github.com/example-owner/example-repo/issues/12' },
+        tracker: { kind: 'github', name: 'GitHub', itemNoun: 'issue', containerNoun: 'repository', capabilities: { customFields: true, milestones: true, labels: 'apply', assignees: true, comments: false, pullRequests: true, stepStatus: true, selfHosted: false, maxBody: 65536 }, label: '#12', repo: 'example-owner/example-repo', number: 12, url: 'https://github.com/example-owner/example-repo/issues/12' },
         lastRead: '2026-12-04T10:00:00Z',
         reachable: true,
         fields: {},
@@ -169,5 +169,82 @@ describe('TrackerCard', () => {
     expect(document.querySelector('[data-testid="sync-badge"]')?.textContent).toContain('#7 · Gone on GitLab')
     expect(document.querySelector('[data-testid="tgh-link-state"]')?.textContent).toContain('Missing on GitLab')
     expect(document.querySelector('[data-testid="tgh-unlink"]')?.textContent).toBe('Unlink from GitLab')
+  })
+
+  it('renders Pull requests with state, review, checks, Not available, waitingUntil, plain-text titles, and queuedResend copy', async () => {
+    const waitIso = '2026-12-05T15:30:00.000Z'
+    state.value = {
+      data: {
+        link: { syncState: 'linked', linkedAt: '2026-12-01T10:00:00Z', lastSyncedAt: '2026-12-05T10:00:00Z', lastError: null, connection: 1 },
+        item: { repo: 'example-owner/example-repo', number: 12, kind: 'issue', state: 'open', title: 'Boss animation', url: 'https://github.com/example-owner/example-repo/issues/12', labels: [], assignees: [], milestone: null, missing: false, body: null },
+        pulls: [
+          {
+            repo: 'example-owner/example-repo',
+            number: 42,
+            title: '<img src=x onerror=alert(1)> Fix IK',
+            state: 'merged',
+            review: 'approved',
+            checks: 'pass',
+            url: 'https://github.com/example-owner/example-repo/pull/42',
+            closes: true,
+          },
+          {
+            repo: 'example-owner/example-repo',
+            number: 44,
+            title: '',
+            state: 'open',
+            url: '',
+            closes: false,
+            unavailable: true,
+          },
+        ],
+        commits: [],
+        willClose: [],
+        waitingUntil: waitIso,
+      },
+      connections: [],
+      sync: {
+        tracker: { kind: 'github', name: 'GitHub', itemNoun: 'issue', containerNoun: 'repository', capabilities: { customFields: true, milestones: true, labels: 'apply', assignees: true, comments: false, pullRequests: true, stepStatus: true, selfHosted: false, maxBody: 65536 }, label: '#12', repo: 'example-owner/example-repo', number: 12, url: 'https://github.com/example-owner/example-repo/issues/12' },
+        lastRead: '2026-12-05T10:00:00Z',
+        reachable: true,
+        fields: {},
+        pending: ['title'],
+        held: [],
+        conflicts: [],
+        canSend: { ok: true },
+        queuedResend: true,
+        waitingUntil: waitIso,
+      },
+      view: { tracker: 'example-owner/example-repo', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: true, online: false, phase: 'idle', pending: ['title'], conflicts: [] },
+      repos: [],
+      repo: '',
+      setRepo: () => {},
+      createPending: null,
+      waiting: false,
+      send: async () => {},
+      reload: async () => {},
+    }
+
+    await mount(React.createElement(TrackerCard, { taskId: 1, profiles: [] }))
+
+    // Queued offline resend copy on TrackerCard badge
+    expect(document.querySelector('[data-testid="sync-badge"]')?.textContent).toContain('#12 · Not sent · will ask to send when online')
+
+    // Calm status note for waitingUntil (never an error alert)
+    const waitEl = document.querySelector<HTMLElement>('[data-testid="tracker-waiting-until"]')
+    expect(waitEl).not.toBeNull()
+    expect(waitEl!.getAttribute('role')).toBe('status')
+    expect(waitEl!.textContent).toMatch(/Waiting for GitHub until /)
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+
+    // Pull requests list: plain text title (no injected img), state/review/checks chips, and Not available row
+    const pullsList = document.querySelector<HTMLElement>('[data-testid="tgh-pulls"]')!
+    expect(pullsList).not.toBeNull()
+    expect(pullsList.querySelector('img')).toBeNull()
+    expect(pullsList.textContent).toContain('<img src=x onerror=alert(1)> Fix IK')
+    expect(pullsList.querySelector('[data-testid="tgh-pull-state"]')?.textContent).toContain('Merged')
+    expect(pullsList.querySelector('[data-testid="tgh-pull-review"]')?.textContent).toContain('Approved')
+    expect(pullsList.querySelector('[data-testid="tgh-pull-checks"]')?.textContent).toContain('Checks passing')
+    expect(pullsList.querySelector('[data-testid="tgh-pull-unavailable"]')?.textContent).toContain('Not available')
   })
 })

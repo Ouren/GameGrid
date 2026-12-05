@@ -9,6 +9,7 @@ import type { SQL } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { pause, rowReader } from '../../lib/pagedRows'
+import type { PullChecksState, PullLifecycleState, PullReviewState, PullStateCacheEntry, TaskProvider } from '../providers/types'
 import { mentionsIn, taskRefsIn } from '../refs'
 import { idOf } from '../validate'
 import { COLLECTIONS, reposOf } from './engine'
@@ -30,9 +31,38 @@ export interface TaskPull {
   repo: string
   number: number
   title: string
-  state: string
+  state: PullLifecycleState | string
   url: string
   closes: boolean
+  /** Live review status from TaskProvider.pullState (Plan 3, Task 1). */
+  review?: PullReviewState
+  /** Live check-runs summary from TaskProvider.pullState (Plan 3, Task 1). */
+  checks?: PullChecksState
+  /** True when the PR was deleted or its repository became unreadable (never throws). */
+  unavailable?: boolean
+  /** ISO timestamp until which polling is paused due to rate budget exhaustion. */
+  waitingUntil?: string
+}
+
+function parsePullCache(raw: unknown): PullStateCacheEntry | undefined {
+  let obj: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw)
+    } catch {
+      return undefined
+    }
+  }
+  if (!obj || typeof obj !== 'object') return undefined
+  const o = obj as Record<string, unknown>
+  if (typeof o.updatedAt !== 'string' || typeof o.state !== 'string' || typeof o.review !== 'string' || typeof o.checks !== 'string') return undefined
+  return {
+    updatedAt: o.updatedAt,
+    ...(typeof o.etag === 'string' ? { etag: o.etag } : {}),
+    state: o.state as PullLifecycleState,
+    review: o.review as PullReviewState,
+    checks: o.checks as PullChecksState,
+  }
 }
 
 /** The task's link, its mirror item and its connection, when it has one. */
@@ -129,27 +159,100 @@ export async function commitsForTask(payload: Payload, taskId: number): Promise<
   return [...out.values()].sort((a, b) => b.authoredAt.localeCompare(a.authoredAt)).slice(0, LINKED_LIST_MAX)
 }
 
-/** Polled PRs whose title or body mentions the task's linked issue. */
-export async function pullsForTask(payload: Payload, taskId: number): Promise<TaskPull[]> {
+/** Polled PRs whose title or body mentions the task's linked issue, optionally enriched with live pullState. */
+export async function pullsWithStatusForTask(
+  payload: Payload,
+  taskId: number,
+  opts?: { provider?: TaskProvider },
+): Promise<{ pulls: TaskPull[]; waitingUntil?: string }> {
   const linked = await linkOf(payload, taskId)
-  if (!linked) return []
+  if (!linked) return { pulls: [] }
   const repos = reposOf(linked.conn).map((r) => r.fullName)
   const number = Number(linked.item.number)
   const repo = String(linked.item.repo)
   const t = sql`title`
   const b = sql`body_markdown`
-  const rows = await rowReader(payload).all<{ repo: string; number: number; title: string; state: string; url: string; body_markdown: string | null }>(
-    sql`SELECT repo, number, title, state, url, body_markdown FROM remote_items
+  const rows = await rowReader(payload).all<{
+    id: number
+    repo: string
+    number: number
+    title: string
+    state: string
+    url: string
+    body_markdown: string | null
+    remote_updated_at: string | null
+    pull_state_cache: unknown
+  }>(
+    sql`SELECT id, repo, number, title, state, url, body_markdown, remote_updated_at, pull_state_cache FROM remote_items
         WHERE connection_id = ${linked.conn.id} AND kind = 'pull'
           AND ((lower(repo) = ${repo.toLowerCase()} AND (${pointsAtIssue(t, repo, number, true)} OR ${pointsAtIssue(b, repo, number, true)}))
             OR (lower(repo) != ${repo.toLowerCase()} AND (${pointsAtIssue(t, repo, number, false)} OR ${pointsAtIssue(b, repo, number, false)})))
         ORDER BY number DESC LIMIT ${LINKED_LIST_MAX}`,
   )
   const out: TaskPull[] = []
+  const provider = opts?.provider
+  const accountId = String(linked.conn.accountId ?? '')
+  let waitingUntil: string | undefined
+
   for (const r of rows) {
-    const hit = mentionsIn(`${r.title}
-${r.body_markdown ?? ''}`, r.repo, repos).find((m) => m.repo.toLowerCase() === repo.toLowerCase() && m.number === number)
-    if (hit) out.push({ repo: r.repo, number: Number(r.number), title: r.title, state: r.state, url: r.url, closes: hit.closes })
+    const hit = mentionsIn(`${r.title}\n${r.body_markdown ?? ''}`, r.repo, repos).find(
+      (m) => m.repo.toLowerCase() === repo.toLowerCase() && m.number === number,
+    )
+    if (!hit) continue
+    const pull: TaskPull = { repo: r.repo, number: Number(r.number), title: r.title, state: r.state, url: r.url, closes: hit.closes }
+    const cached = parsePullCache(r.pull_state_cache)
+
+    if (provider?.pullState && accountId) {
+      if (waitingUntil) {
+        if (cached) {
+          pull.state = cached.state
+          pull.review = cached.review
+          pull.checks = cached.checks
+        }
+        pull.waitingUntil = waitingUntil
+      } else {
+        const res = await provider.pullState(accountId, r.repo, Number(r.number), cached ? { etag: cached.etag, cached } : undefined)
+        if ('waitingUntil' in res) {
+          waitingUntil = res.waitingUntil
+          if (cached) {
+            pull.state = cached.state
+            pull.review = cached.review
+            pull.checks = cached.checks
+          }
+          pull.waitingUntil = res.waitingUntil
+        } else if ('unavailable' in res) {
+          pull.unavailable = true
+        } else {
+          pull.state = res.state
+          pull.review = res.review
+          pull.checks = res.checks
+          if (!res.notModified) {
+            const nextCache: PullStateCacheEntry = {
+              updatedAt: res.updatedAt ?? r.remote_updated_at ?? '',
+              ...(res.etag ? { etag: res.etag } : {}),
+              state: res.state,
+              review: res.review,
+              checks: res.checks,
+            }
+            await payload
+              .update({
+                collection: COLLECTIONS.items as never,
+                id: Number(r.id),
+                data: { pullStateCache: nextCache } as never,
+                depth: 0,
+                overrideAccess: true,
+              } as never)
+              .catch(() => undefined)
+          }
+        }
+      }
+    }
+    out.push(pull)
   }
-  return out
+  return { pulls: out, ...(waitingUntil ? { waitingUntil } : {}) }
+}
+
+/** Polled PRs whose title or body mentions the task's linked issue. */
+export async function pullsForTask(payload: Payload, taskId: number, opts?: { provider?: TaskProvider }): Promise<TaskPull[]> {
+  return (await pullsWithStatusForTask(payload, taskId, opts)).pulls
 }

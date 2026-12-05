@@ -49,6 +49,11 @@ export const TaskConnections: CollectionConfig = {
      */
     { name: 'pendingCreates', type: 'json', defaultValue: [] },
     /**
+     * Offline resend queue: linked tasks whose Send returned 'offline' and will be offered again
+     * through main's confirmation window once the tracker is reachable ([{ task, at, expected }]).
+     */
+    { name: 'pendingSends', type: 'json', defaultValue: [] },
+    /**
      * Issue Fields: `{ names: { stage, priority, startDate, dueDate, effort, asset }, defs: [{ id, name, type,
      * options }], readAt, error }`. `error`: why the last definitions read failed ({ kind, status?, needs?, at }). Names are which of the owner's fields each task field maps to (defaults Stage,
      * Priority, Start date, Due date, Effort, Asset); `defs` the owner's definitions as last read.
@@ -113,6 +118,8 @@ export const RemoteItems: CollectionConfig = {
     { name: 'statusCategory', type: 'text' },
     { name: 'url', type: 'text' },
     { name: 'remoteUpdatedAt', type: 'text' },
+    /** Cached live PR status (state/review/checks + updatedAt + etag) for conditional GETs. */
+    { name: 'pullStateCache', type: 'json' },
     { name: 'missing', type: 'checkbox', defaultValue: false },
     { name: 'lastSeenAt', type: 'text' },
   ],

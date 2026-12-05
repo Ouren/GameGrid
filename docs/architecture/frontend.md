@@ -34,7 +34,7 @@ All pages are server components with `dynamic = 'force-dynamic'`. Nav order come
 | `/assets`, `/assets/[id]` | `assets/...` | Asset table; asset detail with `AssetForm`, `NoteThread`, `TaskList` |
 | `/versions`, `/versions/[id]` | `versions/...` | Version list with `ExportSummary`; detail with `ReviewPanel`, `PublishPanel`, `VersionFiles`, `NoteThread` |
 | `/compare` | `compare/page.tsx` | Two previews (`CompareWithPrefs`) and a metadata diff (`metadataDiff.ts`) |
-| `/tasks`, `/tasks/mine`, `/tasks/[id]` | `tasks/...` | `TasksWorkspace` (`NewTask` online-first create default + `TaskBrowser` list/board with `SyncBadge` Tracker column and quick filters, inline status/assignee edits, state in the URL), `TaskDetail` with `TrackerCard` (`src/components/tasks/tracker/`), `SendDock` (`src/components/tasks/sync/`), and `ReplacedDescription` |
+| `/tasks`, `/tasks/mine`, `/tasks/[id]` | `tasks/...` | `TasksWorkspace` (`NewTask` online-first create default + `RepoLabelPicker` + `TaskBrowser` list/board with `SyncBadge` Tracker column and quick filters, inline status/assignee edits, state in the URL), `TaskDetail` with `TrackerCard` (PR state/review/checks, `waitingUntil`, `queuedResend`), `RepoLabelPicker`, `SendDock` (`src/components/tasks/sync/`), and `ReplacedDescription` |
 | `/milestones`, `/milestones/[id]` | `milestones/...` | Milestone table and progress (`MilestoneProgress`, `TaskMiniList`) |
 | `/audits` | `audits/page.tsx` | `AuditsView` (with `LargeFileLimits`), `AuditResults`, `WaiversPanel` (fetch the `/runtime/audits` routes) |
 | `/history` | `history/page.tsx` | `RecentChanges` and `HistoryList` (`/runtime/history`) |
