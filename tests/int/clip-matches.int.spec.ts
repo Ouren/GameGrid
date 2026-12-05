@@ -14,6 +14,7 @@ import { boot, mkFile, tempDb } from '../helpers/reviewFixtures'
 
 const tmp = tempDb('gg-clipmatches-')
 let payload: Payload
+let postClipMatches: typeof import('@/app/(frontend)/files/[id]/clip-matches/route').POST
 let projectId: number
 let sourceId: string
 
@@ -31,6 +32,7 @@ async function rigFile(name: string, relPath: string, rig: Record<string, unknow
 
 beforeAll(async () => {
   payload = await boot()
+  postClipMatches = (await import('@/app/(frontend)/files/[id]/clip-matches/route')).POST
   projectId = (await payload.create({ collection: 'projects', data: { name: 'clips' } })).id
   const source = await payload.create({ collection: 'folder-sources', data: { name: 'src', project: projectId, mappings: { [process.platform]: tmp }, caseSensitive: 'auto' } as never })
   sourceId = String(source.id)
@@ -96,6 +98,30 @@ describe('clip matches for a model', () => {
     expect(parseChoiceBody({ clipFileId: '../x', state: 'use' })).toBeNull()
     expect(parseChoiceBody({ autoUse: true, extra: 1 })).toBeNull()
     expect(parseChoiceBody('use')).toBeNull()
+  })
+
+  it('refuses cross-origin and missing-Origin POST requests with 403, and allows same-origin POST', async () => {
+    const model = await rigFile('OriginHero.glb', 'origin/OriginHero.glb', { joints, animated: [], clips: [], hasMesh: true })
+    const makeReq = (origin?: string) =>
+      new Request(`http://127.0.0.1:3000/files/${model.id}/clip-matches`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          host: '127.0.0.1:3000',
+          ...(origin ? { origin } : {}),
+        },
+        body: JSON.stringify({ autoUse: true }),
+      })
+
+    const crossOrigin = await postClipMatches(makeReq('https://evil.example'), { params: Promise.resolve({ id: String(model.id) }) })
+    expect(crossOrigin.status).toBe(403)
+
+    const missingOrigin = await postClipMatches(makeReq(), { params: Promise.resolve({ id: String(model.id) }) })
+    expect(missingOrigin.status).toBe(403)
+
+    const sameOrigin = await postClipMatches(makeReq('http://127.0.0.1:3000'), { params: Promise.resolve({ id: String(model.id) }) })
+    expect(sameOrigin.status).toBe(200)
+    expect(await sameOrigin.json()).toEqual({ ok: true })
   })
 })
 

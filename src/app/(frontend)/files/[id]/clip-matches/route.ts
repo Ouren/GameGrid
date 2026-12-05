@@ -2,6 +2,7 @@ import { getPayload } from 'payload'
 
 import config from '@/payload.config'
 import { clipMatchesFor, parseChoiceBody, saveClipChoice } from '@/preview/clipMatches'
+import { assertSameOrigin } from '@/runtime/http'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +23,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
 /** POST /files/:id/clip-matches : `{ clipFileId, state: 'use' | 'reject' | 'clear' }` or `{ autoUse }`. */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const refused = assertSameOrigin(req)
+  if (refused) return refused
   const id = parseId((await ctx.params).id)
   if (id === null) return json({ error: 'not found' }, 404)
   let raw: unknown

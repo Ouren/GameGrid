@@ -69,6 +69,16 @@ async function stopSource(rt: Runtime, id: string): Promise<void> {
   await entry?.stop().catch((e) => log('stopping a source', e))
 }
 
+/** Stops one folder source's watcher and active scan (waiting for shutdown) and drops cached mounts. */
+export async function stopFolderSource(id: string | number): Promise<void> {
+  const rt = getRuntime()
+  if (rt) {
+    await rt.sourceChanges
+    if (getRuntime() === rt) await stopSource(rt, String(id))
+  }
+  await resetSharedFileAccess()
+}
+
 /** Starts (or restarts) the indexer for one folder-sources doc. Returns once it is launched, not once it has scanned. */
 async function startSource(rt: Runtime, doc: { id: string | number }): Promise<void> {
   const id = String(doc.id)
