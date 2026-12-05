@@ -1,6 +1,6 @@
 # Frontend: pages, shell and client state
 
-The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 09c9c73 (2026-12-05).
+The product UI: Next.js App Router pages under `src/app/(frontend)/`, the shared shell, and the components in `src/components/app/` and `src/components/tasks/`. This page is a map of where things live, not a list of every component. Checked against the code at commit 328047b (2026-12-05).
 
 ## Main files and entry points
 
