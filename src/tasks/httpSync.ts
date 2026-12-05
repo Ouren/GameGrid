@@ -18,7 +18,7 @@ import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
 import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, importableCounts, linkTask, readFieldDefs, repoSyncStatus, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
 import type { ConnectionRepo, ImportFilter, SyncResult } from './sync/engine'
-import { commitsForTask, pullsForTask } from './sync/links'
+import { commitsForTask, pullsWithStatusForTask } from './sync/links'
 import { getTaskSyncRuntime, getTrackerRuntime } from './sync/runtime'
 import { forgetLogins } from './sync/forget'
 import { inTransaction } from '../model/tx'
@@ -504,8 +504,12 @@ export function handleTaskTracker(payload: Payload, rawId: string): Promise<Resp
     const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
     const conn = (await payload.findByID({ collection: COLLECTIONS.connections as never, id: Number(link.connection), depth: 0 }).catch(() => null)) as unknown as Doc | null
     const connProvider = typeof conn?.provider === 'string' && conn.provider ? conn.provider : undefined
-    const writer = (connProvider ? trackerFor(connProvider)?.writer : undefined) ?? getTaskSyncRuntime()?.writer
-    const pulls = await pullsForTask(payload, taskId)
+    const reg = connProvider ? trackerFor(connProvider) : null
+    const writer = reg?.writer ?? getTaskSyncRuntime()?.writer
+    const provider = reg?.provider ?? getTaskSyncRuntime()?.provider
+    const { pulls, waitingUntil } = await pullsWithStatusForTask(payload, taskId, provider ? { provider } : undefined)
+    const sync = item ? await syncView(payload, writer, link, item) : null
+    if (sync && waitingUntil) sync.waitingUntil = waitingUntil
     const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map((x) => cleanOneLine(String(x), max)).filter(Boolean) : [])
     return json({
       link: { syncState: link.syncState, linkedAt: link.linkedAt, lastSyncedAt: link.lastSyncedAt ?? null, lastError: link.lastError ?? null, connection: link.connection },
@@ -523,8 +527,9 @@ export function handleTaskTracker(payload: Payload, rawId: string): Promise<Resp
         body: mirrorBodyDoc(item),
       },
       // One task, one issue: the fields not in step, for the Send button.
-      sync: item ? await syncView(payload, writer, link, item) : null,
+      sync,
       pulls: pulls.map((p) => ({ ...p, title: cleanOneLine(p.title, 256) })),
+      ...(waitingUntil ? { waitingUntil } : {}),
       commits,
       willClose: [...commits.filter((c) => c.closes).map((c) => `commit ${c.oid.slice(0, 7)}`), ...pulls.filter((p) => p.closes).map((p) => `${p.repo}#${p.number}`)],
     })
@@ -656,5 +661,65 @@ export function handleWriteCheck(payload: Payload, rawId: string, req: Request):
       repos.push({ fullName: r.fullName, visibility: info?.visibility ?? null, push: info?.push ?? null })
     }
     return json({ issuesWrite, repos, canWrite: Boolean(rt.writer), connection: await connectionOut(payload, await connection(payload, conn.id)) })
+  })
+}
+
+async function labelsForConnection(conn: Doc, repo: string, refresh: boolean) {
+  const kind = typeof conn.provider === 'string' && conn.provider ? conn.provider : 'github'
+  const reg = trackerFor(kind)
+  const desc = reg?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
+  const provider = reg?.provider ?? (getTaskSyncRuntime()?.provider.id === kind ? getTaskSyncRuntime()?.provider : undefined)
+  if (!reposOf(conn).some((r) => r.fullName.toLowerCase() === repo.toLowerCase())) throw new HttpError('That repo is not in this connection.', 404)
+  if (!provider?.labels) return { labels: [], repo, capabilities: { labels: desc.capabilities.labels } }
+  const labels = await provider.labels(String(conn.accountId), repo, { refresh })
+  return { labels, repo, capabilities: { labels: desc.capabilities.labels } }
+}
+
+/** GET /runtime/task-connections/:id/labels?repo=&refresh=1 — ETag-cached repository labels (Plan 3, Task 3). */
+export function handleConnectionLabels(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertOwnPage(req)
+    if (refused) return refused
+    const conn = await connection(payload, idParam(rawId, 'connection'))
+    const q = query(req)
+    const repo = q.get('repo') ?? reposOf(conn)[0]?.fullName ?? ''
+    if (!repo) return json({ labels: [], repo: '', capabilities: { labels: 'none' } })
+    return json(await labelsForConnection(conn, repo, q.get('refresh') === '1'))
+  })
+}
+
+/** GET /runtime/tasks/:id/tracker/labels?repo=&refresh=1 — repo labels for a task's linked or project tracker (Plan 3, Task 3). */
+export function handleTaskTrackerLabels(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertOwnPage(req)
+    if (refused) return refused
+    const taskId = idParam(rawId, 'task')
+    const task = (await payload.find({ collection: 'tasks', where: { id: { equals: taskId } }, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+    if (!task) throw new HttpError('no such task', 404)
+    const q = query(req)
+    const refresh = q.get('refresh') === '1'
+    const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+    let conn: Doc | undefined
+    let repo = (q.get('repo') ?? '').trim()
+    if (link) {
+      conn = (await payload.findByID({ collection: COLLECTIONS.connections as never, id: Number(link.connection), depth: 0 }).catch(() => undefined)) as unknown as Doc | undefined
+      if (!repo) {
+        const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => undefined)) as unknown as Doc | undefined
+        if (item?.repo) repo = String(item.repo)
+      }
+    } else {
+      const projectId = Number(typeof task.project === 'object' && task.project ? (task.project as { id: number }).id : task.project)
+      const conns = await connectionsOf(payload, projectId)
+      if (repo) conn = conns.find((c) => reposOf(c).some((r) => r.fullName.toLowerCase() === repo.toLowerCase()))
+      if (!conn) {
+        const proj = (await payload.findByID({ collection: 'projects', id: projectId, depth: 0 }).catch(() => undefined)) as unknown as Doc | undefined
+        const defConn = proj && typeof proj.defaultConnection === 'number' ? conns.find((c) => c.id === proj.defaultConnection) : undefined
+        conn = defConn ?? conns[0]
+        if (!repo && proj && typeof proj.defaultRepo === 'string' && proj.defaultRepo) repo = proj.defaultRepo
+      }
+      if (!repo && conn) repo = reposOf(conn)[0]?.fullName ?? ''
+    }
+    if (!conn || !repo) return json({ labels: [], repo: '', capabilities: { labels: 'none' } })
+    return json(await labelsForConnection(conn, repo, refresh))
   })
 }

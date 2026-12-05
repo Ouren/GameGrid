@@ -22,6 +22,8 @@ export interface TaskRowSync {
   ref: string
   state: TaskSyncBadgeState
   url: string
+  /** True when an offline Send for this task is queued in pendingSends and will be offered when online. */
+  queuedResend?: boolean
 }
 
 /** One row as /runtime/tasks/query sends it: people, labels and the milestone are ids. */

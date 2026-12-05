@@ -18,6 +18,7 @@ import { inTransaction } from '../../model/tx'
 import { baseOf, contextFor, isBlockedLabel, isCustom, optionsOf, resolveField, shownLocal, shownRemote, statusRead, SYNC_FIELDS, wrongTypeOf, type SyncField } from './hybrid'
 import { idOf } from '../validate'
 import { COLLECTIONS, linkCreated, markMissing, pendingCreatesOf, readFieldDefs, refreshItem, reposOf, rereadBodies, setPendingCreates, type ConnectionRepo, type PendingCreate } from './engine'
+import { enqueueResend, pendingSendsOf, setPendingSends, snapshotForItem } from './resendQueue'
 import { changesFor, planCreate, planLinked, sendVerdict, type CreatePlan, type Edits, type Held, type LinkedInput, type RepoMilestones } from './sendPlan'
 import type { SaveAnswer, SendAnswer, TaskSyncView } from './screenTypes'
 
@@ -430,6 +431,7 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
   const repo = can.repos.find((r) => r.fullName.toLowerCase() === String(item.repo).toLowerCase())
   const why = unavailable ? ('not-found' as const) : sendVerdict(can.edits, !!repo && !repo.noGrant, item)
   const lastError = String(conn.lastError ?? '')
+  const queuedResend = pendingSendsOf(conn).some((p) => p.task === task.id)
   return {
     tracker,
     lastRead: (link.lastSyncedAt as string | null) ?? null,
@@ -440,6 +442,7 @@ export async function syncView(payload: Payload, writer: TaskWriter | undefined,
     held: plan.held.filter((h) => h.why !== 'conflict'),
     conflicts: plan.conflicts,
     canSend: why ? { ok: false, why } : { ok: true },
+    ...(queuedResend ? { queuedResend: true } : {}),
   }
 }
 
@@ -506,7 +509,11 @@ async function readValues(deps: WriteDeps, accountId: string, repo: string, numb
  * together. After any answer the issue is read again, so what didn't land is still unsent; nothing is
  * resent by itself. An unlinked task is created (createIssue) with its fields.
  */
-export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: string; anyway?: boolean; profileId?: number | null; connectionId?: number } = {}): Promise<SendAnswer> {
+export async function sendTask(
+  deps: WriteDeps,
+  taskId: number,
+  opts: { repo?: string; anyway?: boolean; profileId?: number | null; connectionId?: number; skipOfflineEnqueue?: boolean } = {},
+): Promise<SendAnswer> {
   const { payload, provider, writer } = deps
   const where = await linkedIssue(deps, taskId)
   if (!where) {
@@ -542,13 +549,22 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
   try {
     got = await provider.get(accountId, repo, number)
   } catch (e) {
-    return { ...(readFailure(e) as { kind: 'not-sent'; reason: TrackerNotSentReason }), held: [] }
+    const fail = readFailure(e) as { kind: 'not-sent'; reason: TrackerNotSentReason; retryAt?: string }
+    if (fail.reason === 'offline' && !opts.skipOfflineEnqueue) {
+      await enqueueResend(conn.id, taskId, snapshotForItem(item), { payload, profileId: opts.profileId ?? null, now: deps.now }).catch(() => undefined)
+    }
+    return { ...fail, held: [] }
   }
   if ('missing' in got) {
     await markMissing(payload, item.id, got.reason, (deps.now ?? (() => new Date()))().toISOString())
     return { kind: 'not-sent', reason: got.reason === 'moved' ? 'moved' : 'not-found', held: [] }
   }
-  if (!got.raw) return { kind: 'not-sent', reason: 'offline', held: [] }
+  if (!got.raw) {
+    if (!opts.skipOfflineEnqueue) {
+      await enqueueResend(conn.id, taskId, snapshotForItem(item), { payload, profileId: opts.profileId ?? null, now: deps.now }).catch(() => undefined)
+    }
+    return { kind: 'not-sent', reason: 'offline', held: [] }
+  }
   const values = await readValues(deps, accountId, repo, number)
   const raw: RawIssueFields = { ...got.raw, ...(values ? { fields: values } : {}) }
   const fresh = await refresh(deps, conn.id, repo, number, { got })
@@ -584,11 +600,18 @@ export async function sendTask(deps: WriteDeps, taskId: number, opts: { repo?: s
         held.push({ field: 'status', why: 'no-status' })
       }
       await refresh(deps, conn.id, repo, number, { settle: sending.filter((f) => !partly.includes(f) && !(f === 'status' && changes.step)), keepUnsent: partly })
+      await setPendingSends(payload, conn.id, (list) => list.filter((e) => e.task !== taskId)).catch(() => undefined)
       return { kind: 'sent', sent: sending, held }
     case 'conflict':
       await refresh(deps, conn.id, repo, number)
       return { kind: 'conflict', held }
     case 'not_sent':
+      if (outcome.reason === 'offline' && !opts.skipOfflineEnqueue) {
+        await enqueueResend(conn.id, taskId, snapshotForItem(fresh), { payload, profileId: opts.profileId ?? null, now: deps.now }).catch(() => undefined)
+      }
+      if (outcome.reason === 'label-gone') {
+        await provider.labels?.(accountId, repo, { refresh: true }).catch(() => undefined)
+      }
       return { kind: 'not-sent', reason: outcome.reason, ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}), held }
     case 'unknown':
       for (const f of sending) await logSent(payload, taskId, `remote:${f}:unsure`, null, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)

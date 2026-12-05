@@ -27,7 +27,7 @@ import {
 
 import type { FakeGithubBroker, MockIssue, MockRepo } from './fakeGithubBroker'
 
-export type ForcedWrite = 'offline' | 'signed-out' | 'busy' | 'rate-limited' | 'lost-landed' | 'lost-unsent' | 'unverified'
+export type ForcedWrite = 'offline' | 'signed-out' | 'busy' | 'rate-limited' | 'label-gone' | 'lost-landed' | 'lost-unsent' | 'unverified'
 
 const STATUS = {
   Backlog: { name: 'Backlog', category: 'backlog' },
@@ -106,7 +106,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
     this.requests.push(req)
     if (req.op === 'issue.update') return this.update(req)
     const forced = this.forced.shift()
-    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy') return { kind: 'not_sent', reason: forced }
+    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy' || forced === 'label-gone') return { kind: 'not_sent', reason: forced }
     if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
     if (this.stopped) return { kind: 'not_sent', reason: 'stopped' }
     const repo = this.repoOf(req)
@@ -130,7 +130,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
   /** `issue.update`: one window for every change, main's reads compared per field, then the steps in order. */
   private async update(req: WriteRequest): Promise<WriteOutcome> {
     const forced = this.forced.shift()
-    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy') return { kind: 'not_sent', reason: forced }
+    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy' || forced === 'label-gone') return { kind: 'not_sent', reason: forced }
     if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
     if (this.stopped) return { kind: 'not_sent', reason: 'stopped' }
     const repo = this.repoOf(req)

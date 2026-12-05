@@ -778,6 +778,15 @@ export interface TaskConnection {
     | number
     | boolean
     | null;
+  pendingSends?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   issueFields?:
     | {
         [k: string]: unknown;
@@ -860,6 +869,15 @@ export interface RemoteItem {
   statusCategory?: string | null;
   url?: string | null;
   remoteUpdatedAt?: string | null;
+  pullStateCache?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   missing?: boolean | null;
   lastSeenAt?: string | null;
   updatedAt: string;
@@ -1613,6 +1631,7 @@ export interface TaskConnectionsSelect<T extends boolean = true> {
   pollSec?: T;
   loginMap?: T;
   pendingCreates?: T;
+  pendingSends?: T;
   issueFields?: T;
   cursor?: T;
   state?: T;
@@ -1646,6 +1665,7 @@ export interface RemoteItemsSelect<T extends boolean = true> {
   statusCategory?: T;
   url?: T;
   remoteUpdatedAt?: T;
+  pullStateCache?: T;
   missing?: T;
   lastSeenAt?: T;
   updatedAt?: T;

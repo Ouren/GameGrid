@@ -19,6 +19,7 @@ import { down as hybridDown, up as hybridUp } from '@/migrations/20261202_054737
 import { down as stepsDown, up as stepsUp } from '@/migrations/20261202_150000_task_steps'
 import { down as milestonesDown, up as milestonesUp } from '@/migrations/20261202_160000_milestone_remote'
 import { down as trackerSeamDown, up as trackerSeamUp } from '@/migrations/20261204_150000_tracker_seam'
+import { down as githubDepthDown, up as githubDepthUp } from '@/migrations/20261205_150000_github_depth'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -198,6 +199,7 @@ describe('the tasks_t2 migration', () => {
     await payload.update({ collection: 'tasks', id: task.id, data: { title: 'renamed in T1' } } as never)
     await create('notes', { body, target: { relationTo: 'tasks', value: task.id } })
     // Back to a T1 database: the same rows, without anything T2 added. Newest first, as a real rollback goes.
+    await migrate(githubDepthDown)
     await migrate(trackerSeamDown)
     await migrate(milestonesDown)
     await migrate(stepsDown)
@@ -242,8 +244,8 @@ describe('the tasks_t2 migration', () => {
     expect(before.found).toEqual([{ rowid: task.id }])
     await atT1()
 
-    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp, stepsUp, milestonesUp, trackerSeamUp]
-    const allDown = [trackerSeamDown, milestonesDown, stepsDown, hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
+    const allUp = [up, uniqueUp, errorKindUp, bodyDocUp, twoWayUp, hybridUp, stepsUp, milestonesUp, trackerSeamUp, githubDepthUp]
+    const allDown = [githubDepthDown, trackerSeamDown, milestonesDown, stepsDown, hybridDown, twoWayDown, bodyDocDown, errorKindDown, uniqueDown, down]
     for (const [steps, check] of [[allUp, atT2], [allDown, atT1], [allUp, atT2]] as const) {
       for (const step of steps) await migrate(step)
       expect(await snapshot()).toEqual(before)

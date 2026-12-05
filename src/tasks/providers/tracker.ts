@@ -85,7 +85,7 @@ export const githubDescriptor: TrackerDescriptor = {
     labels: 'apply',
     assignees: true,
     comments: false,
-    pullRequests: false,
+    pullRequests: true,
     stepStatus: true,
     selfHosted: false,
     maxBody: MIRROR_BODY_MAX,
