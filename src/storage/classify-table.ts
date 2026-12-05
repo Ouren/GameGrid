@@ -7,9 +7,10 @@
 /** Visual and engine-text assets -> assetType. */
 export const ASSET_TYPES: Readonly<Record<string, string>> = {
   // 3D
-  glb: 'gltf', gltf: 'gltf', bin: 'bin', fbx: 'fbx', obj: 'obj', mtl: 'mtl', stl: 'stl', ply: 'ply', blend: 'blend',
+  glb: 'gltf', gltf: 'gltf', bin: 'bin', fbx: 'fbx', obj: 'obj', mtl: 'mtl', stl: 'stl', ply: 'ply', dae: 'dae', blend: 'blend',
   // 2D
   png: 'png', jpg: 'jpg', jpeg: 'jpg', webp: 'webp', gif: 'gif', tga: 'tga', bmp: 'bmp',
+  dib: 'bmp', targa: 'tga', tif: 'tiff', tiff: 'tiff', dds: 'dds', pcx: 'pcx',
   psd: 'psd', kra: 'kra', aseprite: 'aseprite', exr: 'exr', hdr: 'hdr', svg: 'svg',
   // engine text files & Godot visual materials/shaders
   tscn: 'tscn', tres: 'tres', material: 'material', scn: 'scn', yy: 'yy', yyp: 'yyp',

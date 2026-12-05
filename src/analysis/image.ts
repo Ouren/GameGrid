@@ -1,9 +1,8 @@
 import exifr from 'exifr'
-import sharp from 'sharp'
 
+import { IMAGE_ANALYSIS_EXTS, openImage } from './imageDecode'
 import type { Analyzer, FileDoc } from './types'
 
-const EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const MAX_READ_BYTES = 256 * 1024 * 1024
 const OVERSIZE = 4096
 const THUMB = 256
@@ -12,6 +11,50 @@ const EXIF_FIELDS = ['Make', 'Model', 'Orientation', 'DateTimeOriginal', 'Softwa
 
 const isPot = (n: number): boolean => Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
+
+function sizeTags(width: number, height: number, hasAlpha: boolean): string[] {
+  const tags = ['image']
+  if (hasAlpha) tags.push('alpha')
+  if (isPot(width) && isPot(height)) tags.push('power-of-two')
+  if (width > OVERSIZE || height > OVERSIZE) tags.push('oversize')
+  return tags
+}
+
+/**
+ * BMP, TGA, PCX and DDS: facts from the header, alpha from the decoded pixels. A DDS whose pixels
+ * are not decoded here (BC7, float formats, ...) is still described, without a thumbnail.
+ */
+async function analyzeLegacy(opened: ReturnType<typeof openImage>, signal?: AbortSignal) {
+  const info = opened.legacy!
+  const hasAlpha = opened.pipeline ? opened.transparent === true : info.hasAlpha
+  const metadata: Record<string, unknown> = {
+    width: info.width,
+    height: info.height,
+    format: info.format,
+    channels: hasAlpha ? 4 : 3,
+    hasAlpha,
+    frames: 1,
+    bitsPerPixel: info.bitsPerPixel,
+    compression: info.compression,
+  }
+  if (info.mipmaps !== undefined) metadata.mipmaps = info.mipmaps
+  if (info.cubemap) metadata.cubemap = true
+  if (info.depth !== undefined) metadata.depth = info.depth
+  if (info.arraySize !== undefined) metadata.arraySize = info.arraySize
+  if (info.dxgiFormat !== undefined) metadata.dxgiFormat = info.dxgiFormat
+  if (!info.decodable) metadata.decodable = false
+
+  const tags = sizeTags(info.width, info.height, hasAlpha)
+  if (info.cubemap) tags.push('cubemap')
+  if ((info.mipmaps ?? 1) > 1) tags.push('mipmaps')
+  if (!opened.pipeline) return { tags, metadata }
+
+  signal?.throwIfAborted()
+  let pipeline = opened.pipeline().resize(THUMB, THUMB, { fit: 'inside', withoutEnlargement: true })
+  if (!hasAlpha) pipeline = pipeline.removeAlpha()
+  const thumbnail = await pipeline.webp().toBuffer()
+  return { tags, metadata, thumbnail: new Uint8Array(thumbnail) }
+}
 
 async function readExif(bytes: Uint8Array): Promise<Record<string, unknown> | undefined> {
   try {
@@ -31,13 +74,14 @@ async function readExif(bytes: Uint8Array): Promise<Record<string, unknown> | un
 export const imageAnalyzer: Analyzer = {
   id: 'image',
   version: 1,
-  accepts: (file) => EXTS.has(extOf(file)),
+  accepts: (file) => IMAGE_ANALYSIS_EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
     const bytes = await access.readBytes(file.id, MAX_READ_BYTES)
     const input = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    // limitInputPixels stays at sharp's default (268,402,689); failOn 'error' rejects damaged files.
-    const meta = await sharp(input, { failOn: 'error' }).metadata()
+    const opened = openImage(bytes, extOf(file))
+    if (opened.legacy) return analyzeLegacy(opened, signal)
+    const meta = await opened.pipeline!().metadata()
     const width = meta.width
     const height = meta.pageHeight ?? meta.height
     if (!width || !height) throw new Error('Image has no readable dimensions')
@@ -55,14 +99,11 @@ export const imageAnalyzer: Analyzer = {
     const exif = await readExif(input)
     if (exif) metadata.exif = exif
 
-    const tags = ['image']
+    const tags = sizeTags(width, height, hasAlpha)
     if (frames > 1) tags.push('animated')
-    if (hasAlpha) tags.push('alpha')
-    if (isPot(width) && isPot(height)) tags.push('power-of-two')
-    if (width > OVERSIZE || height > OVERSIZE) tags.push('oversize')
 
     signal?.throwIfAborted()
-    const thumbnail = await sharp(input, { failOn: 'error' })
+    const thumbnail = await opened.pipeline!()
       .rotate()
       .resize(THUMB, THUMB, { fit: 'inside', withoutEnlargement: true })
       .webp()

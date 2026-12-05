@@ -66,7 +66,7 @@ export interface GodotShaderSource {
 export type PreviewSource =
   | { kind: 'mesh'; glbUrl: string; resolveBase: string; fileRecordId: string | number }
   | { kind: 'fbx'; url: string; resolveBase: string; fileRecordId: string | number; unitScaleCm?: number; upAxis?: number }
-  | { kind: 'obj' | 'stl' | 'ply'; url: string; resolveBase: string; fileRecordId: string | number }
+  | { kind: 'obj' | 'stl' | 'ply' | 'dae'; url: string; resolveBase: string; fileRecordId: string | number }
   | {
       kind: 'sprite'
       frames: string[]
@@ -182,4 +182,4 @@ export type PreviewSource =
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */
-export type ModelSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' | 'obj' | 'stl' | 'ply' }>
+export type ModelSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' | 'obj' | 'stl' | 'ply' | 'dae' }>

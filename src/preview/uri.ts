@@ -42,3 +42,18 @@ export function mapGltfUri(uri: string, resolveBase: string, mainUrl: string): s
   if (decoded.startsWith('/') || SCHEME.test(decoded) || decoded.includes('\\')) return null
   return resolveBase + encodeURIComponent(decoded)
 }
+
+/**
+ * COLLADA image refs are URIs, and exporters often write the artist's own file as `file:///C:/...`
+ * or `file:///home/...`. The `file:` scheme is dropped and the path goes through the FBX policy:
+ * a relative path resolves beside the model, an absolute one by its base name only. Every other
+ * scheme stays blocked.
+ */
+export function mapDaeUri(uri: string, resolveBase: string, mainUrl: string): string | null {
+  // file:///C:/x/a.png, file:///home/x/a.png, file://server/share/a.png: all absolute.
+  const m = /^file:(?:\/\/[^/]*)?(\/.*)?$/i.exec(uri)
+  if (!m) return mapFbxUri(uri, resolveBase, mainUrl)
+  const name = (m[1] ?? '').split(/[\\/]/).pop() ?? ''
+  if (!name || name === '.' || name === '..' || !resolveBase) return null
+  return mapGltfUri(name, resolveBase, mainUrl)
+}

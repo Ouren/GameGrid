@@ -31,6 +31,7 @@ Guard key:
 |---|---|---|---|
 | `/files/:id/raw` | GET | `src/runtime/fileResponse.ts` `handleRaw()` | read |
 | `/files/:id/sibling?ref=` | GET | `fileResponse.ts` `handleSibling()` | read |
+| `/files/:id/image` | GET | `fileResponse.ts` `handleDecodedImage()`: a PNG of a TGA, DDS, PCX, BMP or TIFF, decoded on request (never stored; ETag from the checksum; 415 when it cannot be decoded, 413 over 256 MiB) | read |
 | `/files/:id/thumbnail` | GET | `fileResponse.ts` `handleThumbnail()` | read |
 | `/files/:id/history` | GET | `src/runtime/history.ts` `handleFileHistory()` | read |
 | `/files/:id/os-path?purpose=` | GET | `src/runtime/osPath.ts` `handleOsPath()` | `x-gg-main-token` must equal `GG_MAIN_TOKEN` (constant-time `tokensMatch()`); otherwise 404 |

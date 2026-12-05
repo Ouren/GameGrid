@@ -6,6 +6,7 @@
  */
 import type { Payload } from 'payload'
 
+import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '../engine/image/exts'
 import { audioSource } from './audio'
 import { gamemakerPreviewSource } from './gamemaker'
 import { godotMaterialSource } from './godotMaterial'
@@ -28,13 +29,15 @@ interface FileRow {
   size?: number
 }
 
-/** Model files (FBX, OBJ, STL, PLY) above this size are not loaded in the browser (contract: docs/contracts/fbx-support.md §3). */
+/** Model files (FBX, OBJ, STL, PLY, DAE) above this size are not loaded in the browser (contract: docs/contracts/fbx-support.md §3). */
 export const MODEL_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
 export const FBX_PREVIEW_MAX_BYTES = MODEL_PREVIEW_MAX_BYTES
 const TOO_LARGE = 'too large to preview (over 128 MB)'
-const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply'])
+const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply', 'dae'])
 
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
+const IMAGE_EXTS = BROWSER_IMAGE_EXTS
+/** Largest TGA, DDS, PCX, BMP or TIFF decoded for the preview (the /files/:id/image cap). */
+const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
 const MESH_EXTS = new Set(['glb', 'gltf'])
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov'])
 const AUDIO_EXTS = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a'])
@@ -77,7 +80,7 @@ async function getMetadata(payload: Payload, id: Id, analyzer: string): Promise<
 const usable = (f: FileRow | null): f is FileRow => !!f && f.status === 'present' && f.class !== 'code'
 
 /** A referenced file that exists, is present, is not code, and has one of the wanted extensions. */
-async function usableRef(payload: Payload, id: unknown, exts: Set<string>): Promise<FileRow | null> {
+async function usableRef(payload: Payload, id: unknown, exts: ReadonlySet<string>): Promise<FileRow | null> {
   if (typeof id !== 'string' && typeof id !== 'number') return null
   const f = await getFile(payload, id)
   return usable(f) && exts.has(extOf(f)) ? f : null
@@ -166,10 +169,24 @@ async function audio(payload: Payload, file: FileRow): Promise<PreviewSource> {
   return audioSource(rawUrl(file.id), extOf(file), meta)
 }
 
-/** OBJ, STL and PLY: raw units and axes (these formats carry none), loaded with the matching three.js loader. */
-function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply'): PreviewSource {
+/** OBJ, STL, PLY and DAE, loaded with the matching three.js loader (OBJ, STL and PLY carry no units or axes). */
+function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply' | 'dae'): PreviewSource {
   if (typeof file.size === 'number' && file.size > MODEL_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
   return { kind, url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, fileRecordId: file.id }
+}
+
+/**
+ * Images the browser cannot show (TGA, DDS, PCX, TIFF; BMP too, so every variant shows): a PNG made by
+ * /files/:id/image. A DDS the analyzer found in a format not decoded here (BC7, ...) says so instead.
+ */
+async function decodedImage(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  if (typeof file.size === 'number' && file.size > DECODED_IMAGE_MAX_BYTES) return none('too large to preview (over 256 MB)')
+  const meta = await getMetadata(payload, file.id, 'image').catch(() => null)
+  if (meta?.decodable === false) {
+    const what = typeof meta.compression === 'string' ? meta.compression.slice(0, 40) : 'this format'
+    return none(`${what} textures are not previewed`)
+  }
+  return { kind: 'image', url: `/files/${file.id}/image` }
 }
 
 /** `deps` matter only to a .map and a .wad: without `access` they have no preview. */
@@ -182,10 +199,11 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
   if (MESH_EXTS.has(ext)) return meshSource(file)
   if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
   try {
+    if (DECODED_IMAGE_EXTS.has(ext)) return await decodedImage(payload, file)
     if (VIDEO_EXTS.has(ext)) return await video(payload, file)
     if (AUDIO_EXTS.has(ext)) return await audio(payload, file)
     if (ext === 'fbx') return await fbx(payload, file)
-    if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply')
+    if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply' | 'dae')
     if (ext === 'yy') return await gamemakerPreviewSource(payload, file, { inCompare: deps.inCompare })
     if (ext === 'tscn' || ext === 'tres' || ext === 'material') return await godot(payload, file, deps)
     if (ext === 'gdshader' || ext === 'gdshaderinc') return await godotShaderFileSource(payload, file)

@@ -154,10 +154,13 @@ describe('obj, stl and ply get posters too (the same 128 MiB rule as fbx)', () =
     const over = await newFile('over.obj', 128 * MiB + 1)
     const overStl = await newFile('over.stl', 500 * MiB)
     const nope = await newFile('thing.3ds')
-    const nope2 = await newFile('thing.dae')
+    const nope2 = await newFile('thing.usdz')
+    const dae = await newFile('thing.dae')
+    const overDae = await newFile('over.dae', 128 * MiB + 1)
     const all = (await list('?limit=20')).map(Number)
     expect(all).toContain(edge.id)
-    for (const bad of [over, overStl, nope, nope2]) expect(all).not.toContain(bad.id)
+    expect(all).toContain(dae.id) // COLLADA is drawn by the 3D viewer, under the same 128 MiB rule
+    for (const bad of [over, overStl, nope, nope2, overDae]) expect(all).not.toContain(bad.id)
   })
 
   it('a glb may be up to 512 MiB, an obj/stl/ply only 128 MiB', async () => {

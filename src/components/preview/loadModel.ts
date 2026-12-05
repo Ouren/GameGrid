@@ -1,13 +1,14 @@
-/** Loads a GLB/glTF/FBX/OBJ/STL/PLY through the app's own routes into a staged scene (shared by the viewer and the poster renderer). */
+/** Loads a GLB/glTF/FBX/OBJ/STL/PLY/DAE through the app's own routes into a staged scene (shared by the viewer and the poster renderer). */
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 import { hasGeometry, wrapFbxForDisplay } from '@/preview/fbxDisplay'
 import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/preview/fbxPaths'
 import type { ModelSource } from '@/preview/types'
-import { mapFbxUri, mapGltfUri } from '@/preview/uri'
+import { mapDaeUri, mapFbxUri, mapGltfUri } from '@/preview/uri'
 
 import { fitBounds, isStaticClip } from './animationFit'
+import { addLegacyTextureHandler } from './legacyTextureLoader'
 import { loadObj, loadPly, loadStl, trackLoading, type LateTextures } from './loadSimpleModels'
 
 export type MeshSource = ModelSource
@@ -70,8 +71,24 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
     lateListeners.add(listener)
     return () => void lateListeners.delete(listener)
   }
-  const mapUri = source.kind === 'mesh' ? mapGltfUri : mapFbxUri
+  const mapUri = source.kind === 'mesh' ? mapGltfUri : source.kind === 'dae' ? mapDaeUri : mapFbxUri
   manager.setURLModifier((url) => mapUri(url, source.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
+  // TGA, DDS and PCX textures (common beside FBX and OBJ files) through our own decoders.
+  addLegacyTextureHandler(manager)
+  if (source.kind === 'dae') {
+    const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js')
+    const loadingDone = trackLoading(manager, undefined, late)
+    // ColladaLoader applies the file's unit and turns a Z-up file Y-up itself.
+    const collada = new ColladaLoader(manager).parse(new TextDecoder().decode(data), '')
+    if (!collada) throw new Error('not a COLLADA file this viewer can read')
+    try {
+      await loadingDone(signal) // image library textures
+    } catch (e) {
+      disposeObject(collada.scene)
+      throw e
+    }
+    return { ...stage(collada.scene, collada.scene.animations ?? []), onLateTextures }
+  }
   if (source.kind === 'fbx') {
     const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
     const loadingDone = trackLoading(manager, undefined, late)

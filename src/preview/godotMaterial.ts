@@ -13,6 +13,7 @@ import type {
   MaterialTexRef,
 } from '@/engine/godot/material'
 import { usesOf } from '@/model/references'
+import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 
 import type { GodotMaterialSource, PreviewSource } from './types'
 
@@ -25,8 +26,9 @@ interface FileRow {
   status: string
 }
 
-const PREVIEW_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'])
 const rawUrl = (id: Id) => `/files/${id}/raw`
+/** The browser's own formats from /raw; TGA, DDS, PCX, BMP and TIFF as a PNG decoded by /files/:id/image. */
+const textureUrl = (id: Id, ext: string) => (DECODED_IMAGE_EXTS.has(ext) ? `/files/${id}/image` : rawUrl(id))
 const extOf = (f: { name: string; ext?: string | null }) => (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -98,11 +100,11 @@ export async function resolveGodotTextureMap(
       continue
     }
     const ext = extOf(doc)
-    if (!PREVIEW_IMAGE_EXTS.has(ext)) {
+    if (!BROWSER_IMAGE_EXTS.has(ext) && !DECODED_IMAGE_EXTS.has(ext)) {
       missingSlots.push({ slot, rawPath: ref.path, reason: `.${ext || 'unknown'} textures cannot be decoded in the browser` })
       continue
     }
-    textures[slot] = { url: rawUrl(doc.id), rawPath: ref.path }
+    textures[slot] = { url: textureUrl(doc.id, ext), rawPath: ref.path }
   }
 
   return { textures, missingSlots }

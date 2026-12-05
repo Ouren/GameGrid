@@ -35,8 +35,8 @@ It is made for **solo and indie developers**, **small and mid-size studios**, an
 ### Reads game formats
 | Format | What you get |
 |---|---|
-| glTF/GLB, FBX, OBJ, STL, PLY | Triangle counts, bounds, materials and textures; skeletons, blend shapes and animations where the format has them |
-| PNG, JPEG, WebP, GIF | Size, format, alpha, thumbnails |
+| glTF/GLB, FBX, OBJ, COLLADA (DAE), STL, PLY | Triangle counts, bounds, materials and textures; skeletons, blend shapes and animations where the format has them |
+| PNG, JPEG, WebP, GIF, TGA, BMP, DDS, PCX, TIFF | Size, format, alpha, thumbnails; mips, cube maps and compression for DDS |
 | Godot `.tscn` / `.tres`, GameMaker `.yy` / `.yyp` | Scene or project structure, and what refers to what |
 | Unreal `.uasset` | Package summary: version, asset class, imports and exports (`.umap` is tracked as a file only) |
 | Video (MP4, M4V, WebM, MOV), audio (WAV, Ogg, Opus, MP3, FLAC, M4A, AIFF) | Length, size, frame rate or sample rate, channels, loop and cue points |

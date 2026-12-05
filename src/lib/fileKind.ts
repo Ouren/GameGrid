@@ -10,7 +10,7 @@ export type FileKind = 'image' | 'model3d' | 'audio' | 'video' | 'font' | 'scene
 const set = (words: string) => new Set(words.split(' '))
 
 // Extensions are lowercase, without the dot.
-const IMAGE = set('png jpg jpeg webp gif tga bmp psd kra aseprite exr hdr svg dds ktx ktx2 tif tiff ico avif')
+const IMAGE = set('png jpg jpeg webp gif tga targa bmp dib pcx psd kra aseprite exr hdr svg dds ktx ktx2 tif tiff ico avif')
 const MODEL_3D = set('gltf glb fbx obj stl ply blend bin dae 3ds usd usdz abc')
 const AUDIO = set('wav wave ogg opus mp3 flac aif aiff aifc m4a mid midi')
 const VIDEO = set('mp4 m4v webm mov avi mkv')

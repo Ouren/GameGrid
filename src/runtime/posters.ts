@@ -26,6 +26,7 @@ export const POSTER_MAX_BYTES: Record<string, number> = {
   obj: 128 * MB,
   stl: 128 * MB,
   ply: 128 * MB,
+  dae: 128 * MB,
   tres: 32 * MB,
   material: 32 * MB,
   gdshader: 256 * 1024,

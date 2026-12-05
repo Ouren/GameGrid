@@ -21,7 +21,7 @@ export const STALE_AFTER_MS = 60_000
 /** Links kept per export, newest first: a folder of numbered saves must not grow without bound. */
 export const MAX_LINKS = 20
 
-export const EXPORT_EXTS: ReadonlySet<string> = new Set(['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'png', 'tga', 'dds', 'webp'])
+export const EXPORT_EXTS: ReadonlySet<string> = new Set(['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae', 'png', 'tga', 'dds', 'webp'])
 export const AUTHORING_EXTS: ReadonlySet<string> = new Set(['blend', 'ma', 'mb', 'max', 'c4d', 'ztl', 'spp', 'sbs', 'psd', 'kra', 'aseprite', 'xcf'])
 const WORK_FOLDERS: ReadonlySet<string> = new Set(['source', 'src', 'work'])
 const SUFFIX = /_(?:v\d+|final|export|low|high)$/

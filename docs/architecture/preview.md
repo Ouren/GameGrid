@@ -11,9 +11,9 @@ Server side, `src/preview/` (no three.js):
 | File | What it does | Who calls it |
 |---|---|---|
 | `index.ts` | `getPreviewSource(payload, id, deps?)`: picks a `PreviewSource` from the `files` record and stored `file-metadata` rows. `MODEL_PREVIEW_MAX_BYTES`. | `filePage.ts`, `src/app/(frontend)/compare/page.tsx`, `src/app/(frontend)/posters/[id]/page.tsx`. |
-| `types.ts` | The `PreviewSource` union and `ModelSource` (mesh, fbx, obj, stl, ply). | Server and client. |
+| `types.ts` | The `PreviewSource` union and `ModelSource` (mesh, fbx, obj, stl, ply, dae). | Server and client. |
 | `filePage.ts` | `getFilePagePreview()` with a `FileAccess` of its own for one request; `getFilePageWithLinks()` adds the FuncGodot links. | `src/app/(frontend)/files/[id]/page.tsx`. |
-| `uri.ts` | `mapGltfUri()`, `mapFbxUri()`: the URL policy for sub-resources (textures, buffers, MTL). | `src/components/preview/loadModel.ts`, `loadSimpleModels.ts`. |
+| `uri.ts` | `mapGltfUri()`, `mapFbxUri()`, `mapDaeUri()` (drops `file:` and uses the base name): the URL policy for sub-resources (textures, buffers, MTL, COLLADA images). | `src/components/preview/loadModel.ts`, `loadSimpleModels.ts`. |
 | `viewport.ts` | Zod schema, defaults and `parseViewport()` for the viewport preferences (camera speeds, grid, background, view mode, FOV, tone mapping, exposure, lighting, fly camera). | `src/prefs/schema.ts`, the viewers. |
 | `lightingPresets.ts` | `LIGHTING_PRESET_DATA`: five procedural light rigs. | `src/components/preview/Lighting.tsx`. |
 | `poster.ts` | `POSTER_SIZE` 512, `POSTER_TIMEOUT_MS` 60,000, `posterCacheKey()`, `isPosterable()`. | `PosterRenderer.tsx`, `src/runtime/poster.ts`, `src/runtime/posters.ts`, the posters page. |
@@ -34,7 +34,8 @@ Client side, `src/components/preview/` (`'use client'`):
 |---|---|---|
 | `PreviewPanel.tsx` | Switches on `source.kind`; loads the WebGL viewers with `next/dynamic` and `ssr: false`. Test hooks: `data-testid="preview"`, `data-kind`, `data-rendered` (`true` or `empty`), `data-frame`. | `src/components/app/PreviewWithPrefs.tsx`, `CompareView.tsx`. |
 | `MeshViewer.tsx` | React Three Fiber canvas for every `ModelSource`: orbit controls, auto-fit, view modes, tone mapping, clip picker. `frameloop="demand"`, `SETTLE_FRAMES` 4, `preserveDrawingBuffer`, a `webglcontextlost` handler. | `PreviewPanel.tsx`. |
-| `loadModel.ts` | `loadModel()`: fetches the main file, sets the `LoadingManager` URL modifier, picks GLTFLoader, FBXLoader or the simple loaders, stages the model on the ground. `fitCamera()`, `disposeObject()`. | `MeshViewer.tsx`, `PosterRenderer.tsx`. |
+| `loadModel.ts` | `loadModel()`: fetches the main file, sets the `LoadingManager` URL modifier, adds the legacy texture handler, picks GLTFLoader, FBXLoader, ColladaLoader (DAE: its unit and Z-up are applied by the loader; its clips are played) or the simple loaders, stages the model on the ground. `fitCamera()`, `disposeObject()`. | `MeshViewer.tsx`, `PosterRenderer.tsx`. |
+| `legacyTextureLoader.ts` | `LegacyTextureLoader` (a `DataTextureLoader` over `src/engine/image`) for TGA, DDS and PCX textures, registered by extension so FBXLoader and MTLLoader use it. ColladaLoader keeps three.js's own TGALoader. | `loadModel.ts`. |
 | `loadSimpleModels.ts` | OBJ (+ MTL), STL and PLY loaders. `TEXTURE_WAIT_MS` 20,000. Runs `scanStl()`/`scanPly()` first, so a file the analyzer refuses is not drawn. | `loadModel.ts`. |
 | `Lighting.tsx` | Turns a lighting preset into a RoomEnvironment or drei Lightformers, a key light and a ground. | `MeshViewer.tsx` (the poster uses its own fixed lights). |
 | `ViewportControls.tsx`, `useViewportPrefs.ts` | The viewer's toolbar; the saved `viewport` preferences, applied live. | `MeshViewer.tsx`. |
@@ -52,9 +53,10 @@ Client side, `src/components/preview/` (`'use client'`):
 |---|---|---|
 | glb, gltf | `mesh` | `glbUrl` is `/files/<id>/raw`; `resolveBase` is `/files/<id>/sibling?ref=` for `.gltf`, empty for `.glb`. |
 | png, jpg, jpeg, webp, gif | `image` | The raw URL. |
+| tga, dds, pcx, bmp, tif, tiff (and dib, targa) | `image` | `/files/<id>/image`, a PNG decoded on request ([http-routes.md](./http-routes.md)). `none` over 256 MiB, or when the `image` row says `decodable: false` (DDS BC7 and others). |
 | mp4, m4v, webm, mov | `video` | Raw URL (Range requests, no size cap). `fps`, `width`, `height`, `durationS` from the `video` row when present. |
 | fbx | `fbx` | `none` over 128 MiB, or when the `fbx` row has an error; `unitScaleCm` and `upAxis` from the row. |
-| obj, stl, ply | `obj` / `stl` / `ply` | `none` over 128 MiB. |
+| obj, stl, ply, dae | `obj` / `stl` / `ply` / `dae` | `none` over 128 MiB. |
 | yy | `sprite` | GameMaker sprites only: frames from `frameFiles`; fps from `playbackSpeed` when `playbackSpeedType` is 0, else 15, clamped 1 to 60. Rooms and others: `none`. |
 | tscn, tres | `mesh`, `sprite` or `image` | A scene uses its first resolved `.glb`/`.gltf` ext resource; SpriteFrames or a sprite scene uses resolved `Texture2D` resources (fps 5). Otherwise `none`. |
 | map | `quake-map` | Needs `deps.access`; see Quake below. |
@@ -90,7 +92,7 @@ Code files give `none` ("excluded (code)"), and so do files not present. Any thr
 - User folders are only read. Posters are written to the cache by the runtime, never into a source folder.
 - Every string from a file is shown as React text. No URL from a file is fetched as written: sub-resources go through `uri.ts`, Quake textures through `FileAccess` references.
 - Palette and links routes answer fixed messages, never a path; `PUT /quake/palette` is same-origin only (`assertSameOrigin()`).
-- Size caps: `MODEL_PREVIEW_MAX_BYTES` 128 MiB (FBX, OBJ, STL, PLY); no cap on GLB/glTF in `index.ts`, but the poster list uses `POSTER_MAX_BYTES` (512 MiB for glb/gltf, 128 MiB for the others, `src/runtime/posters.ts`); `QUAKE_LIMITS.mapBytes` 64 MiB for maps; video has none (streamed with ranges).
+- Size caps: `MODEL_PREVIEW_MAX_BYTES` 128 MiB (FBX, OBJ, STL, PLY, DAE); no cap on GLB/glTF in `index.ts`, but the poster list uses `POSTER_MAX_BYTES` (512 MiB for glb/gltf, 128 MiB for the others, `src/runtime/posters.ts`); `QUAKE_LIMITS.mapBytes` 64 MiB for maps; video has none (streamed with ranges).
 - Time caps: `POSTER_TIMEOUT_MS` 60,000; `TEXTURE_WAIT_MS` 20,000 for model textures (later textures are applied when they arrive); the Quake limits above.
 
 ## How it is tested

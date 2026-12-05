@@ -21,7 +21,7 @@ type Ref = { ref: string; fileRecordId: string | number | null; viaBasename?: tr
  * the exporter's machine, such as C:/Users/me/Textures/a.png). Only the basename is used, and only
  * through resolveSiblings, so nothing outside the source root or the index is ever read.
  */
-const FALLBACK_DIRS = ['', 'Textures/', 'textures/', '../', '../Textures/', '../textures/', '../glTF/', '../gltf/']
+export const FALLBACK_DIRS = ['', 'Textures/', 'textures/', '../', '../Textures/', '../textures/', '../glTF/', '../gltf/']
 const SCHEME = /^[a-z][a-z0-9+.-]+:/i // http:, file:, data: ... (a single letter is a Windows drive)
 
 function basename(ref: string): string {

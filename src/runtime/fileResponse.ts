@@ -5,6 +5,7 @@
  */
 import type { Payload } from 'payload'
 
+import { DECODED_IMAGE_EXTS, openImage } from '../analysis/imageDecode'
 import {
   CodeFileExcludedError,
   FileNotFoundError,
@@ -23,6 +24,8 @@ const TYPES: Record<string, string> = {
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
+  bmp: 'image/bmp',
+  dib: 'image/bmp',
   // The <video> player picks its demuxer from this; opaque bytes with nosniff do not play.
   mp4: 'video/mp4',
   m4v: 'video/mp4',
@@ -204,6 +207,55 @@ export async function handleThumbnail(payload: Payload, rawId: string, req: Requ
       return new Response(null, { status: 304, headers: { ...headers, 'Content-Length': '0' } })
     }
     return new Response(bytes as BodyInit, { status: 200, headers })
+  } catch (e) {
+    return errorResponse(e)
+  }
+}
+
+/** Largest file /files/:id/image decodes (same cap as the image analyzer). */
+export const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
+
+/**
+ * GET /files/:id/image: a PNG of an image the browser cannot show itself (TGA, DDS, PCX, TIFF, and
+ * BMP so every variant shows). Decoded on request from the file's bytes and never stored; the ETag
+ * is the file's checksum, so a browser revalidates for free. Damaged or unsupported files get 415.
+ */
+export async function handleDecodedImage(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  const id = parseId(rawId)
+  if (id === null) return fail(404, 'not found')
+  try {
+    const access = sharedFileAccess(payload)
+    const doc = await access.get(id) // refuses code files (403) and files that are not present (404)
+    if (!doc) return fail(404, 'not found')
+    const ext = (doc.ext ?? '').replace(/^\./, '').toLowerCase()
+    if (!DECODED_IMAGE_EXTS.has(ext)) return fail(415, 'not an image this route decodes')
+    if (doc.size > DECODED_IMAGE_MAX_BYTES) return fail(413, 'too large to decode')
+    const etag = doc.checksum ? `"${doc.checksum}-png"` : null
+    const headers: Record<string, string> = {
+      'Content-Type': 'image/png',
+      'Cache-Control': 'private, max-age=0, must-revalidate',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': 'inline',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    }
+    if (etag) headers.ETag = etag
+    if (etag && req.headers.get('if-none-match')?.split(',').some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers })
+
+    const bytes = await access.readBytes(doc.id, DECODED_IMAGE_MAX_BYTES)
+    let png: Buffer
+    try {
+      const opened = openImage(bytes, ext)
+      if (!opened.pipeline) return fail(415, 'this image format is not decoded')
+      let pipeline = opened.pipeline()
+      if (!opened.legacy) pipeline = pipeline.rotate() // TIFF orientation
+      else if (!opened.transparent) pipeline = pipeline.removeAlpha()
+      png = await pipeline.png({ compressionLevel: 2 }).toBuffer()
+    } catch {
+      return fail(415, 'the image could not be decoded')
+    }
+    headers['Content-Length'] = String(png.length)
+    return new Response(new Uint8Array(png), { status: 200, headers })
   } catch (e) {
     return errorResponse(e)
   }

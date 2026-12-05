@@ -1,5 +1,7 @@
 export { MESH_LIMITS, MeshParseError } from './errors'
 export type { MeshFormat } from './errors'
+export { DAE_LIMITS, scanDae } from './dae'
+export type { DaeScan } from './dae'
 export { scanMtl } from './mtl'
 export type { MtlScan } from './mtl'
 export { scanObj } from './obj'

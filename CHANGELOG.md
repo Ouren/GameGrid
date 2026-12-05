@@ -2,6 +2,13 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## Unreleased
+
+### More file types
+- **Older images:** TGA, BMP, DDS, PCX and TIFF files get size, alpha and power-of-two facts, a thumbnail and a preview. DDS files also show their compression (BC1-BC5 / DXT1-DXT5, uncompressed), mip count and cube maps, with `mipmaps` and `cubemap` tags; BC6H and BC7 textures are described but not previewed yet.
+- **COLLADA (`.dae`)** models: triangle and vertex counts, bounds, materials, images (found beside the model even when the file names the artist's own `C:/...` path), skins, joints, morph targets, animation clips, unit and up axis, with the usual tags. The 3D viewer shows them with their textures and plays their animations, and they get 3D poster thumbnails.
+- FBX and OBJ models now show their **TGA, DDS and PCX textures** in the 3D viewer instead of leaving them blank, and Godot materials preview TGA, DDS, BMP and TIFF textures.
+
 ## 1.1.4 (2026-12-04)
 
 - The **Assignees** column shows people when a tracker is connected: a linked task's GitHub assignees, by the name of the profile Settings matched or by login, and you, as your signed-in GitHub account instead of "Default". Each has a small avatar, fetched from GitHub's avatar host by the app without your token and kept in GameGrid's own data; offline or signed out, initials show.

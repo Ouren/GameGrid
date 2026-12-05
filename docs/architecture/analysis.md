@@ -8,12 +8,15 @@ Checked against the code at commit 07211b7 (2026-11-30).
 
 | File | What it does | Who calls it |
 |---|---|---|
-| `src/analysis/index.ts` | Exports every analyzer and `defaultAnalyzers`, the registry, in run order: image, gltf, fbx, obj, stl, ply, godot, gamemaker, unreal, video, quake-map, quake-wad. | `src/runtime/index.ts` builds `rt.analysis` from it (each analyzer wrapped by `withDebugTiming`). |
+| `src/analysis/index.ts` | Exports every analyzer and `defaultAnalyzers`, the registry, in run order: image, gltf, fbx, obj, dae, stl, ply, godot, gamemaker, unreal, video, quake-map, quake-wad. | `src/runtime/index.ts` builds `rt.analysis` from it (each analyzer wrapped by `withDebugTiming`). |
 | `src/analysis/types.ts` | `Analyzer`, `AnalysisResult` (`tags`, `metadata`, `thumbnail?`, `thumbnailFailed?`, `notApplicable?`), `RunReport`, `UnjudgedFileError`. | Every analyzer, the runner, `src/jobs/analysis.ts`. |
 | `src/model/references.ts` | Not an analyzer. Stores the `references` and `keys` an analyzer returns, resolves them and answers Used by (see [references.md](references.md)). The runner replaces them after the metadata row and deletes them on `notApplicable`. | The runner; the runtime after each scan. |
 | `src/analysis/runner.ts` | `runAnalysis()` for one file record, `analyzePending()` for many, thumbnail key handling, `BIG_FILE_BYTES`. | `src/jobs/analysis.ts` `enqueueAnalysis()`; tests. |
 | `src/jobs/analysis.ts` | Puts `runAnalysis()` behind the job queue. Lane by size: `analysis-small` up to `SMALL_FILE_BYTES` (8 MiB), `analysis`, or `analysis-big` over `BIG_FILE_BYTES`. | The runtime (see [runtime.md](./runtime.md)). |
-| `src/analysis/image.ts` | sharp metadata, selected EXIF via exifr, WebP thumbnail. | Runner. |
+| `src/analysis/image.ts` | sharp metadata, selected EXIF via exifr, WebP thumbnail. Older formats (BMP, TGA, PCX, DDS) through `imageDecode.ts`. | Runner. |
+| `src/analysis/imageDecode.ts` | `openImage()`: picks sharp or one of our decoders from the content (the extension only breaks ties for TGA) and returns a sharp pipeline. Re-exports the extension sets from `src/engine/image/exts.ts`. | `image.ts`; `src/runtime/fileResponse.ts` `handleDecodedImage()`. |
+| `src/engine/image/` | Not an analyzer. Our own BMP, TGA, PCX and DDS decoders (header reads and RGBA decoding, no fs, no DOM), `sniffLegacyFormat()`, `ImageDecodeError`, `LEGACY_IMAGE_LIMITS`. | `imageDecode.ts`; the 3D viewer's `legacyTextureLoader.ts`. |
+| `src/analysis/dae.ts` | Calls `scanDae()` (`src/engine/mesh/dae.ts`, our own XML scanner) and resolves the image references like OBJ textures. | Runner. |
 | `src/analysis/gltf.ts` | Reads glTF JSON (GLB or `.gltf`) itself and counts from it; loads buffers through `resolveSibling`. | Runner. |
 | `src/analysis/obj.ts`, `ply.ts`, `stl.ts` | Call the scanners in `src/engine/mesh`; OBJ also reads its MTL files and resolves textures. | Runner. |
 | `src/analysis/fbx.ts` | Calls `offloadFbxScan()` (`src/jobs/offload.ts`), which runs `scanFbx()` in a worker when `GG_WORKER_DIR` is set. | Runner. |
@@ -32,10 +35,11 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 
 | id (version) | Extensions | Metadata (main fields) | Tags | Thumbnail |
 |---|---|---|---|---|
-| `image` | png, jpg, jpeg, webp, gif | `width`, `height`, `format`, `channels`, `hasAlpha`, `frames`, `exif` (selected fields, never GPS) | `image`, `animated`, `alpha`, `power-of-two`, `oversize` (a side over 4096) | Yes, fit inside 256x256 |
+| `image` | png, jpg, jpeg, webp, gif, tif, tiff (sharp); bmp, dib, tga, targa, icb, vda, vst, pcx, dds (our decoders) | `width`, `height`, `format`, `channels`, `hasAlpha`, `frames`, `exif` (selected fields, never GPS); older formats add `bitsPerPixel`, `compression`, and for DDS `mipmaps`, `cubemap`, `depth`, `arraySize`, `dxgiFormat`, `decodable: false` (BC6H, BC7, float formats) | `image`, `animated`, `alpha`, `power-of-two`, `oversize` (a side over 4096), `mipmaps`, `cubemap` | Yes, fit inside 256x256 (none for a DDS that is not decoded) |
 | `gltf` | glb, gltf | `animations`, `animationNames`, `skins`, `joints`, `morphTargets`, `materials`, `textures`, `meshes`, `primitives`, `vertices`, `triangles`, `bounds`, `missingImages?` | `gltf`, `animated`, `skinned`, `morph-targets`, `textured`, `high-poly` | No (3D posters: [preview.md](./preview.md)) |
 | `fbx` | fbx | `fbxVersion`, `animations`, `animationNames`, `skins`, `bones`, `boneMethod`, `morphTargets`, `materials`, `textures`, `meshes`, `vertices`, `triangles`, `bounds`, `unitScaleCm`, `upAxis`, `parser` | `fbx`, `animated`, `skinned`, `morph-targets`, `textured`, `high-poly` | No |
 | `obj` | obj | `vertices`, `faces`, `triangles`, `objects`, `groups`, `materials`, `usedMaterials`, `mtlMaterials`, `mtlLibs`, `textures` (each with `fileRecordId` or null), `bounds` | `obj`, `textured`, `high-poly`, `missing-textures` | No |
+| `dae` | dae | `version`, `authoringTool`, `upAxis`, `unitMeter`, `unitName`, `geometries`, `meshes`, `primitives`, `vertices`, `triangles`, `materials`, `materialNames`, `effects`, `textures` (each with `fileRecordId` or null, `viaBasename` when found by name only), `embeddedImages`, `controllers`, `skins`, `joints`, `morphTargets`, `animations`, `animationChannels`, `animationNames` (clips), `nodes`, `cameras`, `lights`, `bounds` (mesh-local) | `collada`, `textured`, `missing-textures`, `animated`, `skinned`, `morph-targets`, `high-poly` | No |
 | `stl` | stl | `format`, `triangles`, `vertices`, `bounds` | `stl`, `high-poly` | No |
 | `ply` | ply | `format`, `elements`, `vertices`, `faces`, `triangles`, `bounds`, `hasColors`, `hasNormals`, `hasUVs` | `ply`, `high-poly` | No |
 | `godot` (3) | tscn, tres | `kind`, `nodeCount`, `rootType`, `nodeTypes`, `extResources` (each may carry `uid`), `subResourceTypes`, `embeddedCodeSkipped`; optional `format`, `uid`, `rootInstancesScene` (true when the root node instances another scene), `resourceType`, `scriptClass`, `mapNodes`, `funcGodot`, `truncated`. Also `references` (`inherits`, `instances`, `script`, `uses`) and `keys` (its own uid) for the [reference store](references.md) | `godot`, `godot-scene` or `godot-resource`, `has-mesh`, `has-sprite`, `animated`, `material` | No |
@@ -69,7 +73,8 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 - References read from files (glTF URIs, MTL textures, `res://` paths, frame names) are untrusted. They resolve only through `FileAccess.resolveSibling(s)`, which refuses anything outside the source root. `gltf.ts` `checkRef()` refuses scheme URIs, absolute paths and `..` before asking.
 - Quake read errors are fixed text (`withoutPaths()`), because file system errors hold paths.
 - Caps, as found:
-  - `image.ts`: `MAX_READ_BYTES` 256 MiB; sharp `limitInputPixels` left at its default; `THUMB` 256.
+  - `image.ts`: `MAX_READ_BYTES` 256 MiB; sharp `limitInputPixels` left at its default; `THUMB` 256. Our decoders: `LEGACY_IMAGE_LIMITS.maxPixels` 8192 x 8192 decoded (the header is still read above it), `maxSide` 65535.
+  - `dae.ts`: `DAE_MAX_BYTES` 256 MiB (decoded whole as text), at most 200 image lookups; scanner `DAE_LIMITS` depth 256, tag 1 MiB; never expands entities (a DOCTYPE is skipped whole); declared counts are cut to the data there is.
   - `gltf.ts`: `MAX_FILE_BYTES` 512 MiB for the file and all its buffers together; `MAX_JSON_BYTES` 64 MiB; at most 16 GLB chunks; `MAX_NAMES` 100; `MAX_NAME_LENGTH` 200.
   - `obj.ts`: `MESH_MAX_BYTES` 512 MiB (STL and PLY use it too), `MTL_MAX_BYTES` 32 MiB, `MAX_MTLLIBS` 8, `MAX_MTLLIB_TOKENS` 16, `MAX_TEXTURE_RESOLVES` 200.
   - `fbx.ts`: `FBX_MAX_BYTES` 400 MiB; at most 100 `animationNames`, each cut to `LIMITS.storedString`. Worker limit `FBX_SCAN_TIMEOUT_MS` 120,000 (`src/jobs/offload.ts`).
@@ -85,7 +90,7 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 ## How it is tested
 
 - Runner and queue: `tests/int/analysis-runner-unit.int.spec.ts`, `analysis-thumbnail-release.int.spec.ts`, `analysis.int.spec.ts`, `jobs-analysis.int.spec.ts`, `jobs-cancel.int.spec.ts`.
-- Per analyzer (`tests/int/`): `analysis-image-unit`, `analysis-gltf-unit`, `analysis-mesh-unit`, `analysis-fbx-unit`, `analysis-video`, `analysis-quake`, `analysis-quake-thumbnail`, `quake-analyzers-unit`, `engine.int.spec.ts`, `engine-godot-unit`, `engine-gamemaker-unit`, `engine-unreal-unit`, `fbx.int.spec.ts`.
+- Per analyzer (`tests/int/`): `analysis-image-unit`, `legacy-images` (BMP, TGA, PCX, DDS decoders, TIFF), `dae` (scanner, analyzer, preview source, URI policy), `analysis-gltf-unit`, `analysis-mesh-unit`, `analysis-fbx-unit`, `analysis-video`, `analysis-quake`, `analysis-quake-thumbnail`, `quake-analyzers-unit`, `engine.int.spec.ts`, `engine-godot-unit`, `engine-gamemaker-unit`, `engine-unreal-unit`, `fbx.int.spec.ts`.
 - FuncGodot joins: `quake-funcgodot-join`, `quake-funcgodot-parse`, `quake-links`.
 - Real files (the owner's projects, read-only): `real-godot-gm`, `real-unreal`, `real-quake`, `real-quake-funcgodot`, `samples.int.spec.ts`.
 - End to end: `tests/e2e/quake-analyzers.e2e.spec.ts`, `tests/e2e/samples.e2e.spec.ts`.
@@ -96,11 +101,12 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 - glTF and FBX `bounds` are mesh-local: node transforms, skinning and unit scale are not applied (comments in `gltf.ts`, `fbx.ts`).
 - `.umap` files have no analyzer.
 - Only `image` and `quake-map` make thumbnails here. 3D posters are drawn in a browser window and uploaded ([preview.md](./preview.md)).
+- DDS: only the first mip of the first face is decoded, and BC6H, BC7, signed BC4/BC5 and float formats are not decoded at all. PSD, EXR, HDR, KTX2 and Klei/other `.tex` containers have no analyzer.
 - Whether anything outside tests still calls `analyzePending()` **(unverified)**: a search of `src/` found only a mention in a comment in `src/jobs/analysis.ts`.
 
 ## Where the design docs differ from the code
 
-- Step 5 §3 lists `defaultAnalyzers` as `[imageAnalyzer, gltfAnalyzer]`; there are 12. `AnalysisResult` gained `thumbnailFailed` and `notApplicable`, `analyze()` gained `previousError`, `RunReport` gained `removed`.
+- Step 5 §3 lists `defaultAnalyzers` as `[imageAnalyzer, gltfAnalyzer]`; there are 16. `AnalysisResult` gained `thumbnailFailed` and `notApplicable`, `analyze()` gained `previousError`, `RunReport` gained `removed`.
 - Step 5 §3: `analyzePending` "runs files lacking a current row". The code lists every present non-code file and relies on the cache-hit check in `runAnalysis()`.
 - [Step 6 contract](../contracts/step-6-engine.md) §2: `res://` resolves by looking up `project.godot` in `files`. `godot.ts` `projectDepth()` climbs with `resolveSibling` and `../` prefixes, up to 32 folders.
 - Step 6 §4 has no `textureRefs`; `unreal.ts` stores them, unresolved.

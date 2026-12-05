@@ -22,7 +22,7 @@ export function posterCacheKey(checksum: string, size: number = POSTER_SIZE): st
 
 /** True for 3D model files handled by MeshViewer. */
 export function isModelSource(source: PreviewSource): source is ModelSource {
-  return source.kind === 'mesh' || source.kind === 'fbx' || source.kind === 'obj' || source.kind === 'stl' || source.kind === 'ply'
+  return source.kind === 'mesh' || source.kind === 'fbx' || source.kind === 'obj' || source.kind === 'stl' || source.kind === 'ply' || source.kind === 'dae'
 }
 
 /** True for sources that can render a 3D, material, or shader poster thumbnail in the hidden window. */
