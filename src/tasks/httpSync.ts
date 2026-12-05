@@ -175,7 +175,14 @@ const profileId = async (payload: Payload, req: Request) => Number((await getCur
 export function handleListConnections(payload: Payload, req: Request): Promise<Response> {
   return guard(async () => {
     const project = idParam(query(req).get('project') ?? '', 'project')
-    return json({ connections: await Promise.all((await connectionsOf(payload, project)).map((c) => connectionOut(payload, c))) })
+    const proj = (await payload.find({ collection: 'projects', where: { id: { equals: project } }, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+    const defaultConnection = proj && typeof proj.defaultConnection === 'number' ? proj.defaultConnection : null
+    const defaultRepo = proj && typeof proj.defaultRepo === 'string' && proj.defaultRepo ? proj.defaultRepo : null
+    return json({
+      connections: await Promise.all((await connectionsOf(payload, project)).map((c) => connectionOut(payload, c))),
+      defaultConnection,
+      defaultRepo,
+    })
   })
 }
 

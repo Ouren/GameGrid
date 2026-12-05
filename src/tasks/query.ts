@@ -12,16 +12,24 @@ import type { Payload } from 'payload'
 import { pause, rowReader } from '../lib/pagedRows'
 import { DUE_SOON_DAYS, MAX_QUERY_LIMIT, MY_TASKS_PER_BUCKET, NEXT_DAYS, TASK_COUNT_CAP, TASK_GROUPS, TASK_SORTS, TASK_WHEN_KEYS, type TaskGroupBy, type TaskSort } from './constants'
 import { addDays } from './dates'
-import { filterHasTextScan, filterIsTitleOnly, isTitleOnlyText } from './taskFilter'
-import type { TaskFacts, TaskFilterClause, TaskFilterContext, TaskFilterGroup } from './taskFilter'
+import { describeTracker, type TrackerKind } from './providers/tracker'
+import { buildSyncContextFromData, summarizeLinkSync } from './sync/hybrid'
+import { filterHasSyncClause, filterHasTextScan, filterIsTitleOnly, isTitleOnlyText } from './taskFilter'
+import type { TaskFacts, TaskFilterClause, TaskFilterContext, TaskFilterGroup, TaskSyncValue } from './taskFilter'
 
 /** Table and column names of the task tables (File IO's migration). Kept in one place. */
 const T = {
   tasks: sql.raw('tasks'),
   rels: sql.raw('tasks_rels'),
   milestones: sql.raw('milestones'),
+  assets: sql.raw('assets'),
   versions: sql.raw('versions'),
   projects: sql.raw('projects'),
+  taskLinks: sql.raw('task_links'),
+  remoteItems: sql.raw('remote_items'),
+  taskConnections: sql.raw('task_connections'),
+  profiles: sql.raw('profiles'),
+  taskLabels: sql.raw('task_labels'),
   /** FTS5 trigram over (title, description_text), rowid = tasks.id, kept in step by File IO's triggers. */
   fts: sql.raw('tasks_fts'),
 }
@@ -90,13 +98,27 @@ function positive(c: TaskFilterClause, ctx: TaskFilterContext): SQL {
     }
     case 'text':
       return exact ? sql`lower(t.title) = lower(${c.value})` : textContains(c.value)
+    case 'sync':
+      // Handled as a SQL superset in compileTaskFilter (Option B: evaluated via `assess`).
+      return sql`1`
   }
+}
+
+/** Fast SQL superset for a `sync` clause so SQL narrows candidates before `assess()` decides. */
+function syncSupersetSql(c: TaskFilterClause): SQL {
+  if (c.op === 'is-not') return sql`1`
+  if (c.value === 'local') return sql`NOT EXISTS (SELECT 1 FROM ${T.taskLinks} l WHERE l.task_id = t.id)`
+  if (c.value === 'pending-create') {
+    return sql`(NOT EXISTS (SELECT 1 FROM ${T.taskLinks} l WHERE l.task_id = t.id) AND EXISTS (SELECT 1 FROM ${T.taskConnections} pc WHERE pc.project_id = t.project_id AND pc.pending_creates IS NOT NULL AND pc.pending_creates != '[]'))`
+  }
+  return sql`EXISTS (SELECT 1 FROM ${T.taskLinks} l WHERE l.task_id = t.id)`
 }
 
 /** The filter group as one SQL predicate over `tasks t`. An empty group is true. */
 export function compileTaskFilter(group: TaskFilterGroup, ctx: TaskFilterContext): SQL {
   if (!group.clauses.length) return sql`1`
   const parts = group.clauses.map((c) => {
+    if (c.field === 'sync') return sql`(${syncSupersetSql(c)})`
     const p = positive(c, ctx)
     return c.op === 'is-not' || c.op === 'not-contains' ? sql`(NOT (${p}))` : sql`(${p})`
   })
@@ -154,6 +176,15 @@ export interface TaskQuery {
   group?: TaskGroupBy
 }
 
+export type TaskSyncBadgeState = 'in-step' | 'unsent' | 'conflict' | 'remote-missing' | 'pending-create'
+
+export interface TaskRowSync {
+  kind: TrackerKind
+  ref: string
+  state: TaskSyncBadgeState
+  url: string
+}
+
 export interface TaskRowOut {
   id: number
   project: number
@@ -171,6 +202,8 @@ export interface TaskRowOut {
   labels: number[]
   fileCount: number
   updatedAt: string
+  /** Tracker sync state for linked or pending-create tasks; null for purely local tasks. */
+  sync: TaskRowSync | null
 }
 
 export interface TaskGroupCount {
@@ -190,20 +223,146 @@ const whenExpr = (today: string): SQL => sql`CASE
   WHEN t.due_date <= ${addDays(today, NEXT_DAYS)} THEN 'next-7-days'
   ELSE 'later' END`
 
-type RelRow = { parent_id: number; path: string; profiles_id: number | null; task_labels_id: number | null }
+type RelRow = {
+  parent_id: number
+  path: string
+  profiles_id: number | null
+  profile_name: string | null
+  task_labels_id: number | null
+  label_name: string | null
+}
 
-/** The tasks' rows plus their assignees, labels and file counts, in the order of `ids`. One statement at a time, with a turn between. */
+type HydrateRow = {
+  id: number
+  project_id: number
+  project_name: string | null
+  ref: number | null
+  title: string
+  description: unknown
+  status: string
+  priority: string | null
+  start_date: string | null
+  due_date: string | null
+  effort: string | null
+  milestone_id: number | null
+  asset_id: number | null
+  version_id: number | null
+  updated_at: string
+  milestone_title: string | null
+  milestone_remote: unknown
+  asset_name: string | null
+  version_number: number | null
+  version_review_status: string | null
+  version_asset_name: string | null
+  link_id: number | null
+  link_base: unknown
+  link_sync_state: string | null
+  remote_id: number | null
+  remote_repo: string | null
+  remote_number: number | null
+  remote_key: string | null
+  remote_kind: string | null
+  remote_state: string | null
+  remote_state_reason: string | null
+  remote_title: string | null
+  remote_body_markdown: string | null
+  remote_body_doc: unknown
+  remote_labels: unknown
+  remote_assignees: unknown
+  remote_milestone: string | null
+  remote_field_values: unknown
+  remote_status_name: string | null
+  remote_status_category: string | null
+  remote_url: string | null
+  remote_missing: number | boolean | null
+  conn_id: number | null
+  conn_provider: string | null
+  conn_instance_url: string | null
+  conn_repos: unknown
+  conn_login_map: unknown
+  conn_issue_fields: unknown
+  project_pending: unknown
+}
+
+function parseJson<T = unknown>(v: unknown): T | null {
+  if (v === null || v === undefined) return null
+  if (typeof v !== 'string') return v as T
+  try {
+    return JSON.parse(v) as T
+  } catch {
+    return null
+  }
+}
+
+type PendingConnEntry = { provider: string | null; instanceUrl: string | null; pendingCreates: unknown }
+type PendingCreateEntry = { task: number; repo: string; at: string; number?: number; queued?: true }
+
+function pendingSyncForTask(taskId: number, rawProjectPending: unknown): TaskRowSync | null {
+  const conns = parseJson<PendingConnEntry[]>(rawProjectPending)
+  if (!Array.isArray(conns) || !conns.length) return null
+  for (const c of conns) {
+    if (!c || typeof c !== 'object') continue
+    const list = parseJson<PendingCreateEntry[]>(c.pendingCreates)
+    if (!Array.isArray(list)) continue
+    const hit = list.find((p) => p && Number(p.task) === taskId && typeof p.repo === 'string')
+    if (!hit) continue
+    const kind: TrackerKind = typeof c.provider === 'string' && c.provider ? c.provider : 'github'
+    const desc = describeTracker(kind)
+    const baseUrl = typeof c.instanceUrl === 'string' && c.instanceUrl ? c.instanceUrl : undefined
+    const hasNum = typeof hit.number === 'number' && Number.isFinite(hit.number)
+    const ref = hasNum ? `#${hit.number}` : ''
+    const url = hasNum
+      ? desc.itemUrl({ container: hit.repo, key: String(hit.number), number: hit.number }, baseUrl)
+      : (desc.containerUrl?.(hit.repo, baseUrl) ?? '')
+    return { kind, ref, state: 'pending-create', url }
+  }
+  return null
+}
+
+/** The tasks' rows plus their assignees, labels, file counts and tracker sync summary, in the order of `ids`. One join per page. */
 async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
   if (!ids.length) return []
   const db = rowReader(payload)
   const list = sql.join(ids.map((i) => sql`${i}`), sql`, `)
-  const rows = await db.all<{ id: number; project_id: number; project_name: string | null; ref: number | null; title: string; status: string; priority: string | null; due_date: string | null; milestone_id: number | null; asset_id: number | null; version_id: number | null; updated_at: string }>(
-    sql`SELECT t.id, t.project_id, p.name AS project_name, t.ref, t.title, t.status, t.priority, t.due_date, t.milestone_id, t.asset_id, t.version_id, t.updated_at
-        FROM ${T.tasks} t LEFT JOIN ${T.projects} p ON p.id = t.project_id WHERE t.id IN (${list})`,
+  const rows = await db.all<HydrateRow>(
+    sql`SELECT t.id, t.project_id, p.name AS project_name, t.ref, t.title, t.description, t.status,
+               t.priority, t.start_date, t.due_date, t.effort, t.milestone_id, t.asset_id, t.version_id, t.updated_at,
+               m.title AS milestone_title, m.remote AS milestone_remote,
+               a.name AS asset_name,
+               v.number AS version_number, v.review_status AS version_review_status, va.name AS version_asset_name,
+               l.id AS link_id, l.base AS link_base, l.sync_state AS link_sync_state,
+               r.id AS remote_id, r.repo AS remote_repo, r.number AS remote_number, r.remote_key AS remote_key,
+               r.kind AS remote_kind, r.state AS remote_state, r.state_reason AS remote_state_reason,
+               r.title AS remote_title, r.body_markdown AS remote_body_markdown, r.body_doc AS remote_body_doc,
+               r.labels AS remote_labels, r.assignees AS remote_assignees, r.milestone AS remote_milestone,
+               r.field_values AS remote_field_values, r.status_name AS remote_status_name,
+               r.status_category AS remote_status_category, r.url AS remote_url, r.missing AS remote_missing,
+               c.id AS conn_id, c.provider AS conn_provider, c.instance_url AS conn_instance_url,
+               c.repos AS conn_repos, c.login_map AS conn_login_map, c.issue_fields AS conn_issue_fields,
+               CASE WHEN l.id IS NULL THEN (
+                 SELECT json_group_array(json_object('provider', pc.provider, 'instanceUrl', pc.instance_url, 'pendingCreates', pc.pending_creates))
+                 FROM ${T.taskConnections} pc
+                 WHERE pc.project_id = t.project_id AND pc.pending_creates IS NOT NULL AND pc.pending_creates != '[]'
+               ) ELSE NULL END AS project_pending
+        FROM ${T.tasks} t
+        LEFT JOIN ${T.projects} p ON p.id = t.project_id
+        LEFT JOIN ${T.milestones} m ON m.id = t.milestone_id
+        LEFT JOIN ${T.assets} a ON a.id = t.asset_id
+        LEFT JOIN ${T.versions} v ON v.id = t.version_id
+        LEFT JOIN ${T.assets} va ON va.id = v.asset_id
+        LEFT JOIN ${T.taskLinks} l ON l.task_id = t.id
+        LEFT JOIN ${T.remoteItems} r ON r.id = l.remote_item_id
+        LEFT JOIN ${T.taskConnections} c ON c.id = l.connection_id
+        WHERE t.id IN (${list})`,
   )
   await pause()
   const rels = await db.all<RelRow>(
-    sql`SELECT parent_id, path, profiles_id, task_labels_id FROM ${T.rels} WHERE parent_id IN (${list}) AND path IN ('assignees', 'labels') ORDER BY "order", id`,
+    sql`SELECT r.parent_id, r.path, r.profiles_id, pr.name AS profile_name, r.task_labels_id, tl.name AS label_name
+        FROM ${T.rels} r
+        LEFT JOIN ${T.profiles} pr ON pr.id = r.profiles_id AND pr.deleted_at IS NULL
+        LEFT JOIN ${T.taskLabels} tl ON tl.id = r.task_labels_id
+        WHERE r.parent_id IN (${list}) AND r.path IN ('assignees', 'labels')
+        ORDER BY r."order", r.id`,
   )
   await pause()
   const fileCounts = await db.all<{ parent_id: number; n: number }>(
@@ -213,13 +372,118 @@ async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
   const files = new Map(fileCounts.map((f) => [f.parent_id, Number(f.n)]))
   const assignees = new Map<number, number[]>()
   const labels = new Map<number, number[]>()
+  const labelNamesByTask = new Map<number, Map<number, string>>()
+  const knownProfiles = new Map<number, string>()
   for (const r of rels) {
-    if (r.path === 'assignees' && r.profiles_id !== null) assignees.set(r.parent_id, [...(assignees.get(r.parent_id) ?? []), r.profiles_id])
-    if (r.path === 'labels' && r.task_labels_id !== null) labels.set(r.parent_id, [...(labels.get(r.parent_id) ?? []), r.task_labels_id])
+    if (r.path === 'assignees' && r.profiles_id !== null) {
+      assignees.set(r.parent_id, [...(assignees.get(r.parent_id) ?? []), r.profiles_id])
+      if (r.profile_name !== null) knownProfiles.set(r.profiles_id, r.profile_name)
+    }
+    if (r.path === 'labels' && r.task_labels_id !== null) {
+      labels.set(r.parent_id, [...(labels.get(r.parent_id) ?? []), r.task_labels_id])
+      if (r.label_name !== null) {
+        let m = labelNamesByTask.get(r.parent_id)
+        if (!m) {
+          m = new Map()
+          labelNamesByTask.set(r.parent_id, m)
+        }
+        m.set(r.task_labels_id, r.label_name)
+      }
+    }
   }
+
+  // Batch-load any profile IDs referenced by linked connections' loginMaps that weren't already in assignees (at most 1 query per page).
+  const missingProfileIds = new Set<number>()
+  for (const r of rows) {
+    if (r.link_id === null || r.conn_id === null) continue
+    const map = parseJson<{ login: string; profile: number }[]>(r.conn_login_map)
+    if (!Array.isArray(map)) continue
+    for (const e of map) {
+      const pid = Number(e?.profile)
+      if (Number.isInteger(pid) && pid > 0 && !knownProfiles.has(pid)) missingProfileIds.add(pid)
+    }
+  }
+  if (missingProfileIds.size > 0) {
+    const pidList = sql.join([...missingProfileIds].map((i) => sql`${i}`), sql`, `)
+    const extraProfiles = await db.all<{ id: number; name: string }>(
+      sql`SELECT id, name FROM ${T.profiles} WHERE id IN (${pidList}) AND deleted_at IS NULL`,
+    )
+    for (const p of extraProfiles) knownProfiles.set(Number(p.id), String(p.name ?? ''))
+  }
+
   return ids.flatMap((id) => {
     const r = byId.get(id)
     if (!r) return []
+    const taskAssignees = assignees.get(id) ?? []
+    const taskLabels = labels.get(id) ?? []
+    let sync: TaskRowSync | null = null
+    if (r.link_id !== null && r.remote_id !== null && r.conn_id !== null) {
+      const kind: TrackerKind = typeof r.conn_provider === 'string' && r.conn_provider ? r.conn_provider : 'github'
+      const desc = describeTracker(kind)
+      const baseUrl = typeof r.conn_instance_url === 'string' && r.conn_instance_url ? r.conn_instance_url : undefined
+      const connDoc: Record<string, unknown> = {
+        id: Number(r.conn_id),
+        provider: kind,
+        repos: parseJson(r.conn_repos) ?? [],
+        loginMap: parseJson(r.conn_login_map) ?? [],
+        issueFields: parseJson(r.conn_issue_fields),
+      }
+      const taskDoc: Record<string, unknown> & { id: number } = {
+        id,
+        title: r.title,
+        description: parseJson(r.description),
+        status: r.status,
+        priority: r.priority ?? 'none',
+        startDate: r.start_date,
+        dueDate: r.due_date,
+        effort: r.effort,
+        milestone: r.milestone_id,
+        asset: r.asset_id,
+        version: r.version_id,
+        assignees: taskAssignees,
+        labels: taskLabels,
+      }
+      const itemDoc: Record<string, unknown> & { id: number } = {
+        id: Number(r.remote_id),
+        repo: r.remote_repo ?? '',
+        number: Number(r.remote_number ?? 0),
+        remoteKey: r.remote_key,
+        kind: r.remote_kind ?? 'issue',
+        state: r.remote_state,
+        stateReason: r.remote_state_reason,
+        title: r.remote_title ?? '',
+        bodyMarkdown: r.remote_body_markdown ?? '',
+        bodyDoc: parseJson(r.remote_body_doc),
+        labels: parseJson(r.remote_labels) ?? [],
+        assignees: parseJson(r.remote_assignees) ?? [],
+        milestone: r.remote_milestone,
+        fieldValues: parseJson(r.remote_field_values),
+        statusName: r.remote_status_name,
+        statusCategory: r.remote_status_category,
+        url: r.remote_url ?? '',
+        missing: Boolean(r.remote_missing),
+      }
+      const linkDoc: Record<string, unknown> & { id: number } = {
+        id: Number(r.link_id),
+        base: parseJson(r.link_base),
+        syncState: r.link_sync_state ?? 'linked',
+      }
+      const ctx = buildSyncContextFromData({
+        conn: connDoc,
+        profileName: knownProfiles,
+        labelNames: labelNamesByTask.get(id) ?? new Map(),
+        milestone: r.milestone_id !== null && r.milestone_title !== null ? { title: r.milestone_title, remote: parseJson(r.milestone_remote) } : null,
+        assetName: r.asset_name,
+        version: r.version_id !== null ? { number: r.version_number, reviewStatus: r.version_review_status, assetName: r.version_asset_name } : null,
+      })
+      const ref = r.remote_key ? String(r.remote_key) : `#${Number(r.remote_number ?? 0)}`
+      const url = r.remote_url
+        ? String(r.remote_url)
+        : desc.itemUrl({ container: String(r.remote_repo ?? ''), key: r.remote_key ? String(r.remote_key) : String(r.remote_number ?? ''), number: Number(r.remote_number ?? 0) }, baseUrl)
+      sync = { kind, ref, state: summarizeLinkSync(linkDoc, taskDoc, itemDoc, ctx), url }
+    } else {
+      sync = pendingSyncForTask(id, r.project_pending)
+    }
     return [
       {
         id,
@@ -233,13 +497,62 @@ async function hydrate(payload: Payload, ids: number[]): Promise<TaskRowOut[]> {
         milestone: r.milestone_id,
         asset: r.asset_id,
         version: r.version_id,
-        assignees: assignees.get(id) ?? [],
-        labels: labels.get(id) ?? [],
+        assignees: taskAssignees,
+        labels: taskLabels,
         fileCount: files.get(id) ?? 0,
         updatedAt: r.updated_at,
+        sync,
       },
     ]
   })
+}
+
+const syncClauseMatches = (c: TaskFilterClause, state: TaskSyncValue): boolean => (c.op === 'is-not' ? state !== c.value : state === c.value)
+
+/** Evaluates Option B `sync` filter clauses in exact sort order over SQL-narrowed candidates. */
+async function evaluateSyncFiltered(
+  payload: Payload,
+  q: Pick<TaskQuery, 'project' | 'filter' | 'ctx'>,
+  sort: TaskSort,
+  desc: boolean,
+): Promise<{ id: number; k: string | number; row: TaskRowOut }[]> {
+  const db = rowReader(payload)
+  const key = SORT_EXPR[sort]
+  const dir = desc ? sql.raw('DESC') : sql.raw('ASC')
+  const base = where(q)
+  const syncClauses = q.filter.clauses.filter((c) => c.field === 'sync')
+  const nonSyncClauses = q.filter.clauses.filter((c) => c.field !== 'sync')
+  const nonSyncExpr =
+    q.filter.mode === 'any' && nonSyncClauses.length > 0
+      ? sql`CASE WHEN ${compileTaskFilter({ mode: 'any', clauses: nonSyncClauses }, q.ctx)} THEN 1 ELSE 0 END`
+      : sql`0`
+  const candidates = await db.all<{ id: number; k: string | number; non_sync_hit: number }>(
+    sql`SELECT t.id AS id, ${key} AS k, ${nonSyncExpr} AS non_sync_hit FROM ${T.tasks} t WHERE ${base} ORDER BY k ${dir}, t.id ${dir}`,
+  )
+  await pause()
+  const matched: { id: number; k: string | number; row: TaskRowOut }[] = []
+  const CHUNK = 200
+  for (let i = 0; i < candidates.length; i += CHUNK) {
+    const slice = candidates.slice(i, i + CHUNK)
+    const hydrated = await hydrate(payload, slice.map((c) => c.id))
+    const byId = new Map(hydrated.map((r) => [r.id, r]))
+    for (const cand of slice) {
+      const row = byId.get(cand.id)
+      if (!row) continue
+      const state: TaskSyncValue = row.sync?.state ?? 'local'
+      const hit =
+        q.filter.mode === 'all'
+          ? syncClauses.every((c) => syncClauseMatches(c, state))
+          : Boolean(cand.non_sync_hit) || syncClauses.some((c) => syncClauseMatches(c, state))
+      if (hit) matched.push({ id: cand.id, k: cand.k, row })
+    }
+  }
+  return matched
+}
+
+function afterCursor(k: string | number, id: number, cursor: TaskCursor, desc: boolean): boolean {
+  if (k === cursor.v) return desc ? id < cursor.id : id > cursor.id
+  return desc ? k < cursor.v : k > cursor.v
 }
 
 /** GROUP BY counts over the tasks a predicate selects. A task with two assignees (or labels) counts in both. */
@@ -269,6 +582,12 @@ async function groupCountsWhere(payload: Payload, w: SQL, by: TaskGroupBy, today
 
 /** Exact counts per group over the filtered tasks (no cap). */
 export async function groupCounts(payload: Payload, q: Pick<TaskQuery, 'project' | 'filter' | 'ctx'>, by: TaskGroupBy): Promise<TaskGroupCount[]> {
+  if (filterHasSyncClause(q.filter)) {
+    const matched = await evaluateSyncFiltered(payload, q, 'id', false)
+    if (!matched.length) return []
+    const idList = sql.join(matched.map((m) => sql`${m.id}`), sql`, `)
+    return groupCountsWhere(payload, sql`t.id IN (${idList})`, by, q.ctx.today)
+  }
   return groupCountsWhere(payload, where(q), by, q.ctx.today)
 }
 
@@ -318,6 +637,34 @@ export async function queryTasks(payload: Payload, q: TaskQuery & { countCap?: n
   const sort = q.sort ?? 'updated'
   const desc = q.desc ?? sort === 'updated'
   const limit = Math.min(Math.max(1, Math.floor(q.limit ?? 50)), MAX_QUERY_LIMIT)
+  if (filterHasSyncClause(q.filter)) {
+    const matched = await evaluateSyncFiltered(payload, q, sort, desc)
+    const afterList = q.cursor ? matched.filter((m) => afterCursor(m.k, m.id, q.cursor!, desc)) : matched
+    const more = afterList.length > limit
+    const shown = afterList.slice(0, limit)
+    const last = shown[shown.length - 1]
+    const total = matched.length
+    const matchedWhere = total ? sql`t.id IN (${sql.join(matched.map((m) => sql`${m.id}`), sql`, `)})` : sql`0`
+    let groups: TaskGroupCount[] | undefined
+    if (q.group) {
+      groups = total ? await groupCountsWhere(payload, matchedWhere, q.group, q.ctx.today) : []
+      await pause()
+    }
+    let quick: TaskQuickCounts | undefined
+    if (q.quick) {
+      quick = total ? await quickCountsWhere(payload, matchedWhere, q.ctx.today) : { overdue: 0, today: 0, next7Days: 0, inProgress: 0, inReview: 0, blocked: 0 }
+      await pause()
+    }
+    return {
+      rows: shown.map((s) => s.row),
+      nextCursor: more && last ? encodeCursor({ v: last.k, id: last.id }) : null,
+      total,
+      capped: false,
+      titleOnly: filterIsTitleOnly(q.filter),
+      ...(groups ? { groups } : {}),
+      ...(quick ? { quick } : {}),
+    }
+  }
   const key = SORT_EXPR[sort]
   const base = where(q)
   const after = q.cursor
@@ -411,6 +758,11 @@ export async function loadTaskFacts(payload: Payload, project: number): Promise<
     if (r.path === 'assignees' && r.profiles_id !== null) f.assignees.push(r.profiles_id)
     if (r.path === 'labels' && r.task_labels_id !== null) f.labels.push(r.task_labels_id)
     if (r.path === 'files' && r.files_id !== null) f.files.push(r.files_id)
+  }
+  const hydrated = await hydrate(payload, rows.map((r) => r.id))
+  for (const h of hydrated) {
+    const f = facts.get(h.id)
+    if (f) f.syncState = h.sync?.state ?? 'local'
   }
   return [...facts.values()]
 }

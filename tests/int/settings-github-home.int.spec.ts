@@ -27,7 +27,7 @@ describe('where the GitHub settings live', () => {
   })
 
   it('points the old places at the new one', () => {
-    expect(read('src/components/tasks/github/TaskGithubPanel.tsx')).toContain('Settings, Connections, GitHub')
+    expect(read('src/components/tasks/tracker/TrackerCard.tsx')).toContain('Settings, Connections, GitHub')
     expect(read('src/components/tasks/sync/syncView.ts')).not.toContain('Settings > Tasks')
   })
 })

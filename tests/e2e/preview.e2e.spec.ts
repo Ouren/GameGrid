@@ -6,7 +6,7 @@
  * and analysis on /runtime/status, then checks:
  *  - a GameMaker sprite page animates through its three solid-colour frames;
  *  - a Godot MeshInstance3D scene page renders the coloured cube (not blank, not one flat colour);
- *  - a .gd page shows "excluded (code)" and its /raw URL answers 403.
+ *  - a .gd page shows "Code files are tracked, not previewed." and its /raw URL answers 403.
  * Pixel checks use sharp with tolerances, never baselines (SwiftShader may be rendering).
  * Screenshots are kept in test-results/ (git-ignored). Every wait is a wait-for-condition.
  */
@@ -224,10 +224,10 @@ test('a plain PNG page shows an image preview', async () => {
   await expect(preview).toHaveAttribute('data-rendered', 'true')
 })
 
-test('a .gd file is "excluded (code)", has no preview, and /raw answers 403', { tag: '@smoke' }, async () => {
+test('a .gd file is tracked not previewed, has no preview, and /raw answers 403', { tag: '@smoke' }, async () => {
   const id = await fileId(REL.code)
   await page.goto(`${base}/files/${id}`)
-  await expect(page.getByTestId('excluded-code').or(page.getByText('excluded (code)')).first()).toContainText('excluded (code)')
+  await expect(page.getByTestId('excluded-code')).toContainText('Code files are tracked, not previewed.')
   await expect(page.getByTestId('preview')).toHaveCount(0)
 
   const fromPage = await page.evaluate(async (fid) => (await fetch(`/files/${fid}/raw`)).status, id)

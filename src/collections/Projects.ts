@@ -49,5 +49,9 @@ export const Projects: CollectionConfig = {
     { name: 'description', type: 'text' },
     { name: 'settings', type: 'json' },
     { name: 'customFields', type: 'json' },
+    /** Default tracker connection id used when creating new tasks online (optional; cleared on disconnect). */
+    { name: 'defaultConnection', type: 'number', min: 1 },
+    /** Default repository/container fullName on defaultConnection (e.g. 'owner/repo'). */
+    { name: 'defaultRepo', type: 'text' },
   ],
 }

@@ -111,7 +111,7 @@ describe('SQL compile vs reference evaluator', () => {
 
   const randomClause = (r: ReturnType<typeof rng>) => {
     const field = r.pick(F.TASK_FILTER_FIELDS)
-    const exactOnly = ['assignee', 'label', 'milestone', 'due', 'linked'].includes(field)
+    const exactOnly = ['assignee', 'label', 'milestone', 'due', 'linked', 'sync'].includes(field)
     const op = exactOnly ? r.pick(['is', 'is-not'] as const) : r.pick(['is', 'is-not', 'contains', 'not-contains'] as const)
     const exact = op === 'is' || op === 'is-not'
     let value: string
@@ -136,6 +136,9 @@ describe('SQL compile vs reference evaluator', () => {
         break
       case 'linked':
         value = r.pick([`asset:${r.pick(assets)}`, `version:${r.pick(versions)}`, `file:${r.pick(files)}`])
+        break
+      case 'sync':
+        value = r.pick(F.TASK_SYNC_VALUES)
         break
       default:
         value = exact ? r.pick(['rig rig 3', 'Boss UV 12']) : r.pick(['rig', 'RIG', 'éclair', 'ÉCLAIR', 'notes', 'map', 'zz'])

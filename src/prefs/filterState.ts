@@ -95,7 +95,7 @@ export type SavedView = z.infer<typeof savedViewSchema>
 export { TASK_FILTER_FIELDS, taskFilterGroupSchema }
 export type { TaskFilterClause, TaskFilterField, TaskFilterGroup }
 
-export const TASK_FIELD_LABEL: Record<TaskFilterField, string> = { status: 'Status', assignee: 'Assignee', priority: 'Priority', label: 'Label', milestone: 'Milestone', due: 'Due', linked: 'Linked to', text: 'Text' }
+export const TASK_FIELD_LABEL: Record<TaskFilterField, string> = { status: 'Status', assignee: 'Assignee', priority: 'Priority', label: 'Label', milestone: 'Milestone', due: 'Due', linked: 'Linked to', text: 'Text', sync: 'Tracker' }
 
 /** The server's own sort and group keys. */
 export const TASK_SORT_KEYS = TASK_SORTS

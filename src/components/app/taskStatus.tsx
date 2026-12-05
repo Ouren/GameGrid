@@ -3,4 +3,15 @@
  * read it. A constant exported from a client component is only a reference stub when a server page
  * imports it, which made the /tasks status filter match nothing.
  */
-export const TASK_STATUS_LABEL: Record<string, string> = { backlog: 'Backlog', todo: 'To do', 'in-progress': 'In progress', 'in-review': 'In review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' }
+const LABELS: Record<string, string> = {
+  backlog: 'Backlog',
+  todo: 'To do',
+  'in-progress': 'In progress',
+  'in-review': 'In review',
+  blocked: 'Blocked',
+  done: 'Done',
+  cancelled: 'Cancelled',
+}
+
+/** Human-readable status word (single source of truth across server pages and client views). */
+export const statusWord = (s: string): string => LABELS[s] ?? s

@@ -1,7 +1,8 @@
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { TASK_STATUS_LABEL } from '@/components/app/taskStatus'
+import { statusWord } from '@/components/app/taskStatus'
+import { TASK_STATUSES } from '@/components/app/tasksView'
 
 import { boot, mkFiles, tempDb } from '../helpers/reviewFixtures'
 
@@ -69,7 +70,8 @@ describe('tasks follow the project of their asset, and the status filter works',
 })
 
 describe('the status words a server page reads', () => {
-  it('are a real object with the seven task statuses (not a client-module stub)', () => {
-    expect(Object.keys(TASK_STATUS_LABEL)).toEqual(['backlog', 'todo', 'in-progress', 'in-review', 'blocked', 'done', 'cancelled'])
+  it('are a plain module helper covering the seven task statuses (not a client-module stub)', () => {
+    expect([...TASK_STATUSES]).toEqual(['backlog', 'todo', 'in-progress', 'in-review', 'blocked', 'done', 'cancelled'])
+    expect(TASK_STATUSES.map((s) => statusWord(s))).toEqual(['Backlog', 'To do', 'In progress', 'In review', 'Blocked', 'Done', 'Cancelled'])
   })
 })

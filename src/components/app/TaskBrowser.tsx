@@ -1,9 +1,9 @@
 'use client'
 
-import { Button, Group, NativeSelect, SegmentedControl, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
+import { Button, Group, NativeSelect, SegmentedControl, Skeleton, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, fileViews, readTaskFilter, taskViews, writeTaskFilter } from '@/prefs/filterState'
 import type { TaskFilterClause, TaskFilterGroup, TaskView } from '@/prefs/filterState'
@@ -17,9 +17,20 @@ import type { BoardBy } from './TaskBoard'
 import { TaskFilterBar } from './TaskFilterBar'
 import type { TaskOptions } from './taskDetailView'
 import { AssigneePeople } from './AssigneePeople'
+import type { FieldDef } from './CustomFieldsForm'
+import { apiSend } from './taskApi'
+import { NewTask } from './TaskList'
+import { TaskSearch } from './TaskSearch'
 import { countText, groupLabel, groupRows, loadedText, queryUrl, rowKeys } from './taskQueryView'
 import type { GroupCount, QueryPage, QueryRow, QuickCounts } from './taskQueryView'
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueState, dueText, safeColor, statusWord } from './tasksView'
+import type { ProjectTrackerInfo } from './tasksView'
+import { SyncBadge } from '@/components/tasks/sync/SyncBadge'
+
+const TRACKER_QUICK_CHIPS: { key: 'unsent' | 'conflict'; label: string; clause: TaskFilterClause }[] = [
+  { key: 'unsent', label: 'Not sent', clause: { field: 'sync', op: 'is', value: 'unsent' } },
+  { key: 'conflict', label: 'Needs a choice', clause: { field: 'sync', op: 'is', value: 'conflict' } },
+]
 
 type SortKey = (typeof TASK_SORT_KEYS)[number]
 const GROUP_WORD: Record<string, string> = { status: 'Status', assignee: 'Assignee', milestone: 'Milestone', label: 'Label', priority: 'Priority', when: 'When', project: 'Project' }
@@ -74,21 +85,21 @@ export interface TaskUrlState {
   boardBy: BoardBy
 }
 
-/** The text of the filter's search clause (the Search box above the list writes it), or ''. */
+/** The text of the filter's search clause (the Search box in the filter row writes it), or ''. */
 export const taskSearchText = (g: TaskFilterGroup): string => g.clauses.find((c) => c.field === 'text' && c.op === 'contains')?.value ?? ''
 /** The filter with its search clause replaced by `text` (removed when blank); every other clause stays. */
 export const withTaskSearch = (g: TaskFilterGroup, text: string): TaskFilterGroup => ({
   ...g,
   clauses: [...g.clauses.filter((c) => !(c.field === 'text' && c.op === 'contains')), ...(text.trim() ? [{ field: 'text' as const, op: 'contains' as const, value: text.trim() }] : [])],
 })
-/** The Search box sends its text to the list with this event. */
-export const TASK_SEARCH_EVENT = 'gg:task-search'
 
 export function readTaskState(params: URLSearchParams): TaskUrlState {
-  const filter = readTaskFilter(params)
+  const raw = readTaskFilter(params)
   // An old link: /tasks?status=done.
   const status = oneOf(params.get('status'), TASK_STATUSES)
-  if (status && !filter.clauses.length) filter.clauses.push({ field: 'status', op: 'is', value: status })
+  if (status && !raw.clauses.length) raw.clauses.push({ field: 'status', op: 'is', value: status })
+  const q = params.get('q')?.trim()
+  const filter = q ? withTaskSearch(raw, q) : raw
   const key = oneOf(params.get('sort'), TASK_SORT_KEYS) ?? 'updated'
   return {
     filter,
@@ -101,7 +112,9 @@ export function readTaskState(params: URLSearchParams): TaskUrlState {
 
 export function writeTaskState(s: TaskUrlState): string {
   const p = new URLSearchParams()
-  writeTaskFilter(p, s.filter)
+  const q = taskSearchText(s.filter)
+  writeTaskFilter(p, q ? withTaskSearch(s.filter, '') : s.filter)
+  if (q) p.set('q', q)
   if (s.layout === 'board') {
     p.set('layout', 'board')
     if (s.boardBy !== 'status') p.set('by', s.boardBy)
@@ -137,7 +150,7 @@ interface Loaded {
 }
 
 /** The tasks of one project: filtered, sorted and grouped on the server and read a page at a time, as a list or a board. */
-export function TaskBrowser({ projectId, options, mine = false }: { projectId: number; options: TaskOptions; /** My tasks: every project, the tasks assigned to me, with quick filters. */ mine?: boolean }) {
+export function TaskBrowser({ projectId, options, mine = false, hasConnection = false, onFocusNewTask }: { projectId: number; options: TaskOptions; /** My tasks: every project, the tasks assigned to me, with quick filters. */ mine?: boolean; hasConnection?: boolean; onFocusNewTask?: () => void }) {
   const pathname = usePathname()
   const search = useSearchParams()
   useListMemory(mine ? '/tasks/mine' : '/tasks')
@@ -155,19 +168,6 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
     // a second change made right after builds on the first. Next keeps useSearchParams in step.
     window.history.replaceState(null, '', q ? `${pathname}?${q}` : pathname)
   }
-  // The Search box beside the new-task form sends its text here; the list keeps it as a filter in the URL.
-  const latest = useRef({ state, go })
-  useEffect(() => {
-    latest.current = { state, go }
-  })
-  useEffect(() => {
-    const onSearch = (e: Event) => {
-      const { state: s, go: apply } = latest.current
-      apply({ filter: withTaskSearch(s.filter, String((e as CustomEvent<string>).detail ?? '')) })
-    }
-    window.addEventListener(TASK_SEARCH_EVENT, onSearch)
-    return () => window.removeEventListener(TASK_SEARCH_EVENT, onSearch)
-  }, [])
   const group = state.layout === 'board' ? state.boardBy : state.groupBy
   const base = queryUrl(mine ? 'all' : projectId, state.filter, { sort: state.sort.key, dir: state.sort.dir, group, quick: mine })
   const [data, setData] = useState<Loaded | null>(null)
@@ -175,6 +175,8 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreFailed, setMoreFailed] = useState(false)
   const [activeView, setActiveView] = useState<string | null>(null)
+  const [savingRow, setSavingRow] = useState<number | null>(null)
+  const [rowError, setRowError] = useState<string | null>(null)
   const count = useRef<HTMLParagraphElement>(null)
 
   useEffect(() => {
@@ -241,27 +243,103 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
 
   const fresh = data && data.query === base ? data : null
   const loadedCount = fresh?.rows.length ?? 0
+  const showTracker = Boolean(hasConnection || fresh?.rows.some((r) => Boolean(r.sync)))
+  const baseCols = mine ? MINE_COLUMNS : COLUMNS
+  const activeCols = showTracker ? [...baseCols.slice(0, 2), { title: 'Tracker' }, ...baseCols.slice(2)] : baseCols
   const name = (list: { id: number; name: string }[], id: number) => list.find((x) => x.id === id)?.name ?? `#${id}`
 
-  const row = (r: QueryRow, key: string) => (
-    <TableTr key={key} data-testid="task-row" data-id={r.id} data-status={r.status}>
-      <TableTd style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
-        <Link className="gg-link" href={`/tasks/${r.id}`} data-testid="task-row-title" style={{ fontWeight: 600 }}>
-          {r.title}
-        </Link>
-      </TableTd>
-      <TableTd>
-        <span data-testid="task-status-badge" data-status={r.status} style={{ whiteSpace: 'nowrap', border: `2px solid var(--mantine-color-${STATUS_COLOR[r.status] ?? 'gray'}-7)`, borderRadius: 4, padding: '0 6px', fontSize: 12, fontWeight: 600 }}>
-          <span aria-hidden="true">{STATUS_GLYPH[r.status]} </span>
-          {statusWord(r.status)}
-        </span>
-      </TableTd>
-      {mine ? (
-        <TableTd data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
-          {r.projectName || (r.project ? name(options.projects, r.project) : '')}
+  const updateRow = async (id: number, patch: { status?: string; assignees?: number[] }) => {
+    setRowError(null)
+    setSavingRow(id)
+    const r = await apiSend<{ updatedAt?: string }>(`/api/tasks/${id}`, 'PATCH', patch, 'Could not update the task.')
+    setSavingRow(null)
+    if (!r.ok) {
+      setRowError(r.error)
+      return
+    }
+    setData((d) =>
+      d && d.query === base
+        ? {
+            ...d,
+            rows: d.rows.map((x) =>
+              x.id === id
+                ? {
+                    ...x,
+                    ...(patch.status !== undefined ? { status: patch.status } : {}),
+                    ...(patch.assignees !== undefined ? { assignees: patch.assignees, people: undefined } : {}),
+                    updatedAt: typeof r.doc?.updatedAt === 'string' ? r.doc.updatedAt : x.updatedAt,
+                  }
+                : x,
+            ),
+          }
+        : d,
+    )
+  }
+
+  const row = (r: QueryRow, key: string) => {
+    const singleAssignee = r.assignees.length === 1 ? String(r.assignees[0]) : r.assignees.length > 1 ? 'multi' : ''
+    const hasExternalPeople = Boolean(r.people?.some((p) => p.avatar || p.login !== null))
+    return (
+      <TableTr key={key} data-testid="task-row" data-id={r.id} data-status={r.status}>
+        <TableTd style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
+          <Link className="gg-link" href={`/tasks/${r.id}`} data-testid="task-row-title" style={{ fontWeight: 600 }}>
+            {r.title}
+          </Link>
         </TableTd>
-      ) : null}
-      <TableTd>{r.people ? <AssigneePeople people={r.people} /> : r.assignees.map((a) => name(options.profiles, a)).join(', ')}</TableTd>
+        <TableTd>
+          <span data-testid="task-status-badge" data-status={r.status} style={{ display: 'inline-block', border: `2px solid var(--mantine-color-${STATUS_COLOR[r.status] ?? 'gray'}-7)`, borderRadius: 4 }}>
+            <NativeSelect
+              size="xs"
+              variant="unstyled"
+              aria-label={`Status for ${r.title}`}
+              data-testid="task-row-status"
+              disabled={savingRow === r.id}
+              value={r.status}
+              onChange={(e) => void updateRow(r.id, { status: e.currentTarget.value })}
+              data={TASK_STATUSES.map((s) => ({ value: s, label: `${STATUS_GLYPH[s]} ${statusWord(s)}` }))}
+              styles={{ input: { paddingInline: 6, minHeight: 24, height: 24, fontSize: 12, fontWeight: 600 } }}
+            />
+          </span>
+        </TableTd>
+        {showTracker ? (
+          <TableTd data-testid="task-row-tracker">
+            <SyncBadge sync={r.sync ?? null} />
+          </TableTd>
+        ) : null}
+        {mine ? (
+          <TableTd data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
+            {r.projectName || (r.project ? name(options.projects, r.project) : '')}
+          </TableTd>
+        ) : null}
+        <TableTd>
+          <Group gap={6} wrap="nowrap" align="center">
+            {hasExternalPeople && r.people ? <AssigneePeople people={r.people} /> : null}
+            {options.profiles.length > 0 ? (
+              <NativeSelect
+                size="xs"
+                aria-label={`Assignee for ${r.title}`}
+                data-testid="task-row-assignee"
+                disabled={savingRow === r.id}
+                value={singleAssignee}
+                onChange={(e) => {
+                  const val = e.currentTarget.value
+                  if (val === 'multi') return
+                  void updateRow(r.id, { assignees: val ? [Number(val)] : [] })
+                }}
+                data={[
+                  { value: '', label: 'Unassigned' },
+                  ...(r.assignees.length > 1 ? [{ value: 'multi', label: r.assignees.map((a) => name(options.profiles, a)).join(', ') }] : []),
+                  ...options.profiles.map((p) => ({ value: String(p.id), label: p.name })),
+                ]}
+                styles={{ input: { minHeight: 24, height: 24, fontSize: 12 } }}
+              />
+            ) : r.people ? (
+              <AssigneePeople people={r.people} />
+            ) : (
+              r.assignees.map((a) => name(options.profiles, a)).join(', ')
+            )}
+          </Group>
+        </TableTd>
       <TableTd style={{ whiteSpace: 'nowrap' }}>
         {r.priority === 'none' ? null : (
           <>
@@ -286,7 +364,8 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
       )}
       <TableTd style={{ whiteSpace: 'nowrap' }}>{new Date(r.updatedAt).toLocaleDateString()}</TableTd>
     </TableTr>
-  )
+    )
+  }
 
   const groups = fresh && state.layout === 'list' && state.groupBy ? groupRows(state.groupBy, fresh.rows, fresh.groups, options) : null
 
@@ -310,6 +389,7 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
           <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={(mine ? MINE_BOARD_BYS : PROJECT_BOARD_BYS).map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
         )}
         <SavedViews<TaskView> views={views} otherCount={all.length - views.length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...taskViews(all).filter((v) => Boolean(v.allProjects) !== mine), ...next] })} onRefresh={reload} />
+        <TaskSearch value={taskSearchText(state.filter)} onChange={(text) => go({ filter: withTaskSearch(state.filter, text) })} />
         <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
       </Group>
       {mine ? (
@@ -332,6 +412,25 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
             )
           })}
         </Group>
+      ) : showTracker ? (
+        <Group gap="xs" mt="xs" role="group" aria-label="Tracker filters" data-testid="tracker-quick-filters">
+          {TRACKER_QUICK_CHIPS.map((c) => {
+            const on = state.filter.clauses.some((x) => sameClause(x, c.clause))
+            return (
+              <Button
+                key={c.key}
+                size="compact-md"
+                radius="xl"
+                variant={on ? 'filled' : 'default'}
+                aria-pressed={on}
+                data-testid={`quick-${c.key}`}
+                onClick={() => go({ filter: { ...state.filter, clauses: on ? state.filter.clauses.filter((x) => !sameClause(x, c.clause)) : [...state.filter.clauses, c.clause] } })}
+              >
+                {c.label}
+              </Button>
+            )
+          })}
+        </Group>
       ) : null}
 
       <Text size="sm" my="xs" role="status" data-testid="tasks-count" ref={count} tabIndex={-1}>
@@ -343,6 +442,12 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
         {fresh?.titleOnly ? 'Searching titles; type 3+ letters to search descriptions' : ''}
       </Text>
 
+      {rowError ? (
+        <Text size="sm" c="red" role="alert" mb="xs" data-testid="task-row-error">
+          {rowError}
+        </Text>
+      ) : null}
+
       {fresh?.failed ? (
         <Group gap="xs">
           <Text size="sm" c="red" role="alert" data-testid="tasks-load-error">
@@ -352,7 +457,9 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
             Try again
           </Button>
         </Group>
-      ) : !fresh ? null : state.layout === 'board' ? (
+      ) : !fresh ? (
+        <TasksSkeleton />
+      ) : state.layout === 'board' ? (
         <TaskBoard showProject={mine} by={state.boardBy} rows={fresh.rows} counts={fresh.groups} capped={fresh.capped} options={options} onMoved={moved} onStale={reload} />
       ) : !fresh.rows.length ? (
         <div className={state.filter.clauses.length ? undefined : 'gg-card'} style={state.filter.clauses.length ? undefined : { textAlign: 'center', padding: '32px 10px' }}>
@@ -360,8 +467,12 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
             {state.filter.clauses.length ? 'No tasks match these filters.' : 'No tasks yet'}
           </Text>
           <Hint>{state.filter.clauses.length ? 'Change or remove a filter to see more of this project\u2019s tasks.' : 'Type a title above and press Enter. Tasks you assign to yourself also show up in My tasks.'}</Hint>
-          {state.filter.clauses.length ? null : (
-            <Button mt="xs" data-testid="task-empty-add" onClick={() => document.querySelector<HTMLInputElement>('[data-testid="task-title"]')?.focus()}>
+          {state.filter.clauses.length ? (
+            <Button mt="xs" variant="default" data-testid="clear-filters" onClick={() => go({ filter: { mode: 'all', clauses: [] } })}>
+              Clear filters
+            </Button>
+          ) : (
+            <Button mt="xs" data-testid="task-empty-add" onClick={() => onFocusNewTask?.()}>
               Add your first task
             </Button>
           )}
@@ -371,10 +482,10 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
           <Table aria-label="Tasks" data-testid="task-table">
             <TableThead>
               <TableTr>
-                {(mine ? MINE_COLUMNS : COLUMNS).map((c) => {
+                {activeCols.map((c) => {
                   const sorted = c.sort === state.sort.key
                   return (
-                    <TableTh key={c.title} scope="col" aria-sort={sorted ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+                    <TableTh key={c.title} scope="col" data-testid={c.title === 'Tracker' ? 'col-tracker' : undefined} aria-sort={sorted ? (state.sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
                       {c.sort ? (
                         <Button variant="subtle" size="compact-sm" data-testid={`task-sort-${c.sort}`} onClick={() => go({ sort: { key: c.sort!, dir: sorted && state.sort.dir === 'asc' ? 'desc' : 'asc' } })}>
                           {c.title}
@@ -392,7 +503,7 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
               groups.map((g) => (
                 <TableTbody key={String(g.key)}>
                   <TableTr data-testid="task-group-row" data-key={g.key ?? ''}>
-                    <TableTh colSpan={(mine ? MINE_COLUMNS : COLUMNS).length} scope="colgroup">
+                    <TableTh colSpan={activeCols.length} scope="colgroup">
                       {groupLabel(state.groupBy!, g.key, options)} ({loadedText(g.rows.length, g.count, fresh!.capped)})
                     </TableTh>
                   </TableTr>
@@ -416,5 +527,54 @@ export function TaskBrowser({ projectId, options, mine = false }: { projectId: n
         </Text>
       ) : null}
     </div>
+  )
+}
+
+export function TasksSkeleton() {
+  return (
+    <Stack gap="xs" aria-busy="true" data-testid="tasks-skeleton">
+      <Skeleton height={32} />
+      <Skeleton height={32} />
+      <Skeleton height={32} />
+    </Stack>
+  )
+}
+
+/** Pairs the quick-add card with the task browser so empty-state focus uses a React ref instead of a DOM query. */
+export function TasksWorkspace({
+  projectId,
+  options,
+  defs,
+  mine = false,
+  defaultAssignees,
+  tracker,
+}: {
+  projectId: number
+  options: TaskOptions
+  defs: FieldDef[]
+  mine?: boolean
+  defaultAssignees?: number[]
+  tracker?: ProjectTrackerInfo
+}) {
+  const titleRef = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <NewTask
+        projectId={projectId}
+        assets={options.assets.map((a) => ({ id: a.id, label: a.name }))}
+        versions={options.versions.map((v) => ({ id: v.id, label: v.name }))}
+        profiles={options.profiles.map((p) => ({ id: p.id, label: p.name }))}
+        milestones={options.milestones.map((m) => ({ id: m.id, label: m.name }))}
+        labels={options.labels.map((l) => ({ id: l.id, label: l.name, color: l.color }))}
+        defs={defs}
+        defaultAssignees={defaultAssignees}
+        createTarget={tracker?.createTarget}
+        availableTargets={tracker?.availableTargets}
+        titleRef={titleRef}
+      />
+      <Suspense fallback={<TasksSkeleton />}>
+        <TaskBrowser key={mine ? 'mine' : projectId} projectId={projectId} options={options} mine={mine} hasConnection={tracker?.hasConnection} onFocusNewTask={() => titleRef.current?.focus()} />
+      </Suspense>
+    </>
   )
 }

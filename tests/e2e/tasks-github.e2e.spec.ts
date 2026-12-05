@@ -192,13 +192,13 @@ test('links a task after a preview of what it replaces, then keeps every field e
   await page.goto(`${base}/tasks/${taskId}`)
   const panel = page.getByTestId('tgh-panel')
   await expect(panel).toBeVisible()
-  // The panel loads after the page, so it sits below the form and never pushes it down.
-  const below = await page.evaluate(() => {
+  // The unified TrackerCard sits directly below the task heading and above the form fields.
+  const aboveForm = await page.evaluate(() => {
     const form = document.querySelector('[data-testid="task-title"]')
     const p = document.querySelector('[data-testid="tgh-panel"]')
-    return Boolean(form && p && form.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING)
+    return Boolean(form && p && p.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING)
   })
-  expect(below).toBe(true)
+  expect(aboveForm).toBe(true)
   await panel.getByTestId('tgh-link-ref').fill('#1')
   await panel.getByTestId('tgh-link-preview').click()
   const changes = panel.getByTestId('tgh-link-changes')

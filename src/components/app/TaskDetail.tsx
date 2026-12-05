@@ -104,10 +104,24 @@ const pick = (label: string, testId: string, value: number | null, items: Named[
   <NativeSelect label={label} data-testid={testId} error={error} value={value === null ? '' : String(value)} onChange={(e) => onChange(e.currentTarget.value ? Number(e.currentTarget.value) : null)} data={[{ value: '', label: '(none)' }, ...items.map((i) => ({ value: String(i.id), label: i.name }))]} />
 )
 
-function FilePicker({ files, onChange, error }: { files: TaskFile[]; onChange: (next: TaskFile[]) => void; error?: string }) {
+export function FilePicker({ files, onChange, error }: { files: TaskFile[]; onChange: (next: TaskFile[]) => void; error?: string }) {
   const [q, setQ] = useState('')
   const [found, setFound] = useState<TaskFile[] | null>(null)
-  const search = async () => setFound((await searchFilesToAdd(q).catch(() => [])) as TaskFile[])
+  const [loading, setLoading] = useState(false)
+  const [searchError, setSearchError] = useState(false)
+  const search = async () => {
+    setLoading(true)
+    setSearchError(false)
+    try {
+      const res = await searchFilesToAdd(q)
+      setFound(res as TaskFile[])
+    } catch {
+      setFound(null)
+      setSearchError(true)
+    } finally {
+      setLoading(false)
+    }
+  }
   return (
     <fieldset data-testid="task-files" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>Linked files</legend>
@@ -139,22 +153,42 @@ function FilePicker({ files, onChange, error }: { files: TaskFile[]; onChange: (
             void search()
           }}
         />
-        <Button type="button" size="compact-md" variant="default" onClick={() => void search()}>
+        <Button type="button" size="compact-md" variant="default" data-testid="task-file-search-submit" onClick={() => void search()}>
           Search
         </Button>
       </Group>
-      {found ? (
+      {loading ? (
+        <Text size="sm" c="dimmed" role="status" data-testid="file-picker-loading">
+          Searching files…
+        </Text>
+      ) : searchError ? (
+        <Group gap="xs" role="alert" data-testid="file-picker-error">
+          <Text size="sm" c="red">
+            Search failed.
+          </Text>
+          <Button type="button" size="compact-sm" variant="default" data-testid="file-picker-retry" onClick={() => void search()}>
+            Try again
+          </Button>
+        </Group>
+      ) : found ? (
         found.length ? (
           <ul aria-label="Files found" style={{ listStyle: 'none', margin: '4px 0 0', padding: 0 }}>
-            {found
-              .filter((f) => !files.some((x) => x.id === f.id))
-              .map((f) => (
-                <li key={f.id}>
-                  <Button type="button" size="compact-sm" variant="subtle" data-testid="task-file-add" onClick={() => onChange([...files, f])}>
-                    Link {f.relPath}
-                  </Button>
+            {found.map((f) => {
+              const linked = files.some((x) => x.id === f.id)
+              return (
+                <li key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {linked ? (
+                    <Text size="sm" c="dimmed" data-testid="file-picker-already">
+                      {f.relPath} — Already linked
+                    </Text>
+                  ) : (
+                    <Button type="button" size="compact-sm" variant="subtle" data-testid="task-file-add" onClick={() => onChange([...files, f])}>
+                      Link {f.relPath}
+                    </Button>
+                  )}
                 </li>
-              ))}
+              )
+            })}
           </ul>
         ) : (
           <Text size="sm" role="status">

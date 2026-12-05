@@ -929,6 +929,13 @@ export async function disconnect(payload: Payload, connectionId: number, profile
   return inTransaction(payload, async (req) => {
     const unlinked = await dropLinksAndMirror(payload, req, conn, null, profileId)
     await dropMilestoneEntries(payload, req, conn, null)
+    const projId = idOf(conn.project)
+    if (projId !== null) {
+      const proj = await one(payload, 'projects', { id: { equals: projId } }, req)
+      if (proj && Number(proj.defaultConnection) === Number(conn.id)) {
+        await payload.update({ collection: 'projects', id: proj.id, data: { defaultConnection: null, defaultRepo: null } as never, req, depth: 0 })
+      }
+    }
     await payload.delete({ collection: COLLECTIONS.connections as never, id: conn.id, req })
     return { unlinked }
   })
@@ -964,6 +971,13 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
       req,
       depth: 0,
     })
+    const projId = idOf(conn.project)
+    if (projId !== null) {
+      const proj = await one(payload, 'projects', { id: { equals: projId } }, req)
+      if (proj && Number(proj.defaultConnection) === Number(conn.id) && typeof proj.defaultRepo === 'string' && !kept.has(proj.defaultRepo.toLowerCase())) {
+        await payload.update({ collection: 'projects', id: proj.id, data: { defaultRepo: null } as never, req, depth: 0 })
+      }
+    }
     return { unlinked, added }
   })
 }
@@ -1094,7 +1108,7 @@ export const connectionsOf = (payload: Payload, project: number) => find(payload
  * Without `number` the tracker's answer never came ("this issue may already exist"); with it, the issue
  * exists and only the link is left, which the next sync (or the next Create) completes.
  */
-export type PendingCreate = { task: number; repo: string; at: string; number?: number }
+export type PendingCreate = { task: number; repo: string; at: string; number?: number; queued?: true }
 export const pendingCreatesOf = (conn: Record<string, unknown>): PendingCreate[] => (Array.isArray(conn.pendingCreates) ? (conn.pendingCreates as PendingCreate[]) : [])
 
 export async function setPendingCreates(payload: Payload, connectionId: number, change: (list: PendingCreate[]) => PendingCreate[]): Promise<void> {

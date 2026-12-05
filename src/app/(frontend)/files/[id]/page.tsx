@@ -19,6 +19,7 @@ import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
 import { TagEditor } from '@/components/app/TagEditor'
 import { TaskList } from '@/components/app/TaskList'
+import { FileTaskLink } from '@/components/app/TaskPicker'
 import { loadTaskData } from '@/components/app/serverHelpers'
 import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { QuakeLinks } from '@/components/preview/quake/QuakeLinks'
@@ -118,6 +119,14 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       height="calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))"
       sideChildren={
         <Stack gap="lg">
+      <section aria-labelledby="ft-h">
+        <Title order={2} size="h3" id="ft-h" mb="xs">
+          Tasks
+        </Title>
+        <FileTaskLink fileId={id} projectId={tasks.projectId} linkedTaskIds={tasks.tasks.map((t) => t.id)} />
+        <TaskList projectId={tasks.projectId} tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ fileId: id }} />
+      </section>
+
       <section aria-labelledby="ver-h">
         <Title order={2} size="h3" id="ver-h" mb="xs">
           Versions
@@ -139,13 +148,6 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
             ))}
           </ul>
         )}
-      </section>
-
-      <section aria-labelledby="ft-h">
-        <Title order={2} size="h3" id="ft-h" mb="xs">
-          Tasks
-        </Title>
-        <TaskList projectId={tasks.projectId} tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ fileId: id }} />
       </section>
 
       {naming && !isCode ? <NamingSection view={naming} /> : null}
@@ -179,7 +181,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           <TableTbody>
             <TableTr>
               <TableTh scope="row">Type</TableTh>
-              <TableTd>{isCode ? 'excluded (code)' : subtypeLabel ? `${subtypeLabel} (${file.assetType})` : file.assetType}</TableTd>
+              <TableTd>{isCode ? 'Code files are tracked, not previewed.' : subtypeLabel ? `${subtypeLabel} (${file.assetType})` : file.assetType}</TableTd>
             </TableTr>
             <TableTr>
               <TableTh scope="row">Size</TableTh>
@@ -208,7 +210,6 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           <Hint>What each analyzer read from this file.</Hint>
           <Stack gap="sm">
             {analysis.map((m) => {
-              // Analyzers with a card show it, with the stored data folded away under it.
               const qFacts = m.error ? null : quakeFacts(m.analyzer, m.data)
               const gFacts = m.error || qFacts ? null : godotFacts(m.analyzer, m.data)
               const facts = qFacts ?? gFacts
@@ -222,33 +223,37 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                   {facts ? (
                     <>
                       {qFacts ? <QuakeFactsCard facts={qFacts} /> : <GodotFactsCard facts={gFacts!} />}
-                      <details>
-                        <summary>Stored data</summary>
+                      <details data-testid="technical-details">
+                        <summary>Technical details</summary>
                         {stored}
                       </details>
                     </>
                   ) : m === gmRow && gmView ? (
                     <>
                       <GameMakerCard view={gmView} />
-                      <details>
-                        <summary>Stored data</summary>
+                      <details data-testid="technical-details">
+                        <summary>Technical details</summary>
                         {stored}
                       </details>
                     </>
                   ) : m.analyzer === 'audio' && !m.error ? (
-                    // The player lists the facts; the stored data holds 256 waveform values, so it is folded away.
                     <>
                       <Text fw={600}>audio</Text>
-                      <details>
-                        <summary>Stored data</summary>
+                      <details data-testid="technical-details">
+                        <summary>Technical details</summary>
                         {stored}
                       </details>
                     </>
-                  ) : (
+                  ) : m.error ? (
                     <>
                       <Text fw={600}>{m.analyzer}</Text>
-                      {m.error ? <Text c="red">Could not read this file: {m.error}</Text> : stored}
+                      <Text c="red">Could not read this file: {m.error}</Text>
                     </>
+                  ) : (
+                    <details data-testid="technical-details">
+                      <summary>Technical details ({m.analyzer})</summary>
+                      {stored}
+                    </details>
                   )}
                 </div>
               )
@@ -290,10 +295,9 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
             {source ? (
               <PreviewWithPrefs source={source} />
             ) : (
-              <>
-                <Text data-testid="excluded-code">excluded (code)</Text>
-                {isCode ? <Hint>GameGrid does not preview code files.</Hint> : null}
-              </>
+              <Text data-testid="excluded-code">
+                {isCode ? 'Code files are tracked, not previewed.' : 'No preview available for this file.'}
+              </Text>
             )}
           </section>
         }

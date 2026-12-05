@@ -312,12 +312,16 @@ test.describe('4. published outputs', () => {
     await page.getByTestId('files-filter-q').fill('photo.png')
     await expect(rowFor('photo.png').first()).toBeVisible({ timeout: 30_000 })
   }
+  async function refreshFiles() {
+    await page.getByTestId('view-menu').click()
+    await page.getByTestId('view-refresh').click()
+  }
   /** Re-queries until the badge reaches the state (the watcher must index the new bytes first). */
   async function expectBadge(state: 'published' | 'changed') {
     await expect
       .poll(
         async () => {
-          await page.getByTestId('files-refresh').click()
+          await refreshFiles()
           return (await photoBadge().count()) > 0 ? await photoBadge().getAttribute('data-state') : 'none'
         },
         { timeout: 60_000, intervals: [1000, 2000], message: `the photo badge to show "${state}"` },
@@ -391,8 +395,12 @@ test.describe('5. filtering by review and published state', () => {
     while ((await page.getByTestId('filter-chip').count()) > 0) await page.getByTestId('filter-chip-remove').first().click({ timeout: 3000 }).catch(() => undefined)
   }
   /** The names the browser lists, read after a re-query (the browser caches rows for about 2 s). */
+  async function refreshFiles() {
+    await page.getByTestId('view-menu').click()
+    await page.getByTestId('view-refresh').click()
+  }
   async function listedNames(): Promise<string[]> {
-    await page.getByTestId('files-refresh').click()
+    await refreshFiles()
     await expect.poll(async () => rows().count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(0)
     return rows().evaluateAll((els) => els.map((e) => (e.textContent ?? '').trim()))
   }
@@ -400,7 +408,7 @@ test.describe('5. filtering by review and published state', () => {
     await expect
       .poll(
         async () => {
-          await page.getByTestId('files-refresh').click()
+          await refreshFiles()
           return count()
         },
         { timeout: 60_000, intervals: [500, 1000], message: why },
