@@ -143,8 +143,14 @@ export function NewVersionForm({ assetId, nextVersionNumber, latestVersion, asse
       {open ? (
         <div
           role="region"
-          aria-label={`Create v${nextVersionNumber}`}
+          aria-label={`New version v${nextVersionNumber} panel`}
           data-testid="new-version-form"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !creating) {
+              e.stopPropagation()
+              cancel()
+            }
+          }}
           style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6, padding: 12 }}
         >
           <Stack gap="sm">
@@ -203,7 +209,7 @@ export function NewVersionForm({ assetId, nextVersionNumber, latestVersion, asse
             <Hint>Up to 20 matching non-code files present on disk are shown.</Hint>
 
             {searchError ? (
-              <Text size="sm" c="red" role="alert" data-testid="new-version-search-error">
+              <Text size="sm" style={{ color: 'var(--gg-bad)' }} role="alert" data-testid="new-version-search-error">
                 {searchError}
               </Text>
             ) : null}

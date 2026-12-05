@@ -5,6 +5,7 @@ import type {
   GodotSkyMaterialData,
   ProceduralTextureDef,
 } from '@/engine/godot/material'
+import type { GodotNodeTransform, GodotPrimitiveMesh, GodotSceneLight } from '@/engine/godot/scene3d'
 import type { AudioFacts } from './audio'
 
 /** Most files the palette list holds (GET /quake/palette), beside a saved choice from past it. */
@@ -62,6 +63,50 @@ export interface GodotShaderSource {
   /** Static compatibility classification from the analyzer. */
   compatibility: 'full' | 'partial' | 'unsupported'
   compatibilityNotes: string[]
+}
+
+export interface GodotSceneResolvedMaterial {
+  material: GodotPbrMaterialData
+  textures: Record<string, { url?: string; procedural?: ProceduralTextureDef; rawPath?: string }>
+  missingSlots: { slot: string; rawPath: string; reason: string }[]
+}
+
+export interface GodotSceneModelAsset {
+  kind: 'mesh' | 'fbx' | 'obj' | 'stl' | 'ply' | 'dae'
+  url: string
+  resolveBase: string
+  fileRecordId: string | number
+  unitScaleCm?: number
+  upAxis?: number
+}
+
+export interface GodotSceneResolvedNode {
+  name: string
+  type?: string
+  /** Parent index in `nodes`, or `-1` for root. */
+  parent: number
+  visible?: false
+  transform?: GodotNodeTransform
+  model?: GodotSceneModelAsset
+  primitive?: GodotPrimitiveMesh
+  materialKey?: string
+  light?: GodotSceneLight
+}
+
+/** Resolved Godot `.tscn` 3D scene composition preview source. */
+export interface GodotSceneSource {
+  kind: 'godot-scene'
+  fileRecordId: string | number
+  nodes: GodotSceneResolvedNode[]
+  materials: Record<string, GodotSceneResolvedMaterial>
+  missingAssets: { path: string; reason: string }[]
+  truncated?: boolean
+  stats: {
+    nodeCount: number
+    meshCount: number
+    lightCount: number
+    subSceneCount: number
+  }
 }
 export type PreviewSource =
   | { kind: 'mesh'; glbUrl: string; resolveBase: string; fileRecordId: string | number }
@@ -194,6 +239,7 @@ export type PreviewSource =
   | (QuakePaletteFields & { kind: 'quake-wad'; name: string; url: string; fileRecordId: string | number; paletteUrl?: string; paletteUnsearched?: boolean })
   | GodotMaterialSource
   | GodotShaderSource
+  | GodotSceneSource
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */

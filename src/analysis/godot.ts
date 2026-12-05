@@ -6,6 +6,7 @@
 import { EngineParseError } from '@/engine/errors'
 import { extractGodotMaterial, materialExternalTextures, type GodotMaterialData } from '@/engine/godot/material'
 import { parseGodotText, type GodotDoc, type GodotExtResource, type GodotMapString, type GodotNode } from '@/engine/godot/parse'
+import { extractGodotScene3d } from '@/engine/godot/scene3d'
 import { extractGodotSpriteFrames } from '@/engine/godot/spriteFrames'
 import { capText, LIMITS } from '@/engine/limits'
 import { isGodotUid, isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
@@ -241,14 +242,14 @@ const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprit
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. */
-  version: 6,
+  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. */
+  version: 7,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
     const bytes = await access.readBytes(file.id, LIMITS.textBytes + 1)
     if (bytes.byteLength > LIMITS.textBytes) throw new EngineParseError('godot', 'file is too large')
-    const doc = parseGodotText(new TextDecoder('utf-8').decode(bytes))
+    const doc = parseGodotText(new TextDecoder('utf-8').decode(bytes), { keepScene3d: true })
 
     signal?.throwIfAborted()
     const up = await projectDepth(access, file)
@@ -319,6 +320,9 @@ export const godotAnalyzer: Analyzer = {
     const material: GodotMaterialData | null = extractGodotMaterial(doc)
     if (doc.resourcePropsTruncated) truncated = true
 
+    const scene3d = doc.kind === 'scene' ? extractGodotScene3d(doc) : null
+    if (scene3d?.truncated) truncated = true
+
     const extIdToFileId = new Map<string, string | number | null>()
     doc.extResources.slice(0, MAX_LISTED).forEach((e, idx) => {
       const stored = extResources[idx]
@@ -355,6 +359,7 @@ export const godotAnalyzer: Analyzer = {
     if (doc.resourceType) metadata.resourceType = capText(doc.resourceType)
     if (doc.scriptClass && !scriptClassCut) metadata.scriptClass = doc.scriptClass
     if (material) metadata.material = material
+    if (scene3d) metadata.scene3d = scene3d
     if (spriteFrames) metadata.spriteFrames = spriteFrames
     if (mapNodes.nodes.length) metadata.mapNodes = mapNodes.nodes
     if (Object.keys(funcGodot.dirs).length) metadata.funcGodot = funcGodot.dirs

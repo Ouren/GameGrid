@@ -40,6 +40,8 @@ export interface GodotNode {
   instance?: string
   /** FuncGodot's map properties, when the node has any (docs/engines/quake.md §2.9). */
   mapFile?: GodotNodeMapFile
+  /** Allowlisted 3D scene properties (transform, mesh, material, light, visible), populated for scenes. */
+  props?: Record<string, GodotValue>
 }
 /**
  * One of the few property values that are kept: a string as written, or only why it was not kept
@@ -90,6 +92,12 @@ export interface ParseGodotOptions {
    * GDScript / CSharpScript / script/source are ALWAYS skipped regardless of this option.
    */
   keepEmbeddedShader?: boolean
+  /**
+   * When true, retains allowlisted 3D scene node properties (`transform`, `mesh`, `material_override`,
+   * lights, `visible`) and primitive/material sub-resources on `.tscn` files for 3D scene composition.
+   * Default false: node sections keep only FuncGodot map properties.
+   */
+  keepScene3d?: boolean
 }
 
 export const MAX_EMBEDDED_SHADER_BYTES = 256 * 1024
@@ -129,6 +137,9 @@ const NUMERIC_CTORS: ReadonlySet<string> = new Set([
   'Vector3i',
   'Vector4',
   'Vector4i',
+  'Transform3D',
+  'Basis',
+  'Quaternion',
   'PackedFloat32Array',
   'PackedColorArray',
 ])
@@ -138,6 +149,46 @@ const MAX_RESOURCE_PROPS = 256
 const MAX_SUB_PROPS = 64
 const MAX_KEPT_SUBS = 32
 const MAX_ATLAS_SUBS = 256
+const MAX_SCENE_SUBS = 64
+const MAX_SCENE_NODE_PROPS = 16
+const MAX_SCENE_PARSE_NODES = 1024
+
+const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
+  'BoxMesh',
+  'SphereMesh',
+  'PlaneMesh',
+  'QuadMesh',
+  'CylinderMesh',
+  'CapsuleMesh',
+  'TorusMesh',
+  'PrismMesh',
+  'StandardMaterial3D',
+  'ORMMaterial3D',
+  'Gradient',
+  'GradientTexture1D',
+  'GradientTexture2D',
+  'FastNoiseLite',
+  'NoiseTexture2D',
+])
+
+const SCENE_NODE_PROPS: ReadonlySet<string> = new Set([
+  'transform',
+  'position',
+  'rotation',
+  'scale',
+  'quaternion',
+  'visible',
+  'mesh',
+  'material_override',
+  'surface_material_override/0',
+  'material/0',
+  'light_color',
+  'light_energy',
+  'omni_range',
+  'spot_range',
+  'spot_angle',
+  'shadow_enabled',
+])
 
 const CODE_TYPES = new Set(['GDScript', 'Shader', 'ShaderInclude', 'CSharpScript'])
 const CODE_KEYS = new Set(['script/source', 'code', 'source_code', 'expression', 'custom_code'])
@@ -151,7 +202,7 @@ const SETTINGS_CLASS = 'FuncGodotMapSettings'
 type Attrs = Record<string, GodotValue>
 /** The one section of a kind whose named properties are kept; null: every value is only consumed. */
 type KeepTarget =
-  | { node: GodotNode }
+  | { node: GodotNode; sceneProps: boolean; propCount: number }
   | { settingsOf: GodotDoc }
   | { resourcePropsOf: GodotDoc; count: number }
   | { spriteFramesOf: GodotDoc }
@@ -164,11 +215,14 @@ class Parser {
   sections = 0
   keptSubs = 0
   keptAtlasSubs = 0
+  keptSceneNodes = 0
   readonly s: string
   readonly keepEmbeddedShader: boolean
+  readonly keepScene3d: boolean
   constructor(s: string, opts: ParseGodotOptions = {}) {
     this.s = s
     this.keepEmbeddedShader = opts.keepEmbeddedShader === true
+    this.keepScene3d = opts.keepScene3d === true
   }
 
   fail(msg: string): never {
@@ -442,6 +496,19 @@ class Parser {
       if (key === 'local_map_file') return void ((target.node.mapFile ??= {}).localMap = this.mapString())
       if (key === 'global_map_file') return void ((target.node.mapFile ??= {}).globalMap = this.mapString())
       if (key === 'map_settings') return void ((target.node.mapFile ??= {}).settings = this.mapSettingsRef())
+      if (target.sceneProps && !CODE_KEYS.has(key) && SCENE_NODE_PROPS.has(key) && target.propCount < MAX_SCENE_NODE_PROPS) {
+        if (!target.node.props) {
+          if (this.keptSceneNodes >= MAX_SCENE_PARSE_NODES) {
+            this.value(0, false)
+            return
+          }
+          this.keptSceneNodes++
+          target.node.props = Object.create(null) as Record<string, GodotValue>
+        }
+        if (!(key in target.node.props)) target.propCount++
+        target.node.props[key] = this.materialValue()
+        return
+      }
     } else if (target && 'settingsOf' in target) {
       const doc = target.settingsOf
       if (key === 'base_texture_dir') return void ((doc.funcGodot ??= {}).baseTextureDir = this.mapString())
@@ -534,6 +601,9 @@ class Parser {
         } else if (doc.kind === 'resource' && doc.resourceType === 'SpriteFrames' && type === 'AtlasTexture' && this.keptAtlasSubs < MAX_ATLAS_SUBS) {
           this.keptAtlasSubs++
           target = { subPropsOf: sub, count: 0 }
+        } else if (this.keepScene3d && doc.kind === 'scene' && SCENE_SUB_TYPES.has(type) && this.keptSubs < MAX_SCENE_SUBS) {
+          this.keptSubs++
+          target = { subPropsOf: sub, count: 0 }
         }
       } else if (tag === 'node') {
         const name = text(attrs.name)
@@ -544,7 +614,7 @@ class Parser {
         const inst = attrs.instance
         if (inst && typeof inst === 'object' && !Array.isArray(inst) && 'ref' in inst && inst.ref === 'ext' && typeof inst.id === 'string') n.instance = inst.id
         doc.nodes.push(n)
-        target = { node: n }
+        target = { node: n, sceneProps: this.keepScene3d && doc.kind === 'scene', propCount: 0 }
       } else if (tag === 'resource') {
         doc.resourceSectionType = doc.resourceType
         if (doc.kind === 'resource' && doc.scriptClass === SETTINGS_CLASS) target = { settingsOf: doc }

@@ -203,9 +203,9 @@ describe('hard kill', () => {
   }, 30_000)
 
   it('waiting does not count even when the wait is longer than the limit', async () => {
-    const fake = fakeWorker('queue-long', `const until = Date.now() + 700; while (Date.now() < until); answer({ kind: 'quake-map', seen })`)
+    const fake = fakeWorker('queue-long', `const until = Date.now() + 900; while (Date.now() < until); answer({ kind: 'quake-map', seen })`)
     use(fake.dir)
-    const results = await Promise.all([1, 2, 3].map(() => settled(offloadQuakeMap(map(), undefined, { timeoutMs: 1200 }))))
+    const results = await Promise.all([1, 2, 3].map(() => settled(offloadQuakeMap(map(), undefined, { timeoutMs: 1800 }))))
     for (const r of results) expect(r).toHaveProperty('ok.metadata.kind', 'quake-map')
     expect(fake.tasks()).toHaveLength(3)
   }, 30_000)

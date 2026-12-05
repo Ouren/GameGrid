@@ -304,6 +304,76 @@ const UNSUPPORTED_PBR_FLAGS: readonly [string, string][] = [
   ['grow', 'vertex grow'],
 ]
 
+/** Extracts normalized PBR material data from a StandardMaterial3D or ORMMaterial3D property map. */
+export function extractGodotPbrProps(
+  rt: 'StandardMaterial3D' | 'ORMMaterial3D',
+  props: Record<string, GodotValue>,
+  extById: Map<string, GodotExtResource>,
+  subById: Map<string, GodotSubResource>,
+): GodotPbrMaterialData {
+  const unsupportedFeatures: string[] = []
+  for (const [key, label] of UNSUPPORTED_PBR_FLAGS) {
+    if (bool(props[key], false)) unsupportedFeatures.push(label)
+  }
+  const nextPass = refOf(props.next_pass)
+  if (nextPass) unsupportedFeatures.push('chained next_pass material')
+
+  const albedoTexture = resolveTexRef(props.albedo_texture, extById, subById)
+  const metallicTexture = resolveTexRef(props.metallic_texture, extById, subById)
+  const roughnessTexture = resolveTexRef(props.roughness_texture, extById, subById)
+  const ormTexture = rt === 'ORMMaterial3D' ? resolveTexRef(props.orm_texture, extById, subById) : undefined
+  const normalTexture = resolveTexRef(props.normal_texture, extById, subById)
+  const emissionTexture = resolveTexRef(props.emission_texture, extById, subById)
+  const aoTexture = resolveTexRef(props.ao_texture, extById, subById)
+  const clearcoatTexture = resolveTexRef(props.clearcoat_texture, extById, subById)
+
+  return {
+    materialType: rt,
+    previewSupport: unsupportedFeatures.length ? 'partial' : 'full',
+    albedoColor: color4(props.albedo_color, [1, 1, 1, 1]),
+    ...(albedoTexture ? { albedoTexture } : {}),
+    metallic: num(props.metallic, rt === 'ORMMaterial3D' ? 1 : 0, 0, 1),
+    metallicSpecular: num(props.metallic_specular, 0.5, 0, 1),
+    ...(metallicTexture ? { metallicTexture } : {}),
+    metallicTextureChannel: int(props.metallic_texture_channel, 0, 0, 4),
+    roughness: num(props.roughness, 1, 0, 1),
+    ...(roughnessTexture ? { roughnessTexture } : {}),
+    roughnessTextureChannel: int(props.roughness_texture_channel, 0, 0, 4),
+    ...(ormTexture ? { ormTexture } : {}),
+    normalEnabled: bool(props.normal_enabled, false),
+    normalScale: num(props.normal_scale, 1, -16, 16),
+    ...(normalTexture ? { normalTexture } : {}),
+    emissionEnabled: bool(props.emission_enabled, false),
+    emissionColor: color3(props.emission, [0, 0, 0]),
+    emissionEnergy: num(props.emission_energy_multiplier, 1, 0, 16),
+    emissionOperator: int(props.emission_operator, 0, 0, 1) === 1 ? 'multiply' : 'add',
+    ...(emissionTexture ? { emissionTexture } : {}),
+    aoEnabled: bool(props.ao_enabled, rt === 'ORMMaterial3D' && Boolean(ormTexture)),
+    aoLightAffect: num(props.ao_light_affect, 0, 0, 1),
+    ...(aoTexture ? { aoTexture } : {}),
+    aoTextureChannel: int(props.ao_texture_channel, 0, 0, 4),
+    clearcoatEnabled: bool(props.clearcoat_enabled, false),
+    clearcoat: num(props.clearcoat, 1, 0, 1),
+    clearcoatRoughness: num(props.clearcoat_roughness, 0.5, 0, 1),
+    ...(clearcoatTexture ? { clearcoatTexture } : {}),
+    rimEnabled: bool(props.rim_enabled, false),
+    rim: num(props.rim, 1, 0, 1),
+    rimTint: num(props.rim_tint, 0.5, 0, 1),
+    transparency: TRANSPARENCY[int(props.transparency, 0, 0, 4)] ?? 'disabled',
+    alphaScissorThreshold: num(props.alpha_scissor_threshold, 0.5, 0, 1),
+    cullMode: CULL[int(props.cull_mode, 0, 0, 2)] ?? 'back',
+    shadingMode: SHADING[int(props.shading_mode, 1, 0, 2)] ?? 'per-pixel',
+    blendMode: BLEND_3D[int(props.blend_mode, 0, 0, 3)] ?? 'mix',
+    uv1Scale: vec3(props.uv1_scale, [1, 1, 1]),
+    uv1Offset: vec3(props.uv1_offset, [0, 0, 0]),
+    uv1Triplanar: bool(props.uv1_triplanar, false),
+    textureFilter: FILTER[int(props.texture_filter, 3, 0, 5)] ?? 'linear-mipmap',
+    vertexColorUseAsAlbedo: bool(props.vertex_color_use_as_albedo, false),
+    ...(nextPass?.ref === 'ext' ? { nextPassExtId: capText(nextPass.id) } : {}),
+    unsupportedFeatures,
+  }
+}
+
 /** Extracts normalized material data from a parsed Godot resource document, or null if not a material. */
 export function extractGodotMaterial(doc: GodotDoc): GodotMaterialData | null {
   if (doc.kind !== 'resource' || !doc.resourceType) return null
@@ -315,67 +385,7 @@ export function extractGodotMaterial(doc: GodotDoc): GodotMaterialData | null {
   for (const s of doc.subResources) if (!subById.has(s.id)) subById.set(s.id, s)
 
   if (rt === 'StandardMaterial3D' || rt === 'ORMMaterial3D') {
-    const unsupportedFeatures: string[] = []
-    for (const [key, label] of UNSUPPORTED_PBR_FLAGS) {
-      if (bool(props[key], false)) unsupportedFeatures.push(label)
-    }
-    const nextPass = refOf(props.next_pass)
-    if (nextPass) unsupportedFeatures.push('chained next_pass material')
-
-    const albedoTexture = resolveTexRef(props.albedo_texture, extById, subById)
-    const metallicTexture = resolveTexRef(props.metallic_texture, extById, subById)
-    const roughnessTexture = resolveTexRef(props.roughness_texture, extById, subById)
-    const ormTexture = rt === 'ORMMaterial3D' ? resolveTexRef(props.orm_texture, extById, subById) : undefined
-    const normalTexture = resolveTexRef(props.normal_texture, extById, subById)
-    const emissionTexture = resolveTexRef(props.emission_texture, extById, subById)
-    const aoTexture = resolveTexRef(props.ao_texture, extById, subById)
-    const clearcoatTexture = resolveTexRef(props.clearcoat_texture, extById, subById)
-
-    return {
-      materialType: rt,
-      previewSupport: unsupportedFeatures.length ? 'partial' : 'full',
-      albedoColor: color4(props.albedo_color, [1, 1, 1, 1]),
-      ...(albedoTexture ? { albedoTexture } : {}),
-      metallic: num(props.metallic, rt === 'ORMMaterial3D' ? 1 : 0, 0, 1),
-      metallicSpecular: num(props.metallic_specular, 0.5, 0, 1),
-      ...(metallicTexture ? { metallicTexture } : {}),
-      metallicTextureChannel: int(props.metallic_texture_channel, 0, 0, 4),
-      roughness: num(props.roughness, 1, 0, 1),
-      ...(roughnessTexture ? { roughnessTexture } : {}),
-      roughnessTextureChannel: int(props.roughness_texture_channel, 0, 0, 4),
-      ...(ormTexture ? { ormTexture } : {}),
-      normalEnabled: bool(props.normal_enabled, false),
-      normalScale: num(props.normal_scale, 1, -16, 16),
-      ...(normalTexture ? { normalTexture } : {}),
-      emissionEnabled: bool(props.emission_enabled, false),
-      emissionColor: color3(props.emission, [0, 0, 0]),
-      emissionEnergy: num(props.emission_energy_multiplier, 1, 0, 16),
-      emissionOperator: int(props.emission_operator, 0, 0, 1) === 1 ? 'multiply' : 'add',
-      ...(emissionTexture ? { emissionTexture } : {}),
-      aoEnabled: bool(props.ao_enabled, rt === 'ORMMaterial3D' && Boolean(ormTexture)),
-      aoLightAffect: num(props.ao_light_affect, 0, 0, 1),
-      ...(aoTexture ? { aoTexture } : {}),
-      aoTextureChannel: int(props.ao_texture_channel, 0, 0, 4),
-      clearcoatEnabled: bool(props.clearcoat_enabled, false),
-      clearcoat: num(props.clearcoat, 1, 0, 1),
-      clearcoatRoughness: num(props.clearcoat_roughness, 0.5, 0, 1),
-      ...(clearcoatTexture ? { clearcoatTexture } : {}),
-      rimEnabled: bool(props.rim_enabled, false),
-      rim: num(props.rim, 1, 0, 1),
-      rimTint: num(props.rim_tint, 0.5, 0, 1),
-      transparency: TRANSPARENCY[int(props.transparency, 0, 0, 4)] ?? 'disabled',
-      alphaScissorThreshold: num(props.alpha_scissor_threshold, 0.5, 0, 1),
-      cullMode: CULL[int(props.cull_mode, 0, 0, 2)] ?? 'back',
-      shadingMode: SHADING[int(props.shading_mode, 1, 0, 2)] ?? 'per-pixel',
-      blendMode: BLEND_3D[int(props.blend_mode, 0, 0, 3)] ?? 'mix',
-      uv1Scale: vec3(props.uv1_scale, [1, 1, 1]),
-      uv1Offset: vec3(props.uv1_offset, [0, 0, 0]),
-      uv1Triplanar: bool(props.uv1_triplanar, false),
-      textureFilter: FILTER[int(props.texture_filter, 3, 0, 5)] ?? 'linear-mipmap',
-      vertexColorUseAsAlbedo: bool(props.vertex_color_use_as_albedo, false),
-      ...(nextPass?.ref === 'ext' ? { nextPassExtId: capText(nextPass.id) } : {}),
-      unsupportedFeatures,
-    }
+    return extractGodotPbrProps(rt, props, extById, subById)
   }
 
   if (rt === 'CanvasItemMaterial') {

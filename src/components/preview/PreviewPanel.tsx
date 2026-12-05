@@ -19,6 +19,7 @@ const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.Sprite
 const QuakeMapViewer = dynamic(() => import('./quake/QuakeMapViewer').then((m) => m.QuakeMapViewer), { ssr: false })
 const QuakeWadViewer = dynamic(() => import('./quake/QuakeWadViewer').then((m) => m.QuakeWadViewer), { ssr: false })
 const MaterialViewer = dynamic(() => import('./godot/MaterialViewer').then((m) => m.MaterialViewer), { ssr: false })
+const GodotSceneViewer = dynamic(() => import('./godot/SceneViewer').then((m) => m.SceneViewer), { ssr: false })
 const ShaderViewer = dynamic(() => import('./godot/ShaderViewer').then((m) => m.ShaderViewer), { ssr: false })
 const GmTilesetViewer = dynamic(() => import('./gamemaker/GmTilesetViewer').then((m) => m.GmTilesetViewer), { ssr: false })
 const GmFontViewer = dynamic(() => import('./gamemaker/GmFontViewer').then((m) => m.GmFontViewer), { ssr: false })
@@ -111,6 +112,7 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'quake-map' && <QuakeMapViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} />}
         {source.kind === 'quake-wad' && <QuakeWadViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
         {source.kind === 'godot-material' && <MaterialViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
+        {source.kind === 'godot-scene' && <GodotSceneViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'godot-shader' && <ShaderViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'gm-tileset' && <GmTilesetViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-font' && <GmFontViewer source={source} onRendered={onRendered} />}

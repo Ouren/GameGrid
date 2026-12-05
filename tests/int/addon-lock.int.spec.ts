@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { withAddonLock } from '../helpers/addonLock'
 
@@ -13,7 +13,10 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-addonlock-'))
   file = path.join(dir, 'a.lock')
 })
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  vi.restoreAllMocks()
+  fs.rmSync(dir, { recursive: true, force: true })
+})
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -58,5 +61,26 @@ describe('the addon lock', () => {
     await expect(withAddonLock(async () => 'never', { file, giveUpMs: 100, pollMs: 5 })).rejects.toThrow(new RegExp(`process ${process.pid} has held`))
     // The other holder's lock is not removed.
     expect(fs.existsSync(file)).toBe(true)
+  })
+
+  it('retries transient Windows EPERM on lock file creation and still releases the lock', async () => {
+    const realWrite = fs.writeFileSync.bind(fs)
+    let attempts = 0
+    vi.spyOn(fs, 'writeFileSync').mockImplementation((...args: Parameters<typeof fs.writeFileSync>) => {
+      if (args[0] === file && ++attempts <= 2) {
+        throw Object.assign(new Error('EPERM: DELETE_PENDING'), { code: 'EPERM' })
+      }
+      return realWrite(...args)
+    })
+    await expect(withAddonLock(async () => 'ok', { file, pollMs: 5 })).resolves.toBe('ok')
+    expect(attempts).toBe(3)
+    expect(fs.existsSync(file)).toBe(false)
+  })
+
+  it('rethrows persistent EPERM once the wait limit expires', async () => {
+    vi.spyOn(fs, 'writeFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('EPERM: denied'), { code: 'EPERM' })
+    })
+    await expect(withAddonLock(async () => 'never', { file, giveUpMs: 25, pollMs: 5 })).rejects.toMatchObject({ code: 'EPERM' })
   })
 })

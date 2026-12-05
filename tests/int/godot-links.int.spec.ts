@@ -73,7 +73,7 @@ const SCENE = `[gd_scene load_steps=5 format=3 uid="uid://sceneown1"]
 describe('godot analyzer version 3: references and keys', () => {
   it('maps res:// into a nested project and gives each ext resource a kind', async () => {
     const r = await run({ 'game/project.godot': '', 'game/scenes/level.tscn': SCENE }, 'game/scenes/level.tscn')
-    expect(godotAnalyzer.version).toBe(6)
+    expect(godotAnalyzer.version).toBe(7)
     // A uid is unique in its Godot project: the key and the references to keys carry the project folder.
     expect(r.keys).toEqual([{ key: 'uid://sceneown1', scope: 'game' }])
     expect(r.references).toEqual([
@@ -482,7 +482,7 @@ describe('godot references end to end', () => {
     expect(report.ran).toContain('godot')
     expect(await uses(scene)).toEqual([{ kind: 'texture', state: 'ok', via: 'path', target: 'art/a.png' }])
     const row = (await payload.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: scene } }, { analyzer: { equals: 'godot' } }] }, limit: 1, depth: 0, overrideAccess: true })).docs[0]!
-    expect(row.analyzerVersion).toBe(6)
+    expect(row.analyzerVersion).toBe(7)
     expect((await effectiveTags(payload, target)).map((t) => t.name).sort()).toEqual(before)
   })
 })

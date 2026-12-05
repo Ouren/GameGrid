@@ -10,6 +10,7 @@ import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '../engine/image/exts'
 import { audioSource } from './audio'
 import { gamemakerPreviewSource } from './gamemaker'
 import { godotMaterialSource } from './godotMaterial'
+import { godotSceneSource } from './godotScene'
 import { godotShaderFileSource, godotShaderMaterialSource } from './godotShader'
 import { quakeMapSource, quakeWadSource, type QuakePreviewDeps } from './quake'
 import type { PreviewSource } from './types'
@@ -104,8 +105,14 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
     if (matSrc) return matSrc
   }
 
-  // Scene with a mesh: the first resolved .glb/.gltf resource.
+  // 3D scene composition (instanced .glb/.tscn, primitives, lights and inline/external PBR materials).
   if (extOf(file) === 'tscn') {
+    if (isObj(meta.scene3d)) {
+      const sceneSrc = await godotSceneSource(payload, file, meta)
+      if (sceneSrc) return sceneSrc
+      return none('Godot scene composition has no resolvable 3D meshes')
+    }
+    // Pre-v7 metadata fallback: the first resolved .glb/.gltf resource.
     for (const e of ext) {
       if (typeof e.path !== 'string' || !/\.(glb|gltf)$/i.test(e.path)) continue
       const f = await usableRef(payload, e.fileRecordId, MESH_EXTS)
@@ -182,7 +189,7 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
     if (urls.length >= 1) return { kind: 'image', url: urls[0]! }
     return none('no resolvable texture')
   }
-  if (extOf(file) === 'tscn') return none('Godot scene composition is not previewed in v1')
+  if (extOf(file) === 'tscn') return none('Godot scene composition has no 3D meshes or instanced scenes')
   return none('no preview for this Godot resource')
 }
 

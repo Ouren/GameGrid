@@ -84,6 +84,7 @@ export function VersionPreview({ versionId, versionNumber, items, truncatedCount
                 size="compact-sm"
                 variant={current ? 'filled' : 'default'}
                 aria-pressed={current}
+                title={item.relPath}
                 data-testid="version-preview-file"
                 data-file-id={item.id}
                 onClick={() => selectFile(item.id)}

@@ -169,6 +169,120 @@ function buildSkyMaterial(sky: GodotSkyMaterialData, panoTex: THREE.Texture | nu
   })
 }
 
+/** Builds a Three.js PBR material (StandardMaterial3D / ORMMaterial3D) from resolved textures. */
+export async function buildGodotPbrMaterial(
+  pbr: GodotPbrMaterialData,
+  textures: GodotMaterialSource['textures'],
+  signal: AbortSignal,
+): Promise<{ material: THREE.Material; ownedTextures: THREE.Texture[]; uvScaledTextures: THREE.Texture[] }> {
+  const ownedTextures: THREE.Texture[] = []
+  const uvScaledTextures: THREE.Texture[] = []
+  const track = <T extends THREE.Texture>(t: T, scaleUv = true): T => {
+    ownedTextures.push(t)
+    if (scaleUv) uvScaledTextures.push(t)
+    return t
+  }
+
+  const loadSlot = async (
+    slot: string,
+    srgb: boolean,
+    filter?: GodotTextureFilter,
+    uvScale?: [number, number, number],
+    uvOffset?: [number, number, number],
+  ): Promise<THREE.Texture | null> => {
+    const entry = textures[slot]
+    if (!entry) return null
+    let tex: THREE.Texture | null = null
+    if (entry.url) tex = await loadImageTexture(entry.url, srgb, signal)
+    else if (entry.procedural) tex = buildProceduralTexture(entry.procedural, srgb)
+    if (!tex) return null
+    if (filter) applyFilter(tex, filter)
+    if (uvScale) tex.repeat.set(uvScale[0], uvScale[1])
+    if (uvOffset) tex.offset.set(uvOffset[0], uvOffset[1])
+    return track(tex)
+  }
+
+  const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex] = await Promise.all([
+    loadSlot('albedo', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    loadSlot('orm', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    loadSlot('metallic', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    loadSlot('roughness', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+    pbr.normalEnabled ? loadSlot('normal', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+    pbr.emissionEnabled ? loadSlot('emission', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+    pbr.aoEnabled ? loadSlot('ao', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+    pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+  ])
+
+  const missingAlbedo = !albedoTex && Boolean(pbr.albedoTexture)
+  const mapTex = albedoTex ?? (missingAlbedo ? track(makeMissingTexture()) : null)
+  const [ar, ag, ab, aa] = pbr.albedoColor
+  const color = new THREE.Color().setRGB(ar, ag, ab, THREE.SRGBColorSpace)
+  const side = toThreeSide(pbr.cullMode)
+  const blending = toThreeBlending(pbr.blendMode)
+  const transparent = pbr.transparency === 'alpha' || pbr.transparency === 'alpha-depth-pre-pass' || pbr.blendMode !== 'mix'
+  const alphaTest = pbr.transparency === 'alpha-scissor' ? pbr.alphaScissorThreshold : 0
+  const alphaHash = pbr.transparency === 'alpha-hash'
+
+  let material: THREE.Material
+  if (pbr.shadingMode === 'unshaded') {
+    material = new THREE.MeshBasicMaterial({
+      color,
+      opacity: aa,
+      transparent,
+      alphaTest,
+      side,
+      blending,
+      ...(mapTex ? { map: mapTex } : {}),
+    })
+  } else {
+    let metalnessMap: THREE.Texture | null = ormTex
+    let roughnessMap: THREE.Texture | null = ormTex
+    let aoMap: THREE.Texture | null = pbr.aoEnabled && ormTex ? ormTex : null
+
+    if (!metalnessMap && metalRaw) {
+      metalnessMap = pbr.metallicTextureChannel === 2 ? metalRaw : track(extractChannelTexture(metalRaw, pbr.metallicTextureChannel) ?? metalRaw)
+    }
+    if (!roughnessMap && roughRaw) {
+      roughnessMap = pbr.roughnessTextureChannel === 1 ? roughRaw : track(extractChannelTexture(roughRaw, pbr.roughnessTextureChannel) ?? roughRaw)
+    }
+    if (!aoMap && aoRaw) {
+      aoMap = pbr.aoTextureChannel === 0 ? aoRaw : track(extractChannelTexture(aoRaw, pbr.aoTextureChannel) ?? aoRaw)
+    }
+
+    const [er, eg, eb] = pbr.emissionColor
+    const emissive = pbr.emissionEnabled ? new THREE.Color().setRGB(er, eg, eb, THREE.SRGBColorSpace) : new THREE.Color(0x000000)
+
+    material = new THREE.MeshPhysicalMaterial({
+      color,
+      opacity: aa,
+      transparent,
+      alphaTest,
+      alphaHash,
+      side,
+      blending,
+      metalness: pbr.metallic,
+      roughness: pbr.roughness,
+      specularIntensity: pbr.metallicSpecular * 2,
+      ...(mapTex ? { map: mapTex } : {}),
+      ...(metalnessMap ? { metalnessMap } : {}),
+      ...(roughnessMap ? { roughnessMap } : {}),
+      ...(normalTex ? { normalMap: normalTex, normalScale: new THREE.Vector2(pbr.normalScale, pbr.normalScale) } : {}),
+      ...(pbr.emissionEnabled ? { emissive, emissiveIntensity: pbr.emissionEnergy, ...(emissionTex ? { emissiveMap: emissionTex } : {}) } : {}),
+      ...(aoMap ? { aoMap, aoMapIntensity: Math.max(0.25, 1 - pbr.aoLightAffect) } : {}),
+      ...(pbr.clearcoatEnabled
+        ? {
+            clearcoat: pbr.clearcoat,
+            clearcoatRoughness: pbr.clearcoatRoughness,
+            ...(clearcoatTex ? { clearcoatMap: clearcoatTex } : {}),
+          }
+        : {}),
+      ...(pbr.rimEnabled ? { sheen: Math.min(1, pbr.rim), sheenRoughness: 0.4, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 1 - pbr.rimTint) } : {}),
+    })
+  }
+
+  return { material, ownedTextures, uvScaledTextures }
+}
+
 export async function buildGodotMaterialScene(
   source: GodotMaterialSource,
   signal: AbortSignal,
@@ -261,84 +375,10 @@ export async function buildGodotMaterialScene(
   // PBR 3D material: StandardMaterial3D or ORMMaterial3D
   const pbr: GodotPbrMaterialData = matData as GodotPbrMaterialData
   baseUvScale = [pbr.uv1Scale[0], pbr.uv1Scale[1]]
-  const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex] = await Promise.all([
-    loadSlot('albedo', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    loadSlot('orm', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    loadSlot('metallic', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    loadSlot('roughness', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    pbr.normalEnabled ? loadSlot('normal', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-    pbr.emissionEnabled ? loadSlot('emission', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-    pbr.aoEnabled ? loadSlot('ao', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-    pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-  ])
-
-  const missingAlbedo = !albedoTex && Boolean(pbr.albedoTexture)
-  const mapTex = albedoTex ?? (missingAlbedo ? track(makeMissingTexture()) : null)
-  const [ar, ag, ab, aa] = pbr.albedoColor
-  const color = new THREE.Color().setRGB(ar, ag, ab, THREE.SRGBColorSpace)
-  const side = toThreeSide(pbr.cullMode)
-  const blending = toThreeBlending(pbr.blendMode)
-  const transparent = pbr.transparency === 'alpha' || pbr.transparency === 'alpha-depth-pre-pass' || pbr.blendMode !== 'mix'
-  const alphaTest = pbr.transparency === 'alpha-scissor' ? pbr.alphaScissorThreshold : 0
-  const alphaHash = pbr.transparency === 'alpha-hash'
-
-  if (pbr.shadingMode === 'unshaded') {
-    threeMat = new THREE.MeshBasicMaterial({
-      color,
-      opacity: aa,
-      transparent,
-      alphaTest,
-      side,
-      blending,
-      ...(mapTex ? { map: mapTex } : {}),
-    })
-  } else {
-    // Channel packing: ORMMaterial3D natively matches Three.js (R=AO, G=Roughness, B=Metallic).
-    // StandardMaterial3D lets artists pick any channel (default R=0), so we extract into RGB when needed.
-    let metalnessMap: THREE.Texture | null = ormTex
-    let roughnessMap: THREE.Texture | null = ormTex
-    let aoMap: THREE.Texture | null = pbr.aoEnabled && ormTex ? ormTex : null
-
-    if (!metalnessMap && metalRaw) {
-      metalnessMap = pbr.metallicTextureChannel === 2 ? metalRaw : track(extractChannelTexture(metalRaw, pbr.metallicTextureChannel) ?? metalRaw)
-    }
-    if (!roughnessMap && roughRaw) {
-      roughnessMap = pbr.roughnessTextureChannel === 1 ? roughRaw : track(extractChannelTexture(roughRaw, pbr.roughnessTextureChannel) ?? roughRaw)
-    }
-    if (!aoMap && aoRaw) {
-      aoMap = pbr.aoTextureChannel === 0 ? aoRaw : track(extractChannelTexture(aoRaw, pbr.aoTextureChannel) ?? aoRaw)
-    }
-
-    const [er, eg, eb] = pbr.emissionColor
-    const emissive = pbr.emissionEnabled ? new THREE.Color().setRGB(er, eg, eb, THREE.SRGBColorSpace) : new THREE.Color(0x000000)
-
-    threeMat = new THREE.MeshPhysicalMaterial({
-      color,
-      opacity: aa,
-      transparent,
-      alphaTest,
-      alphaHash,
-      side,
-      blending,
-      metalness: pbr.metallic,
-      roughness: pbr.roughness,
-      specularIntensity: pbr.metallicSpecular * 2,
-      ...(mapTex ? { map: mapTex } : {}),
-      ...(metalnessMap ? { metalnessMap } : {}),
-      ...(roughnessMap ? { roughnessMap } : {}),
-      ...(normalTex ? { normalMap: normalTex, normalScale: new THREE.Vector2(pbr.normalScale, pbr.normalScale) } : {}),
-      ...(pbr.emissionEnabled ? { emissive, emissiveIntensity: pbr.emissionEnergy, ...(emissionTex ? { emissiveMap: emissionTex } : {}) } : {}),
-      ...(aoMap ? { aoMap, aoMapIntensity: Math.max(0.25, 1 - pbr.aoLightAffect) } : {}),
-      ...(pbr.clearcoatEnabled
-        ? {
-            clearcoat: pbr.clearcoat,
-            clearcoatRoughness: pbr.clearcoatRoughness,
-            ...(clearcoatTex ? { clearcoatMap: clearcoatTex } : {}),
-          }
-        : {}),
-      ...(pbr.rimEnabled ? { sheen: Math.min(1, pbr.rim), sheenRoughness: 0.4, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 1 - pbr.rimTint) } : {}),
-    })
-  }
+  const builtPbr = await buildGodotPbrMaterial(pbr, source.textures, signal)
+  threeMat = builtPbr.material
+  ownedTextures.push(...builtPbr.ownedTextures)
+  uvScaledTextures.push(...builtPbr.uvScaledTextures)
 
   let currentGeo = makeGeometry(initialShape)
   const mesh = new THREE.Mesh(currentGeo, threeMat)

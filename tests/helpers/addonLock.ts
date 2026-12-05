@@ -42,7 +42,13 @@ export async function withAddonLock<T>(work: () => Promise<T>, options: LockOpti
       fs.writeFileSync(file, String(process.pid), { flag: 'wx' })
       break
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      const code = (e as NodeJS.ErrnoException).code
+      if (code === 'EPERM' || code === 'EACCES') {
+        if (Date.now() - started > giveUpMs) throw e
+        await sleep(pollMs)
+        continue
+      }
+      if (code !== 'EEXIST') throw e
     }
     let holder = NaN
     let age = 0
