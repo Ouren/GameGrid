@@ -445,7 +445,7 @@ test('the page: a label ticked and Send pressed at once is saved once, even when
   let clicked = 0
   page.on('request', (r) => {
     if (r.method() === 'PATCH' && r.url().includes('/api/tasks/')) saves.push(Date.now() - clicked)
-    if (r.url().includes('/github/send')) sends.push(Date.now() - clicked)
+    if (r.url().includes('/tracker/send') || r.url().includes('/github/send')) sends.push(Date.now() - clicked)
   })
   // The page is read again slowly (a slow disk or a busy computer): the saved change must not look unsaved meanwhile.
   await page.route(/_rsc=/, async (route) => {
@@ -598,7 +598,7 @@ test('the page: the save before a Send is slower than the 2 seconds main allows 
   let clicked = 0
   page.on('request', (r) => {
     if (r.method() === 'PATCH' && r.url().includes('/api/tasks/')) saves.push(Date.now() - clicked)
-    if (r.url().includes('/github/send')) sends.push(Date.now() - clicked)
+    if (r.url().includes('/tracker/send') || r.url().includes('/github/send')) sends.push(Date.now() - clicked)
   })
   // Saving the task takes 2.5 s: past main's own 2 s rule for a click, so only the click's permit gets the Send through.
   await page.route(/\/api\/tasks\/\d+$/, async (route) => {
