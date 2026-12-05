@@ -28,6 +28,30 @@ export async function getFilePagePreview(payload: Payload, fileRecordId: string 
 }
 
 /**
+ * Resolves preview sources for several file records using a single request-scoped FileAccess.
+ * Keeps `src/storage` and the process-wide `sharedFileAccess` out of `src/app` pages.
+ */
+export async function getFilePreviews(
+  payload: Payload,
+  fileRecordIds: readonly (string | number)[],
+  deps: { inCompare?: boolean } = {},
+): Promise<Map<number, PreviewSource>> {
+  const unique = [...new Set(fileRecordIds.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0))]
+  const out = new Map<number, PreviewSource>()
+  if (!unique.length) return out
+  const access = createFileAccess({ payload, adapter: localAdapter })
+  try {
+    const entries = await Promise.all(
+      unique.map(async (id) => [id, await getPreviewSource(payload, id, { access, inCompare: deps.inCompare })] as const),
+    )
+    for (const [id, src] of entries) out.set(id, src)
+    return out
+  } finally {
+    void access.close().catch(() => undefined)
+  }
+}
+
+/**
  * The preview source (null for a code file) and the links. Nothing here waits for a search of its
  * own for the links: they are the preview's search when it ran to its end, and otherwise the browser
  * asks for them once it has the page. The search's result lives only as long as this call.

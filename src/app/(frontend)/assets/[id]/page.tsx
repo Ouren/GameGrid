@@ -8,6 +8,7 @@ import { BackLink } from '@/components/app/BackLink'
 import { DeleteEntity, RemoveAssetFile } from '@/components/app/DeleteEntity'
 import { AssetForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
+import { NewVersionForm, type NewVersionQuickFile } from '@/components/app/NewVersionForm'
 import { NoteThread } from '@/components/app/NoteThread'
 import { Hint } from '@/components/app/PageHeader'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
@@ -32,11 +33,27 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
 
   const notes = await loadNotes(payload, 'assets', id)
   const [versions, defs, tasks] = await Promise.all([
-    payload.find({ collection: 'versions', where: { asset: { equals: id } }, sort: '-id', limit: 200, depth: 0 }),
+    payload.find({ collection: 'versions', where: { asset: { equals: id } }, sort: '-number', limit: 200, depth: 0 }),
     fieldDefsFor(payload, 'assets'),
     loadTaskData(payload, { assetId: id }),
   ])
-  const files = asset.files?.length ? await payload.find({ collection: 'files', where: { id: { in: asset.files.map(idOf) } }, limit: 0, pagination: false, depth: 0 }) : { docs: [] }
+  const latest = versions.docs[0] ?? null
+  const latestFileIds = (latest?.files ?? []).map(idOf)
+  const assetFileIds = (asset.files ?? []).map(idOf)
+  const allNeededFileIds = [...new Set([...assetFileIds, ...latestFileIds])]
+  const loadedFiles = allNeededFileIds.length
+    ? await payload.find({ collection: 'files', where: { id: { in: allNeededFileIds } }, limit: 0, pagination: false, depth: 0 })
+    : { docs: [] }
+  const fileById = new Map(loadedFiles.docs.map((f) => [Number(f.id), f]))
+  const files = { docs: assetFileIds.map((fid) => fileById.get(fid)).filter((f): f is NonNullable<typeof f> => Boolean(f)) }
+  const toQuick = (ids: number[]): NewVersionQuickFile[] =>
+    ids
+      .map((fid) => fileById.get(fid))
+      .filter((f): f is NonNullable<typeof f> => !!f && f.status === 'present' && f.class !== 'code')
+      .map((f) => ({ id: Number(f.id), name: f.name, relPath: f.relPath }))
+  const latestVersionQuick = latest ? { number: latest.number ?? 0, files: toQuick(latestFileIds) } : null
+  const assetFilesQuick = toQuick(assetFileIds)
+  const nextVersionNumber = Math.max(latest?.number ?? 0, asset.lastVersionNumber ?? 0) + 1
   const cf = asset.customFields && typeof asset.customFields === 'object' && !Array.isArray(asset.customFields) ? (asset.customFields as Record<string, unknown>) : {}
 
   return (
@@ -88,7 +105,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
         {versions.docs.length === 0 ? (
           <>
             <Text size="sm">No versions yet.</Text>
-            <Hint>To add one, tick files on the Files page and choose &ldquo;Add as new version of&hellip;&rdquo;.</Hint>
+            <Hint>Use &ldquo;+ New version&rdquo; below, or tick files on the Files page and choose &ldquo;Add as new version of&hellip;&rdquo;.</Hint>
           </>
         ) : (
           <Table aria-label="Versions of this asset" maw={640} data-testid="asset-versions">
@@ -121,6 +138,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
             </TableTbody>
           </Table>
         )}
+        <NewVersionForm assetId={id} nextVersionNumber={nextVersionNumber} latestVersion={latestVersionQuick} assetFiles={assetFilesQuick} />
       </section>
 
       <section aria-labelledby="af-h">
