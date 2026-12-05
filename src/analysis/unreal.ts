@@ -1,12 +1,12 @@
-// Unreal 5 .uasset analyzer (runbook step 6, contract docs/contracts/step-6-engine.md section 4).
+// Unreal 5 .uasset / .umap analyzer (runbook step 6, contract docs/contracts/step-6-engine.md section 4).
 // Reads at most LIMITS.unrealHeaderBytes from the start of the file through FileAccess, plus up to
 // two bounded ranged reads for the embedded FThumbnailTable and FObjectThumbnail when present.
-// Export property bodies (.uexp) are never read. .umap files are not accepted yet. Parse failures
-// in the header throw EngineParseError; thumbnail failures set `thumbnailFailed: true` without
-// failing the asset's metadata analysis.
+// Export property bodies (.uexp) are never read. Parse failures in the header throw EngineParseError;
+// thumbnail failures set `thumbnailFailed: true` without failing the asset's metadata analysis.
 
 import { LIMITS } from '@/engine/limits'
 import {
+  buildUnrealReferences,
   parseObjectThumbnail,
   parseThumbnailTable,
   pickThumbnailEntry,
@@ -15,10 +15,15 @@ import {
   unrealClassTag,
   type UassetSummarySupported,
 } from '@/engine/unreal'
+import { REFERENCE_LIMITS } from '@/model/references'
 import type { FileAccess } from '@/storage/fileAccess'
 
+import './unrealKinds'
 import type { AnalysisResult, Analyzer, FileDoc } from './types'
 import { encodeUnrealThumbnail } from './unrealThumbnail'
+
+const EXTS = new Set(['uasset', 'umap'])
+const extOf = (file: FileDoc): string => (file.ext ?? file.name?.split('.').pop() ?? '').toLowerCase().replace(/^\./, '')
 
 /**
  * Reads up to `length` bytes starting at `start` via a ranged stream.
@@ -106,15 +111,18 @@ export const unrealAnalyzer: Analyzer = {
   id: 'unreal',
   // 2: UE 5.5-5.7 version support (1014-1018), improved class tags, sanitized/sorted metadata,
   //    Windows stream-cancel fix, and bounded embedded FObjectThumbnail -> 256 px WebP extraction.
-  version: 2,
+  // 3: .umap header analysis (PersistentLevel actor breakdown + World Partition detection) and
+  //    Uses / Used by dependency links for /Game/... and /<Plugin>/... imports & soft package refs.
+  version: 3,
 
   accepts(file) {
-    return (file.ext ?? '').toLowerCase().replace(/^\./, '') === 'uasset'
+    return EXTS.has(extOf(file))
   },
 
   async analyze({ file, access, signal }): Promise<AnalysisResult> {
-    // Almost every .uasset fits in the header cap: read those whole (no stream). Only a file known to be
-    // larger, or of unknown size, is read as a ranged stream and cut at the cap.
+    const ext = extOf(file)
+    // Almost every .uasset/.umap header fits in the cap: read small files whole (no stream).
+    // Only a file known to be larger, or of unknown size, is read as a ranged stream cut at the cap.
     const small = typeof file.size === 'number' && file.size <= LIMITS.unrealHeaderBytes
     const bytes = small
       ? await access.readBytes(file.id, LIMITS.unrealHeaderBytes)
@@ -131,29 +139,50 @@ export const unrealAnalyzer: Analyzer = {
           fileVersionUE4: s.fileVersionUE4,
           fileVersionUE5: s.fileVersionUE5,
         },
+        references: [],
       }
     }
     const thumb = await extractThumbnail(bytes, s, file, access, signal)
+    const isMap = s.isMap || ext === 'umap'
+    const classTag = isMap ? 'ue-map' : unrealClassTag(s.assetClass)
+    const relPath = typeof file.relPath === 'string' ? file.relPath : ''
+    const refResult = relPath
+      ? buildUnrealReferences(relPath, s.packageName, s.packageRefs, {
+          maxRefs: REFERENCE_LIMITS.perFile,
+          maxPathLen: REFERENCE_LIMITS.path,
+        })
+      : { references: [], rejected: 0, truncated: false }
+
+    const metadata: Record<string, unknown> = {
+      supported: true,
+      legacyVersion: s.legacyVersion,
+      fileVersionUE4: s.fileVersionUE4,
+      fileVersionUE5: s.fileVersionUE5,
+      packageName: s.packageName,
+      packageFlags: s.packageFlags,
+      names: s.names,
+      imports: s.imports,
+      exports: s.exports,
+      assetClass: s.assetClass,
+      assetName: s.assetName,
+      importClasses: s.importClasses,
+      textureRefs: s.textureRefs,
+      hasThumbnail: Boolean(thumb.thumbnail),
+      isMap,
+      hasWorldPartition: s.hasWorldPartition,
+    }
+    if (isMap) {
+      metadata.actorCount = s.actorCount
+      metadata.actorClasses = s.actorClasses
+    }
+    if (s.headerTruncated) metadata.headerTruncated = true
+    if (refResult.rejected > 0) metadata.rejectedReferences = refResult.rejected
+    if (refResult.truncated) metadata.truncated = true
+
     const result: AnalysisResult = {
-      tags: ['unreal', unrealClassTag(s.assetClass)],
-      metadata: {
-        supported: true,
-        legacyVersion: s.legacyVersion,
-        fileVersionUE4: s.fileVersionUE4,
-        fileVersionUE5: s.fileVersionUE5,
-        packageName: s.packageName,
-        packageFlags: s.packageFlags,
-        names: s.names,
-        imports: s.imports,
-        exports: s.exports,
-        assetClass: s.assetClass,
-        assetName: s.assetName,
-        importClasses: s.importClasses,
-        // Package paths of imported textures, as written in the file. They are not resolved to file
-        // records: a package path is not a file path (docs/areas/materials.md).
-        textureRefs: s.textureRefs,
-        hasThumbnail: Boolean(thumb.thumbnail),
-      },
+      tags: ['unreal', classTag],
+      metadata,
+      references: refResult.references,
     }
     if (thumb.thumbnail) result.thumbnail = thumb.thumbnail
     else if (thumb.failed) result.thumbnailFailed = true

@@ -218,12 +218,11 @@ describe('references resolve only inside their boundary', () => {
 })
 
 describe('.umap', () => {
-  it('has no analyzer, so no file-metadata row, and no tags', async () => {
+  it('is analyzed by the unreal header reader as a map', async () => {
     const id = await fileId(fixtures.ueMap!.main)
-    expect(await rowsFor(id)).toEqual([])
-    expect(await tagsOf(id)).toEqual([])
-    expect(analyzed.filter((a) => a.fileId === id)).toEqual([])
-    // it is still tracked as a file record, by metadata only
+    const rows = await rowsFor(id)
+    expect(rows.some((r) => r.analyzer === 'unreal' && !r.error)).toBe(true)
+    expect(await tagsOf(id)).toEqual(['ue-map', 'unreal'])
     expect((await L.find({ collection: 'files', where: { id: { equals: id } }, depth: 0 })).docs[0]).toMatchObject({ class: 'engine-binary', status: 'present' })
   })
 })
@@ -245,7 +244,7 @@ describe('review cases: Unreal class detection', () => {
     expect(await dataOf('ueBlueprintTwoExports')).toMatchObject({ assetClass: 'Blueprint' })
   })
 
-  it('FileVersionUE5 1014 is reported as unsupported, not guessed', async () => {
+  it('FileVersionUE5 1019 is reported as unsupported, not guessed', async () => {
     expect(await dataOf('ueFuture')).toMatchObject({ supported: false })
     expect(await tagsOf(await fileId(fixtures.ueFuture!.main))).toEqual(['unreal', 'unreal-unsupported-version'])
   })
