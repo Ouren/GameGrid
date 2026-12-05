@@ -11,6 +11,9 @@ Status: checked against `main` at commit `312324d` (2026-12-05). Every "exists t
 | [security.md](security.md) | The security model, the rules an agent surface must keep, prompt-injection handling, and known gaps |
 | [recipes.md](recipes.md) | Worked agent tasks, with today's REST calls and the planned MCP tool calls |
 | [codebase-graph.md](codebase-graph.md) | **For coding agents working on GameGrid's own code**, not agents using the app: the graphify knowledge graph of the repo, and how to query it before searching |
+| [issue-tracker.md](issue-tracker.md) | **For coding agents working on GameGrid's own repo**: GitHub issue, sub-issue, dependency and wayfinder conventions via `gh` |
+| [triage-labels.md](triage-labels.md) | **For coding agents working on GameGrid's own repo**: five-role triage label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) |
+| [domain.md](domain.md) | **For coding agents working on GameGrid's own repo**: how engineering skills consume `GLOSSARY.md`, `docs/adr/`, [concepts.md](concepts.md) and [../decisions.md](../decisions.md) |
 
 ## What GameGrid is, in one paragraph
 
