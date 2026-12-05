@@ -13,7 +13,7 @@ import {
   RootUnavailableError,
 } from '../storage'
 import type { FileAccess, FileDoc } from '../storage'
-import { resolveGameMakerThumbnailTarget } from './gmThumbnail'
+import { resolveGameMakerThumbnail } from './gmThumbnail'
 import { sharedCache, sharedFileAccess } from './shared'
 
 const TYPES: Record<string, string> = {
@@ -162,7 +162,7 @@ export const thumbnailKeyFor = (checksum: string): string | null => {
   return m ? `thumbnails/${m[1]}-256.webp` : null
 }
 
-/** GET /files/:id/thumbnail: the cached WebP, or 404. For GameMaker .yy assets, delegates to the underlying sprite/atlas image's cached thumbnail. Never generates anything on request. */
+/** GET /files/:id/thumbnail: the cached WebP, or 404. For GameMaker .yy assets, serves cached room overviews or delegates to the underlying sprite/atlas image's cached thumbnail. */
 export async function handleThumbnail(payload: Payload, rawId: string, req: Request): Promise<Response> {
   const id = parseId(rawId)
   if (id === null) return fail(404, 'not found')
@@ -173,26 +173,19 @@ export async function handleThumbnail(payload: Payload, rawId: string, req: Requ
     const cache = sharedCache()
     if (!cache) return fail(404, 'no thumbnail')
 
-    let checksum = doc.checksum
-    const key = checksum ? thumbnailKeyFor(checksum) : null
+    const key = doc.checksum ? thumbnailKeyFor(doc.checksum) : null
+    let etag = doc.checksum ? `"${doc.checksum}-256"` : null
     let bytes = key ? await cache.get(key) : null
 
     if (!bytes && (doc.ext ?? '').replace(/^\./, '').toLowerCase() === 'yy') {
-      const targetId = await resolveGameMakerThumbnailTarget(payload, doc.id).catch(() => null)
-      if (targetId !== null) {
-        const target = await access.get(targetId).catch(() => null)
-        if (target && target.checksum) {
-          const tKey = thumbnailKeyFor(target.checksum)
-          if (tKey) {
-            bytes = await cache.get(tKey)
-            if (bytes) checksum = target.checksum
-          }
-        }
+      const gm = await resolveGameMakerThumbnail(payload, access, cache, doc).catch(() => null)
+      if (gm) {
+        bytes = gm.bytes
+        etag = gm.etag
       }
     }
 
-    if (!bytes || !checksum) return fail(404, 'no thumbnail')
-    const etag = `"${checksum}-256"`
+    if (!bytes || !etag) return fail(404, 'no thumbnail')
     const headers: Record<string, string> = {
       'Content-Type': 'image/webp',
       'Content-Length': String(bytes.length),
