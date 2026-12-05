@@ -156,6 +156,10 @@ test.beforeAll(async () => {
       if (route === `/repositories/${REPO_ID}` || route === `/repos/${REPO}`) return send(200, repoJson)
       // The people picker on the task page reads who can be assigned.
       if (route === `/repos/${REPO}/assignees`) return send(200, [{ login: 'e2e-user' }])
+      if (route === `/repos/${REPO}/labels`) return send(200, [{ name: 'anim', color: '0e8a16' }])
+      if (route === `/repos/${REPO}/issues/comments` && req.method === 'GET') return send(200, [])
+      if (new RegExp(`^/repos/${REPO}/issues/(\\d+)/comments$`).test(route) && req.method === 'GET') return send(200, [])
+      if (new RegExp(`^/repos/${REPO}/issues/(\\d+)/events$`).test(route) && req.method === 'GET') return send(200, [])
       if (route === `/repos/${REPO}/issues` && req.method === 'POST') {
         const b = JSON.parse(sent) as { title: string; body?: string; labels?: string[]; assignees?: string[] }
         created = { number: 2, title: b.title, body: b.body ?? '', labels: b.labels ?? [], assignees: b.assignees ?? [] }

@@ -12,11 +12,13 @@
  *    the write landed (`lost-landed`) or before it (`lost-unsent`), or a read-back that fails (`unverified`).
  */
 import {
+  matchesCommentSnapshot,
   matchesSnapshot,
   updatedFields,
   normalState,
   parseWriteRequest,
   type Applied,
+  type CommentSnapshot,
   type GitHubWriterLike,
   type IssueSnapshot,
   type WriteArgs,
@@ -105,6 +107,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
     }
     this.requests.push(req)
     if (req.op === 'issue.update') return this.update(req)
+    if (req.op === 'comment.create' || req.op === 'comment.update' || req.op === 'comment.delete') return this.commentWrite(req)
     const forced = this.forced.shift()
     if (forced === 'offline' || forced === 'signed-out' || forced === 'busy' || forced === 'label-gone') return { kind: 'not_sent', reason: forced }
     if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
@@ -178,6 +181,74 @@ export class FakeGithubWriter implements GitHubWriterLike {
     this.log.push({ op: req.op, number: issue.number })
     if (forced === 'lost-landed') return { kind: 'unknown' }
     return { kind: 'sent', applied: { ...this.applied(issue), ...(statusUnsent ? { statusUnsent: true } : {}) }, before: null }
+  }
+
+  private async commentWrite(req: WriteRequest): Promise<WriteOutcome> {
+    const forced = this.forced.shift()
+    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy' || forced === 'label-gone') return { kind: 'not_sent', reason: forced }
+    if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
+    if (this.stopped) return { kind: 'not_sent', reason: 'stopped' }
+    const repo = this.repoOf(req)
+    if (!repo) return { kind: 'not_sent', reason: 'not-found' }
+    if (!this.granted.has(repo.id)) return { kind: 'not_sent', reason: 'no-grant' }
+    const a = req.args as { number: number; commentId?: number; body?: string }
+    const issue = repo.issues.find((i) => i.number === a.number)
+    if (!issue || issue.fate === 'gone') return { kind: 'not_sent', reason: 'not-found' }
+    if (issue.pull) return { kind: 'not_sent', reason: 'invalid' }
+    if ((repo.locked ?? []).includes(issue.number)) return { kind: 'not_sent', reason: 'locked' }
+    const comments = (repo.comments ??= [])
+    const signedInLogin = this.broker.accountList.find((x) => x.accountId === req.accountId)?.login ?? 'tester'
+
+    if (req.op === 'comment.create') {
+      this.windows++
+      if (this.decide === 'cancel') return { kind: 'not_sent', reason: 'cancelled' }
+      if (this.decide === 'expire') return { kind: 'not_sent', reason: 'expired' }
+      this.afterWindow?.(req)
+      if (forced === 'lost-unsent') return { kind: 'unknown' }
+      this.afterMainRead?.(req)
+      const id = Math.max(1000, ...comments.map((c) => c.id)) + 1
+      const at = this.now()
+      const created = { id, issueNumber: issue.number, body: a.body ?? '', author: signedInLogin, created_at: at, updated_at: at }
+      comments.push(created)
+      this.log.push({ op: req.op, number: issue.number })
+      if (forced === 'lost-landed') return { kind: 'unknown' }
+      return {
+        kind: 'sent',
+        applied: { number: issue.number, commentId: id, commentBody: created.body, commentAuthor: signedInLogin, commentCreatedAt: at, commentUpdatedAt: at },
+        before: null,
+      }
+    }
+
+    const existing = comments.find((c) => c.id === a.commentId && !c.fate)
+    if (!existing) return { kind: 'not_sent', reason: 'not-found' }
+    if (!existing.author || existing.author.toLowerCase() !== signedInLogin.toLowerCase()) return { kind: 'not_sent', reason: 'no-permission' }
+    const expected = (req.expected as { comment: CommentSnapshot }).comment
+    if (!matchesCommentSnapshot(expected, { body: existing.body })) return { kind: 'conflict', current: { body: existing.body } }
+    this.windows++
+    if (this.decide === 'cancel') return { kind: 'not_sent', reason: 'cancelled' }
+    if (this.decide === 'expire') return { kind: 'not_sent', reason: 'expired' }
+    this.afterWindow?.(req)
+    if (existing.fate) return { kind: 'not_sent', reason: 'not-found' }
+    if (!matchesCommentSnapshot(expected, { body: existing.body })) return { kind: 'conflict', current: { body: existing.body } }
+    if (forced === 'lost-unsent') return { kind: 'unknown', current: { body: existing.body } }
+    this.afterMainRead?.(req)
+    const before = { body: existing.body }
+    if (req.op === 'comment.update') {
+      existing.body = a.body ?? ''
+      existing.updated_at = this.now()
+      this.log.push({ op: req.op, number: issue.number })
+      if (forced === 'lost-landed') return { kind: 'unknown', current: { body: existing.body } }
+      return {
+        kind: 'sent',
+        applied: { number: issue.number, commentId: existing.id, commentBody: existing.body, commentAuthor: existing.author, commentCreatedAt: existing.created_at, commentUpdatedAt: existing.updated_at },
+        before,
+      }
+    }
+    // comment.delete
+    existing.fate = 'not_found'
+    this.log.push({ op: req.op, number: issue.number })
+    if (forced === 'lost-landed') return { kind: 'unknown' }
+    return { kind: 'sent', applied: { number: issue.number, commentId: existing.id, deleted: true }, before }
   }
 
   private repoOf(req: Pick<WriteRequest, 'args'>): MockRepo | undefined {

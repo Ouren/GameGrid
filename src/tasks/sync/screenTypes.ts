@@ -142,15 +142,90 @@ export interface TaskSyncView {
   waitingUntil?: string
   /** For a task not linked yet: the repositories it can be created in, and a create left unanswered or queued offline. */
   create?: { repos: string[]; pending: { repo: string; at: string; issuesUrl: string; number?: number; issueUrl?: string; queued?: true } | null }
+  /** Per-note comment sync views when the tracker supports comments. */
+  comments?: TaskCommentSyncItem[]
+  /** Number of comments ready to send on the next Send (capped at 10 per Send). */
+  pendingComments?: number
+  /** Number of opted-in/changed comments held back (over cap, too long, other author, etc.). */
+  heldComments?: number
+  /** Read-only issue history events from the tracker (capped at newest 200; cleared on unlink). */
+  history?: TaskHistoryEvent[]
+}
+
+/** Per-note comment sync state shown on NoteThread / TrackerCard. */
+export type CommentSyncState =
+  | 'local'
+  | 'in-step'
+  | 'unsent-create'
+  | 'unsent-edit'
+  | 'unsent-delete'
+  | 'conflict'
+  | 'gone-on-remote'
+  | 'unsure-create'
+  | 'held'
+  | 'read-only'
+
+export type CommentHeldWhy =
+  | 'too-long'
+  | 'other-author'
+  | 'unmappable'
+  | 'truncated'
+  | 'over-send-cap'
+  | 'cannot-send'
+
+/** One comment's sync metadata for a linked task. */
+export interface TaskCommentSyncItem {
+  /** Local note id, or null if the note was hard-deleted while a remote delete is pending. */
+  noteId: number | null
+  /** Tracker comment id, or null if not yet created on the tracker. */
+  remoteId: string | null
+  state: CommentSyncState
+  optIn: boolean
+  /** Cleaned tracker login for remote-authored comments (shown as plain text when not matched to a local profile). */
+  remoteAuthor: string | null
+  /** Matched local profile id, if loginMap mapped remoteAuthor to an active profile. */
+  matchedProfileId: number | null
+  remoteCreatedAt: string | null
+  remoteUpdatedAt: string | null
+  /** True when the remote comment cannot be edited locally (other author, unmappable Markdown, or truncated body). */
+  readOnly: boolean
+  /** Why the comment is held back or read-only. */
+  heldWhy?: CommentHeldWhy
+  /** Present on conflict or read-only fallback: raw remote body as plain text (never HTML). */
+  remoteBodyText?: string
+  goneOnRemote?: boolean
+  deleteOnRemote?: boolean
+  unsureCreate?: boolean
+}
+
+/** One read-only issue history event from the tracker (newest 200 max per issue). */
+export interface TaskHistoryEvent {
+  id: string
+  event: string
+  actor: string | null
+  at: string
+  detail: string | null
+}
+
+/** Summary of comment operations performed during a Send. */
+export interface CommentSendSummary {
+  created: number
+  updated: number
+  deleted: number
+  conflicts: number
+  unsure: number
+  held: number
+  stoppedReason?: NotSentReason
+  retryAt?: string
 }
 
 /**
- * The answer to POST /runtime/tasks/:id/github/send, after main's window. `held`: fields left out of
+ * The answer to POST /runtime/tasks/:id/tracker/send, after main's window. `held`: fields left out of
  * this Send, with why. After any answer the page reads the view again: what didn't land is still pending.
  */
 export type SendAnswer =
-  | { kind: 'sent'; sent: HybridField[]; held: { field: HybridField; why: HeldWhy }[]; issue?: { number: number; url: string } }
-  | { kind: 'nothing'; held: { field: HybridField; why: HeldWhy }[] }
-  | { kind: 'conflict'; held: { field: HybridField; why: HeldWhy }[] }
-  | { kind: 'not-sent'; reason: NotSentReason; retryAt?: string; held: { field: HybridField; why: HeldWhy }[] }
-  | { kind: 'unknown'; held: { field: HybridField; why: HeldWhy }[]; create?: { issuesUrl: string } }
+  | { kind: 'sent'; sent: HybridField[]; held: { field: HybridField; why: HeldWhy }[]; issue?: { number: number; url: string }; comments?: CommentSendSummary }
+  | { kind: 'nothing'; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary }
+  | { kind: 'conflict'; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary }
+  | { kind: 'not-sent'; reason: NotSentReason; retryAt?: string; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary }
+  | { kind: 'unknown'; held: { field: HybridField; why: HeldWhy }[]; create?: { issuesUrl: string }; comments?: CommentSendSummary }

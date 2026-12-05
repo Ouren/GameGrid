@@ -8,7 +8,7 @@
  *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
  *    characters written out. The page shows each isolated (dir=auto).
  */
-import type { HeldField, HeldWhy, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
+import type { CommentSnapshot, HeldField, HeldWhy, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
 import type { GrantView, RepoShown, WriteView } from './githubWrites'
 import { showInvisible } from '../github/invisibleText'
 
@@ -100,6 +100,9 @@ const inWords = (visibility: RepoShown['visibility']) => (visibility === 'privat
 const OPERATIONS: Record<WriteOp, string> = {
   'issue.create': 'Create an issue',
   'issue.update': 'Update the issue',
+  'comment.create': 'Add a comment',
+  'comment.update': 'Edit a comment',
+  'comment.delete': 'Delete a comment',
 }
 
 const stateWords = (state: unknown, reason: unknown) => (state === 'open' ? 'Open' : `Closed as ${reason === 'not_planned' ? 'not planned' : String(reason ?? 'completed')}`)
@@ -182,6 +185,18 @@ function blocksOf(view: WriteView): Block[] {
       ]
     case 'issue.update':
       return updateBlocks(view)
+    case 'comment.create':
+      return [block('Comment', a.body!)]
+    case 'comment.update': {
+      const curBody = (view.current as CommentSnapshot | null)?.body
+      const made = block('Comment', a.body!, curBody === undefined ? undefined : showInvisible(curBody))
+      const diff = curBody === undefined ? undefined : diffLines(showInvisible(curBody), a.body!)
+      return [diff ? { ...made, diff } : made]
+    }
+    case 'comment.delete': {
+      const curBody = (view.current as CommentSnapshot | null)?.body ?? ''
+      return [block('Comment to delete', curBody)]
+    }
   }
 }
 

@@ -39,8 +39,11 @@ async function unlinkMovedTask(req: Parameters<CollectionBeforeValidateHook>[0][
   if (!(payload.collections as Record<string, unknown>)['task-links']) return
   const links = (await payload.find({ collection: 'task-links' as never, where: { task: { equals: task.id } } as never, limit: 0, pagination: false, depth: 0, req })).docs as unknown as { id: number; remoteItem: unknown }[]
   for (const link of links) {
-    const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as { repo?: unknown; number?: unknown } | undefined
+    const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as { id?: number; repo?: unknown; number?: unknown } | undefined
     await payload.delete({ collection: 'task-links' as never, id: link.id, req })
+    if (item?.id) {
+      await payload.update({ collection: 'remote-items' as never, id: item.id, data: { events: null, eventsEtag: null } as never, req, depth: 0 })
+    }
     await writeTaskEvents(payload, req, task as Parameters<typeof writeTaskEvents>[2], [{ field: 'unlink', from: item ? { repo: item.repo, number: item.number } : null, to: null }])
   }
 }

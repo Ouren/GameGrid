@@ -15,12 +15,17 @@ import { ProviderError } from './types'
 import { githubDescriptor } from './tracker'
 import type {
   BrokerResponse,
+  CommentGetResult,
+  CommentsPage,
   GetResult,
   GithubBrokerLike,
+  IssueEventsResult,
   PullChecksState,
   PullLifecycleState,
   PullReviewState,
   PullStateResult,
+  RemoteCommentData,
+  RemoteIssueEvent,
   RemoteItemData,
   RemoteMilestone,
   RemoteRepo,
@@ -146,6 +151,72 @@ const repoLabelsSchema = z.array(
     color: z.string().max(16).optional(),
   }),
 )
+const issueCommentSchema = z.object({
+  id: z.number().int().positive(),
+  body: z.string().nullable().optional(),
+  user: z.object({ login: z.string() }).nullable().optional(),
+  issue_url: z.string().optional(),
+  html_url: z.string().optional(),
+  created_at: z.string().refine((v) => Number.isFinite(Date.parse(v)), 'not a date'),
+  updated_at: z.string().refine((v) => Number.isFinite(Date.parse(v)), 'not a date'),
+})
+const issueEventSchema = z.object({
+  id: z.union([z.number().int(), z.string().min(1).max(100)]),
+  event: z.string().min(1).max(100),
+  actor: z.object({ login: z.string() }).nullable().optional(),
+  created_at: z.string().refine((v) => Number.isFinite(Date.parse(v)), 'not a date'),
+  label: z.object({ name: z.string() }).nullable().optional(),
+  assignee: z.object({ login: z.string() }).nullable().optional(),
+  milestone: z.object({ title: z.string() }).nullable().optional(),
+  rename: z.object({ from: z.string(), to: z.string() }).nullable().optional(),
+  lock_reason: z.string().nullable().optional(),
+  state_reason: z.string().nullable().optional(),
+  commit_id: z.string().nullable().optional(),
+})
+const ISSUE_HISTORY_CAP = 200
+
+function issueNumberFromComment(raw: z.infer<typeof issueCommentSchema>, fallback?: number): { number: number; isPull: boolean } | null {
+  const isPull = typeof raw.html_url === 'string' && /\/pull\/\d+(?:#|$)/.test(raw.html_url)
+  const fromIssue = typeof raw.issue_url === 'string' ? /\/issues\/(\d+)$/.exec(raw.issue_url) : null
+  if (fromIssue) return { number: Number(fromIssue[1]), isPull }
+  const fromHtml = typeof raw.html_url === 'string' ? /\/(?:issues|pull)\/(\d+)(?:#|$)/.exec(raw.html_url) : null
+  if (fromHtml) return { number: Number(fromHtml[1]), isPull }
+  if (fallback !== undefined && Number.isInteger(fallback) && fallback > 0) return { number: fallback, isPull }
+  return null
+}
+
+function toComment(raw: z.infer<typeof issueCommentSchema>, repo: string, fallbackIssue?: number): RemoteCommentData | null {
+  const num = issueNumberFromComment(raw, fallbackIssue)
+  if (!num) return null
+  const body = raw.body ?? ''
+  return {
+    remoteId: String(raw.id),
+    repo,
+    issueNumber: num.number,
+    author: raw.user?.login ? cleanOneLine(raw.user.login, 39) : '',
+    bodyMarkdown: capUtf8(sliceWhole(body, BODY_MAX), 4 * BODY_MAX),
+    bodyTruncated: raw.body === undefined || body.length > BODY_MAX,
+    rawBody: body,
+    createdAt: new Date(raw.created_at).toISOString(),
+    updatedAt: new Date(raw.updated_at).toISOString(),
+    isPullRequest: num.isPull,
+  }
+}
+
+function eventDetail(raw: z.infer<typeof issueEventSchema>): string | null {
+  if (raw.label?.name) return cleanOneLine(raw.label.name, 100) || null
+  if (raw.assignee?.login) return cleanOneLine(raw.assignee.login, 39) || null
+  if (raw.milestone?.title) return cleanOneLine(raw.milestone.title, 120) || null
+  if (raw.rename) {
+    const from = cleanOneLine(raw.rename.from, 120)
+    const to = cleanOneLine(raw.rename.to, 120)
+    return from || to ? `${from} -> ${to}` : null
+  }
+  if (raw.lock_reason) return cleanOneLine(raw.lock_reason, 60) || null
+  if (raw.state_reason) return cleanOneLine(raw.state_reason, 60) || null
+  if (raw.commit_id) return cleanOneLine(raw.commit_id.slice(0, 7), 16) || null
+  return null
+}
 const HEX_COLOR = /^[0-9a-fA-F]{6}$/
 const FAIL_CONCLUSIONS = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'])
 const PASS_CONCLUSIONS = new Set(['success', 'neutral', 'skipped'])
@@ -675,6 +746,102 @@ export function createGithubProvider(deps: GithubProviderDeps): TaskProvider {
       }
       labelCache.set(cacheKey, { etag, labels: out })
       return out.map((l) => ({ ...l }))
+    },
+
+    async comments(accountId, repo, cursor): Promise<CommentsPage> {
+      checkRepo(repo)
+      const q = new URLSearchParams({ sort: 'updated', direction: 'asc', per_page: '100' })
+      if (cursor.since) q.set('since', cursor.since)
+      let path: string | null = `/repos/${repo}/issues/comments?${q.toString()}`
+      const out: RemoteCommentData[] = []
+      let etag: string | undefined
+      let newest = cursor.since
+      for (let page = 1; path; page++) {
+        const res = await get(accountId, path, page === 1 ? cursor.etag : undefined)
+        if (page === 1 && res.status === 304) return { notModified: true, comments: [], cursor, more: false }
+        if (res.status === 301 || res.status === 302 || res.status === 307) throw new ProviderError('not_found')
+        if (res.status !== 200) throw failFor(res, now())
+        if (page === 1) etag = res.headers.etag
+        const list = parse(z.array(z.unknown()), res.json)
+        for (const raw of list) {
+          const parsed = issueCommentSchema.safeParse(raw)
+          if (!parsed.success) continue
+          const c = toComment(parsed.data, repo)
+          if (!c) continue
+          if (!newest || c.updatedAt > newest) newest = c.updatedAt
+          // Pull request comments are explicitly excluded from issue comments sync.
+          if (!c.isPullRequest) out.push(c)
+        }
+        path = nextPath(res)
+        if (path && page >= MAX_PAGES_PER_PASS) {
+          return { notModified: false, comments: out, cursor: { since: newest }, more: true }
+        }
+      }
+      const nextCursor = newest && newest !== cursor.since ? { since: newest } : { since: cursor.since, etag }
+      return { notModified: false, comments: out, cursor: nextCursor, more: false }
+    },
+
+    async issueComments(accountId, repo, number): Promise<RemoteCommentData[]> {
+      checkRepo(repo)
+      if (!Number.isInteger(number) || number < 1) return []
+      let path: string | null = `/repos/${repo}/issues/${number}/comments?per_page=100`
+      const out: RemoteCommentData[] = []
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path)
+        if (res.status === 404 || res.status === 410) return []
+        if (res.status !== 200) throw failFor(res, now())
+        for (const raw of parse(z.array(z.unknown()), res.json)) {
+          const parsed = issueCommentSchema.safeParse(raw)
+          if (!parsed.success) continue
+          const c = toComment(parsed.data, repo, number)
+          if (c && !c.isPullRequest) out.push(c)
+        }
+        path = nextPath(res)
+      }
+      return out
+    },
+
+    async comment(accountId, repo, commentId): Promise<CommentGetResult> {
+      checkRepo(repo)
+      if (!/^[1-9]\d{0,15}$/.test(commentId)) return { missing: true, reason: 'not_found' }
+      const res = await get(accountId, `/repos/${repo}/issues/comments/${commentId}`)
+      if (res.status === 404) return { missing: true, reason: 'not_found' }
+      if (res.status === 410) return { missing: true, reason: 'gone' }
+      if (res.status !== 200) throw failFor(res, now())
+      const parsed = parse(issueCommentSchema, res.json)
+      const c = toComment(parsed, repo)
+      if (!c) throw new ProviderError('corrupt')
+      return { comment: c }
+    },
+
+    async history(accountId, repo, number, opts): Promise<IssueEventsResult> {
+      checkRepo(repo)
+      if (!Number.isInteger(number) || number < 1) return { notModified: false, events: [] }
+      let path: string | null = `/repos/${repo}/issues/${number}/events?per_page=100`
+      const events: RemoteIssueEvent[] = []
+      let etag: string | undefined
+      for (let page = 1; path && page <= MAX_PAGES_PER_PASS; page++) {
+        const res = await get(accountId, path, page === 1 ? opts?.etag : undefined)
+        if (page === 1 && res.status === 304) return { notModified: true, events: [], etag: res.headers.etag ?? opts?.etag }
+        if (res.status === 404 || res.status === 410) return { notModified: false, events: [] }
+        if (res.status !== 200) throw failFor(res, now())
+        if (page === 1) etag = res.headers.etag
+        for (const raw of parse(z.array(z.unknown()), res.json)) {
+          const parsed = issueEventSchema.safeParse(raw)
+          if (!parsed.success) continue
+          const d = parsed.data
+          events.push({
+            id: String(d.id),
+            event: cleanOneLine(d.event, 60),
+            actor: d.actor?.login ? cleanOneLine(d.actor.login, 39) || null : null,
+            at: new Date(d.created_at).toISOString(),
+            detail: eventDetail(d),
+          })
+        }
+        path = nextPath(res)
+      }
+      // Keep only the newest 200 events per issue in chronological order.
+      return { notModified: false, events: events.slice(-ISSUE_HISTORY_CAP), ...(etag ? { etag } : {}) }
     },
   }
 }

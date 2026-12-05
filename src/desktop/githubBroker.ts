@@ -34,7 +34,8 @@ const ROUTES = [
   '/user/installations/\\d+/repositories',
   `${REPO}(?:/(?:commits|issues|pulls|labels|milestones|assignees))?`,
   `${REPO}/issues/comments`,
-  `${REPO}/issues/\\d+(?:/comments)?`,
+  `${REPO}/issues/comments/\\d+`,
+  `${REPO}/issues/\\d+(?:/(?:comments|events))?`,
   `${REPO}/pulls/\\d+(?:/reviews)?`,
   `${REPO}/commits/[0-9a-fA-F]{7,40}/check-runs`,
   // Issue Fields (API version 2026-03-10): personal or org definitions and one issue's values. Reads only.

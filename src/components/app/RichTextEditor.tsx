@@ -10,7 +10,7 @@ import { cleanNoteDoc, noteExtensions } from './noteEditor'
 import { Tip } from './Tip'
 
 /** The formatted-text editor of notes and task descriptions. Its schema and its check are the server's. */
-export function RichTextEditor({ initial, submitLabel, placeholder, onSubmit, onCancel, id, keepContent = false, allowEmpty = false }: { initial?: Record<string, unknown>; submitLabel: string; placeholder: string; onSubmit: (doc: Record<string, unknown>) => Promise<string | null>; onCancel?: () => void; id: string; /** Keep the text after saving (editing a stored document, not posting). */ keepContent?: boolean; allowEmpty?: boolean }) {
+export function RichTextEditor({ initial, submitLabel, placeholder, onSubmit, onCancel, id, keepContent = false, allowEmpty = false, footerExtra }: { initial?: Record<string, unknown>; submitLabel: string; placeholder: string; onSubmit: (doc: Record<string, unknown>) => Promise<string | null>; onCancel?: () => void; id: string; /** Keep the text after saving (editing a stored document, not posting). */ keepContent?: boolean; allowEmpty?: boolean; /** Optional inline control beside the submit/cancel buttons (e.g. "Comment on <tracker>"). */ footerExtra?: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [linking, setLinking] = useState<string | null>(null)
   const [pending, start] = useTransition()
@@ -89,7 +89,7 @@ export function RichTextEditor({ initial, submitLabel, placeholder, onSubmit, on
           {error}
         </Alert>
       ) : null}
-      <Group mt={4} gap="xs">
+      <Group mt={4} gap="xs" wrap="wrap" align="center">
         <Button type="button" size="compact-md" loading={pending} onClick={submit} data-testid="note-submit">
           {submitLabel}
         </Button>
@@ -98,6 +98,7 @@ export function RichTextEditor({ initial, submitLabel, placeholder, onSubmit, on
             Cancel
           </Button>
         ) : null}
+        {footerExtra}
       </Group>
     </div>
   )

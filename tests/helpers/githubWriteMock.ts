@@ -36,6 +36,15 @@ export interface WIssue {
   rawFieldItems?: unknown[]
 }
 
+export interface WComment {
+  id: number
+  issueNumber: number
+  body: string
+  user: { id: number; login: string } | null
+  created_at: string
+  updated_at: string
+}
+
 /** The owner's Issue Field definitions, as the (unverified) real API is believed to list them. */
 export const FIELD_DEFS = [
   { id: 11, name: 'Asset', data_type: 'text' },
@@ -69,6 +78,7 @@ export function createWriteGithub() {
       { number: 4, title: 'Beta' },
     ],
     issues: [] as WIssue[],
+    comments: [] as WComment[],
     /** false: the owner has no issue fields, so a create's field values are dropped. */
     fieldsEnabled: true,
     /** false: statuses are not available in this repository: a status is ignored and the issue shows none. */
@@ -87,6 +97,10 @@ export function createWriteGithub() {
   })
   repo.issues.push(issue(1), issue(2), issue(9, { pull: true }))
   const user = { id: 1, login: 'test-user' }
+  repo.comments.push(
+    { id: 501, issueNumber: 1, body: 'my original comment', user: { id: 1, login: 'test-user' }, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z' },
+    { id: 502, issueNumber: 1, body: 'someone elses comment', user: { id: 2, login: 'other-user' }, created_at: '2026-12-01T10:05:00Z', updated_at: '2026-12-01T10:05:00Z' },
+  )
   const seen: Seen[] = []
   const intercepts: Intercept[] = []
 
@@ -150,6 +164,54 @@ export function createWriteGithub() {
       for (const n of made.labels) if (!repo.labels.includes(n)) repo.labels.push(n)
       repo.issues.push(made)
       return json(shape(made), { status: 201 })
+    }
+    const commentShape = (c: WComment) => ({
+      id: c.id,
+      body: c.body,
+      user: c.user,
+      issue_url: `https://api.github.com/repos/${repo.fullName}/issues/${c.issueNumber}`,
+      created_at: c.created_at,
+      updated_at: c.updated_at,
+    })
+    const singleComment = /^issues\/comments\/(\d+)$/.exec(rest)
+    if (singleComment) {
+      const cid = Number(singleComment[1])
+      const idx = repo.comments.findIndex((c) => c.id === cid)
+      if (idx === -1) return notFound()
+      const c = repo.comments[idx]!
+      if (r.method === 'GET') return json(commentShape(c))
+      if (r.method === 'PATCH') {
+        c.body = String(sent.body ?? '')
+        c.updated_at = '2026-12-05T12:00:00Z'
+        return json(commentShape(c))
+      }
+      if (r.method === 'DELETE') {
+        repo.comments.splice(idx, 1)
+        return new Response(null, { status: 204 })
+      }
+      return notFound()
+    }
+    const issueComments = /^issues\/(\d+)\/comments$/.exec(rest)
+    if (issueComments) {
+      const num = Number(issueComments[1])
+      const targetIssue = repo.issues.find((i) => i.number === num)
+      if (!targetIssue) return notFound()
+      if (r.method === 'GET') return list(repo.comments.filter((c) => c.issueNumber === num).map(commentShape))
+      if (r.method === 'POST') {
+        if (targetIssue.locked) return json({ message: 'Locked' }, { status: 403 })
+        const nextId = Math.max(500, ...repo.comments.map((c) => c.id)) + 1
+        const made: WComment = {
+          id: nextId,
+          issueNumber: num,
+          body: String(sent.body ?? ''),
+          user: { id: user.id, login: user.login },
+          created_at: '2026-12-05T12:00:00Z',
+          updated_at: '2026-12-05T12:00:00Z',
+        }
+        repo.comments.push(made)
+        return json(commentShape(made), { status: 201 })
+      }
+      return notFound()
     }
     const fv = /^issues\/(\d+)\/issue-field-values(?:\/(\d+))?$/.exec(rest)
     const fvIssue = fv && repo.issues.find((i) => i.number === Number(fv[1]))

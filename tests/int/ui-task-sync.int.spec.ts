@@ -58,6 +58,42 @@ describe('what the floating Send button says', () => {
     expect(sendButtonState(view({ linked: false }))).toMatchObject({ kind: 'create', inactive: false, text: 'Create on GitHub…', badge: 'in example-owner/example-repo' })
     expect(sendButtonState(view({ linked: false, online: false }))).toMatchObject({ kind: 'offline', inactive: true })
   })
+
+  it('activates Send for pending comments even when no task fields changed, and includes comment conflicts and holds', () => {
+    const onlyComments = sendButtonState(view({ pending: [], pendingComments: 2 }))
+    expect(onlyComments).toMatchObject({
+      kind: 'ready',
+      inactive: false,
+      text: 'Send to example-owner/example-repo',
+      badge: '2 changes',
+      summaryTitle: 'Ready to send: 2 changes',
+      summary: '2 comments',
+    })
+
+    const mixed = sendButtonState(view({ pending: ['title'], pendingComments: 1 }))
+    expect(mixed).toMatchObject({
+      kind: 'ready',
+      badge: '2 changes',
+      summary: 'Title, 1 comment',
+    })
+
+    const commentConflict = sendButtonState(view({ pending: [], commentConflicts: 1 }))
+    expect(commentConflict).toMatchObject({
+      kind: 'conflict',
+      inactive: false,
+      text: 'Resolve 1 conflict first',
+      summaryTitle: '1 conflict held back: 1 comment',
+      summaryIsConflict: true,
+    })
+
+    const heldCommentOnly = sendButtonState(view({ heldComments: 1 }))
+    expect(heldCommentOnly).toMatchObject({
+      kind: 'idle',
+      inactive: true,
+      text: 'Nothing to send · 1 change stays here',
+      summaryTitle: 'Stays in GameGrid: 1 comment',
+    })
+  })
 })
 
 describe('the button and the field notes as they are drawn', () => {

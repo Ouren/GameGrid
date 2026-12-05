@@ -379,7 +379,7 @@ export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Na
   const trackerName = tracker?.name ?? desc.name
   const itemNoun = tracker?.itemNoun ?? desc.itemNoun
   const itemWord = capFirst(itemNoun)
-  const pendingCount = t.view?.pending.length ?? 0
+  const pendingCount = (t.view?.pending.length ?? 0) + (t.view?.pendingComments ?? 0)
 
   if (data === null) {
     return (
@@ -405,15 +405,18 @@ export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Na
     await apiSend(`/runtime/task-connections/${link.connection}/sync`, 'POST', undefined, `Could not read ${trackerName} now.`)
     setRefreshing(false)
     await t.reload()
+    router.refresh()
   }
 
   if (link) {
     const isMissing = Boolean(item?.missing || link.syncState === 'remote-missing')
+    const hasConflict = (syncView?.conflicts.length ?? 0) > 0 || (t.view?.commentConflicts ?? 0) > 0
+    const hasPending = (syncView?.pending.length ?? 0) > 0 || (t.view?.pendingComments ?? 0) > 0
     const badgeState: TaskSyncBadgeState = isMissing
       ? 'remote-missing'
-      : (syncView?.conflicts.length ?? 0) > 0
+      : hasConflict
         ? 'conflict'
-        : (syncView?.pending.length ?? 0) > 0
+        : hasPending
           ? 'unsent'
           : 'in-step'
     const rowSync: TaskRowSync | null =

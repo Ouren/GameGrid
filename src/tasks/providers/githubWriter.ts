@@ -3,11 +3,11 @@
  * (src/github/writeOps.ts). Everything GitHub-only lives here: the named ops, `expected` from GitHub's
  * raw values, state_reason, label and login case, and the Markdown a description is sent as. Server only.
  */
-import type { GitHubWriterLike, Held, HeldField, IssueSnapshot, WriteOutcome } from '../../github/writeOps'
+import type { CommentSnapshot, GitHubWriterLike, Held, HeldField, IssueSnapshot, WriteOutcome } from '../../github/writeOps'
 import { normalState } from '../../github/writeOps'
 import { docToMarkdown } from '../markdownOut'
 import type { HeldWhy, HybridField } from '../sync/screenTypes'
-import type { RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteTarget } from './types'
+import type { CommentOutcome, RawIssueFields, TaskWriter, TrackerChanges, TrackerOutcome, WriteTarget } from './types'
 
 /** Main's answer in tracker-neutral terms. The page reads the item again after any answer, so values aren't mapped. */
 function outcome(o: WriteOutcome): TrackerOutcome {
@@ -79,6 +79,27 @@ async function call(run: () => Promise<WriteOutcome>): Promise<WriteOutcome> {
   }
 }
 
+function commentOutcome(o: WriteOutcome, fallbackId?: string): CommentOutcome {
+  switch (o.kind) {
+    case 'sent':
+      return {
+        kind: 'saved',
+        commentId: o.applied.commentId !== undefined ? String(o.applied.commentId) : (fallbackId ?? ''),
+        ...(o.applied.commentBody !== undefined ? { body: o.applied.commentBody } : {}),
+        ...(o.applied.commentAuthor !== undefined ? { author: o.applied.commentAuthor } : {}),
+        ...(o.applied.commentCreatedAt !== undefined ? { createdAt: o.applied.commentCreatedAt } : {}),
+        ...(o.applied.commentUpdatedAt !== undefined ? { updatedAt: o.applied.commentUpdatedAt } : {}),
+        ...(o.applied.deleted ? { deleted: true } : {}),
+      }
+    case 'conflict':
+      return { kind: 'conflict', currentBody: (o.current as CommentSnapshot).body ?? '' }
+    case 'not_sent':
+      return { kind: 'not_sent', reason: o.reason, ...(o.retryAt ? { retryAt: o.retryAt } : {}) }
+    case 'unknown':
+      return { kind: 'unknown', ...(o.current && 'body' in o.current && typeof o.current.body === 'string' ? { currentBody: o.current.body } : {}) }
+  }
+}
+
 /** `customFields`: whether Issue Field values are sent (main's decision, src/desktop/fieldWrites.ts). Off unless said. */
 export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields?: boolean } = {}): TaskWriter {
   return {
@@ -90,6 +111,22 @@ export function createGithubTaskWriter(w: GitHubWriterLike, opts: { customFields
     async create(target, fields) {
       const args = { repoId: target.repoId, title: fields.title.slice(0, 256), body: docToMarkdown(fields.body), labels: (fields.labels ?? []).slice(0, 30), assignees: fields.assignees.slice(0, 10), ...(fields.step ? { status: fields.step } : {}), ...(fields.custom?.length ? { fields: fields.custom.filter((f) => f.value !== null).slice(0, 10) } : {}) }
       return outcome(await call(() => w.write({ accountId: target.accountId, op: 'issue.create', args: args as never, expected: null })))
+    },
+    async createComment(target, body) {
+      const o = await call(() => w.write({ accountId: target.accountId, op: 'comment.create', args: { repoId: target.repoId, number: Number(target.number), body }, expected: null }))
+      return commentOutcome(o)
+    },
+    async updateComment(target, commentId, body, expectedBody) {
+      const cid = Number(commentId)
+      if (!Number.isInteger(cid) || cid < 1) return { kind: 'not_sent', reason: 'invalid' }
+      const o = await call(() => w.write({ accountId: target.accountId, op: 'comment.update', args: { repoId: target.repoId, number: Number(target.number), commentId: cid, body }, expected: { comment: { body: expectedBody } } }))
+      return commentOutcome(o, commentId)
+    },
+    async deleteComment(target, commentId, expectedBody) {
+      const cid = Number(commentId)
+      if (!Number.isInteger(cid) || cid < 1) return { kind: 'not_sent', reason: 'invalid' }
+      const o = await call(() => w.write({ accountId: target.accountId, op: 'comment.delete', args: { repoId: target.repoId, number: Number(target.number), commentId: cid }, expected: { comment: { body: expectedBody } } }))
+      return commentOutcome(o, commentId)
     },
     requestGrant: (accountId, repoIds) => w.requestGrant(accountId, repoIds),
     revoke: (accountId, repoId) => w.revoke(accountId, repoId),

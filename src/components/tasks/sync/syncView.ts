@@ -80,6 +80,12 @@ export interface SendView {
   held?: FieldKey[]
   /** Offline as a Send learned it, not as the computer reports it: the button can be pressed to try again. */
   retryable?: boolean
+  /** Number of comments ready to send on the next Send (capped at 10 per Send). */
+  pendingComments?: number
+  /** Number of comments in conflict on a linked task. */
+  commentConflicts?: number
+  /** Number of comments held back in GameGrid. */
+  heldComments?: number
 }
 
 export type SendKind = 'idle' | 'ready' | 'conflict' | 'create' | 'offline' | 'blocked' | 'sending' | 'failed' | 'sent'
@@ -205,7 +211,11 @@ export function heldText(held: readonly { field: HybridField; why: HeldWhy }[]):
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-const names = (keys: FieldKey[]) => keys.map((k) => FIELD_LABEL[k]).join(', ')
+const names = (keys: FieldKey[], extraComments = 0, commentWord = 'comment') => {
+  const list = keys.map((k) => FIELD_LABEL[k])
+  if (extraComments > 0) list.push(plural(extraComments, commentWord))
+  return list.join(', ')
+}
 
 /**
  * The one function that decides what the floating button says and does. Most important first: a send
@@ -213,8 +223,13 @@ const names = (keys: FieldKey[]) => keys.map((k) => FIELD_LABEL[k]).join(', ')
  * then the last failure, which is stale once any of those is true.
  */
 export function sendButtonState(v: SendView): SendButtonState {
-  const n = v.pending.length
-  const c = v.conflicts.length
+  const commentPending = v.linked ? (v.pendingComments ?? 0) : 0
+  const commentConflicts = v.linked ? (v.commentConflicts ?? 0) : 0
+  const commentHeld = v.linked ? (v.heldComments ?? 0) : 0
+  const n = v.pending.length + commentPending
+  const c = v.conflicts.length + commentConflicts
+  const heldFields = v.held ?? []
+  const totalHeld = heldFields.length + commentHeld
   const serviceName = v.trackerName ?? 'GitHub'
   const noun = v.itemNoun ?? 'issue'
   const base = { summaryTitle: null, summary: null, summaryIsConflict: false } as const
@@ -229,10 +244,11 @@ export function sendButtonState(v: SendView): SendButtonState {
     const text = `✓ Sent ${kept(k)}`
     return { ...base, kind: 'sent', text, badge: null, inactive: true, announce: `Sent ${kept(k)} to ${v.tracker}` }
   }
-  if (v.linked && n === 0 && c === 0 && v.held?.length) {
-    const h = v.held.length
-    const text = `Nothing to send · ${plural(h, 'change')} ${h === 1 ? 'stays' : 'stay'} here`
-    return { ...base, kind: 'idle', text, badge: null, inactive: true, summaryTitle: `Stays in GameGrid: ${names(v.held)}`, summary: 'The reason is under each field.', announce: `${text}. ${names(v.held)}` }
+  if (v.linked && n === 0 && c === 0 && totalHeld > 0) {
+    const heldWhat = names(heldFields, commentHeld)
+    const text = `Nothing to send · ${plural(totalHeld, 'change')} ${totalHeld === 1 ? 'stays' : 'stay'} here`
+    const summary = heldFields.length > 0 && commentHeld > 0 ? 'The reason is under each field or comment.' : commentHeld > 0 ? 'The reason is on each comment.' : 'The reason is under each field.'
+    return { ...base, kind: 'idle', text, badge: null, inactive: true, summaryTitle: `Stays in GameGrid: ${heldWhat}`, summary, announce: `${text}. ${heldWhat}` }
   }
   if (v.linked && n === 0 && c === 0) {
     const text = `● Up to date with ${v.tracker}`
@@ -254,10 +270,12 @@ export function sendButtonState(v: SendView): SendButtonState {
   }
   if (!v.linked) {
     const text = `Create on ${serviceName}…`
-    const what = n ? { summaryTitle: `Create will send: ${plural(n, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
+    const what = v.pending.length ? { summaryTitle: `Create will send: ${plural(v.pending.length, 'field')}`, summary: names(v.pending), summaryIsConflict: false } : base
     return { ...what, kind: 'create', text, badge: `in ${v.tracker}`, inactive: false, announce: `Create this task on ${v.tracker}. Opens a confirmation first.` }
   }
-  const conflict = c > 0 ? { summaryTitle: `${plural(c, 'conflict')} held back: ${names(v.conflicts)}`, summary: n > 0 ? `Sending now sends ${names(v.pending)} only.` : 'Choose which value to keep, then send.', summaryIsConflict: true } : null
+  const pendingWhat = names(v.pending, commentPending)
+  const conflictWhat = names(v.conflicts, commentConflicts)
+  const conflict = c > 0 ? { summaryTitle: `${plural(c, 'conflict')} held back: ${conflictWhat}`, summary: n > 0 ? `Sending now sends ${pendingWhat} only.` : 'Choose which value to keep, then send.', summaryIsConflict: true } : null
   if (n === 0) {
     const text = `Resolve ${plural(c, 'conflict')} first`
     return { kind: 'conflict', text, badge: null, inactive: false, ...(conflict ?? base), announce: text }
@@ -268,7 +286,7 @@ export function sendButtonState(v: SendView): SendButtonState {
     text,
     badge: plural(n, 'change'),
     inactive: false,
-    ...(conflict ?? { summaryTitle: `Ready to send: ${plural(n, 'change')}`, summary: names(v.pending), summaryIsConflict: false }),
+    ...(conflict ?? { summaryTitle: `Ready to send: ${plural(n, 'change')}`, summary: pendingWhat, summaryIsConflict: false }),
     announce: `${kept(n)} ready to send to ${v.tracker}${c ? `, ${plural(c, 'conflict')} held back` : ''}`,
   }
 }

@@ -120,6 +120,10 @@ export const RemoteItems: CollectionConfig = {
     { name: 'remoteUpdatedAt', type: 'text' },
     /** Cached live PR status (state/review/checks + updatedAt + etag) for conditional GETs. */
     { name: 'pullStateCache', type: 'json' },
+    /** Read-only issue history events fetched from the tracker, capped at newest 200 per issue. Cleared on unlink. */
+    { name: 'events', type: 'json' },
+    /** ETag for conditional GET on the issue's events feed. */
+    { name: 'eventsEtag', type: 'text' },
     { name: 'missing', type: 'checkbox', defaultValue: false },
     { name: 'lastSeenAt', type: 'text' },
   ],
@@ -151,12 +155,52 @@ export const TaskLinks: CollectionConfig = {
   ],
 }
 
+export const TaskLinkComments: CollectionConfig = {
+  slug: 'task-link-comments',
+  admin: { defaultColumns: ['link', 'note', 'remoteId', 'remoteAuthor', 'optIn'] },
+  access: readOnly,
+  indexes: [
+    { fields: ['link', 'note'], unique: true },
+    { fields: ['link', 'remoteId'], unique: true },
+  ],
+  fields: [
+    /** Parent link; cascades on link delete (unlink preserves local notes). */
+    { name: 'link', type: 'relationship', relationTo: 'task-links', required: true, index: true },
+    /** Local note; SET NULL on note delete so deleteOnGithub survives until the next Send. */
+    { name: 'note', type: 'relationship', relationTo: 'notes', index: true },
+    /** Tracker's comment id (stringified numeric id for GitHub); null while waiting for first Send. */
+    { name: 'remoteId', type: 'text' },
+    /** Normalised Markdown key of the last agreed body between GameGrid and the tracker. */
+    { name: 'agreedKey', type: 'text' },
+    /** Cleaned tracker login of the remote comment's author. */
+    { name: 'remoteAuthor', type: 'text' },
+    { name: 'remoteCreatedAt', type: 'text' },
+    { name: 'remoteUpdatedAt', type: 'text' },
+    /** Raw remote Markdown body (capped at MIRROR_BODY_MAX) for pre-write expected checks and conflict views. */
+    { name: 'remoteBodyMarkdown', type: 'textarea', maxLength: MIRROR_BODY_MAX },
+    /** Parsed safe NoteDoc of the remote comment body (null if unmappable or empty). */
+    { name: 'remoteBodyDoc', type: 'json' },
+    /** True when the remote body exceeded MIRROR_BODY_MAX and was stored truncated (read-only). */
+    { name: 'remoteBodyTruncated', type: 'checkbox', defaultValue: false },
+    /** True when the remote body did not round-trip through the note allowlist (read-only plain text). */
+    { name: 'remoteBodyUnmappable', type: 'checkbox', defaultValue: false },
+    /** Explicit per-comment opt-in to sync this note to the tracker. Default false. */
+    { name: 'optIn', type: 'checkbox', defaultValue: false },
+    /** True when a single-comment GET answered 404 or 410 (note stays local, marked gone). */
+    { name: 'goneOnRemote', type: 'checkbox', defaultValue: false },
+    /** True when the user deleted the note locally and chose "Also delete on <tracker>" (sent on next Send). */
+    { name: 'deleteOnGithub', type: 'checkbox', defaultValue: false },
+    /** True when comment.create returned 'unknown' (never auto-resent). */
+    { name: 'unsureCreate', type: 'checkbox', defaultValue: false },
+  ],
+}
+
 /** The part of Payload's not-yet-built tables that holds the foreign keys. */
 type RawTables = Record<string, { columns: Record<string, { name: string; reference?: { table: string; onDelete: string } }> }>
 
 /**
  * The foreign keys that cascade: [table, column, the table it points to]. They only ever remove
- * connection, mirror and link rows.
+ * connection, mirror and link rows (never tasks or notes).
  */
 export const TASK_SYNC_CASCADES = [
   ['task_connections', 'project_id', 'projects'],
@@ -164,6 +208,7 @@ export const TASK_SYNC_CASCADES = [
   ['task_links', 'task_id', 'tasks'],
   ['task_links', 'connection_id', 'task_connections'],
   ['task_links', 'remote_item_id', 'remote_items'],
+  ['task_link_comments', 'link_id', 'task_links'],
 ] as const
 
 /**
@@ -184,4 +229,4 @@ export const taskSyncCascades: SQLiteSchemaHook = (args) => {
   return schema
 }
 
-export const taskSyncCollections: CollectionConfig[] = [TaskConnections, RemoteItems, TaskLinks]
+export const taskSyncCollections: CollectionConfig[] = [TaskConnections, RemoteItems, TaskLinks, TaskLinkComments]
