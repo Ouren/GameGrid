@@ -1,4 +1,4 @@
-# Real-GitHub test of one task, one issue (1.1) and comments & history (1.2)
+# Real-GitHub test of one task, one issue (1.1) and comments, history & milestones (1.2)
 
 The owner's test of GameGrid's GitHub sync against a real repository, through the app. A task linked to an issue has one set of fields, edited in GameGrid online or offline, and nothing goes to GitHub until you press **Send to GitHub** and confirm in GameGrid's own window. Nothing here uses `gh`, a script or GitHub's API directly.
 
@@ -44,6 +44,8 @@ Each Send opens one window, **Confirm sending to GitHub**, listing every change 
 | 13 | Delete an opted-in synced comment in GameGrid and choose **Delete here only**, then create another synced comment and choose **Delete here and on GitHub at next Send** + **Send** | The first stays on GitHub and is not re-imported; the second opens **Delete a comment** in main's window and removes the comment on GitHub |
 | 14 | Add a comment directly on GitHub, press **Sync now**, then delete that comment on GitHub and press **Sync now** | First sync brings it into the note thread; after remote deletion, GameGrid keeps the local note text and marks it **Deleted on GitHub** |
 | 15 | Open the task's change log after label/status changes on GitHub | **Issue history from GitHub (read-only)** shows the remote events (deduplicating changes GameGrid itself sent), and clears if you unlink the task |
+| 16 | Create a new local milestone `Sprint test` in GameGrid, assign a linked task to it, and view the task | Task shows the milestone is only in GameGrid with **Send milestone to GitHub first** (task **Send** does not auto-create the milestone). Click **Send milestone to GitHub first** (or **Send to GitHub** on Milestones) and confirm **Create a milestone** in main's window, then send the task |
+| 17 | Edit `Sprint test` (description, due date or closed/open) in GameGrid and click **Send to GitHub**, then delete `Sprint test` choosing **Remove from GitHub (keep here)** or **Delete here and on GitHub** | Main's window confirms **Update a milestone** and **Delete a milestone**; GitHub updates/removes the milestone while local tasks remain intact when keeping locally |
 
 **If a field write is refused (403):** GitHub may also want the App's account permission **Issue fields: Read and write**, not only Read. Change it in the App's settings, accept it on the installation, sign in to GameGrid again, and repeat that step. Tell the lead, so the setup docs say so.
 

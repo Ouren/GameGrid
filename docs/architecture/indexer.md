@@ -1,6 +1,6 @@
 # Indexer (`src/indexer/`)
 
-The indexer keeps the `files` collection in step with one folder source: it walks the root, hashes what is new or changed, detects renames and moves so record ids survive, and writes the diff to SQLite with a history row per change. `exportLinks.ts` then derives export-to-authoring links from the index alone. Checked against the code at commit 312324d (2026-12-05).
+The indexer keeps the `files` collection in step with one folder source: it walks the root, hashes what is new or changed, detects renames and moves so record ids survive, and writes the diff to SQLite with a history row per change. `exportLinks.ts` then derives export-to-authoring links from the index alone. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 

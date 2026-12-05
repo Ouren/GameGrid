@@ -2,7 +2,7 @@
 
 The preview decides, on the server, what the browser should draw for a file (a "preview source"), and draws it in the browser: 3D models and composed Godot 3D `.tscn` scenes with three.js, Godot materials and shaders in WebGL2, sprites with PixiJS, GameMaker rooms/tilesets/fonts/paths/curves on 2D canvas, images (including decoded TGA/DDS/PCX/BMP/TIFF and Unreal embedded thumbnails), video, audio with waveforms, and Quake maps and WAD texture sheets. It also renders 3D poster thumbnails in a hidden window.
 
-Checked against the code at commit 312324d (2026-12-05).
+Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 

@@ -1,6 +1,6 @@
 # Background jobs (`src/jobs/`)
 
-`src/jobs/` decides when background work runs and keeps CPU-heavy or risky work off the server's event loop. It has an in-memory priority queue with per-kind limits, a small `worker_threads` pool with cancel and hard time limits, offload helpers for the FBX scan and Quake map geometry, and the worker entry scripts. Git reads run in a separate child process; its entry script and guard live here too. Checked against the code at commit 312324d (2026-12-05).
+`src/jobs/` decides when background work runs and keeps CPU-heavy or risky work off the server's event loop. It has an in-memory priority queue with per-kind limits, a small `worker_threads` pool with cancel and hard time limits, offload helpers for the FBX scan and Quake map geometry, and the worker entry scripts. Git reads run in a separate child process; its entry script and guard live here too. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 

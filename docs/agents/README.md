@@ -2,7 +2,7 @@
 
 This folder is for two readers: **AI agents** that read or update GameGrid, and the **staff who set those agents up**. It says what an agent can do with GameGrid today, what is **planned**, and the safety rules every agent integration must keep.
 
-Status: checked against `main` at commit `312324d` (2026-12-05). Every "exists today" statement cites the source file it was checked against. Anything marked **planned** does not exist yet (see [api.md](api.md) Part 2 for the phased plan).
+Status: checked against `main` at commit `4c6cdd3` (2026-12-05). Every "exists today" statement cites the source file it was checked against. Anything marked **planned** does not exist yet (see [api.md](api.md) Part 2 for the phased plan).
 
 | File | What it covers |
 |---|---|

@@ -1,6 +1,6 @@
 # Engine files (hidden, not dropped)
 
-Files a game engine writes by itself, such as Godot's `.import` and `.uid` or Unity's `.meta`, are left out of the Files list, its counts and search, the Overview numbers, Recent changes and audits. They stay in the index with their history, links, tags, tasks and versions. One switch brings them back. Checked against the code at commit 312324d (2026-12-05).
+Files a game engine writes by itself, such as Godot's `.import` and `.uid` or Unity's `.meta`, are left out of the Files list, its counts and search, the Overview numbers, Recent changes and audits. They stay in the index with their history, links, tags, tasks and versions. One switch brings them back. Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 

@@ -2,7 +2,7 @@
 
 `src/engine/` holds GameGrid's own TypeScript readers for game-engine and mesh formats. They take bytes or text, return plain data, and throw one error type on bad input. They never touch the disk: the analyzers ([analysis.md](./analysis.md)) and the preview ([preview.md](./preview.md)) hand them bytes that came through `FileAccess`.
 
-Checked against the code at commit 312324d (2026-12-05).
+Checked against the code at commit 4c6cdd3 (2026-12-05).
 
 ## Main files and entry points
 

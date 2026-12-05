@@ -37,8 +37,8 @@ It is made for **solo and indie developers**, **small and mid-size studios**, an
 |---|---|
 | glTF/GLB, FBX, OBJ, COLLADA (DAE), STL, PLY | Triangle counts, bounds, materials and textures; skeletons, blend shapes and animations where the format has them |
 | PNG, JPEG, WebP, GIF, TGA, BMP, DDS, PCX, TIFF | Size, format, alpha, thumbnails; mips, cube maps and compression for DDS |
-| Godot `.tscn` / `.tres`, GameMaker `.yy` / `.yyp` | Scene or project structure, and what refers to what |
-| Unreal `.uasset` | Package summary: version, asset class, imports and exports (`.umap` is tracked as a file only) |
+| Godot `.tscn` / `.tres` / `.gdshader`, GameMaker `.yy` / `.yyp` | Scene, room, material, shader or project structure, and what refers to what |
+| Unreal `.uasset` / `.umap` / `.uproject` / `.uplugin` | UE 5.0–5.7 package summaries, embedded thumbnails, `/Game/...` and plugin links, and `.umap` actor counts |
 | Video (MP4, M4V, WebM, MOV), audio (WAV, Ogg, Opus, MP3, FLAC, M4A, AIFF) | Length, size, frame rate or sample rate, channels, loop and cue points |
 | Quake `.map` and `.wad` | 3D map preview with your textures, entity list, texture sheets, FuncGodot links ([docs/engines/](docs/engines/)) |
 
@@ -49,7 +49,7 @@ Facts become searchable tags (`animated`, `skinned`, `high-poly`, `looping` and 
 - **Sprite, video and audio players**, with frame stepping, loop and waveforms. Audio never starts by itself.
 - **Side-by-side compare** of two files or two versions, with synced views and a split slider for images.
 
-Engine previews are partial: Godot scenes show their meshes or sprites, GameMaker shows sprites.
+Engine previews cover Godot 3D scenes, `.tres` materials, `.gdshader` shaders and `SpriteFrames`; GameMaker rooms, sprites, tilesets, fonts, paths and curves; and Unreal embedded thumbnails.
 
 ### Know what's current and what's approved
 - **Assets and versions:** group files into a character, level or prop and track its versions.
@@ -66,7 +66,7 @@ Engine previews are partial: Godot scenes show their meshes or sprites, GameMake
 
 ### Git and GitHub
 - See the branches, tags and commits of local repositories and which commits touched which assets. `GG-123` in a commit message links it to a version, `GGT-12` to a task.
-- **GitHub issues, both ways, optional.** Sign in through your own GitHub App ([docs/integrations/github-sign-in.md](docs/integrations/github-sign-in.md)). A linked task is one task and one issue: edit it offline, and **Send to GitHub** after you confirm in GameGrid's own window. Changes on GitHub come in by themselves; where both sides changed a field, you choose. Issue Fields, milestones, versions and review state are carried across. Nothing goes to GitHub until you send it.
+- **GitHub issues, comments and milestones, both ways, optional.** Sign in through your own GitHub App ([docs/integrations/github-sign-in.md](docs/integrations/github-sign-in.md)). A linked task is one task and one issue: edit it offline, opt individual task notes in as GitHub comments, and **Send to GitHub** after you confirm in GameGrid's own window. Changes, comments and read-only issue history on GitHub come in by themselves; where both sides changed a field or comment, you choose. Issue Fields, milestones (read and write), pull request status/checks, versions and review state are carried across. Nothing goes to GitHub until you send it.
 - The sign-in token is encrypted with your operating system's secure storage and never leaves the app's main process.
 
 ### Fits how teams sit
@@ -89,11 +89,12 @@ Each release is a version tag with a Windows installer on the Releases page. [CH
 
 | Release | Date | Highlights |
 |---|---|---|
+| **v1.2.0** | 2026-12-05 | GitHub two-way issue comments, read-only issue history, milestone writes, PR status/checks, repo labels, offline resend queue and online-first tasks. Godot 3D `.tscn` scenes, `.tres` materials, `.gdshader` previews and `SpriteFrames`. GameMaker rooms, posters, tilesets, fonts, paths, curves and sprite-set grouping. Unreal 5.0–5.7 thumbnails, links and `.umap` actors. TGA/BMP/DDS/PCX/TIFF and COLLADA `.dae`. Safe folder removal, inline version preview/`v(n-1)` compare, `+ New version`, new audits and startup splash. |
 | **v1.1.4** | 2026-12-04 | People and cached avatars in the Assignees column when a tracker is connected, a search box on Tasks and My tasks, and a fix for tasks whose status already matches GitHub. |
 | **v1.1.3** | 2026-12-04 | GitHub issues both ways: one task, one issue, with Issue Fields, built-in status, milestones and versions. Audio preview and compare. Godot scene cards and Uses / Used by links. GameMaker links. Engine-generated files hidden by default. Deleting assets and versions. Resizable columns and an icon for each kind of file. |
 | **v1.0.0** | 2026-11-30 | The first release: indexing without writing into your folders, format readers, 3D / sprite / video viewers, versions, publishing and review, tasks and notes, filters and saved views, naming rules and audits, git history, GitHub read-only. |
 
-**Coming next:** comments and history both ways with GitHub issues and writing milestones (1.2); GitHub Projects (organisation-owned only); a secure read-only connection for AI assistants; macOS and Linux builds.
+**Coming next:** GitHub Projects (organisation-owned only) and additional issue trackers; a secure read-only connection for AI assistants; macOS and Linux builds.
 
 ---
 

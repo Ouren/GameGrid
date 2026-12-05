@@ -43,7 +43,7 @@ Scope is in [../context.md](../context.md). Current release, blockers and what w
 | Page | Code |
 |---|---|
 | [tasks.md](tasks.md) | `src/tasks/` (local tasks, Markdown pipeline) |
-| [task-sync.md](task-sync.md) | `src/tasks/sync/`, `src/tasks/providers/`: tracker seam, GitHub two-way issue and comment sync, read-only issue history |
+| [task-sync.md](task-sync.md) | `src/tasks/sync/`, `src/tasks/providers/`: tracker seam, GitHub two-way issue, comment and milestone sync, read-only issue history |
 | [git-and-github.md](git-and-github.md) | `src/git/`, `src/github/` |
 | [naming-and-audits.md](naming-and-audits.md) | `src/naming/`, `src/audits/` |
 
