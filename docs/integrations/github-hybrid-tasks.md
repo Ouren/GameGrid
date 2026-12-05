@@ -91,7 +91,7 @@ Nothing is a queue of operations: what is not sent is just the difference betwee
 - **Status:** generally available for organizations since 2026-07-02, and for repositories owned by **personal accounts** since 2026-11-11. So the owner's personal-account repository can use them, through the API.
 - **Defined per owner** (a user's Issue fields page, or an organization's settings), not per repository. Pull requests can't have them.
 - **API (REST and GraphQL):** read an issue's values with `GET /repos/{owner}/{repo}/issues/{n}/issue-field-values`. Set them with `POST` (add) or `PUT` (replace all) on the same path, and remove one with `DELETE .../issue-field-values/{field_id}`. A create takes `issue_field_values: [{ field_id, value }]`. A personal account's field definitions are listed with `GET /user/issue-fields`, user token only. GraphQL has `issueFieldValues` on Issue and `createIssueFieldValue` / `deleteIssueFieldValue`.
-- **Permissions:** setting values needs push access and the App's repository permission **Issues: write** (already granted). Listing a personal account's field definitions needs the App's user permission **Issue fields: read**: **a new permission, an owner step.**
+- **Permissions:** setting values needs push access, the App's repository permission **Issues: Read and write**, and the App's account permission **Issue fields: Read and write** (confirmed on real GitHub). Listing a personal account's field definitions also uses **Issue fields**.
 - **Visibility:** each field is **Restricted** (the default: the owner and collaborators) or **Public**. On a public repository, a Restricted field's values are not shown to everyone. Recommended: Restricted.
 - **Not used:** GitHub's own issue statuses (Backlog, Todo, In progress…) are in public preview, and their REST and GraphQL shape isn't documented yet. GameGrid uses an Issue Field for the step now, and can move to native statuses once they're GA (one mapping change).
 
@@ -112,7 +112,7 @@ Sources: [personal accounts GA](https://github.blog/changelog/2026-11-11-issue-t
 - **Task Tracking (me):** `synced` on `task-links` (a migration), the three-way diff, background reads that respect unsent changes, the pending and send routes, milestones and Issue Fields in the provider, the locks removed, `TaskWriter.send(target, changes, raw)` in place of one field per call. The tracker-neutral seam stays: the shared layer names no tracker ([adding-a-tracker.md](adding-a-tracker.md)).
 - **GitHub Czar (main):** one write op for several changes of one issue, shown in one window; milestone and Issue Field value routes; listing the owner's fields; the content check over all the text.
 - **UX/UI:** the merged task page and the floating Send button, with the count and the per-field conflict prompt.
-- **Owner:** create the three Issue Fields (Restricted); add the App's user permission **Issue fields: read**; the real-GitHub test again.
+- **Owner:** create the Issue Fields (Restricted); add the App's account permission **Issue fields: Read and write**; run the real-GitHub test.
 
 ## 5. Open questions for the owner
 

@@ -4,6 +4,17 @@ All notable changes to GameGrid. Dates are release dates.
 
 ## Unreleased
 
+### Engine viewers & sprite sets
+- **Godot materials, shaders & `SpriteFrames`:** Preview `StandardMaterial3D`/`ORMMaterial3D` `.tres` materials on a lit 3D preview mesh, live-preview standalone `.gdshader` / `ShaderMaterial` shaders (with `#include` links and uniform controls), and play Godot `SpriteFrames` animations using their real frame order, fps, loop mode, and `AtlasTexture` regions.
+- **GameMaker rooms, viewers & sprite sets:** Interactive 2D viewers for GameMaker `$GMR*` rooms, tilesets, fonts, paths and animation curves, with thumbnails; upgraded `SpritePlayer` with animation selector, live loop toggle, clickable frame strip, and missing-frame layer compositing; plus view-level **Group sprite sets** in Files that folds numbered image sequences (`hero_run_01..08.png`) and named strips/sheets into one expandable row with a flipbook modal (never modifying files on disk).
+- **Unreal Engine 5.0–5.7:** Read UE 5.5–5.7 `.uasset`/`.umap` headers, extract embedded WebP thumbnails for Files, File Detail Preview and Compare, resolve `/Game/...` and plugin dependency links (`Uses`/`Used by`), list `.umap` `PersistentLevel` actors by class count, read `.uproject`/`.uplugin` metadata, hide UE5 OFPA and cooked companion files by default, and show a structured `UnrealFactsCard`.
+
+### Quality, audits & startup
+- **Windows startup splash:** GameGrid shows a themed loading window immediately at launch while the local server starts.
+- **Unreadable folders on Sources:** Folders that cannot be read during a scan are reported clearly on **Sources** (`N folders couldn't be read`) while keeping existing indexed records intact.
+- **New project audits:** Registered **Missing references** (A4), **Possibly unused** (A5, automatically skipping Godot, Unity, GameMaker and Unreal folders because scripts are never read), and **Stale or unpublished exports** (A9).
+- **Release tagging helper:** Added `npm run release:tag -- vX.Y.Z` (`scripts/release-tag.mjs`) to verify clean `main` + release notes, push `main` alone, then push only the single tag ref.
+
 ### More file types
 - **Older images:** TGA, BMP, DDS, PCX and TIFF files get size, alpha and power-of-two facts, a thumbnail and a preview. DDS files also show their compression (BC1-BC5 / DXT1-DXT5, uncompressed), mip count and cube maps, with `mipmaps` and `cubemap` tags; BC6H and BC7 textures are described but not previewed yet.
 - **COLLADA (`.dae`)** models: triangle and vertex counts, bounds, materials, images (found beside the model even when the file names the artist's own `C:/...` path), skins, joints, morph targets, animation clips, unit and up axis, with the usual tags. The 3D viewer shows them with their textures and plays their animations, and they get 3D poster thumbnails.
@@ -52,7 +63,7 @@ The first published build of 1.1. The `v1.1.0`, `v1.1.1` and `v1.1.2` tags were 
 - Two new task statuses, **Backlog** and **In review**. The step of open work goes into GitHub's built-in issue status (Backlog, Todo, In progress, In review); **Blocked** is In progress with the label “blocked”.
 - Priority, start date, due date, effort and the linked asset's name go into GitHub Issue Fields, found by name (Priority, Start date, Due date, Effort, Asset). A field GitHub doesn't have stays in GameGrid, and says so. If GameGrid can't read your fields, Settings says why. Their values are sent with the task's own Send, like any other field.
 - A new status, **Cancelled**: it closes the issue as not planned. **Done** closes it as completed.
-- Turn edits on per project with **Allow edits to GitHub** in Settings. Your GitHub App needs **Issues: Read and write**, and **Issue fields: Read** for Issue Fields.
+- Turn edits on per project with **Allow edits to GitHub** in Settings. Your GitHub App needs **Issues: Read and write**, and **Issue fields: Read and write** for Issue Fields.
 - If GitHub's answer is lost, GameGrid reads the issue again and shows what landed. It never sends again by itself.
 - A version's tasks carry it to GitHub: each linked issue gets the version's name in a **Version** issue field and its review in **Art Review** (Pending, Needs changes, Approved), sent with each task's own Send. Changing a review marks its linked tasks as having changes to send; GitHub's Art Review is shown, never applied to the review. The version page lists its linked tasks with their issues and what's left to send, asks "Approve this version?" when they're all done, and a review's new task offers **Create on GitHub…**. Settings names any of these issue fields GitHub doesn't have.
 - A repository you connect or add to a project is read at once. **Import N issues as tasks** then appears whenever issues read from GitHub aren't tasks yet; nothing is imported until you click it. Each repository shows when it last synced, or why it couldn't, and **Not read yet** with **Sync now** before its first read.

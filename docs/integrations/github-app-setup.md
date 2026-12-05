@@ -26,9 +26,9 @@ On GitHub: **Organisation settings → Developer settings → GitHub Apps → Ne
 | Repository → Contents | Read | Commit history, already used for linking commits to versions |
 | Repository → Issues | **Read and write** | Reading and linking issues, and the issue edits each person confirms ([what GameGrid writes](github-sign-in.md#what-gamegrid-writes)). **Read** is enough if nobody should change issues from GameGrid. |
 | Repository → Pull requests | **Read** | Showing which pull requests mention a task's issue |
-| Account → Issue fields | **Read** | Reading your own Issue Fields (Stage, Priority, Start date, Due date, Effort, Asset) so a task's fields can match them. Only for repositories under your own account |
+| Account → Issue fields | **Read and write** | Reading and sending your own Issue Fields (Priority, Start date, Due date, Effort, Asset, Version, Art Review) so a task's fields can match them. Only for repositories under your own account |
 
-**Leave everything else at "No access"**, including organisation permissions. The only write permission is **Issues**, and GameGrid uses it only for the changes a person sends with **Send to GitHub** and confirms in GameGrid's own window. It never deletes anything on GitHub.
+**Leave everything else at "No access"**, including organisation permissions. GameGrid uses write permissions (**Issues** and **Issue fields**) only for the changes a person sends with **Send to GitHub** and confirms in GameGrid's own window. It never deletes anything on GitHub.
 
 After creating it, copy the App's **Client ID** (not the client secret; GameGrid never needs a secret). Each person enters it under **Settings → GitHub → GitHub App Client ID** ([github-sign-in.md](github-sign-in.md) has the details, and the `github-config.json` alternative).
 

@@ -9,7 +9,7 @@ How it works: [github-hybrid-tasks.md](github-hybrid-tasks.md) (the design) and 
 ## 1. Setup
 
 Already done:
-- **App permissions.** Repository permission **Issues: Read and write**, and account permission **Issue fields: Read** ([github-app-setup.md](github-app-setup.md)). If you changed the App's permissions since you last signed in, accept them on the App's installation, then sign in to GitHub in GameGrid again.
+- **App permissions.** Repository permission **Issues: Read and write**, and account permission **Issue fields: Read and write** ([github-app-setup.md](github-app-setup.md)). If you changed the App's permissions since you last signed in, accept them on the App's installation, then sign in to GitHub in GameGrid again.
 - **Issue Fields.** Six fields on your account (your account settings, **Issue fields**), each **Restricted**: **Asset** (text), **Stage** (single select: To do, In progress, Blocked), **Priority** (single select), **Start date** (date), **Due date** (date), **Effort** (single select).
 
 Before the test:
@@ -55,4 +55,4 @@ Use a physical keyboard and mouse, not a remote session.
 1. On GitHub, add a comment to each issue the test created: `Test of GameGrid's sync. Safe to ignore.` Close each one.
 2. Record the issue numbers, with the results of sections 2 and 3, in the status note for 1.1.
 3. Close GameGrid and start it normally from the Start menu (Issue Field values off until the release decides). Turn **Allow edits to GitHub** off if you don't want edits from this project; that also takes back GameGrid's own permission to write.
-4. If you raised **Issue fields** to Read and write only for this test, set it back to **Read**.
+4. Keep **Issue fields** at **Read and write** if you continue sending Issue Field values (or drop back to **Read** if you want read-only Issue Fields).

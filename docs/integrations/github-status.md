@@ -1,6 +1,6 @@
 # GitHub's built-in issue status (1.1)
 
-> **Status: owner's decision of 2026-12-02 ("Built-in, Blocked as label"); built on `v1.1/native-status`, not tried on real GitHub.** It replaces the **Stage** Issue Field in [github-hybrid-tasks.md](github-hybrid-tasks.md). GitHub's issue statuses are in public preview. "Measured" below means read on the owner's repository; everything else about the API is unverified until the owner's real run.
+> **Status: owner's decision of 2026-12-02 ("Built-in, Blocked as label"); shipped in 1.1.3 and verified on real GitHub (2026-12-03).** It replaces the **Stage** Issue Field in [github-hybrid-tasks.md](github-hybrid-tasks.md). GitHub's issue statuses are in public preview.
 
 ## What is known
 
