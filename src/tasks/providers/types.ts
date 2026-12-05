@@ -248,6 +248,42 @@ export type CommentOutcome =
   | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
   | { kind: 'unknown'; currentBody?: string }
 
+export interface MilestoneCreateInput {
+  title: string
+  description?: string | null
+  dueOn?: string | null
+  state?: 'open' | 'closed'
+}
+
+export interface MilestoneUpdateInput {
+  number: number
+  title?: string
+  description?: string | null
+  dueOn?: string | null
+  state?: 'open' | 'closed'
+}
+
+export interface MilestoneExpected {
+  title?: string
+  description?: string | null
+  dueOn?: string | null
+  state?: 'open' | 'closed'
+}
+
+export type MilestoneOutcome =
+  | {
+      kind: 'saved'
+      number: number
+      title?: string
+      description?: string | null
+      dueOn?: string | null
+      state?: 'open' | 'closed'
+      deleted?: boolean
+    }
+  | { kind: 'conflict'; current: MilestoneExpected }
+  | { kind: 'not_sent'; reason: TrackerNotSentReason; retryAt?: string }
+  | { kind: 'unknown'; current?: MilestoneExpected }
+
 export interface RemoteRepo {
   fullName: string
   repoId: number
@@ -353,6 +389,10 @@ export interface TaskWriter {
   createComment?(target: WriteTarget, body: string): Promise<CommentOutcome>
   updateComment?(target: WriteTarget, commentId: string, body: string, expectedBody: string): Promise<CommentOutcome>
   deleteComment?(target: WriteTarget, commentId: string, expectedBody: string): Promise<CommentOutcome>
+  /** Milestone writes through main's confirmation window (optional; supported when descriptor.capabilities.milestones is true). */
+  createMilestone?(target: WriteTarget, input: MilestoneCreateInput): Promise<MilestoneOutcome>
+  updateMilestone?(target: WriteTarget, input: MilestoneUpdateInput, expected: MilestoneExpected): Promise<MilestoneOutcome>
+  deleteMilestone?(target: WriteTarget, number: number, expectedTitle: string): Promise<MilestoneOutcome>
 }
 
 export interface RepoLabel {

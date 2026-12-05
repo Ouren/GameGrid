@@ -35,6 +35,13 @@ const label = oneLine(50).refine((s) => s !== '.' && s !== '..', 'not a label na
 const repoId = z.number().int().positive()
 const issueNumber = z.number().int().positive()
 const commentId = z.number().int().positive()
+const milestoneNumber = z.number().int().positive()
+const isYmd = (s: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const t = Date.parse(`${s}T00:00:00Z`)
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s
+}
+const milestoneDate = z.string().refine(isYmd, 'must be a real date, YYYY-MM-DD')
 /**
  * Issue Field values (GitHub Issue Fields, defined on the repository's owner): the field's id, and a
  * value: text, a number, a date `YYYY-MM-DD`, or a single-select option's name; null clears it. Main
@@ -104,6 +111,30 @@ export const WRITE_ARGS = {
   'comment.create': z.object({ repoId, number: issueNumber, body: text(65_536, 1) }).strict(),
   'comment.update': z.object({ repoId, number: issueNumber, commentId, body: text(65_536, 1) }).strict(),
   'comment.delete': z.object({ repoId, number: issueNumber, commentId }).strict(),
+  'milestone.create': z
+    .object({
+      repoId,
+      title: oneLine(256),
+      description: text(65_536).nullable().optional(),
+      dueOn: milestoneDate.nullable().optional(),
+      state: z.enum(['open', 'closed']).optional(),
+    })
+    .strict(),
+  'milestone.update': z
+    .object({
+      repoId,
+      number: milestoneNumber,
+      title: oneLine(256).optional(),
+      description: text(65_536).nullable().optional(),
+      dueOn: milestoneDate.nullable().optional(),
+      state: z.enum(['open', 'closed']).optional(),
+    })
+    .strict()
+    .refine(
+      (a) => a.title !== undefined || a.description !== undefined || a.dueOn !== undefined || a.state !== undefined,
+      'an update changes something',
+    ),
+  'milestone.delete': z.object({ repoId, number: milestoneNumber }).strict(),
 } as const
 
 export type WriteOp = keyof typeof WRITE_ARGS
@@ -164,6 +195,52 @@ export const COMMENT_SNAPSHOT = z
 
 export function matchesCommentSnapshot(expected: CommentSnapshot, current: CommentSnapshot): boolean {
   return expected.body === current.body
+}
+
+export interface MilestoneSnapshot {
+  title?: string
+  description?: string | null
+  dueOn?: string | null
+  state?: 'open' | 'closed'
+}
+export const MILESTONE_SNAPSHOT = z
+  .object({
+    milestone: z
+      .object({
+        title: rawText(1_024).optional(),
+        description: rawText(262_144).nullable().optional(),
+        dueOn: rawText(40).nullable().optional(),
+        state: z.enum(['open', 'closed']).optional(),
+      })
+      .strict(),
+  })
+  .strict()
+
+export function updatedMilestoneFields(a: WriteArgs<'milestone.update'>): (keyof MilestoneSnapshot)[] {
+  const out: (keyof MilestoneSnapshot)[] = []
+  if (a.title !== undefined) out.push('title')
+  if (a.description !== undefined) out.push('description')
+  if (a.dueOn !== undefined) out.push('dueOn')
+  if (a.state !== undefined) out.push('state')
+  return out
+}
+
+export function matchesMilestoneSnapshot(
+  fields: readonly (keyof MilestoneSnapshot)[],
+  expected: MilestoneSnapshot,
+  current: MilestoneSnapshot,
+): boolean {
+  for (const f of fields) {
+    if (!(f in expected) || !(f in current)) return false
+    if (f === 'description') {
+      if ((expected.description ?? '') !== (current.description ?? '')) return false
+    } else if (f === 'dueOn') {
+      if ((expected.dueOn ?? null) !== (current.dueOn ?? null)) return false
+    } else if (expected[f] !== current[f]) {
+      return false
+    }
+  }
+  return true
 }
 
 /** The fields an update changes, as IssueSnapshot keys. */
@@ -237,7 +314,7 @@ export interface WriteRequest<O extends WriteOp = WriteOp> {
    * edited from. Main answers `conflict` when its own read differs (matchesSnapshot). Outside the envelope hash: it can only make main
    * stricter.
    */
-  expected: { snapshot: IssueSnapshot } | { comment: CommentSnapshot } | null
+  expected: { snapshot: IssueSnapshot } | { comment: CommentSnapshot } | { milestone: MilestoneSnapshot } | null
   /** What this Send leaves out, for the window's one line. Never enables or blocks anything; outside the envelope hash. */
   held?: Held[]
 }
@@ -249,7 +326,7 @@ export function parseWriteRequest(raw: unknown): WriteRequest {
       accountId: z.string().min(1).max(100),
       op: z.enum(WRITE_OPS as [WriteOp, ...WriteOp[]]),
       args: z.unknown(),
-      expected: z.union([ISSUE_SNAPSHOT, COMMENT_SNAPSHOT]).nullable(),
+      expected: z.union([ISSUE_SNAPSHOT, COMMENT_SNAPSHOT, MILESTONE_SNAPSHOT]).nullable(),
       held: HELD.optional(),
     })
     .strict()
@@ -264,6 +341,20 @@ export function parseWriteRequest(raw: unknown): WriteRequest {
     const args = WRITE_ARGS[r.op].parse(r.args)
     const comment = r.expected && 'comment' in r.expected ? r.expected.comment : null
     if (!comment) throw new Error(`expected must be { comment } for ${r.op}`)
+    return { ...r, args } as WriteRequest
+  }
+  if (r.op === 'milestone.update') {
+    const args = WRITE_ARGS['milestone.update'].parse(r.args)
+    const milestone = r.expected && 'milestone' in r.expected ? r.expected.milestone : null
+    if (!milestone || updatedMilestoneFields(args).some((f) => !(f in milestone))) {
+      throw new Error('expected must be { milestone } with every field milestone.update changes')
+    }
+    return { ...r, args } as WriteRequest
+  }
+  if (r.op === 'milestone.delete') {
+    const args = WRITE_ARGS['milestone.delete'].parse(r.args)
+    const milestone = r.expected && 'milestone' in r.expected ? r.expected.milestone : null
+    if (!milestone || typeof milestone.title !== 'string') throw new Error('expected must be { milestone: { title } } for milestone.delete')
     return { ...r, args } as WriteRequest
   }
   if (r.expected !== null) throw new Error(`expected must be null for ${r.op}`)
@@ -289,6 +380,10 @@ function canonicalJson(v: unknown): string {
  */
 export function envelope(req: WriteRequest, ctx: { apiBase: string; accountUserId: number }): string {
   const a = req.args as Record<string, unknown>
+  if (req.op === 'milestone.create' || req.op === 'milestone.update' || req.op === 'milestone.delete') {
+    const milestone = 'number' in a ? a.number : req.op === 'milestone.create' ? 'new' : null
+    return canonicalJson({ v: 1, op: req.op, apiBase: ctx.apiBase, accountUserId: ctx.accountUserId, milestone, args: a })
+  }
   const issue = 'number' in a ? a.number : req.op === 'issue.create' ? 'new' : null
   return canonicalJson({ v: 1, op: req.op, apiBase: ctx.apiBase, accountUserId: ctx.accountUserId, issue, args: a })
 }
@@ -321,6 +416,12 @@ export interface Applied {
   commentAuthor?: string
   commentCreatedAt?: string
   commentUpdatedAt?: string
+  /** Milestone write read-back fields. */
+  milestoneNumber?: number
+  milestoneTitle?: string
+  milestoneDescription?: string | null
+  milestoneDueOn?: string | null
+  milestoneState?: 'open' | 'closed'
   deleted?: boolean
 }
 
@@ -348,13 +449,13 @@ export type NotSentReason = (typeof NOT_SENT_REASONS)[number]
 
 export type WriteOutcome =
   /** Sent. `before`: main's read just before the write, the value it replaced (null for a create). */
-  | { kind: 'sent'; applied: Applied; before: IssueSnapshot | CommentSnapshot | null }
+  | { kind: 'sent'; applied: Applied; before: IssueSnapshot | CommentSnapshot | MilestoneSnapshot | null }
   /** Main's read differs from `expected`, before the window or at the last read before the fetch. Nothing sent. */
-  | { kind: 'conflict'; current: IssueSnapshot | CommentSnapshot }
+  | { kind: 'conflict'; current: IssueSnapshot | CommentSnapshot | MilestoneSnapshot }
   /** Nothing sent. `retryAt` (at most 1 hour ahead) with 'rate-limited' only. */
   | { kind: 'not_sent'; reason: NotSentReason; retryAt?: string }
   /** The answer was lost: it may or may not have been written. `current` is main's read after it, if it could make one. Never resent by itself. */
-  | { kind: 'unknown'; current?: IssueSnapshot | CommentSnapshot }
+  | { kind: 'unknown'; current?: IssueSnapshot | CommentSnapshot | MilestoneSnapshot }
 
 /** Whether main may write to a repo, and why not (for the page to say). Read only. */
 export interface WriteState {

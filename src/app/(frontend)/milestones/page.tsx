@@ -10,7 +10,8 @@ import { loadMilestones } from '@/components/app/loadMilestones'
 import { currentProject } from '@/components/app/serverHelpers'
 import { dueText } from '@/components/app/tasksView'
 import { TrackerMark } from '@/components/app/TrackerMark'
-import { conflictFields, originOf, originText, remoteMilestoneUrl } from '@/components/app/milestoneView'
+import { conflictFields, originOf, originText, remoteMilestoneUrl, stayingFields } from '@/components/app/milestoneView'
+import { MilestoneSyncControl } from '@/components/tasks/sync/MilestoneSyncActions'
 import config from '@/payload.config'
 import { projectMilestonesView } from '@/tasks/sync/milestones'
 
@@ -91,9 +92,26 @@ export default async function MilestonesPage() {
                           )}
                           {conflictFields(view).length ? (
                             <Text span size="xs" fw={700} ml={6} style={{ color: 'var(--gg-warn)' }} data-testid="milestone-differs">
-                              Differs from GitHub
+                              Differs from {remote.trackerName ?? 'GitHub'}
+                            </Text>
+                          ) : stayingFields(view).length ? (
+                            <Text span size="xs" ml={6} c="dimmed" data-testid="milestone-unsent">
+                              Unsent changes
                             </Text>
                           ) : null}
+                          {view?.unsureCreates?.length ? (
+                            <Text span size="xs" fw={700} ml={6} style={{ color: 'var(--gg-warn)' }} data-testid="milestone-unsure-badge">
+                              <span aria-hidden="true">▲ </span>May already exist on {remote.trackerName ?? 'GitHub'}
+                            </Text>
+                          ) : null}
+                          <MilestoneSyncControl
+                            milestoneId={m.id}
+                            trackerName={remote.trackerName ?? 'GitHub'}
+                            view={view}
+                            canWrite={Boolean(remote.canWrite)}
+                            grantedRepos={remote.grantedRepos ?? []}
+                            compact
+                          />
                         </>
                       )
                     })()}

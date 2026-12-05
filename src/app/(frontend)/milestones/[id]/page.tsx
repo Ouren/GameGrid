@@ -13,6 +13,7 @@ import { dueText, localDay } from '@/components/app/tasksView'
 import { MilestoneChoice } from '@/components/app/MilestoneChoice'
 import { TrackerMark } from '@/components/app/TrackerMark'
 import { FIELD_WORD, clashText, conflictFields, countsText, originOf, originText, remoteMilestoneUrl, stayingFields } from '@/components/app/milestoneView'
+import { MilestoneDeleteControl, MilestoneSyncControl } from '@/components/tasks/sync/MilestoneSyncActions'
 import config from '@/payload.config'
 import { projectMilestonesView } from '@/tasks/sync/milestones'
 import { milestoneProgress } from '@/tasks/query'
@@ -77,19 +78,28 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
                 {clash}
               </Text>
             ) : null}
-            {stayingFields(view).map(([f]) => (
+            {stayingFields(view).map(([f, v]) => (
               <Text key={f} size="sm" mt={4} data-testid={`milestone-stays-${f}`}>
-                {FIELD_WORD[f]}: stays in GameGrid. Your value differs from GitHub’s and nothing is sent.
+                {remote.canWrite
+                  ? `${FIELD_WORD[f]}: changed here (was ${v.remote ?? 'empty'} on ${remote.trackerName ?? 'GitHub'}) — kept local until you Send.`
+                  : `${FIELD_WORD[f]}: stays in GameGrid. Your value differs from ${remote.trackerName ?? 'GitHub'}’s and nothing is sent.`}
               </Text>
             ))}
             {conflictFields(view).map(([f, v]) => (
               <div key={f} style={{ marginTop: 8, maxWidth: 560 }}>
                 <Text size="sm" fw={600}>
-                  {FIELD_WORD[f]}: you and GitHub both changed it
+                  {FIELD_WORD[f]}: you and {remote.trackerName ?? 'GitHub'} both changed it
                 </Text>
                 <MilestoneChoice milestoneId={m.id} field={f} mine={v.local} theirs={v.remote} />
               </div>
             ))}
+            <MilestoneSyncControl
+              milestoneId={m.id}
+              trackerName={remote.trackerName ?? 'GitHub'}
+              view={view}
+              canWrite={Boolean(remote.canWrite)}
+              grantedRepos={remote.grantedRepos ?? []}
+            />
           </>
         ) : (
           <Text size="sm" data-testid="milestone-no-connection">
@@ -108,6 +118,19 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
           Overdue tasks
         </Title>
         <TaskMiniList tasks={m.overdue.tasks} total={m.overdue.count} empty="Nothing is overdue." testId="milestone-overdue" today={today} />
+      </section>
+      <section aria-labelledby="mdel-h" style={{ marginTop: 24 }}>
+        <Title order={2} size="h3" id="mdel-h" mb="xs">
+          Delete
+        </Title>
+        <MilestoneDeleteControl
+          milestoneId={m.id}
+          title={m.title}
+          trackerName={remote.trackerName ?? 'GitHub'}
+          syncedRepos={view?.repos ?? []}
+          canWrite={Boolean(remote.canWrite)}
+          grantedRepos={remote.grantedRepos ?? []}
+        />
       </section>
     </>
   )

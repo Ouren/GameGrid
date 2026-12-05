@@ -13,14 +13,17 @@
  */
 import {
   matchesCommentSnapshot,
+  matchesMilestoneSnapshot,
   matchesSnapshot,
   updatedFields,
+  updatedMilestoneFields,
   normalState,
   parseWriteRequest,
   type Applied,
   type CommentSnapshot,
   type GitHubWriterLike,
   type IssueSnapshot,
+  type MilestoneSnapshot,
   type WriteArgs,
   type WriteOutcome,
   type WriteRequest,
@@ -108,6 +111,7 @@ export class FakeGithubWriter implements GitHubWriterLike {
     this.requests.push(req)
     if (req.op === 'issue.update') return this.update(req)
     if (req.op === 'comment.create' || req.op === 'comment.update' || req.op === 'comment.delete') return this.commentWrite(req)
+    if (req.op === 'milestone.create' || req.op === 'milestone.update' || req.op === 'milestone.delete') return this.milestoneWrite(req)
     const forced = this.forced.shift()
     if (forced === 'offline' || forced === 'signed-out' || forced === 'busy' || forced === 'label-gone') return { kind: 'not_sent', reason: forced }
     if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
@@ -249,6 +253,110 @@ export class FakeGithubWriter implements GitHubWriterLike {
     this.log.push({ op: req.op, number: issue.number })
     if (forced === 'lost-landed') return { kind: 'unknown' }
     return { kind: 'sent', applied: { number: issue.number, commentId: existing.id, deleted: true }, before }
+  }
+
+  private async milestoneWrite(req: WriteRequest): Promise<WriteOutcome> {
+    const forced = this.forced.shift()
+    if (forced === 'offline' || forced === 'signed-out' || forced === 'busy' || forced === 'label-gone') return { kind: 'not_sent', reason: forced }
+    if (forced === 'rate-limited') return { kind: 'not_sent', reason: 'rate-limited', retryAt: this.now() }
+    if (this.stopped) return { kind: 'not_sent', reason: 'stopped' }
+    const repo = this.repoOf(req)
+    if (!repo) return { kind: 'not_sent', reason: 'not-found' }
+    if (!this.granted.has(repo.id)) return { kind: 'not_sent', reason: 'no-grant' }
+    const list = (repo.milestones ??= [])
+    const dayOf = (v: string | null | undefined) => (typeof v === 'string' && v.length >= 10 ? v.slice(0, 10) : null)
+
+    if (req.op === 'milestone.create') {
+      const a = req.args as WriteArgs<'milestone.create'>
+      this.windows++
+      if (this.decide === 'cancel') return { kind: 'not_sent', reason: 'cancelled' }
+      if (this.decide === 'expire') return { kind: 'not_sent', reason: 'expired' }
+      this.afterWindow?.(req)
+      if (forced === 'lost-unsent') return { kind: 'unknown' }
+      this.afterMainRead?.(req)
+      const number = Math.max(0, ...list.map((m) => m.number)) + 1
+      const made = {
+        number,
+        title: a.title,
+        description: a.description ?? null,
+        due_on: a.dueOn ? `${a.dueOn}T23:59:59Z` : null,
+        state: (a.state ?? 'open') as 'open' | 'closed',
+      }
+      list.push(made)
+      this.log.push({ op: req.op, number })
+      if (forced === 'lost-landed') {
+        return { kind: 'unknown', current: { title: made.title, description: made.description, dueOn: dayOf(made.due_on), state: made.state } }
+      }
+      return {
+        kind: 'sent',
+        applied: {
+          milestoneNumber: made.number,
+          milestoneTitle: made.title,
+          milestoneDescription: made.description,
+          milestoneDueOn: dayOf(made.due_on),
+          milestoneState: made.state,
+        },
+        before: null,
+      }
+    }
+
+    const a = req.args as WriteArgs<'milestone.update'> | WriteArgs<'milestone.delete'>
+    const idx = list.findIndex((m) => m.number === a.number)
+    if (idx === -1) return { kind: 'not_sent', reason: 'not-found' }
+    const existing = list[idx]!
+    const snap = (fields?: readonly (keyof MilestoneSnapshot)[]): MilestoneSnapshot => {
+      const full: MilestoneSnapshot = {
+        title: existing.title,
+        description: existing.description ?? null,
+        dueOn: dayOf(existing.due_on),
+        state: existing.state ?? 'open',
+      }
+      if (!fields) return full
+      const out: MilestoneSnapshot = {}
+      for (const f of fields) out[f] = full[f] as never
+      return out
+    }
+    const fields = req.op === 'milestone.update' ? updatedMilestoneFields(req.args as WriteArgs<'milestone.update'>) : (['title'] as const)
+    const expected = (req.expected as { milestone: MilestoneSnapshot }).milestone
+    const first = snap(fields)
+    if (!matchesMilestoneSnapshot(fields, expected, first)) return { kind: 'conflict', current: first }
+    this.windows++
+    if (this.decide === 'cancel') return { kind: 'not_sent', reason: 'cancelled' }
+    if (this.decide === 'expire') return { kind: 'not_sent', reason: 'expired' }
+    this.afterWindow?.(req)
+    const liveIdx = list.findIndex((m) => m.number === a.number)
+    if (liveIdx === -1) return { kind: 'not_sent', reason: 'not-found' }
+    const before = snap(fields)
+    if (!matchesMilestoneSnapshot(fields, expected, before)) return { kind: 'conflict', current: before }
+    if (forced === 'lost-unsent') return { kind: 'unknown', current: snap() }
+    this.afterMainRead?.(req)
+
+    if (req.op === 'milestone.update') {
+      const u = req.args as WriteArgs<'milestone.update'>
+      if (u.title !== undefined) existing.title = u.title
+      if (u.description !== undefined) existing.description = u.description
+      if (u.dueOn !== undefined) existing.due_on = u.dueOn ? `${u.dueOn}T23:59:59Z` : null
+      if (u.state !== undefined) existing.state = u.state
+      this.log.push({ op: req.op, number: existing.number })
+      if (forced === 'lost-landed') return { kind: 'unknown', current: snap() }
+      return {
+        kind: 'sent',
+        applied: {
+          milestoneNumber: existing.number,
+          milestoneTitle: existing.title,
+          milestoneDescription: existing.description ?? null,
+          milestoneDueOn: dayOf(existing.due_on),
+          milestoneState: existing.state ?? 'open',
+        },
+        before,
+      }
+    }
+
+    // milestone.delete
+    list.splice(liveIdx, 1)
+    this.log.push({ op: req.op, number: a.number })
+    if (forced === 'lost-landed') return { kind: 'unknown' }
+    return { kind: 'sent', applied: { milestoneNumber: a.number, deleted: true }, before }
   }
 
   private repoOf(req: Pick<WriteRequest, 'args'>): MockRepo | undefined {

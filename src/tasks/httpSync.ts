@@ -28,6 +28,7 @@ import { SYNC_FIELDS, issueFieldsStatus } from './sync/hybrid'
 import { versionTasks } from './sync/versionTasks'
 import { createSyncView, grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
 import { deleteLinkedComment, resolveCommentChoice, setCommentOptIn } from './sync/comments'
+import { deleteMilestoneSync, resolveUnsureMilestone, sendMilestone } from './sync/milestoneWrites'
 import type { AssignableAnswer } from './sync/screenTypes'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -573,6 +574,89 @@ export function handleResolveMilestone(payload: Payload, rawId: string, req: Req
     const done = await resolveMilestone(payload, id, body.field as MilestoneField, body.choice)
     if (!done.ok) throw done.why === 'title-taken' ? new HttpError('Another milestone of this project has that title.', 409) : new HttpError('This milestone is not on GitHub.', 404)
     return json(done)
+  })
+}
+
+function parseOptionalRepos(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw) || raw.length > 20 || raw.some((r) => typeof r !== 'string' || !isRepoName(r))) {
+    throw new HttpError('repos must be a list of up to 20 owner/name strings')
+  }
+  return raw as string[]
+}
+
+/** POST /runtime/milestones/:id/send — { repo?, repos? }: explicitly create or update a milestone on chosen repo(s). */
+export function handleMilestoneSend(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'milestone')
+    const body = (await readBody(req)) ?? {}
+    if (!isObj(body)) throw new HttpError('expected { repo?, repos? }')
+    if (body.repo !== undefined && (typeof body.repo !== 'string' || !isRepoName(body.repo))) {
+      throw new HttpError('repo must be owner/name')
+    }
+    const repos = parseOptionalRepos(body.repos)
+    const answer = await sendMilestone(writeDeps(payload), id, {
+      ...(typeof body.repo === 'string' ? { repo: body.repo } : {}),
+      ...(repos ? { repos } : {}),
+    })
+    return json(answer)
+  })
+}
+
+/** POST /runtime/milestones/:id/delete — { choice: 'local-only' | 'remote-only' | 'also-remote', repos? }. */
+export function handleMilestoneDelete(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'milestone')
+    const body = await readBody(req)
+    if (
+      !isObj(body) ||
+      (body.choice !== 'local-only' && body.choice !== 'remote-only' && body.choice !== 'also-remote')
+    ) {
+      throw new HttpError('expected { choice: local-only | remote-only | also-remote, repos? }')
+    }
+    const repos = parseOptionalRepos(body.repos)
+    const deps: WriteDeps =
+      body.choice === 'local-only'
+        ? { payload, provider: getTaskSyncRuntime()?.provider ?? (null as never), writer: getTaskSyncRuntime()?.writer }
+        : writeDeps(payload)
+    const answer = await deleteMilestoneSync(deps, id, {
+      choice: body.choice,
+      ...(repos ? { repos } : {}),
+    })
+    return json(answer)
+  })
+}
+
+/** POST /runtime/milestones/:id/resolve-unsure — { repo, choice: 'retry' | 'already-sent' }. */
+export function handleMilestoneResolveUnsure(payload: Payload, rawId: string, req: Request): Promise<Response> {
+  return guard(async () => {
+    const refused = assertSameOrigin(req)
+    if (refused) return refused
+    const id = idParam(rawId, 'milestone')
+    const body = await readBody(req)
+    if (
+      !isObj(body) ||
+      typeof body.repo !== 'string' ||
+      !isRepoName(body.repo) ||
+      (body.choice !== 'retry' && body.choice !== 'already-sent')
+    ) {
+      throw new HttpError('expected { repo: owner/name, choice: retry | already-sent }')
+    }
+    const deps: WriteDeps =
+      body.choice === 'retry'
+        ? { payload, provider: getTaskSyncRuntime()?.provider ?? (null as never), writer: getTaskSyncRuntime()?.writer }
+        : writeDeps(payload)
+    const answer = await resolveUnsureMilestone(deps, id, body.repo, body.choice)
+    if (!answer.ok) {
+      if (answer.why === 'not-found') throw new HttpError('No such milestone or repository.', 404)
+      if (answer.why === 'not-unsure') throw new HttpError('This milestone is not waiting on an uncertain create.', 409)
+      throw new HttpError('No milestone with that title was found on the tracker yet.', 404)
+    }
+    return json(answer)
   })
 }
 

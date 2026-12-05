@@ -372,6 +372,11 @@ export async function revokeFor(deps: WriteDeps, conn: Doc, repoIds: number[]): 
 const sendRead = new Map<string, RepoMilestones>()
 const sendReadKey = (connection: unknown, repo: unknown) => `${idOf(connection)}:${fold(String(repo))}`
 
+/** Drops the cached repo milestone list after a milestone write creates, renames, or deletes one. */
+export function clearKnownMilestones(connectionId: number, repo: string): void {
+  sendRead.delete(sendReadKey(connectionId, repo))
+}
+
 /**
  * The repository's milestones as far as the page knows them, without a network call: what the last
  * Send in this process read, or null (not known: the milestone counts as sendable, and Send reads the
@@ -440,6 +445,23 @@ export async function syncView(
   const lastError = String(conn.lastError ?? '')
   const queuedResend = pendingSendsOf(conn).some((p) => p.task === task.id)
   const history = historyEventsOf(item)
+  const taskMilestoneId = idOf(task.milestone)
+  const knownMs = knownMilestones(conn, item.repo)
+  const msTitle = ctx.milestoneTitle
+  const msOnlyHere =
+    taskMilestoneId !== null &&
+    Boolean(msTitle) &&
+    !ctx.milestoneIn(item.repo) &&
+    fold(String(item.milestone ?? '')) !== fold(msTitle!) &&
+    !(knownMs?.some((m) => fold(m.title) === fold(msTitle!)) ?? false)
+  const localOnlyMilestone = msOnlyHere
+    ? {
+        id: taskMilestoneId!,
+        title: msTitle!,
+        repo: String(item.repo),
+        canSend: !why && desc.capabilities.milestones && Boolean(effectiveWriter?.createMilestone),
+      }
+    : undefined
   const commentPlan =
     desc.capabilities.comments && item.kind === 'issue'
       ? await planCommentsForTask(payload, conn, link, task.id, {
@@ -466,6 +488,7 @@ export async function syncView(
         }
       : {}),
     ...(history.length ? { history } : {}),
+    ...(localOnlyMilestone ? { localOnlyMilestone } : {}),
   }
 }
 
@@ -622,6 +645,17 @@ export async function sendTask(
   const partly: SyncField[] = []
   const changes = changesFor(plan, input, raw)
   const target = { accountId, repo, repoId: where.repo.repoId, number }
+  const heldMilestoneId = held.some((h) => h.field === 'milestone' && h.why === 'only-here') ? idOf(task.milestone) : null
+  const localOnlyMilestone =
+    heldMilestoneId !== null && ctx.milestoneTitle
+      ? {
+          id: heldMilestoneId,
+          title: ctx.milestoneTitle,
+          repo,
+          canSend: Boolean(writer.createMilestone),
+        }
+      : undefined
+  const msHint = localOnlyMilestone ? { localOnlyMilestone } : {}
 
   const runComments = async () =>
     hasPendingComments
@@ -633,7 +667,7 @@ export async function sendTask(
 
   if (!sending.length && !hasPendingComments) {
     const hasCommentConflict = commentPlan?.items.some((c) => c.state === 'conflict') ?? false
-    return { kind: held.some((h) => h.why === 'conflict') || hasCommentConflict ? 'conflict' : 'nothing', held }
+    return { kind: held.some((h) => h.why === 'conflict') || hasCommentConflict ? 'conflict' : 'nothing', held, ...msHint }
   }
 
   if (!sending.length) {
@@ -641,17 +675,17 @@ export async function sendTask(
     const totalDone = (comments?.created ?? 0) + (comments?.updated ?? 0) + (comments?.deleted ?? 0)
     if (totalDone > 0) {
       await setPendingSends(payload, conn.id, (list) => list.filter((e) => e.task !== taskId)).catch(() => undefined)
-      return { kind: 'sent', sent: [], held, ...(comments ? { comments } : {}) }
+      return { kind: 'sent', sent: [], held, ...(comments ? { comments } : {}), ...msHint }
     }
     if (comments?.stoppedReason) {
       if (comments.stoppedReason === 'offline' && !opts.skipOfflineEnqueue) {
         await enqueueResend(conn.id, taskId, snapshotForItem(fresh), { payload, profileId: opts.profileId ?? null, now: deps.now }).catch(() => undefined)
       }
-      return { kind: 'not-sent', reason: comments.stoppedReason, ...(comments.retryAt ? { retryAt: comments.retryAt } : {}), held, comments }
+      return { kind: 'not-sent', reason: comments.stoppedReason, ...(comments.retryAt ? { retryAt: comments.retryAt } : {}), held, comments, ...msHint }
     }
-    if (comments && comments.conflicts > 0) return { kind: 'conflict', held, comments }
-    if (comments && comments.unsure > 0) return { kind: 'unknown', held, comments }
-    return { kind: 'nothing', held, ...(comments ? { comments } : {}) }
+    if (comments && comments.conflicts > 0) return { kind: 'conflict', held, comments, ...msHint }
+    if (comments && comments.unsure > 0) return { kind: 'unknown', held, comments, ...msHint }
+    return { kind: 'nothing', held, ...(comments ? { comments } : {}), ...msHint }
   }
 
   const outcome = await writer.send(target, changes, raw, held)
@@ -667,11 +701,11 @@ export async function sendTask(
       await refresh(deps, conn.id, repo, number, { settle: sending.filter((f) => !partly.includes(f) && !(f === 'status' && changes.step)), keepUnsent: partly })
       await setPendingSends(payload, conn.id, (list) => list.filter((e) => e.task !== taskId)).catch(() => undefined)
       const comments = await runComments()
-      return { kind: 'sent', sent: sending, held, ...(comments ? { comments } : {}) }
+      return { kind: 'sent', sent: sending, held, ...(comments ? { comments } : {}), ...msHint }
     }
     case 'conflict':
       await refresh(deps, conn.id, repo, number)
-      return { kind: 'conflict', held }
+      return { kind: 'conflict', held, ...msHint }
     case 'not_sent':
       if (outcome.reason === 'offline' && !opts.skipOfflineEnqueue) {
         await enqueueResend(conn.id, taskId, snapshotForItem(fresh), { payload, profileId: opts.profileId ?? null, now: deps.now }).catch(() => undefined)
@@ -679,11 +713,11 @@ export async function sendTask(
       if (outcome.reason === 'label-gone') {
         await provider.labels?.(accountId, repo, { refresh: true }).catch(() => undefined)
       }
-      return { kind: 'not-sent', reason: outcome.reason, ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}), held }
+      return { kind: 'not-sent', reason: outcome.reason, ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}), held, ...msHint }
     case 'unknown':
       for (const f of sending) await logSent(payload, taskId, `remote:${f}:unsure`, null, { value: shownLocal(f, task, ctx) }, opts.profileId ?? null)
       await refresh(deps, conn.id, repo, number, { keepUnsent: partly })
-      return { kind: 'unknown', held }
+      return { kind: 'unknown', held, ...msHint }
   }
 }
 

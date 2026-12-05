@@ -150,7 +150,49 @@ export interface TaskSyncView {
   heldComments?: number
   /** Read-only issue history events from the tracker (capped at newest 200; cleared on unlink). */
   history?: TaskHistoryEvent[]
+  /** When the task uses a milestone that only exists in GameGrid, offers to send it to the tracker first. */
+  localOnlyMilestone?: LocalOnlyMilestoneHint
 }
+
+/** Shown on a linked task when its milestone exists only in GameGrid and can be sent first. */
+export interface LocalOnlyMilestoneHint {
+  id: number
+  title: string
+  repo: string
+  canSend: boolean
+}
+
+export type MilestoneWriteField = 'title' | 'description' | 'dueOn' | 'state'
+
+/** Per-repository outcome of a milestone send or delete. */
+export type MilestoneRepoWriteResult =
+  | { repo: string; kind: 'sent'; action: 'created' | 'updated' | 'deleted'; number: number }
+  | { repo: string; kind: 'nothing' }
+  | { repo: string; kind: 'conflict'; fields?: MilestoneWriteField[] }
+  | { repo: string; kind: 'not-sent'; reason: NotSentReason; retryAt?: string }
+  | { repo: string; kind: 'unknown' }
+
+/** Answer to POST /runtime/milestones/:id/send */
+export interface MilestoneSendAnswer {
+  kind: 'sent' | 'nothing' | 'conflict' | 'not-sent' | 'unknown'
+  results: MilestoneRepoWriteResult[]
+  reason?: NotSentReason
+  retryAt?: string
+}
+
+/** Answer to POST /runtime/milestones/:id/delete */
+export interface MilestoneDeleteAnswer {
+  ok: boolean
+  deletedLocal: boolean
+  results: MilestoneRepoWriteResult[]
+  reason?: NotSentReason
+  retryAt?: string
+}
+
+/** Answer to POST /runtime/milestones/:id/resolve-unsure */
+export type MilestoneResolveUnsureAnswer =
+  | { ok: true; matchedNumber?: number }
+  | { ok: false; why: 'not-found' | 'not-unsure' | 'not-found-on-remote' }
 
 /** Per-note comment sync state shown on NoteThread / TrackerCard. */
 export type CommentSyncState =
@@ -224,8 +266,8 @@ export interface CommentSendSummary {
  * this Send, with why. After any answer the page reads the view again: what didn't land is still pending.
  */
 export type SendAnswer =
-  | { kind: 'sent'; sent: HybridField[]; held: { field: HybridField; why: HeldWhy }[]; issue?: { number: number; url: string }; comments?: CommentSendSummary }
-  | { kind: 'nothing'; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary }
-  | { kind: 'conflict'; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary }
-  | { kind: 'not-sent'; reason: NotSentReason; retryAt?: string; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary }
-  | { kind: 'unknown'; held: { field: HybridField; why: HeldWhy }[]; create?: { issuesUrl: string }; comments?: CommentSendSummary }
+  | { kind: 'sent'; sent: HybridField[]; held: { field: HybridField; why: HeldWhy }[]; issue?: { number: number; url: string }; comments?: CommentSendSummary; localOnlyMilestone?: LocalOnlyMilestoneHint }
+  | { kind: 'nothing'; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary; localOnlyMilestone?: LocalOnlyMilestoneHint }
+  | { kind: 'conflict'; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary; localOnlyMilestone?: LocalOnlyMilestoneHint }
+  | { kind: 'not-sent'; reason: NotSentReason; retryAt?: string; held: { field: HybridField; why: HeldWhy }[]; comments?: CommentSendSummary; localOnlyMilestone?: LocalOnlyMilestoneHint }
+  | { kind: 'unknown'; held: { field: HybridField; why: HeldWhy }[]; create?: { issuesUrl: string }; comments?: CommentSendSummary; localOnlyMilestone?: LocalOnlyMilestoneHint }

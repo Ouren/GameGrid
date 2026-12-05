@@ -8,7 +8,7 @@
  *  - GitHub's own text (titles, current values) and warnings, which quote text, have their hidden
  *    characters written out. The page shows each isolated (dir=auto).
  */
-import type { CommentSnapshot, HeldField, HeldWhy, IssueSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
+import type { CommentSnapshot, HeldField, HeldWhy, IssueSnapshot, MilestoneSnapshot, WriteArgs, WriteOp } from '../github/writeOps'
 import type { GrantView, RepoShown, WriteView } from './githubWrites'
 import { showInvisible } from '../github/invisibleText'
 
@@ -103,6 +103,9 @@ const OPERATIONS: Record<WriteOp, string> = {
   'comment.create': 'Add a comment',
   'comment.update': 'Edit a comment',
   'comment.delete': 'Delete a comment',
+  'milestone.create': 'Create a milestone',
+  'milestone.update': 'Update the milestone',
+  'milestone.delete': 'Delete a milestone',
 }
 
 const stateWords = (state: unknown, reason: unknown) => (state === 'open' ? 'Open' : `Closed as ${reason === 'not_planned' ? 'not planned' : String(reason ?? 'completed')}`)
@@ -197,10 +200,69 @@ function blocksOf(view: WriteView): Block[] {
       const curBody = (view.current as CommentSnapshot | null)?.body ?? ''
       return [block('Comment to delete', curBody)]
     }
+    case 'milestone.create': {
+      const m = args as unknown as WriteArgs<'milestone.create'>
+      return [
+        block('Title', m.title),
+        ...(m.description ? [block('Description', m.description)] : []),
+        ...(m.dueOn !== undefined ? [block('Due date', m.dueOn ?? 'none')] : []),
+        ...(m.state !== undefined ? [block('State', m.state === 'closed' ? 'Closed' : 'Open')] : []),
+      ]
+    }
+    case 'milestone.update': {
+      const u = args as unknown as WriteArgs<'milestone.update'>
+      const cur = (view.current ?? {}) as MilestoneSnapshot
+      const shown = (s: string | undefined) => (s === undefined ? undefined : showInvisible(s))
+      const out: Block[] = []
+      if (u.title !== undefined) out.push(block('Title', u.title, shown(cur.title)))
+      if (u.description !== undefined) {
+        const nextDesc = u.description ?? ''
+        const curDesc = cur.description === undefined ? undefined : (cur.description ?? '')
+        const made = block('Description', nextDesc, curDesc === undefined ? undefined : showInvisible(curDesc))
+        const diff = curDesc === undefined ? undefined : diffLines(showInvisible(curDesc), nextDesc)
+        out.push(diff ? { ...made, diff } : made)
+      }
+      if (u.dueOn !== undefined) {
+        out.push(block('Due date', u.dueOn ?? 'none', cur.dueOn === undefined ? undefined : (cur.dueOn ?? 'none')))
+      }
+      if (u.state !== undefined) {
+        out.push(
+          block(
+            'State',
+            u.state === 'closed' ? 'Closed' : 'Open',
+            cur.state === undefined ? undefined : cur.state === 'closed' ? 'Closed' : 'Open',
+          ),
+        )
+      }
+      return out
+    }
+    case 'milestone.delete': {
+      const cur = (view.current ?? {}) as MilestoneSnapshot
+      return [
+        block('Milestone to delete', cur.title ?? ''),
+        ...(cur.description ? [block('Description', cur.description)] : []),
+        ...(cur.dueOn ? [block('Due date', cur.dueOn)] : []),
+      ]
+    }
   }
 }
 
 export function writeModel(view: WriteView): WriteModel {
+  const isMilestone = view.op === 'milestone.create' || view.op === 'milestone.update' || view.op === 'milestone.delete'
+  const target = isMilestone
+    ? view.milestone
+      ? `Milestone #${view.milestone.number} (${view.milestone.state})`
+      : 'New milestone'
+    : view.issue
+      ? `Issue #${view.issue.number} (${view.issue.state})`
+      : 'New issue'
+  const githubTitle = isMilestone
+    ? view.milestone
+      ? showInvisible(view.milestone.title)
+      : undefined
+    : view.issue
+      ? showInvisible(view.issue.title)
+      : undefined
   return {
     kind: 'write',
     title: 'Confirm sending to GitHub',
@@ -208,8 +270,8 @@ export function writeModel(view: WriteView): WriteModel {
     visibility: inWords(view.repo.visibility),
     sendsAs: `Sends as @${showInvisible(view.login)}`,
     operation: OPERATIONS[view.op],
-    target: view.issue ? `Issue #${view.issue.number} (${view.issue.state})` : 'New issue',
-    githubTitle: view.issue ? showInvisible(view.issue.title) : undefined,
+    target,
+    githubTitle,
     notes: [...(view.newToGameGrid ? [NEW_ISSUE_NOTE] : []), ...(heldLine(view.held) ? [heldLine(view.held)!] : [])],
     warnings: view.warnings.map(showInvisible),
     blocks: blocksOf(view),
