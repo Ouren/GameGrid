@@ -1,6 +1,6 @@
 # Area: Materials
 
-> **Status (2026-11-30): mostly not built in 1.0.** What shipped is OBJ/MTL texture references and the missing-textures tag ([docs/architecture/engine.md](../architecture/engine.md), [docs/architecture/analysis.md](../architecture/analysis.md)). The material data model, tags and preview sphere below are not built.
+> **Status (2026-12-05): partly built in 1.0–1.2.** OBJ/MTL, glTF/GLB, FBX and COLLADA material/texture facts and `missing-textures` tags shipped in 1.0–1.2 ([docs/architecture/analysis.md](../architecture/analysis.md)), cross-file `Uses` / `Used by` links shipped via `file-references` ([docs/architecture/references.md](../architecture/references.md)), and Godot `StandardMaterial3D` / `ORMMaterial3D` / `ShaderMaterial` analysis, `material:*` tags and lit 3D preview (`MaterialViewer`) shipped in 1.2 ([docs/engines/godot.md](../engines/godot.md), [docs/architecture/preview.md](../architecture/preview.md)). This page is the original pre-1.0 design; where they differ, the code and architecture pages win.
 
 Owner session: Materials. Status: draft plan, no code yet.
 Sources: `gamegrid-context-package.md` (sections 2, 4, 5, 9), `.claude/plans/v1-loop-runbook.md`, and the sibling docs `shader-files.md`, `engine-file-types.md` and `rendering.md` in this folder.

@@ -1,5 +1,7 @@
 # FBX: format notes, exporter differences, traps, reviewer checklist
 
+> **Status (2026-12-05): built in 1.0–1.2.** FBX binary/ASCII scanning (`src/engine/fbx/scan.ts`), worker offload, texture resolution (including TGA/DDS/PCX in 1.2) and Three.js preview are documented in [../architecture/engine.md](../architecture/engine.md), [../architecture/analysis.md](../architecture/analysis.md), and [../architecture/preview.md](../architecture/preview.md). This page preserves the format reference notes.
+
 Owner: FBX Czar session. Audience: 3D Files (scanner, analyzer), Rendering (preview), Bug Fixing (fixtures, fuzz).
 Companion docs: `docs/contracts/fbx-support.md` (what we build), `docs/areas/fbx-plan.md` (why).
 

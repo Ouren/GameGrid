@@ -1,6 +1,6 @@
 # Storage layer (`src/storage/`)
 
-The storage layer is the only code in `src/` that may touch the filesystem. It mounts a user's folder source read-only, lists, stats, hashes and streams files under rules that keep reads inside the root and keep code files closed, and it also holds the few narrow readers and writers for GameGrid's own data. Checked against the code at commit 07211b7 (2026-11-30).
+The storage layer is the only code in `src/` that may touch the filesystem. It mounts a user's folder source read-only, lists, stats, hashes and streams files under rules that keep reads inside the root and keep code files closed, and it also holds the few narrow readers and writers for GameGrid's own data. Checked against the code at commit 312324d (2026-12-05).
 
 ## Main files and entry points
 
@@ -41,7 +41,7 @@ Some callers import submodules directly instead of `index.ts` (for example `@/st
 
 - **The boundary.** No file under `src/` outside `src/storage/` may import `node:fs`, `fs`, `fs/promises`, `graceful-fs` or `fs-extra`. `scripts/check-fs-boundary.mjs` walks `src/`, matches `from`, `import(`, `require(` and bare `import` lines against those module names, and fails with each offending line. `electron/` is not scanned (the script says it only touches the app's own userData folder). It runs as `npm run check:fs-boundary`, in `scripts/gate.mjs` and in CI (`.github/workflows/build.yml`).
 - **User folders are read-only.** `MountedRoot` and `StorageAdapter` have no write methods (`types.ts`). `gitFs.ts` fails every mutating call with `EROFS`. The only writers in the layer are `cacheStore.ts` (app cache folder only) and `projectSettings.ts` (the database, not files).
-- **Code files are never read.** `src/lib/codeFiles.ts` `isCodeFile()` is the single list. `openRead` / `readBytes` throw `CodeFileRefusedError`; `fileAccess.ts` throws `CodeFileExcludedError` for `class: 'code'` records; `gitFs.ts` refuses to read them even inside a working tree. `hash()` may stream them as opaque bytes, and `osPath()` returns them so the shell can reveal them (`fileAccess.ts` flags `isCode` for the caller).
+- **Code files are never read.** `src/lib/codeFiles.ts` `isCodeFile()` is the single list (scripts, C/C++, QuakeC and non-Godot shader source; Godot 4 `.gdshader`/`.gdshaderinc` visual shader assets are carved out as assets per [../decisions.md](../decisions.md) 2026-12-04). `openRead` / `readBytes` throw `CodeFileRefusedError`; `fileAccess.ts` throws `CodeFileExcludedError` for `class: 'code'` records; `gitFs.ts` refuses to read them even inside a working tree. `hash()` may stream them as opaque bytes, and `osPath()` returns them so the shell can reveal them (`fileAccess.ts` flags `isCode` for the caller).
 - **Paths.** `assertRelPath()` refuses NUL, backslashes, a leading `/`, drive letters, empty, `.` and `..` segments. The stored `relPath` keeps the real on-disk spelling; only `identityKey()` applies NFC and (on case-insensitive roots) lower case. Absolute paths from `osPath()` and `gitFs` are documented as never to be stored, logged or sent to a page.
 - **Untrusted references** (`fileAccess.ts` `resolveRef()`): max 1024 chars; no URL scheme, `?` or `#`, control characters, backslash, absolute path, empty segment, trailing `.`/`..`, or climbing above the root. Checked before and after one round of percent-decoding.
 - **Size caps.** `DEFAULT_MAX_READ_BYTES` = 64 MiB (`local.ts`, checked before and after the read). `MAX_RULES_BYTES` = 256 KiB per ignore file (`ignore.ts`). `MAX_REPO_CONFIG_BYTES` = 256 KiB for `.gamegrid/naming.json` (`projectConfig.ts`). `APP_LOG_MAX_BYTES` = 1 MiB tail (`appLog.ts`). Cache key `MAX_KEY_LENGTH` = 240 (`cacheStore.ts`). `gitFs` `readSmall()` reads at most 4096 bytes for a `.git` pointer file.
@@ -67,7 +67,7 @@ Some callers import submodules directly instead of `index.ts` (for example `@/st
 ## Known gaps
 
 - The boundary script checks only fs module names. It does not check `chokidar`, `fdir` or `@parcel/watcher`, which `docs/areas/file-io.md` rule 1 lists, and it matches one line at a time, so an import whose module string sits on the line after `from` is not caught (read from the script, not tested). There is no ESLint `no-restricted-imports` rule (`eslint.config.mjs` has none), although file-io.md §8 planned one.
-- Unreadable folders: their contents get no record, and files already indexed under them are left as they were (see [indexer.md](indexer.md)).
+- Unreadable folders: their contents get no new record and files already indexed under them are left intact (not marked missing), while `reconcileRoot()` reports `unreadableTotal` and `unreadableFolders` to `/sources` (see [indexer.md](indexer.md)).
 - `list()` stats entries one at a time. The bounded concurrency in file-io.md §3 (about 32 local, 4 network) is not built.
 - Differences from `docs/areas/file-io.md` (a pre-code design):
   - `RelPath` is not NFC-normalised; only `identityKey` is.

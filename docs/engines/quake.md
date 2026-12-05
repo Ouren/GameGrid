@@ -1,6 +1,8 @@
 # Quake family and TrenchBroom: format guide and implementation proposal
 
-Owner: Quake Czar session. Status: **design only, no code**. Written 2026-11-24.
+> **Status (2026-12-05): built in 1.0.** For the as-built code map see [../architecture/engine.md](../architecture/engine.md), [../architecture/analysis.md](../architecture/analysis.md), [../architecture/preview.md](../architecture/preview.md), and §6 below. The text below preserves the original 2026-11-24 format guide and design.
+
+Owner: Quake Czar session. Written 2026-11-24.
 Audience: lead, Rendering (viewer and fly camera), File IO (`FileAccess`), Bug Fixing (fixtures, fuzz).
 
 **Trust tags.** **[doc]** = stated by a public prose source (§7.5). **[calc]** = our own arithmetic or geometry. **[repo]** = checked in this repo. **[design]** = our choice. **[UNVERIFIED]** = memory, inference, a search snippet or conflicting sources; confirm before relying on it (§10). Web pages were read through a summarising fetch tool, so check exact literals against real files. Untagged layouts in §1 are [doc].

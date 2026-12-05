@@ -1,6 +1,6 @@
 # Data model
 
-The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit 09c9c73 (2026-12-05).
+The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit 312324d (2026-12-05).
 
 What each entity means to a user is in [../agents/concepts.md](../agents/concepts.md) and [../context.md §4](../context.md#4-data-model-outline). This page covers how they are stored and guarded.
 
@@ -16,7 +16,7 @@ What each entity means to a user is in [../agents/concepts.md](../agents/concept
 | `src/collections/Model.ts` | `folder-sources`, `assets`, `versions`, `tasks`, `notes`, `field-definitions`, `tags`, `tag-assignments`, `tag-overrides` | Payload; hooks call `src/model/*` and `src/tasks/hooks` |
 | `src/collections/Review.ts` | `version-reviews`, `publishes` | Written by `src/model/review.ts`, `publish.ts` |
 | `src/collections/TaskCollections.ts` | `milestones`, `task-labels`, `task-events`, plus `assignTaskRef` | Payload; rules in `src/tasks` |
-| `src/collections/TaskSync.ts` | `task-connections`, `remote-items`, `task-links`, plus the `taskSyncCascades` schema hook | Written by `src/tasks` |
+| `src/collections/TaskSync.ts` | `task-connections`, `remote-items`, `task-links`, `task-link-comments`, plus the `taskSyncCascades` schema hook | Written by `src/tasks` |
 | `src/collections/Profiles.ts` | `profiles` (see [prefs-and-profiles.md](prefs-and-profiles.md)) | Payload, `src/profiles` |
 | `src/collections/Users.ts` | `users`, Payload's built-in auth collection for the admin panel | Payload admin |
 | `src/audits/collections.ts` | `audit-runs`, `audit-run-chunks`, `audit-waivers` (outside this segment; listed for completeness) | `src/audits` |
@@ -49,7 +49,7 @@ Access is one of two patterns. **Open**: read, create, update and delete all ret
 | `publishes` | read-only | `beforeDelete` always refuses |
 | `milestones`, `task-labels` | open | `milestoneHooks`/`labelHooks`; a hidden key column (`nameKeyOf`) with a unique `(project, key)` index makes names unique per project regardless of case |
 | `task-events` | read-only | Hooks refuse update and delete on the local API too; `task` is a plain number (the task ref) so the log outlives the task |
-| `task-connections`, `remote-items`, `task-links` | read-only | No token stored; `task-connections` carries `mode`, `pendingCreates`, `pendingSends` (persisted offline resend queue), and widen-only `instanceUrl`/`providerConfig`; `remote-items` carries `bodyTruncated`, `remoteKey`, and `pullStateCache`; `taskSyncCascades` makes five foreign keys `ON DELETE CASCADE` and stops start-up if one is missing |
+| `task-connections`, `remote-items`, `task-links`, `task-link-comments` | read-only | No token stored; `task-connections` carries `mode`, `pendingCreates`, `pendingSends` (persisted offline resend queue), `cursor` (including `commentsEtag`/`commentsSince`), and widen-only `instanceUrl`/`providerConfig`; `remote-items` carries `bodyTruncated`, `remoteKey`, `pullStateCache`, `events` (read-only issue history, max 200) and `eventsEtag`; `task-link-comments` pairs `notes` (`ON DELETE SET NULL`, so `deleteOnGithub` survives local deletion) with `task-links` (`ON DELETE CASCADE`), unique on `(link, note)` and `(link, remoteId)`; `taskSyncCascades` makes six foreign keys `ON DELETE CASCADE` and stops start-up if one is missing |
 | `profiles` | open | See [prefs-and-profiles.md](prefs-and-profiles.md) |
 | `users` | Payload default | `auth: true`, no extra fields |
 
@@ -71,14 +71,15 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 - Kept in `src/migrations/`, named `YYYYMMDD_HHMMSS_<name>.ts`. Generated ones have a matching `.json` drizzle snapshot. Hand-written SQL migrations have none (e.g. `20261125_050000_source_project_backfill`, `20261125_070000_task_assignees_from_owner`, `20261125_080000_task_search`, `20261126_012300_commit_refs_ggt`, and the 1.1–1.2 widen/index migrations below).
 - `push: false`: dev, tests and the packaged app all build the schema from the same migrations. A new one is made with `npm run payload -- migrate:create <name>` (comment in `payload.config.ts`) and must be added to `src/migrations/index.ts`.
 - They run in order at every start, in `onInit`, after `reportFailedCommits()`, so a failed COMMIT stops the run instead of logging "Migrated".
-- All 38 migrations in `src/migrations/index.ts`:
+- All 39 migrations in `src/migrations/index.ts`:
   - **1–25 (1.0):** `initial`, `files`, `model`, `analysis`, `git_profiles`, `review_publish`, `notes_author`, `field_definitions_order`, `file_events_history`, `audits`, `audit_run_stale`, `files_naming_columns`, `audit_runs_status_index`, `audit_run_chunks`, `source_project_backfill`, `tasks_t1`, `task_ref`, `task_assignees_from_owner`, `task_search`, `tasks_t2`, `commit_refs_ggt`, `task_links_item_unique`, `task_links_error_kind`, `remote_items_body_doc`, `git_scan_failure`.
   - **26–34 (1.1):** `20261201_065907_git_linked_repo_key`, `20261201_120000_two_way_sync`, `20261202_054737_hybrid_tasks`, `20261202_150000_task_steps`, `20261202_160000_milestone_remote`, `20261202_230000_profiles_deleted`, `20261203_002759_clip_links`, `20261203_120000_file_references`, `20261203_190710_last_version_number`.
-  - **35–38 (1.2):**
+  - **35–39 (1.2):**
     - `20261204_140000_perf_indexes`: composite and lookup indexes `file_metadata_analyzer_idx` (`file_metadata(analyzer)`), `file_metadata_thumbnail_key_idx` (`file_metadata(thumbnail_key)`), `sourceId_status_class_idx` (`files(source_id, status, class)`), and `status_class_ext_idx` (`files(status, class, ext)`).
     - `20261204_150000_tracker_seam`: widen-only columns `task_connections.instance_url`, `task_connections.provider_config`, `remote_items.remote_key`, `git_repos.remote_provider`, and `git_repos.instance_url`.
     - `20261205_040000_project_default_tracker`: `projects.default_connection` and `projects.default_repo` for online-first task creation.
     - `20261205_150000_github_depth`: `task_connections.pending_sends` (persisted offline resend queue, default `'[]'`) and `remote_items.pull_state_cache` (conditional PR status/review/check-runs cache).
+    - `20261205_220000_github_comments_history`: generated migration creating `task_link_comments` (with `ON DELETE CASCADE` on `link_id` and `ON DELETE SET NULL` on `note_id`) and adding `remote_items.events` and `remote_items.events_etag`.
 
 ## Invariants and limits
 

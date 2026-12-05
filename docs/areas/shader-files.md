@@ -1,6 +1,6 @@
 # Area: Shader Files
 
-> **Status (2026-11-30): partly built.** Shader files are code files: they are hashed, never parsed or served (`src/lib/codeFiles.ts`, see [docs/architecture/database.md](../architecture/database.md)). The Godot analyzer reads `ext_resource` references ([docs/architecture/analysis.md](../architecture/analysis.md)). The material and shader links, the "Uses materials" and "Used by" lists and the Shaders and Materials filters described below are not built.
+> **Status (2026-12-05): built in 1.0–1.2.** Compiled and language shader source files (`.glsl`, `.hlsl`, `.usf`, `.shader`, …) remain code files: hashed only, never parsed or served (`src/lib/codeFiles.ts`, [docs/architecture/database.md](../architecture/database.md)). In 1.1–1.2, `Uses` / `Used by` cross-file links shipped via `file-references` ([docs/architecture/references.md](../architecture/references.md)), and on 2026-12-04 the owner carved out Godot 4 `.gdshader`/`.gdshaderinc` visual shader assets and `.tres`/`.material` materials for clean-room analysis and live WebGL2 preview ([docs/engines/godot.md](../engines/godot.md), [docs/architecture/preview.md](../architecture/preview.md)). This page is the original pre-1.0 design; where they differ, the code and architecture pages win.
 
 Status: draft plan, no code. Owner decision needed (see "Scope decision for the owner").
 

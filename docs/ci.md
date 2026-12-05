@@ -52,10 +52,10 @@ The e2e specs are grouped by part of the product, in `tests/e2e/areas.json`. A s
 
 | Suite | What it covers | Specs |
 |---|---|---|
-| `files` | browse, overview, real samples, naming and audits | browse-extras, naming-audits, overview-counts, samples |
-| `viewer` | viewer and 3D | preview, quake-analyzers, quake-palette, quake-viewer, render-idle, render-idle-a, render-idle-b, viewport |
+| `files` | browse, overview, real samples, engine files, Godot links, naming and audits | back-to-files, browse-extras, engine-files, godot-links, naming-audits, overview-counts, samples |
+| `viewer` | viewer, audio, Godot material/scene/shader and 3D | audio, godot-material-shader, preview, quake-analyzers, quake-palette, quake-viewer, render-idle, render-idle-a, render-idle-b, viewport, viewport-reset |
 | `shell` | layout and shell | layout, shell-keys, ux |
-| `tasks` | tasks, review, repositories and GitHub | git, git-root, github-signin, review, tasks-github, tasks-t1 |
+| `tasks` | tasks, review, repositories and GitHub | git, git-root, github-signin, github-write, github-hybrid, review, tasks-github, tasks-t1 |
 | `settings` | settings and notices | quake-palette, third-party-notices |
 | `smoke` | flows across the product, for wide changes | top5, v1-complete |
 
@@ -74,8 +74,7 @@ names would select every spec for as long as it exists. The local gate, even for
 name it. Give it a rule in the same commit, or `"specs": ["*"]` to say on purpose that it needs them all. Docs, tests,
 scripts and files outside `src/` are not held to this.
 
-Every file in `src/collections/` has an area. A schema change comes with a migration, which runs everything, so those
-areas are for hooks, access and validation.
+Every file in `src/collections/` has an area. Schema changes also come with a migration (which selects the schema/migration unit tests, a package and `v1-complete`), while collection areas select the suites for hooks, access and validation.
 
 The packaged smoke test is not a suite: it runs whenever a package is needed.
 
@@ -135,7 +134,7 @@ old place. Stopping a waiting job gives up its place.
 The order holds only between copies of the script that queue. A worktree on an older copy takes a free lock whenever it
 sees one, so bring each worktree up to date.
 
-A full local gate on commit `91b4624` took **858 s (about 14 minutes)** on the development PC (16 threads):
+A full local gate on commit `312324d` took **829.8 s (about 14 minutes)** on the development PC (up to 8 unit workers, 4 parallel e2e workers; 297 unit files / 6,075 tests, 209 parallel + 97 one-at-a-time e2e tests). Earlier on commit `91b4624` (at 2 parallel e2e workers), the step breakdown was **858 s**:
 
 | Step | Seconds |
 |---|---|

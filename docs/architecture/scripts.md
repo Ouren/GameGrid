@@ -1,6 +1,6 @@
 # Scripts (`scripts/`)
 
-The Node scripts that build, check, package and gate GameGrid. They are plain `.mjs` files run by npm scripts in `package.json` and by `.github/workflows/build.yml`. Checked against the code at commit 6ddfdc1 (2026-12-05).
+The Node scripts that build, check, package and gate GameGrid. They are plain `.mjs` files run by npm scripts in `package.json` and by `.github/workflows/build.yml`. Checked against the code at commit 312324d (2026-12-05).
 
 How the gate selects tests is in [CI](../ci.md); what the installer does is in [Windows installer](../installer.md). This page maps the files and does not repeat those.
 

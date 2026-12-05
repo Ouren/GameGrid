@@ -8,7 +8,7 @@ Client-safe tracker metadata lives in `src/tasks/providers/tracker.ts`, live reg
 
 **`TrackerDescriptor` & `TrackerCapabilities` (`tracker.ts`).** Pure, browser-safe description of a tracker (`BUILT_IN_DESCRIPTORS` ships descriptors for `github`, `gitlab`, `forgejo`, and `gitea`, with `fallbackDescriptor()` for unknown kinds):
 - Nouns (`itemNoun`, `containerNoun`, `changeRequestNoun`), `defaultBaseUrl`, `parseRef(input, containers, baseUrl)` -> `RemoteRef` (`{ container, key, number? }`), `itemUrl()`, and `containerUrl()`.
-- `capabilities`: `customFields`, `milestones`, `labels` (`'none' | 'apply' | 'manage'`), `assignees`, `comments`, `pullRequests`, `stepStatus`, `selfHosted`, and `maxBody` (`MIRROR_BODY_MAX` = 65,536 for GitHub/Forgejo/Gitea, 1,000,000 for GitLab).
+- `capabilities`: `customFields`, `milestones`, `labels` (`'none' | 'apply' | 'manage'`), `assignees`, `comments` (`true` on `githubDescriptor`), `pullRequests`, `stepStatus`, `selfHosted`, and `maxBody` (`MIRROR_BODY_MAX` = 65,536 for GitHub/Forgejo/Gitea, 1,000,000 for GitLab).
 
 **`TaskProvider`: reads (`types.ts`).** It turns the tracker into `RemoteItemData` and never touches the database.
 - `id` (`TrackerKind`) and optional `describe()` -> `TrackerDescriptor`.
@@ -17,6 +17,7 @@ Client-safe tracker metadata lives in `src/tasks/providers/tracker.ts`, live reg
 - `listRepos`, `resolveRepo`: the containers the account can reach, and renames.
 - Optional, for people and avatars: `people`, `me`, `avatar` (re-encoded server-side to cached 44 px WebP, never fetched with a token).
 - Optional, for writes and metadata: `repoInfo` (visibility and push access), `assignees`, `appCanWriteIssues`, `milestones` and `milestoneList`, `labels` (ETag-cached repository labels with hex colours), and `pullState` (PR lifecycle `open|draft|merged|closed`, review state `none|approved|changes|pending`, and check-runs `none|pass|fail|running`, returning `{ unavailable: true }` or `{ waitingUntil }` without throwing).
+- Optional, for issue comments and history (`capabilities.comments`): `comments(accountId, repo, cursor)` (repo-wide incremental feed with `commentsEtag`/`commentsSince`), `issueComments(accountId, repo, number)` (per-issue backfill on link), `comment(accountId, repo, commentId)` (single-comment read returning `{ notFound: true }` on 404/410), and `history(accountId, repo, number, etag?)` (read-only issue events, capped at newest 200).
 - Optional, for custom fields: `issueFieldDefs` (the tracker's field definitions: id, name, type, options) and `issueFieldValues` (one item's values). Without them, priority, dates, effort, the asset name and version fields stay local.
 
 **`TaskWriter`: writes.** A linked task's fields are edited locally and synced by state ([github-hybrid-tasks.md](github-hybrid-tasks.md)); the writer only sends what the person pressed Send for. Every write is one call that waits for the person's confirmation and answers one of four outcomes:
@@ -28,6 +29,7 @@ Client-safe tracker metadata lives in `src/tasks/providers/tracker.ts`, live reg
 Its methods:
 - `send(target, changes, raw)`: every unsent change of one item, in one confirmation (`TrackerChanges`: title, description, state, a milestone the tracker has, labels and assignees to add and remove, custom field values).
 - `create(target, fields)`: a new item from a task (title, description, assignees, labels, custom field values). A create answers `saved` with the new item's number.
+- Optional, for opted-in comments (`capabilities.comments`): `createComment(target, body)`, `updateComment(target, commentId, body, expected)`, and `deleteComment(target, commentId, expected)` (up to 10 comment writes per Send, each confirmed in main's window).
 - `customFields`: whether `send` and `create` may carry custom field values. Off until the tracker's writes of them are proven; the fields are then held, never sent by surprise.
 - `requestGrant(accountId, containerIds)`, `revoke(accountId, containerId?)`, and `grants(accountId)`: the person's permission to write, given and queried in main.
 - `issueUrl(container, number?)`: a link to an item, or to the container's list of items (shown when a create may already exist).

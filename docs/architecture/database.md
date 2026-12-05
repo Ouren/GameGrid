@@ -1,8 +1,8 @@
 # Database layer
 
-How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code at commit 6ddfdc1 (2026-12-05).
+How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code at commit 312324d (2026-12-05).
 
-The collections and the 38 schema/index migrations (`src/migrations/index.ts`, including the 1.2 hot-path indexes in `20261204_140000_perf_indexes` and schema widenings `20261204_150000_tracker_seam`, `20261205_040000_project_default_tracker`, `20261205_150000_github_depth`) are in [data-model.md](data-model.md).
+The collections and the 39 schema/index migrations (`src/migrations/index.ts`, including the 1.2 hot-path indexes in `20261204_140000_perf_indexes`, schema widenings `20261204_150000_tracker_seam`, `20261205_040000_project_default_tracker`, `20261205_150000_github_depth`, and `20261205_220000_github_comments_history`) are in [data-model.md](data-model.md).
 
 ## Main files and entry points
 

@@ -1,6 +1,6 @@
 # Local tasks (T1)
 
-Local producer tasks: the rules behind `tasks`, `milestones`, `task-labels` and the `task-events` change log, the task filter and its SQL query (including single-join tracker sync badges), the board move, bidirectional file↔task linking, online-first defaults, review-to-task, and the safe Markdown pipeline that turns remote issue text into a task description. Everything here works with no network and no tracker. Checked against the code at commit 6ddfdc1 (2026-12-05).
+Local producer tasks: the rules behind `tasks`, `milestones`, `task-labels`, threaded task `notes` and the `task-events` change log, the task filter and its SQL query (including single-join tracker sync badges), the board move, bidirectional file↔task linking, online-first defaults, review-to-task, and the safe Markdown pipeline that turns remote issue and comment text into ProseMirror documents. Everything here works with no network and no tracker. Checked against the code at commit 312324d (2026-12-05).
 
 GitHub issue sync (T2) builds on this and is described in [task-sync.md](task-sync.md).
 
@@ -35,7 +35,7 @@ GitHub issue sync (T2) builds on this and is described in [task-sync.md](task-sy
 3. `customFieldsHook('tasks')` runs next, then `TaskCollections.ts` `assignTaskRef()` (beforeChange) gives a new task its `ref` from the `counters` row `task-ref` with one `INSERT ... ON CONFLICT ... RETURNING`, inside the create's transaction. On update, any `ref` sent is replaced by the old one.
 4. `tasksAfterChange()` writes `task-events` rows via `events.ts` `writeTaskEvents()`: one `create` row, or one row per changed field from `diffTask()`. `description` and `customFields` are logged as edited with no content, except when the sync sets `ggKeepOld` (linking replaces local text): then `keptDescription()` keeps the old document, capped. Rows record the task's `ref`, a title snapshot, the profile from `profileOf()` (server context first, else the profile cookie) and `source` (`github` when `ggSource` is set, else `local`).
 
-**Deleting a task.** `tasksBeforeDelete()` sets `req.context.ggTaskDelete`, tombstones the task's notes and their replies (`deleted: true`; `src/model/notes.ts` lets only this context do it), restores the context, then deletes the task's `task-links` row if the collection exists. `tasksAfterDelete()` writes the `delete` row.
+**Deleting a task.** `tasksBeforeDelete()` sets `req.context.ggTaskDelete`, tombstones the task's notes and their replies (`deleted: true`; `src/model/notes.ts` lets only this context do it), restores the context, then deletes the task's `task-links` row if the collection exists (which cascades `task-link-comments`). `tasksAfterDelete()` writes the `delete` row.
 
 **Listing tasks.** `GET /runtime/tasks/query` (`http.ts` `handleQueryTasks()`) checks `project` (an id, or `all` for every project: My tasks), parses `filter` with `parseTaskFilter()`, checks `sort`, `group`, `limit` (1 to `MAX_QUERY_LIMIT`) and the cursor, then calls `query.ts` `queryTasks()`:
 1. `compileTaskFilter()` turns the clause group into one SQL predicate over `tasks t`. Text "contains" uses an escaped `LIKE`; for 3+ characters the `tasks_fts` trigram table pre-filters first and the `LIKE` decides.

@@ -1,6 +1,6 @@
-# Comments and issue history (1.2 design)
+# Comments and issue history (1.2)
 
-> **Status: owner's decision of 2026-12-02; design only, for 1.2, not in 1.1 (1.1 comes first).** The owner read a summary on 2026-12-02 and agreed to sync at all, to opting in per comment, to the delete rule, to others' comments being read-only and to the mention list in the window. Points marked *proposed* were not put to the owner. It builds on [github-hybrid-tasks.md](github-hybrid-tasks.md): edits are local until **Send**, one confirmation in main's window, sync by state. GitHub API details here are to be checked against its docs before building.
+> **Status: built on `main` at commit `312324d` (2026-12-05) for two-way issue comments and read-only issue history; milestone writes (§ "Milestones: the write side") remain design-only for Wave 5B.** All four open points in § "Decided, and proposed" were decided by the owner on 2026-12-02 and 2026-12-03. For as-built code details (`src/tasks/sync/comments.ts`, `task-link-comments`, `MAX_COMMENTS_PER_SEND = 10`, `MAX_ISSUE_HISTORY_EVENTS = 200`, `comment.{create,update,delete}`), see [../architecture/task-sync.md](../architecture/task-sync.md) and [../architecture/desktop.md](../architecture/desktop.md). It builds on [github-hybrid-tasks.md](github-hybrid-tasks.md): edits are local until **Send**, confirmed in main's window, synced by state.
 
 **The decision:** comments on a linked task and its issue sync both ways, sent with the same Send and confirmation. GitHub's issue history is shown in the task's change log, read only. GameGrid's own log is never posted.
 
@@ -46,7 +46,7 @@ An unsent comment is task state, like an unsent field: kept locally, counted on 
 
 The issue's events (labels, assignments, closes, renames and so on) are shown in the task's change log, marked with the tracker and its actor's login. Read only, never mixed into GameGrid's own rows, never restorable, never posted. Read in the background with a page cap and a per-issue limit (*proposed:* the newest 200), kept on the mirror and dropped with an unlink. A change GameGrid itself sent shows once.
 
-## Milestones: the write side (1.2)
+## Milestones: the write side (1.2, design only — Wave 5B)
 
 Reading milestones is 1.1 ([github-hybrid-tasks.md](github-hybrid-tasks.md), 1a). In 1.2, a milestone's unsent fields, and a new one, go to GitHub **only when the person sends them**, in main's window, one milestone per confirmation line.
 
@@ -61,9 +61,9 @@ Reading milestones is 1.1 ([github-hybrid-tasks.md](github-hybrid-tasks.md), 1a)
 
 Optional on the provider: `comments(since)`, `comment(id)`, `history`. Optional on the writer: create, edit and delete a comment. A tracker without them shows no comment sync. The shared layer names no tracker. Reads go through main's broker, so its route list gains one history route.
 
-## Decided, and proposed
+## Decided (owner, 2026-12-02 and 2026-12-03)
 
-1. Decided (owner, 2026-12-02): opt in per comment.
-2. Decided (owner, 2026-12-02): a delete asks first. Deleting on GitHub too is allowed when chosen, and never happens by itself.
-3. *Proposed:* history shows the newest 200 events per issue.
-4. *Proposed:* comments on pull requests are left out.
+1. Decided (owner, 2026-12-02): opt in per comment (`Comment on <tracker>`).
+2. Decided (owner, 2026-12-02): a delete asks first (`Delete here only` vs `Delete here and on <tracker> at next Send`). Deleting on GitHub too is allowed when chosen, and never happens by itself.
+3. Decided (owner, 2026-12-03): issue history shows at most the newest 200 events per issue (`MAX_ISSUE_HISTORY_EVENTS = 200`), read-only, cleared on unlink.
+4. Decided (owner, 2026-12-03): comments on pull requests are left out (issues only).

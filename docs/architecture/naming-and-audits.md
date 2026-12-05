@@ -1,6 +1,6 @@
 # Naming schemas and audits
 
-Naming checks every indexed file name against a project's rules; audits answer questions about a project (naming, portability, duplicates, large files, missing references, possibly unused files, and stale exports) from the index. **Both are read-only on user folders: they only report and suggest. Nothing is renamed, moved, written or deleted, and a suggestion is text for the user to copy.** Checked against the code at commit 6ddfdc1 (2026-12-05).
+Naming checks every indexed file name against a project's rules; audits answer questions about a project (naming, portability, duplicates, large files, missing references, possibly unused files, and stale exports) from the index. **Both are read-only on user folders: they only report and suggest. Nothing is renamed, moved, written or deleted, and a suggestion is text for the user to copy.** Checked against the code at commit 312324d (2026-12-05).
 
 The one file read from a user folder is `.gamegrid/naming.json`. Everything else comes from the index in SQLite. Results are written only to GameGrid's own database.
 

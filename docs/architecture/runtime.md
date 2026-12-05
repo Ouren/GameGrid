@@ -1,6 +1,6 @@
 # Runtime (`src/runtime/`)
 
-The in-process runtime: one indexer per folder source, the state the UI reads about them, the event bus that pushes changes to open pages over server-sent events (SSE), and the handlers that serve file bytes, decoded images, thumbnails and posters. Checked against the code at commit 09c9c73 (2026-12-05).
+The in-process runtime: one indexer per folder source, the state the UI reads about them, the event bus that pushes changes to open pages over server-sent events (SSE), and the handlers that serve file bytes, decoded images, thumbnails and posters. Checked against the code at commit 312324d (2026-12-05).
 
 ## Main files and entry points
 

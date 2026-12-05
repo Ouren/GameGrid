@@ -1,5 +1,7 @@
 # ShotGrid / Flow Production Tracking: feature gap list (Part 1)
 
+> **Status (2026-12-05): historical pre-1.0 research (written 2026-11-24).** Do **not** read the `GameGrid status` column below as current: proposals 1–8 in Part 4 (version review status, stacked filters, saved views, published outputs, group-by, open/reveal, Markdown review summary export, conditional highlights), plus tasks, milestones, naming/audits, engine viewers and two-way GitHub issue & comment sync, shipped across 1.0–1.2. For what GameGrid currently ships, see [../status.md](../status.md) and [../architecture/README.md](../architecture/README.md).
+
 Clean-room research for GameGrid v1. Public sources only (Autodesk help pages, tutorials, release notes, and product pages). Everything is paraphrased in our own words. No ShotGrid or Toolkit code, UI layout, icons, names or images are reused. "ShotGrid" is named only as the reference point.
 
 GameGrid v1 baseline assumed: single user, local folders, no cloud, no login, no code-file parsing, notes threaded only.

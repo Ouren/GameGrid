@@ -1,5 +1,7 @@
 # Unreal Engine 5 asset formats: reviewer's reference
 
+> **Status (2026-12-05): built in 1.0–1.2 (`unreal` v3, `unreal-project` v1, UE 5.0–5.7).** See §13 (as-built notes) at the bottom of this page and [../architecture/engine.md](../architecture/engine.md), [../architecture/analysis.md](../architecture/analysis.md), [../architecture/engine-files.md](../architecture/engine-files.md), and [../architecture/preview.md](../architecture/preview.md). Sections 1–12 preserve the original pre-1.0 reference notes.
+
 Owner: the Unreal specialist session (advises and reviews). The Materials session writes `src/engine/unreal/*.ts`.
 Contract: `docs/contracts/step-6-engine.md` §4. Scope: `docs/areas/engine-file-types.md`.
 
