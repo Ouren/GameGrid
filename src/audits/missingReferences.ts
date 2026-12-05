@@ -26,6 +26,7 @@ export const missingReferencesAudit: Audit<Record<string, never>> = {
           severity: 'warning',
           code: 'missing-reference',
           message: `missing ${row.kind} reference: ${target}`,
+          suggestion: 'Restore the missing file or update the reference in the source asset.',
           data: {
             kind: row.kind,
             targetPath: row.targetPath,

@@ -39,7 +39,7 @@ export function underScriptEngine(files: readonly Pick<AuditFile, 'sourceId' | '
 export const possiblyUnusedAudit: Audit<Record<string, never>> = {
   id: 'possibly-unused',
   title: 'Possibly unused',
-  question: 'Which files are not referenced by any indexed file?',
+  question: 'Which files have no indexed references? (Godot, Unity, GameMaker and Unreal folders are skipped because scripts are never read.)',
   cheap: false,
   params: z.strictObject({}),
   async *run(ctx) {
@@ -58,6 +58,7 @@ export const possiblyUnusedAudit: Audit<Record<string, never>> = {
         severity: 'info',
         code: 'possibly-unused',
         message: 'not referenced by any indexed file',
+        suggestion: 'Check whether it is still needed, or waive if loaded at runtime.',
       }
     }
   },

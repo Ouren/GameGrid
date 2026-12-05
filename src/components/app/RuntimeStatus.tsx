@@ -123,7 +123,8 @@ export function RuntimeStatus({ sourceId, beside }: { sourceId: string; /** Show
         </Text>
       ) : null}
       {unreadableTotal > 0 ? (
-        <Text size="xs" c="orange" mt={4} data-testid="unreadable-folders" role="status" aria-live="polite">
+        <Text size="xs" mt={4} style={{ color: 'var(--gg-warn)', overflowWrap: 'anywhere' }} data-testid="unreadable-folders" role="status" aria-live="polite">
+          <span aria-hidden="true">▲ </span>
           {unreadableTotal === 1 ? "1 folder couldn't be read" : `${unreadableTotal} folders couldn't be read`}
           {unreadableFolders.length ? `: ${unreadableFolders.join(', ')}` : ''}
           {unreadableExtra > 0 ? ` (and ${unreadableExtra} more)` : ''}
