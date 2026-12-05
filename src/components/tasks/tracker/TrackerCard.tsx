@@ -10,7 +10,7 @@ import type { TaskRowSync, TaskSyncBadgeState } from '@/components/app/taskQuery
 import { apiSend } from '@/components/app/taskApi'
 import { describeTracker } from '@/tasks/providers/tracker'
 
-import { changeLine, commitLine, issueRef, syncStateText, type LinkPreview, type TaskConnection, type TaskGithubData } from '../github/githubTasksView'
+import { changeLine, commitLine, issueRef, syncStateText, type LinkPreview, type TaskConnection, type TaskGithubData, type TaskPullView } from '../github/githubTasksView'
 import { escapeCancels, useReturnFocus } from '../github/useReturnFocus'
 import { CreatedNotLinked, MayExist } from '../github/writeParts'
 import { SyncBadge } from '../sync/SyncBadge'
@@ -20,6 +20,89 @@ import { useTaskSync } from '../sync/TaskSync'
 type Named = { id: number; name: string }
 
 const capFirst = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
+
+type ChipTone = 'ok' | 'warn' | 'bad' | 'muted' | 'info'
+
+const CHIP_STYLES: Record<ChipTone, { borderColor: string; background: string; color: string }> = {
+  ok: { borderColor: 'var(--mantine-color-default-border)', background: 'var(--gg-ok-bg)', color: 'var(--gg-ok)' },
+  warn: { borderColor: 'var(--gg-warn-bd)', background: 'var(--gg-warn-bg)', color: 'var(--gg-warn)' },
+  bad: { borderColor: 'var(--gg-bad-bd)', background: 'var(--gg-bad-bg)', color: 'var(--gg-bad)' },
+  info: { borderColor: 'var(--mantine-color-default-border)', background: 'var(--gg-tint)', color: 'var(--mantine-color-text)' },
+  muted: { borderColor: 'var(--mantine-color-default-border)', background: 'transparent', color: 'var(--mantine-color-dimmed)' },
+}
+
+function PrChip({ tone, glyph, label, testId }: { tone: ChipTone; glyph: string; label: string; testId: string }) {
+  const st = CHIP_STYLES[tone]
+  return (
+    <span
+      data-testid={testId}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        padding: '0 6px',
+        border: `1px solid ${st.borderColor}`,
+        borderRadius: 999,
+        fontSize: 11,
+        fontWeight: 600,
+        lineHeight: '16px',
+        whiteSpace: 'nowrap',
+        background: st.background,
+        color: st.color,
+      }}
+    >
+      <span aria-hidden="true">{glyph}</span>
+      <span>{label}</span>
+    </span>
+  )
+}
+
+function pullStateChip(state: string): { tone: ChipTone; glyph: string; label: string } {
+  switch (state) {
+    case 'merged':
+      return { tone: 'ok', glyph: '✓', label: 'Merged' }
+    case 'open':
+      return { tone: 'info', glyph: '○', label: 'Open' }
+    case 'draft':
+      return { tone: 'muted', glyph: '◌', label: 'Draft' }
+    case 'closed':
+      return { tone: 'muted', glyph: '⊘', label: 'Closed' }
+    default:
+      return { tone: 'muted', glyph: '○', label: capFirst(state || 'Open') }
+  }
+}
+
+function pullReviewChip(review: TaskPullView['review']): { tone: ChipTone; glyph: string; label: string } | null {
+  switch (review) {
+    case 'approved':
+      return { tone: 'ok', glyph: '✓', label: 'Approved' }
+    case 'changes':
+      return { tone: 'warn', glyph: '!', label: 'Changes requested' }
+    case 'pending':
+      return { tone: 'muted', glyph: '◑', label: 'Review pending' }
+    default:
+      return null
+  }
+}
+
+function pullChecksChip(checks: TaskPullView['checks']): { tone: ChipTone; glyph: string; label: string } | null {
+  switch (checks) {
+    case 'pass':
+      return { tone: 'ok', glyph: '✓', label: 'Checks passing' }
+    case 'fail':
+      return { tone: 'bad', glyph: '✕', label: 'Checks failing' }
+    case 'running':
+      return { tone: 'info', glyph: '◌', label: 'Checks running' }
+    default:
+      return null
+  }
+}
+
+function formatWaitingTime(iso: string): string {
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return iso
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
 
 /** A link to an external tracker: always the system browser, never inside the app. */
 function Outside({ href, children, testId }: { href: string; children: React.ReactNode; testId?: string }) {
@@ -149,11 +232,13 @@ function LinkedDetails({
   data,
   taskId,
   trackerName,
+  showPulls,
   onChanged,
 }: {
   data: TaskGithubData
   taskId: number
   trackerName: string
+  showPulls: boolean
   onChanged: () => void
 }) {
   const [confirming, setConfirming] = useState(false)
@@ -177,19 +262,43 @@ function LinkedDetails({
           Will close: {data.willClose.join(', ')}
         </Text>
       ) : null}
-      {data.pulls.length ? (
+      {showPulls && data.pulls.length ? (
         <div>
           <Text size="sm" fw={500}>
-            Pull requests that mention it
+            Pull requests
           </Text>
-          <ul style={{ margin: 0, paddingLeft: 18 }} data-testid="tgh-pulls">
-            {data.pulls.map((p) => (
-              <li key={`${p.repo}#${p.number}`}>
-                <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
-                  <Outside href={p.url}>{issueRef(p.repo, p.number)}</Outside> {p.title} ({p.state}){p.closes ? ', will close it' : ''}
-                </Text>
-              </li>
-            ))}
+          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }} data-testid="tgh-pulls">
+            {data.pulls.map((p) => {
+              if (p.unavailable) {
+                return (
+                  <li key={`${p.repo}#${p.number}`} data-testid="tgh-pull-row" style={{ marginBottom: 4 }}>
+                    <Group gap={6} wrap="wrap" align="center">
+                      <Text size="sm" span style={{ overflowWrap: 'anywhere' }}>
+                        <Outside href="">{issueRef(p.repo, p.number)}</Outside>
+                        {p.title ? ` ${p.title}` : ''}
+                      </Text>
+                      <PrChip tone="muted" glyph="✕" label="Not available" testId="tgh-pull-unavailable" />
+                    </Group>
+                  </li>
+                )
+              }
+              const st = pullStateChip(p.state)
+              const rev = pullReviewChip(p.review)
+              const chk = pullChecksChip(p.checks)
+              return (
+                <li key={`${p.repo}#${p.number}`} data-testid="tgh-pull-row" style={{ marginBottom: 4 }}>
+                  <Group gap={6} wrap="wrap" align="center">
+                    <Text size="sm" span style={{ overflowWrap: 'anywhere' }}>
+                      <Outside href={p.url}>{issueRef(p.repo, p.number)}</Outside> {p.title}
+                      {p.closes ? ', will close it' : ''}
+                    </Text>
+                    <PrChip tone={st.tone} glyph={st.glyph} label={st.label} testId="tgh-pull-state" />
+                    {rev ? <PrChip tone={rev.tone} glyph={rev.glyph} label={rev.label} testId="tgh-pull-review" /> : null}
+                    {chk ? <PrChip tone={chk.tone} glyph={chk.glyph} label={chk.label} testId="tgh-pull-checks" /> : null}
+                  </Group>
+                </li>
+              )
+            })}
           </ul>
         </div>
       ) : null}
@@ -314,10 +423,13 @@ export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Na
             ref: item ? `#${item.number}` : syncView?.tracker?.label ?? '',
             state: badgeState,
             url: item?.url || syncView?.tracker?.url || '',
+            ...(badgeState === 'unsent' && syncView?.queuedResend ? { queuedResend: true } : {}),
           }
         : null
     const rawState = syncStateText(link, item ?? null)
     const stateText = trackerKind === 'github' ? rawState.text : rawState.text.replaceAll('GitHub', trackerName)
+    const waitingUntil = data.waitingUntil ?? syncView?.waitingUntil ?? data.pulls.find((p) => p.waitingUntil)?.waitingUntil
+    const showPulls = tracker?.capabilities ? tracker.capabilities.pullRequests : desc.capabilities.pullRequests
 
     return (
       <section aria-labelledby="tgh-panel-h" data-testid="tgh-panel" data-tracker-card="true" className="gg-card">
@@ -382,7 +494,12 @@ export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Na
               </Button>
             ) : null}
           </Group>
-          <LinkedDetails data={data} taskId={taskId} trackerName={trackerName} onChanged={changed} />
+          {waitingUntil ? (
+            <Text size="xs" c="dimmed" role="status" data-testid="tracker-waiting-until">
+              Waiting for {trackerName} until {formatWaitingTime(waitingUntil)}
+            </Text>
+          ) : null}
+          <LinkedDetails data={data} taskId={taskId} trackerName={trackerName} showPulls={showPulls} onChanged={changed} />
         </Stack>
       </section>
     )

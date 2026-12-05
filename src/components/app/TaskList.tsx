@@ -15,6 +15,7 @@ import type { TaskRowSync } from './taskQueryView'
 import { STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, statusWord } from './tasksView'
 import type { CreateTargetOption } from './tasksView'
 import { SyncBadge } from '@/components/tasks/sync/SyncBadge'
+import { RepoLabelPicker } from '@/components/tasks/tracker/RepoLabelPicker'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { describeTracker } from '@/tasks/providers/tracker'
 
@@ -78,7 +79,10 @@ function TaskForm({ projectId, assets, versions, profiles, milestones, labels, d
   const offersOnline = hasSingleDefault || hasMultipleChoices
   const [createOnline, setCreateOnline] = useState(offersOnline)
   const [chosenRepo, setChosenRepo] = useState('')
+  const [madeLabels, setMadeLabels] = useState<{ id: number; name: string; color: string }[]>([])
+  const [labelRefreshSeq, setLabelRefreshSeq] = useState(0)
   const effectiveTarget: CreateTargetOption | null = createTarget ?? (availableTargets?.find((t) => t.repo === chosenRepo) ?? null)
+  const labelTarget: CreateTargetOption | null = effectiveTarget ?? createTarget ?? availableTargets?.[0] ?? null
   const missingRepoChoice = createOnline && hasMultipleChoices && !effectiveTarget
   const localTitleBox = useRef<HTMLInputElement>(null)
   const titleBox = titleRef ?? localTitleBox
@@ -110,11 +114,15 @@ function TaskForm({ projectId, assets, versions, profiles, milestones, labels, d
             const armed = window.gamegrid?.armGithubSend?.()
             const permit = armed ? await armed : null
             if (!permit || permit.ok) {
-              await fetch(`/runtime/tasks/${r.doc.id}/tracker/send`, {
+              const sendRes = await fetch(`/runtime/tasks/${r.doc.id}/tracker/send`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ repo: effectiveTarget.repo, anyway: false }),
               })
+              const sendBody = (await sendRes.json().catch(() => null)) as { kind?: string; reason?: string } | null
+              if (sendBody?.kind === 'not-sent' && sendBody.reason === 'label-gone') {
+                setLabelRefreshSeq((n) => n + 1)
+              }
             }
           } catch {
             // Keep the local task quiet on network/offline failure; pending_creates marks it "Will create on <name>".
@@ -192,6 +200,41 @@ function TaskForm({ projectId, assets, versions, profiles, milestones, labels, d
     </Group>
   )
   const customFields = <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => setD({ ...d, cf })} errors={fieldErrors} idPrefix="task-cf" />
+  const baseLabels = labels?.map((l) => ({ id: l.id, name: l.label, color: l.color })) ?? []
+  const allFormLabels = [...baseLabels, ...madeLabels.filter((m) => !baseLabels.some((b) => b.id === m.id))].sort((a, b) => a.name.localeCompare(b.name))
+  const labelsControl =
+    labels !== undefined || labelTarget !== null ? (
+      <Checks
+        legend="Labels"
+        testId="task-labels"
+        items={allFormLabels}
+        chosen={d.labels}
+        onChange={(next) => setD({ ...d, labels: next })}
+        color
+        footer={
+          labelTarget ? (
+            <RepoLabelPicker
+              projectId={projectId}
+              connectionId={labelTarget.connectionId}
+              repo={labelTarget.repo}
+              refreshSeq={labelRefreshSeq}
+              labels={allFormLabels}
+              chosen={d.labels}
+              onToggle={(id, checked) =>
+                setD((prev) => ({
+                  ...prev,
+                  labels: checked ? (prev.labels.includes(id) ? prev.labels : [...prev.labels, id]) : prev.labels.filter((x) => x !== id),
+                }))
+              }
+              onMade={(l) => {
+                setMadeLabels((m) => [...m, l])
+                setD((prev) => ({ ...prev, labels: prev.labels.includes(l.id) ? prev.labels : [...prev.labels, l.id] }))
+              }}
+            />
+          ) : undefined
+        }
+      />
+    ) : null
 
   if (foldable) {
     return (
@@ -229,7 +272,7 @@ function TaskForm({ projectId, assets, versions, profiles, milestones, labels, d
                 {milestones ? link('task-milestone', d.milestoneId, milestones, 'milestoneId') : null}
                 <TextInput label="Due date" type="date" data-testid="task-due" value={d.dueOn} error={fieldErrors.dueDate} onChange={(e) => setD({ ...d, dueOn: e.currentTarget.value })} />
               </Group>
-              {labels ? <Checks legend="Labels" testId="task-labels" items={labels.map((l) => ({ id: l.id, name: l.label, color: l.color }))} chosen={d.labels} onChange={(next) => setD({ ...d, labels: next })} color /> : null}
+              {labelsControl}
               {customFields}
             </Stack>
           ) : null}

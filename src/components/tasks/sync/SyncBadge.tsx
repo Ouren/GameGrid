@@ -86,6 +86,7 @@ export function SyncBadge({ sync, showLocal = true }: { sync: TaskRowSync | null
       data-testid="sync-badge"
       data-state={sync.state}
       data-tracker={sync.kind}
+      data-queued-resend={sync.state === 'unsent' && sync.queuedResend ? 'true' : undefined}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -96,7 +97,8 @@ export function SyncBadge({ sync, showLocal = true }: { sync: TaskRowSync | null
         fontSize: 12,
         fontWeight: sync.state === 'unsent' || sync.state === 'conflict' || sync.state === 'remote-missing' ? 600 : 500,
         lineHeight: '18px',
-        whiteSpace: 'nowrap',
+        whiteSpace: sync.state === 'unsent' && sync.queuedResend ? 'normal' : 'nowrap',
+        maxWidth: '100%',
         background: st.background,
         color: st.color,
       }}
@@ -107,7 +109,10 @@ export function SyncBadge({ sync, showLocal = true }: { sync: TaskRowSync | null
       ) : sync.state === 'unsent' ? (
         <>
           <span aria-hidden="true">●</span>
-          <span>{sync.ref ? `${sync.ref} · Not sent` : 'Not sent'}</span>
+          <span>
+            {sync.ref ? `${sync.ref} · ` : ''}
+            {sync.queuedResend ? 'Not sent · will ask to send when online' : 'Not sent'}
+          </span>
         </>
       ) : sync.state === 'conflict' ? (
         <>
