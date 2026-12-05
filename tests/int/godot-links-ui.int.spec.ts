@@ -43,6 +43,69 @@ describe('godotFacts', () => {
   it('says Inherited scene when the root instances another scene', () => {
     expect(row('Root', godotFacts('godot', { kind: 'scene', nodeCount: 1, rootType: null, rootInstancesScene: true }))).toBe('Inherited scene')
   })
+  it('summarizes 3D scene composition and handles malformed or capped scene3d safely', () => {
+    const f = godotFacts('godot', {
+      kind: 'scene',
+      nodeCount: 6,
+      rootType: 'Node3D',
+      scene3d: {
+        nodes: [
+          { name: 'Root', type: 'Node3D', parent: -1 },
+          { name: 'Floor', type: 'MeshInstance3D', parent: 0, primitive: { kind: 'box', size: [4, 1, 4] } },
+          { name: 'Crate', parent: 0, instance: { extId: '1', path: 'res://models/crate.glb' } },
+          { name: 'Prop', parent: 0, instance: { extId: '2', path: 'res://scenes/prop.tscn' } },
+          { name: 'MeshFile', type: 'MeshInstance3D', parent: 0, meshExt: { extId: '3', path: 'res://models/rock.obj' } },
+          { name: 'Sun', type: 'DirectionalLight3D', parent: 0, light: { kind: 'directional', color: [1, 1, 1], energy: 1 } },
+        ],
+        subMaterials: {
+          Mat_1: { materialType: 'StandardMaterial3D' },
+          Mat_2: { materialType: 'ORMMaterial3D' },
+        },
+        truncated: true,
+      },
+    })
+    expect(row('3D composition', f)).toBe('3 meshes · 1 instanced scene · 1 light · 2 inline materials')
+    expect(f?.warnings).toContain('3D scene preview was capped at the node or material limit.')
+
+    // Singular wording and no duplicate warning when top-level truncated is already true.
+    const single = godotFacts('godot', {
+      kind: 'scene',
+      nodeCount: 2,
+      truncated: true,
+      scene3d: {
+        nodes: [
+          { name: 'Root', parent: -1 },
+          { name: 'OnlyBox', parent: 0, primitive: { kind: 'box' } },
+        ],
+        subMaterials: { M1: { materialType: 'StandardMaterial3D' } },
+        truncated: true,
+      },
+    })
+    expect(row('3D composition', single)).toBe('1 mesh · 1 inline material')
+    expect(single?.warnings).toEqual(['Some long lists or text were shortened.'])
+
+    // Hostile/oversized scene3d payloads are ignored or capped without throwing.
+    const hostile = godotFacts('godot', {
+      kind: 'scene',
+      nodeCount: 1,
+      scene3d: {
+        nodes: [
+          null,
+          42,
+          { name: 'BadPrim', primitive: { kind: 7 } },
+          { name: 'BadInst', instance: { path: 123 } },
+          { name: 'BadLight', light: 'bright' },
+        ],
+        subMaterials: { bad: 'not-an-object' },
+      },
+    })
+    expect(row('3D composition', hostile)).toBeUndefined()
+
+    const hugeNodes = Array.from({ length: 1000 }, (_, i) => ({ name: `B${i}`, parent: 0, primitive: { kind: 'box' } }))
+    const hugeMats = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`M${i}`, { materialType: 'StandardMaterial3D' }]))
+    const capped = godotFacts('godot', { kind: 'scene', nodeCount: 1000, scene3d: { nodes: hugeNodes, subMaterials: hugeMats } })
+    expect(row('3D composition', capped)).toBe('512 meshes · 64 inline materials')
+  })
   it('words a resource and an import record', () => {
     const r = godotFacts('godot', { kind: 'resource', resourceType: 'Material', uid: 'uid://m1' })
     expect(r?.title).toBe('Godot resource')

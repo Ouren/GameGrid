@@ -7,6 +7,7 @@
  *  - StandardMaterial3D .tres renders live Three.js preview with shape/tiling controls, facts card, and texture links.
  *  - Standalone .gdshader with #include renders live WebGL2 preview with uniform sandbox, playback controls, and Include/Used-by links.
  *  - ShaderMaterial .tres renders via its bound .gdshader with parameter overrides; unsupported particles shader shows clean fallback.
+ *  - 3D .tscn scene renders interactive Three.js composition with summary counts, unresolved asset notice, lighting toggle, and 3D facts.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import fs from 'fs'
@@ -73,6 +74,46 @@ const PARTICLES_SHADER = [
   '',
 ].join('\n')
 
+const STAGE_SCENE = [
+  '[gd_scene load_steps=6 format=3 uid="uid://ggscene3d001"]',
+  '',
+  '[ext_resource type="Texture2D" path="res://textures/brick_albedo.png" id="1_alb"]',
+  '[ext_resource type="PackedScene" path="res://models/missing_prop.glb" id="2_missing"]',
+  '',
+  '[sub_resource type="BoxMesh" id="BoxMesh_floor"]',
+  'size = Vector3(4, 0.5, 4)',
+  '',
+  '[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_orb"]',
+  'albedo_color = Color(0.2, 0.7, 0.9, 1)',
+  'albedo_texture = ExtResource("1_alb")',
+  'metallic = 0.25',
+  'roughness = 0.4',
+  '',
+  '[sub_resource type="SphereMesh" id="SphereMesh_orb"]',
+  'radius = 0.6',
+  'height = 1.2',
+  'material = SubResource("StandardMaterial3D_orb")',
+  '',
+  '[node name="Stage" type="Node3D"]',
+  '',
+  '[node name="Floor" type="MeshInstance3D" parent="."]',
+  'position = Vector3(0, -0.25, 0)',
+  'mesh = SubResource("BoxMesh_floor")',
+  '',
+  '[node name="Orb" type="MeshInstance3D" parent="."]',
+  'transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)',
+  'mesh = SubResource("SphereMesh_orb")',
+  '',
+  '[node name="Sun" type="DirectionalLight3D" parent="."]',
+  'rotation = Vector3(-0.785, 0.5, 0)',
+  'light_color = Color(1, 0.95, 0.85, 1)',
+  'light_energy = 1.5',
+  '',
+  '[node name="MissingProp" parent="." instance=ExtResource("2_missing")]',
+  'position = Vector3(2, 0, 0)',
+  '',
+].join('\n')
+
 let tmp: string
 let app: ElectronApplication
 let page: Page
@@ -106,6 +147,7 @@ test.beforeAll(async () => {
     'shaders/common.gdshaderinc': COMMON_INC,
     'shaders/rim.gdshader': RIM_SHADER,
     'shaders/sparks.gdshader': PARTICLES_SHADER,
+    'scenes/stage.tscn': STAGE_SCENE,
     'scripts/player.gd': 'extends Node\nvar secret = 1\n',
   }
   for (const [rel, bytes] of Object.entries(files)) {
@@ -243,6 +285,48 @@ test('ShaderMaterial binds its .gdshader + parameters, and unsupported particles
   await expect(page.getByTestId('shader-fallback')).toBeVisible()
   await expect(page.getByTestId('shader-fallback')).toContainText('particles')
   await expect(page.getByTestId('godot-facts')).toContainText('particles')
+})
+
+test('3D .tscn scene renders Three.js composition, unresolved notice, lighting toggle, and 3D facts', async () => {
+  await open('scenes/stage.tscn')
+
+  const preview = page.getByTestId('preview')
+  await expect(preview).toHaveAttribute('data-kind', 'godot-scene', { timeout: 60_000 })
+  await expect(preview).toHaveAttribute('data-rendered', 'true', { timeout: 60_000 })
+
+  const viewer = page.getByTestId('godot-scene-viewer')
+  await expect(viewer).toBeVisible()
+  const canvas = viewer.locator('canvas')
+  await expect(canvas).toBeVisible()
+  const box = await canvas.boundingBox()
+  expect(box).not.toBeNull()
+  expect(box!.width).toBeGreaterThan(0)
+  expect(box!.height).toBeGreaterThan(0)
+
+  const summary = page.getByTestId('godot-scene-summary')
+  await expect(summary).toContainText('2 meshes')
+  await expect(summary).toContainText('5 nodes')
+  await expect(summary).toContainText('1 light')
+
+  const notices = page.getByTestId('godot-scene-notices')
+  await expect(notices).toBeVisible()
+  await expect(notices).toContainText('res://models/missing_prop.glb')
+
+  const studioToggle = page.getByTestId('studio-lights-toggle')
+  const sceneToggle = page.getByTestId('scene-lights-toggle')
+  await expect(studioToggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(sceneToggle).toHaveAttribute('aria-pressed', 'false')
+  await sceneToggle.click()
+  await expect(sceneToggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(studioToggle).toHaveAttribute('aria-pressed', 'false')
+  await studioToggle.click()
+  await expect(studioToggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(sceneToggle).toHaveAttribute('aria-pressed', 'false')
+
+  const card = page.getByTestId('godot-facts')
+  await expect(card).toContainText('Godot scene')
+  await expect(card).toContainText('3D composition')
+  await expect(card).toContainText('3 meshes · 1 light · 1 inline material')
 
   expect(pageErrors).toEqual([])
 })
