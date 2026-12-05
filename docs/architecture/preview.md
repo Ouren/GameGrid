@@ -59,6 +59,7 @@ Client side, `src/components/preview/` (`'use client'`):
 | obj, stl, ply, dae | `obj` / `stl` / `ply` / `dae` | `none` over 128 MiB. |
 | yy | `sprite` | GameMaker sprites only: frames from `frameFiles`; fps from `playbackSpeed` when `playbackSpeedType` is 0, else 15, clamped 1 to 60. Rooms and others: `none`. |
 | tscn, tres | `mesh`, `sprite` or `image` | A scene uses its first resolved `.glb`/`.gltf` ext resource; SpriteFrames or a sprite scene uses resolved `Texture2D` resources (fps 5). Otherwise `none`. |
+| uasset, umap | `image` | `/files/<id>/thumbnail`, the embedded WebP thumbnail cached by the `unreal` analyzer (works in File Detail and Compare); `none` when unanalyzed, unsupported, errored, or when the package embeds no thumbnail. |
 | map | `quake-map` | Needs `deps.access`; see Quake below. |
 | wad | `quake-wad` | Needs `deps.access`. |
 

@@ -38,6 +38,7 @@ interface M {
   analyzer: string
   data: Record<string, unknown> | null
   error?: string | null
+  thumbnailKey?: string | null
 }
 
 function fake(files: F[], meta: M[]): Payload {
@@ -172,6 +173,39 @@ describe('getPreviewSource', () => {
     const p = fake([f(10, 's.yy'), f(20, 'a.tscn')], [gm({ resourceType: 'sprite', frameFiles: 'nope' }), gd(20, { extResources: 5, nodeTypes: [] })])
     expect((await getPreviewSource(p, 10)).kind).toBe('none')
     expect((await getPreviewSource(p, 20)).kind).toBe('none')
+  })
+
+  it('maps Unreal .uasset and .umap files with cached thumbnails to /thumbnail (including Compare)', async () => {
+    const p = fake(
+      [
+        f(60, 'SM_Crate.uasset', { class: 'engine-binary' }),
+        f(61, 'Main.umap', { class: 'engine-binary' }),
+        f(62, 'M_NoThumb.uasset', { class: 'engine-binary' }),
+        f(63, 'Pending.uasset', { class: 'engine-binary' }),
+        f(64, 'Unv.uasset', { class: 'engine-binary' }),
+        f(65, 'Legacy.uasset', { class: 'engine-binary' }),
+        f(66, 'Future.uasset', { class: 'engine-binary' }),
+        f(67, 'Broken.uasset', { class: 'engine-binary' }),
+      ],
+      [
+        { fileRecordId: '60', analyzer: 'unreal', data: { supported: true, assetClass: 'StaticMesh', hasThumbnail: true }, thumbnailKey: 'thumbnails/abc-256.webp' },
+        { fileRecordId: '61', analyzer: 'unreal', data: { supported: true, assetClass: 'World', isMap: true, hasThumbnail: false }, thumbnailKey: 'thumbnails/map-256.webp' },
+        { fileRecordId: '62', analyzer: 'unreal', data: { supported: true, assetClass: 'Material', hasThumbnail: false } },
+        { fileRecordId: '64', analyzer: 'unreal', data: { supported: false, unsupportedReason: 'unversioned' } },
+        { fileRecordId: '65', analyzer: 'unreal', data: { supported: false, unsupportedReason: 'legacy-ue4' } },
+        { fileRecordId: '66', analyzer: 'unreal', data: { supported: false, unsupportedReason: 'unknown-version' } },
+        { fileRecordId: '67', analyzer: 'unreal', data: null, error: 'bad magic' },
+      ],
+    )
+    expect(await getPreviewSource(p, 60)).toEqual({ kind: 'image', url: '/files/60/thumbnail' })
+    expect(await getPreviewSource(p, 60, { inCompare: true })).toEqual({ kind: 'image', url: '/files/60/thumbnail' })
+    expect(await getPreviewSource(p, 61)).toEqual({ kind: 'image', url: '/files/61/thumbnail' })
+    expect(await getPreviewSource(p, 62)).toEqual({ kind: 'none', reason: 'no embedded thumbnail in this Unreal package' })
+    expect(await getPreviewSource(p, 63)).toEqual({ kind: 'none', reason: 'not analyzed yet' })
+    expect(await getPreviewSource(p, 64)).toEqual({ kind: 'none', reason: 'unversioned cooked Unreal package has no preview' })
+    expect(await getPreviewSource(p, 65)).toEqual({ kind: 'none', reason: 'Unreal Engine 4 packages are not previewed' })
+    expect(await getPreviewSource(p, 66)).toEqual({ kind: 'none', reason: 'unsupported Unreal package version' })
+    expect(await getPreviewSource(p, 67)).toEqual({ kind: 'none', reason: 'could not analyse this file: bad magic' })
   })
 })
 
