@@ -99,6 +99,30 @@ test.beforeAll(async () => {
       const i = issues.find((x) => x.number === Number(one[1]))
       return i ? send(200, issueJson(i)) : send(404, {})
     }
+    if (route === `/repos/${REPO}/labels`) {
+      return send(200, [
+        { name: 'anim', color: '0e8a16' },
+        { name: 'vfx', color: '5319e7' },
+      ])
+    }
+    const pr = new RegExp(`^/repos/${REPO}/pulls/(\\d+)$`).exec(route)
+    if (pr) {
+      const i = issues.find((x) => x.pull && x.number === Number(pr[1]))
+      return i
+        ? send(200, {
+            number: i.number,
+            state: i.state,
+            draft: false,
+            merged: false,
+            updated_at: i.updated_at,
+            head: { sha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2' },
+            requested_reviewers: [],
+            requested_teams: [],
+          })
+        : send(404, {})
+    }
+    if (new RegExp(`^/repos/${REPO}/pulls/(\\d+)/reviews$`).test(route)) return send(200, [])
+    if (new RegExp(`^/repos/${REPO}/commits/[0-9a-fA-F]{7,40}/check-runs$`).test(route)) return send(200, { check_runs: [] })
     return send(404, {})
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
