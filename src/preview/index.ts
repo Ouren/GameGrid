@@ -58,7 +58,11 @@ async function getFile(payload: Payload, id: Id): Promise<FileRow | null> {
   return (res.docs[0] as unknown as FileRow | undefined) ?? null
 }
 
-async function getAnalysisRow(payload: Payload, id: Id, analyzer: string): Promise<{ analyzer: string; data?: unknown; error?: string | null } | null> {
+async function getAnalysisRow(
+  payload: Payload,
+  id: Id,
+  analyzer: string,
+): Promise<{ analyzer: string; data?: unknown; error?: string | null; thumbnailKey?: string | null } | null> {
   const res = await payload.find({
     collection: 'file-metadata',
     where: { and: [{ fileRecordId: { equals: String(id) } }, { analyzer: { equals: analyzer } }] },
@@ -67,7 +71,7 @@ async function getAnalysisRow(payload: Payload, id: Id, analyzer: string): Promi
     pagination: false,
     overrideAccess: true,
   })
-  return (res.docs[0] as unknown as { analyzer: string; data?: unknown; error?: string | null } | undefined) ?? null
+  return (res.docs[0] as unknown as { analyzer: string; data?: unknown; error?: string | null; thumbnailKey?: string | null } | undefined) ?? null
 }
 
 /** The analyzer's metadata, or null when it has not run or failed. */
@@ -189,6 +193,24 @@ async function decodedImage(payload: Payload, file: FileRow): Promise<PreviewSou
   return { kind: 'image', url: `/files/${file.id}/image` }
 }
 
+/** Unreal .uasset and .umap packages: show the embedded WebP thumbnail cached by the analyzer, when present. */
+async function unreal(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  const row = await getAnalysisRow(payload, file.id, 'unreal').catch(() => null)
+  if (!row) return none('not analyzed yet')
+  if (row.error) return none(`could not analyse this file: ${String(row.error).slice(0, 200)}`)
+  const meta = isObj(row.data) ? row.data : null
+  if (!meta) return none('not analyzed yet')
+  if (meta.supported === false) {
+    if (meta.unsupportedReason === 'unversioned') return none('unversioned cooked Unreal package has no preview')
+    if (meta.unsupportedReason === 'legacy-ue4') return none('Unreal Engine 4 packages are not previewed')
+    return none('unsupported Unreal package version')
+  }
+  if ((typeof row.thumbnailKey === 'string' && row.thumbnailKey.length > 0) || meta.hasThumbnail === true) {
+    return { kind: 'image', url: `/files/${file.id}/thumbnail` }
+  }
+  return none('no embedded thumbnail in this Unreal package')
+}
+
 /** `deps` matter only to a .map and a .wad: without `access` they have no preview. */
 export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps: QuakePreviewDeps = {}): Promise<PreviewSource> {
   const file = await getFile(payload, fileRecordId)
@@ -207,6 +229,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (ext === 'yy') return await gamemakerPreviewSource(payload, file, { inCompare: deps.inCompare })
     if (ext === 'tscn' || ext === 'tres' || ext === 'material') return await godot(payload, file, deps)
     if (ext === 'gdshader' || ext === 'gdshaderinc') return await godotShaderFileSource(payload, file)
+    if (ext === 'uasset' || ext === 'umap') return await unreal(payload, file)
     if (ext === 'map') return await quakeMapSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
     if (ext === 'wad') return await quakeWadSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
   } catch {

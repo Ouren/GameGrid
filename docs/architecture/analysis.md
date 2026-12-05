@@ -8,7 +8,7 @@ Checked against the code at commit 07211b7 (2026-11-30).
 
 | File | What it does | Who calls it |
 |---|---|---|
-| `src/analysis/index.ts` | Exports every analyzer and `defaultAnalyzers`, the registry, in run order: image, gltf, fbx, obj, dae, stl, ply, godot, gamemaker, unreal, video, quake-map, quake-wad. | `src/runtime/index.ts` builds `rt.analysis` from it (each analyzer wrapped by `withDebugTiming`). |
+| `src/analysis/index.ts` | Exports every analyzer and `defaultAnalyzers`, the registry, in run order: image, gltf, fbx, obj, dae, stl, ply, godot, godot-shader, godot-sidecar, gamemaker, unreal, unreal-project, video, audio, quake-map, quake-wad. | `src/runtime/index.ts` builds `rt.analysis` from it (each analyzer wrapped by `withDebugTiming`). |
 | `src/analysis/types.ts` | `Analyzer`, `AnalysisResult` (`tags`, `metadata`, `thumbnail?`, `thumbnailFailed?`, `notApplicable?`), `RunReport`, `UnjudgedFileError`. | Every analyzer, the runner, `src/jobs/analysis.ts`. |
 | `src/model/references.ts` | Not an analyzer. Stores the `references` and `keys` an analyzer returns, resolves them and answers Used by (see [references.md](references.md)). The runner replaces them after the metadata row and deletes them on `notApplicable`. | The runner; the runtime after each scan. |
 | `src/analysis/runner.ts` | `runAnalysis()` for one file record, `analyzePending()` for many, thumbnail key handling, `BIG_FILE_BYTES`. | `src/jobs/analysis.ts` `enqueueAnalysis()`; tests. |
@@ -20,7 +20,7 @@ Checked against the code at commit 07211b7 (2026-11-30).
 | `src/analysis/gltf.ts` | Reads glTF JSON (GLB or `.gltf`) itself and counts from it; loads buffers through `resolveSibling`. | Runner. |
 | `src/analysis/obj.ts`, `ply.ts`, `stl.ts` | Call the scanners in `src/engine/mesh`; OBJ also reads its MTL files and resolves textures. | Runner. |
 | `src/analysis/fbx.ts` | Calls `offloadFbxScan()` (`src/jobs/offload.ts`), which runs `scanFbx()` in a worker when `GG_WORKER_DIR` is set. | Runner. |
-| `src/analysis/godot.ts`, `gamemaker.ts`, `unreal.ts` | Engine metadata through the readers in `src/engine/`. | Runner. |
+| `src/analysis/godot.ts`, `gamemaker.ts`, `unreal.ts`, `unrealProject.ts` | Engine metadata through the readers in `src/engine/`; `unrealThumbnail.ts` encodes embedded Unreal thumbnails to 256 px WebP with sharp; `unrealKinds.ts` registers Unreal reference kind labels. | Runner. |
 | `src/analysis/video.ts` | MP4/MOV box tree or WebM/Matroska EBML headers; no media is decoded. The content, not the extension, picks the parser. | Runner. |
 | `src/analysis/quakeMap.ts` | Judges a `.map` by name and head, then `offloadQuakeMap()`; encodes the thumbnail. | Runner. |
 | `src/analysis/quakeWad.ts` | WAD2/WAD3 header, directory and miptex headers; by ranges for big files. | Runner. |
@@ -45,7 +45,8 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 | `godot` (3) | tscn, tres | `kind`, `nodeCount`, `rootType`, `nodeTypes`, `extResources` (each may carry `uid`), `subResourceTypes`, `embeddedCodeSkipped`; optional `format`, `uid`, `rootInstancesScene` (true when the root node instances another scene), `resourceType`, `scriptClass`, `mapNodes`, `funcGodot`, `truncated`. Also `references` (`inherits`, `instances`, `script`, `uses`) and `keys` (its own uid) for the [reference store](references.md) | `godot`, `godot-scene` or `godot-resource`, `has-mesh`, `has-sprite`, `animated`, `material` | No |
 | `godot-sidecar` | import, uid | `kind` (`import` or `uid`), `uid`, and for `.import` `importer`, `type`, `sourceFile`; `keys` (uid, owner = the file beside it) and `references` (`import-of`, `uid-of`). Reads 64 KiB at most; `notApplicable` when the file is not a Godot sidecar | none (the files are hidden) | No |
 | `gamemaker` (4) | yy (`notApplicable` unless it starts like JSON), yyp | `name`, `resourceType`, `folder` (the resource's IDE folder, from `parent.path`); sprite: `frames`, `frameFiles`, `width`, `height`, `playbackSpeed`, `playbackSpeedType`, origin fields; room: `layers`, `layerKinds`, `instances`, `objectsUsed` (name, project path, count; at most 500); object: `sprite`, `spritePath`, `parent`, `parentPath`, `mask`, `events`, `eventList` (type and number only, at most 64); project: `resources`, `ideVersion`; also `references` (kinds `sprite`, `mask`, `parent-object`, `collision` from an object; `instance`, `background`, `tileset` from a room; paths made source-relative by `gmResolveProjectPath`; wording in `analysis/gamemakerKinds.ts`) | `gamemaker`, `gm-sprite`, `gm-room`, `gm-object`, `gm-project`, `animated` | No |
-| `unreal` | uasset (not umap) | `supported`, versions, `packageName`, `packageFlags`, `names`, `imports`, `exports`, `assetClass`, `importClasses`, `textureRefs` | `unreal`, one `ue-*` class tag from `unrealClassTag()`, or `unreal-unsupported-version` | No |
+| `unreal` (3) | uasset, umap | `supported`, `unsupportedReason?`, versions (UE5 `1000..1018`, UE 5.0–5.7), `packageName`, `packageFlags`, `names`, `imports`, `exports`, `assetClass`, `assetName`, `importClasses`, `textureRefs`, `hasThumbnail`, `isMap`, `hasWorldPartition`, `headerTruncated?`, `rejectedReferences?`; for `.umap` also `actorCount` and `actorClasses` (direct exports of `PersistentLevel`, top `LIMITS.storedKeys`); also `references` (`material`, `texture`, `mesh`, `animation`, `audio`, `blueprint`, `level`, `soft-ref`, `uses`) for `/Game/...` and `/<Plugin>/...` hard imports and `SoftPackageReferences` (wording in `analysis/unrealKinds.ts`) | `unreal`, one `ue-*` class tag from `unrealClassTag()` (including `ue-map` and `ue-redirector`), or `unreal-unsupported-version` | Yes, when the package embeds a valid PNG, JPEG or raw BGRA `FObjectThumbnail` (256 px WebP) |
+| `unreal-project` | uproject, uplugin | `kind`, `fileVersion`, `engineAssociation` (or `EngineVersion`), `friendlyName`, `versionName`, `category`, `description`, `canContainContent`, `isBetaVersion`, `modules` (names/types only, never reads `Source/`), `plugins` (enabled state) | `unreal`, `ue-project` or `ue-plugin` | No |
 | `video` | mp4, m4v, mov, webm | `container`, `durationS`, `width`, `height`, `fps`, `codec`, `hasAudio` | `video`, `has-audio` | No |
 | `quake-map` (3) | map | `kind: 'quake-map'`, `format`, `variant`, entity/brush/face counts, `textures` and more (`QuakeMapMetadata` in `src/engine/quake/analyze.ts`); or `tooLarge` / `tooComplex` | `quake`, `quake-map`, `quake-standard`, `valve220`, `<variant>-map`, `has-player-start`, `has-brush-entities`, `has-patches`, `has-linked-groups`, `uses-wad` | Yes: drawn at 512 px in the worker, scaled to 256 px |
 | `quake-wad` (2) | wad | `kind: 'quake-wad'` and the description from `describeQuakeWad()` | `quake`, `quake-wad`, `wad2` or `wad3` | No |
@@ -80,7 +81,7 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
   - `fbx.ts`: `FBX_MAX_BYTES` 400 MiB; at most 100 `animationNames`, each cut to `LIMITS.storedString`. Worker limit `FBX_SCAN_TIMEOUT_MS` 120,000 (`src/jobs/offload.ts`).
   - `godot.ts`: `LIMITS.textBytes` 32 MiB, `MAX_RESOLVED` 500, `MAX_LISTED` 1000, `MAX_PROJECT_CLIMB` 32.
   - `gamemaker.ts`: `LIMITS.textBytes`, `MAX_FRAMES_LISTED` 1024.
-  - `unreal.ts`: at most `LIMITS.unrealHeaderBytes` (8 MiB) from the start of the file.
+  - `unreal.ts`: at most `LIMITS.unrealHeaderBytes` (8 MiB) from the start of the file (degrading to `headerTruncated: true` on huge map headers), plus up to two bounded ranged reads for `FThumbnailTable` (`256 KiB`, `256` entries) and `FObjectThumbnail` (`4 MiB`, max `2048 px` side); ranged streams drain to EOF without cancelling. `unrealProject.ts`: `UNREAL_PROJECT_MAX_BYTES` (256 KiB).
   - `video.ts`: `VIDEO_HEAD_BYTES` 4 MiB, `VIDEO_MOOV_MAX_BYTES` 4 MiB, `MAX_TOP_BOXES` 64, `MAX_ELEMENTS` 20,000.
   - `quakeMap.ts`: `QUAKE_LIMITS.sniffBytes` 64 KiB head; `QUAKE_LIMITS.mapBytes` 64 MiB (larger gives `tooLarge`). Worker (`src/jobs/offload.ts`): `QUAKE_DEADLINE_MS` 45,000, `QUAKE_WORKER_TIMEOUT_MS` 90,000, `QUAKE_WORKER_HEAP_MB` 1024. A map stopped twice the same way (time or memory) is stored as `tooComplex`.
   - `quakeWad.ts`: `QUAKE_WAD_WHOLE_BYTES` 64 MiB; above it at most `QUAKE_STORE_LIMITS.rangedMiptexHeaders` (512) ranged reads.
@@ -99,17 +100,16 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 
 - `gltf.ts` checks only that images exist; it never reads pixels. A missing image goes into `missingImages`; a missing buffer is an error.
 - glTF and FBX `bounds` are mesh-local: node transforms, skinning and unit scale are not applied (comments in `gltf.ts`, `fbx.ts`).
-- `.umap` files have no analyzer.
-- Only `image` and `quake-map` make thumbnails here. 3D posters are drawn in a browser window and uploaded ([preview.md](./preview.md)).
+- Only `image`, `unreal` (embedded package thumbnails) and `quake-map` make thumbnails here. 3D posters are drawn in a browser window and uploaded ([preview.md](./preview.md)).
 - DDS: only the first mip of the first face is decoded, and BC6H, BC7, signed BC4/BC5 and float formats are not decoded at all. PSD, EXR, HDR, KTX2 and Klei/other `.tex` containers have no analyzer.
 - Whether anything outside tests still calls `analyzePending()` **(unverified)**: a search of `src/` found only a mention in a comment in `src/jobs/analysis.ts`.
 
 ## Where the design docs differ from the code
 
-- Step 5 §3 lists `defaultAnalyzers` as `[imageAnalyzer, gltfAnalyzer]`; there are 16. `AnalysisResult` gained `thumbnailFailed` and `notApplicable`, `analyze()` gained `previousError`, `RunReport` gained `removed`.
+- Step 5 §3 lists `defaultAnalyzers` as `[imageAnalyzer, gltfAnalyzer]`; there are 17. `AnalysisResult` gained `thumbnailFailed` and `notApplicable`, `analyze()` gained `previousError`, `RunReport` gained `removed`.
 - Step 5 §3: `analyzePending` "runs files lacking a current row". The code lists every present non-code file and relies on the cache-hit check in `runAnalysis()`.
 - [Step 6 contract](../contracts/step-6-engine.md) §2: `res://` resolves by looking up `project.godot` in `files`. `godot.ts` `projectDepth()` climbs with `resolveSibling` and `../` prefixes, up to 32 folders.
-- Step 6 §4 has no `textureRefs`; `unreal.ts` stores them, unresolved.
+- Step 6 §4 scoped Unreal to `.uasset` only without thumbnails or references; `unreal.ts` (v3) now analyzes `.uasset` and `.umap`, extracts embedded thumbnails, emits `/Game/...` and `/<Plugin>/...` references, and `unrealProject.ts` parses `.uproject`/`.uplugin` JSON metadata.
 
 ## Related docs
 
