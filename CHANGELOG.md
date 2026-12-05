@@ -4,6 +4,11 @@ All notable changes to GameGrid. Dates are release dates.
 
 ## Unreleased
 
+### Sources, assets & version review
+- **Unassign or remove tracked folders on Sources:** Unassign a folder source from its project (`Unassigned`) or stop watching and remove its indexed entries from GameGrid with an inline impact preview (`RemoveSourceButton`), keeping assets, versions and tasks intact and never touching files on disk.
+- **Embedded version preview & 1-click `v(n-1)` compare:** Version pages (`/versions/[id]`) embed an interactive file preview (with a file switcher for multi-file versions) and a 1-click toggle to compare against the previous version `v(n-1)` inline during review.
+- **`+ New version` on asset pages:** Create the next version directly from `/assets/[id]` by picking from the previous version's files, the asset's files, or an inline file search.
+
 ### Engine viewers & sprite sets
 - **Godot materials, shaders & `SpriteFrames`:** Preview `StandardMaterial3D`/`ORMMaterial3D` `.tres` materials on a lit 3D preview mesh, live-preview standalone `.gdshader` / `ShaderMaterial` shaders (with `#include` links and uniform controls), and play Godot `SpriteFrames` animations using their real frame order, fps, loop mode, and `AtlasTexture` regions.
 - **GameMaker rooms, viewers & sprite sets:** Interactive 2D viewers for GameMaker `$GMR*` rooms, tilesets, fonts, paths and animation curves, with thumbnails; upgraded `SpritePlayer` with animation selector, live loop toggle, clickable frame strip, and missing-frame layer compositing; plus view-level **Group sprite sets** in Files that folds numbered image sequences (`hero_run_01..08.png`) and named strips/sheets into one expandable row with a flipbook modal (never modifying files on disk).

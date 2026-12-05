@@ -1,6 +1,6 @@
 # Data model
 
-The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit 6ddfdc1 (2026-12-05).
+The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit 09c9c73 (2026-12-05).
 
 What each entity means to a user is in [../agents/concepts.md](../agents/concepts.md) and [../context.md §4](../context.md#4-data-model-outline). This page covers how they are stored and guarded.
 
@@ -20,7 +20,8 @@ What each entity means to a user is in [../agents/concepts.md](../agents/concept
 | `src/collections/Profiles.ts` | `profiles` (see [prefs-and-profiles.md](prefs-and-profiles.md)) | Payload, `src/profiles` |
 | `src/collections/Users.ts` | `users`, Payload's built-in auth collection for the admin panel | Payload admin |
 | `src/audits/collections.ts` | `audit-runs`, `audit-run-chunks`, `audit-waivers` (outside this segment; listed for completeness) | `src/audits` |
-| `src/model/index.ts` | Re-exports the model modules below (not `tx.ts` or the two schema files directly) | Server code |
+| `src/model/index.ts` | Re-exports the model modules below (not `tx.ts`, `folderSourceDelete.ts` or the two schema files directly) | Server code |
+| `src/model/folderSourceDelete.ts` | `previewFolderSourceRemoval()`, `removeFolderSource()`: stops the source's watcher/scan before the transaction, deletes indexed/derived DB rows owned by the source while preserving `assets`, `versions` and `tasks` (stripping links to removed files), resets shared file mounts and never touches disk | `/runtime/folder-sources/:id` (`src/app/(frontend)/runtime/folder-sources/[id]/route.ts`) |
 | `src/migrations/index.ts` | The ordered list of migrations passed to `payload.db.migrate()` | `onInit` in `payload.config.ts` |
 
 ## Collections
@@ -96,7 +97,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## How it is tested
 
-- Collections and hooks: `tests/int/model.int.spec.ts`, `api.int.spec.ts`, `source-default-project.int.spec.ts`, `project-scope.int.spec.ts`, `schema-tasks*.int.spec.ts`.
+- Collections and hooks: `tests/int/model.int.spec.ts`, `api.int.spec.ts`, `source-default-project.int.spec.ts`, `folder-source-remove.int.spec.ts`, `project-scope.int.spec.ts`, `schema-tasks*.int.spec.ts`.
 - Custom fields: `model-customfields-unit.int.spec.ts`, `customfields-order.int.spec.ts`, `customfields-stale.int.spec.ts`.
 - Filters and highlights: `filters.int.spec.ts`, `filters-limits.int.spec.ts`, `filters-scale.int.spec.ts`, `highlights.int.spec.ts`, `highlights-scale.int.spec.ts`.
 - Notes: `notes-body.int.spec.ts`, `notes-migration-down.int.spec.ts`.

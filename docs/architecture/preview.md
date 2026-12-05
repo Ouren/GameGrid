@@ -2,7 +2,7 @@
 
 The preview decides, on the server, what the browser should draw for a file (a "preview source"), and draws it in the browser: 3D models with three.js, Godot materials and shaders in WebGL2, sprites with PixiJS, GameMaker rooms/tilesets/fonts/paths/curves on 2D canvas, images (including decoded TGA/DDS/PCX/BMP/TIFF and Unreal embedded thumbnails), video, audio with waveforms, and Quake maps and WAD texture sheets. It also renders 3D poster thumbnails in a hidden window.
 
-Checked against the code at commit 6ddfdc1 (2026-12-05).
+Checked against the code at commit 09c9c73 (2026-12-05).
 
 ## Main files and entry points
 
@@ -16,7 +16,7 @@ Server side, `src/preview/` (no three.js):
 | `gamemaker.ts` | `gamemakerPreviewSource()`: builds `sprite` (sprites and objects, with layer fallback, bbox/origin/9-slice, durations), `gm-room`, `gm-tileset`, `gm-font`, `gm-path`, `gm-curve` or `audio` (`GMSound`) sources. | `index.ts`. |
 | `godotMaterial.ts`, `godotShader.ts` | `godotMaterialSource()`, `godotShaderFileSource()`, `godotShaderMaterialSource()`: resolves external/procedural textures, `#include` files, `shader_parameter/*` overrides and up to 10 linked `ShaderMaterial` files. | `index.ts`. |
 | `clipLibrary.ts`, `clipMatches.ts`, `usedBy.ts` | Skeleton/joint clip matching across project glTFs (`GET/POST /files/:id/clip-matches`, reading `.glb.import` names via `glbImport.ts`) and paged `GET /files/:id/used-by`. | Routes; `MeshViewer.tsx`, `UsedByMore`. |
-| `filePage.ts` | `getFilePagePreview()` with a `FileAccess` of its own for one request; `getFilePageWithLinks()` adds the FuncGodot links. | `src/app/(frontend)/files/[id]/page.tsx`. |
+| `filePage.ts` | `getFilePagePreview()` and `getFilePreviews()` (batch preview resolution for `/versions/[id]`), each with a request-scoped `FileAccess` of its own; `getFilePageWithLinks()` adds the FuncGodot links. | `src/app/(frontend)/files/[id]/page.tsx`, `src/app/(frontend)/versions/[id]/page.tsx`. |
 | `uri.ts` | `mapGltfUri()`, `mapFbxUri()`, `mapDaeUri()` (drops `file:` and uses the base name): the URL policy for sub-resources (textures, buffers, MTL, COLLADA images). | `src/components/preview/loadModel.ts`, `loadSimpleModels.ts`. |
 | `viewport.ts` | Zod schema, defaults and `parseViewport()` for the viewport preferences (camera speeds, grid, background, view mode, FOV, tone mapping, exposure, lighting, fly camera). | `src/prefs/schema.ts`, the viewers. |
 | `lightingPresets.ts` | `LIGHTING_PRESET_DATA`: five procedural light rigs. | `src/components/preview/Lighting.tsx`. |
@@ -48,7 +48,7 @@ Client side, `src/components/preview/` (`'use client'`):
 | `VideoPlayer.tsx` | The browser's `<video>` with frame stepping; follows frames with `requestVideoFrameCallback` when there is one. | `PreviewPanel.tsx`. |
 | `godot/` | `MaterialViewer.tsx` (`buildGodotMaterial.ts`, `proceduralTextures.ts`: lit 3D sphere/cube/quad preview for `StandardMaterial3D`, `ORMMaterial3D`, `CanvasItemMaterial` and Sky, supporting TGA/DDS/BMP/TIFF textures via `/files/:id/image`) and `ShaderViewer.tsx` (`buildGodotShader.ts`: live WebGL2 preview via `shaderTranspile.ts` with interactive uniform controls and linked `ShaderMaterial` presets). | `PreviewPanel.tsx`. |
 | `gamemaker/` | `GmRoomViewer.tsx` (`gmRoomViewer.worker.ts`, `runGmRoomWorker.ts`: worker-decoded 2D room viewer for `$GMR*` and legacy layers), `GmTilesetViewer.tsx`, `GmFontViewer.tsx`, `GmPathViewer.tsx`, `GmCurveViewer.tsx`. | `PreviewPanel.tsx`. |
-| `CompareView.tsx` | Two previews side by side, optionally synced. | `src/components/app/CompareWithPrefs.tsx`. |
+| `CompareView.tsx` | Two previews side by side, optionally synced. | `src/components/app/CompareWithPrefs.tsx` (`/compare` and `VersionPreview.tsx` on `/versions/[id]`). |
 | `PosterRenderer.tsx` | Renders one model to a square WebP and POSTs it. Publishes `data-poster-state`. | `src/components/app/PosterHost.tsx`. |
 | `quake/` | The Quake map viewer (`QuakeMapViewer.tsx`), the WAD sheet (`QuakeWadViewer.tsx`), their worker (`quakeViewer.worker.ts`, `runQuakeWorker.ts`), fly camera, panels and texture loading. | `PreviewPanel.tsx`. |
 
