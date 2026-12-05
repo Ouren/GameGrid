@@ -841,7 +841,7 @@ describe('two e2e workers', () => {
   // The GitHub write specs: main accepts Send only while its window has the system's focus. shell-keys uses the real clipboard,
   // render-idle holds keys that are released when the window loses focus, quake-viewer holds keys too and checks that the
   // pointer is NOT taken (which only means something in the window that has the focus), preview checks pixels and animation frames.
-  const alone = ['github-hybrid', 'github-write', 'preview', 'quake-viewer', 'render-idle', 'samples', 'shell-keys']
+  const alone = ['github-hybrid', 'github-write', 'preview', 'quake-viewer', 'render-idle', 'samples', 'shell-keys', 'top5']
 
   it('never runs a spec that shares focus, the window, the clipboard, held keys or drawing times with another', () => {
     const named = listSpecs().map((f) => f.split('/').pop())

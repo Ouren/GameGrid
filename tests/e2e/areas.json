@@ -3,7 +3,7 @@
     "Which tests a change needs. Read by scripts/test-select.mjs; see docs/ci.md.",
     "runAll forces everything. Shared code under src/ with no narrower area runs every e2e spec, and unit tests by import graph. Any other unknown path runs everything.",
     "ciRunAll runs everything on GitHub only. A helper under tests/helpers/ runs the tests that use it. The map at the baseline applies too.",
-    "twoWorkers lists the specs the local gate may run several at a time (GG_E2E_WORKERS workers, 4 unless set). Not one that needs the system's real window focus (the GitHub write specs), the real clipboard, keys held down and released when the window loses focus (render-idle, quake-viewer), a check that the pointer was NOT taken (quake-viewer), or pixels and animation frames (preview). Page-level input, window size and the idle checks of render-idle-a and render-idle-b held up beside other apps in repeat runs (docs/decisions.md). A spec not listed runs alone, at the end.",
+    "twoWorkers lists the specs the local gate may run several at a time (GG_E2E_WORKERS workers, 4 unless set). Not one that needs the system's real window focus (the GitHub write specs), the real clipboard, keys held down and released when the window loses focus (render-idle, quake-viewer), a check that the pointer was NOT taken (quake-viewer), pixels and animation frames (preview), or MediaRecorder/video decode + 3D compare + app restart (top5). Page-level input, window size and the idle checks of render-idle-a and render-idle-b held up beside other apps in repeat runs (docs/decisions.md). A spec not listed runs alone, at the end.",
     "unitAlways names unit tests that read files without importing them: 'vitest related' cannot find those.",
     "List a path under areas only when you know which e2e specs can notice a change to it. Every spec must appear.",
     "suites are the e2e specs grouped by part of the product. An area names suites, specs or both; ci:local -- --suite=name runs one. Every spec is in a suite.",
@@ -16,7 +16,7 @@
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
     "vitest.setup.ts", "src/payload.config.ts", "src/proxy.ts"
   ],
-  "twoWorkers": ["audio", "back-to-files", "browse-extras", "engine-files", "git", "git-root", "github-signin", "godot-links", "layout", "naming-audits", "overview-counts", "quake-analyzers", "quake-palette", "render-idle-a", "render-idle-b", "review", "tasks-github", "tasks-t1", "third-party-notices", "top5", "ux", "v1-complete", "viewport", "viewport-reset"],
+  "twoWorkers": ["audio", "back-to-files", "browse-extras", "engine-files", "git", "git-root", "github-signin", "godot-links", "layout", "naming-audits", "overview-counts", "quake-analyzers", "quake-palette", "render-idle-a", "render-idle-b", "review", "tasks-github", "tasks-t1", "third-party-notices", "ux", "v1-complete", "viewport", "viewport-reset"],
   "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
   "none": ["docs/**", "assets/readme/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
