@@ -1,27 +1,43 @@
 // Unreal 5 .uasset analyzer (runbook step 6, contract docs/contracts/step-6-engine.md section 4).
-// Reads at most LIMITS.unrealHeaderBytes from the start of the file through FileAccess. .umap files
-// are not accepted (metadata only, from the file index). Parse failures throw EngineParseError.
+// Reads at most LIMITS.unrealHeaderBytes from the start of the file through FileAccess, plus up to
+// two bounded ranged reads for the embedded FThumbnailTable and FObjectThumbnail when present.
+// Export property bodies (.uexp) are never read. .umap files are not accepted yet. Parse failures
+// in the header throw EngineParseError; thumbnail failures set `thumbnailFailed: true` without
+// failing the asset's metadata analysis.
 
 import { LIMITS } from '@/engine/limits'
-import { readUassetSummary, unrealClassTag } from '@/engine/unreal'
+import {
+  parseObjectThumbnail,
+  parseThumbnailTable,
+  pickThumbnailEntry,
+  readUassetSummary,
+  UNREAL_THUMBNAIL_LIMITS,
+  unrealClassTag,
+  type UassetSummarySupported,
+} from '@/engine/unreal'
+import type { FileAccess } from '@/storage/fileAccess'
 
-import type { AnalysisResult, Analyzer } from './types'
+import type { AnalysisResult, Analyzer, FileDoc } from './types'
+import { encodeUnrealThumbnail } from './unrealThumbnail'
 
-/** Reads up to `max` bytes from a ranged stream, then cancels it. */
-async function readHead(stream: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array> {
-  const reader = stream.getReader()
+/**
+ * Reads up to `length` bytes starting at `start` via a ranged stream.
+ * The stream is drained to its natural end (the range already limits it) and is never cancelled:
+ * cancelling a file stream mid-read crashed the Node process on Windows (see src/analysis/gamemaker.ts).
+ */
+async function readRange(access: FileAccess, id: string | number, start: number, length: number): Promise<Uint8Array> {
+  const end = start + length - 1
+  const reader = (await access.openRead(id, { start, end })).getReader()
   const chunks: Uint8Array[] = []
   let total = 0
-  try {
-    while (total < max) {
-      const { done, value } = await reader.read()
-      if (done) break
-      const take = Math.min(value.byteLength, max - total)
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (total < length) {
+      const take = Math.min(value.byteLength, length - total)
       chunks.push(take === value.byteLength ? value : value.subarray(0, take))
       total += take
     }
-  } finally {
-    await reader.cancel().catch(() => undefined)
   }
   const out = new Uint8Array(total)
   let at = 0
@@ -32,9 +48,65 @@ async function readHead(stream: ReadableStream<Uint8Array>, max: number): Promis
   return out
 }
 
+async function sliceOrRead(
+  headBytes: Uint8Array,
+  access: FileAccess,
+  file: FileDoc,
+  offset: number,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  if (!Number.isInteger(offset) || offset <= 0) return null
+  const knownSize =
+    typeof file.size === 'number' && Number.isFinite(file.size) && file.size >= 0
+      ? file.size
+      : headBytes.byteLength < LIMITS.unrealHeaderBytes
+        ? headBytes.byteLength
+        : null
+  if (knownSize !== null && offset >= knownSize) return null
+  // Reuse the already-read head buffer when it covers the full needed range (zero extra I/O for <= 8 MiB files).
+  const neededEnd = knownSize !== null ? Math.min(knownSize, offset + maxBytes) : offset + maxBytes
+  if (offset < headBytes.byteLength && headBytes.byteLength >= neededEnd) {
+    return headBytes.subarray(offset, neededEnd)
+  }
+  const len = knownSize !== null ? Math.min(maxBytes, knownSize - offset) : maxBytes
+  if (len <= 0) return null
+  return readRange(access, file.id, offset, len)
+}
+
+async function extractThumbnail(
+  headBytes: Uint8Array,
+  summary: UassetSummarySupported,
+  file: FileDoc,
+  access: FileAccess,
+  signal?: AbortSignal,
+): Promise<{ thumbnail?: Uint8Array; failed?: boolean }> {
+  if (summary.thumbnailTableOffset === null) return {}
+  try {
+    if (signal?.aborted) throw new Error('Unreal analysis aborted')
+    const tableBytes = await sliceOrRead(headBytes, access, file, summary.thumbnailTableOffset, UNREAL_THUMBNAIL_LIMITS.maxTableBytes)
+    if (!tableBytes || tableBytes.byteLength === 0) return { failed: true }
+    const entries = parseThumbnailTable(tableBytes)
+    const entry = pickThumbnailEntry(entries, summary.assetClass, summary.assetName)
+    if (!entry) return {}
+    if (signal?.aborted) throw new Error('Unreal analysis aborted')
+    const thumbBytes = await sliceOrRead(headBytes, access, file, entry.fileOffset, 12 + UNREAL_THUMBNAIL_LIMITS.maxImageBytes)
+    if (!thumbBytes || thumbBytes.byteLength === 0) return { failed: true }
+    const parsed = parseObjectThumbnail(thumbBytes)
+    if (!parsed) return {}
+    if (signal?.aborted) throw new Error('Unreal analysis aborted')
+    const webp = await encodeUnrealThumbnail(parsed)
+    return { thumbnail: webp }
+  } catch (e) {
+    if (signal?.aborted) throw e
+    return { failed: true }
+  }
+}
+
 export const unrealAnalyzer: Analyzer = {
   id: 'unreal',
-  version: 1,
+  // 2: UE 5.5-5.7 version support (1014-1018), improved class tags, sanitized/sorted metadata,
+  //    Windows stream-cancel fix, and bounded embedded FObjectThumbnail -> 256 px WebP extraction.
+  version: 2,
 
   accepts(file) {
     return (file.ext ?? '').toLowerCase().replace(/^\./, '') === 'uasset'
@@ -46,16 +118,23 @@ export const unrealAnalyzer: Analyzer = {
     const small = typeof file.size === 'number' && file.size <= LIMITS.unrealHeaderBytes
     const bytes = small
       ? await access.readBytes(file.id, LIMITS.unrealHeaderBytes)
-      : await readHead(await access.openRead(file.id, { start: 0, end: LIMITS.unrealHeaderBytes - 1 }), LIMITS.unrealHeaderBytes)
+      : await readRange(access, file.id, 0, LIMITS.unrealHeaderBytes)
     if (signal?.aborted) throw new Error('Unreal analysis aborted')
     const s = readUassetSummary(bytes)
     if (!s.supported) {
       return {
         tags: ['unreal', 'unreal-unsupported-version'],
-        metadata: { supported: false, legacyVersion: s.legacyVersion, fileVersionUE4: s.fileVersionUE4, fileVersionUE5: s.fileVersionUE5 },
+        metadata: {
+          supported: false,
+          unsupportedReason: s.unsupportedReason,
+          legacyVersion: s.legacyVersion,
+          fileVersionUE4: s.fileVersionUE4,
+          fileVersionUE5: s.fileVersionUE5,
+        },
       }
     }
-    return {
+    const thumb = await extractThumbnail(bytes, s, file, access, signal)
+    const result: AnalysisResult = {
       tags: ['unreal', unrealClassTag(s.assetClass)],
       metadata: {
         supported: true,
@@ -68,11 +147,16 @@ export const unrealAnalyzer: Analyzer = {
         imports: s.imports,
         exports: s.exports,
         assetClass: s.assetClass,
+        assetName: s.assetName,
         importClasses: s.importClasses,
         // Package paths of imported textures, as written in the file. They are not resolved to file
         // records: a package path is not a file path (docs/areas/materials.md).
         textureRefs: s.textureRefs,
+        hasThumbnail: Boolean(thumb.thumbnail),
       },
     }
+    if (thumb.thumbnail) result.thumbnail = thumb.thumbnail
+    else if (thumb.failed) result.thumbnailFailed = true
+    return result
   },
 }

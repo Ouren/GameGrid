@@ -568,7 +568,7 @@ export async function buildEngineFixtures(): Promise<Record<string, EngineFixtur
     expected: { tags: ['ue-blueprint', 'unreal'], metadata: { supported: true, assetClass: 'Blueprint', imports: 3, exports: 2 } },
   }
   out.ueFuture = {
-    files: { 'unreal/Content/ueFuture.uasset': buildUasset({ assetClass: 'StaticMesh', fileVersionUE5: 1014 }) },
+    files: { 'unreal/Content/ueFuture.uasset': buildUasset({ assetClass: 'StaticMesh', fileVersionUE5: 1019 }) },
     main: 'unreal/Content/ueFuture.uasset',
     expected: { tags: ['unreal', 'unreal-unsupported-version'], metadata: { supported: false } },
   }
