@@ -130,6 +130,7 @@ export const gamemakerAnalyzer: Analyzer = {
           frameFiles.push(fromLayer ? { ref: capText(ref), fileRecordId: id, fromLayer: true } : { ref: capText(ref), fileRecordId: id })
         }
         metadata.frameFiles = frameFiles
+        const anyFromLayer = frameFiles.some((f) => f.fromLayer === true)
         if (res.layers?.length) {
           metadata.layers = res.layers.map((l) => ({
             name: capText(l.name),
@@ -138,7 +139,7 @@ export const gamemakerAnalyzer: Analyzer = {
             opacity: l.opacity,
             ...(l.blendMode !== undefined ? { blendMode: l.blendMode } : {}),
           }))
-          if (safeLayers.length > 1 && listedFrames.length > 0 && safeLayers.length * listedFrames.length <= MAX_LAYER_RESOLVES) {
+          if ((safeLayers.length > 1 || anyFromLayer) && safeLayers.length > 0 && listedFrames.length > 0 && safeLayers.length * listedFrames.length <= MAX_LAYER_RESOLVES) {
             const layerFiles: { name: string; displayName?: string; visible: boolean; opacity: number; frames: (string | number | null)[] }[] = []
             let anyLayerFound = false
             for (const layer of safeLayers) {

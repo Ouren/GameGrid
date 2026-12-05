@@ -79,7 +79,7 @@ describe('GameMaker enhanced preview sources', () => {
             bbox: { left: 2, top: 4, right: 29, bottom: 31 },
             nineSlice: { enabled: true, left: 4, top: 4, right: 4, bottom: 4 },
             frameDurations: [1, 2.5],
-            frameFiles: [{ fileRecordId: 2 }, { fileRecordId: 3 }],
+            frameFiles: [{ fileRecordId: 2, fromLayer: true }, { fileRecordId: 3 }],
             layerFiles: [
               { name: 'base', displayName: 'Base', visible: true, opacity: 100, frames: [4, null] },
               { name: 'fx', displayName: 'FX', visible: false, opacity: 50, frames: [5, null] },
@@ -100,6 +100,7 @@ describe('GameMaker enhanced preview sources', () => {
       nineSlice: { left: 4, top: 4, right: 4, bottom: 4 },
       playback: 'pingpong',
       frameDurations: [1, 2.5],
+      compositeMissingFrames: [0],
       layers: [
         { name: 'base', displayName: 'Base', visible: true, opacity: 100, frames: ['/files/4/raw', null] },
         { name: 'fx', displayName: 'FX', visible: false, opacity: 50, frames: ['/files/5/raw', null] },

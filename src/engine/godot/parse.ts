@@ -74,6 +74,8 @@ export interface GodotDoc {
   resourceProps?: Record<string, GodotValue>
   /** True if the `[resource]` property cap was reached. */
   resourcePropsTruncated?: true
+  /** Kept `animations` array from `[resource]` when `resourceType === 'SpriteFrames'`. */
+  spriteFramesAnimations?: GodotValue[]
   extResources: GodotExtResource[]
   subResources: GodotSubResource[]
   nodes: GodotNode[]
@@ -119,6 +121,8 @@ const PROCEDURAL_SUB_TYPES: ReadonlySet<string> = new Set([
 
 const NUMERIC_CTORS: ReadonlySet<string> = new Set([
   'Color',
+  'Rect2',
+  'Rect2i',
   'Vector2',
   'Vector2i',
   'Vector3',
@@ -133,6 +137,7 @@ const MAX_CTOR_NUMS = 64
 const MAX_RESOURCE_PROPS = 256
 const MAX_SUB_PROPS = 64
 const MAX_KEPT_SUBS = 32
+const MAX_ATLAS_SUBS = 256
 
 const CODE_TYPES = new Set(['GDScript', 'Shader', 'ShaderInclude', 'CSharpScript'])
 const CODE_KEYS = new Set(['script/source', 'code', 'source_code', 'expression', 'custom_code'])
@@ -149,6 +154,7 @@ type KeepTarget =
   | { node: GodotNode }
   | { settingsOf: GodotDoc }
   | { resourcePropsOf: GodotDoc; count: number }
+  | { spriteFramesOf: GodotDoc }
   | { subPropsOf: GodotSubResource; count: number }
   | { embeddedShaderOf: GodotSubResource }
   | null
@@ -157,6 +163,7 @@ class Parser {
   i = 0
   sections = 0
   keptSubs = 0
+  keptAtlasSubs = 0
   readonly s: string
   readonly keepEmbeddedShader: boolean
   constructor(s: string, opts: ParseGodotOptions = {}) {
@@ -458,6 +465,12 @@ class Parser {
         }
         target.resourcePropsOf.resourcePropsTruncated = true
       }
+    } else if (target && 'spriteFramesOf' in target) {
+      if (key === 'animations') {
+        const val = this.value(0, true)
+        if (Array.isArray(val)) target.spriteFramesOf.spriteFramesAnimations = val
+        return
+      }
     } else if (target && 'subPropsOf' in target) {
       if (!CODE_KEYS.has(key) && key.length <= LIMITS.storedString && target.count < MAX_SUB_PROPS) {
         const props = (target.subPropsOf.props ??= Object.create(null) as Record<string, GodotValue>)
@@ -518,6 +531,9 @@ class Parser {
         } else if (doc.kind === 'resource' && MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '') && PROCEDURAL_SUB_TYPES.has(type) && this.keptSubs < MAX_KEPT_SUBS) {
           this.keptSubs++
           target = { subPropsOf: sub, count: 0 }
+        } else if (doc.kind === 'resource' && doc.resourceType === 'SpriteFrames' && type === 'AtlasTexture' && this.keptAtlasSubs < MAX_ATLAS_SUBS) {
+          this.keptAtlasSubs++
+          target = { subPropsOf: sub, count: 0 }
         }
       } else if (tag === 'node') {
         const name = text(attrs.name)
@@ -533,6 +549,7 @@ class Parser {
         doc.resourceSectionType = doc.resourceType
         if (doc.kind === 'resource' && doc.scriptClass === SETTINGS_CLASS) target = { settingsOf: doc }
         else if (doc.kind === 'resource' && MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '')) target = { resourcePropsOf: doc, count: 0 }
+        else if (doc.kind === 'resource' && doc.resourceType === 'SpriteFrames') target = { spriteFramesOf: doc }
       }
       this.body(doc, codeSection, subIndex, target)
     }

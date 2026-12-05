@@ -54,10 +54,12 @@ const fileBrowser = z
     showEngineFiles: z.boolean().catch(false),
     /** GameMaker resources are listed in the folders of GameMaker's own IDE (on), or in the folders on disk (off). */
     gmIdeFolders: z.boolean().catch(true),
+    /** Loose numbered image sequences (hero_run_01..08.png) and named strips/sheets are grouped into expandable sprite sets (view-only). */
+    groupSpriteSets: z.boolean().catch(true),
     /** Named browser views (contract §3): at most 50, names 1-60 characters, unique per profile. Invalid ones are dropped. */
     savedViews: z.unknown().optional().transform((v) => cleanViews(v)),
   })
-  .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true, showEngineFiles: false, gmIdeFolders: true, savedViews: [] })
+  .catch({ layout: 'list', thumbSize: 160, sortKey: 'name', sortDir: 'asc', showTree: true, showEngineFiles: false, gmIdeFolders: true, groupSpriteSets: true, savedViews: [] })
 
 /** Keeps the valid rules with unique ids, at most 20 (the settings editor refuses a 21st; File IO refuses an over-limit save). */
 function cleanHighlights(raw: unknown): HighlightRule[] {

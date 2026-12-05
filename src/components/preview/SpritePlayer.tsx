@@ -1,15 +1,17 @@
 'use client'
 
-import { Application, Graphics, ImageSource, Sprite, Texture } from 'pixi.js'
+import { Application, Graphics, ImageSource, Rectangle, Sprite, Texture } from 'pixi.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { PlayState, SyncBus } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 
 type SpriteSource = Extract<PreviewSource, { kind: 'sprite' }>
+type FrameRegion = { x: number; y: number; w: number; h: number } | null
 
 const MAX_W = 640
 const MAX_H = 400
+const MAX_STRIP_FRAMES = 128
 
 type BgMode = 'checker' | 'dark' | 'light'
 
@@ -35,11 +37,54 @@ const activeBtnStyle = (active: boolean): React.CSSProperties =>
         padding: '2px 8px',
       }
 
-async function loadTexture(url: string, signal: AbortSignal): Promise<Texture> {
+async function fetchImageSource(url: string, signal: AbortSignal, cache: Map<string, ImageSource>): Promise<ImageSource> {
+  const cached = cache.get(url)
+  if (cached) return cached
   const res = await fetch(url, { signal })
   if (!res.ok) throw new Error('frame failed to load')
   const bitmap = await createImageBitmap(await res.blob())
-  return new Texture({ source: new ImageSource({ resource: bitmap, scaleMode: 'nearest' }) })
+  const imgSrc = new ImageSource({ resource: bitmap, scaleMode: 'nearest' })
+  cache.set(url, imgSrc)
+  return imgSrc
+}
+
+function makeTexture(imgSrc: ImageSource, region?: FrameRegion): Texture {
+  if (region && region.w > 0 && region.h > 0) {
+    const x = Math.max(0, Math.min(imgSrc.width - 1, region.x))
+    const y = Math.max(0, Math.min(imgSrc.height - 1, region.y))
+    const w = Math.max(1, Math.min(imgSrc.width - x, region.w))
+    const h = Math.max(1, Math.min(imgSrc.height - y, region.h))
+    return new Texture({ source: imgSrc, frame: new Rectangle(x, y, w, h) })
+  }
+  return new Texture({ source: imgSrc })
+}
+
+/** Creates a small data-URL thumbnail for the frame strip (handles AtlasTexture / gridSlice crops cleanly). */
+function renderThumbUrl(imgSrc: ImageSource, region?: FrameRegion): string | null {
+  if (typeof document === 'undefined') return null
+  const resource = imgSrc.resource as ImageBitmap | undefined
+  if (!resource) return null
+  const sx = region ? region.x : 0
+  const sy = region ? region.y : 0
+  const sw = region ? region.w : imgSrc.width
+  const sh = region ? region.h : imgSrc.height
+  if (sw <= 0 || sh <= 0) return null
+  const maxDim = 40
+  const scale = Math.min(maxDim / sw, maxDim / sh)
+  const dw = Math.max(1, Math.round(sw * scale))
+  const dh = Math.max(1, Math.round(sh * scale))
+  const c = document.createElement('canvas')
+  c.width = dw
+  c.height = dh
+  const ctx = c.getContext('2d')
+  if (!ctx) return null
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(resource, sx, sy, sw, sh, 0, 0, dw, dh)
+  try {
+    return c.toDataURL('image/png')
+  } catch {
+    return null
+  }
 }
 
 function nextFrameIndex(
@@ -86,9 +131,32 @@ export function SpritePlayer({
   const dirRef = useRef<1 | -1>(1)
   const [syncId] = useState(() => Symbol('sprite-play'))
 
-  const [playing, setPlaying] = useState(() => source.frames.length > 1 && !prefersReducedMotion())
+  const [animIdx, setAnimIdx] = useState(0)
+  const activeAnim = useMemo(() => {
+    if (source.animations && source.animations.length > 0) {
+      return source.animations[Math.min(animIdx, source.animations.length - 1)]!
+    }
+    return {
+      name: 'default',
+      frames: source.frames,
+      fps: source.fps,
+      playback: source.playback,
+      frameDurations: source.frameDurations,
+      frameRegions: source.frameRegions,
+    }
+  }, [source, animIdx])
+
+  const effectiveFrameCount = useMemo(() => {
+    if (source.gridSlice && activeAnim.frames.length === 1) {
+      return Math.max(1, source.gridSlice.cols * source.gridSlice.rows)
+    }
+    return activeAnim.frames.length
+  }, [source.gridSlice, activeAnim.frames.length])
+
+  const [playing, setPlaying] = useState(() => effectiveFrameCount > 1 && !prefersReducedMotion())
   const [frame, setFrame] = useState(0)
-  const [fps, setFps] = useState(source.fps)
+  const [fps, setFps] = useState(activeAnim.fps)
+  const [loopEnabled, setLoopEnabled] = useState(() => (activeAnim.playback ?? 'loop') !== 'once')
   const [zoom, setZoom] = useState(1)
   const [bg, setBg] = useState<BgMode>('checker')
   const [showOrigin, setShowOrigin] = useState(false)
@@ -96,13 +164,23 @@ export function SpritePlayer({
   const [showMask, setShowMask] = useState(false)
   const [showNineSlice, setShowNineSlice] = useState(false)
   const [layerVis, setLayerVis] = useState<boolean[]>(() => (source.layers ?? []).map((l) => l.visible))
+  const [stripThumbs, setStripThumbs] = useState<(string | null)[]>([])
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const playbackMode = source.playback ?? 'loop'
+  const playbackMode: 'loop' | 'once' | 'pingpong' = !loopEnabled
+    ? 'once'
+    : activeAnim.playback === 'pingpong'
+      ? 'pingpong'
+      : 'loop'
+
   const durations = useMemo(
-    () => (source.frameDurations?.length === source.frames.length ? source.frameDurations : null),
-    [source.frameDurations, source.frames.length],
+    () => (activeAnim.frameDurations?.length === effectiveFrameCount ? activeAnim.frameDurations : null),
+    [activeAnim.frameDurations, effectiveFrameCount],
+  )
+  const compositeMissingSet = useMemo(
+    () => new Set(source.compositeMissingFrames ?? []),
+    [source.compositeMissingFrames],
   )
   const customLayers = useMemo(() => {
     if (!source.layers?.length) return false
@@ -159,7 +237,8 @@ export function SpritePlayer({
 
       const main = spriteRef.current
       const layerSprites = layerSpritesRef.current
-      const useLayers = customLayers && layerSprites.length > 0
+      // Composite visible layers whenever the user customized layer toggles OR the frame's composite PNG was missing.
+      const useLayers = (customLayers || compositeMissingSet.has(clamped)) && layerSprites.length > 0
       if (main) {
         main.visible = !useLayers
         main.texture = textures[clamped]!
@@ -180,17 +259,20 @@ export function SpritePlayer({
       }
       app.render()
     },
-    [customLayers, layerVis, onFrame, source.layers],
+    [customLayers, compositeMissingSet, layerVis, onFrame, source.layers],
   )
 
-  // Initial PixiJS + texture load
+  // Initial PixiJS + texture load (re-runs when animation changes)
   useEffect(() => {
     const abort = new AbortController()
     const app = new Application()
     let initDone = false
     let destroyed = false
+    const imgCache = new Map<string, ImageSource>()
     const textures: Texture[] = []
     const layerTextures: (Texture | null)[][] = []
+    frameRef.current = 0
+    dirRef.current = 1
 
     const destroy = () => {
       if (destroyed) return
@@ -204,27 +286,59 @@ export function SpritePlayer({
       layerTexturesRef.current = []
       if (initDone) app.destroy({ removeView: true }, { children: true, texture: true, textureSource: true })
       else {
-        textures.forEach((t) => t.destroy(true))
-        layerTextures.flat().forEach((t) => t?.destroy(true))
+        textures.forEach((t) => t.destroy(false))
+        layerTextures.flat().forEach((t) => t?.destroy(false))
+        imgCache.forEach((s) => s.destroy())
       }
     }
 
     ;(async () => {
       try {
-        for (const url of source.frames) textures.push(await loadTexture(url, abort.signal))
-        if (source.layers?.length) {
+        const thumbs: (string | null)[] = []
+        if (source.gridSlice && activeAnim.frames.length === 1) {
+          const imgSrc = await fetchImageSource(activeAnim.frames[0]!, abort.signal, imgCache)
+          const { cols, rows } = source.gridSlice
+          const cw = Math.max(1, Math.floor(imgSrc.width / Math.max(1, cols)))
+          const ch = Math.max(1, Math.floor(imgSrc.height / Math.max(1, rows)))
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const region = { x: c * cw, y: r * ch, w: cw, h: ch }
+              textures.push(makeTexture(imgSrc, region))
+              if (thumbs.length < MAX_STRIP_FRAMES) thumbs.push(renderThumbUrl(imgSrc, region))
+            }
+          }
+        } else {
+          for (let i = 0; i < activeAnim.frames.length; i++) {
+            const url = activeAnim.frames[i]!
+            const region = activeAnim.frameRegions?.[i] ?? null
+            const imgSrc = await fetchImageSource(url, abort.signal, imgCache)
+            textures.push(makeTexture(imgSrc, region))
+            if (thumbs.length < MAX_STRIP_FRAMES) {
+              thumbs.push(region ? renderThumbUrl(imgSrc, region) : url)
+            }
+          }
+        }
+
+        if (source.layers?.length && !source.animations?.length) {
           for (const layer of source.layers) {
             const row: (Texture | null)[] = []
             for (const url of layer.frames) {
-              row.push(url ? await loadTexture(url, abort.signal).catch(() => null) : null)
+              if (!url) {
+                row.push(null)
+                continue
+              }
+              const imgSrc = await fetchImageSource(url, abort.signal, imgCache).catch(() => null)
+              row.push(imgSrc ? makeTexture(imgSrc) : null)
             }
             layerTextures.push(row)
           }
         }
-        if (abort.signal.aborted) return destroy()
+
+        if (abort.signal.aborted || !textures.length) return destroy()
         const first = textures[0]!
-        const w = source.width ?? first.width
-        const h = source.height ?? first.height
+        const hasRegions = Boolean(source.gridSlice || activeAnim.frameRegions?.some((r) => r !== null))
+        const w = hasRegions ? first.width : (source.width ?? first.width)
+        const h = hasRegions ? first.height : (source.height ?? first.height)
         const rawFit = Math.min(MAX_W / w, MAX_H / h)
         const baseScale = rawFit >= 1 ? Math.max(1, Math.floor(rawFit)) : rawFit
         const cw = Math.max(1, Math.round(w * baseScale))
@@ -269,6 +383,7 @@ export function SpritePlayer({
         // Always stop Pixi's internal 60fps ticker: we drive animation with our own timer so idle sprites burn zero GPU/CPU.
         app.ticker.stop()
         appRef.current = app
+        setStripThumbs(thumbs)
         app.render()
         setReady(true)
         onRendered()
@@ -282,7 +397,7 @@ export function SpritePlayer({
       abort.abort()
       destroy()
     }
-  }, [source, onRendered])
+  }, [source, activeAnim, onRendered])
 
   // Apply explicit CSS width/height for zoom so zoomed sprites scroll cleanly without top/left clipping.
   useEffect(() => {
@@ -302,7 +417,7 @@ export function SpritePlayer({
 
   // Animation timer (respects fps, variable frameDurations, and loop/once/pingpong modes; stops when paused)
   useEffect(() => {
-    if (!ready || !playing || source.frames.length <= 1) return
+    if (!ready || !playing || effectiveFrameCount <= 1) return
     let handle: ReturnType<typeof setTimeout> | null = null
     let cancelled = false
     const schedule = () => {
@@ -310,7 +425,7 @@ export function SpritePlayer({
       const ms = Math.max(16, Math.round((1000 / Math.max(1, fps)) * weight))
       handle = setTimeout(() => {
         if (cancelled) return
-        const step = nextFrameIndex(frameRef.current, source.frames.length, playbackMode, dirRef.current)
+        const step = nextFrameIndex(frameRef.current, effectiveFrameCount, playbackMode, dirRef.current)
         dirRef.current = step.dir
         applyFrame(step.next)
         if (step.stop) setPlaying(false)
@@ -322,26 +437,26 @@ export function SpritePlayer({
       cancelled = true
       if (handle !== null) clearTimeout(handle)
     }
-  }, [ready, playing, fps, playbackMode, durations, source.frames.length, applyFrame])
+  }, [ready, playing, fps, playbackMode, durations, effectiveFrameCount, applyFrame])
 
   // Compare view playback sync
   useEffect(() => {
     if (!sync || !ready) return
     return sync.subscribe(syncId, (state) => {
-      const idx = Math.max(0, Math.min(source.frames.length - 1, Math.round(state.time)))
+      const idx = Math.max(0, Math.min(effectiveFrameCount - 1, Math.round(state.time)))
       applyFrame(idx)
-      setPlaying(state.playing && source.frames.length > 1)
+      setPlaying(state.playing && effectiveFrameCount > 1)
     })
-  }, [sync, syncId, ready, source.frames.length, applyFrame])
+  }, [sync, syncId, ready, effectiveFrameCount, applyFrame])
 
   const publish = (nextPlaying: boolean, nextIdx: number) => {
     sync?.publish(syncId, { playing: nextPlaying, time: nextIdx })
   }
 
   const toggle = () => {
-    if (source.frames.length <= 1) return
+    if (effectiveFrameCount <= 1) return
     const next = !playing
-    if (next && playbackMode === 'once' && frameRef.current >= source.frames.length - 1) {
+    if (next && playbackMode === 'once' && frameRef.current >= effectiveFrameCount - 1) {
       applyFrame(0)
     }
     setPlaying(next)
@@ -349,8 +464,8 @@ export function SpritePlayer({
   }
 
   const stepBy = (delta: number) => {
-    if (source.frames.length <= 1) return
-    const next = (frameRef.current + delta + source.frames.length) % source.frames.length
+    if (effectiveFrameCount <= 1) return
+    const next = (frameRef.current + delta + effectiveFrameCount) % effectiveFrameCount
     setPlaying(false)
     applyFrame(next)
     publish(false, next)
@@ -402,7 +517,35 @@ export function SpritePlayer({
       </div>
 
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-        {source.frames.length > 1 && (
+        {source.animations && source.animations.length > 1 && (
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
+            Animation
+            <select
+              value={animIdx}
+              onChange={(e) => {
+                const nextIdx = Number(e.target.value)
+                const nextAnim = source.animations?.[nextIdx]
+                setAnimIdx(nextIdx)
+                setReady(false)
+                setError(null)
+                setFrame(0)
+                if (nextAnim) {
+                  setFps(nextAnim.fps)
+                  setLoopEnabled((nextAnim.playback ?? 'loop') !== 'once')
+                  setPlaying(nextAnim.frames.length > 1 && !prefersReducedMotion())
+                }
+              }}
+              aria-label="Animation clip"
+            >
+              {source.animations.map((a, i) => (
+                <option key={`${i}-${a.name}`} value={i}>
+                  {a.name} ({a.frames.length})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {effectiveFrameCount > 1 && (
           <>
             <button type="button" onClick={toggle} aria-label={playing ? 'Pause animation' : 'Play animation'}>
               {playing ? 'Pause' : 'Play'}
@@ -416,20 +559,23 @@ export function SpritePlayer({
             <input
               type="range"
               min={0}
-              max={source.frames.length - 1}
+              max={effectiveFrameCount - 1}
               value={frame}
               onChange={(e) => seek(Number(e.target.value))}
               aria-label="Frame scrubber"
-              aria-valuetext={`Frame ${frame + 1} of ${source.frames.length}`}
+              aria-valuetext={`Frame ${frame + 1} of ${effectiveFrameCount}`}
               style={{ width: 120 }}
             />
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
+              <input type="checkbox" checked={loopEnabled} onChange={(e) => setLoopEnabled(e.target.checked)} /> Loop
+            </label>
           </>
         )}
         <span aria-live="off">
-          Frame {frame + 1} / {source.frames.length} · {fps} fps
-          {playbackMode !== 'loop' ? ` · ${playbackMode === 'pingpong' ? 'ping-pong' : 'once'}` : ''}
+          Frame {frame + 1} / {effectiveFrameCount} · {fps} fps
+          {playbackMode === 'pingpong' ? ' · ping-pong' : playbackMode === 'once' ? ' · once' : ''}
         </span>
-        {source.frames.length > 1 && (
+        {effectiveFrameCount > 1 && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               FPS
@@ -446,8 +592,8 @@ export function SpritePlayer({
                 style={{ width: 52 }}
               />
             </label>
-            {fps !== source.fps && (
-              <button type="button" onClick={() => setFps(source.fps)} aria-label="Reset playback speed">
+            {fps !== activeAnim.fps && (
+              <button type="button" onClick={() => setFps(activeAnim.fps)} aria-label="Reset playback speed">
                 Reset
               </button>
             )}
@@ -472,6 +618,73 @@ export function SpritePlayer({
           ))}
         </span>
       </div>
+
+      {effectiveFrameCount > 1 && stripThumbs.length > 0 && (
+        <div
+          data-testid="sprite-frame-strip"
+          role="region"
+          aria-label="Frame strip"
+          style={{
+            display: 'flex',
+            gap: 4,
+            overflowX: 'auto',
+            padding: '6px 2px',
+            marginTop: 6,
+            borderTop: '1px solid var(--mantine-color-default-border, #444)',
+          }}
+        >
+          {stripThumbs.map((srcUrl, i) => {
+            const current = i === frame
+            return (
+              <button
+                key={i}
+                type="button"
+                onClick={() => seek(i)}
+                aria-label={`Jump to frame ${i + 1} of ${effectiveFrameCount}`}
+                aria-current={current ? 'true' : undefined}
+                style={{
+                  flex: '0 0 auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 2,
+                  padding: 3,
+                  minWidth: 44,
+                  cursor: 'pointer',
+                  borderRadius: 4,
+                  background: current ? 'var(--gg-tint, var(--mantine-primary-color-light))' : 'var(--gg-card, transparent)',
+                  border: current
+                    ? '2px solid var(--mantine-primary-color-filled)'
+                    : '1px solid var(--mantine-color-default-border, #555)',
+                }}
+              >
+                <span
+                  className="gg-checker"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    display: 'grid',
+                    placeItems: 'center',
+                    overflow: 'hidden',
+                    borderRadius: 2,
+                  }}
+                >
+                  {srcUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- local sprite frame thumbnail
+                    <img src={srcUrl} alt="" style={{ maxWidth: 36, maxHeight: 36, imageRendering: 'pixelated', display: 'block' }} />
+                  ) : null}
+                </span>
+                <span style={{ fontSize: 11, fontWeight: current ? 600 : 400 }}>{i + 1}</span>
+              </button>
+            )
+          })}
+          {effectiveFrameCount > stripThumbs.length && (
+            <span style={{ alignSelf: 'center', fontSize: 12, color: 'var(--mantine-color-dimmed)', paddingInline: 6 }}>
+              +{effectiveFrameCount - stripThumbs.length} more
+            </span>
+          )}
+        </div>
+      )}
 
       {(source.origin || source.bbox || source.maskBbox || source.nineSlice) && (
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 6, fontSize: 13 }}>

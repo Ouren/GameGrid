@@ -177,7 +177,17 @@ export function GmCurveViewer({ source, onRendered }: { source: CurveSource; onR
               checked={visible[idx] ?? true}
               onChange={(e) => setVisible((prev) => prev.map((v, i) => (i === idx ? e.target.checked : v)))}
             />
-            <span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: gmAbgrToCss(ch.colour, false) }} />
+            <span
+              aria-hidden="true"
+              style={{
+                display: 'inline-block',
+                width: 10,
+                height: 10,
+                borderRadius: 2,
+                background: gmAbgrToCss(ch.colour, false),
+                border: '1px solid var(--mantine-color-default-border, rgba(128, 128, 128, 0.55))',
+              }}
+            />
             {ch.name}
             {hoverT !== null ? `: ${evalGmCurve(ch.points, hoverT, source.curveFunction).toFixed(3)}` : ''}
           </label>
