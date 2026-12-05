@@ -163,7 +163,7 @@
     { "paths": ["src/jobs/workers/markdown.worker.ts"], "suites": ["tasks"], "why": "reads task descriptions" },
     { "paths": ["src/profiles/**", "src/model/index.ts", "src/model/limits.ts"], "suites": ["files", "viewer"], "why": "engine profiles and analysis limits" },
     { "paths": ["src/model/tags.ts"], "suites": ["files", "viewer", "smoke"], "why": "tags from analysis and from the user" },
-    { "paths": ["src/model/folderSources.ts"], "suites": ["files", "viewer", "tasks"], "why": "what a folder source is: indexing, previews, repositories and audits" },
+    { "paths": ["src/model/folderSources.ts", "src/model/folderSourceDelete.ts", "src/app/(frontend)/runtime/folder-sources/**"], "suites": ["files", "viewer", "tasks"], "why": "what a folder source is and safe removal: indexing, previews, repositories and audits" },
     { "paths": ["src/model/references.ts", "src/collections/References.ts"], "suites": ["files", "smoke"], "why": "engine-neutral references between files: the analysis runner stores them after every analysis and the runtime relinks them after each scan (src/runtime/relink.ts), so the files suite notices a break; the Godot card and the Used by list on a file page show them (the godot-links spec). A schema change also needs a migration, which runs everything: this row is for hooks, access and validation" },
     { "paths": ["src/model/tx.ts"], "suites": ["files", "tasks", "smoke"], "why": "transactions for naming, audits, review, publish and task sync" },
     { "paths": ["src/lib/pagedRows.ts"], "suites": ["files", "tasks"], "specs": ["quake-palette"], "why": "reading many rows: audits, naming, the palette and tasks" },
