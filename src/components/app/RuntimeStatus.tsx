@@ -23,6 +23,10 @@ interface SourceStatus {
   filesTotal?: number | null
   analysisDone?: number
   analysisTotal?: number
+  lastReconcile?: {
+    unreadableFolders?: string[]
+    unreadableTotal?: number
+  }
 }
 
 /** One source's state, first-scan progress and a Rescan button (File IO: /runtime/status, /runtime/sources/:id/rescan). */
@@ -59,6 +63,9 @@ export function RuntimeStatus({ sourceId, beside }: { sourceId: string; /** Show
   const state = !reached ? 'unknown' : (s?.state ?? 'not started')
   const phase = s?.phase ?? 'idle'
   const busy = phase !== 'idle'
+  const unreadableTotal = s?.lastReconcile?.unreadableTotal ?? 0
+  const unreadableFolders = s?.lastReconcile?.unreadableFolders ?? []
+  const unreadableExtra = Math.max(0, unreadableTotal - unreadableFolders.length)
   const color = state === 'watching' ? 'green' : state === 'error' ? 'red' : state === 'offline' ? 'orange' : 'gray'
 
   let progress: { label: string; value: number | null } | null = null
@@ -113,6 +120,13 @@ export function RuntimeStatus({ sourceId, beside }: { sourceId: string; /** Show
       {note ? (
         <Text span size="xs" ml="xs" role="status">
           {note}
+        </Text>
+      ) : null}
+      {unreadableTotal > 0 ? (
+        <Text size="xs" c="orange" mt={4} data-testid="unreadable-folders" role="status" aria-live="polite">
+          {unreadableTotal === 1 ? "1 folder couldn't be read" : `${unreadableTotal} folders couldn't be read`}
+          {unreadableFolders.length ? `: ${unreadableFolders.join(', ')}` : ''}
+          {unreadableExtra > 0 ? ` (and ${unreadableExtra} more)` : ''}
         </Text>
       ) : null}
     </span>
