@@ -4,7 +4,7 @@ import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
-  assertTestFolder, changes, creditsText, installedNoticesProblem, noticesIn, OUTPUT, realEntries, TEST_NAME, TEST_PACKAGE, testEntries,
+  assertTestFolder, changes, creditsText, installedNoticesProblem, noticesIn, OUTPUT, pruneInstallerOutput, realEntries, TEST_NAME, TEST_PACKAGE, testEntries,
   testOverrides,
 } from '../../scripts/installer.mjs'
 
@@ -19,6 +19,23 @@ describe('the Windows installer config', () => {
       deleteAppDataOnUninstall: false,
     })
     expect(pkg.build.win.icon).toBe('assets/brand/icon.ico')
+  })
+
+  it('prunes blockmaps, metadata and unpacked intermediates so release/installer holds only the Setup .exe', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-inst-prune-'))
+    try {
+      expect(() => pruneInstallerOutput(dir, 'GameGrid-Setup-1.2.0.exe')).toThrow('was not produced')
+      fs.writeFileSync(path.join(dir, 'GameGrid-Setup-1.2.0.exe'), 'exe')
+      fs.writeFileSync(path.join(dir, 'GameGrid-Setup-1.2.0.exe.blockmap'), 'blockmap')
+      fs.writeFileSync(path.join(dir, 'latest.yml'), 'yml')
+      fs.writeFileSync(path.join(dir, 'builder-debug.yml'), 'debug')
+      fs.mkdirSync(path.join(dir, 'win-unpacked', 'resources'), { recursive: true })
+      fs.writeFileSync(path.join(dir, 'win-unpacked', 'GameGrid.exe'), 'unpacked')
+      pruneInstallerOutput(dir, 'GameGrid-Setup-1.2.0.exe')
+      expect(fs.readdirSync(dir)).toEqual(['GameGrid-Setup-1.2.0.exe'])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

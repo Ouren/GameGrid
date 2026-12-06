@@ -59,10 +59,13 @@ describe('the release jobs in CI', () => {
     expect(draft).toContain('needs: [plan, windows-installer]')
   })
 
-  it('attaches the LGPL sources to the same release as the installer', () => {
-    expect(installer).toMatch(/npm run package:installer\n[\s\S]*node scripts\/lgpl-sources\.mjs --out release\/lgpl-sources\n/)
-    expect(installer).toContain('release/lgpl-sources/*')
+  it('uploads only the Windows installer and release notes, never loose source archives or build metadata', () => {
+    expect(installer).toContain('npm run package:installer')
+    expect(installer).toContain('release/installer/GameGrid-Setup-*.exe')
+    expect(installer).toContain('release/release-notes.md')
     expect(installer).toContain('if-no-files-found: error')
+    expect(workflow).not.toMatch(/lgpl-sources|\.blockmap|latest\.yml|builder-debug\.yml/)
+    expect(fs.readdirSync('.github/workflows').sort()).toEqual(['build.yml'])
   })
 
   it('may write only in the draft job, which runs no repo or npm code', () => {
@@ -72,9 +75,16 @@ describe('the release jobs in CI', () => {
     expect(workflow).not.toContain('secrets.')
   })
 
-  it('only ever makes a draft', () => {
-    expect(draft).toContain('gh release create "$TAG" files/installer/*.exe files/lgpl-sources/* --draft --verify-tag')
+  it('only ever makes a draft and refuses any unexpected file beside the single installer .exe', () => {
+    expect(draft).toContain('INSTALLER="files/installer/GameGrid-Setup-${TAG#v}.exe"')
+    expect(draft).toContain('EXTRA=$(find files -type f ! -path "$INSTALLER" ! -path "files/release-notes.md")')
+    expect(draft).toContain('gh release create "$TAG" "$INSTALLER" --draft --verify-tag')
     expect(workflow).not.toMatch(/gh release (edit|upload)|--draft=false|--publish (always|onTag)/)
+  })
+
+  it('keeps matrix expressions out of job display names so skipped jobs never show raw ${{ matrix.* }} text', () => {
+    const jobNames = [...workflow.matchAll(/^ {4}name: (.+)$/gm)].map((m) => m[1]!)
+    expect(jobNames.filter((n) => n.includes('matrix.'))).toEqual([])
   })
 
   it('pins every action by commit', () => {

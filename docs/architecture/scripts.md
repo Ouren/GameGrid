@@ -35,7 +35,7 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 | `prepare-standalone.mjs` | Copies `.next/static` and `public/` into `.next/standalone`; bundles each `src/jobs/workers/*.worker.ts` to `standalone/workers/*.cjs`; copies the DB writer files; removes Next's `@vercel/og` (MPL) and any `.env*` or `.db*` file | `build` |
 | `package-dir.mjs` | `electron-builder --dir` into a fresh `release/<timestamp>`, written to `release/latest.txt`. Keeps the two newest builds | `package:dir`; CI `windows-build`, `untested-platforms` |
 | `after-pack.mjs` | electron-builder `afterPack` hook (`package.json` `build.afterPack`). Refuses a missing or stale notices file, copies the standalone server into `resources/server` replacing every symlink with a real copy, and fails if a link is left | electron-builder, during `package:dir` and `package:installer` |
-| `installer.mjs` | `build [--smoke-test]` makes the NSIS installer; `smoke` installs the test-only variant, checks it, uninstalls. See [installer](../installer.md) | `package:installer`, `installer:smoke-steps`, `smoke:installer`; CI `windows-installer` |
+| `installer.mjs` | `build [--smoke-test]` makes the NSIS installer (`pruneInstallerOutput()` removes blockmaps, metadata and `win-unpacked` so `release/installer/` holds only `GameGrid-Setup-<version>.exe`); `smoke` installs the test-only variant, checks it, uninstalls. See [installer](../installer.md) | `package:installer`, `installer:smoke-steps`, `smoke:installer`; CI `windows-installer` |
 | `smoke-packaged.mjs` | Starts the packaged app in smoke mode (`GG_SMOKE_OUT`) with a temp userData. Checks the Next page, a Payload round trip through the single writer, WAL and busy timeout; that `GG_SINGLE_WRITER=off` refuses to start; that a failing writer stops at once; and that quitting during many writes closes cleanly | `smoke:packaged`, `gate.mjs`; CI `windows-build` |
 | `release-notes.mjs` | `<tag> [--out file]`: fails unless `package.json` has the tag's version and `CHANGELOG.md` has a section for it; prints or writes that section | CI `windows-checks` (release only) and `windows-installer` |
 | `release-tag.mjs` | `vX.Y.Z`: checks tag syntax, `HEAD` on `main`, a clean working tree, `release-notes.mjs`, and that the tag exists neither locally nor on `origin`; pushes `main` alone, creates the tag, and pushes only `refs/tags/vX.Y.Z` (printing the GitHub Actions URL) | `release:tag` (by hand) |
@@ -44,8 +44,7 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 
 | File | What it does | Who runs it |
 |---|---|---|
-| `third-party-notices.mjs` | Writes `.next/standalone/THIRD_PARTY_NOTICES.txt` (served at `/runtime/third-party-notices`): every non-dev installed package plus what the Next tracer or esbuild pulled in. Exports `bundlesDir()` and the checks `after-pack.mjs` uses | Last step of `build` |
-| `lgpl-sources.mjs` | Downloads the source archives of the copyleft libraries in the shipped libvips (from `.github/lgpl-sources.json`) and checks each SHA-256. `--record` reports missing checksums | CI `windows-installer`; `.github/workflows/verify-lgpl-sources.yml` (manual) |
+| `third-party-notices.mjs` | Writes `.next/standalone/THIRD_PARTY_NOTICES.txt` (served at `/runtime/third-party-notices`): every non-dev installed package plus what the Next tracer or esbuild pulled in, and pinned upstream URLs, commits and SHA-256 checksums from `.github/lgpl-sources.json`. Exports `bundlesDir()`, `checkedSources()` and the checks `after-pack.mjs` uses | Last step of `build` |
 | `license-texts/` | Standard license texts (Apache-2.0, CC0-1.0, GPL-3.0, LGPL-3.0, MIT, MPL-1.1, WTFPL) used when a package ships no license file | `third-party-notices.mjs` (`TEXTS`) |
 | `license-exceptions.json` | The owner-decided exceptions for `check-licenses.mjs` (package pattern, license, reason, decision), e.g. sharp's bundled libvips | `check-licenses.mjs`, `third-party-notices.mjs` |
 
@@ -78,7 +77,7 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 
 - `tests/int/test-select.int.spec.ts`: `test-select.mjs`, and parts of `gate.mjs`, `post-local-status.mjs`, `package-dir.mjs` and `after-pack.mjs`.
 - `tests/int/gate-lock.int.spec.ts`: `gate-lock.mjs`, including the ticket queue.
-- `tests/int/third-party-notices.int.spec.ts` (and `tests/e2e/third-party-notices.e2e.spec.ts`): notices, `check-licenses.mjs`, `lgpl-sources.mjs`, `license-exceptions.json`, `after-pack.mjs`.
+- `tests/int/third-party-notices.int.spec.ts` (and `tests/e2e/third-party-notices.e2e.spec.ts`): notices, `check-licenses.mjs`, `.github/lgpl-sources.json`, `license-exceptions.json`, `after-pack.mjs`.
 - `tests/int/installer.int.spec.ts`: `installer.mjs`. `tests/int/release.int.spec.ts`: `release-notes.mjs`. `tests/int/release-tag.int.spec.ts`: `release-tag.mjs`. `tests/int/splash-assets.int.spec.ts`: `electron/splash/` assets copied by `build-electron.mjs`.
 - Packaged-app e2e helpers (`tests/helpers/e2eApp.ts`, `tests/helpers/e2eCi.ts`): `waitForAppWindow()` waits past the startup splash window and ignores `/posters/` windows; `gpuArgs()` passes `--disable-gpu-shader-disk-cache` alongside SwiftShader flags so reusing `userData` across restarts on a secondary Windows display does not crash the GPU process.
 - `tests/int/brand-icon.int.spec.ts`: `build-icons.mjs`, `brand-variants.mjs`.

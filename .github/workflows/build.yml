@@ -12,10 +12,6 @@ on:
     branches: [main, 'v1/*']
   workflow_dispatch:
     inputs:
-      defender_exclusion:
-        description: Exclude the workspace and TEMP from Windows Defender (to measure the effect)
-        type: boolean
-        default: false
       full:
         description: Run everything, not only what changed since the last successful run
         type: boolean
@@ -92,7 +88,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
       # First, so that no earlier failure can skip it, whatever changed.
       - run: npm run check:secrets
       # A release tag needs its version and changelog. Checked here, minutes in, not after the full e2e.
@@ -126,7 +121,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
       - name: unit tests (related to the change, or all)
         run: node scripts/gate.mjs step unit
         env:
@@ -147,7 +141,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
       - name: Cache the Electron and electron-builder downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -172,6 +165,7 @@ jobs:
       # --reporter replaces the config's list, so tmpReporter has to be named again.
       # Only the smoke set runs here. Other specs run locally (npm run ci:local); the whole suite is windows-e2e-full.
       - name: e2e smoke set
+        id: smoke_e2e
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: npm run test:e2e -- --grep @smoke --global-timeout=480000 --reporter=list,html,./tests/helpers/tmpReporter.ts
         shell: bash
@@ -179,8 +173,8 @@ jobs:
         env:
           PLAYWRIGHT_HTML_OPEN: never
       - name: Upload packaged app
-        # About 190 MB, so only for main, manual runs and releases.
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true') }}
+        # Needed only by windows-e2e-full (releases and manual full_e2e runs).
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && (needs.plan.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gamegrid-windows-unpacked
@@ -188,10 +182,10 @@ jobs:
           path: release/2*/
           # The packaged server needs its .next folder.
           include-hidden-files: true
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
       - name: Upload smoke report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.smoke_e2e.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-windows-smoke
@@ -202,7 +196,7 @@ jobs:
           if-no-files-found: warn
 
   windows-e2e-full:
-    name: windows full e2e ${{ matrix.shard }}/3
+    name: windows full e2e
     needs: [plan, windows-build]
     # Runs even when the build job failed after packaging (for example in the smoke set).
     if: ${{ !cancelled() && (needs.plan.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.full_e2e)) }}
@@ -222,17 +216,18 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          defender-exclusion: ${{ inputs.defender_exclusion || 'false' }}
       - uses: ./.github/actions/packaged-app
       # The step limit is below the job limit, so a stuck run fails here and still uploads its report.
       # --global-timeout (32 min) ends the run inside the step limit so that the reports can be written.
-      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --global-timeout=1920000 --reporter=list,html,./tests/helpers/tmpReporter.ts
+      - name: full e2e shard
+        id: full_e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --global-timeout=1920000 --reporter=list,html,./tests/helpers/tmpReporter.ts
         shell: bash
         timeout-minutes: 35
         env:
           PLAYWRIGHT_HTML_OPEN: never
       - name: Upload Playwright report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.full_e2e.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-windows-${{ matrix.shard }}
@@ -258,19 +253,30 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - name: Cache the Electron and electron-builder downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
+      - name: Cache the Next build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
       - run: npm run package:installer
-      # The source of the LGPL libraries in the installer, checksum-verified, to attach to the same release.
-      - run: node scripts/lgpl-sources.mjs --out release/lgpl-sources
       - run: node scripts/release-notes.mjs "$env:GITHUB_REF_NAME" --out release/release-notes.md
       - name: Upload the installer and the release notes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gamegrid-windows-installer
           path: |
-            release/installer/*.exe
-            release/lgpl-sources/*
+            release/installer/GameGrid-Setup-*.exe
             release/release-notes.md
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
 
   release-draft:
@@ -286,23 +292,33 @@ jobs:
         with:
           name: gamegrid-windows-installer
           path: files/
-      # "gh" is on the runner. It stops if the tag already has a release, so a rerun never makes a second one.
+      # "gh" is on the runner. Refuses any unexpected file so only the installer .exe is ever attached.
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          INSTALLER="files/installer/GameGrid-Setup-${TAG#v}.exe"
+          if [ ! -f "$INSTALLER" ]; then
+            echo "::error::Expected installer $INSTALLER was not found."
+            exit 1
+          fi
+          EXTRA=$(find files -type f ! -path "$INSTALLER" ! -path "files/release-notes.md")
+          if [ -n "$EXTRA" ]; then
+            echo "::error::Refusing to create release with unexpected files: $EXTRA"
+            exit 1
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::$TAG already has a release. Delete that draft to make it again."
             exit 1
           fi
-          gh release create "$TAG" files/installer/*.exe files/lgpl-sources/* --draft --verify-tag --title "GameGrid $TAG" --notes-file files/release-notes.md
+          gh release create "$TAG" "$INSTALLER" --draft --verify-tag --title "GameGrid $TAG" --notes-file files/release-notes.md
 
   # macOS and Linux were tabled by the owner on 2026-11-25: manual runs with other_os only.
   untested-platforms:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.other_os }}
-    name: ${{ matrix.os }} (untested, non-blocking)
+    name: other platforms (untested, non-blocking)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     continue-on-error: true

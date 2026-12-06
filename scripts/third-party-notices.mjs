@@ -13,7 +13,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const NOTICES_NAME = 'THIRD_PARTY_NOTICES.txt'
-/** The source archives of the copyleft libraries (LGPL, MPL) inside libvips, which the release job attaches to the release. */
+/** Pinned upstream URLs, commits and SHA-256 checksums of the copyleft libraries (LGPL, MPL) in libvips and Electron's FFmpeg. */
 export const SOURCES_FILE = '.github/lgpl-sources.json'
 export const noticesPath = (root) => path.join(root, '.next', 'standalone', NOTICES_NAME)
 /** Where the esbuild scripts leave their metafiles. */
@@ -280,12 +280,26 @@ export function copyleftComponents(readme, versions, sources) {
     if (!source || source.version !== version) {
       throw new Error(`${SOURCES_FILE} has no source for ${name} ${version} (${plain}): update it for this sharp version`)
     }
-    found.push({ name, terms: plain, version, file: source.file })
+    found.push({ name, terms: plain, version, file: source.file, url: source.url, sha256: source.sha256 })
   }
   if (!found.some((c) => c.name === 'libvips')) {
     throw new Error('the sharp README does not list libvips under copyleft terms: its format may have changed')
   }
   return found
+}
+
+/** The source list, checked against the installed sharp binary and Electron version. */
+export function checkedSources(root) {
+  const sharpDir = path.join('node_modules', '@img', 'sharp-win32-x64')
+  const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8')
+  const sources = JSON.parse(read(SOURCES_FILE))
+  const pkg = JSON.parse(read(sharpDir, 'package.json'))
+  if (sources.package !== `${pkg.name}@${pkg.version}`) {
+    throw new Error(`${SOURCES_FILE} is for ${sources.package}, but ${pkg.name}@${pkg.version} is installed`)
+  }
+  copyleftComponents(read(sharpDir, 'README.md'), JSON.parse(read(sharpDir, 'versions.json')), sources)
+  electronSources(sources, electronVersion(root))
+  return sources
 }
 
 /** The only address the FFmpeg source is fetched from: Chromium's own ffmpeg repository. */
@@ -333,10 +347,9 @@ function electronText(sources, version) {
     'interface: the application loads it as a separate file.',
     '',
     `Source code. It is Chromium ${e.chromium}'s third_party/ffmpeg at commit ${e.ffmpegRevision} (from ${FFMPEG_REPO}), with the`,
-    "patches and build settings that Electron applies to it. The source archive, those patches and settings,",
-    'and the files that name these versions are attached to the same GitHub Release as the GameGrid installer',
-    '(file, SHA-256):',
-    ...e.items.map((i) => `  ${i.file}  ${i.key === 'ffmpeg' ? "(made by the release from that commit: its SHA-256 is in the release's SHA256SUMS.txt)" : i.sha256}`),
+    'patches and build settings that Electron applies to it. Upstream sources, pinned commits and SHA-256',
+    'checksums:',
+    ...e.items.map((i) => `  ${i.key === 'ffmpeg' ? `${i.git} @ ${i.commit}` : `${i.file} (SHA-256 ${i.sha256}): ${i.url}`}`),
   ].join('\n')
 }
 
@@ -360,11 +373,11 @@ function libvipsText(sharp, sources) {
     'under the Mozilla Public License 1.1. All three texts follow.',
     '',
     `Source code. The binary is the one of sharp-libvips release ${sources.sharpLibvipsTag}, built with`,
-    `build-win64-mxe ${sources.buildTag}. The source archives of these libraries under copyleft terms, at the`,
-    'versions that ship, are attached to the same GitHub Release as the GameGrid installer:',
-    ...components.map((c) => `  ${c.name} ${c.version} (${c.terms}): ${c.file}`),
-    'The build scripts, with the patches they apply, are attached there too:',
-    ...sources.recipes.map((r) => `  ${r.file}`),
+    `build-win64-mxe ${sources.buildTag}. Upstream source archives and SHA-256 checksums for the shipped`,
+    'copyleft libraries:',
+    ...components.map((c) => `  ${c.name} ${c.version} (${c.terms}): ${c.url ? `${c.url} (SHA-256 ${c.sha256})` : c.file}`),
+    'Build scripts and patches (pinned commits and SHA-256 checksums):',
+    ...sources.recipes.map((r) => `  ${r.file}${r.url ? `: ${r.url} (SHA-256 ${r.sha256})` : ''}`),
     '',
     "--- The binary package's own list of libraries and their terms ---",
     read('README.md'),

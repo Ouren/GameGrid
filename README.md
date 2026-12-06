@@ -79,7 +79,7 @@ Named profiles for shared workstations, resizable and collapsible panels, backgr
 - **Local only.** The server listens only on your machine and refuses other host names and other web origins.
 - **Your code stays code.** Scripts and language shader source (`.gd`, `.gml`, `.cs`, `.cpp`, `.glsl`, `.hlsl`, `.usf`, …) are fingerprinted to track changes, never parsed or previewed. Godot 4 `.gdshader` and `.gdshaderinc` visual shader assets are read only by GameGrid's own bounded, clean-room reader.
 - **Untrusted files are handled with limits.** GameGrid's own 3D, engine and Quake readers have hard limits and are tested on hundreds of broken files; images, Git history, Markdown and video use established open-source libraries. "Open in default app" works only for a fixed list of asset and document types.
-- **Clear licensing.** GameGrid's code is MIT. It ships third-party software under its own licences, including **LGPL** libraries (libvips and others) and one under the **MPL** (cairo). No vendor SDKs are bundled. The notices ship with the app, in **Settings > Credits**. Releases made by the release workflow (version tags such as `v1.1.3`) also carry the source of those LGPL and MPL libraries. Automated licence checks run when the app is packaged by the test gate or CI.
+- **Clear licensing.** GameGrid's code is MIT. It ships third-party software under its own licences, including **LGPL** libraries (libvips and others) and one under the **MPL** (cairo). No vendor SDKs are bundled. The notices ship with the app, in **Settings > Credits**, with pinned upstream source URLs, commits and SHA-256 checksums for those LGPL and MPL libraries. Automated licence checks run when the app is packaged by the test gate or CI.
 
 ---
 
@@ -110,7 +110,7 @@ cp .env.example .env       # local-only settings; change PAYLOAD_SECRET
 npm run package:dir        # builds the desktop app into release/<timestamp>/
 ```
 
-Run `release/<timestamp>/win-unpacked/GameGrid.exe`, click **Add folder**, and point it at your project. `npm run package:installer` builds the installer; one you build has no library sources beside it, so don't hand it out ([docs/third-party-notices.md](docs/third-party-notices.md)). `npm run dev` serves the web UI at http://localhost:3000, without desktop-only features such as the folder picker.
+Run `release/<timestamp>/win-unpacked/GameGrid.exe`, click **Add folder**, and point it at your project. `npm run package:installer` builds `release/installer/GameGrid-Setup-<version>.exe`. `npm run dev` serves the web UI at http://localhost:3000, without desktop-only features such as the folder picker.
 
 ---
 

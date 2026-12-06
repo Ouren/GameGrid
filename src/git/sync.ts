@@ -20,9 +20,9 @@ import type { GitFsHandle, GitLimits, RepoLocation, ScannedCommit } from './type
  * narrow view keeps the module compiling. Names and shapes follow src/collections/Git.ts.
  */
 interface Loose {
-  find(a: Record<string, unknown>): Promise<{ docs: Record<string, any>[]; totalDocs: number }>
-  create(a: Record<string, unknown>): Promise<Record<string, any>>
-  update(a: Record<string, unknown>): Promise<Record<string, any>>
+  find(a: Record<string, unknown>): Promise<{ docs: Record<string, unknown>[]; totalDocs: number }>
+  create(a: Record<string, unknown>): Promise<Record<string, unknown>>
+  update(a: Record<string, unknown>): Promise<Record<string, unknown>>
   delete(a: Record<string, unknown>): Promise<unknown>
 }
 const loose = (p: Payload): Loose => p as unknown as Loose
@@ -129,7 +129,7 @@ const GIVE_UP_AFTER = 2
 /** Records why a repo could not be read, listing it if it isn't yet. */
 async function recordFailure(
   payload: Payload,
-  existing: Record<string, any> | undefined,
+  existing: Record<string, unknown> | undefined,
   where: { sourceId: string; rootRelPath: string; linkedRepoKey?: string },
   reason: ScanFailure['reason'],
   key: string,
@@ -143,7 +143,7 @@ async function recordFailure(
   return String(doc.id)
 }
 
-const clearFailure = async (payload: Payload, row: Record<string, any>): Promise<void> => {
+const clearFailure = async (payload: Payload, row: Record<string, unknown>): Promise<void> => {
   if (row.scanFailure) await loose(payload).update({ collection: 'git-repos', id: row.id, data: { scanFailure: null } })
 }
 
@@ -154,7 +154,7 @@ const clearFailure = async (payload: Payload, row: Record<string, any>): Promise
  */
 async function recordRefusal(
   payload: Payload,
-  existing: Record<string, any> | undefined,
+  existing: Record<string, unknown> | undefined,
   where: { sourceId: string; rootRelPath: string },
   link: WorktreeRefusal,
 ): Promise<string> {
@@ -184,7 +184,7 @@ const IN_FOLDER = 'in-folder'
  * what such a row holds is forgotten when the folder now leads outside. lastScanAt says nothing
  * here: a refusal and a history cut short both leave it empty on a row that holds commits.
  */
-async function holdsAnother(payload: Payload, row: Record<string, any>, key: string): Promise<boolean> {
+async function holdsAnother(payload: Payload, row: Record<string, unknown>, key: string): Promise<boolean> {
   const stored = (row.linkedRepoKey as string | null | undefined) ?? null
   if (stored !== null) return stored !== key
   if (key === IN_FOLDER) return false
@@ -197,7 +197,7 @@ async function holdsAnother(payload: Payload, row: Record<string, any>, key: str
  * pointer moved): nothing of the old one stays, neither its commits nor the GitHub repository the
  * user confirmed for it.
  */
-async function forgetRepo(payload: Payload, row: Record<string, any>, linkedRepoKey: string): Promise<Record<string, any>> {
+async function forgetRepo(payload: Payload, row: Record<string, unknown>, linkedRepoKey: string): Promise<Record<string, unknown>> {
   await loose(payload).delete({ collection: 'git-commits', where: { repo: { equals: row.id } } })
   const data = { linkedRepoKey, githubRepo: null, githubEtag: null, githubLastSha: null, scanFailure: null, defaultBranch: null, headOid: null, branches: [], tags: [], originSuggestion: null, refsHash: null, lastScanAt: null, truncated: false }
   return loose(payload).update({ collection: 'git-repos', id: row.id, data })
@@ -228,7 +228,7 @@ export async function syncRepo(
     limit: 1,
     depth: 0,
   })
-  let existing: Record<string, any> | undefined = found.docs[0]
+  let existing: Record<string, unknown> | undefined = found.docs[0]
   const base = { rootRelPath: loc.rootRelPath }
   const unread = { ...base, scanned: false, newCommits: 0, truncated: false }
   const readWith = loc.linkRefused ? { refused: loc.linkRefused } : await handleFor(h, loc)
@@ -256,7 +256,7 @@ export async function syncRepo(
     }
   }
   /** A stopped or unreadable repo is recorded; anything else (a broken worker, the database) is not its fault. */
-  const failure = async (e: unknown, row: Record<string, any> | undefined): Promise<SyncResult> => {
+  const failure = async (e: unknown, row: Record<string, unknown> | undefined): Promise<SyncResult> => {
     if (e instanceof GitLinkChanged) {
       const repoId = await recordRefusal(payload, row, { sourceId, rootRelPath: loc.rootRelPath }, 'missing')
       return { ...unread, repoId, error: 'link-refused' }
@@ -408,7 +408,7 @@ export async function linkCommitsToVersions(payload: Payload, repoId: string): P
   }
 
   const out: Record<string, VersionCommitLink[]> = {}
-  const add = (vid: string, c: Record<string, any>, via: VersionCommitLink['via']) => {
+  const add = (vid: string, c: Record<string, unknown>, via: VersionCommitLink['via']) => {
     const list = (out[vid] ??= [])
     if (list.some((x) => x.oid === c.oid)) return
     list.push({

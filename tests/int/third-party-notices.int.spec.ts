@@ -1,17 +1,14 @@
 import { spawnSync } from 'child_process'
-import { createHash } from 'crypto'
 import fs from 'fs'
 import { builtinModules } from 'module'
 import os from 'os'
 import path from 'path'
-import zlib from 'zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { handleThirdPartyNotices } from '../../src/runtime/notices'
 import afterPack from '../../scripts/after-pack.mjs'
-import { checkedSources, downloadSources, gitSource } from '../../scripts/lgpl-sources.mjs'
 import {
-  bundlesDir, collect, entrySection, generate, copyleftComponents, electronSources, electronVersion, FFMPEG_REPO, nextOgImports, nextOgProblems, noticeProblems, PAYLOAD_OG_ROUTE, noticesPath, packageDirOf, shippedPackages,
+  bundlesDir, checkedSources, collect, entrySection, generate, copyleftComponents, electronSources, electronVersion, FFMPEG_REPO, nextOgImports, nextOgProblems, noticeProblems, PAYLOAD_OG_ROUTE, noticesPath, packageDirOf, shippedPackages,
 } from '../../scripts/third-party-notices.mjs'
 
 const MIT = 'MIT License\n\nPermission is hereby granted, free of charge, to any person.'
@@ -96,33 +93,37 @@ describe('third-party notices', () => {
       'versions.json': versions,
     })
   const sourceList = (glib = '2.0.0', cairo = true, electronSection: unknown = electron()) => {
+    const sum = '11'.repeat(32)
     write('package.json', JSON.stringify({ devDependencies: { electron: '9.9.9' } }))
     write('.github/lgpl-sources.json', JSON.stringify({
       electron: electronSection,
       package: '@img/sharp-win32-x64@1.0.0', sharpLibvipsTag: 'v9.9.9', buildTag: 'v8.0.0',
       components: [
-        ...(cairo ? [{ key: 'cairo', version: '1.2.0', file: 'cairo-1.2.0.tar.xz' }] : []),
-        { key: 'glib', version: glib, file: `glib-${glib}.tar.xz` },
-        { key: 'vips', version: '8.0.0', file: 'vips-8.0.0.tar.xz' },
+        ...(cairo ? [{ key: 'cairo', version: '1.2.0', file: 'cairo-1.2.0.tar.xz', url: 'https://example.invalid/cairo-1.2.0.tar.xz', sha256: sum }] : []),
+        { key: 'glib', version: glib, file: `glib-${glib}.tar.xz`, url: `https://example.invalid/glib-${glib}.tar.xz`, sha256: sum },
+        { key: 'vips', version: '8.0.0', file: 'vips-8.0.0.tar.xz', url: 'https://example.invalid/vips-8.0.0.tar.xz', sha256: sum },
       ],
-      recipes: [{ file: 'build-scripts.tar.gz' }],
+      recipes: [{ file: 'build-scripts.tar.gz', url: 'https://example.invalid/build-scripts.tar.gz', sha256: sum }],
     }))
   }
 
   const VERSIONS = '{"cairo":"1.2.0","glib":"2.0.0","vips":"8.0.0"}'
 
-  it('writes the full LGPL, GPL and MPL texts for the libvips that sharp ships, and where its source is', () => {
+  it('writes the full LGPL, GPL and MPL texts for the libvips that sharp ships, with pinned upstream URLs and checksums', () => {
+    const sum = '11'.repeat(32)
     sharpBinary(VERSIONS)
     sourceList()
     const { text } = generate(root)
     expect(text).toContain('| cairo | Mozilla Public License 1.1 |')
     expect(text).toContain(VERSIONS)
     expect(text).toContain('sharp-libvips release v9.9.9')
-    expect(text).toContain('attached to the same GitHub Release as the GameGrid installer')
+    expect(text).not.toContain('attached to the same GitHub Release')
     expect(text).toContain(
-      '  cairo 1.2.0 (Mozilla Public License 1.1): cairo-1.2.0.tar.xz\n  glib 2.0.0 (LGPLv3): glib-2.0.0.tar.xz\n  libvips 8.0.0 (LGPLv3): vips-8.0.0.tar.xz',
+      `  cairo 1.2.0 (Mozilla Public License 1.1): https://example.invalid/cairo-1.2.0.tar.xz (SHA-256 ${sum})\n` +
+      `  glib 2.0.0 (LGPLv3): https://example.invalid/glib-2.0.0.tar.xz (SHA-256 ${sum})\n` +
+      `  libvips 8.0.0 (LGPLv3): https://example.invalid/vips-8.0.0.tar.xz (SHA-256 ${sum})`,
     )
-    expect(text).toContain('  build-scripts.tar.gz')
+    expect(text).toContain(`  build-scripts.tar.gz: https://example.invalid/build-scripts.tar.gz (SHA-256 ${sum})`)
     expect(text).toContain('You may replace them with your own build')
     // A line from the end of each, so that a cut-off text fails.
     expect(text).toContain('permanent authorization for you to choose that version')
@@ -217,15 +218,15 @@ describe('third-party notices', () => {
     expect(() => generate(root)).toThrow('must be the commit ffmpegRevision names')
   })
 
-  it('says in the notices which FFmpeg ships, its source files with their checksums, and the right to replace the DLL', () => {
+  it('says in the notices which FFmpeg ships, its upstream source URLs and checksums, and the right to replace the DLL', () => {
     sharpBinary(VERSIONS)
     sourceList('2.0.0', true, electron('9.9.9'))
     const { text } = generate(root)
     expect(text).toContain('GameGrid ships the ffmpeg.dll of Electron 9.9.9, unchanged')
     expect(text).toContain(`commit ${REV}`)
-    expect(text).toContain(`chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz  (made by the release from that commit`)
-    expect(text).toContain(FFMPEG_REPO)
-    expect(text).toContain('p.patch  ' + 'ef'.repeat(32))
+    expect(text).toContain(`  ${FFMPEG_REPO} @ ${REV}`)
+    expect(text).toContain(`  p.patch (SHA-256 ${'ef'.repeat(32)}): https://example.invalid/p`)
+    expect(text).not.toContain('attached to the same GitHub Release')
     expect(text).toContain('You may replace ffmpeg.dll with your own build')
     expect(text).toContain('Lesser General Public License version 2.1 or later')
   })
@@ -399,42 +400,13 @@ describe('the copyleft sources of the release', () => {
     }
   })
 
-  const bytes = Buffer.from('source')
-  const sha256 = createHash('sha256').update(bytes).digest('hex')
-  const get = async () => new Response(bytes)
-  const list = (sum: string, recipe = sha256) => ({
-    components: [{ file: 'lib.tar.xz', url: 'https://example.invalid/lib.tar.xz', sha256: sum }],
-    recipes: [{ file: 'recipe.tar.gz', url: 'https://example.invalid/r', sha256: recipe }],
-  })
-
-  it('pins every recipe to a commit, never a branch', () => {
+  it('pins every recipe to a commit with a recorded checksum, never a branch', () => {
     const { recipes } = readJson('.github/lgpl-sources.json')
     expect(recipes.length).toBeGreaterThan(0)
-    for (const r of recipes) expect(r.url).toMatch(/\/archive\/[0-9a-f]{40}\.tar\.gz$/)
-  })
-
-  it('writes the archives and their checksums', async () => {
-    const out = path.join(root, 'sources')
-    await downloadSources(list(sha256), out, get)
-    expect(fs.readdirSync(out).sort()).toEqual(['SHA256SUMS.txt', 'lib.tar.xz', 'recipe.tar.gz'])
-    expect(fs.readFileSync(path.join(out, 'SHA256SUMS.txt'), 'utf8')).toBe(`${sha256}  lib.tar.xz\n${sha256}  recipe.tar.gz\n`)
-  })
-
-  it('fails on a wrong checksum without writing that archive, on a missing one, and on a failed download', async () => {
-    const out = path.join(root, 'sources')
-    await expect(downloadSources(list('0'.repeat(64)), out, get)).rejects.toThrow('lib.tar.xz: checksum')
-    expect(fs.readdirSync(out)).toEqual(['recipe.tar.gz'])
-    await expect(downloadSources(list(sha256, '0'.repeat(64)), out, get)).rejects.toThrow('recipe.tar.gz: checksum')
-    // A release needs every checksum, the recipes' included.
-    await expect(downloadSources(list(sha256, ''), out, get)).rejects.toThrow('recipe.tar.gz: the source list has no checksum')
-    await expect(downloadSources(list(''), out, get, { record: true })).rejects.toThrow('lib.tar.xz: the source list has no checksum')
-    await expect(downloadSources(list(sha256, '0'.repeat(64)), out, get, { record: true })).rejects.toThrow('recipe.tar.gz: checksum')
-    await expect(downloadSources(list(sha256), out, async () => new Response('', { status: 404 }))).rejects.toThrow('404')
-  })
-
-  it('reports the checksum of an unrecorded recipe when verifying', async () => {
-    const { unrecorded } = await downloadSources(list(sha256, ''), path.join(root, 'sources'), get, { record: true })
-    expect(unrecorded).toEqual([`${sha256}  recipe.tar.gz`])
+    for (const r of recipes) {
+      expect(r.url).toMatch(/\/archive\/[0-9a-f]{40}\.tar\.gz$/)
+      expect(r.sha256).toMatch(/^[0-9a-f]{64}$/)
+    }
   })
 
   it('lists the exact FFmpeg source of the Electron the build uses, with a checksum for everything that can have one', () => {
@@ -444,7 +416,6 @@ describe('the copyleft sources of the release', () => {
     expect(list.electron.version).toBe(pin)
     for (const i of list.electron.items) {
       if (i.key === 'ffmpeg') {
-        // Made from the commit, from Chromium's own repository, with no stated checksum: the commit is the proof.
         expect(i).toMatchObject({ git: FFMPEG_REPO, commit: list.electron.ffmpegRevision })
         expect(i.sha256).toBeUndefined()
         expect(i.url).toBeUndefined()
@@ -455,89 +426,6 @@ describe('the copyleft sources of the release', () => {
     }
     expect(list.electron.dllSha256).toMatch(/^[0-9a-f]{64}$/)
     expect(electronVersion(process.cwd())).toBe(pin)
-  })
-
-  it('makes the FFmpeg source from its commit instead of downloading it, and lists its checksum without comparing it', async () => {
-    const sources = { ...list(sha256), electron: { ...electron('9.9.9'), items: electron('9.9.9').items.map((i) => ({ ...i, sha256: i.key === 'ffmpeg' ? undefined : sha256 })) } }
-    const out = path.join(root, 'sources')
-    const made = Buffer.from('made from git')
-    const asked: string[] = []
-    const build = (item: { commit: string }) => (asked.push(item.commit), made)
-    const madeSum = createHash('sha256').update(made).digest('hex')
-    for (const record of [false, true]) {
-      asked.length = 0
-      const { sums, unrecorded } = await downloadSources(sources, out, get, { record, build })
-      expect(asked).toEqual([REV])
-      expect(sums).toContain(`${madeSum}  chromium-ffmpeg-${REV.slice(0, 12)}.tar.gz`)
-      expect(unrecorded).toEqual([])
-    }
-    expect(fs.readFileSync(path.join(out, 'SHA256SUMS.txt'), 'utf8')).toContain(`${madeSum}  chromium-ffmpeg-`)
-    expect(fs.existsSync(path.join(out, 'p.patch'))).toBe(true)
-    // Everything else still needs its checksum, even for the verify run.
-    const noPatchSum = { ...sources, electron: { ...sources.electron, items: sources.electron.items.map((i) => (i.key === 'electron-patch' ? { ...i, sha256: '' } : i)) } }
-    await expect(downloadSources(noPatchSum, out, get, { record: true, build })).rejects.toThrow('p.patch: the source list has no checksum')
-    await expect(downloadSources(sources, out, get, { build: () => { throw new Error('HEAD is wrong') } })).rejects.toThrow('chromium-ffmpeg-' + REV.slice(0, 12) + '.tar.gz: HEAD is wrong')
-  })
-
-  describe('the FFmpeg tarball built from git', () => {
-    const item = { key: 'ffmpeg', file: 'f.tar.gz', git: FFMPEG_REPO, commit: REV }
-    const fake = (head: string = REV) => {
-      const calls: string[][] = []
-      const run = (args: string[]) => {
-        calls.push(args)
-        if (args[0] === 'rev-parse') return Buffer.from(head + '\n')
-        if (args[0] === 'archive') return Buffer.from('TAR-OF-THE-TREE')
-        return Buffer.from('')
-      }
-      return { calls, run }
-    }
-
-    it('fetches only the pinned commit from the own repository of Chromium, with no remote, then archives HEAD', () => {
-      const { calls, run } = fake()
-      const gz = gitSource(item, run)
-      expect(zlib.gunzipSync(gz).toString()).toBe('TAR-OF-THE-TREE')
-      expect(calls.map((c) => c[0])).toEqual(['init', 'fetch', 'checkout', 'rev-parse', 'archive'])
-      expect(calls[1]).toEqual(['fetch', '-q', '--depth', '1', '--no-tags', FFMPEG_REPO, REV])
-      expect(calls.flat()).not.toContain('remote')
-      expect(calls[4]).toEqual(['archive', '--format=tar', `--prefix=ffmpeg-${REV.slice(0, 12)}/`, REV])
-    })
-
-    it('is the same bytes for the same tree, whatever the time', () => {
-      expect(gitSource(item, fake().run).equals(gitSource(item, fake().run))).toBe(true)
-    })
-
-    it('refuses a HEAD that is not the pinned commit, and writes nothing', () => {
-      const { calls, run } = fake('cd'.repeat(20))
-      expect(() => gitSource(item, run)).toThrow(`not the pinned commit ${REV}`)
-      expect(calls.map((c) => c[0])).not.toContain('archive')
-    })
-
-    it('refuses any other repository and a commit that is not 40 digits', () => {
-      const { calls, run } = fake()
-      expect(() => gitSource({ ...item, git: 'https://example.invalid/ffmpeg.git' }, run)).toThrow('must come from')
-      expect(() => gitSource({ ...item, commit: 'main' }, run)).toThrow('40-digit commit')
-      expect(calls).toEqual([])
-    })
-  })
-
-  it('has a manual workflow that only downloads and checks: no build, no release, no write access', () => {
-    const read = (file: string) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-    const workflow = read('.github/workflows/verify-lgpl-sources.yml')
-    expect(workflow).toMatch(/\non:\n {2}workflow_dispatch:\n\n/)
-    expect(workflow).toContain('node scripts/lgpl-sources.mjs --out release/lgpl-sources --record')
-    expect(workflow).not.toMatch(/: write\b|secrets\.|gh release|npm run (build|package)|upload-artifact/)
-    const used = [...workflow.matchAll(/uses: (\S+)/g)].map((m) => m[1]!).filter((u) => !u.startsWith('./'))
-    expect(used.filter((u) => !/@[0-9a-f]{40}$/.test(u))).toEqual([])
-    // The release itself never accepts an unrecorded checksum.
-    expect(read('.github/workflows/build.yml')).not.toContain('--record')
-  })
-
-  it('downloads nothing outside GitHub Actions', () => {
-    const env = { ...process.env, GITHUB_ACTIONS: '' }
-    const r = spawnSync(process.execPath, [path.resolve('scripts/lgpl-sources.mjs'), '--out', path.join(root, 'none')], { env, encoding: 'utf8' })
-    expect(r.status).toBe(1)
-    expect(r.stderr).toContain('runs only in GitHub Actions')
-    expect(fs.existsSync(path.join(root, 'none'))).toBe(false)
   })
 })
 

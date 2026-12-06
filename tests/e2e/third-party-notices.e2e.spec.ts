@@ -50,8 +50,8 @@ test('the packaged app ships and serves the third-party notices', async () => {
     }
     // Next's own copies of other packages are listed, and the MPL image generator GameGrid does not use is gone.
     expect(text).toContain('\n=== next/dist/compiled/semver@')
-    expect(text).toContain('attached to the same GitHub Release')
-    expect(text).toContain('  cairo 1.18.6 (Mozilla Public License 1.1): cairo-1.18.6.tar.xz')
+    expect(text).not.toContain('attached to the same GitHub Release')
+    expect(text).toContain('  cairo 1.18.6 (Mozilla Public License 1.1): https://cairographics.org/releases/cairo-1.18.6.tar.xz (SHA-256 ')
     // Payload's image route is off: it must refuse, not fail on the generator the build deleted.
     const og = await page.request.get(`${base}/api/og?title=GameGrid`)
     expect(og.status()).toBe(400)

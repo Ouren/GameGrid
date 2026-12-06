@@ -425,7 +425,7 @@ describe('narrowed rules', () => {
   const unitFiles = (file: string) => run(file).unit.files
 
   it('runs only the workflow unit tests for a workflow or action change, with no package', () => {
-    for (const file of ['.github/workflows/build.yml', '.github/workflows/verify-lgpl-sources.yml', '.github/actions/setup/action.yml']) {
+    for (const file of ['.github/workflows/build.yml', '.github/actions/setup/action.yml']) {
       expect(run(file)).toMatchObject({ mode: 'changed-only', package: false, e2e: { mode: 'none' } })
       expect(unitFiles(file)).toEqual(expect.arrayContaining(['tests/int/release.int.spec.ts', 'tests/int/third-party-notices.int.spec.ts']))
     }

@@ -41,21 +41,14 @@ of the source archives of its copyleft libraries, and the full LGPL-3.0, GPL-3.0
 
 Every library in sharp's README table that is under copyleft terms (LGPL, and cairo under the MPL) needs a source
 entry; GPL, EPL and CDDL terms would too. Terms the build does not know stop it. `.github/lgpl-sources.json` (named
-before cairo joined it) lists, for each, the source archive of the version that ships, with the SHA-256 its build recipe states, and the three archives of build scripts and patches, each pinned to a
-commit. The release job runs `scripts/lgpl-sources.mjs`, which downloads them (only in GitHub Actions) and fails unless
-every archive, build scripts included, matches the checksum in the list. The draft release gets them next to the
-installer.
+before cairo joined it) lists, for each, the upstream source URL of the version that ships with the SHA-256 its build
+recipe states, plus the three archives of build scripts and patches, each pinned to a commit with its SHA-256.
+`scripts/third-party-notices.mjs` verifies the versions on every build and cites those upstream URLs, commits and
+checksums directly in `THIRD_PARTY_NOTICES.txt`. GitHub Releases attach only the installer executable, never loose
+source archives.
 
-**Before tagging**, run the **verify LGPL sources** workflow by hand (Actions tab). It only downloads and checks: no
-build, no release. It proves the addresses, and its summary shows the checksum of any build-script archive the list
-does not have yet; add those to the list. While one is missing, the release fails. GitHub makes these archives on
-request and does not promise the same bytes forever: if a recorded one stops matching, check the commit before
-recording a new value.
-
-**After a sharp upgrade** the build stops until the list names the new versions. Take them, and their checksums, from
-the recipes of the matching `build-win64-mxe` release.
-
-An installer built anywhere else (`npm run package:installer` on a PC) has no sources beside it: do not hand it out.
+**After a sharp upgrade** the build stops until `.github/lgpl-sources.json` names the new versions. Take them, and
+their checksums, from the recipes of the matching `build-win64-mxe` release.
 
 ## What stops a build without it
 
@@ -91,13 +84,9 @@ These record what ships. They are not a licensing opinion; any decision is the o
   build settings, not the upstream FFmpeg alone.
 - **The pin** (read from the files, 2026-12-02): Electron `v45.4.1`'s `DEPS` sets `chromium_version` to `156.0.8078.100`;
   that Chromium's `DEPS` sets `ffmpeg_revision` to `9db86ce5b5b454dfc96c435f9f0723012980c37f` and takes
-  `src/third_party/ffmpeg` from it. `.github/lgpl-sources.json` ("electron") lists that archive, the five patches, the two
-  build-argument files and the two `DEPS` files, with checksums, and the release attaches them like the libvips sources.
-  The ffmpeg source is not a download with a fixed checksum: googlesource's own archive differed between two runs (checked
-  2026-12-03). `scripts/lgpl-sources.mjs` (`gitSource`) fetches that one commit from Chromium's own ffmpeg repository and
-  nothing else, stops unless `HEAD` is the pinned commit (git's hash covers every file, so the commit is the proof), and makes
-  the tarball with `git archive`. Its bytes can change with the git version, so the release lists the SHA-256 of the one it
-  made in `SHA256SUMS.txt` and nothing compares it to a fixed value.
-- A different Electron version in `package.json` stops the build and the release until that section is updated:
+  `src/third_party/ffmpeg` from it. `.github/lgpl-sources.json` ("electron") lists that Chromium git repository and pinned
+  commit, plus the upstream URLs and SHA-256 checksums of the five patches, the two build-argument files and the two `DEPS`
+  files, and `THIRD_PARTY_NOTICES.txt` cites them all directly.
+- A different Electron version in `package.json` stops the build until that section is updated:
   `scripts/third-party-notices.mjs` (`electronSources`) checks it. The notices name the version, the commit, every file's
   checksum and the right to replace `ffmpeg.dll`.

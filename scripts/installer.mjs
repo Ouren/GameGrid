@@ -29,18 +29,34 @@ const packageJson = () => JSON.parse(fs.readFileSync('package.json', 'utf8'))
 
 // ---- build -------------------------------------------------------------------------------------------------
 
+/** Keeps only the single expected installer executable in the release output folder, removing blockmaps, metadata and unpacked intermediates. */
+export function pruneInstallerOutput(outputDir, expectedExeName) {
+  const expectedPath = path.join(outputDir, expectedExeName)
+  if (!fs.existsSync(expectedPath)) {
+    throw new Error(`expected installer ${expectedPath} was not produced`)
+  }
+  for (const entry of fs.readdirSync(outputDir)) {
+    if (entry === expectedExeName) continue
+    fs.rmSync(path.join(outputDir, entry), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+  }
+}
+
 async function buildInstaller(smokeTest) {
   const { build, Platform, Arch } = await import('electron-builder')
   const output = smokeTest ? OUTPUT.test : OUTPUT.real
   fs.rmSync(output, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false' // unsigned: there is no certificate
-  const own = smokeTest ? testOverrides(packageJson().build.appId) : {}
+  const pkg = packageJson()
+  const own = smokeTest ? testOverrides(pkg.build.appId) : {}
   // Given here, the config is merged over the "build" section of package.json.
   const files = await build({
     targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64),
     publish: 'never',
     config: { ...own, directories: { output } },
   })
+  if (!smokeTest) {
+    pruneInstallerOutput(output, `GameGrid-Setup-${pkg.version}.exe`)
+  }
   console.log(`installer: ${files.filter((f) => f.endsWith('.exe')).join(', ')}`)
 }
 

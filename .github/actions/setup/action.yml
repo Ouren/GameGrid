@@ -4,22 +4,10 @@ description: Node and node_modules for a Windows job. A node_modules cache hit s
 inputs:
   node-version:
     required: true
-  defender-exclusion:
-    description: '"true" excludes the workspace and TEMP from Windows Defender (a measurement switch).'
-    default: 'false'
 
 runs:
   using: composite
   steps:
-    # Read-only. If real-time protection is already off on the runner, an exclusion cannot make anything faster.
-    - name: Report Windows Defender state
-      shell: pwsh
-      run: |
-        try { "Defender real-time protection on: $((Get-MpComputerStatus).RealTimeProtectionEnabled)" } catch { "Defender state unavailable: $_" }
-    - name: Exclude workspace and TEMP from Defender
-      if: ${{ inputs.defender-exclusion == 'true' }}
-      shell: pwsh
-      run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:TEMP, $env:RUNNER_TEMP
     - id: node
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:

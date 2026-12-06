@@ -471,8 +471,8 @@ async function ciMain() {
     : select({ changes, map, oldMap: mapAt(picked.base), targetMap: against.map, full, ci: true, noBaselineReason: picked.why })
 
   const e2eNote = release
-    ? 'A major version tag: the whole e2e suite runs here, and it blocks.'
-    : 'Of the e2e tests, this workflow runs only the @smoke set, when it packages. Run the e2e specs listed above locally (`npm run ci:local`). The whole suite runs on a major version tag, or on a manual run with full_e2e.'
+    ? 'A release tag: the whole e2e suite runs here, and it blocks.'
+    : 'Of the e2e tests, this workflow runs only the @smoke set, when it packages. Run the e2e specs listed above locally (`npm run ci:local`). The whole suite runs on a release tag, or on a manual run with full_e2e.'
   const summary = `${describe(sel, picked.base, specs)}\n\n${e2eNote}`
   console.log(summary)
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, summary + '\n')
