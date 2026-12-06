@@ -49,6 +49,8 @@ function resolveIncludePath(file: FileDoc, up: number | null, raw: string): stri
 export const godotShaderAnalyzer: Analyzer = {
   id: 'godot-shader',
   version: 1,
+  exts: [...EXTS],
+  projectScoped: 'godot',
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()

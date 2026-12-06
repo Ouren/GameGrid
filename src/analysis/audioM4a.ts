@@ -32,12 +32,12 @@ export async function parseM4a(src: Source): Promise<Parsed> {
     const format = entry ? ascii(entry, 12, 4) : ''
     const codec = Object.hasOwn(CODECS, format) ? CODECS[format]! : format.replace(/[^\w.-]/g, '?') || 'unknown'
     // The track's timescale is the sample rate in practice; the entry's 16-bit field cannot hold 96 kHz.
-    const rate = (t && sampleRate(t.timescale)) || (entry ? sampleRate(Math.floor(u32(entry, 40) / 65536)) : undefined)
-    let durationS = t && t.duration !== undefined && t.timescale > 0 ? seconds(t.duration / t.timescale) : undefined
+    const rate = (t?.timescale ? sampleRate(t.timescale) : undefined) || (entry ? sampleRate(Math.floor(u32(entry, 40) / 65536)) : undefined)
+    let durationS = t?.timescale && t.duration !== undefined ? seconds(t.duration / t.timescale) : undefined
     if (durationS === undefined) {
       const mvhd = find(top, 'mvhd')
       const m = mvhd ? timing(mvhd) : undefined
-      if (m && m.duration !== undefined && m.timescale > 0) durationS = seconds(m.duration / m.timescale)
+      if (m?.timescale && m.duration !== undefined) durationS = seconds(m.duration / m.timescale)
     }
     const info: AudioInfo = { container: 'm4a', codec, durationS, sampleRate: rate, channels: entry ? channelCount(u16(entry, 32)) : undefined, lossless: LOSSLESS.has(codec) }
     if (info.lossless && entry) info.bitDepth = bitDepth(u16(entry, 34))

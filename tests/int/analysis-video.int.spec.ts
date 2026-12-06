@@ -136,6 +136,15 @@ describe('videoAnalyzer', () => {
     expect((await analyze(liveWebm(), 'a.webm')).metadata).toMatchObject({ width: 640, hasAudio: false })
   })
 
+  it('handles timescale 0 in mvhd and mdhd without divide-by-zero', async () => {
+    const zeroVideoTrak = box('trak', box('mdia', mdhd(0), hdlr('vide'), box('minf', box('stbl', stsd('avc1', 640, 480), stts(60, 1001)))))
+    const bytes = cat(ftyp(), box('moov', mvhd(0, 5000), zeroVideoTrak), box('mdat', zeros(16)))
+    const r = await analyze(bytes)
+    expect(r.metadata).toEqual({ container: 'mp4', width: 640, height: 480, codec: 'avc1', hasAudio: false })
+    expect(r.metadata.durationS).toBeUndefined()
+    expect(r.metadata.fps).toBeUndefined()
+  })
+
   it.each([
     ['empty', new Uint8Array(0)],
     ['garbage', new Uint8Array(200).fill(0x7f)],

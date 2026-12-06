@@ -32,6 +32,8 @@ function basename(ref: string): string {
 export const objAnalyzer: Analyzer = {
   id: 'obj',
   version: 1,
+  exts: ['obj'],
+  companionExts: ['mtl'],
 
   accepts(file) {
     return (file.ext ?? '').toLowerCase().replace(/^\./, '') === 'obj'

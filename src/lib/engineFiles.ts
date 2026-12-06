@@ -58,16 +58,50 @@ export const ENGINE_FILE_RULES: readonly EngineFileRule[] = [
 const UNITY_MARKER = 'projectsettings/projectversion.txt'
 
 /** Lower-case marker file names, for a query that finds the markers without reading every row. */
-export const MARKER_NAMES = ['project.godot', 'projectversion.txt', '.yyp', '.uproject'] as const
+export const MARKER_NAMES = ['project.godot', 'projectversion.txt', '.yyp', '.uproject', '.uplugin'] as const
+
+export interface ProjectRootMatch {
+  engine: EngineName
+  /** Project root folder relative to the source root (`''` when the marker sits at the source root). */
+  root: string
+}
+
+const suffixRoot = (norm: string, lower: string, marker: string): string | null => {
+  if (lower === marker) return ''
+  if (lower.endsWith(`/${marker}`)) return norm.slice(0, norm.length - marker.length - 1)
+  return null
+}
+
+const extRoot = (norm: string, lower: string, ext: string): string | null => {
+  const slash = lower.lastIndexOf('/')
+  const name = slash < 0 ? lower : lower.slice(slash + 1)
+  if (!name.endsWith(ext) || name.length <= ext.length) return null
+  return slash < 0 ? '' : norm.slice(0, slash)
+}
+
+export const PROJECT_ROOT_RULES: readonly { engine: EngineName; rootOf: (norm: string, lower: string) => string | null }[] = [
+  { engine: 'godot', rootOf: (norm, lower) => suffixRoot(norm, lower, 'project.godot') },
+  { engine: 'unity', rootOf: (norm, lower) => suffixRoot(norm, lower, UNITY_MARKER) },
+  { engine: 'gamemaker', rootOf: (norm, lower) => extRoot(norm, lower, '.yyp') },
+  { engine: 'unreal', rootOf: (norm, lower) => extRoot(norm, lower, '.uproject') },
+  { engine: 'unreal', rootOf: (norm, lower) => extRoot(norm, lower, '.uplugin') },
+]
+
+/** Declarative project-root marker matcher: returns the engine and project root folder for a marker path, or null. */
+export function matchProjectRoot(relPath: string): ProjectRootMatch | null {
+  const norm = relPath.replace(/\\/g, '/')
+  const lower = norm.toLowerCase()
+  for (const rule of PROJECT_ROOT_RULES) {
+    const root = rule.rootOf(norm, lower)
+    if (root !== null) return { engine: rule.engine, root }
+  }
+  return null
+}
 
 /** The project folder a marker file stands in, or null when the file is not a marker. */
 export function engineMarker(relPath: string): { engine: EngineName; dir: string } | null {
-  const lower = relPath.toLowerCase()
-  if (baseName(lower) === 'project.godot') return { engine: 'godot', dir: relPath.slice(0, Math.max(0, relPath.length - 'project.godot'.length - 1)) }
-  if (lower.endsWith('.yyp') && baseName(lower).length > '.yyp'.length) return { engine: 'gamemaker', dir: relPath.slice(0, Math.max(0, relPath.length - baseName(relPath).length - 1)) }
-  if (lower.endsWith('.uproject') && baseName(lower).length > '.uproject'.length) return { engine: 'unreal', dir: relPath.slice(0, Math.max(0, relPath.length - baseName(relPath).length - 1)) }
-  if (lower === UNITY_MARKER || lower.endsWith(`/${UNITY_MARKER}`)) return { engine: 'unity', dir: relPath.slice(0, Math.max(0, relPath.length - UNITY_MARKER.length - 1)) }
-  return null
+  const m = matchProjectRoot(relPath)
+  return m ? { engine: m.engine, dir: m.root } : null
 }
 
 export interface EngineFileReason {

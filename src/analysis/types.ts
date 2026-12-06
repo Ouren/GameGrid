@@ -1,5 +1,6 @@
 import type { Payload } from 'payload'
 
+import type { EngineName } from '@/lib/engineFiles'
 import type { File as FileDoc } from '@/payload-types'
 import type { CacheStore } from '@/storage/cacheStore'
 import type { FileAccess } from '@/storage/fileAccess'
@@ -71,6 +72,19 @@ export interface Analyzer {
   id: string
   /** Bump to force re-analysis of every file. */
   version: number
+  /** Lower-case extensions (no dot) this analyzer accepts, used for declarative invalidation. */
+  exts?: readonly string[]
+  /**
+   * Engine whose project root marker (`matchProjectRoot`) scopes this analyzer's resolved paths or keys.
+   * Marker add/move/remove invalidates stored rows for `exts` in the affected folder(s); editing a marker does not.
+   */
+  projectScoped?: EngineName
+  /**
+   * Companion file extensions (lower-case, no dot) whose contents this analyzer reads during analysis
+   * (e.g. `'mtl'` for `obj`). Companion `changed`/add/move/remove events invalidate stored rows for `exts`.
+   * Live-resolved references (`.gdshaderinc`, `.tres`) must NOT be listed here.
+   */
+  companionExts?: readonly string[]
   accepts(file: FileDoc): boolean
   /** `previousError`: what this analyzer's stored row for the file says went wrong, if it does. */
   analyze(ctx: { file: FileDoc; access: FileAccess; signal?: AbortSignal; previousError?: string }): Promise<AnalysisResult>

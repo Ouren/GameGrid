@@ -244,6 +244,8 @@ export const godotAnalyzer: Analyzer = {
   id: 'godot',
   /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. */
   version: 7,
+  exts: [...EXTS],
+  projectScoped: 'godot',
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()

@@ -15,6 +15,7 @@ import type { FileAccess } from '@/storage/fileAccess'
 
 import './gamemakerKinds'
 import { notApplicable } from './quakeRead'
+import { readRange } from './readRange'
 import type { Analyzer, FileDoc } from './types'
 
 const EXTS = new Set(['yy', 'yyp'])
@@ -33,24 +34,6 @@ function startsLikeJson(head: Uint8Array): boolean {
   let i = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0
   while (i < head.length && (head[i] === 0x20 || head[i] === 0x09 || head[i] === 0x0a || head[i] === 0x0d)) i++
   return head[i] === 0x7b
-}
-
-/**
- * The first `n` bytes. The stream is read to its natural end (the range already limits it) and is
- * never cancelled: cancelling a file stream mid-read crashed the Node process on Windows.
- */
-async function readHead(access: FileAccess, id: string | number, n: number): Promise<Uint8Array> {
-  const reader = (await access.openRead(id, { start: 0, end: n })).getReader()
-  const out = new Uint8Array(n)
-  let len = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    const take = Math.min(value.length, n - len)
-    if (take > 0) out.set(value.subarray(0, take), len)
-    len += take
-  }
-  return out.subarray(0, len)
 }
 
 async function resolveSafeSibling(access: FileAccess, fileId: string | number, ref: string): Promise<string | number | null> {
@@ -77,7 +60,7 @@ export const gamemakerAnalyzer: Analyzer = {
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
-    if (extOf(file) === 'yy' && !startsLikeJson(await readHead(access, file.id, 64))) {
+    if (extOf(file) === 'yy' && !startsLikeJson(await readRange(access, file.id, 0, 64, signal))) {
       return notApplicable()
     }
     const bytes = await access.readBytes(file.id, LIMITS.textBytes + 1)

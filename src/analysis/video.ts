@@ -39,7 +39,8 @@ const seconds = (n: number) => (Number.isFinite(n) && n > 0 && n < 1e8 ? Math.ro
 // ---------- MP4 / MOV ----------
 
 /** Mean rate from the sample timing table: samples divided by their total duration. */
-function sttsRate(b: Uint8Array, timescale: number, signal?: AbortSignal): number | undefined {
+function sttsRate(b: Uint8Array, timescale: number | undefined, signal?: AbortSignal): number | undefined {
+  if (!timescale || timescale <= 0) return undefined
   const entries = u32(b, 4)
   need(b, 8, entries * 8) // bounds the loop by the box size (at most the moov cap)
   signal?.throwIfAborted()
@@ -51,7 +52,7 @@ function sttsRate(b: Uint8Array, timescale: number, signal?: AbortSignal): numbe
     samples += count
     ticks += count * dv.getUint32(12 + i * 8)
   }
-  return ticks > 0 && timescale > 0 ? frameRate((samples * timescale) / ticks) : undefined
+  return ticks > 0 ? frameRate((samples * timescale) / ticks) : undefined
 }
 
 function parseMoov(moov: Uint8Array, container: 'mp4' | 'mov', signal?: AbortSignal): VideoInfo {
@@ -61,7 +62,7 @@ function parseMoov(moov: Uint8Array, container: 'mp4' | 'mov', signal?: AbortSig
   const mvhd = find(top, 'mvhd')
   if (mvhd) {
     const t = timing(mvhd)
-    if (t.timescale > 0 && t.duration !== undefined) info.durationS = seconds(t.duration / t.timescale)
+    if (t.timescale && t.duration !== undefined) info.durationS = seconds(t.duration / t.timescale)
   }
   let sawVideo = false
   for (const trak of top.filter((x) => x.type === 'trak')) {

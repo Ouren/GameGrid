@@ -12,7 +12,7 @@ import { projectDepth, projectScope } from './godot'
 import { notApplicable } from './quakeRead'
 import type { Analyzer, FileDoc } from './types'
 
-const EXTS = new Set(['import', 'uid'])
+const EXTS = new Set(['uid', 'import'])
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
 
 /** The path of the file this sidecar belongs to: the sidecar's own path without its last extension. */
@@ -25,6 +25,8 @@ const ownerOf = (relPath: string, ext: string): string | null => {
 export const godotSidecarAnalyzer: Analyzer = {
   id: 'godot-sidecar',
   version: 2,
+  exts: [...EXTS],
+  projectScoped: 'godot',
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()

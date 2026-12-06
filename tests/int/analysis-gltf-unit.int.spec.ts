@@ -1,7 +1,7 @@
 import { Document, NodeIO, WebIO } from '@gltf-transform/core'
 import { describe, expect, it } from 'vitest'
 
-import { gltfAnalyzer, type GltfFileAccess, type GltfFileDoc } from '@/analysis/gltf'
+import { gltfAnalyzer, MAX_DATA_URI_BYTES, type GltfFileAccess, type GltfFileDoc } from '@/analysis/gltf'
 
 // Fixtures are built in code with glTF-Transform's Document API; no real assets.
 
@@ -360,6 +360,17 @@ describe('gltfAnalyzer.analyze: malformed input throws a normal Error', () => {
 
   it('rejects a .gltf whose JSON is over the size cap', async () => {
     await expect(bad(new Uint8Array(65 * 1024 * 1024), 'gltf')).rejects.toThrow(/too large/)
+  })
+
+  it('caps base64 data: URI size below MAX_JSON_BYTES to prevent unbounded allocation', async () => {
+    const overB64Len = Math.ceil(((MAX_DATA_URI_BYTES + 4) * 4) / 3)
+    const doc = {
+      asset: { version: '2.0' },
+      buffers: [{ byteLength: MAX_DATA_URI_BYTES + 1, uri: `data:application/octet-stream;base64,${'A'.repeat(overB64Len)}` }],
+    }
+    const bytes = new TextEncoder().encode(JSON.stringify(doc))
+    expect(bytes.byteLength).toBeLessThan(64 * 1024 * 1024)
+    await expect(bad(bytes, 'gltf')).rejects.toThrow(/data: URI is too large/)
   })
 
   it('honours an abort signal', async () => {
