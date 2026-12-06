@@ -1,6 +1,6 @@
 # Data model
 
-The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit 4c6cdd3 (2026-12-05).
+The Payload collections that hold GameGrid's data, the model functions in `src/model/` that enforce the rules no single collection can, and how the schema is built from migrations. Checked against the code at commit b8a6e26 (2026-12-06).
 
 What each entity means to a user is in [../agents/concepts.md](../agents/concepts.md) and [../context.md §4](../context.md#4-data-model-outline). This page covers how they are stored and guarded.
 
@@ -21,8 +21,10 @@ What each entity means to a user is in [../agents/concepts.md](../agents/concept
 | `src/collections/Users.ts` | `users`, Payload's built-in auth collection for the admin panel | Payload admin |
 | `src/audits/collections.ts` | `audit-runs`, `audit-run-chunks`, `audit-waivers` (outside this segment; listed for completeness) | `src/audits` |
 | `src/model/index.ts` | Re-exports the model modules below (not `tx.ts`, `folderSourceDelete.ts` or the two schema files directly) | Server code |
+| `src/model/tx.ts` | Shared `inTransaction()`, `txDb(payload, req)`, and `chunked()` transaction helpers (imported by `tags.ts`, `reconcile.ts`, `folderSourceDelete.ts`, `audits/store.ts`, and `entityLifecycle.ts`) | `src/model/*`, `src/audits/store.ts`, `src/indexer/reconcile.ts` |
+| `src/model/entityLifecycle.ts` | Transactional `createAssetWithV1`, `recordNextVersion`, `addFilesToVersion`, `removeFileFromVersion`, count-guarded `deleteVersion`/`deleteAsset`, `projectCountsFor`, `projectOverviewData`, and `reallyDeleteProject` (revokes tracker grants pre-tx, unassigns folders, deletes project-scoped rows nulling `notes.parent_id`/`publishes.supersedes_id` first, leaves `Projects.ts` `refuseWhileTracked` intact, recreates `"My project"` when deleting the last project) | `src/components/app/{entityActions,assetActions,projectActions}.tsx` |
 | `src/model/folderSourceDelete.ts` | `previewFolderSourceRemoval()`, `removeFolderSource()`: stops the source's watcher/scan before the transaction, deletes indexed/derived DB rows owned by the source while preserving `assets`, `versions` and `tasks` (stripping links to removed files), resets shared file mounts and never touches disk | `/runtime/folder-sources/:id` (`src/app/(frontend)/runtime/folder-sources/[id]/route.ts`) |
-| `src/migrations/index.ts` | The ordered list of migrations passed to `payload.db.migrate()` | `onInit` in `payload.config.ts` |
+| `src/migrations/index.ts`, `src/migrations/manifest.ts` | Ordered migrations and `EXPECTED_MIGRATIONS` manifest used by `ensureMigrated()` (`src/lib/fastMigrate.ts`) | `onInit` in `payload.config.ts` |
 
 ## Collections
 
@@ -57,7 +59,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## How data flows
 
-1. **Start-up.** `onInit` wraps the libSQL client (see [database.md](database.md)), then runs `payload.db.migrate({ migrations })`. With `GG_AUTOSTART=1` it starts the runtime, and in the desktop app GitHub polling and task sync.
+1. **Start-up.** `onInit` wraps the libSQL client (see [database.md](database.md)), then calls `ensureMigrated(payload)` (which verifies `EXPECTED_MIGRATIONS` against `payload_migrations` on warm DBs and runs full `payload.db.migrate()` on fresh or upgrade DBs). With `GG_AUTOSTART=1`, deferred autostart (`bootSignals.ts`) starts the runtime, GitHub polling, and task sync right after first SSR paint.
 2. **A user edit** (REST or server action) goes through the collection hooks. `customFieldsHook(entity)` loads the entity's `field-definitions` and validates `customFields` with a strict Zod object built by `buildCustomFieldsSchema()`. A create checks required fields. An update checks only when it changes `customFields`, merges stored and sent values, and keeps values whose definition was deleted (`customFields.ts`).
 3. **Review.** `review.ts` `setReviewStatus()` runs in one transaction (`tx.ts` `inTransaction()`): it appends a `version-reviews` row, updates `versions.reviewStatus`, and may create a task (`createReviewTask`) or list open linked tasks. No row is written when status and note are unchanged.
 4. **Publish.** `publish.ts` `publishFile()` checks the file is in the version, present and hashed, then creates a `current` row and marks earlier current publishes of the same file in the same version (same id, or same `sourceId` + `identityKey`) as `superseded`. A file can be current in several versions at once. One transaction.
@@ -83,7 +85,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## Invariants and limits
 
-- History is append-only: `version-reviews`, `task-events` and `file-events` cannot be edited over REST; the first two also refuse on the local API. `publishes` are never deleted while their version exists; deleting a version or an asset (the user asks, after a confirmation that counts what goes) removes its review changes, publish records, notes and tags, clears the link on tasks (they stay), and never deletes file records or touches a folder (`deleteAsset`, `deleteVersion` in `entityActions.tsx`). The confirmation's counts are passed back and recomputed in the same transaction, and a difference refuses the delete; a failed task update fails it with nothing changed.
+- History is append-only: `version-reviews`, `task-events` and `file-events` cannot be edited over REST; the first two also refuse on the local API. `publishes` are never deleted while their version exists; deleting a version, asset, or whole project (`deleteVersion`, `deleteAsset`, `reallyDeleteProject` in `src/model/entityLifecycle.ts`) requires matching counts, nulls self-references (`notes.parent_id`, `publishes.supersedes_id`) before deletes, unassigns folder sources instead of deleting files on disk, revokes local tracker grants without modifying GitHub, and recreates empty `"My project"` if the deleted project was the last.
 - A note with replies is never removed (`has-replies`); deleting it means a tombstone. With a cookie, only the author may change or remove a note. Local API calls carry no cookie, so server actions must check the author themselves (comment in `notes.ts`).
 - `noteBody.ts` `NOTE_LIMITS`: `maxBytes` 200 KB, `maxDepth` 20, `maxNodes` 5000, `maxTextChars` 20,000, `maxHrefChars` 2048. Links must be absolute `http:`, `https:` or `mailto:`. It rejects; it never repairs.
 - Filters: `MAX_FILTER_CLAUSES` = 20, `MAX_FILTER_VALUE` = 200 characters, one level only. `parseFilterGroup()` throws `FilterLimitError` over the limit.
@@ -109,7 +111,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## Known gaps
 
-- `tags.ts` has its own private copy of `inTransaction()` instead of importing `tx.ts`. Same behaviour, two copies.
+- `tags.ts` previously carried a duplicate `inTransaction()`, now unified in `src/model/tx.ts` (`inTransaction()`, `txDb()`).
 - The doc comment on `publish.ts` `publishFile()` says a publish supersedes one "with the same name". The code (and the contract) match by record id or `sourceId` + `identityKey`, never by name. The comment is stale.
 - The comment on `review.ts` `reviewStatusForFiles()` says "NEWEST version (highest id)". The code ranks by `createdAt`, then version number, then id, which matches the contract.
 - `validatePreferences()` measures the 64 KB limit as `JSON.stringify(...).length` (UTF-16 characters), not bytes.

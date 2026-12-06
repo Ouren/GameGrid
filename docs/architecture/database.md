@@ -1,6 +1,6 @@
 # Database layer
 
-How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code at commit 4c6cdd3 (2026-12-05).
+How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code at commit b8a6e26 (2026-12-06).
 
 The collections and the 39 schema/index migrations (`src/migrations/index.ts`, including the 1.2 hot-path indexes in `20261204_140000_perf_indexes`, schema widenings `20261204_150000_tracker_seam`, `20261205_040000_project_default_tracker`, `20261205_150000_github_depth`, and `20261205_220000_github_comments_history`) are in [data-model.md](data-model.md).
 
@@ -9,7 +9,10 @@ The collections and the 39 schema/index migrations (`src/migrations/index.ts`, i
 | File | What it does | Who calls it |
 |---|---|---|
 | `src/payload.config.ts` `onInit` | Installs the wrappers below in a fixed order, then runs migrations | Payload at start-up |
+| `src/lib/getAppPayload.ts` | Process-wide `globalThis.__ggPayload` cache using dynamic `payloadBoot.ts` import so RSC routes reuse the booted Payload instance | Route handlers and RSC pages |
+| `src/lib/fastMigrate.ts`, `src/migrations/manifest.ts` | `ensureMigrated()`: skips importing `./migrations` on warm DBs when `payload_migrations` already has all `EXPECTED_MIGRATIONS` (no `batch = -1`) | `src/payload.config.ts` `onInit` |
 | `src/lib/singleWriter.ts` | `singleWriter()`: all write transactions on one connection, one at a time, plus the write gate on the main client. `reportFailedCommits()`. Also `writesSettled()`, `stopWrites()`, `writerReady()`, `writerClosed()`, `writerStats()`, `withTransactionSignal()`, `mayWrite()` | `payload.config.ts`; `src/desktop/shutdown.ts` (`stopWrites`, `writerClosed`); `src/runtime/index.ts`, `src/audits/projectMove.ts` (`writesSettled`); `src/indexer/reconcile.ts` (`withTransactionSignal`); health route (`writerStats`) |
+| `src/lib/writerPrewarm.ts`, `src/lib/standaloneBoot.ts` | `prewarmWriter()` / `prewarmFromEnv()` bundled into `standalone/workers/standalone-boot.cjs` to spawn the writer thread before Next/Payload boot on warm DBs | `scripts/prepare-standalone.mjs` (`server.js`) |
 | `src/lib/writerBackend.ts` | The writer connection behind one interface: `threadBackend()` (default, a worker thread) or `localBackend()` (`GG_WRITER_THREAD=off`). `writerWorkerPath()` | `singleWriter.ts` |
 | `src/lib/writerWorker.mjs` | The worker thread that owns the writer connection | `threadBackend()` |
 | `src/lib/writerMode.ts` | `singleWriterEnabled()` reads `GG_SINGLE_WRITER`; `startWriter()` turns a failed start into exit code `WRITER_FAILED_EXIT` = 70 in production | `payload.config.ts`; `electron/startup.ts` reads the exit code |

@@ -1,12 +1,13 @@
 # Desktop shell (Electron main, preload, GitHub broker and writer)
 
-The Electron main process starts the server, opens the one GameGrid window (preceded by a lightweight startup splash), and keeps everything a page must never hold: OS paths, the shell, and GitHub tokens. It is also the only place that changes GitHub: an issue, comment or milestone write is sent only after the person confirms it in main's own window. Checked against the code at commit 4c6cdd3 (2026-12-05).
+The Electron main process starts the server, opens the one GameGrid window (preceded by a lightweight startup splash), and keeps everything a page must never hold: OS paths, the shell, and GitHub tokens. It is also the only place that changes GitHub: an issue, comment or milestone write is sent only after the person confirms it in main's own window. Checked against the code at commit b8a6e26 (2026-12-06).
 
 ## Main files and entry points
 
 | File | What it does | Who calls it |
 |---|---|---|
-| `electron/main.ts` | Starts the server `utilityProcess`, waits for health, opens the window, runs the background poster window, registers the IPC handlers, holds the quit. Also smoke mode (`GG_SMOKE_OUT`) | Electron, via `dist-electron/main.cjs` (built by `scripts/build-electron.mjs`) |
+| `electron/main.ts` | Starts the server `utilityProcess` with `buildServerEnv()`, waits on lifecycle IPC + fast `/health` fallback, opens the pre-created hidden window (deferring splash display 150 ms), guards external links via `openExternalGuarded()`, runs the background poster window, registers IPC handlers gated by `isAppMainFrame()`, holds the quit. Also smoke mode (`GG_SMOKE_OUT`) | Electron, via `dist-electron/main.cjs` (built by `scripts/build-electron.mjs`) |
+| `electron/externalUrl.ts`, `electron/serverEnv.ts` | `classifyExternalUrl()` (`github.com`/`*.github.com` auto-allow vs dialog-confirmed `https://` hosts) and `buildServerEnv()` strict parent-env allowlist | `main.ts` |
 | `electron/preload.ts` | Exposes the fixed `window.gamegrid` API to the page with `contextBridge` | The main window (`webPreferences.preload`) |
 | `electron/origin.ts` | `isAppOrigin()`: is a URL a page of our own server (parsed origin, `http:` only, no userinfo) | `main.ts`: navigation guards and every IPC handler |
 | `electron/openable.ts` | `isOpenable()`: allowlist of extensions that "Open with default app" accepts | `main.ts` `shellAction()` |
@@ -47,15 +48,12 @@ The Electron main process starts the server, opens the one GameGrid window (prec
 **Start-up** (`main.ts`, `app.whenReady()`):
 1. `app.requestSingleInstanceLock()`. A second instance quits, so two processes never share one SQLite file.
 2. `setPackagedMenu()` runs before `ready`: packaged builds get no menu (macOS keeps only the app and edit menus).
-3. Except in smoke mode (`GG_SMOKE_OUT`), `createSplashWindow()` opens a frameless, non-resizable 480x300 sandboxed `BrowserWindow` (`splash/splash.html`, background `#171B25` dark or `#ffffff` light via `splashBg()`, navigation and popups denied, `showInactive()` on a test display). Closing the splash before `appWindow` exists aborts startup cleanly.
-4. `startServer()` calls `singleWriterEnabled()` first, so `GG_SINGLE_WRITER=off` is refused in the main process where an error box can say why (`src/lib/writerMode.ts`).
-5. `freePort()` listens on port 0 on `HOST = '127.0.0.1'` and takes the port the OS gives.
-6. `utilityProcess.fork()` runs the Next standalone `server.js` (packaged: `resources/server`; dev: `.next/standalone`). The env sets `HOSTNAME=127.0.0.1`, `PORT`, `DATABASE_URL` (`userData/gamegrid.db`), `PAYLOAD_SECRET` (from `payloadSecret()`, a per-install random file `userData/payload-secret`, mode 0600), `GG_CACHE_DIR` (`userData/cache`), `GG_USER_DATA_DIR`, `GG_MAIN_TOKEN`, `GG_AUTOSTART=1`, `GG_WORKER_DIR` and `NEXT_TELEMETRY_DISABLED=1`.
-7. The server's stdout and stderr go through `plainText()` into `userData/logs/server.log`.
-8. `setSplashStatus()` sets `#status` to `Starting local server…`, and `healthOrExit(waitForHealth(base), serverExited)` polls `/health` every 300 ms for up to 90 s, failing at once if the server exits.
-9. `setSplashStatus()` updates to `Loading workspace…`, then `createWindow()` and `startPosterLoop()`. `createWindow()` starts hidden (`show: false`), reveals on `ready-to-show` or after `SPLASH_HANDOFF_TIMEOUT_MS` (5,000 ms), and closes the splash window on handoff. On any startup failure, the splash window is destroyed, `startupFailure()` builds an error box that names the log file without quoting it, and the app exits 1.
+3. `freePort()` starts at module load (`HOST = '127.0.0.1'`). Inside `whenReady()`, `startServer()` calls `singleWriterEnabled()` first, spawns `server.js` via `child_process.spawn(process.execPath, ...)` with `buildServerEnv()` (strict allowlist + `GG_WARMUP_HOME`), and pre-creates the hidden main window (`show: false`) while the server boots.
+4. `splashWindow.show()` is delayed 150 ms and skipped when the main window is already ready (eliminating a splash flash on warm launches). Except in smoke mode (`GG_SMOKE_OUT`), `createSplashWindow()` creates a frameless, non-resizable 480x300 sandboxed `BrowserWindow` (`splash/splash.html`, `#171B25` dark / `#ffffff` light via `splashBg()`, navigation and popups denied, `showInactive()` on a test display).
+5. The server's stdout and stderr go through `plainText()` into `userData/logs/server.log`. `standalone/server.js` sends `{ channel: 'gamegrid-lifecycle', op: 'listening' }` via `parentPort` (IPC channel), triggering `healthOrExit(waitForHealth(base), serverExited)` with a fast `/health` fallback poll; `createWindow()` reveals when ready and closes any open splash, while `startPosterLoop()` defers its initial tick by 8,000 ms.
+6. `next.config.ts` enforces `APP_CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` on app pages, and scopes `Critical-CH` to `/admin/:path*`; `scripts/prepare-standalone.mjs` bundles `standalone-boot.cjs` (pre-warming the SQLite writer thread) and replaces the router bootstrap with a direct `NextNodeServer`. `scripts/bench-startup.mjs` verifies >= 60% startup speedup on packaged builds.
 
-**The window** (`createWindow()`): 1280x800, `minWidth` 1024, `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, DevTools only when unpackaged. `will-navigate` keeps the window on `isAppOrigin()` URLs; other `https://` links and every `window.open` go to `shell.openExternal()`, and the in-app open is denied. Closing the window quits the app.
+**The window** (`createWindow()`): 1280x800, `minWidth` 1024, `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, DevTools only when unpackaged. `will-navigate` keeps the window on `isAppOrigin()` URLs; other URLs go through `openExternalGuarded()`, and every `window.open` is denied after routing through `openExternalGuarded()`. Closing the window quits the app.
 
 **Preload IPC surface** (`electron/preload.ts`), all `ipcRenderer.invoke`:
 - `pickFolder()` -> `gamegrid:pick-folder`: native folder dialog; returns the folder the user chose.
@@ -63,7 +61,7 @@ The Electron main process starts the server, opens the one GameGrid window (prec
 - `openLogFolder()` -> `gamegrid:open-log-folder`: opens only `userData/logs`, takes no arguments.
 - `githubSetClientId(id)` -> `gamegrid:github-set-client-id`: main shows a native warning dialog with the id; only the user's click saves it. Also requires the sender to be the main frame.
 
-Every handler checks that the sender is a GameGrid window and that `event.senderFrame.url` passes `isAppOrigin()` (the log-folder handler compares parsed origins directly).
+Every handler checks `isAppMainFrame()` (the active GameGrid `appWindow`, its `mainFrame`, and `isAppOrigin(event.senderFrame.url)`). Test env hooks (`GG_TEST_SHELL`, `GG_TEST_DISPLAY`) are gated by `testHooksAllowed()` (`!app.isPackaged || Boolean(process.env.GG_USER_DATA)`). `will-navigate` and `setWindowOpenHandler` route non-app URLs through `openExternalGuarded()`: `github.com`/`*.github.com` open directly, other `https://` hosts prompt a native dialog naming the domain, and non-`https://` schemes are denied.
 
 **Open and reveal** (`main.ts` `shellAction()`):
 1. The page passes a file id only. Main fetches `/files/:id/os-path?purpose=open|reveal` with header `x-gg-main-token` = `MAIN_TOKEN` (32 random bytes per launch).

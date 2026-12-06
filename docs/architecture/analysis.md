@@ -2,14 +2,15 @@
 
 Analysis reads each indexed, non-code file once per checksum and stores what it found: one `file-metadata` row per file and analyzer, derived tags, and for some formats a 256 px WebP thumbnail in the app cache.
 
-Checked against the code at commit 4c6cdd3 (2026-12-05).
+Checked against the code at commit b8a6e26 (2026-12-06).
 
 ## Main files and entry points
 
 | File | What it does | Who calls it |
 |---|---|---|
 | `src/analysis/index.ts` | Exports every analyzer and `defaultAnalyzers`, the registry, in run order: image, gltf, fbx, obj, dae, stl, ply, godot, godot-shader, godot-sidecar, gamemaker, unreal, unreal-project, video, audio, quake-map, quake-wad. | `src/runtime/index.ts` builds `rt.analysis` from it (each analyzer wrapped by `withDebugTiming`). |
-| `src/analysis/types.ts` | `Analyzer`, `AnalysisResult` (`tags`, `metadata`, `thumbnail?`, `thumbnailFailed?`, `notApplicable?`), `RunReport`, `UnjudgedFileError`. | Every analyzer, the runner, `src/jobs/analysis.ts`. |
+| `src/analysis/types.ts` | `Analyzer` (including declarative `exts`, `projectScoped`, `companionExts` invalidation declarations), `AnalysisResult` (`tags`, `metadata`, `thumbnail?`, `thumbnailFailed?`, `notApplicable?`), `RunReport`, `UnjudgedFileError`. | Every analyzer, the runner, `src/runtime/sourceLifecycle.ts`, `src/jobs/analysis.ts`. |
+| `src/analysis/readRange.ts`, `src/analysis/isoBmff.ts` | Shared bounded range reader (`readRange()`: returns empty for `length <= 0`, drains bounded streams without cancelling) and ISO-BMFF box helper (`isoBmff()`: timescale `0` becomes `undefined` to avoid divide-by-zero). | `gamemaker.ts`, `unreal.ts`, `video.ts`, `audioM4a.ts`, `quakeRead.ts`. |
 | `src/model/references.ts` | Not an analyzer. Stores the `references` and `keys` an analyzer returns, resolves them and answers Used by (see [references.md](references.md)). The runner replaces them after the metadata row and deletes them on `notApplicable`. | The runner; the runtime after each scan. |
 | `src/analysis/runner.ts` | `runAnalysis()` for one file record, `analyzePending()` for many, thumbnail key handling, `BIG_FILE_BYTES`. | `src/jobs/analysis.ts` `enqueueAnalysis()`; tests. |
 | `src/jobs/analysis.ts` | Puts `runAnalysis()` behind the job queue. Lane by size: `analysis-small` up to `SMALL_FILE_BYTES` (8 MiB), `analysis`, or `analysis-big` over `BIG_FILE_BYTES`. | The runtime (see [runtime.md](./runtime.md)). |
@@ -75,7 +76,7 @@ Every analyzer has `version` 1 unless noted. Extensions are compared lower-case,
 - Code files are never read (step 2 above). `quake-map` also refuses the map of a code file, such as `app.js.map`. GameMaker event `.gml`/`.vsh`/`.fsh` files and Godot embedded scripts (`GDScript`, `VisualShaderNodeExpression`, etc.) are never decoded ([engine.md](./engine.md)); Godot 4 `.gdshader`/`.gdshaderinc` visual shader assets are carved out and read only by `godotShader.ts` without storing raw source ([../decisions.md](../decisions.md) 2026-12-04). `npm run check:no-code-parsing` checks that no code or shader parser package is imported.
 - User folders are only read. Thumbnails go to the `CacheStore` in the app-data folder ([storage.md](./storage.md)), never into a source folder.
 - References read from files (glTF URIs, MTL textures, `res://` paths, frame names) are untrusted. They resolve only through `FileAccess.resolveSibling(s)`, which refuses anything outside the source root. `gltf.ts` `checkRef()` refuses scheme URIs, absolute paths and `..` before asking.
-- Quake read errors are fixed text (`withoutPaths()`), because file system errors hold paths.
+- Engine root scoping and invalidation declarations live declaratively on `matchProjectRoot()` (`src/lib/engineFiles.ts`, matching `project.godot`, nested `ProjectSettings/ProjectVersion.txt`, and `*.uproject`/`*.uplugin`) and on `Analyzer.exts` / `projectScoped` / `companionExts` (`src/analysis/types.ts`), wired into `src/runtime/sourceLifecycle.ts`.
 - Caps, as found:
   - `image.ts`: `MAX_READ_BYTES` 256 MiB; sharp `limitInputPixels` left at its default; `THUMB` 256. Our decoders: `LEGACY_IMAGE_LIMITS.maxPixels` 8192 x 8192 decoded (the header is still read above it), `maxSide` 65535.
   - `dae.ts`: `DAE_MAX_BYTES` 256 MiB (decoded whole as text), at most 200 image lookups; scanner `DAE_LIMITS` depth 256, tag 1 MiB; never expands entities (a DOCTYPE is skipped whole); declared counts are cut to the data there is.

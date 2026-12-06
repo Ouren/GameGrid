@@ -1,6 +1,6 @@
 # Status
 
-Current health, blockers, and what was removed on purpose. Last updated 2026-12-05. Lasting decisions and their reasons are in [decisions.md](decisions.md); user-facing changes are in [CHANGELOG.md](../CHANGELOG.md).
+Current health, blockers, and what was removed on purpose. Last updated 2026-12-06. Lasting decisions and their reasons are in [decisions.md](decisions.md); user-facing changes are in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Releases
 
@@ -15,7 +15,8 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-12-
 ## Blockers and gates
 
 - **1.1.3 and 1.1.4 are published (2026-12-04); 1.1.0, 1.1.1 and 1.1.2 were tagged but never published.** The tag's CI runs the full suite before it builds the installer. The batch gate's speed-up (a step graph, 4 e2e workers with more specs in parallel, up to 8 unit workers, no second type check in the gate's build) is merged on main; full local gate time on `312324d` was **829.8 s** (297 unit files / 6,075 tests, 209 parallel + 97 serial e2e tests). Built-in GitHub issue status, milestone reads, and Issue Field writes shipped in 1.1.3 (real-GitHub test passed 2026-12-03).
-- **1.2.0 is feature-complete on `main` (`4c6cdd3`, 2026-12-05).** Two-way issue comments, read-only issue history, and explicit milestone writes ([integrations/comments-sync.md](integrations/comments-sync.md)) are all built on `main`. Next step for release: full release gate (`$env:GG_RELEASE = "1"; npm run ci:local:full`) and `npm run release:tag -- v1.2.0`.
+- **1.2.0 is published (tag `v1.2.0`).** Two-way issue comments, read-only issue history, explicit milestone writes, and 1.2 engine viewers are shipped.
+- **1.3.0 Wave 1 foundations are merged on `main` (2026-12-06).** Shipped in Wave 1: startup loading optimization (>= 60% reduction across warm/standalone startup and unique files opened, `scripts/bench-startup.mjs`), Deepening `#1` (`src/model/tx.ts` + `src/model/entityLifecycle.ts`) & "Really Delete?" Projects (recreating empty `"My project"` if the last project is deleted), Wave 1 P1/P2 security & memory hardening (`next.config.ts` `APP_CSP`, `openExternalGuarded`, `buildServerEnv`, `LocalRoot` `O_NOFOLLOW` + fd `(dev, ino)` verification, bounded PNG decodes), v1.3 P0–P2 UX/UI polish, Deepening `#4` (`matchProjectRoot` engine seam + separated invalidation triggers + `readRange`/`isoBmff` guards), and home SSR decoupling (`projectSelectActions`, `src/audits/list.ts`).
 - A release tag runs the full test suite on GitHub before it builds the installer. Day-to-day merges run only the tests a change can affect. Use `npm run release:tag -- vX.Y.Z` to push `main` and then the single tag ref.
 
 ## Delete-zone: removed on purpose (don't bring back without a new decision)
