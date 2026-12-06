@@ -91,15 +91,15 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
               const row = d && rows.find((x) => x.id === d.id)
               if (d && row) void move(row, d.from, col.key, false)
             }}
-            style={{ flex: '0 0 250px', minHeight: 120, borderRadius: 6, padding: 8, border: `2px ${over === keyText(col.key) ? 'dashed var(--mantine-primary-color-filled)' : 'solid var(--mantine-color-default-border)'}` }}
+            style={{ flex: '0 0 250px', minHeight: 120, background: 'var(--gg-panel)', borderRadius: 8, padding: 10, border: `2px ${over === keyText(col.key) ? 'dashed var(--mantine-primary-color-filled)' : 'solid var(--mantine-color-default-border)'}` }}
           >
-            <Text fw={700} size="sm" mb={6}>
+            <Text fw={700} size="sm" mb={8}>
               {col.label}{' '}
-              <Text span size="xs" c="dimmed">
+              <Text span size="xs" c="dimmed" className="gg-num">
                 ({loadedText(col.rows.length, col.count, capped)})
               </Text>
             </Text>
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
               {col.rows.map((row) => (
                 <li
                   key={row.id}
@@ -116,7 +116,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                     dragged.current = null
                     setOver(null)
                   }}
-                  style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 6, padding: 8, background: 'var(--mantine-color-body)', cursor: readOnly ? 'default' : 'grab', opacity: busy === row.id ? 0.6 : 1 }}
+                  style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 8, padding: 10, background: 'var(--gg-card)', boxShadow: 'var(--mantine-shadow-xs)', cursor: readOnly ? 'default' : 'grab', opacity: busy === row.id ? 0.6 : 1 }}
                 >
                   <Link className="gg-link" href={`/tasks/${row.id}`} draggable={false} style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                     {row.title}

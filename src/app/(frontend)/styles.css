@@ -14,17 +14,26 @@ body {
   outline-offset: 2px;
 }
 
+/* A link only a keyboard user sees: it appears when it takes the focus. */
 .gg-skip {
   position: absolute;
   left: -9999px;
-}
-
-.gg-skip:focus {
-  left: 8px;
   top: 8px;
   z-index: 1000;
-  padding: 4px 8px;
-  background: var(--mantine-color-body);
+  padding: 6px 12px;
+  border: 2px solid var(--mantine-primary-color-filled);
+  border-radius: 6px;
+  background: var(--gg-card);
+  color: var(--mantine-color-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.gg-skip:focus,
+.gg-skip:focus-visible {
+  left: 8px;
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
 }
 
 /* Density (Settings > Density). Rows and gaps read these. */
@@ -158,6 +167,20 @@ body {
   --mantine-color-body: #f4f5f8;
   --mantine-color-dimmed: #545c6b;
   --mantine-color-default-border: #d7dbe3;
+  /* Light-mode WCAG AA (>= 4.5:1) red & orange status tokens on surface/card backgrounds. */
+  --mantine-color-error: #b42318;
+  --mantine-color-red-text: #b42318;
+  --mantine-color-red-filled: #c92a2a;
+  --mantine-color-red-filled-hover: #a61e1e;
+  --mantine-color-red-light-color: #b42318;
+  --mantine-color-red-outline: #b42318;
+  --mantine-color-red-7: #c92a2a;
+  --mantine-color-orange-text: #9a3412;
+  --mantine-color-orange-filled: #b34700;
+  --mantine-color-orange-filled-hover: #9a3412;
+  --mantine-color-orange-light-color: #9a3412;
+  --mantine-color-orange-outline: #9a3412;
+  --mantine-color-orange-7: #b34700;
   --gg-panel: #ffffff;
   --gg-card: #ffffff;
   --gg-handle: #7c8391;
@@ -194,6 +217,13 @@ main .mantine-Paper-root,
   background-color: var(--gg-card);
 }
 
+:root .mantine-Popover-dropdown,
+:root .mantine-Menu-dropdown {
+  --popover-border-color: var(--mantine-color-default-border);
+  background-color: var(--gg-card);
+  border-color: var(--mantine-color-default-border);
+}
+
 main .mantine-Table-table,
 :where(main) :where(table:not([class])) {
   box-shadow: 0 0 0 1px var(--mantine-color-default-border);
@@ -223,8 +253,28 @@ main .mantine-Table-th {
 }
 
 .gg-num {
-  text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+:where(th, td, .mantine-Table-th, .mantine-Table-td).gg-num {
+  text-align: right;
+}
+
+.gg-sortbtn {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
 }
 
 /* Status chip: one quiet style for review, publish, task, source and tag states. The word and glyph
@@ -465,23 +515,6 @@ main .mantine-Table-th {
   align-items: center;
   gap: 4px 10px;
   margin-top: 6px;
-}
-
-/* A link only a keyboard user sees: it appears when it takes the focus. */
-.gg-skip {
-  position: absolute;
-  left: 8px;
-  top: -40px;
-  z-index: 5;
-  padding: 6px 12px;
-  border: 2px solid var(--mantine-primary-color-filled);
-  border-radius: 6px;
-  background: var(--gg-card);
-  color: var(--mantine-color-text);
-}
-
-.gg-skip:focus {
-  top: 8px;
 }
 
 .gg-linkbtn {
@@ -972,9 +1005,24 @@ main .mantine-Table-th {
   accent-color: var(--mantine-primary-color-filled);
 }
 
-:where(main) :where(button:is(:not([class]), [class='']), select:is(:not([class]), [class='']), input:is(:not([class]), [class='']), textarea:is(:not([class]), [class='']), summary, a):focus-visible {
+:where(button, [role='button'], [role='menuitem'], [role='tab'], [role='grid'], select, input, textarea, summary, a[href]):focus-visible,
+.gg-sortbtn:focus-visible,
+.gg-linkbtn:focus-visible,
+.gg-minibtn:focus-visible,
+.gg-send:focus-visible,
+.gg-settings-navhead:focus-visible,
+.gg-settings-navlink:focus-visible,
+.mantine-Menu-item:focus-visible,
+.mantine-UnstyledButton-root:focus-visible,
+.mantine-NavLink-root:focus-visible,
+.mantine-Tabs-tab:focus-visible,
+.mantine-CloseButton-root:focus-visible {
   outline: 2px solid var(--mantine-primary-color-filled);
   outline-offset: 2px;
+}
+
+:where([role='grid']):focus-visible {
+  outline-offset: -2px;
 }
 
 :where(main) :where(summary) {

@@ -105,7 +105,7 @@ export function AuditsView({ projectId, sizeLimits }: { projectId: number; sizeL
 
   if (!list) {
     return failed ? (
-      <Group gap="xs">
+      <Group gap="xs" align="center" wrap="wrap">
         <Text c="red" role="alert" data-testid="audits-error">
           Could not load the audits.
         </Text>
@@ -136,17 +136,17 @@ export function AuditsView({ projectId, sizeLimits }: { projectId: number; sizeL
       {chosen ? null : <Hint>Each card answers one question. Run an audit; when it finishes, its findings show below the cards.</Hint>}
       <SimpleGrid cols={{ base: 1, md: 2, xl: 4 }}>
         {list.audits.map((a) => (
-          <section key={a.id} aria-labelledby={`audit-${a.id}`} data-testid="audit-card" data-audit={a.id} data-status={a.lastRun?.status ?? 'never'} style={{ border: `${a.id === selected ? 2 : 1}px solid ${a.id === selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-default-border)'}`, borderRadius: 6, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <section key={a.id} aria-labelledby={`audit-${a.id}`} data-testid="audit-card" data-audit={a.id} data-status={a.lastRun?.status ?? 'never'} style={{ background: 'var(--gg-card)', border: `${a.id === selected ? 2 : 1}px solid ${a.id === selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-default-border)'}`, borderRadius: 8, padding: 14, boxShadow: a.id === selected ? 'var(--mantine-shadow-sm)' : 'var(--mantine-shadow-xs)', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <Title order={2} size="h4" id={`audit-${a.id}`}>
               {a.title}
             </Title>
             <Text size="sm">{a.question}</Text>
-            <Text size="sm" role="status" data-testid="audit-last-run" mt="auto">
+            <Text size="sm" role="status" className="gg-num" data-testid="audit-last-run" mt="auto">
               {lastRunText(a, list.now)}
             </Text>
             {a.cheap ? <Switch size="xs" label="Run after each scan" description="Runs after a scan that finds changes, and when a folder moves into or out of this project." aria-label={`Run ${a.title} after each scan`} data-testid="audit-after-scan" checked={a.afterScan} onChange={(e) => void toggle(a, e.currentTarget.checked)} /> : null}
             {a.id === 'large-files' && sizeLimits ? <LargeFileLimits projectId={projectId} rows={sizeLimits} /> : null}
-            <Group gap="xs">
+            <Group gap="xs" wrap="wrap">
               <Button size="compact-md" data-testid="audit-run" aria-label={`Run ${a.title}`} aria-disabled={isRunning(a.lastRun) || undefined} onClick={() => (isRunning(a.lastRun) ? undefined : void run(a))}>
                 {isRunning(a.lastRun) ? 'Running…' : 'Run'}
               </Button>
