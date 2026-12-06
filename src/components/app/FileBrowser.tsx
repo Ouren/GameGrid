@@ -674,8 +674,8 @@ export function FileBrowser() {
           <TypeIcon type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={16} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{setInfo ? 'sprite set' : (r.typeLabel ?? r.assetType)}</span>
         </span>
-        <span role="gridcell">{formatSize(r.size, sizeMode)}</span>
-        <span role="gridcell" style={{ whiteSpace: 'nowrap' }}>{r.mtimeMs ? new Date(r.mtimeMs).toLocaleDateString() : ''}</span>
+        <span role="gridcell" className="gg-num">{formatSize(r.size, sizeMode)}</span>
+        <span role="gridcell" className="gg-num" style={{ whiteSpace: 'nowrap' }}>{r.mtimeMs ? new Date(r.mtimeMs).toLocaleDateString() : ''}</span>
         <span role="gridcell" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'nowrap', minWidth: 0, gap: 4, alignItems: 'center', height: '100%' }}>
           {r.highlight ? <HighlightBadge h={r.highlight} /> : null}
           {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
@@ -707,10 +707,10 @@ export function FileBrowser() {
               <div key={key} data-testid={key === 'mtimeMs' ? 'col-modified' : undefined} style={{ position: 'relative', minWidth: 0 }}>
               <button
                 type="button"
+                className="gg-sortbtn"
                 data-testid={`sort-${key}`}
                 aria-label={`Sort by ${text}${on ? `, now ${fb.sortDir === 'asc' ? 'ascending' : 'descending'}` : ''}`}
                 onClick={() => set('fileBrowser', on ? { sortDir: fb.sortDir === 'asc' ? 'desc' : 'asc' } : { sortKey: key, sortDir: 'asc' })}
-                style={{ all: 'unset', cursor: 'pointer', fontWeight: 600, fontSize: 13, minHeight: 24, display: 'flex', alignItems: 'center', gap: 4, outlineOffset: 2 }}
               >
                 {text}
                 {on ? <span aria-hidden="true">{fb.sortDir === 'asc' ? '\u25B2' : '\u25BC'}</span> : null}
@@ -761,7 +761,7 @@ export function FileBrowser() {
                 <div key={it.key} role="row" aria-rowindex={it.index + 1} data-testid="group-header" data-group={g.label} aria-expanded={!g.collapsed} data-collapsed={g.collapsed ? 'true' : 'false'} style={{ ...box, ...EDGE, display: 'flex', alignItems: 'center', background: 'var(--mantine-color-default-hover)', borderBottom: '1px solid var(--mantine-color-default-border)' }}>
                   <span role="gridcell" style={{ display: 'contents' }}>
                     <Button size="compact-sm" variant="subtle" data-testid="group-toggle" aria-expanded={!g.collapsed} aria-label={`${g.label}, ${g.count} file${g.count === 1 ? '' : 's'}, ${g.collapsed ? 'collapsed' : 'expanded'}`} onClick={() => toggleGroup(g.key)}>
-                      <span aria-hidden="true">{g.collapsed ? '\u25B8' : '\u25BE'}</span>&nbsp;{g.label}&nbsp;<span data-testid="group-count">({g.count})</span>
+                      <span aria-hidden="true">{g.collapsed ? '\u25B8' : '\u25BE'}</span>&nbsp;{g.label}&nbsp;<span data-testid="group-count" className="gg-num">({g.count})</span>
                     </Button>
                   </span>
                 </div>
@@ -785,7 +785,7 @@ export function FileBrowser() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      <Group align="flex-end" gap="sm" mb="sm" role="search" aria-label="Filter files">
+      <Group align="flex-end" gap="sm" wrap="wrap" mb="sm" role="search" aria-label="Filter files">
         <TextInput label="Search" aria-label="Search by name or path" data-testid="files-filter-q" value={q} onChange={(e) => setQ(e.currentTarget.value)} />
         <SegmentedControl aria-label="Layout" data-testid="files-layout" value={fb.layout} onChange={(v) => set('fileBrowser', { layout: v as 'grid' | 'list' })} data={[{ value: 'list', label: 'List' }, { value: 'grid', label: 'Grid' }]} />
         <NativeSelect label="Group by" data-testid="group-by" value={groupBy} onChange={(e) => setGroupBy(e.currentTarget.value as GroupBy)} data={GROUP_BYS.map((g) => ({ value: g, label: GROUP_LABEL[g] }))} />
@@ -824,6 +824,7 @@ export function FileBrowser() {
             size="sm"
             label="Group sprite sets"
             data-testid="files-group-sprites"
+            styles={{ root: { minHeight: 36, display: 'flex', alignItems: 'center' } }}
             checked={fb.groupSpriteSets}
             onChange={(e) => set('fileBrowser', { groupSpriteSets: e.currentTarget.checked })}
           />
@@ -833,6 +834,7 @@ export function FileBrowser() {
             size="sm"
             label="Show engine files"
             data-testid="files-show-engine"
+            styles={{ root: { minHeight: 36, display: 'flex', alignItems: 'center' } }}
             checked={fb.showEngineFiles}
             onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
           />
@@ -843,6 +845,7 @@ export function FileBrowser() {
               size="sm"
               label="GameMaker IDE folders"
               data-testid="files-gm-ide"
+              styles={{ root: { minHeight: 36, display: 'flex', alignItems: 'center' } }}
               checked={fb.gmIdeFolders}
               onChange={(e) => {
                 set('fileBrowser', { gmIdeFolders: e.currentTarget.checked })
@@ -857,7 +860,7 @@ export function FileBrowser() {
       <SelectionBar selected={selected} onClear={() => setSelected([])} />
 
       <Group gap="xs" mb="xs" align="center">
-        <Text size="sm" role={error ? 'alert' : 'status'} aria-live="polite" data-testid="files-count" c={error ? 'red' : undefined}>
+        <Text size="sm" className="gg-num" role={error ? 'alert' : 'status'} aria-live="polite" data-testid="files-count" c={error ? 'red' : undefined}>
           {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
           {!error && folder ? ' in the selected folder' : ''}{error ? '' : '. Code files are not listed.'}
         </Text>
@@ -870,7 +873,7 @@ export function FileBrowser() {
       <Group gap="xs" mb="xs" align="center" data-testid="files-engine">
         {!fb.showEngineFiles && engineHidden > 0 ? (
           <Group gap={4} role="status" data-testid="files-engine-hidden" data-count={engineHidden}>
-            <Text size="sm">
+            <Text size="sm" className="gg-num">
               {engineHidden.toLocaleString('en-US')} engine file{engineHidden === 1 ? '' : 's'} hidden ·
             </Text>
             <Button variant="subtle" size="compact-sm" data-testid="files-engine-show" onClick={() => set('fileBrowser', { showEngineFiles: true })}>

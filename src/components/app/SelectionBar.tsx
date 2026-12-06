@@ -140,10 +140,10 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
   const sameAsset = mode === 'asset' ? sameNamedAsset(assets ?? [], name) : undefined
 
   return (
-    <Stack gap="xs" mb="sm" p="xs" data-testid="selection-bar" role="region" aria-label="Selected files" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4 }}>
+    <Stack gap="xs" mb="sm" p="sm" data-testid="selection-bar" role="region" aria-label="Selected files" style={{ background: 'var(--gg-card)', border: '1px solid var(--mantine-color-default-border)', borderRadius: 8, boxShadow: 'var(--mantine-shadow-xs)' }}>
       {selected.length > 0 ? (
-        <Group gap="xs">
-          <Text size="sm" fw={600} data-testid="selection-count" role="status">
+        <Group gap="xs" align="center" wrap="wrap">
+          <Text size="sm" fw={600} className="gg-num" data-testid="selection-count" role="status">
             {selected.length} selected
           </Text>
           <Button size="compact-sm" variant="default" onClick={openAsset} aria-expanded={mode === 'asset'} data-testid="create-asset-open">
@@ -179,7 +179,7 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
           }}
         >
           <Stack gap={6}>
-            <Group gap="xs" align="center">
+            <Group gap="xs" align="center" wrap="wrap">
               <Text size="sm">Name:</Text>
               {editingName ? (
                 <>
@@ -223,7 +223,7 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
                 </Button>
               </Alert>
             ) : null}
-            <Group align="flex-end" gap="xs">
+            <Group align="flex-end" gap="sm" wrap="wrap">
               <NativeSelect
                 label="Type"
                 data-testid="asset-type"
@@ -250,7 +250,7 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
             createVersion()
           }}
         >
-          <Group align="flex-end" gap="xs">
+          <Group align="flex-end" gap="sm" wrap="wrap">
             {assets && assets.length === 0 ? (
               <Text size="sm">There are no assets yet. Create one first.</Text>
             ) : (

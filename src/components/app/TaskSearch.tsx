@@ -53,12 +53,13 @@ export function TaskSearch({ value: controlledValue, onChange }: { value?: strin
 
   return (
     <TextInput
+      size="sm"
       type="search"
       label="Search"
       placeholder="Search tasks"
       aria-label="Search tasks"
       data-testid="task-search"
-      style={{ width: 220 }}
+      style={{ width: 220, maxWidth: '100%' }}
       maxLength={200}
       value={value}
       onChange={(e) => {

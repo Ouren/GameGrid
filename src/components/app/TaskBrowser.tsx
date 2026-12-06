@@ -371,7 +371,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
 
   return (
     <div data-testid="task-browser">
-      <Group gap="xs" align="flex-end" mb="xs">
+      <Group gap="sm" align="flex-end" wrap="wrap" mb="sm">
         <SegmentedControl
           size="sm"
           aria-label="Show tasks as"
@@ -393,7 +393,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
         <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
       </Group>
       {mine ? (
-        <Group gap="xs" mt="xs" role="group" aria-label="Quick filters" data-testid="quick-filters">
+        <Group gap="xs" mt="xs" mb="xs" wrap="wrap" role="group" aria-label="Quick filters" data-testid="quick-filters">
           {QUICK_CHIPS.map((c) => {
             const on = state.filter.clauses.some((x) => sameClause(x, c.clause))
             const n = fresh?.quick?.[c.key]
@@ -407,13 +407,13 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
                 data-testid={`quick-${c.key}`}
                 onClick={() => go({ filter: { ...state.filter, clauses: on ? state.filter.clauses.filter((x) => !sameClause(x, c.clause)) : [...state.filter.clauses, c.clause] } })}
               >
-                <b>{n ?? '…'}</b>&nbsp;{c.label}
+                <b className="gg-num">{n ?? '…'}</b>&nbsp;{c.label}
               </Button>
             )
           })}
         </Group>
       ) : showTracker ? (
-        <Group gap="xs" mt="xs" role="group" aria-label="Tracker filters" data-testid="tracker-quick-filters">
+        <Group gap="xs" mt="xs" mb="xs" wrap="wrap" role="group" aria-label="Tracker filters" data-testid="tracker-quick-filters">
           {TRACKER_QUICK_CHIPS.map((c) => {
             const on = state.filter.clauses.some((x) => sameClause(x, c.clause))
             return (
@@ -433,7 +433,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
         </Group>
       ) : null}
 
-      <Text size="sm" my="xs" role="status" data-testid="tasks-count" ref={count} tabIndex={-1}>
+      <Text size="sm" my="xs" role="status" className="gg-num" data-testid="tasks-count" ref={count} tabIndex={-1}>
         {!fresh ? 'Loading tasks…' : fresh.failed ? '' : `${countText(fresh.total, fresh.capped)} task${fresh.total === 1 && !fresh.capped ? '' : 's'}${fresh.nextCursor ? `, ${loadedCount} loaded` : ''}`}
       </Text>
 
@@ -504,7 +504,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
                 <TableTbody key={String(g.key)}>
                   <TableTr data-testid="task-group-row" data-key={g.key ?? ''}>
                     <TableTh colSpan={activeCols.length} scope="colgroup">
-                      {groupLabel(state.groupBy!, g.key, options)} ({loadedText(g.rows.length, g.count, fresh!.capped)})
+                      {groupLabel(state.groupBy!, g.key, options)} (<span className="gg-num">{loadedText(g.rows.length, g.count, fresh!.capped)}</span>)
                     </TableTh>
                   </TableTr>
                   {g.rows.map((r) => row(r, `${g.key}:${r.id}`))}

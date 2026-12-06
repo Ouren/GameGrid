@@ -130,10 +130,20 @@ export function SavedViews<V extends Named>({
           rightSection={<span aria-hidden="true">{'▾'}</span>}
         >
           {/* Long names are cut here: overriding the label's display would stop Mantine centring it. */}
-          <span style={{ display: 'block', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.4 }}>{active ? `View: ${active.name}` : `Saved views${views.length ? ` (${views.length})` : ''}`}</span>
+          <span style={{ display: 'block', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.4 }}>
+            {active ? (
+              `View: ${active.name}`
+            ) : views.length ? (
+              <>
+                Saved views (<span className="gg-num">{views.length}</span>)
+              </>
+            ) : (
+              'Saved views'
+            )}
+          </span>
         </Button>
       </Popover.Target>
-      <Popover.Dropdown data-testid="saved-views" aria-label="Saved views" p="xs">
+      <Popover.Dropdown data-testid="saved-views" aria-label="Saved views" p="sm">
         <div ref={list} tabIndex={-1} style={{ outline: 'none' }}>
           {views.length >= SEARCH_FROM ? (
             <TextInput
@@ -177,7 +187,7 @@ export function SavedViews<V extends Named>({
                           rename(v)
                         }}
                       >
-                        <Group gap={4} wrap="nowrap">
+                        <Group gap="xs" align="center" wrap="nowrap">
                           <TextInput
                             size="xs"
                             style={{ flex: 1 }}
@@ -205,7 +215,7 @@ export function SavedViews<V extends Named>({
                         </Group>
                       </form>
                     ) : confirming === v.id ? (
-                      <Group gap={4} wrap="nowrap" role="group" aria-label={`Delete view ${v.name}?`}>
+                      <Group gap="xs" align="center" wrap="nowrap" role="group" aria-label={`Delete view ${v.name}?`}>
                         <Text size="sm" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                           Delete &ldquo;{v.name}&rdquo;?
                         </Text>
@@ -225,7 +235,7 @@ export function SavedViews<V extends Named>({
                         </Button>
                       </Group>
                     ) : (
-                      <Group gap={4} wrap="nowrap">
+                      <Group gap="xs" align="center" wrap="nowrap">
                         <UnstyledButton
                           data-testid="view-apply"
                           aria-label={`Apply view ${v.name}${isActive ? ', applied now' : ''}`}
@@ -277,33 +287,34 @@ export function SavedViews<V extends Named>({
           )}
 
           <div style={{ paddingTop: 8 }}>
-            {onRefresh ? (
+            <Group gap="xs" wrap="wrap">
+              {onRefresh ? (
+                <Button
+                  variant="subtle"
+                  size="compact-md"
+                  data-testid="view-refresh"
+                  onClick={() => {
+                    onRefresh()
+                    close()
+                  }}
+                >
+                  Refresh the list
+                </Button>
+              ) : null}
               <Button
-                variant="subtle"
+                variant="default"
                 size="compact-md"
-                mb={6}
-                data-testid="view-refresh"
+                aria-expanded={saving}
                 onClick={() => {
-                  onRefresh()
-                  close()
+                  setSaving(!saving)
+                  setError(null)
+                  setNote(null)
                 }}
+                data-testid="view-save"
               >
-                Refresh the list
+                Save current view…
               </Button>
-            ) : null}
-            <Button
-              variant="default"
-              size="compact-md"
-              aria-expanded={saving}
-              onClick={() => {
-                setSaving(!saving)
-                setError(null)
-                setNote(null)
-              }}
-              data-testid="view-save"
-            >
-              Save current view…
-            </Button>
+            </Group>
             {saving ? (
               <form
                 aria-label="Save view"
@@ -312,7 +323,7 @@ export function SavedViews<V extends Named>({
                   save()
                 }}
               >
-                <Group gap={4} align="flex-end" wrap="nowrap" mt={6}>
+                <Group gap="xs" align="flex-end" wrap="nowrap" mt="xs">
                   <TextInput size="xs" style={{ flex: 1 }} label="View name" data-testid="view-name" autoFocus value={name} maxLength={60} onChange={(e) => setName(e.currentTarget.value)} />
                   <Button size="compact-md" type="submit" data-testid="view-save-confirm">
                     Save
