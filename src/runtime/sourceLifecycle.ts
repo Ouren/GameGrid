@@ -12,6 +12,7 @@
  */
 import type { Payload } from 'payload'
 
+import { companionDependentAnalyzers, defaultAnalyzers, projectScopedAnalyzers } from '../analysis'
 import type { AnalysisDeps } from '../analysis/types'
 import { invalidateAnalyses, noteInvalidation, SUPERSEDED } from '../analysis/runner'
 import { runAfterScan } from '../audits/run'
@@ -22,6 +23,7 @@ import { getJobQueue } from '../jobs'
 import type { JobHandle, JobQueue } from '../jobs'
 import { enqueueAnalysisPending, enqueueRetire } from '../jobs/analysis'
 import { isCodeFile } from '../lib/codeFiles'
+import { matchProjectRoot, type EngineName } from '../lib/engineFiles'
 import { relinkUnresolved, resolveWaitingOn } from '../model/references'
 import { announceNaming, namingPass } from '../naming/pass'
 import type { RuntimeEvent, RuntimeEventName } from './events'
@@ -93,22 +95,13 @@ export interface SourceLifecycle {
   stop(): Promise<void>
 }
 
-/** What a Godot project file's place changes: the analyzers that scope uids and `res://` paths to its folder. */
-const PROJECT_SCOPED: readonly (readonly [string, readonly string[]])[] = [
-  ['godot', ['tscn', 'tres']],
-  ['godot-sidecar', ['uid', 'import']],
-]
-
-/** The folder of a path, without a trailing slash; '' for the source's root. */
-const folderOf = (relPath: string): string => relPath.slice(0, Math.max(0, relPath.lastIndexOf('/')))
-
-/** A Godot project file: a move of it changes the paths that scenes below it refer to. */
-const isProjectFile = (relPath: string): boolean => relPath.slice(relPath.lastIndexOf('/') + 1).toLowerCase() === 'project.godot'
-
 /** Above this many changed files in one scan, a paginated full pass is cheaper than an explicit id list. */
 const MAX_INCREMENTAL_ANALYSIS = 500
-/** Sidecar/companion files whose change can affect analysis of sibling files in the same source. */
-const affectsSiblings = (relPath: string): boolean => /\.mtl$/i.test(relPath)
+const extOfPath = (relPath: string): string => {
+  const base = relPath.slice(relPath.lastIndexOf('/') + 1)
+  const dot = base.lastIndexOf('.')
+  return dot > 0 ? base.slice(dot + 1).toLowerCase() : ''
+}
 
 export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLifecycle {
   const { sourceId: id, payload, doc, indexer, status, publish, log, nextRevision, analysis } = options
@@ -350,7 +343,6 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
           changedFiles.add(c.fileId)
           if (c.type !== 'removed' && c.type !== 'changed') arrived.add(String(c.fileId))
           if (c.type !== 'removed' && !isCodeFile(c.relPath)) pendingAnalysis.add(String(c.fileId))
-          if (affectsSiblings(c.relPath) || (c.fromPath && affectsSiblings(c.fromPath))) fullPassDue = true
         }
         if (pendingAnalysis.size > MAX_INCREMENTAL_ANALYSIS) {
           fullPassDue = true
@@ -366,21 +358,56 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
             outstanding.add(job)
             void job.promise.catch(() => undefined).finally(() => outstanding.delete(job))
           }
-        }
-        // A project file that appeared, went, or moved changes the paths its scenes' references are built from.
-        if (deps && changes.some((c) => c.type !== 'changed' && [c.relPath, c.fromPath].some((q) => q !== undefined && isProjectFile(q)))) {
-          fullPassDue = true // now, so that the scan's end starts the pass; analyze() first waits for the marking
-          // Only what is built from these project folders (where a project file was, and where it is now).
-          const folders = [...new Set(changes.flatMap((c) => [c.relPath, c.fromPath]).filter((q): q is string => q !== undefined && isProjectFile(q)).map(folderOf))]
-          ports.noteInvalidation(id, folders) // at once: a job already running must not store what it read before this
-          invalidation = invalidation
-            .then(async () => {
-              for (const [analyzer, exts] of PROJECT_SCOPED) await ports.invalidateAnalyses(deps, { sourceId: id, analyzer, exts, folders })
-            })
-            .catch((e) => {
-              fullPassDue = true
-              log('marking analyses out of date', e)
-            })
+          const analyzers = deps.analyzers ?? defaultAnalyzers
+          // Separated triggers:
+          // 1) Marker-move: a project root marker appeared, went, or moved (editing its contents does not move roots).
+          const markerRoots = new Map<EngineName, Set<string>>()
+          // 2) Companion-changed: a companion file (e.g. .mtl) was edited, added, moved, or removed.
+          const companionTargets = new Map<string, { analyzer: string; exts: readonly string[] }>()
+          for (const c of changes) {
+            if (c.type !== 'changed') {
+              for (const p of [c.relPath, c.fromPath]) {
+                if (p === undefined) continue
+                const m = matchProjectRoot(p)
+                if (!m) continue
+                let roots = markerRoots.get(m.engine)
+                if (!roots) markerRoots.set(m.engine, (roots = new Set()))
+                roots.add(m.root)
+              }
+            }
+            for (const p of [c.relPath, c.fromPath]) {
+              if (p === undefined) continue
+              for (const dep of companionDependentAnalyzers(extOfPath(p), analyzers)) {
+                companionTargets.set(dep.analyzer, dep)
+              }
+            }
+          }
+          const tasks: { analyzer: string; exts: readonly string[]; folders: string[] }[] = []
+          const noteFolders: string[] = []
+          for (const [engine, rootSet] of markerRoots) {
+            const scoped = projectScopedAnalyzers(engine, analyzers)
+            if (!scoped.length) continue
+            const folders = [...rootSet]
+            noteFolders.push(...folders)
+            for (const t of scoped) tasks.push({ analyzer: t.analyzer, exts: t.exts, folders })
+          }
+          for (const t of companionTargets.values()) {
+            noteFolders.push('')
+            tasks.push({ analyzer: t.analyzer, exts: t.exts, folders: [''] })
+          }
+          if (tasks.length > 0) {
+            fullPassDue = true // now, so that the scan's end starts the pass; analyze() first waits for the marking
+            const foldersToNote = noteFolders.includes('') ? [''] : [...new Set(noteFolders)]
+            ports.noteInvalidation(id, foldersToNote) // at once: a job already running must not store what it read before this
+            invalidation = invalidation
+              .then(async () => {
+                for (const task of tasks) await ports.invalidateAnalyses(deps, { sourceId: id, ...task })
+              })
+              .catch((e) => {
+                fullPassDue = true
+                log('marking analyses out of date', e)
+              })
+          }
         }
         const kind: Record<string, RuntimeEventName> = { added: 'fileAdded', restored: 'fileChanged', changed: 'fileChanged', removed: 'fileRemoved', moved: 'fileMoved' }
         if (changes.length > maxPerFileEvents) {

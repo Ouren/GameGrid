@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createIndexer } from '@/indexer'
 import type { Indexer } from '@/indexer'
-import { createEngineClassifier, ENGINE_FILE_RULES } from '@/lib/engineFiles'
+import { createEngineClassifier, ENGINE_FILE_RULES, matchProjectRoot } from '@/lib/engineFiles'
 import { engineHiddenCounts, engineHiddenIds, loadEngineClassifier } from '@/model'
 import { handleRecentHistory } from '@/runtime/history'
 import type { RecentPage } from '@/runtime/history'
@@ -112,6 +112,24 @@ describe('engine file rules (pure)', () => {
     const none = createEngineClassifier([{ sourceId: 's', relPath: 'a/b.png' }])
     expect(none.any).toBe(false)
     expect(none.reasonFor('s', 'a/b.png.import')).toBeNull()
+  })
+
+  it('matchProjectRoot handles project.godot, nested ProjectSettings/ProjectVersion.txt, *.yyp, *.uproject, and *.uplugin', () => {
+    expect(matchProjectRoot('project.godot')).toEqual({ engine: 'godot', root: '' })
+    expect(matchProjectRoot('a/b/PROJECT.GODOT')).toEqual({ engine: 'godot', root: 'a/b' })
+    expect(matchProjectRoot('ProjectSettings/ProjectVersion.txt')).toEqual({ engine: 'unity', root: '' })
+    expect(matchProjectRoot('a/nested/Unity/ProjectSettings/ProjectVersion.txt')).toEqual({ engine: 'unity', root: 'a/nested/Unity' })
+    expect(matchProjectRoot('Game.yyp')).toEqual({ engine: 'gamemaker', root: '' })
+    expect(matchProjectRoot('gm/Sub/MyGame.yyp')).toEqual({ engine: 'gamemaker', root: 'gm/Sub' })
+    expect(matchProjectRoot('MyGame.uproject')).toEqual({ engine: 'unreal', root: '' })
+    expect(matchProjectRoot('ue/MyGame.uproject')).toEqual({ engine: 'unreal', root: 'ue' })
+    expect(matchProjectRoot('ue/Plugins/MyPlug/MyPlug.uplugin')).toEqual({ engine: 'unreal', root: 'ue/Plugins/MyPlug' })
+    expect(matchProjectRoot('myproject.godot')).toBeNull()
+    expect(matchProjectRoot('FakeProjectSettings/ProjectVersion.txt')).toBeNull()
+    expect(matchProjectRoot('ProjectVersion.txt')).toBeNull()
+    expect(matchProjectRoot('a/.uproject')).toBeNull()
+    expect(matchProjectRoot('a/.uplugin')).toBeNull()
+    expect(matchProjectRoot('a/.yyp')).toBeNull()
   })
 })
 

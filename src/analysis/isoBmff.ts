@@ -62,11 +62,12 @@ export function isoBmff(fail: Fail) {
 
   const find = (boxes: Box[], type: string): Uint8Array | undefined => boxes.find((x) => x.type === type)?.body
 
-  /** mvhd and mdhd share the layout up to the duration. */
-  function timing(b: Uint8Array): { timescale: number; duration: number | undefined } {
+  /** mvhd and mdhd share the layout up to the duration. Timescale 0 becomes undefined so callers never divide by zero. */
+  function timing(b: Uint8Array): { timescale: number | undefined; duration: number | undefined } {
     need(b, 0, 4)
     const v1 = b[0] === 1
-    const timescale = u32(b, v1 ? 20 : 12)
+    const rawScale = u32(b, v1 ? 20 : 12)
+    const timescale = rawScale > 0 ? rawScale : undefined
     const raw = v1 ? u64(b, 24) : u32(b, 16)
     const unknown = v1 ? raw >= 2 ** 63 : raw === 0xffffffff
     return { timescale, duration: unknown ? undefined : raw }

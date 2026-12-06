@@ -19,39 +19,12 @@ import { REFERENCE_LIMITS } from '@/model/references'
 import type { FileAccess } from '@/storage/fileAccess'
 
 import './unrealKinds'
+import { readRange } from './readRange'
 import type { AnalysisResult, Analyzer, FileDoc } from './types'
 import { encodeUnrealThumbnail } from './unrealThumbnail'
 
 const EXTS = new Set(['uasset', 'umap'])
 const extOf = (file: FileDoc): string => (file.ext ?? file.name?.split('.').pop() ?? '').toLowerCase().replace(/^\./, '')
-
-/**
- * Reads up to `length` bytes starting at `start` via a ranged stream.
- * The stream is drained to its natural end (the range already limits it) and is never cancelled:
- * cancelling a file stream mid-read crashed the Node process on Windows (see src/analysis/gamemaker.ts).
- */
-async function readRange(access: FileAccess, id: string | number, start: number, length: number): Promise<Uint8Array> {
-  const end = start + length - 1
-  const reader = (await access.openRead(id, { start, end })).getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (total < length) {
-      const take = Math.min(value.byteLength, length - total)
-      chunks.push(take === value.byteLength ? value : value.subarray(0, take))
-      total += take
-    }
-  }
-  const out = new Uint8Array(total)
-  let at = 0
-  for (const c of chunks) {
-    out.set(c, at)
-    at += c.byteLength
-  }
-  return out
-}
 
 async function sliceOrRead(
   headBytes: Uint8Array,
@@ -59,6 +32,7 @@ async function sliceOrRead(
   file: FileDoc,
   offset: number,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
   if (!Number.isInteger(offset) || offset <= 0) return null
   const knownSize =
@@ -75,7 +49,7 @@ async function sliceOrRead(
   }
   const len = knownSize !== null ? Math.min(maxBytes, knownSize - offset) : maxBytes
   if (len <= 0) return null
-  return readRange(access, file.id, offset, len)
+  return readRange(access, file.id, offset, len, signal)
 }
 
 async function extractThumbnail(
@@ -88,13 +62,13 @@ async function extractThumbnail(
   if (summary.thumbnailTableOffset === null) return {}
   try {
     if (signal?.aborted) throw new Error('Unreal analysis aborted')
-    const tableBytes = await sliceOrRead(headBytes, access, file, summary.thumbnailTableOffset, UNREAL_THUMBNAIL_LIMITS.maxTableBytes)
+    const tableBytes = await sliceOrRead(headBytes, access, file, summary.thumbnailTableOffset, UNREAL_THUMBNAIL_LIMITS.maxTableBytes, signal)
     if (!tableBytes || tableBytes.byteLength === 0) return { failed: true }
     const entries = parseThumbnailTable(tableBytes)
     const entry = pickThumbnailEntry(entries, summary.assetClass, summary.assetName)
     if (!entry) return {}
     if (signal?.aborted) throw new Error('Unreal analysis aborted')
-    const thumbBytes = await sliceOrRead(headBytes, access, file, entry.fileOffset, 12 + UNREAL_THUMBNAIL_LIMITS.maxImageBytes)
+    const thumbBytes = await sliceOrRead(headBytes, access, file, entry.fileOffset, 12 + UNREAL_THUMBNAIL_LIMITS.maxImageBytes, signal)
     if (!thumbBytes || thumbBytes.byteLength === 0) return { failed: true }
     const parsed = parseObjectThumbnail(thumbBytes)
     if (!parsed) return {}
@@ -126,7 +100,7 @@ export const unrealAnalyzer: Analyzer = {
     const small = typeof file.size === 'number' && file.size <= LIMITS.unrealHeaderBytes
     const bytes = small
       ? await access.readBytes(file.id, LIMITS.unrealHeaderBytes)
-      : await readRange(access, file.id, 0, LIMITS.unrealHeaderBytes)
+      : await readRange(access, file.id, 0, LIMITS.unrealHeaderBytes, signal)
     if (signal?.aborted) throw new Error('Unreal analysis aborted')
     const s = readUassetSummary(bytes)
     if (!s.supported) {

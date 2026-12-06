@@ -29,6 +29,7 @@ export interface GltfAnalysisResult {
 
 export const MAX_FILE_BYTES = 512 * 1024 * 1024
 const MAX_JSON_BYTES = 64 * 1024 * 1024
+export const MAX_DATA_URI_BYTES = 32 * 1024 * 1024
 const MAX_NAMES = 100
 const MAX_NAME_LENGTH = 200
 export const HIGH_POLY_TRIANGLES = 100_000
@@ -118,8 +119,9 @@ function dataUriBytes(uri: string): number {
 }
 
 function decodeDataUri(uri: string): Uint8Array {
-  if (dataUriBytes(uri) > MAX_FILE_BYTES) fail('data: URI is too large')
-  return new Uint8Array(Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64'))
+  if (dataUriBytes(uri) > MAX_DATA_URI_BYTES) fail('data: URI is too large')
+  const buf = Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64')
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
 
 /** Cheap pre-check; FileAccess.resolveSibling enforces the real boundary again. */

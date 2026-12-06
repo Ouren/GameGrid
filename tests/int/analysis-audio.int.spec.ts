@@ -311,6 +311,25 @@ describe('audioAnalyzer: M4A', () => {
   it('refuses an MP4 with no sound track', async () => {
     await expect(analyze(m4aFile({ noSound: true }), 'a.m4a')).rejects.toThrow(/no audio track/)
   })
+
+  it('handles timescale 0 in m4a mdhd and mvhd without divide-by-zero', async () => {
+    // Build an M4A where mdhd timescale = 0 and mvhd timescale = 0; rate falls back to stsd (44100), durationS is omitted.
+    const raw = m4aFile({ codec: 'mp4a', rate: 44100, seconds: 4 }).slice()
+    // Zero out timescales in mvhd (version 0: +12 after box header) and mdhd (version 0: +12 after box header)
+    const zeroTimescale = (type: string) => {
+      const marker = str(type)
+      for (let i = 0; i <= raw.length - 20; i++) {
+        if (raw[i] === marker[0] && raw[i + 1] === marker[1] && raw[i + 2] === marker[2] && raw[i + 3] === marker[3]) {
+          raw.fill(0, i + 16, i + 20)
+        }
+      }
+    }
+    zeroTimescale('mvhd')
+    zeroTimescale('mdhd')
+    const r = await analyze(raw, 'a.m4a')
+    expect(r.metadata).toMatchObject({ container: 'm4a', codec: 'aac', sampleRate: 44100, channels: 2 })
+    expect(r.metadata.durationS).toBeUndefined()
+  })
 })
 
 describe('audioAnalyzer: content decides the parser', () => {

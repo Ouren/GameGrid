@@ -1,3 +1,5 @@
+import type { EngineName } from '@/lib/engineFiles'
+
 import { audioAnalyzer } from './audio'
 import { daeAnalyzer } from './dae'
 import { fbxAnalyzer } from './fbx'
@@ -22,3 +24,24 @@ export type { AnalysisDeps, AnalysisResult, Analyzer, FileDoc, RunReport } from 
 export { audioAnalyzer, daeAnalyzer, fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, imageAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer }
 
 export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, daeAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, gamemakerAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer, audioAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
+
+export interface InvalidationTarget {
+  analyzer: string
+  exts: readonly string[]
+}
+
+/** Analyzers whose stored paths/keys depend on the location of an engine's project root marker. */
+export function projectScopedAnalyzers(engine: EngineName, analyzers: readonly Analyzer[] = defaultAnalyzers): InvalidationTarget[] {
+  return analyzers
+    .filter((a) => a.projectScoped === engine && a.exts && a.exts.length > 0)
+    .map((a) => ({ analyzer: a.id, exts: a.exts! }))
+}
+
+/** Analyzers that read companion files with `ext` during analysis (so edits to `ext` require re-analysis). */
+export function companionDependentAnalyzers(ext: string, analyzers: readonly Analyzer[] = defaultAnalyzers): InvalidationTarget[] {
+  const clean = ext.toLowerCase().replace(/^\./, '')
+  if (!clean) return []
+  return analyzers
+    .filter((a) => a.exts && a.exts.length > 0 && a.companionExts?.some((c) => c.toLowerCase() === clean))
+    .map((a) => ({ analyzer: a.id, exts: a.exts! }))
+}

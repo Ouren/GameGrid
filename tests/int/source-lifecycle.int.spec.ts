@@ -274,7 +274,7 @@ describe('invalidation', () => {
   it('a project file that moves mid-pass is noted at once, limited to its folders, and the rerun waits for the marking', async () => {
     const calls: string[] = []
     const first = pendingHandle('1')
-    const gates = [deferred(), deferred()]
+    const gates = [deferred(), deferred(), deferred()]
     let g = 0
     let passes = 0
     const h = setup({
@@ -305,12 +305,17 @@ describe('invalidation', () => {
     await settle()
     expect(h.ports.enqueueAnalysisPending).toHaveBeenCalledTimes(1)
     gates[1].resolve()
+    await waitFor(() => g === 3, 'the third invalidation to start')
+    await settle()
+    expect(h.ports.enqueueAnalysisPending).toHaveBeenCalledTimes(1)
+    gates[2].resolve()
     await waitFor(() => passes === 2, 'the rerun')
     await settle()
-    expect(flow(calls)).toEqual(['pending:full', 'note:A:proj', 'invalidate:godot', 'invalidate:godot-sidecar', 'pending:full'])
+    expect(flow(calls)).toEqual(['pending:full', 'note:A:proj', 'invalidate:godot', 'invalidate:godot-shader', 'invalidate:godot-sidecar', 'pending:full'])
     expect(h.ports.enqueueAnalysisPending).toHaveBeenCalledTimes(2) // exactly one rerun, and a full one
     expect(h.ports.invalidateAnalyses.mock.calls.map((c) => c[1])).toEqual([
-      { sourceId: 'A', analyzer: 'godot', exts: ['tscn', 'tres'], folders: ['proj'] },
+      { sourceId: 'A', analyzer: 'godot', exts: ['tscn', 'tres', 'material'], folders: ['proj'] },
+      { sourceId: 'A', analyzer: 'godot-shader', exts: ['gdshader', 'gdshaderinc'], folders: ['proj'] },
       { sourceId: 'A', analyzer: 'godot-sidecar', exts: ['uid', 'import'], folders: ['proj'] },
     ])
     await h.lc.stop()
@@ -337,6 +342,57 @@ describe('invalidation', () => {
     h.indexer.emit('reconciled', rec())
     await waitFor(() => calls.filter((c) => c === 'pending:full').length === 2)
     expect(calls.filter((c) => c.startsWith('pending:ids'))).toEqual([])
+    await h.lc.stop()
+  })
+
+  it('editing a companion (.mtl) invalidates dependent analyzers and triggers a full pass; editing live-resolved (.gdshaderinc, .tres) does not', async () => {
+    const calls: string[] = []
+    const h = setup({ calls })
+    h.indexer.emit('reconciled', rec())
+    await waitFor(() => calls.includes('pending:full'))
+    await settle()
+
+    // Live-resolved Godot files: editing them only queues incremental analysis for those files.
+    h.indexer.emit('changes', { changes: [ch('changed', 10, 'shaders/common.gdshaderinc'), ch('changed', 11, 'mats/wood.tres')] })
+    h.indexer.emit('reconciled', rec({ changed: 2 }))
+    await waitFor(() => calls.includes('pending:ids=10,11'))
+    await settle()
+    expect(h.ports.noteInvalidation).not.toHaveBeenCalled()
+    expect(h.ports.invalidateAnalyses).not.toHaveBeenCalled()
+
+    // Companion .mtl edit: invalidates obj and forces a full pass.
+    h.indexer.emit('changes', { changes: [ch('changed', 12, 'models/hero.mtl')] })
+    h.indexer.emit('reconciled', rec({ changed: 1 }))
+    await waitFor(() => calls.filter((c) => c === 'pending:full').length === 2)
+    await settle()
+    expect(h.ports.noteInvalidation).toHaveBeenCalledWith('A', [''])
+    expect(h.ports.invalidateAnalyses).toHaveBeenCalledWith(expect.anything(), { sourceId: 'A', analyzer: 'obj', exts: ['obj'], folders: [''] })
+    await h.lc.stop()
+  })
+
+  it('marker-move invalidation derives roots via matchProjectRoot for nested Unity, .uproject and .uplugin markers', async () => {
+    const customAnalyzers = [
+      { id: 'unity-test', version: 1, exts: ['asset'], projectScoped: 'unity' as const, accepts: () => false, analyze: async () => ({ tags: [], metadata: {} }) },
+      { id: 'ue-test', version: 1, exts: ['uasset'], projectScoped: 'unreal' as const, accepts: () => false, analyze: async () => ({ tags: [], metadata: {} }) },
+    ]
+    const h = setup({ analysis: { analyzers: customAnalyzers } })
+    h.indexer.emit('reconciled', rec())
+    await waitFor(() => h.ports.enqueueAnalysisPending.mock.calls.length === 1)
+    await settle()
+
+    // Nested Unity ProjectSettings/ProjectVersion.txt resolves two levels up ('nested/unity'), not 'nested/unity/ProjectSettings'.
+    h.indexer.emit('changes', { changes: [ch('added', 20, 'nested/unity/ProjectSettings/ProjectVersion.txt')] })
+    await settle()
+    expect(h.ports.noteInvalidation).toHaveBeenCalledWith('A', ['nested/unity'])
+    expect(h.ports.invalidateAnalyses).toHaveBeenCalledWith(expect.anything(), { sourceId: 'A', analyzer: 'unity-test', exts: ['asset'], folders: ['nested/unity'] })
+
+    h.ports.noteInvalidation.mockClear()
+    h.ports.invalidateAnalyses.mockClear()
+    // Moving a .uplugin or .uproject marks both roots.
+    h.indexer.emit('changes', { changes: [ch('moved', 21, 'ue/Plugins/NewPlug/Plug.uplugin', 'ue/Plugins/OldPlug/Plug.uplugin')] })
+    await settle()
+    expect(h.ports.noteInvalidation).toHaveBeenCalledWith('A', ['ue/Plugins/NewPlug', 'ue/Plugins/OldPlug'])
+    expect(h.ports.invalidateAnalyses).toHaveBeenCalledWith(expect.anything(), { sourceId: 'A', analyzer: 'ue-test', exts: ['uasset'], folders: ['ue/Plugins/NewPlug', 'ue/Plugins/OldPlug'] })
     await h.lc.stop()
   })
 })
