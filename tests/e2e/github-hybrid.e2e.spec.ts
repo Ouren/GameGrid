@@ -419,9 +419,9 @@ async function leaveTitleUnsent(): Promise<void> {
 
 test('one Send: title, done, a new label and a milestone in ONE confirmation; GitHub holds them, and nothing is left', async () => {
   const label = await postJson(page, '/api/task-labels', { project: projectId, name: 'needs-art' })
-  const milestone = await postJson(page, '/api/milestones', { project: projectId, title: 'Alpha' })
+  const alpha = ((await getJson(`/api/milestones?where[project][equals]=${projectId}&where[title][equals]=Alpha&depth=0`)) as { docs: { id: number }[] }).docs[0]!
   const bug = ((await getJson(`/api/task-labels?where[project][equals]=${projectId}&where[name][equals]=bug&depth=0`)) as { docs: { id: number }[] }).docs[0]!
-  expect(await patchTask({ status: 'done', labels: [bug.id, (label.body.doc as { id: number }).id], milestone: (milestone.body.doc as { id: number }).id })).toBe(200)
+  expect(await patchTask({ status: 'done', labels: [bug.id, (label.body.doc as { id: number }).id], milestone: alpha.id })).toBe(200)
   expect((await view()).pending).toEqual(['title', 'status', 'labels', 'milestone'])
   const windows = app.windows().length
   expect(await send(sendUrl(), {})).toMatchObject({ kind: 'sent', sent: ['title', 'status', 'labels', 'milestone'], held: [] })
