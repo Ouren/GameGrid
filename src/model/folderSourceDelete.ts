@@ -13,9 +13,7 @@ import { markRunsStale } from '../audits/run'
 import { rowReader } from '../lib/pagedRows'
 import { stopFolderSource } from '../runtime'
 import { resetSharedFileAccess } from '../runtime/shared'
-import { inTransaction } from './tx'
-
-const CHUNK = 400
+import { CHUNK, inTransaction, txDb } from './tx'
 
 export interface FolderSourceRemoveCounts {
   files: number
@@ -34,21 +32,6 @@ export interface FolderSourceRemoveResult {
   removed: true
   sourceId: number
   counts: FolderSourceRemoveCounts
-}
-
-type DrizzleDb = {
-  run(q: unknown): Promise<unknown>
-  all<T = Record<string, unknown>>(q: unknown): Promise<T[]>
-}
-
-function txDb(payload: Payload, req: { transactionID?: string | number | Promise<string | number> }): DrizzleDb {
-  const adapter = payload.db as unknown as { drizzle: DrizzleDb; sessions?: Record<string, { db: DrizzleDb }> }
-  const tid = req.transactionID
-  if (typeof tid === 'string' || typeof tid === 'number') {
-    const session = adapter.sessions?.[String(tid)]
-    if (session?.db) return session.db
-  }
-  return adapter.drizzle
 }
 
 const numList = (ids: readonly number[]) => sql.join(ids.map((i) => sql`${i}`), sql`, `)
@@ -121,7 +104,7 @@ export async function removeFolderSource(payload: Payload, sourceId: number): Pr
 
   const sid = String(sourceId)
   await inTransaction(payload, async (req) => {
-    const db = txDb(payload, req as { transactionID?: string | number | Promise<string | number> })
+    const db = await txDb(payload, req as { transactionID?: string | number | Promise<string | number> })
 
     const fileRows = await db.all<{ id: number }>(sql`SELECT id FROM files WHERE source_id = ${sid}`)
     const fileIds = fileRows.map((r) => Number(r.id))

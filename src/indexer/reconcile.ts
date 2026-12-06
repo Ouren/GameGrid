@@ -3,9 +3,9 @@
  * source of truth; watcher events merely cause it to run. It never touches the disk beyond what
  * the storage adapter allows (list, stat, hash).
  */
-import type { Payload, PayloadRequest } from 'payload'
+import type { Payload } from 'payload'
 
-import { withTransactionSignal } from '../lib/singleWriter'
+import { inTransaction } from '../model/tx'
 import { debugLog } from '../runtime/logs'
 import type { File as FileRecord } from '../payload-types'
 import { classify, identityKey, loadIgnoreMatcher, RootUnavailableError } from '../storage'
@@ -77,20 +77,6 @@ function fieldsFor(st: FileStat) {
     size: st.size,
     mtimeMs: st.mtimeMs,
     fileId: st.fileId ?? null,
-  }
-}
-
-async function inTransaction(payload: Payload, signal: AbortSignal | undefined, fn: (req: PayloadRequest) => Promise<void>): Promise<void> {
-  const req = { payload } as unknown as PayloadRequest
-  // A stopped scan must not stay queued for its turn to write.
-  const txId = await withTransactionSignal(signal, async () => payload.db.beginTransaction())
-  if (txId) req.transactionID = txId
-  try {
-    await fn(req)
-    if (txId) await payload.db.commitTransaction(txId)
-  } catch (e) {
-    if (txId) await payload.db.rollbackTransaction(txId)
-    throw e
   }
 }
 
@@ -375,7 +361,9 @@ export async function reconcileRoot(opts: {
     if (i > 0) await new Promise<void>((resolve) => setImmediate(resolve))
     signal?.throwIfAborted()
     const batch = ops.slice(i, i + BATCH_SIZE)
-    await inTransaction(payload, signal, async (req) => {
+    await inTransaction(
+      payload,
+      async (req) => {
       for (const op of batch) {
         const rec =
           op.id !== undefined
@@ -408,7 +396,7 @@ export async function reconcileRoot(opts: {
           depth: 0,
         })
       }
-    })
+    }, { signal })
   }
 
   // One line per decision, up to a limit: a first scan must not flood the log. Paths are

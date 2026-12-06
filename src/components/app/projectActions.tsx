@@ -9,12 +9,13 @@ import { revalidatePath } from 'next/cache'
 import type { Payload } from 'payload'
 
 import { getAppPayload } from '@/lib/getAppPayload'
+import { projectOverviewData, reallyDeleteProject, type ReallyDeleteProjectResult } from '@/model/entityLifecycle'
 
-import { cannotDeleteText } from './projectView'
 import type { ProjectCounts } from './projectView'
 import { currentProfileId, currentProjectId } from './serverHelpers'
 
 export type ProjectResult = { ok: true; id: number } | { ok: false; error: string }
+export type DeleteProjectResult = ReallyDeleteProjectResult
 
 export async function listProjects(): Promise<{ projects: { id: number; name: string }[]; current: number }> {
   const payload = await getAppPayload()
@@ -68,26 +69,7 @@ export async function createProject(name: string): Promise<ProjectResult> {
 /** Every project with what belongs to it, for Settings > Local projects. */
 export async function projectOverview(): Promise<{ projects: { id: number; name: string; counts: ProjectCounts }[]; current: number }> {
   const payload = await getAppPayload()
-  const current = await currentProjectId(payload)
-  const res = await payload.find({ collection: 'projects', sort: 'name', limit: 200, depth: 0, select: { name: true } })
-  const countOf = async (collection: 'assets' | 'folder-sources' | 'tasks' | 'milestones' | 'task-labels' | 'task-connections' | 'tags', id: number) =>
-    (await payload.count({ collection, where: { project: { equals: id } } })).totalDocs
-  const projects = []
-  for (const p of res.docs) {
-    const id = Number(p.id)
-    const [assets, folders, tasks, milestones, labels, connections, tags, versions] = await Promise.all([
-      countOf('assets', id),
-      countOf('folder-sources', id),
-      countOf('tasks', id),
-      countOf('milestones', id),
-      countOf('task-labels', id),
-      countOf('task-connections', id),
-      countOf('tags', id),
-      payload.count({ collection: 'versions', where: { 'asset.project': { equals: id } } }).then((r) => r.totalDocs),
-    ])
-    projects.push({ id, name: String(p.name), counts: { assets, versions, folders, tasks, milestones, labels, connections, tags } })
-  }
-  return { projects, current }
+  return projectOverviewData(payload, await currentProjectId(payload))
 }
 
 export async function renameProject(id: number, name: string): Promise<ProjectResult> {
@@ -108,27 +90,31 @@ export async function renameProject(id: number, name: string): Promise<ProjectRe
 }
 
 /**
- * Deletes a project that holds nothing: no tasks, milestones, labels, assets, folder sources or GitHub connection.
- * Never the last project. When it is the one in use, this profile switches to another first. Never touches folders.
+ * Deletes a project and removes all GameGrid-tracked entities inside it (`reallyDeleteProject`).
+ * Folder sources become Unassigned (no files on disk are touched), GitHub grants are revoked locally
+ * without modifying remote issues/repos, and deleting the last remaining project automatically
+ * creates a fresh empty `"My project"`.
  */
-export async function deleteProject(id: number): Promise<ProjectResult> {
+export async function deleteProject(id: number, confirmName?: string, seen?: ProjectCounts): Promise<DeleteProjectResult> {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) return { ok: false, error: 'That project does not exist.' }
   try {
     const payload = await getAppPayload()
-    const all = await payload.find({ collection: 'projects', sort: 'name', limit: 200, depth: 0, select: { name: true } })
-    if (!all.docs.some((p) => Number(p.id) === id)) return { ok: false, error: 'That project does not exist.' }
-    if (all.docs.length < 2) return { ok: false, error: 'The last project cannot be deleted.' }
-    const view = (await projectOverview()).projects.find((p) => p.id === id)
-    const stop = view ? cannotDeleteText(view.counts) : null
-    if (stop) return { ok: false, error: stop }
-    const current = await currentProjectId(payload)
-    if (current === id) {
-      const other = all.docs.find((p) => Number(p.id) !== id)!
-      if (!(await remember(payload, Number(other.id)))) return { ok: false, error: 'Could not switch to another project first.' }
-    }
-    await payload.delete({ collection: 'projects', id })
-    revalidatePath('/', 'layout')
-    return { ok: true, id }
+    const res = await reallyDeleteProject(payload, id, {
+      expectedName: confirmName,
+      seen,
+      revokeConnection: async (conn) => {
+        const [{ getTaskSyncRuntime }, { revokeFor }] = await Promise.all([
+          import('@/tasks/sync/runtime'),
+          import('@/tasks/sync/writes'),
+        ])
+        const rt = getTaskSyncRuntime()
+        if (!rt?.writer) return
+        const repos = Array.isArray(conn.repos) ? (conn.repos as { repoId?: number }[]).map((r) => Number(r.repoId)).filter(Number.isFinite) : []
+        await revokeFor({ payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }, conn as never, repos)
+      },
+    })
+    if (res.ok) revalidatePath('/', 'layout')
+    return res
   } catch {
     return { ok: false, error: 'Could not delete the project.' }
   }

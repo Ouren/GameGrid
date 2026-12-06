@@ -7,17 +7,15 @@ import React, { useCallback, useEffect, useRef, useState, useTransition } from '
 import { usePrefs } from '@/prefs/PrefsProvider'
 
 import { createProject, deleteProject, projectOverview, renameProject, selectProject } from './projectActions'
-import Link from 'next/link'
-
-import { blockerDetails, cannotDeleteText, contentsText, projectNameProblem } from './projectView'
+import { contentsText, deleteImpactSummary, isEmptyProject, projectNameProblem } from './projectView'
 import type { ProjectCounts } from './projectView'
 
 type Overview = { projects: { id: number; name: string; counts: ProjectCounts }[]; current: number }
 
 /**
- * Settings > Local projects: every project with what is in it, the one in use marked, and switch, create, rename and
- * delete. Only a project with nothing in it can be deleted, and never the last one; GameGrid never deletes a user's
- * tasks, assets or folders to make that possible. (The sidebar only chooses the project in use.)
+ * Settings > Local projects: every project with what is in it, the one in use marked, switch, create, rename and
+ * delete ("Really Delete?" with exact-name confirmation when non-empty or last project). Folder sources become
+ * Unassigned and no files on disk or issues on GitHub are ever deleted.
  */
 export function LocalProjects() {
   const router = useRouter()
@@ -27,7 +25,7 @@ export function LocalProjects() {
   const [draft, setDraft] = useState('')
   const [adding, setAdding] = useState('')
   const [confirming, setConfirming] = useState<number | null>(null)
-  const [blocked, setBlocked] = useState<number | null>(null)
+  const [confirmDraft, setConfirmDraft] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [pending, start] = useTransition()
   const back = useRef<string | null>(null)
@@ -66,12 +64,13 @@ export function LocalProjects() {
   const names = data.projects.map((p) => p.name)
   const only = data.projects.length < 2
 
-  const switchTo = (id: number) =>
+  const switchTo = (id: number, name: string) =>
     start(async () => {
       setMsg(null)
       const r = await selectProject(id)
       if (!r.ok) return setMsg({ text: r.error, bad: true })
       set('currentProject', id as never)
+      setMsg({ text: `Switched to “${name}”.`, bad: false })
       await load()
       router.refresh()
     })
@@ -105,12 +104,16 @@ export function LocalProjects() {
     })
   }
 
-  const remove = (id: number, name: string) =>
+  const remove = (id: number, name: string, counts: ProjectCounts, needsName: boolean) =>
     start(async () => {
-      const r = await deleteProject(id)
+      const r = needsName ? await deleteProject(id, confirmDraft, counts) : await deleteProject(id)
       setConfirming(null)
+      setConfirmDraft('')
       if (!r.ok) return setMsg({ text: r.error, bad: true })
-      setMsg({ text: `Deleted “${name}”.`, bad: false })
+      setMsg({
+        text: r.recreatedDefault ? `Deleted “${name}” and created a fresh empty “My project”.` : `Deleted “${name}”.`,
+        bad: false,
+      })
       const fresh = await projectOverview()
       setData(fresh)
       set('currentProject', fresh.current as never)
@@ -125,7 +128,10 @@ export function LocalProjects() {
       <ul aria-label="Local projects" data-testid="project-list" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
         {data.projects.map((p) => {
           const inUse = p.id === data.current
-          const stop = cannotDeleteText(p.counts)
+          const empty = isEmptyProject(p.counts)
+          const needsName = !empty || only
+          const impact = deleteImpactSummary(p.counts)
+          const nameMatches = confirmDraft.trim() === p.name.trim()
           return (
             <li key={p.id} data-testid="project-row" data-current={inUse ? 'true' : 'false'} className="gg-note-card">
               {renaming === p.id ? (
@@ -166,7 +172,7 @@ export function LocalProjects() {
                     </Group>
                     <Group gap={4}>
                       {inUse ? null : (
-                        <Button size="compact-sm" variant="default" loading={pending} aria-label={`Switch to ${p.name}`} data-testid="project-switch" onClick={() => switchTo(p.id)}>
+                        <Button size="compact-sm" variant="default" loading={pending} aria-label={`Switch to ${p.name}`} data-testid="project-switch" onClick={() => switchTo(p.id, p.name)}>
                           Switch to
                         </Button>
                       )}
@@ -180,76 +186,108 @@ export function LocalProjects() {
                           setDraft(p.name)
                           setMsg(null)
                           setConfirming(null)
+                          setConfirmDraft('')
                           setRenaming(p.id)
                         }}
                       >
                         Rename
                       </Button>
-                      {only ? null : (
-                        <Button
-                          size="compact-sm"
-                          variant="subtle"
-                          color="red"
-                          id={`project-delete-${p.id}`}
-                          aria-label={`Delete ${p.name}`}
-                          data-testid="project-delete"
-                          onClick={() => {
-                            setMsg(null)
-                            setBlocked(stop ? (blocked === p.id ? null : p.id) : null)
-                            setConfirming(stop ? null : p.id)
-                          }}
-                        >
-                          Delete
-                        </Button>
-                      )}
+                      <Button
+                        size="compact-sm"
+                        variant="subtle"
+                        color="red"
+                        id={`project-delete-${p.id}`}
+                        aria-label={`Delete ${p.name}`}
+                        data-testid="project-delete"
+                        onClick={() => {
+                          setMsg(null)
+                          setRenaming(null)
+                          setConfirmDraft('')
+                          setConfirming(confirming === p.id ? null : p.id)
+                        }}
+                      >
+                        Delete
+                      </Button>
                     </Group>
                   </Group>
                   <Text size="xs" c="dimmed" data-testid="project-contents">
                     {contentsText(p.counts)}
                   </Text>
-                  {blocked === p.id ? (
-                    <div data-testid="project-blockers" role="group" aria-label={`What stops “${p.name}” from being deleted`} className="gg-note-card" style={{ padding: '6px 10px' }}>
-                      <Text size="sm">“{p.name}” can’t be deleted yet. GameGrid never deletes these for you, and never touches your folders on disk.</Text>
-                      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                        {blockerDetails(p.counts).map((b) => (
-                          <li key={b.key} data-testid="project-blocker" data-blocker={b.key}>
-                            <Text span size="sm" fw={600}>
-                              {b.text}.
-                            </Text>{' '}
-                            <Text span size="sm">
-                              {b.help}
-                            </Text>
-                            {b.href ? (
-                              <>
-                                {' '}
-                                <Link className="gg-link" href={b.href} data-testid="project-blocker-link">
-                                  {b.hrefLabel}
-                                </Link>
-                              </>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                      {inUse ? null : (
-                        <Text size="xs" c="dimmed" mt={4}>
-                          The pages above show the project in use: switch to “{p.name}” first to work on its things.
+                  {confirming === p.id ? (
+                    <Stack
+                      gap="xs"
+                      data-testid="project-confirm"
+                      role="group"
+                      aria-label={`Delete ${p.name}?`}
+                      className="gg-note-card"
+                      style={{ padding: '8px 10px' }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          back.current = `project-delete-${p.id}`
+                          setConfirming(null)
+                          setConfirmDraft('')
+                        }
+                      }}
+                    >
+                      {needsName ? (
+                        <>
+                          <Text size="sm" fw={600}>
+                            Really delete “{p.name}”? This cannot be undone.
+                          </Text>
+                          {impact.length ? (
+                            <ul style={{ margin: 0, paddingLeft: 18 }} data-testid="project-delete-impact">
+                              {impact.map((line) => (
+                                <li key={line}>
+                                  <Text size="xs">{line}</Text>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          <Text size="xs" c="dimmed">
+                            Folder sources become Unassigned — no files on disk are touched, and nothing on GitHub is deleted or closed.
+                            {only ? ' GameGrid will create a fresh empty “My project” afterward.' : ''}
+                          </Text>
+                          <TextInput
+                            size="xs"
+                            label={`Type “${p.name}” to confirm`}
+                            data-testid="project-delete-name-input"
+                            value={confirmDraft}
+                            maxLength={120}
+                            autoFocus
+                            onChange={(e) => setConfirmDraft(e.currentTarget.value)}
+                          />
+                        </>
+                      ) : (
+                        <Text size="sm">
+                          Delete “{p.name}”? Nothing is in it. This can’t be undone. Folder sources become Unassigned — no files on disk are touched, and nothing on GitHub is deleted or closed.
+                          {inUse ? ' GameGrid switches to another project first.' : ''}
                         </Text>
                       )}
-                    </div>
-                  ) : null}
-                  {confirming === p.id ? (
-                    <Group gap="xs" data-testid="project-confirm" role="group" aria-label={`Delete ${p.name}?`}>
-                      <Text size="sm">
-                        Delete “{p.name}”? Nothing is in it. This can’t be undone. Your folders on disk are never touched.
-                        {inUse ? ' GameGrid switches to another project first.' : ''}
-                      </Text>
-                      <Button size="compact-sm" color="red" loading={pending} data-testid="project-delete-confirm" onClick={() => remove(p.id, p.name)}>
-                        Yes, delete
-                      </Button>
-                      <Button size="compact-sm" variant="subtle" data-testid="project-delete-keep" onClick={() => { back.current = `project-delete-${p.id}`; setConfirming(null) }}>
-                        Keep it
-                      </Button>
-                    </Group>
+                      <Group gap="xs">
+                        <Button
+                          size="compact-sm"
+                          color="red"
+                          loading={pending}
+                          disabled={needsName && !nameMatches}
+                          data-testid="project-delete-confirm"
+                          onClick={() => remove(p.id, p.name, p.counts, needsName)}
+                        >
+                          Yes, delete
+                        </Button>
+                        <Button
+                          size="compact-sm"
+                          variant="subtle"
+                          data-testid="project-delete-keep"
+                          onClick={() => {
+                            back.current = `project-delete-${p.id}`
+                            setConfirming(null)
+                            setConfirmDraft('')
+                          }}
+                        >
+                          Keep it
+                        </Button>
+                      </Group>
+                    </Stack>
                   ) : null}
                 </Stack>
               )}
@@ -257,11 +295,6 @@ export function LocalProjects() {
           )
         })}
       </ul>
-      {only ? (
-        <Text size="xs" c="dimmed">
-          The last project can’t be deleted.
-        </Text>
-      ) : null}
       <form
         aria-label="New project"
         onSubmit={(e) => {

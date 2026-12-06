@@ -8,7 +8,7 @@ import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { pause, rowReader } from '../lib/pagedRows'
-import { inTransaction } from '../model/tx'
+import { inTransaction, txDb } from '../model/tx'
 import type { Counts } from './types'
 
 /** Everything about a run but its large parts, for `select`. */
@@ -57,12 +57,10 @@ export async function readRunList<T>(payload: Payload, runId: number, column: Co
   return row?.value ? ((JSON.parse(row.value) as T[] | null) ?? []) : []
 }
 
-type Db = { run(query: unknown): Promise<unknown> }
-
 const write = (payload: Payload, query: unknown) =>
   inTransaction(payload, async (req) => {
-    const sessions = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions
-    await sessions[String(await req.transactionID)].db.run(query)
+    const db = await txDb(payload, req as { transactionID?: string | number | Promise<string | number> })
+    await db.run(query)
   })
 
 export interface RunResult {

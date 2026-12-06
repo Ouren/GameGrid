@@ -70,6 +70,24 @@ export function cannotDeleteText(c: ProjectCounts): string | null {
   return `It still has ${joined(parts)}.${tail} GameGrid never deletes them for you, and never touches your folders on disk.`
 }
 
+/** True when nothing in GameGrid belongs to the project. */
+export function isEmptyProject(c: ProjectCounts): boolean {
+  return (Object.keys(NO_COUNTS) as (keyof ProjectCounts)[]).every((k) => c[k] === 0)
+}
+
+/** Summaries of what "Really Delete?" removes or unassigns for a project confirmation panel. */
+export function deleteImpactSummary(c: ProjectCounts): string[] {
+  const items: string[] = []
+  if (c.assets) items.push(`${plural(c.assets, 'asset')}${c.versions ? ` (${plural(c.versions, 'version')})` : ''}`)
+  if (c.tasks) items.push(plural(c.tasks, 'task'))
+  if (c.milestones) items.push(plural(c.milestones, 'milestone'))
+  if (c.labels) items.push(plural(c.labels, 'label'))
+  if (c.tags) items.push(plural(c.tags, 'project tag'))
+  if (c.connections) items.push('GitHub connection (local link & mirror rows only)')
+  if (c.folders) items.push(`${plural(c.folders, 'folder source')} moved to Unassigned`)
+  return items
+}
+
 /** The name rules shared by creating and renaming. null: the name is fine. */
 export function projectNameProblem(raw: string, others: readonly string[]): string | null {
   const n = raw.trim()

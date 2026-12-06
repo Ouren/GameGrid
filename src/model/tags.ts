@@ -6,6 +6,8 @@
  */
 import type { Payload, PayloadRequest } from 'payload'
 
+import { inTransaction } from './tx'
+
 export type TagTargetRelation = 'assets' | 'versions' | 'files'
 export interface TagTarget {
   relationTo: TagTargetRelation
@@ -32,20 +34,6 @@ const relTarget = (t: TagTarget) =>
 export const normalizeTagName = (name: string): string => name.trim().toLowerCase()
 
 const normalizeNames = (names: readonly string[]): string[] => [...new Set(names.map(normalizeTagName).filter(Boolean))]
-
-async function inTransaction<T>(payload: Payload, fn: (req: PayloadRequest) => Promise<T>): Promise<T> {
-  const req = { payload } as unknown as PayloadRequest
-  const txId = await payload.db.beginTransaction()
-  if (txId) req.transactionID = txId
-  try {
-    const out = await fn(req)
-    if (txId) await payload.db.commitTransaction(txId)
-    return out
-  } catch (e) {
-    if (txId) await payload.db.rollbackTransaction(txId)
-    throw e
-  }
-}
 
 async function findTag(payload: Payload, name: string, req?: PayloadRequest) {
   const r = await payload.find({ collection: 'tags', where: { name: { equals: name } }, limit: 1, depth: 0, req })

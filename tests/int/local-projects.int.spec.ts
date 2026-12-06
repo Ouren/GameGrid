@@ -110,13 +110,15 @@ describe('Local projects', () => {
     expect(all('project-switch')).toHaveLength(1)
   })
 
-  it('switches to another project, for this profile', async () => {
+  it('switches to another project, for this profile, announcing the switch', async () => {
     await draw()
     await settle()
     await click(byId('project-switch'))
     await settle()
     expect(actions.selectProject).toHaveBeenCalledWith(2)
     expect(setPref).toHaveBeenCalledWith('currentProject', 2)
+    expect(byId('project-message')!.getAttribute('role')).toBe('status')
+    expect(byId('project-message')!.textContent).toBe('Switched to “Prototype”.')
   })
 
   it('creates a project and switches to it, refusing an empty or a taken name', async () => {
@@ -148,37 +150,42 @@ describe('Local projects', () => {
     expect(document.activeElement).toBe(all('project-rename')[1])
   })
 
-  it('says what a project still has instead of offering to delete it', async () => {
+  it('requires typing the exact name to really delete a non-empty project and shows the impact & reassurance', async () => {
     await draw()
     await settle()
     await click(all('project-delete')[0]!)
-    expect(byId('project-confirm')).toBeNull()
-    const list = byId('project-blockers')!
-    expect(list.textContent).toContain('can’t be deleted yet')
-    // Assets can't be moved or deleted in the app: it says so and links nowhere.
-    const assets = list.querySelector('[data-blocker="assets"]')!
-    expect(assets.textContent).toContain('4 assets (6 versions).')
-    expect(assets.textContent).toContain('GameGrid cannot move or delete assets yet')
-    expect(assets.querySelector('a')).toBeNull()
+    const confirm = byId('project-confirm')!
+    expect(confirm.textContent).toContain('Really delete “Game”?')
+    expect(confirm.textContent).toContain('Folder sources become Unassigned')
+    expect(confirm.textContent).toContain('nothing on GitHub is deleted or closed')
+    expect(byId('project-delete-impact')!.textContent).toContain('4 assets (6 versions)')
+    const submit = byId('project-delete-confirm') as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    const nameInput = byId('project-delete-name-input') as HTMLInputElement
+    await typeInto(nameInput, 'Wrong')
+    expect(submit.disabled).toBe(true)
     expect(actions.deleteProject).not.toHaveBeenCalled()
+
+    actions.deleteProject.mockResolvedValue({ ok: true, id: 1, nextProjectId: 2, recreatedDefault: false })
+    actions.projectOverview.mockResolvedValue({ projects: [projects().projects[1]!], current: 2 })
+    await typeInto(nameInput, 'Game')
+    expect(submit.disabled).toBe(false)
+    await click(submit)
+    await settle()
+    expect(actions.deleteProject).toHaveBeenCalledWith(1, 'Game', projects().projects[0]!.counts)
+    expect(byId('project-message')!.textContent).toBe('Deleted “Game”.')
   })
 
-  it('links each thing in the way to where it is moved or removed', async () => {
-    actions.projectOverview.mockResolvedValue({
-      projects: [{ id: 1, name: 'Game', counts: { ...NO_COUNTS, tasks: 2, labels: 1, folders: 1, connections: 1 } }, { id: 2, name: 'Prototype', counts: { ...NO_COUNTS } }],
-      current: 2,
-    })
+  it('restores focus to the Delete button when canceling via Escape', async () => {
     await draw()
     await settle()
-    await click(all('project-delete')[0]!)
-    const links = [...byId('project-blockers')!.querySelectorAll('li')].map((li) => [li.dataset.blocker, li.querySelector('a')?.getAttribute('href')])
-    expect(links).toEqual([
-      ['tasks', '/tasks'],
-      ['labels', '/settings#h-tasks'],
-      ['folders', '/sources'],
-      ['connections', '/settings#h-gh'],
-    ])
-    expect(byId('project-blockers')!.textContent).toContain('switch to “Game” first')
+    await click(all('project-delete')[1]!)
+    const confirm = byId('project-confirm')!
+    await act(async () => {
+      confirm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(byId('project-confirm')).toBeNull()
+    expect(document.activeElement).toBe(all('project-delete')[1])
   })
 
   it('confirms the delete of an empty project with what it means, and deletes only on the second step', async () => {
@@ -187,8 +194,9 @@ describe('Local projects', () => {
     await click(all('project-delete')[1]!)
     const confirm = byId('project-confirm')!
     expect(confirm.textContent).toContain('can’t be undone')
-    expect(confirm.textContent).toContain('Your folders on disk are never touched')
+    expect(confirm.textContent).toContain('no files on disk are touched')
     expect(actions.deleteProject).not.toHaveBeenCalled()
+    actions.deleteProject.mockResolvedValue({ ok: true, id: 2, nextProjectId: 1, recreatedDefault: false })
     actions.projectOverview.mockResolvedValue({ projects: [projects().projects[0]!], current: 1 })
     await click(byId('project-delete-confirm'))
     await settle()
@@ -196,12 +204,23 @@ describe('Local projects', () => {
     expect(byId('project-message')!.textContent).toBe('Deleted “Prototype”.')
   })
 
-  it('offers no delete for the last project and says so', async () => {
+  it('allows deleting the last project after exact-name confirmation and warns that My project will be recreated', async () => {
     actions.projectOverview.mockResolvedValue({ projects: [projects().projects[1]!], current: 2 })
     await draw()
     await settle()
-    expect(all('project-delete')).toHaveLength(0)
-    expect(host.textContent).toContain('The last project can’t be deleted.')
+    expect(all('project-delete')).toHaveLength(1)
+    await click(all('project-delete')[0]!)
+    const confirm = byId('project-confirm')!
+    expect(confirm.textContent).toContain('fresh empty “My project” afterward')
+    const submit = byId('project-delete-confirm') as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    await typeInto(byId('project-delete-name-input') as HTMLInputElement, 'Prototype')
+    expect(submit.disabled).toBe(false)
+    actions.deleteProject.mockResolvedValue({ ok: true, id: 2, nextProjectId: 3, recreatedDefault: true })
+    actions.projectOverview.mockResolvedValue({ projects: [{ id: 3, name: 'My project', counts: { ...NO_COUNTS } }], current: 3 })
+    await click(submit)
+    await settle()
+    expect(byId('project-message')!.textContent).toBe('Deleted “Prototype” and created a fresh empty “My project”.')
   })
 
   it('leaves the sidebar only choosing: no way to make a project there', () => {

@@ -6,10 +6,16 @@
  * Code files can never be added (they are not tracked as content).
  */
 import { revalidatePath } from 'next/cache'
-import { getPayload } from 'payload'
 
-import config from '@/payload.config'
-
+import { getAppPayload } from '@/lib/getAppPayload'
+import {
+  addFilesToVersion as lifecycleAddFiles,
+  ASSET_TYPES,
+  createAssetWithV1,
+  recordNextVersion,
+  removeFileFromVersion as lifecycleRemoveFile,
+  type AssetType,
+} from '@/model/entityLifecycle'
 import { getActiveSchema } from '@/naming/active'
 import { suggestAsset } from '@/naming/assetFromFiles'
 import { emptySchema } from '@/naming/schema'
@@ -18,11 +24,9 @@ import { currentProjectId } from './serverHelpers'
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
-const ASSET_TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other'] as const
-type AssetType = (typeof ASSET_TYPES)[number]
 const MAX_FILES = 500
 
-type P = Awaited<ReturnType<typeof getPayload>>
+type P = Awaited<ReturnType<typeof getAppPayload>>
 
 const asIds = (v: unknown): number[] =>
   Array.isArray(v) ? [...new Set(v.filter((x): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0))].slice(0, MAX_FILES) : []
@@ -37,7 +41,7 @@ async function usableFileIds(payload: P, ids: number[]): Promise<number[]> {
 
 
 export async function listAssets(): Promise<{ id: number; name: string }[]> {
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const res = await payload.find({ collection: 'assets', where: { project: { equals: await currentProjectId(payload) } }, sort: 'name', limit: 500, depth: 0, select: { name: true } })
   return res.docs.map((a) => ({ id: Number(a.id), name: String(a.name) }))
 }
@@ -49,7 +53,7 @@ export async function listAssets(): Promise<{ id: number; name: string }[]> {
 export async function suggestAssetFromFiles(fileIds: number[]): Promise<{ name: string; type: string; bySchema: boolean }> {
   const none = { name: '', type: 'other', bySchema: false }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const ids = asIds(fileIds)
     if (!ids.length) return none
     const found = await payload.find({ collection: 'files', where: { and: [{ id: { in: ids } }, { class: { not_equals: 'code' } }] }, limit: 0, pagination: false, depth: 0, select: { name: true, relPath: true, class: true } })
@@ -75,15 +79,15 @@ export async function createAssetFromFiles(name: string, assetType: string, file
   if (n.length > 120) return { ok: false, error: 'Use at most 120 characters for the name.' }
   const type: AssetType = (ASSET_TYPES as readonly string[]).includes(assetType) ? (assetType as AssetType) : 'other'
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const ids = await usableFileIds(payload, asIds(fileIds))
     if (!ids.length) return { ok: false, error: 'Select at least one file that is not a code file.' }
-    const project = await currentProjectId(payload)
-    const asset = await payload.create({ collection: 'assets', data: { project, name: n, assetType: type, status: 'todo', files: ids }, depth: 0 })
-    const version = await payload.create({ collection: 'versions', data: { asset: asset.id, files: ids, reviewStatus: 'pending' }, depth: 0 })
+    const projectId = await currentProjectId(payload)
+    const created = await createAssetWithV1(payload, { projectId, name: n, assetType: type, fileIds: ids })
     revalidatePath('/versions')
     revalidatePath('/files')
-    return { ok: true, assetId: Number(asset.id), versionId: Number(version.id) }
+    revalidatePath('/assets')
+    return { ok: true, assetId: created.assetId, versionId: created.versionId }
   } catch {
     return { ok: false, error: 'Could not create the asset.' }
   }
@@ -92,34 +96,28 @@ export async function createAssetFromFiles(name: string, assetType: string, file
 /** A new version of an existing asset. The number is assigned by the collection. */
 export async function addVersionToAsset(assetId: number, fileIds: number[], description: string): Promise<Result<{ versionId: number }>> {
   try {
-    const payload = await getPayload({ config: await config })
-    const asset = await payload.findByID({ collection: 'assets', id: Number(assetId), depth: 0 }).catch(() => null)
-    if (!asset) return { ok: false, error: 'Pick an asset.' }
+    const payload = await getAppPayload()
     const ids = await usableFileIds(payload, asIds(fileIds))
     if (!ids.length) return { ok: false, error: 'Select at least one file that is not a code file.' }
-    const version = await payload.create({ collection: 'versions', data: { asset: asset.id, files: ids, reviewStatus: 'pending', description: String(description ?? '').trim().slice(0, 200) || undefined }, depth: 0 })
-    revalidatePath(`/assets/${asset.id}`)
+    const res = await recordNextVersion(payload, { assetId: Number(assetId), fileIds: ids, description })
+    if (!res.ok) return res
+    revalidatePath(`/assets/${Number(assetId)}`)
     revalidatePath('/versions')
     revalidatePath('/files')
-    return { ok: true, versionId: Number(version.id) }
+    return { ok: true, versionId: res.versionId }
   } catch {
     return { ok: false, error: 'Could not create the version.' }
   }
 }
 
-const filesOf = (v: { files?: unknown }): number[] => ((v.files ?? []) as unknown[]).map((f) => Number(f && typeof f === 'object' ? (f as { id: number }).id : f))
-
 export async function addFilesToVersion(versionId: number, fileIds: number[]): Promise<Result> {
   try {
-    const payload = await getPayload({ config: await config })
-    const version = await payload.findByID({ collection: 'versions', id: Number(versionId), depth: 0 }).catch(() => null)
-    if (!version) return { ok: false, error: 'That version does not exist.' }
+    const payload = await getAppPayload()
     const add = await usableFileIds(payload, asIds(fileIds))
     if (!add.length) return { ok: false, error: 'Pick a file that is not a code file.' }
-    const next = [...new Set([...filesOf(version), ...add])]
-    if (next.length > MAX_FILES) return { ok: false, error: `A version can hold up to ${MAX_FILES} files.` }
-    await payload.update({ collection: 'versions', id: version.id, data: { files: next }, depth: 0 })
-    revalidatePath(`/versions/${version.id}`)
+    const res = await lifecycleAddFiles(payload, Number(versionId), add, MAX_FILES)
+    if (!res.ok) return res
+    revalidatePath(`/versions/${Number(versionId)}`)
     revalidatePath('/files')
     return { ok: true }
   } catch {
@@ -129,14 +127,10 @@ export async function addFilesToVersion(versionId: number, fileIds: number[]): P
 
 export async function removeFileFromVersion(versionId: number, fileId: number): Promise<Result> {
   try {
-    const payload = await getPayload({ config: await config })
-    const version = await payload.findByID({ collection: 'versions', id: Number(versionId), depth: 0 }).catch(() => null)
-    if (!version) return { ok: false, error: 'That version does not exist.' }
-    // A file with a current publish stays: removing it would orphan the publish record.
-    const pub = await payload.count({ collection: 'publishes', where: { and: [{ version: { equals: version.id } }, { file: { equals: Number(fileId) } }, { status: { equals: 'current' } }] } })
-    if (pub.totalDocs > 0) return { ok: false, error: 'This file is published from this version, so it stays in it.' }
-    await payload.update({ collection: 'versions', id: version.id, data: { files: filesOf(version).filter((f) => f !== Number(fileId)) }, depth: 0 })
-    revalidatePath(`/versions/${version.id}`)
+    const payload = await getAppPayload()
+    const res = await lifecycleRemoveFile(payload, Number(versionId), Number(fileId))
+    if (!res.ok) return res
+    revalidatePath(`/versions/${Number(versionId)}`)
     revalidatePath('/files')
     return { ok: true }
   } catch {
@@ -148,7 +142,7 @@ export async function removeFileFromVersion(versionId: number, fileId: number): 
 export async function searchFilesToAdd(q: string): Promise<{ id: number; name: string; relPath: string }[]> {
   const text = String(q ?? '').trim()
   if (!text) return []
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const res = await payload.find({
     collection: 'files',
     where: { and: [{ class: { not_equals: 'code' } }, { status: { equals: 'present' } }, { name: { contains: text } }] },
