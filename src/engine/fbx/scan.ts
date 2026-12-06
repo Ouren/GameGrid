@@ -48,6 +48,7 @@ export interface FbxScan {
   bounds: { min: [number, number, number]; max: [number, number, number] } | null
   unitScaleCm: number | null
   upAxis: number | null
+  texturePaths?: string[]
 }
 
 export const FBX_LIMITS = {
@@ -230,6 +231,7 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
   const layerIds = new Set<string>()
   const curveNodeIds = new Set<string>()
   const keyedCurves = new Set<string>()
+  const texturePathSet = new Set<string>()
   /** Every OO / OP connection (child, parent); Connections follow Objects, so they resolve after the walk. */
   const pending: [string, string][] = []
   let curveId: string | null = null
@@ -364,6 +366,12 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
       const p = readProps(propStart, propEnd, nProps, 5)
       if (p[0] === 'UnitScaleFactor' && typeof p[4] === 'number' && Number.isFinite(p[4]) && p[4] > 0) out.unitScaleCm = p[4]
       if (p[0] === 'UpAxis' && typeof p[4] === 'number' && Number.isInteger(p[4]) && p[4] >= 0 && p[4] <= 2) out.upAxis = p[4]
+    } else if (depth === 2 && top === 'Objects' && (parent === 'Texture' || parent === 'Video') && (name === 'RelativeFilename' || name === 'FileName')) {
+      const p = nProps ? readProps(propStart, propEnd, 1, 1)[0] : null
+      if (typeof p === 'string') {
+        const clean = p.trim()
+        if (clean && texturePathSet.size < 200) texturePathSet.add(capText(clean))
+      }
     }
 
     if (propEnd === endOffset) {
@@ -399,5 +407,6 @@ function scan(bytes: Uint8Array, opts: FbxScanOptions): FbxScan {
   }
   // An axis with no finite value would leave +/-Infinity, which is not valid JSON: no bounds then.
   if (sawBounds && min.every(Number.isFinite) && max.every(Number.isFinite)) out.bounds = { min: [min[0], min[1], min[2]], max: [max[0], max[1], max[2]] }
+  if (texturePathSet.size > 0) out.texturePaths = [...texturePathSet]
   return out
 }

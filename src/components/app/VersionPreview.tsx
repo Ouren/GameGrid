@@ -4,8 +4,11 @@ import { Button, Group, Stack, Text } from '@mantine/core'
 import Link from 'next/link'
 import React, { useMemo, useState } from 'react'
 
+import type { BudgetEvaluation } from '@/model/budgets'
+import type { SpecDelta } from '@/model/fileSpecs'
 import type { PreviewSource } from '@/preview'
 
+import { BudgetStrip, PerfDeltaStrip } from './BudgetStrip'
 import { compareHref } from './compareTargets'
 import { CompareWithPrefs } from './CompareWithPrefs'
 import { PreviewWithPrefs } from './PreviewWithPrefs'
@@ -25,6 +28,8 @@ export interface VersionPreviewItem {
   status: string
   isCode: boolean
   source: PreviewSource | null
+  budget?: BudgetEvaluation | null
+  deltas?: SpecDelta[]
   previous?: VersionPreviewCounterpart | null
 }
 
@@ -135,6 +140,11 @@ export function VersionPreview({ versionId, versionNumber, items, truncatedCount
           </Group>
         ) : null}
       </Group>
+
+      {active.budget ? <BudgetStrip evaluation={active.budget} scopeLabel="Budget" /> : null}
+      {active.deltas?.length && active.previous ? (
+        <PerfDeltaStrip deltas={active.deltas} label={`vs v${active.previous.versionNumber}`} />
+      ) : null}
 
       {active.isCode ? (
         <Text size="sm" data-testid="version-preview-unavailable">

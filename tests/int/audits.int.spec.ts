@@ -459,7 +459,7 @@ describe('audit runs', () => {
     expect(csv.headers.get('content-disposition')).toBe(`attachment; filename="audit-duplicates-${runId}.csv"`)
 
     const list = await (await handleListAudits(payload, get(`?project=${f.projectId}`))).json()
-    expect(list.audits.map((a: { id: string; cheap: boolean }) => [a.id, a.cheap])).toEqual([['naming', true], ['portability', true], ['duplicates', false], ['large-files', true], ['missing-references', false], ['possibly-unused', false], ['stale-exports', true]])
+    expect(list.audits.map((a: { id: string; cheap: boolean }) => [a.id, a.cheap])).toEqual([['naming', true], ['portability', true], ['duplicates', false], ['large-files', true], ['budgets', true], ['missing-references', false], ['possibly-unused', false], ['stale-exports', true]])
     expect(list.audits[2].lastRun).toMatchObject({ id: runId, status: 'done' })
 
     const waiver = { auditId: 'duplicates', code: 'duplicate', fileId: page.findings[0].fileId }

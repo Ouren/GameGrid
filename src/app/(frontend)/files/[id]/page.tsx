@@ -1,14 +1,14 @@
 import { Code, Divider, Group, Stack,Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
+import { BudgetStrip } from '@/components/app/BudgetStrip'
 import { FileTabs } from '@/components/app/FileTabs'
 import { GameMakerCard } from '@/components/app/GameMakerCard'
+import { SpecCard } from '@/components/app/SpecCard'
 import { TypeIcon } from '@/components/app/TypeIcon'
-import type { FileKind } from '@/lib/fileKind'
 import { Hint } from '@/components/app/PageHeader'
 import { LinkedFiles, StaleBadge } from '@/components/app/LinkedFiles'
 import { loadLinkedFiles } from '@/components/app/loadLinkedFiles'
@@ -33,13 +33,16 @@ import { UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
 import { quakeFacts } from '@/components/app/quakeFactsView'
 import { UnrealFactsCard } from '@/components/app/UnrealFactsCard'
-import { unrealFacts, unrealSubtypeAndKind } from '@/components/app/unrealFactsView'
+import { unrealFacts } from '@/components/app/unrealFactsView'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { effectiveTags, versionsForFile } from '@/model'
+import { evaluateFileBudget } from '@/model/budgets'
+import { getActiveBudgets } from '@/model/budgetsActive'
+import { deriveEngineSubtype, extractFileSpecs } from '@/model/fileSpecs'
 import { describeGameMakerView } from '@/model/gamemakerView'
 import { USES_LIMIT, usedBy, usesOf } from '@/model/references'
 import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
-import config from '@/payload.config'
 import { getFilePageWithLinks } from '@/preview/filePage'
 
 export const dynamic = 'force-dynamic'
@@ -53,7 +56,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   if (!/^\d+$/.test(rawId)) notFound()
   const id = Number(rawId)
 
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const file = await payload.findByID({ collection: 'files', id, depth: 0 }).catch(() => null)
   if (!file) notFound()
 
@@ -93,26 +96,25 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const naming = await loadNamingView(payload, file.sourceId, namingRow?.data)
   // Links and naming have their own sections; the other analyzers' output is shown as data.
   const analysis = metadata.docs.filter((m) => m !== linksRow && m !== namingRow)
-  const godotRow = analysis.find((m) => m.analyzer === 'godot' && !m.error)?.data as Record<string, unknown> | undefined
-  const godotShaderRow = analysis.find((m) => m.analyzer === 'godot-shader' && !m.error)?.data as Record<string, unknown> | undefined
-  const unrealRow = analysis.find((m) => m.analyzer === 'unreal' && !m.error)?.data
-  const unrealMeta = unrealSubtypeAndKind(unrealRow)
-  const subtypeLabel =
-    typeof godotRow?.resourceType === 'string' && godotRow.resourceType
-      ? godotRow.resourceType.slice(0, 64)
-      : typeof godotShaderRow?.shaderType === 'string' && godotShaderRow.shaderType
-        ? `${godotShaderRow.shaderType} shader`
-        : godotShaderRow?.isInclude === true
-          ? 'shader include'
-          : unrealMeta.subtypeLabel
-  const kindHint: FileKind | undefined =
-    godotShaderRow
-      ? 'shader'
-      : godotRow && (/(?:Material(2D|3D)?|VisualShader)$/.test(String(godotRow.resourceType ?? '')) || godotRow.material !== undefined)
-        ? 'material'
-        : unrealMeta.kindHint
+  const metaMap = new Map<string, Record<string, unknown>>()
+  for (const m of analysis) {
+    if (!m.error && m.data && typeof m.data === 'object' && !Array.isArray(m.data)) {
+      metaMap.set(m.analyzer, m.data as Record<string, unknown>)
+    }
+  }
+  const { subtypeLabel: rawSubtype, kindHint } = deriveEngineSubtype(metaMap)
+  const subtypeLabel = rawSubtype ?? null
   const gmRow = analysis.find((m) => m.analyzer === 'gamemaker' && !m.error)
   const gmView = gmRow ? describeGameMakerView(file.relPath, gmRow.data) : null
+  const specs = extractFileSpecs({ ext: file.ext, assetType: file.assetType, size: file.size }, analysis)
+  const activeBudgets = !isCode && specs.sourceScope !== 'composed' ? await getActiveBudgets(payload, tasks.projectId).catch(() => null) : null
+  const budgetEval =
+    activeBudgets && specs.category !== 'other' && specs.category !== 'engine'
+      ? evaluateFileBudget(specs, activeBudgets.active, {
+          assetType: file.assetType,
+          isGameMakerSprite: metaMap.get('gamemaker')?.resourceType === 'sprite',
+        })
+      : null
   const isStale = tags.some((t) => t.name === STALE_TAG)
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
 
@@ -177,6 +179,9 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <Hint>GameGrid derives some tags from the file; you can add your own. Hiding or adding a tag is kept when the file is analyzed again.</Hint>
         <TagEditor fileId={id} tags={tags} hidden={hidden} />
       </section>
+
+      {budgetEval ? <BudgetStrip evaluation={budgetEval} scopeLabel="Budget" /> : null}
+      <SpecCard specs={specs} subtype={subtypeLabel} />
 
       <section aria-labelledby="info-h">
         <Title order={2} size="h3" id="info-h" mb="xs">

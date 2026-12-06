@@ -10,6 +10,7 @@ import { godotShaderAnalyzer } from './godotShader'
 import { godotSidecarAnalyzer } from './godotSidecar'
 import { imageAnalyzer } from './image'
 import { objAnalyzer } from './obj'
+import { mtlAnalyzer } from './mtl'
 import { plyAnalyzer } from './ply'
 import { quakeMapAnalyzer } from './quakeMap'
 import { quakeWadAnalyzer } from './quakeWad'
@@ -21,9 +22,9 @@ import { videoAnalyzer } from './video'
 
 export { analyzePending, runAnalysis } from './runner'
 export type { AnalysisDeps, AnalysisResult, Analyzer, FileDoc, RunReport } from './types'
-export { audioAnalyzer, daeAnalyzer, fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, imageAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer }
+export { audioAnalyzer, daeAnalyzer, fbxAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, imageAnalyzer, mtlAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer }
 
-export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, daeAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, gamemakerAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer, audioAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
+export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, mtlAnalyzer, daeAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, gamemakerAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer, audioAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
 
 export interface InvalidationTarget {
   analyzer: string

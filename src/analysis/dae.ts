@@ -5,8 +5,10 @@
 
 import { scanDae } from '@/engine/mesh'
 
+import './3dKinds'
+import { resolveRelativeTargetPath } from './3dKinds'
 import { FALLBACK_DIRS, MESH_HIGH_POLY_TRIANGLES } from './obj'
-import type { AnalysisResult, Analyzer } from './types'
+import type { AnalysisResult, Analyzer, ReferenceOut } from './types'
 
 /** Largest .dae read (the text is decoded whole; V8 strings stop near 512 M characters). */
 export const DAE_MAX_BYTES = 256 * 1024 * 1024
@@ -46,7 +48,8 @@ export function daeImageCandidates(raw: string): { candidates: string[]; asWritt
 
 export const daeAnalyzer: Analyzer = {
   id: 'dae',
-  version: 1,
+  version: 2,
+  exts: ['dae'],
 
   accepts(file) {
     return (file.ext ?? '').toLowerCase().replace(/^\./, '') === 'dae'
@@ -64,15 +67,29 @@ export const daeAnalyzer: Analyzer = {
     const found = refs.map(daeImageCandidates)
     const flat = found.flatMap((f) => f.candidates)
     const docs = flat.length ? await access.resolveSiblings(file.id, flat) : []
-    const ids = docs.map((d) => d?.id ?? null)
     let at = 0
+    const references: ReferenceOut[] = []
+    const seenPaths = new Set<string>()
     const textures: Ref[] = refs.map((ref, i) => {
       const { candidates, asWritten } = found[i]
-      const mine = ids.slice(at, at + candidates.length)
+      const mine = docs.slice(at, at + candidates.length)
       at += candidates.length
       const hit = mine.findIndex((x) => x !== null)
-      if (hit < 0) return { ref, fileRecordId: null }
-      return hit === 0 && asWritten ? { ref, fileRecordId: mine[hit] } : { ref, fileRecordId: mine[hit], viaBasename: true }
+      if (hit < 0) {
+        const fallbackPath = resolveRelativeTargetPath(file.relPath, ref)
+        if (fallbackPath && !seenPaths.has(fallbackPath)) {
+          seenPaths.add(fallbackPath)
+          references.push({ kind: 'texture', targetPath: fallbackPath })
+        }
+        return { ref, fileRecordId: null }
+      }
+      const matched = mine[hit]!
+      const targetPath = (matched as { relPath?: string }).relPath ?? resolveRelativeTargetPath(file.relPath, candidates[hit]!)
+      if (targetPath && !seenPaths.has(targetPath)) {
+        seenPaths.add(targetPath)
+        references.push({ kind: 'texture', targetPath })
+      }
+      return hit === 0 && asWritten ? { ref, fileRecordId: matched.id } : { ref, fileRecordId: matched.id, viaBasename: true }
     })
 
     const tags = ['collada']
@@ -114,6 +131,7 @@ export const daeAnalyzer: Analyzer = {
         // Min/max of every mesh's positions, mesh-local: node transforms and the unit are not applied.
         bounds: scan.bounds,
       },
+      references,
     }
   },
 }

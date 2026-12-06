@@ -1,10 +1,10 @@
 import { Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
+import { BudgetStrip } from '@/components/app/BudgetStrip'
 import { CompareAction } from '@/components/app/CompareAction'
 import { counterpart, previousVersion } from '@/components/app/compareTargets'
 import { DeleteEntity } from '@/components/app/DeleteEntity'
@@ -19,9 +19,13 @@ import { PublishPanel, ReviewPanel } from '@/components/app/VersionPanels'
 import { VersionLinkedTasks } from '@/components/app/VersionLinkedTasks'
 import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
 import { VersionPreview, type VersionPreviewItem } from '@/components/app/VersionPreview'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
+import { evaluateFileBudget, type BudgetEvaluation, type BudgetViolation } from '@/model/budgets'
+import { getActiveBudgets } from '@/model/budgetsActive'
+import { diffFileSpecs, extractFileSpecs, type FileSpecs } from '@/model/fileSpecs'
+import { CHUNK } from '@/model/tx'
 import { SplitPane } from '@/components/app/SplitPane'
-import config from '@/payload.config'
 import { getFilePreviews } from '@/preview/filePage'
 import { taskSettings } from '@/tasks/actions'
 
@@ -37,7 +41,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
   const { id: raw } = await params
   if (!/^\d{1,15}$/.test(raw)) notFound()
   const id = Number(raw)
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const version = await payload.findByID({ collection: 'versions', id, depth: 1 }).catch(() => null)
   if (!version) notFound()
 
@@ -80,16 +84,62 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
   }
   const currentPreviewIds = previewDocs.filter((f) => f.status === 'present' && f.class !== 'code').map((f) => Number(f.id))
   const prevPreviewIds = [...new Set([...counterparts.values()].map((c) => c.id))]
-  const [currentPreviews, prevPreviews] = await Promise.all([
+  const allMetaIds = [...new Set([...currentPreviewIds, ...prevPreviewIds])].map(String)
+  const [currentPreviews, prevPreviews, activeBudgets, metaDocs] = await Promise.all([
     getFilePreviews(payload, currentPreviewIds),
     getFilePreviews(payload, prevPreviewIds, { inCompare: true }),
+    getActiveBudgets(payload, tasks.projectId).catch(() => null),
+    (async () => {
+      const rows: { fileRecordId: string; analyzer: string; data?: unknown; error?: string | null }[] = []
+      for (let i = 0; i < allMetaIds.length; i += CHUNK) {
+        const res = await payload.find({
+          collection: 'file-metadata',
+          where: { fileRecordId: { in: allMetaIds.slice(i, i + CHUNK) } },
+          select: { fileRecordId: true, analyzer: true, data: true, error: true },
+          limit: 0,
+          pagination: false,
+          depth: 0,
+        })
+        for (const m of res.docs) {
+          rows.push({ fileRecordId: String(m.fileRecordId), analyzer: m.analyzer, data: m.data, error: m.error })
+        }
+      }
+      return rows
+    })(),
   ])
+  const metaByFileId = new Map<number, { analyzer: string; data?: unknown; error?: string | null }[]>()
+  for (const m of metaDocs) {
+    const fid = Number(m.fileRecordId)
+    const list = metaByFileId.get(fid)
+    if (list) list.push(m)
+    else metaByFileId.set(fid, [m])
+  }
+  const prevFileById = new Map(siblingVersions.flatMap((v) => v.files.map((f) => [f.id, f] as const)))
+  const specsById = new Map<number, FileSpecs>()
+  for (const f of previewDocs) {
+    specsById.set(Number(f.id), extractFileSpecs({ ext: f.ext, assetType: f.assetType, size: f.size }, metaByFileId.get(Number(f.id)) ?? []))
+  }
+  for (const prevId of prevPreviewIds) {
+    const pf = prevFileById.get(prevId)
+    const ext = pf?.name.split('.').pop() ?? ''
+    specsById.set(prevId, extractFileSpecs({ ext }, metaByFileId.get(prevId) ?? []))
+  }
+
   const previewItems: VersionPreviewItem[] = previewDocs.map((f) => {
     const fid = Number(f.id)
     const isCode = f.class === 'code'
     const source = isCode || f.status !== 'present' ? null : (currentPreviews.get(fid) ?? null)
     const match = prevVersion ? counterparts.get(fid) : undefined
     const prevSource = match ? prevPreviews.get(match.id) : undefined
+    const currSpecs = specsById.get(fid)
+    const itemRows = metaByFileId.get(fid) ?? []
+    const isGmSprite = itemRows.some((r) => !r.error && r.analyzer === 'gamemaker' && (r.data as Record<string, unknown> | undefined)?.resourceType === 'sprite')
+    const budget =
+      activeBudgets && currSpecs && !isCode && f.status === 'present' && currSpecs.sourceScope !== 'composed' && currSpecs.category !== 'other' && currSpecs.category !== 'engine'
+        ? evaluateFileBudget(currSpecs, activeBudgets.active, { assetType: f.assetType, isGameMakerSprite: isGmSprite })
+        : null
+    const prevSpecs = match ? specsById.get(match.id) ?? null : null
+    const deltas = currSpecs && prevSpecs ? diffFileSpecs(prevSpecs, currSpecs) : undefined
     return {
       id: fid,
       name: f.name,
@@ -97,6 +147,8 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
       status: f.status,
       isCode,
       source,
+      budget,
+      deltas,
       previous:
         prevVersion && match && prevSource
           ? {
@@ -109,6 +161,18 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           : null,
     }
   })
+  const evaluatedBudgets = previewItems.filter((item): item is VersionPreviewItem & { budget: BudgetEvaluation } => Boolean(item.budget))
+  const versionViolations: BudgetViolation[] = evaluatedBudgets.flatMap((item) =>
+    item.budget.violations.map((v) => ({ ...v, message: `${item.name}: ${v.message}` })),
+  )
+  const anyNaniteExempt = evaluatedBudgets.some((item) => item.budget.naniteExempt)
+  const versionBudgetEvaluation: BudgetEvaluation | null = evaluatedBudgets.length
+    ? {
+        status: versionViolations.length > 0 ? 'warn' : anyNaniteExempt ? 'nanite-exempt' : 'within',
+        naniteExempt: anyNaniteExempt,
+        violations: versionViolations,
+      }
+    : null
 
   const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))
   const asset = typeof version.asset === 'object' && version.asset ? version.asset.name : `Asset ${idOf(version.asset)}`
@@ -175,6 +239,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           </Title>
           <ReviewBadge status={status} />
         </Group>
+        {versionBudgetEvaluation ? <div style={{ marginBottom: 8 }}><BudgetStrip evaluation={versionBudgetEvaluation} scopeLabel="Version budgets" /></div> : null}
         <ReviewPanel versionId={id} status={status} createTaskDefault={createTaskDefault} onGithub={onGithub} />
         <VersionLinkedTasks versionId={id} reviewStatus={status} />
         <Title order={3} size="h4" mt="md" mb={4}>
@@ -260,6 +325,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           Published outputs
         </Title>
         <Hint>Publishing records a file as released, with a checksum (fingerprint) of its contents so later changes can be flagged. No file is copied or changed. Publishing the same file again from this version supersedes the earlier record.</Hint>
+        {versionBudgetEvaluation ? <div style={{ marginBottom: 8 }}><BudgetStrip evaluation={versionBudgetEvaluation} scopeLabel="Publish budgets" /></div> : null}
         <PublishPanel versionId={id} files={files.docs.filter((f) => f.status === 'present').map((f) => ({ id: Number(f.id), name: f.name }))} />
         <Title order={3} size="h4" mt="md" mb={4}>
           Publish history

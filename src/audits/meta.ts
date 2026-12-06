@@ -26,6 +26,12 @@ export const AUDIT_META: readonly AuditMeta[] = [
     question: 'What is over a size limit for its kind, and which folders use the most space?',
     cheap: true,
   },
+  {
+    id: 'budgets',
+    title: 'Game budgets',
+    question: 'Which assets exceed triangle, texture, VRAM, audio, or GameMaker texture-group budgets?',
+    cheap: true,
+  },
   { id: 'missing-references', title: 'Missing references', question: 'Which files point to something that is missing?', cheap: false },
   {
     id: 'possibly-unused',

@@ -1,9 +1,9 @@
 import { Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
-import { getPayload } from 'payload'
 import type { Payload } from 'payload'
 import React from 'react'
 
+import { PerfDeltaStrip } from '@/components/app/BudgetStrip'
 import { compareHref } from '@/components/app/compareTargets'
 import { CompareWithPrefs } from '@/components/app/CompareWithPrefs'
 import { formatSize } from '@/components/app/format'
@@ -13,8 +13,9 @@ import type { MetaBlock } from '@/components/app/metadataDiff'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { currentPrefs } from '@/components/app/serverHelpers'
 import { EXPORT_LINKS_ANALYZER } from '@/indexer/exportLinks'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { versionsForFile } from '@/model'
-import config from '@/payload.config'
+import { diffFileSpecs, extractFileSpecs } from '@/model/fileSpecs'
 import { getPreviewSource } from '@/preview'
 
 export const dynamic = 'force-dynamic'
@@ -50,7 +51,7 @@ const mono = { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 12 
 
 export default async function ComparePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const [a, b] = await Promise.all([loadSide(payload, params.a, params.va), loadSide(payload, params.b, params.vb)])
 
   if (!a || !b) {
@@ -76,6 +77,10 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   const bad = new Set([...a.failed, ...b.failed])
   const usable = (blocks: MetaBlock[]) => blocks.filter((x) => !bad.has(x.analyzer))
   const diff = diffMetadata(usable(a.blocks), usable(b.blocks))
+  const perfDeltas = diffFileSpecs(
+    extractFileSpecs({ ext: a.file.ext, assetType: a.file.assetType, size: a.file.size }, a.blocks),
+    extractFileSpecs({ ext: b.file.ext, assetType: b.file.assetType, size: b.file.size }, b.blocks),
+  )
   const failed = sides.flatMap((s, i) => s.failed.map((name) => `${i === 0 ? 'A' : 'B'} (${name})`))
   const rows: [string, (s: Side) => React.ReactNode][] = [
     [
@@ -137,6 +142,8 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
       </Table>
 
       <CompareWithPrefs key={`${a.id}-${b.id}`} a={{ source: a.source, label: labelOf(a, 'A') }} b={{ source: b.source, label: labelOf(b, 'B') }} />
+
+      {perfDeltas.length > 0 ? <PerfDeltaStrip deltas={perfDeltas} label="Performance delta (A → B)" /> : null}
 
       <section aria-labelledby="diff-h">
         <Title order={2} size="h3" id="diff-h" mb="xs">

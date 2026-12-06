@@ -7,10 +7,13 @@
 import { LIMITS } from '@/engine/limits'
 import {
   buildUnrealReferences,
+  parseAssetRegistryData,
   parseObjectThumbnail,
   parseThumbnailTable,
   pickThumbnailEntry,
   readUassetSummary,
+  resolveUnrealSourceImports,
+  UNREAL_AR_MAX_BYTES,
   UNREAL_THUMBNAIL_LIMITS,
   unrealClassTag,
   type UassetSummarySupported,
@@ -87,7 +90,10 @@ export const unrealAnalyzer: Analyzer = {
   //    Windows stream-cancel fix, and bounded embedded FObjectThumbnail -> 256 px WebP extraction.
   // 3: .umap header analysis (PersistentLevel actor breakdown + World Partition detection) and
   //    Uses / Used by dependency links for /Game/... and /<Plugin>/... imports & soft package refs.
-  version: 3,
+  // 4: bounded AssetRegistryData specs (triangles, LODs, Nanite, Dimensions) and AssetImportData source-import provenance.
+  version: 4,
+  exts: ['uasset', 'umap'],
+  projectScoped: 'unreal',
 
   accepts(file) {
     return EXTS.has(extOf(file))
@@ -117,15 +123,25 @@ export const unrealAnalyzer: Analyzer = {
       }
     }
     const thumb = await extractThumbnail(bytes, s, file, access, signal)
+    const arBytes = s.assetRegistryDataOffset !== null ? await sliceOrRead(bytes, access, file, s.assetRegistryDataOffset, UNREAL_AR_MAX_BYTES, signal).catch(() => null) : null
+    const ar = arBytes ? parseAssetRegistryData(arBytes) : null
     const isMap = s.isMap || ext === 'umap'
     const classTag = isMap ? 'ue-map' : unrealClassTag(s.assetClass)
     const relPath = typeof file.relPath === 'string' ? file.relPath : ''
+    const sourceImports = relPath && ar?.rawImportPaths.length ? resolveUnrealSourceImports(relPath, ar.rawImportPaths) : []
     const refResult = relPath
       ? buildUnrealReferences(relPath, s.packageName, s.packageRefs, {
           maxRefs: REFERENCE_LIMITS.perFile,
           maxPathLen: REFERENCE_LIMITS.path,
         })
       : { references: [], rejected: 0, truncated: false }
+    const references = [
+      ...refResult.references,
+      ...sourceImports.slice(0, Math.max(0, REFERENCE_LIMITS.perFile - refResult.references.length)).map((targetPath) => ({
+        kind: 'source-import' as const,
+        targetPath,
+      })),
+    ]
 
     const metadata: Record<string, unknown> = {
       supported: true,
@@ -150,13 +166,19 @@ export const unrealAnalyzer: Analyzer = {
       metadata.actorClasses = s.actorClasses
     }
     if (s.headerTruncated) metadata.headerTruncated = true
+    if (ar && Object.keys(ar.specs).length > 0) metadata.specs = ar.specs
+    if (sourceImports.length > 0) metadata.sourceImports = sourceImports
     if (refResult.rejected > 0) metadata.rejectedReferences = refResult.rejected
     if (refResult.truncated) metadata.truncated = true
 
+    const tags = ['unreal', classTag]
+    if (ar?.specs.naniteEnabled === true) tags.push('ue-nanite')
+    if ((ar?.specs.triangles ?? 0) > 100_000) tags.push('high-poly')
+
     const result: AnalysisResult = {
-      tags: ['unreal', classTag],
+      tags,
       metadata,
-      references: refResult.references,
+      references,
     }
     if (thumb.thumbnail) result.thumbnail = thumb.thumbnail
     else if (thumb.failed) result.thumbnailFailed = true

@@ -12,6 +12,7 @@ import { createEngineClassifier } from '@/lib/engineFiles'
 import type { FileKind } from '@/lib/fileKind'
 import { gmIdeTreePaths } from '@/lib/gamemakerView'
 import { groupSpriteSets, type SpriteSetSummary } from '@/lib/spriteSets'
+import { deriveEngineSubtype } from '@/model/fileSpecs'
 import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
 import config from '@/payload.config'
@@ -370,55 +371,39 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   }
 }
 
-const SUBTYPE_EXTS = new Set(['tres', 'material', 'gdshader', 'gdshaderinc', 'yy', 'yyp'])
-const MATERIAL_TYPE_RE = /(?:Material(2D|3D)?|VisualShader)$/
-const GM_SUBTYPES = new Map<string, { typeLabel: string; kindHint?: FileKind }>([
-  ['sprite', { typeLabel: 'GM sprite', kindHint: 'image' }],
-  ['tileset', { typeLabel: 'GM tileset', kindHint: 'image' }],
-  ['room', { typeLabel: 'GM room', kindHint: 'scene' }],
-  ['object', { typeLabel: 'GM object', kindHint: 'engine' }],
-  ['project', { typeLabel: 'GM project', kindHint: 'engine' }],
-  ['sound', { typeLabel: 'GM sound', kindHint: 'audio' }],
-  ['font', { typeLabel: 'GM font', kindHint: 'font' }],
-  ['path', { typeLabel: 'GM path', kindHint: 'animation' }],
-  ['animcurve', { typeLabel: 'GM curve', kindHint: 'animation' }],
-  ['sequence', { typeLabel: 'GM sequence', kindHint: 'animation' }],
-  ['timeline', { typeLabel: 'GM timeline', kindHint: 'animation' }],
-  ['particles', { typeLabel: 'GM particles', kindHint: 'engine' }],
-  ['shader', { typeLabel: 'GM shader', kindHint: 'shader' }],
-  ['script', { typeLabel: 'GM script', kindHint: 'code' }],
-  ['note', { typeLabel: 'GM note', kindHint: 'document' }],
-  ['extension', { typeLabel: 'GM extension', kindHint: 'engine' }],
-])
+const SUBTYPE_EXTS = new Set(['tres', 'material', 'gdshader', 'gdshaderinc', 'yy', 'yyp', 'uasset', 'umap', 'uproject', 'uplugin'])
 
-/** Loads lightweight engine display subtypes (Godot material/shader class, GameMaker resource kind) for one visible slice. */
+/** Loads lightweight engine display subtypes (Godot, GameMaker, Unreal) for one visible slice. */
 async function loadEngineSubtypes(payload: P, slice: BrowserRow[]): Promise<Map<number, { typeLabel?: string; kindHint?: FileKind }>> {
   const ids = slice.filter((r) => SUBTYPE_EXTS.has(r.ext.toLowerCase())).map((r) => String(r.id))
   const out = new Map<number, { typeLabel?: string; kindHint?: FileKind }>()
   if (!ids.length) return out
   const res = await payload.find({
     collection: 'file-metadata',
-    where: { and: [{ fileRecordId: { in: ids } }, { analyzer: { in: ['godot', 'godot-shader', 'gamemaker'] } }] },
+    where: { and: [{ fileRecordId: { in: ids } }, { analyzer: { in: ['godot', 'godot-shader', 'gamemaker', 'unreal', 'unreal-project'] } }] },
     select: { fileRecordId: true, analyzer: true, data: true, error: true },
     limit: 0,
     pagination: false,
     depth: 0,
   })
+  const byFile = new Map<number, Map<string, Record<string, unknown>>>()
   for (const m of res.docs) {
     if (m.error || !m.data || typeof m.data !== 'object') continue
-    const d = m.data as Record<string, unknown>
     const id = Number(m.fileRecordId)
-    if (m.analyzer === 'godot' && typeof d.resourceType === 'string' && d.resourceType) {
-      const rt = d.resourceType.slice(0, 64)
-      const isMat = MATERIAL_TYPE_RE.test(rt) || d.material !== undefined
-      const isAnim = rt === 'Animation' || rt === 'AnimationLibrary'
-      out.set(id, { typeLabel: rt, ...(isMat ? { kindHint: 'material' } : isAnim ? { kindHint: 'animation' } : {}) })
-    } else if (m.analyzer === 'godot-shader') {
-      const st = typeof d.shaderType === 'string' && d.shaderType ? `${d.shaderType} shader` : d.isInclude === true ? 'shader include' : 'gdshader'
-      out.set(id, { typeLabel: st, kindHint: 'shader' })
-    } else if (m.analyzer === 'gamemaker' && typeof d.resourceType === 'string' && d.resourceType) {
-      const gm = GM_SUBTYPES.get(d.resourceType)
-      if (gm) out.set(id, gm)
+    let map = byFile.get(id)
+    if (!map) {
+      map = new Map()
+      byFile.set(id, map)
+    }
+    map.set(m.analyzer, m.data as Record<string, unknown>)
+  }
+  for (const [id, map] of byFile) {
+    const sub = deriveEngineSubtype(map)
+    if (sub.subtypeLabel || sub.kindHint) {
+      out.set(id, {
+        ...(sub.subtypeLabel ? { typeLabel: sub.subtypeLabel } : {}),
+        ...(sub.kindHint ? { kindHint: sub.kindHint } : {}),
+      })
     }
   }
   return out

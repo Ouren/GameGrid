@@ -45,6 +45,7 @@ const UE5_ADD_SOFTOBJECTPATH_LIST = 1008
 const UE5_SCRIPT_SERIALIZATION_OFFSET = 1010 // export gains two int64 script serialization offsets
 const UE5_METADATA_SERIALIZATION_OFFSET = 1014 // summary gains MetaDataOffset after ImportOffset
 const UE5_VERSE_CELLS = 1015 // summary gains CellExport{Count,Offset} + CellImport{Count,Offset} before DependsOffset
+const UE5_PACKAGE_SAVED_HASH = 1016 // Guid replaced by 20-byte SavedHash
 
 /** Longer strings are read in full (bounded by the bytes) but truncated to this many characters. */
 const MAX_FSTRING = 4096
@@ -104,6 +105,8 @@ export interface UassetSummarySupported {
   packageRefs: UnrealPackageRef[]
   /** Absolute byte offset of the embedded FThumbnailTable, or null when absent. */
   thumbnailTableOffset: number | null
+  /** Absolute byte offset of serialized AssetRegistryData, or null when absent/unreadable. */
+  assetRegistryDataOffset: number | null
   /** True when PKG_CONTAINS_MAP is set or the main asset class is World. */
   isMap: boolean
   /** True when WorldPartition appears in imports or exports (UE5 OFPA map). */
@@ -139,6 +142,12 @@ class Reader {
   skip(n: number): void {
     this.need(n)
     this.pos += n
+  }
+  u16(): number {
+    this.need(2)
+    const v = this.dv.getUint16(this.pos, true)
+    this.pos += 2
+    return v
   }
   i32(): number {
     this.need(4)
@@ -305,6 +314,11 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
   if (ue4 >= UE4_ADDED_SEARCHABLE_NAMES) r.skip(4) // SearchableNamesOffset
   const rawThumbOffset = r.i32()
   const thumbnailTableOffset = rawThumbOffset > 0 ? rawThumbOffset : null
+  const postThumbPos = r.pos
+
+  // Best-effort read of AssetRegistryDataOffset immediately after ThumbnailTableOffset. Minimal/older
+  // test fixtures that stop after ThumbnailTableOffset cleanly yield null without failing parsing.
+  const assetRegistryDataOffset = tryReadAssetRegistryOffset(bytes, postThumbPos, ue5)
 
   // Tables must lie after the summary and inside the declared header.
   const summaryEnd = r.pos
@@ -334,6 +348,7 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
       textureRefs: [],
       packageRefs: [],
       thumbnailTableOffset,
+      assetRegistryDataOffset,
       isMap: (packageFlags & PKG_CONTAINS_MAP) !== 0,
       hasWorldPartition: false,
       actorCount: null,
@@ -555,10 +570,43 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
     textureRefs,
     packageRefs,
     thumbnailTableOffset,
+    assetRegistryDataOffset,
     isMap,
     hasWorldPartition,
     actorCount,
     actorClasses,
+  }
+}
+
+function tryReadAssetRegistryOffset(bytes: Uint8Array, startPos: number, ue5: number): number | null {
+  try {
+    const r = new Reader(bytes)
+    r.seek(startPos)
+    r.skip(ue5 >= UE5_PACKAGE_SAVED_HASH ? 20 : 16) // SavedHash (20 B) or Guid (16 B)
+    const genCount = r.i32()
+    if (genCount < 0 || genCount > 64) return null
+    r.skip(genCount * 8) // ExportCount (i32) + NameCount (i32)
+    // SavedByEngineVersion + CompatibleWithEngineVersion (u16*3 + u32 + FString each)
+    for (let k = 0; k < 2; k++) {
+      r.u16()
+      r.u16()
+      r.u16()
+      r.u32()
+      r.fstring()
+    }
+    r.u32() // CompressionFlags
+    const chunkCount = r.i32()
+    if (chunkCount < 0 || chunkCount > 1024) return null
+    r.skip(chunkCount * 16)
+    r.u32() // PackageSource
+    const additionalCount = r.i32()
+    if (additionalCount < 0 || additionalCount > 1024) return null
+    for (let i = 0; i < additionalCount; i++) r.fstring()
+    if (ue5 >= UE5_METADATA_SERIALIZATION_OFFSET && r.remaining() < 4) return null
+    const arOffset = r.i32()
+    return arOffset > startPos && arOffset <= MAX_DECLARED_HEADER_BYTES ? arOffset : null
+  } catch {
+    return null
   }
 }
 

@@ -5,7 +5,9 @@
 
 import { scanMtl, scanObj } from '@/engine/mesh'
 
-import type { AnalysisResult, Analyzer } from './types'
+import './3dKinds'
+import { resolveRelativeTargetPath } from './3dKinds'
+import type { AnalysisResult, Analyzer, ReferenceOut } from './types'
 
 export const MESH_MAX_BYTES = 512 * 1024 * 1024
 export const MTL_MAX_BYTES = 32 * 1024 * 1024
@@ -31,7 +33,7 @@ function basename(ref: string): string {
 
 export const objAnalyzer: Analyzer = {
   id: 'obj',
-  version: 1,
+  version: 2,
   exts: ['obj'],
   companionExts: ['mtl'],
 
@@ -47,10 +49,10 @@ export const objAnalyzer: Analyzer = {
 
     type Id = string | number
     /** One batched lookup. A failed lookup is not "missing": it throws, so old data and tags are kept. */
-    const lookup = async (refs: string[]): Promise<(Id | null)[]> => {
+    const lookup = async (refs: string[]): Promise<({ id: Id; relPath?: string } | null)[]> => {
       if (!refs.length) return []
       const docs = await access.resolveSiblings(file.id, refs.map((ref) => ref.replace(/\\/g, '/')))
-      return docs.map((d) => d?.id ?? null)
+      return docs.map((d) => (d ? { id: d.id, relPath: d.relPath } : null))
     }
 
     // mtllib: the whole rest of the line first (names may contain spaces); if that does not resolve,
@@ -61,16 +63,18 @@ export const objAnalyzer: Analyzer = {
       const tokens = line.split(/\s+/)
       return tokens.length > 1 ? tokens.slice(0, MAX_MTLLIB_TOKENS) : []
     })
-    const libIds = await lookup([...libLines, ...tokensOf.flat()])
+    const libDocs = await lookup([...libLines, ...tokensOf.flat()])
+    const libDocPathById = new Map<Id, string>()
+    for (const d of libDocs) if (d?.relPath) libDocPathById.set(d.id, d.relPath)
     let next = libLines.length
     const found: Ref[] = []
     libLines.forEach((line, i) => {
       const tokens = tokensOf[i]
-      const tokenIds = libIds.slice(next, next + tokens.length)
+      const tokenDocs = libDocs.slice(next, next + tokens.length)
       next += tokens.length
       // when no token resolves either, keep the line as one unresolved reference
-      if (libIds[i] !== null || tokenIds.every((t) => t === null)) found.push({ ref: line, fileRecordId: libIds[i] })
-      else tokens.forEach((t, k) => found.push({ ref: t, fileRecordId: tokenIds[k] }))
+      if (libDocs[i] !== null || tokenDocs.every((t) => t === null)) found.push({ ref: line, fileRecordId: libDocs[i]?.id ?? null })
+      else tokens.forEach((t, k) => found.push({ ref: t, fileRecordId: tokenDocs[k]?.id ?? null }))
     })
     // Cap the list without letting repeats or unresolved names push out a library that does exist:
     // one entry per reference, resolved ones take the slots first, file order is kept.
@@ -108,14 +112,33 @@ export const objAnalyzer: Analyzer = {
       const base = SCHEME.test(t) ? '' : basename(t)
       return [t, ...(base ? FALLBACK_DIRS.map((dir) => dir + base) : [])]
     })
-    const ids = await lookup(candidates.flat())
+    const texDocs = await lookup(candidates.flat())
     let at = 0
+    const references: ReferenceOut[] = []
+    const seenRefKeys = new Set<string>()
+    const addRef = (kind: string, targetPath: string | null) => {
+      if (!targetPath) return
+      const key = `${kind}\0${targetPath}`
+      if (seenRefKeys.has(key)) return
+      seenRefKeys.add(key)
+      references.push({ kind, targetPath })
+    }
+    for (const lib of mtlLibs) {
+      const targetPath = (lib.fileRecordId !== null ? libDocPathById.get(lib.fileRecordId) : undefined) ?? resolveRelativeTargetPath(file.relPath, lib.ref)
+      addRef('material-lib', targetPath)
+    }
     const textures: Ref[] = textureRefs.map((t, i) => {
-      const mine = ids.slice(at, at + candidates[i].length)
+      const mine = texDocs.slice(at, at + candidates[i].length)
       at += candidates[i].length
       const hit = mine.findIndex((x) => x !== null)
-      if (hit < 0) return { ref: t, fileRecordId: null }
-      return hit === 0 ? { ref: t, fileRecordId: mine[0] } : { ref: t, fileRecordId: mine[hit], viaBasename: true }
+      if (hit < 0) {
+        addRef('texture', resolveRelativeTargetPath(file.relPath, t))
+        return { ref: t, fileRecordId: null }
+      }
+      const matchedDoc = mine[hit]!
+      const targetPath = matchedDoc.relPath ?? resolveRelativeTargetPath(file.relPath, candidates[i]![hit]!)
+      addRef('texture', targetPath)
+      return hit === 0 ? { ref: t, fileRecordId: matchedDoc.id } : { ref: t, fileRecordId: matchedDoc.id, viaBasename: true }
     })
 
     const tags = ['obj']
@@ -139,6 +162,7 @@ export const objAnalyzer: Analyzer = {
         // Min/max of every `v` line (referenced or not), in the file's own units.
         bounds: scan.bounds,
       },
+      references,
     }
   },
 }

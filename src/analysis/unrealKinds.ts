@@ -14,6 +14,7 @@ export const UNREAL_KINDS = {
   blueprint: { uses: 'Blueprints', usedBy: 'Referenced by' },
   level: { uses: 'Levels', usedBy: 'Referenced by levels' },
   'soft-ref': { uses: 'Soft references', usedBy: 'Soft-referenced by' },
+  'source-import': { uses: 'Source import', usedBy: 'Imported by' },
   uses: { uses: 'Uses', usedBy: 'Used by' },
 } as const
 

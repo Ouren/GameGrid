@@ -4,6 +4,7 @@ import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Sw
 import React, { useEffect, useReducer, useState, useSyncExternalStore } from 'react'
 
 import { AppVersion } from './AppVersion'
+import { BudgetSettings } from './BudgetSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { FieldDefinitionsSettings } from './FieldDefinitionsSettings'
 import { GithubConnect } from './GithubConnect'
@@ -79,6 +80,7 @@ const GROUPS = [
       ['h-projects', 'Local projects'],
       ['h-tasks', 'Tasks'],
       ['h-naming', 'Naming'],
+      ['h-budgets', 'Game budgets'],
       ['h-quake-palette', 'Quake palette'],
       ['h-cf', 'Custom fields'],
       ['h-hl', 'Highlights'],
@@ -353,6 +355,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
+
+      {project ? <BudgetSettings key={`budgets-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
       {project ? <QuakePaletteSettings project={project} /> : null}
 

@@ -21,6 +21,10 @@ export const GAMEMAKER_KINDS = {
   sound: { uses: 'Sounds', usedBy: 'Used in sequences' },
   'particle-sprite': { uses: 'Particle sprites', usedBy: 'Used by particle systems' },
   'room-order': { uses: 'Rooms in project order', usedBy: 'In room order of' },
+  'sprite-frame': { uses: 'Sprite frames', usedBy: 'Frame of sprite' },
+  'sprite-layer-frame': { uses: 'Sprite layer frames', usedBy: 'Layer frame of sprite' },
+  'font-atlas': { uses: 'Font atlas', usedBy: 'Atlas of font' },
+  'sound-file': { uses: 'Audio file', usedBy: 'Audio of sound' },
 } as const
 
 for (const [kind, labels] of Object.entries(GAMEMAKER_KINDS)) registerReferenceKind(kind, labels)

@@ -56,7 +56,10 @@ export const gamemakerAnalyzer: Analyzer = {
   // 5: an object also stores its mask's path, so the page can tell a mask it could not link from one it did.
   // 6: modern $GMR* room layers, sprite layers/fallback/bbox/nineSlice/durations/type, full GM resource types
   //    (tilesets, sounds, fonts, paths, animcurves, sequences, particles, shaders, timelines, scripts, notes, extensions).
-  version: 6,
+  // 7: terminal media references (sprite-frame, sprite-layer-frame, font-atlas, sound-file).
+  version: 7,
+  exts: ['yy', 'yyp'],
+  projectScoped: 'gamemaker',
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
@@ -69,6 +72,20 @@ export const gamemakerAnalyzer: Analyzer = {
 
     const tags = ['gamemaker']
     const references: { kind: string; targetPath: string }[] = []
+    const seenMediaRefs = new Set<string>()
+    const gmDir = (() => {
+      const norm = (file.relPath ?? '').replace(/\\/g, '/')
+      const slash = norm.lastIndexOf('/')
+      return slash >= 0 ? norm.slice(0, slash) : ''
+    })()
+    const siblingTargetPath = (rel: string): string => (gmDir ? `${gmDir}/${rel}` : rel)
+    const addMediaRef = (kind: string, rel: string) => {
+      const targetPath = siblingTargetPath(rel)
+      const key = `${kind}\0${targetPath}`
+      if (seenMediaRefs.has(key)) return
+      seenMediaRefs.add(key)
+      references.push({ kind, targetPath })
+    }
     const refsOf = (list: { kind: string; path: string }[], fromRoot = false) => {
       for (const r of list) {
         const targetPath = fromRoot ? gmResolveFromProjectRoot(file.relPath, r.path) : gmResolveProjectPath(file.relPath, r.path)
@@ -97,6 +114,7 @@ export const gamemakerAnalyzer: Analyzer = {
           let id: string | number | null = null
           let fromLayer = false
           if (isSafeSegment(n) && windowsNameIssues(ref).length === 0) {
+            addMediaRef('sprite-frame', ref)
             id = await resolveSafeSibling(access, file.id, ref)
             if (id === null && preferredLayers.length > 0) {
               for (const layer of preferredLayers) {
@@ -105,6 +123,7 @@ export const gamemakerAnalyzer: Analyzer = {
                 if (lid !== null) {
                   id = lid
                   fromLayer = true
+                  addMediaRef('sprite-layer-frame', layerRef)
                   break
                 }
               }
@@ -129,8 +148,12 @@ export const gamemakerAnalyzer: Analyzer = {
               const frames: (string | number | null)[] = []
               for (const n of listedFrames) {
                 signal?.throwIfAborted()
-                const lid = isSafeSegment(n) ? await resolveSafeSibling(access, file.id, `layers/${n}/${layer.name}.png`) : null
-                if (lid !== null) anyLayerFound = true
+                const layerRef = `layers/${n}/${layer.name}.png`
+                const lid = isSafeSegment(n) ? await resolveSafeSibling(access, file.id, layerRef) : null
+                if (lid !== null) {
+                  anyLayerFound = true
+                  addMediaRef('sprite-layer-frame', layerRef)
+                }
                 frames.push(lid)
               }
               layerFiles.push({
@@ -243,6 +266,7 @@ export const gamemakerAnalyzer: Analyzer = {
         metadata.soundFile = cap(res.soundFile)
         if (res.soundFile && isSafeSegment(res.soundFile) && !isCodeFile(res.soundFile)) {
           metadata.soundFileRecordId = await resolveSafeSibling(access, file.id, res.soundFile)
+          addMediaRef('sound-file', res.soundFile)
         } else {
           metadata.soundFileRecordId = null
         }
@@ -271,12 +295,17 @@ export const gamemakerAnalyzer: Analyzer = {
         const stem = file.name.replace(/\.yy$/i, '')
         if (stem && isSafeSegment(stem) && !candidates.includes(`${stem}.png`)) candidates.push(`${stem}.png`)
         let atlasId: string | number | null = null
+        let atlasRef: string | null = null
         for (const cand of candidates) {
           if (windowsNameIssues(cand).length === 0) {
             atlasId = await resolveSafeSibling(access, file.id, cand)
-            if (atlasId !== null) break
+            if (atlasId !== null) {
+              atlasRef = cand
+              break
+            }
           }
         }
+        if (atlasRef ?? candidates[0]) addMediaRef('font-atlas', atlasRef ?? candidates[0]!)
         metadata.atlasFileRecordId = atlasId
         tags.push('gm-font')
         break

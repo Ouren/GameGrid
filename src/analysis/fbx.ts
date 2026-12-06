@@ -6,14 +6,20 @@
 import { capText } from '@/engine/limits'
 import { offloadFbxScan } from '@/jobs/offload'
 
-import type { AnalysisResult, Analyzer } from './types'
+import './3dKinds'
+import { resolveRelativeTargetPath } from './3dKinds'
+import { FALLBACK_DIRS } from './obj'
+import type { AnalysisResult, Analyzer, ReferenceOut } from './types'
 
 export const FBX_MAX_BYTES = 400 * 1024 * 1024
 export const FBX_HIGH_POLY_TRIANGLES = 100_000
+const SCHEME = /^[a-z][a-z0-9+.-]+:/i
+const basename = (ref: string) => ref.split(/[\\/]+/).filter(Boolean).pop() ?? ''
 
 export const fbxAnalyzer: Analyzer = {
   id: 'fbx',
-  version: 1,
+  version: 2,
+  exts: ['fbx'],
 
   accepts(file) {
     return (file.ext ?? '').toLowerCase().replace(/^\./, '') === 'fbx'
@@ -28,11 +34,34 @@ export const fbxAnalyzer: Analyzer = {
     const s = await offloadFbxScan(bytes, signal)
     if (signal?.aborted) throw new Error('FBX analysis aborted')
 
+    const rawPaths = (s.texturePaths ?? []).slice(0, 200)
+    const candidates = rawPaths.map((t) => {
+      const clean = t.replace(/\\/g, '/')
+      const base = SCHEME.test(clean) ? '' : basename(clean)
+      return [clean, ...(base ? FALLBACK_DIRS.map((dir) => dir + base) : [])]
+    })
+    const docs = candidates.length ? await access.resolveSiblings(file.id, candidates.flat()) : []
+    const references: ReferenceOut[] = []
+    const seenRefs = new Set<string>()
+    let at = 0
+    rawPaths.forEach((rawRef, i) => {
+      const list = candidates[i]!
+      const mine = docs.slice(at, at + list.length)
+      at += list.length
+      const hitIdx = mine.findIndex((d) => d !== null)
+      const hitDoc = hitIdx >= 0 ? mine[hitIdx]! : null
+      const targetPath = hitDoc?.relPath ?? resolveRelativeTargetPath(file.relPath, hitIdx >= 0 ? list[hitIdx]! : rawRef)
+      if (targetPath && !seenRefs.has(targetPath)) {
+        seenRefs.add(targetPath)
+        references.push({ kind: 'texture', targetPath })
+      }
+    })
+
     const tags = ['fbx']
     if (s.animations > 0) tags.push('animated')
     if (s.skins > 0) tags.push('skinned')
     if (s.blendShapeChannels > 0) tags.push('morph-targets')
-    if (s.textures > 0) tags.push('textured')
+    if (s.textures > 0 || references.length > 0) tags.push('textured')
     if (s.triangles > FBX_HIGH_POLY_TRIANGLES) tags.push('high-poly')
 
     return {
@@ -56,6 +85,7 @@ export const fbxAnalyzer: Analyzer = {
         upAxis: s.upAxis,
         parser: 'gamegrid-fbx-scan',
       },
+      references,
     }
   },
 }

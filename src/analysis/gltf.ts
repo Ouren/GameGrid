@@ -9,7 +9,10 @@
 
 import { glbImportClipNames, MAX_IMPORT_BYTES } from '@/engine/godot/glbImport'
 
+import './3dKinds'
+import { resolveRelativeTargetPath } from './3dKinds'
 import { rigIndex } from './gltfRig'
+import type { ReferenceOut } from './types'
 
 // Structural stand-ins for the contract's FileDoc / FileAccess / Analyzer (src/analysis/types.ts and
 // src/storage/fileAccess.ts). They are written to be assignable to those types.
@@ -17,14 +20,16 @@ export interface GltfFileDoc {
   id: string | number
   ext?: string | null
   name?: string | null
+  relPath?: string | null
 }
 export interface GltfFileAccess {
   readBytes(fileRecordId: string | number, maxBytes?: number): Promise<Uint8Array>
-  resolveSibling(fileRecordId: string | number, ref: string): Promise<{ id: string | number } | null>
+  resolveSibling(fileRecordId: string | number, ref: string): Promise<{ id: string | number; relPath?: string } | null>
 }
 export interface GltfAnalysisResult {
   tags: string[]
   metadata: Record<string, unknown>
+  references?: ReferenceOut[]
 }
 
 export const MAX_FILE_BYTES = 512 * 1024 * 1024
@@ -145,7 +150,9 @@ function safeName(v: unknown): string | null {
 export const gltfAnalyzer = {
   id: 'gltf',
   // 2: the skeleton and clip index (`rig`), for matching a model with animation files.
-  version: 2,
+  // 3: external buffer and texture reference emission.
+  version: 3,
+  exts: ['glb', 'gltf'] as const,
 
   accepts(file: GltfFileDoc): boolean {
     const ext = (file.ext ?? '').toLowerCase().replace(/^\./, '')
@@ -177,6 +184,15 @@ export const gltfAnalyzer = {
     // Buffers: resolve every one and check it is at least as long as declared.
     const buffers = arr(json.buffers)
     const bufferData: (Uint8Array | null)[] = []
+    const references: ReferenceOut[] = []
+    const seenRefKeys = new Set<string>()
+    const addRef = (kind: string, targetPath: string | null) => {
+      if (!targetPath) return
+      const key = `${kind}\0${targetPath}`
+      if (seenRefKeys.has(key)) return
+      seenRefKeys.add(key)
+      references.push({ kind, targetPath })
+    }
     for (let i = 0; i < buffers.length; i++) {
       aborted()
       const b = buffers[i]
@@ -192,6 +208,7 @@ export const gltfAnalyzer = {
           checkRef(b.uri)
           const doc = await access.resolveSibling(file.id, b.uri)
           if (!doc) fail(`buffers[${i}] refers to a file that is not in the index: ${b.uri.slice(0, 60)}`)
+          addRef('buffer', doc.relPath ?? resolveRelativeTargetPath(file.relPath, b.uri))
           data = await access.readBytes(doc.id, Math.min(MAX_FILE_BYTES, Math.max(budget, 0)))
           take(data.byteLength)
         }
@@ -215,6 +232,7 @@ export const gltfAnalyzer = {
       }
       checkRef(img.uri)
       const doc = await access.resolveSibling(file.id, img.uri)
+      addRef('texture', doc?.relPath ?? resolveRelativeTargetPath(file.relPath, img.uri))
       if (!doc && missingImages.length < MAX_NAMES) missingImages.push(img.uri.slice(0, MAX_NAME_LENGTH))
     }
 
@@ -341,6 +359,6 @@ export const gltfAnalyzer = {
     if (morphTargets > 0) tags.push('morph-targets')
     if (arr(json.textures).length > 0) tags.push('textured')
     if (triangles > HIGH_POLY_TRIANGLES) tags.push('high-poly')
-    return { tags, metadata }
+    return { tags, metadata, references }
   },
 }
