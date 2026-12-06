@@ -55,7 +55,7 @@ export function OverviewRefresh({ seen, audits }: { seen: string; audits?: { pro
   }, [router])
 
   useEffect(() => {
-    const first = setTimeout(() => void check(), 0)
+    const first = setTimeout(() => void check(), 350)
     const t = setInterval(() => void check(), POLL_MS)
     return () => {
       clearTimeout(first)

@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
+import { checkRequestGuard } from '@/lib/requestGuard'
+
 /**
  * Request guard in front of every route, Payload's own /api REST included (GraphQL is switched off).
  *
@@ -11,31 +13,15 @@ import { NextResponse, type NextRequest } from 'next/server'
  *    The app's own pages send it; main-process callers set it explicitly. Our own non-/api routes
  *    already call assertSameOrigin (src/runtime/http.ts).
  */
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
-const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
-
-function hostname(hostHeader: string): string {
-  if (hostHeader.startsWith('[')) return hostHeader.slice(0, hostHeader.indexOf(']') + 1).toLowerCase()
-  return hostHeader.split(':')[0].toLowerCase()
-}
-
-const refuse = (error: string) => NextResponse.json({ error }, { status: 403, headers: { 'cache-control': 'no-store' } })
-
 export function proxy(req: NextRequest) {
-  const host = req.headers.get('host') ?? ''
-  if (!LOOPBACK.has(hostname(host))) return refuse('host not allowed')
-
-  if (!SAFE.has(req.method) && req.nextUrl.pathname.startsWith('/api')) {
-    const origin = req.headers.get('origin')
-    let ok = false
-    if (origin) {
-      try {
-        ok = new URL(origin).host === host
-      } catch {
-        ok = false
-      }
-    }
-    if (!ok) return refuse('cross-origin request refused')
+  const refused = checkRequestGuard(
+    req.method,
+    req.nextUrl.pathname,
+    req.headers.get('host') ?? '',
+    req.headers.get('origin'),
+  )
+  if (refused) {
+    return NextResponse.json({ error: refused.error }, { status: refused.status, headers: { 'cache-control': 'no-store' } })
   }
   return NextResponse.next()
 }

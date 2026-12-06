@@ -1,16 +1,18 @@
 'use client'
 
-import { Button, Drawer, Text, Tooltip } from '@mantine/core'
+import { Button, Text, Tooltip } from '@mantine/core'
 import { useMediaQuery, useReducedMotion } from '@mantine/hooks'
+import dynamic from 'next/dynamic'
 import { usePathname } from 'next/navigation'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Group as PanelGroup, Panel, Separator, useGroupRef, usePanelRef } from 'react-resizable-panels'
 
+import { LAYOUT_BOUNDS, type LayoutRegion } from '@/prefs/constants'
 import { registerFlush } from '@/prefs/flushRegistry'
 import { usePrefs } from '@/prefs/PrefsProvider'
-import { LAYOUT_BOUNDS } from '@/prefs/schema'
-import type { LayoutRegion } from '@/prefs/schema'
+
+const SplitPaneDrawer = dynamic(() => import('./SplitPaneDrawer').then((m) => m.SplitPaneDrawer), { ssr: false })
 
 import { openModalCount, useModalPause } from './runtimeActivity'
 
@@ -325,25 +327,7 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
         </PanelGroup>
       </div>
       {narrow ? (
-        <Drawer
-          opened={drawer}
-          onClose={() => setDrawer(false)}
-          position={side}
-          size="min(86vw, 380px)"
-          title={label}
-          trapFocus
-          returnFocus
-          closeOnEscape
-          // Mantine's scroll lock follows the React tree, not the DOM: with the side content portalled in, it would
-          // cancel every wheel turn and swipe over it. The app shell is a fixed-height layout, so no lock is needed.
-          lockScroll={false}
-          transitionProps={{ duration: reduce ? 0 : 200 }}
-          overlayProps={{ backgroundOpacity: 0.35 }}
-          data-testid={`drawer-${region}`}
-          closeButtonProps={{ 'aria-label': `Close ${label}` }}
-        >
-          <div ref={slot} />
-        </Drawer>
+        <SplitPaneDrawer opened={drawer} onClose={() => setDrawer(false)} side={side} label={label} reduce={reduce} region={region} slot={slot} />
       ) : null}
       {host ? createPortal(sideChildren, host) : null}
     </div>

@@ -2,7 +2,7 @@
  * Stored naming results as the facts the filters and highlights read. A file with no entry is
  * not covered. Kept apart from pass.ts so that reading them pulls in no jobs or storage.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { pagedRows, rowReader } from '../lib/pagedRows'

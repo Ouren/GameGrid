@@ -4,7 +4,7 @@ import { usePathname } from 'next/navigation'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
-import { MAX_COLUMNS_PER_KEY, MAX_COLUMN_KEYS, MAX_COLUMN_KEY_LENGTH } from '@/prefs/schema'
+import { MAX_COLUMNS_PER_KEY, MAX_COLUMN_KEYS, MAX_COLUMN_KEY_LENGTH } from '@/prefs/constants'
 
 /**
  * Every data table in the app gets draggable column edges, without each table knowing about it.

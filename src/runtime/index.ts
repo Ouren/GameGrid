@@ -4,10 +4,9 @@
  * (Electron sets it; tests don't). Nothing here may crash the server: every failure is caught,
  * logged by name only (no paths, no OS text), and shown as a source state.
  */
-import type { CollectionAfterChangeHook, CollectionAfterDeleteHook, Payload } from 'payload'
+import type { Payload } from 'payload'
 
 import { defaultAnalyzers } from '../analysis'
-import { scheduleProjectMove } from '../audits/projectMove'
 import type { Analyzer } from '../analysis/types'
 import { debugLog } from './logs'
 import { syncSourceDoc } from '../git'
@@ -171,30 +170,15 @@ function scheduleSourceChange(rt: Runtime, id: string | number): void {
     .catch((e) => log('applying a folder source change', e))
 }
 
+/** Schedules applying a folder source change on the active runtime (no-op if runtime is not started). */
+export function scheduleSourceChangeById(id: string | number): void {
+  const rt = getRuntime()
+  if (rt) scheduleSourceChange(rt, id)
+}
+
 /** Resolves once every folder-source change saved so far has been applied. For tests and shutdown. */
 export async function sourceChangesSettled(): Promise<void> {
   await getRuntime()?.sourceChanges
 }
 
-/** Attach to the folder-sources collection. They act on the running runtime and do nothing when there is none. */
-export const folderSourceHooks: { afterChange: CollectionAfterChangeHook; afterDelete: CollectionAfterDeleteHook } = {
-  afterChange: async ({ doc, previousDoc, operation, req }) => {
-    if (operation === 'update') {
-      const projectOf = (v: unknown): string | null => {
-        const id = v && typeof v === 'object' ? (v as { id?: string | number }).id : v
-        return id === undefined || id === null || id === '' ? null : String(id)
-      }
-      const [before, after] = [projectOf(previousDoc?.project), projectOf(doc.project)]
-      // Applies with or without a running runtime.
-      if (before !== after) scheduleProjectMove(req.payload, doc.id, [before, after].filter((p) => p !== null))
-    }
-    const rt = getRuntime()
-    if (rt) scheduleSourceChange(rt, doc.id)
-    return doc
-  },
-  afterDelete: async ({ doc }) => {
-    const rt = getRuntime()
-    if (rt) scheduleSourceChange(rt, doc.id)
-    return doc
-  },
-}
+export { folderSourceHooks } from './folderSourceHooks'

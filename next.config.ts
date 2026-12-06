@@ -15,12 +15,21 @@ const nextConfig: NextConfig = {
   // Only the gate sets this, for its own build, after its tsc passed on the same files (scripts/gate.mjs). Every other build,
   // release and installer ones included, keeps Next's type check.
   typescript: { ignoreBuildErrors: process.env.GG_GATE_TYPECHECKED === '1' },
+  experimental: {
+    // Loading all 94 routes/chunks eagerly at server boot stalls first launch (/health and /).
+    preloadEntriesOnStart: false,
+    // Inline critical CSS into <head> so Chromium paints FCP immediately on HTML arrival without
+    // queuing stylesheet fetches behind SVG preloads on HTTP/1.1.
+    inlineCss: true,
+    // Avoid loading unused Mantine barrel exports in SSR and client chunks.
+    optimizePackageImports: ['@mantine/core', '@mantine/hooks'],
+  },
   // Payload needs a real Node server; Electron runs the standalone server.js in a utilityProcess.
   output: 'standalone',
   outputFileTracingRoot: path.resolve(dirname),
   // exifr asks for fs and zlib with require(name). Bundled, that always fails, and it printed "Couldn't load fs" and
   // "Couldn't load zlib" into the app log; loaded from node_modules it gets both.
-  serverExternalPackages: ['@libsql/client', 'libsql', 'exifr'],
+  serverExternalPackages: ['@libsql/client/sqlite3', 'libsql', 'exifr'],
   // Packages' own test files must not ship. pino's thread-stream publishes tests that require
   // why-is-node-running -> stackback (a dev-only tool with no license file), which the tracer follows.
   // The tracer keeps sharp's .node file but drops the libvips DLL/dylib/so next to it, so
@@ -30,8 +39,31 @@ const nextConfig: NextConfig = {
   },
   // Build and test output must never be traced either: the cache store resolves a runtime folder,
   // which makes the tracer pull in the project root, and release/ holds whole packaged apps.
+  // Merged with withPayload's drizzle-kit exclusions.
   outputFileTracingExcludes: {
     '*': [
+      'node_modules/**/test/**',
+      'node_modules/**/tests/**',
+      'node_modules/why-is-node-running/**',
+      'node_modules/stackback/**',
+      'release/**',
+      'dist-electron/**',
+      'test-results/**',
+      'playwright-report/**',
+      '.git/**',
+      'docs/**',
+      'tests/**',
+      'electron/**',
+      'scripts/**',
+      'src/**',
+      '*.config.{ts,mts,mjs,js}',
+      'tsconfig*.json',
+      'tsconfig.tsbuildinfo',
+      'vitest.setup.ts',
+      'package-lock.json',
+      'vendor/**/test/**',
+    ],
+    '**/*': [
       'node_modules/**/test/**',
       'node_modules/**/tests/**',
       'node_modules/why-is-node-running/**',
@@ -60,12 +92,39 @@ const nextConfig: NextConfig = {
       '.js': ['.ts', '.tsx', '.js', '.jsx'],
       '.mjs': ['.mts', '.mjs'],
     }
+    webpackConfig.resolve.alias = {
+      ...(webpackConfig.resolve.alias ?? {}),
+      'pino': path.resolve(dirname, 'src/lib/noopPino.ts'),
+      'pino-pretty': path.resolve(dirname, 'src/lib/noopPinoPretty.ts'),
+      '@libsql/client': '@libsql/client/sqlite3',
+    }
 
     return webpackConfig
   },
   turbopack: {
     root: path.resolve(dirname),
+    resolveAlias: {
+      'pino': './src/lib/noopPino.ts',
+      'pino-pretty': './src/lib/noopPinoPretty.ts',
+      '@libsql/client': '@libsql/client/sqlite3',
+    },
   },
 }
 
-export default withPayload(nextConfig, { devBundleServerPackages: false })
+const payloadConfig = withPayload(nextConfig, { devBundleServerPackages: false })
+if (Array.isArray(payloadConfig.serverExternalPackages)) {
+  payloadConfig.serverExternalPackages = payloadConfig.serverExternalPackages.filter((pkg) => pkg !== 'pino')
+}
+const origHeaders = payloadConfig.headers
+payloadConfig.headers = async () => {
+  const rules = origHeaders ? await origHeaders() : []
+  // withPayload adds Critical-CH on /:path*; scope it to /admin/:path* so Chromium never restarts
+  // the initial GET / navigation against GameGrid's per-launch random localhost port.
+  return rules.map((r) =>
+    r.source === '/:path*' && Array.isArray(r.headers) && r.headers.some((h) => h.key === 'Critical-CH')
+      ? { ...r, source: '/admin/:path*' }
+      : r,
+  )
+}
+
+export default payloadConfig

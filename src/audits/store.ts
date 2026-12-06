@@ -4,7 +4,7 @@
  * whole document: saving a run with 10,000 findings and 50,000 keys blocked every request for over
  * a second. Server only.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { pause, rowReader } from '../lib/pagedRows'

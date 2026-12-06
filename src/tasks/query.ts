@@ -5,8 +5,7 @@
  * ids, sort keys and small group columns of the matches come back, never 20k full rows. Results must equal the reference
  * evaluator in taskFilter.ts (tests compare them on a random corpus). Server only.
  */
-import { sql } from '@payloadcms/db-sqlite'
-import type { SQL } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { pause, rowReader } from '../lib/pagedRows'

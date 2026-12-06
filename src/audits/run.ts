@@ -2,7 +2,7 @@
  * Runs audits as background jobs and reads their results (docs/contracts/naming-and-audits.md §6).
  * A finding is the same one from run to run when its audit, code, source and path match.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import { createHash } from 'node:crypto'
 import type { Payload } from 'payload'
 
@@ -13,7 +13,7 @@ import { engineHiddenIds } from '../model/engineFiles'
 import { mappingsSchema } from '../model/folderSources'
 import { findProject, projectSources } from '../naming/active'
 import { debugLog } from '../runtime/logs'
-import { currentOs } from '../storage'
+import { currentOs } from '../storage/paths'
 import { AUDITS, findAudit } from './registry'
 import { deleteRuns, readRunList, RUN_META, saveResult, setRunsStale } from './store'
 import type { AuditContext, AuditFile, AuditListEntry, AuditSource, Counts, Finding, FindingState, RunFinding, RunPage, RunStatus, RunSummary } from './types'

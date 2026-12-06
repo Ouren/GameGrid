@@ -4,7 +4,7 @@
  * linked issue (`#n`, `owner/repo#n`, its URL), and polled PRs whose title or body mentions it.
  * Closing keywords are reported as "will close"; GameGrid never changes status itself. Server only.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { Payload } from 'payload'
 

@@ -5,7 +5,7 @@
  * assets, versions (including thumbnails), and tasks, resets cached file mounts, and NEVER touches
  * anything on disk. Server only.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { projectMovesSettled } from '../audits/projectMove'

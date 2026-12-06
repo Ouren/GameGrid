@@ -1,8 +1,7 @@
 import type { Client as LibsqlClient } from '@libsql/client'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
-import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import path from 'path'
-import { buildConfig, type CollectionConfig, type Migration } from 'payload'
+import { buildConfig, type CollectionConfig } from 'payload'
 import { fileURLToPath } from 'url'
 
 import { FileEvents } from './collections/FileEvents'
@@ -12,31 +11,28 @@ import { FileMetadata } from './collections/FileMetadata'
 import { Files } from './collections/Files'
 import { GitCommits, GitRepos } from './collections/Git'
 import { modelCollections } from './collections/Model'
+import { cancelDeferredAutoStart, scheduleDeferredAutoStart } from './desktop/bootSignals'
 import { createIpcBroker, hasDesktopParent, parentPort } from './desktop/ipcBroker'
 import { listenForShutdown } from './desktop/shutdown'
-import { startGithubPolling } from './github'
-import { closeWorkers } from './jobs/offload'
-import { closeMarkdownWorker } from './tasks/markdownBody'
-import { startTaskSync } from './tasks/sync/start'
-import { folderSourceHooks, startRuntime, stopRuntime } from './runtime'
+import { folderSourceHooks } from './runtime/folderSourceHooks'
 import { Profiles } from './collections/Profiles'
 import { Projects } from './collections/Projects'
 import { reviewCollections } from './collections/Review'
+import { ensureMigrated } from './lib/fastMigrate'
 import { recoverFailedStatements } from './lib/recoveringClient'
 import { reportFailedCommits, singleWriter, writerReady } from './lib/singleWriter'
+import { SQLITE_BUSY_TIMEOUT_MS } from './lib/sqliteConstants'
 import { singleWriterEnabled, startWriter } from './lib/writerMode'
 import { keepBusyTimeout } from './lib/sqliteBusyTimeout'
 import { auditCollections } from './audits/collections'
 import { taskCollections } from './collections/TaskCollections'
 import { taskSyncCascades } from './collections/TaskSync'
-import { migrations } from './migrations'
 import { Users } from './collections/Users'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
-/** busy_timeout in ms. The adapter's default is 0, which fails at once on a locked DB. */
-export const SQLITE_BUSY_TIMEOUT_MS = 5000
+export { SQLITE_BUSY_TIMEOUT_MS }
 
 /** Adding, editing or removing a folder source updates the running indexers without a restart. */
 function withRuntimeHooks(c: CollectionConfig): CollectionConfig {
@@ -61,10 +57,20 @@ export default buildConfig({
     // route answer 400 before it gets there, and admin pages stop linking to it. The build checks this line.
     meta: { defaultOGImageType: 'off' },
   },
+  // Payload's REST_GET pushes /og onto its route-local config copy on first request; declare the
+  // disabled stub here so /api/og consistently returns 400 regardless of which route initialized
+  // Payload first, without ever loading next/og.
+  endpoints: [
+    {
+      path: '/og',
+      method: 'get',
+      handler: () => Response.json({ error: 'Open Graph images are disabled' }, { status: 400 }),
+    },
+  ],
   collections: [Users, Projects, Files, FileEvents, FileMetadata, ClipLinks, FileReferences, FileKeys, Profiles, GitRepos, GitCommits, ...reviewCollections, ...auditCollections, ...taskCollections, ...modelCollections.map(withRuntimeHooks)],
   // Nothing in the app uses GraphQL, and it would be a second, open way to every collection.
   graphQL: { disable: true },
-  editor: lexicalEditor(),
+  telemetry: false,
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
   db: sqliteAdapter({
@@ -102,22 +108,35 @@ export default buildConfig({
     if (hasDesktopParent()) {
       listenForShutdown(parentPort()!, client, {
         cleanup: async () => {
+          cancelDeferredAutoStart()
+          const [{ stopRuntime }, { closeWorkers }, { closeMarkdownWorker }] = await Promise.all([
+            import('./runtime'),
+            import('./jobs/offload'),
+            import('./tasks/markdownBody'),
+          ])
           await stopRuntime().catch(() => undefined)
           await Promise.all([closeWorkers().catch(() => undefined), closeMarkdownWorker().catch(() => undefined)])
         },
       })
     }
-    // Payload types migrate() args as unknown; the generated migrations take typed args, so cast.
-    await payload.db.migrate({ migrations: migrations as unknown as Migration[] })
+    await ensureMigrated(payload)
     // Indexing and analysis run only in the desktop app (Electron sets GG_AUTOSTART=1), never in tests.
+    // Defer starting them until right after the first page renders (or <=250 ms fallback) so startup UI paints immediately.
     if (process.env.GG_AUTOSTART === '1') {
-      await startRuntime(payload)
-      // GitHub polling (step 8): the Electron main process holds the tokens and makes the calls.
-      if (hasDesktopParent()) {
-        startGithubPolling(payload, { broker: createIpcBroker() })
-        // Issue sync (T2) reads through the same broker and shares its rate budget.
-        startTaskSync(payload)
-      }
+      scheduleDeferredAutoStart(async () => {
+        const { startRuntime } = await import('./runtime')
+        await startRuntime(payload)
+        // GitHub polling (step 8): the Electron main process holds the tokens and makes the calls.
+        if (hasDesktopParent()) {
+          const [{ startGithubPolling }, { startTaskSync }] = await Promise.all([
+            import('./github'),
+            import('./tasks/sync/start'),
+          ])
+          startGithubPolling(payload, { broker: createIpcBroker() })
+          // Issue sync (T2) reads through the same broker and shares its rate budget.
+          startTaskSync(payload)
+        }
+      })
     }
   },
 })

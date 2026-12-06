@@ -6,7 +6,7 @@
  * No engine appears here. Server only; all of it goes through the local API or plain SQL on our own
  * tables, never through the user's folders.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import { NotFound } from 'payload'
 import type { Payload, PayloadRequest, Where } from 'payload'
 

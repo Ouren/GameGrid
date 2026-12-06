@@ -36,8 +36,8 @@ export async function currentProjectId(payload: Payload): Promise<number> {
 
 /** The current project's id and name, for pages that work on one project. */
 export async function currentProject(): Promise<{ id: number; name: string }> {
-  const { getPayload } = await import('payload')
-  const payload = await getPayload({ config: await (await import('@/payload.config')).default })
+  const { getAppPayload } = await import('@/lib/getAppPayload')
+  const payload = await getAppPayload()
   const id = await currentProjectId(payload)
   const doc = await payload.findByID({ collection: 'projects', id, depth: 0, select: { name: true } }).catch(() => null)
   return { id, name: String(doc?.name ?? 'My project') }

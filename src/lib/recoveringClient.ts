@@ -12,7 +12,7 @@
  * nothing already waiting can slip onto the old connection between its failure and its replacement.
  * (The driver is synchronous: this costs no parallelism.)
  */
-import { createClient } from '@libsql/client'
+import { createClient } from '@libsql/client/sqlite3'
 
 import { mayPoison } from './mayPoison.mjs'
 

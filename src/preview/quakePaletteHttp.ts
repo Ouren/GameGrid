@@ -6,7 +6,7 @@
  * folder-source document holds the folders of this machine and never goes out, and neither does the
  * message of an error, which may hold a path.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { PALETTE_LMP_BYTES } from '@/engine/quake/palette'

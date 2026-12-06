@@ -48,7 +48,7 @@ export function ProfileGate({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    const t = setTimeout(() => void load().then(setState), 0)
+    const t = setTimeout(() => void load().then(setState), 120)
     return () => clearTimeout(t)
   }, [])
 
@@ -122,8 +122,12 @@ export function ProfileFoot() {
   const [name, setName] = useState<string | null>(null)
   useEffect(() => {
     const read = () => void loadProfiles().then((st) => setName(st?.current?.name ?? null))
-    read()
-    return onProfileChange(read)
+    const t = setTimeout(read, 120)
+    const off = onProfileChange(read)
+    return () => {
+      clearTimeout(t)
+      off()
+    }
   }, [])
   if (!name) return null
   return (

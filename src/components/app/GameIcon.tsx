@@ -62,6 +62,6 @@ export type GameIconName = keyof typeof ICONS
 export function GameIcon({ name, size = 20 }: { name: GameIconName; size?: number }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a small bundled static icon
-    <img src={ICONS[name].src} alt="" aria-hidden="true" width={size} height={size} data-icon={name} className="gg-icon" style={{ width: size, height: size, flex: `0 0 ${size}px` }} />
+    <img src={ICONS[name].src} alt="" aria-hidden="true" width={size} height={size} decoding="async" fetchPriority="low" data-icon={name} className="gg-icon" style={{ width: size, height: size, flex: `0 0 ${size}px` }} />
   )
 }

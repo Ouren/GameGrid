@@ -13,8 +13,10 @@ import type { GitHubWriterLike, WriteOutcome, WriteRequest, WriteState } from '.
 import { fetchAvatar } from './githubAvatar'
 import { WRITE_CALL_TIMEOUT_MS } from './githubWriteLimits'
 import type { GithubWriter } from './githubWrites'
+import { BROKER_CHANNEL, isBrokerMessage } from './ipcBrokerGuard'
 
-export const CHANNEL = 'gamegrid'
+export const CHANNEL = BROKER_CHANNEL
+export { isBrokerMessage }
 
 const OPS = {
   'github.isConfigured': (b: GitHubBroker) => b.isConfigured(),
@@ -61,11 +63,6 @@ export interface BrokerMessage {
 }
 export type BrokerReply = { channel: typeof CHANNEL; id: number } & ({ ok: true; result: unknown } | { ok: false; kind: GitHubErrorKind })
 
-export const isBrokerMessage = (m: unknown): m is BrokerMessage => {
-  const v = m as Partial<BrokerMessage> | null
-  return !!v && v.channel === CHANNEL && typeof v.id === 'number' && typeof v.op === 'string' && Object.hasOwn(OPS, v.op)
-}
-
 /** Main-process side. Never throws, and a failure is only a kind. `running` holds the calls that can be abandoned. */
 export async function handleBrokerMessage(broker: GitHubBroker, msg: BrokerMessage, writer?: GithubWriter, running: Map<number, AbortController> = new Map()): Promise<BrokerReply> {
   const base = { channel: CHANNEL, id: msg.id } as const
@@ -86,7 +83,26 @@ export interface ParentPort {
   on(event: 'message', listener: (e: { data: unknown }) => void): void
 }
 
-export const parentPort = (): ParentPort | undefined => (process as unknown as { parentPort?: ParentPort }).parentPort
+let nodeIpcPort: ParentPort | undefined
+
+export const parentPort = (): ParentPort | undefined => {
+  const up = (process as unknown as { parentPort?: ParentPort }).parentPort
+  if (up) return up
+  if (typeof process.send === 'function') {
+    if (!nodeIpcPort) {
+      nodeIpcPort = {
+        postMessage: (message: unknown) => {
+          process.send?.(message)
+        },
+        on: (_event: 'message', listener: (e: { data: unknown }) => void) => {
+          process.on('message', (data: unknown) => listener({ data }))
+        },
+      }
+    }
+    return nodeIpcPort
+  }
+  return undefined
+}
 
 export const hasDesktopParent = (): boolean => Boolean(parentPort())
 

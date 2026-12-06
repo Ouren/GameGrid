@@ -100,8 +100,11 @@ describe('what the wrapper relies on', () => {
 
   it('is installed before the migrations run', () => {
     const config = fs.readFileSync(path.resolve(__dirname, '../../src/payload.config.ts'), 'utf8')
+    const fastMigrate = fs.readFileSync(path.resolve(__dirname, '../../src/lib/fastMigrate.ts'), 'utf8')
     const installed = config.indexOf('reportFailedCommits(payload.db)')
+    const migrated = config.indexOf('ensureMigrated(payload)')
     expect(installed).toBeGreaterThan(0)
-    expect(installed).toBeLessThan(config.indexOf('payload.db.migrate('))
+    expect(migrated).toBeGreaterThan(installed)
+    expect(fastMigrate).toContain('payload.db.migrate(')
   })
 })

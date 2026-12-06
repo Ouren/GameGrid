@@ -6,10 +6,9 @@
  * versions list all read it.
  */
 import { revalidatePath } from 'next/cache'
-import { getPayload } from 'payload'
+import type { Payload } from 'payload'
 
-import config from '@/payload.config'
-import { parsePrefs } from '@/prefs/schema'
+import { getAppPayload } from '@/lib/getAppPayload'
 
 import { cannotDeleteText } from './projectView'
 import type { ProjectCounts } from './projectView'
@@ -18,17 +17,18 @@ import { currentProfileId, currentProjectId } from './serverHelpers'
 export type ProjectResult = { ok: true; id: number } | { ok: false; error: string }
 
 export async function listProjects(): Promise<{ projects: { id: number; name: string }[]; current: number }> {
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const current = await currentProjectId(payload)
   const res = await payload.find({ collection: 'projects', sort: 'name', limit: 200, depth: 0, select: { name: true } })
   return { projects: res.docs.map((p) => ({ id: Number(p.id), name: String(p.name) })), current }
 }
 
-async function remember(payload: Awaited<ReturnType<typeof getPayload>>, projectId: number): Promise<boolean> {
+async function remember(payload: Payload, projectId: number): Promise<boolean> {
   const profileId = await currentProfileId(payload)
   if (profileId === null) return false
   const profile = await payload.findByID({ collection: 'profiles', id: profileId, depth: 0 }).catch(() => null)
   if (!profile) return false
+  const { parsePrefs } = await import('@/prefs/schema')
   const next = { ...parsePrefs(profile.preferences), currentProject: projectId }
   await payload.update({ collection: 'profiles', id: profileId, data: { preferences: next as never }, depth: 0 })
   return true
@@ -37,7 +37,7 @@ async function remember(payload: Awaited<ReturnType<typeof getPayload>>, project
 export async function selectProject(id: number): Promise<ProjectResult> {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) return { ok: false, error: 'That project does not exist.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const found = await payload.findByID({ collection: 'projects', id, depth: 0, select: { name: true } }).catch(() => null)
     if (!found) return { ok: false, error: 'That project does not exist.' }
     if (!(await remember(payload, id))) return { ok: false, error: 'Could not remember the choice for this profile.' }
@@ -53,7 +53,7 @@ export async function createProject(name: string): Promise<ProjectResult> {
   if (!n) return { ok: false, error: 'Give the project a name.' }
   if (n.length > 100) return { ok: false, error: 'Use at most 100 characters for the name.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const dup = await payload.count({ collection: 'projects', where: { name: { equals: n } } })
     if (dup.totalDocs > 0) return { ok: false, error: 'A project with that name already exists.' }
     const created = await payload.create({ collection: 'projects', data: { name: n }, depth: 0 })
@@ -67,7 +67,7 @@ export async function createProject(name: string): Promise<ProjectResult> {
 
 /** Every project with what belongs to it, for Settings > Local projects. */
 export async function projectOverview(): Promise<{ projects: { id: number; name: string; counts: ProjectCounts }[]; current: number }> {
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const current = await currentProjectId(payload)
   const res = await payload.find({ collection: 'projects', sort: 'name', limit: 200, depth: 0, select: { name: true } })
   const countOf = async (collection: 'assets' | 'folder-sources' | 'tasks' | 'milestones' | 'task-labels' | 'task-connections' | 'tags', id: number) =>
@@ -96,7 +96,7 @@ export async function renameProject(id: number, name: string): Promise<ProjectRe
   if (!n) return { ok: false, error: 'Give the project a name.' }
   if (n.length > 100) return { ok: false, error: 'Use at most 100 characters for the name.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const dup = await payload.count({ collection: 'projects', where: { and: [{ name: { equals: n } }, { id: { not_equals: id } }] } })
     if (dup.totalDocs > 0) return { ok: false, error: 'A project with that name already exists.' }
     await payload.update({ collection: 'projects', id, data: { name: n }, depth: 0 })
@@ -114,7 +114,7 @@ export async function renameProject(id: number, name: string): Promise<ProjectRe
 export async function deleteProject(id: number): Promise<ProjectResult> {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) return { ok: false, error: 'That project does not exist.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const all = await payload.find({ collection: 'projects', sort: 'name', limit: 200, depth: 0, select: { name: true } })
     if (!all.docs.some((p) => Number(p.id) === id)) return { ok: false, error: 'That project does not exist.' }
     if (all.docs.length < 2) return { ok: false, error: 'The last project cannot be deleted.' }

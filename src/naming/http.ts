@@ -2,7 +2,7 @@
  * The naming routes (docs/contracts/naming-and-audits.md §5). The files under
  * src/app/(frontend)/naming are thin wrappers around these. Server only.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { pagedRows, pause } from '../lib/pagedRows'

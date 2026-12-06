@@ -2,7 +2,7 @@
  * What local task tracking adds beside `tasks` (docs/contracts/tasks-t1.md §1): a project's
  * milestones and labels, and the change log. The rules about them live in src/tasks.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import type { CollectionBeforeChangeHook, CollectionBeforeValidateHook, CollectionConfig, Field } from 'payload'
 import { ValidationError } from 'payload'
 

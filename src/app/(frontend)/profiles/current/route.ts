@@ -1,6 +1,4 @@
-import { getPayload } from 'payload'
-
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { getCurrentProfile, listProfiles, profileCookie } from '@/profiles'
 import { assertSameOrigin } from '@/runtime/http'
 
@@ -10,7 +8,7 @@ const headers = (extra: Record<string, string> = {}) => ({ 'Cache-Control': 'no-
 
 /** GET /profiles/current -> { profile, profiles: [{ id, name, color }] }. Also pins the cookie. */
 export async function GET(req: Request) {
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const profile = await getCurrentProfile(req, payload)
   const profiles = (await listProfiles(payload)).map((p) => ({ id: p.id, name: p.name, color: p.color }))
   return Response.json({ profile, profiles }, { headers: headers({ 'Set-Cookie': profileCookie(profile.id) }) })
@@ -30,7 +28,7 @@ export async function POST(req: Request) {
   if ((typeof id !== 'number' && typeof id !== 'string') || !/^\d{1,15}$/.test(String(id))) {
     return Response.json({ error: 'a profile id is required' }, { status: 400, headers: headers() })
   }
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   try {
     const profile = await payload.findByID({ collection: 'profiles', id: String(id), depth: 0 })
     if (profile.deletedAt) throw new Error('deleted')

@@ -5,27 +5,26 @@
  * Smoke mode (GG_SMOKE_OUT=<file>): no window; does a Payload write/read round trip over HTTP,
  * writes the result as JSON to that file, and quits. Used by scripts/smoke-packaged.mjs.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, screen, shell, utilityProcess, type Rectangle, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, screen, shell, type Rectangle } from 'electron'
+import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 
-import { createAccountStore } from '../src/desktop/githubAccountStore'
 import { ISSUE_FIELD_WRITES_ENV, issueFieldWritesOn } from '../src/desktop/fieldWrites'
-import { createGithubBroker, type MainGithubBroker } from '../src/desktop/githubBroker'
+import type { MainGithubBroker } from '../src/desktop/githubBroker'
 import type { GithubWriter } from '../src/desktop/githubWrites'
 import { createInputRecency } from '../src/desktop/inputRecency'
-import { createClientIdSetting } from '../src/desktop/githubClientId'
-import { decideMockBase } from '../src/desktop/githubMockBase'
-import { handleBrokerMessage, isBrokerMessage } from '../src/desktop/ipcBroker'
-import { SERVER_STOP_MS } from '../src/desktop/lifecycle'
+import type { BrokerMessage } from '../src/desktop/ipcBroker'
+import { isBrokerMessage } from '../src/desktop/ipcBrokerGuard'
+import { isServerListeningMessage, SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
-import { createGithubWriting } from './githubWriting'
+import type * as GithubBridgeModule from './githubBridge'
 import { isOpenable } from './openable'
 import { isAppOrigin, mayArmSend } from './origin'
 import { plainText } from './plainLog'
-import { stopServer } from './shutdown'
+import { stopServer, type StoppableServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
@@ -34,9 +33,13 @@ const smokeOut = process.env.GG_SMOKE_OUT
 
 if (process.env.GG_USER_DATA) app.setPath('userData', path.resolve(process.env.GG_USER_DATA))
 
-let server: UtilityProcess | null = null
+let server: StoppableServer | null = null
 /** Resolves with the exit code when the current server process ends. */
 let serverExited: Promise<number> = new Promise(() => undefined)
+/** Resolves when standalone server.js notifies via IPC that its HTTP server is listening. */
+let serverListeningIpc: Promise<void> = new Promise(() => undefined)
+/** Pre-reserved localhost port started before app.whenReady() completes. */
+let earlyPort: Promise<number> | null = null
 const serverLogFile = () => path.join(app.getPath('userData'), 'logs', 'server.log')
 /** Written at once: used while quitting, when a stream would not be flushed in time. */
 function noteInServerLog(line: string): void {
@@ -60,28 +63,22 @@ const MAIN_TOKEN = crypto.randomBytes(32).toString('hex')
  * The server asks over IPC and gets answers, never a token.
  */
 let github: MainGithubBroker | null = null
-function githubBroker(): MainGithubBroker {
-  const userData = app.getPath('userData')
-  if (github) return github
-  const real = (p: string) => {
-    try {
-      return fs.realpathSync.native(p)
-    } catch {
-      return path.resolve(p)
-    }
+let bridgeMod: typeof GithubBridgeModule | null = null
+function githubBridge(): typeof GithubBridgeModule {
+  if (!bridgeMod) {
+    // Loaded lazily from a sibling bundle so main.cjs avoids eagerly parsing zod/GitHub modules at launch.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    bridgeMod = require(path.join(__dirname, 'github-bridge.cjs')) as typeof GithubBridgeModule
   }
-  const mock = decideMockBase({ env: process.env, userDataDir: real(userData), tempDir: real(app.getPath('temp')) })
-  if (mock.refused) console.warn(`[github] mock base refused: ${mock.refused}`)
-  github = createGithubBroker({
-    mockBase: mock.base,
-    fetch: (url, init) => fetch(url, init),
-    store: createAccountStore(userData, safeStorage, fs),
-    clientId: createClientIdSetting(userData, fs),
-  })
-  // Made with the broker, so it hears of every sign-out and re-sign-in from the start.
-  githubWriter = createGithubWriting({
-    broker: github,
-    userData,
+  return bridgeMod
+}
+function githubBroker(): MainGithubBroker {
+  if (github) return github
+  const { broker, writer } = githubBridge().createGithubBridge({
+    userData: app.getPath('userData'),
+    tempDir: app.getPath('temp'),
+    env: process.env,
+    safeStorage,
     e2e: process.env.GG_E2E === '1',
     fieldWrites: issueFieldWrites,
     appWindow: () => appWindow,
@@ -90,6 +87,8 @@ function githubBroker(): MainGithubBroker {
     icon: APP_ICON,
     devTools: !app.isPackaged,
   })
+  github = broker
+  githubWriter = writer
   return github
 }
 let githubWriter: GithubWriter | undefined
@@ -127,7 +126,7 @@ function payloadSecret(userData: string): string {
   return secret
 }
 
-async function waitForHealth(base: string, timeoutMs = 90_000): Promise<Record<string, unknown>> {
+async function waitForHealth(base: string, timeoutMs = 90_000, pollMs = 50): Promise<Record<string, unknown>> {
   const end = Date.now() + timeoutMs
   let last: unknown
   while (Date.now() < end) {
@@ -138,9 +137,41 @@ async function waitForHealth(base: string, timeoutMs = 90_000): Promise<Record<s
     } catch (e) {
       last = e
     }
-    await new Promise((r) => setTimeout(r, 300))
+    await new Promise((r) => setTimeout(r, pollMs))
   }
   throw new Error(`server did not become healthy: ${String(last)}`)
+}
+
+/** Races IPC listening notification from server.js against a 30 ms TCP connect probe. */
+async function waitForServerListening(base: string, timeoutMs = 90_000): Promise<void> {
+  const { hostname, port } = new URL(base)
+  const portNum = Number(port)
+  let stopped = false
+  const probeTcp = () =>
+    new Promise<boolean>((resolve) => {
+      const sock = net.createConnection({ host: hostname, port: portNum })
+      sock.once('connect', () => {
+        sock.destroy()
+        resolve(true)
+      })
+      sock.once('error', () => {
+        sock.destroy()
+        resolve(false)
+      })
+    })
+  const tcpFallback = (async () => {
+    const end = Date.now() + timeoutMs
+    while (!stopped && Date.now() < end) {
+      if (await probeTcp()) return
+      await new Promise((r) => setTimeout(r, 30))
+    }
+    if (!stopped) throw new Error(`server did not start listening on ${base}`)
+  })()
+  try {
+    await Promise.race([serverListeningIpc, tcpFallback])
+  } finally {
+    stopped = true
+  }
 }
 
 async function startServer(): Promise<string> {
@@ -150,20 +181,36 @@ async function startServer(): Promise<string> {
 
   const userData = app.getPath('userData')
   const logDir = path.join(userData, 'logs')
+  const portPromise = earlyPort ?? freePort()
+  earlyPort = null
   fs.mkdirSync(logDir, { recursive: true })
   const log = fs.createWriteStream(path.join(logDir, 'server.log'), { flags: 'a' })
 
-  const port = await freePort()
+  const port = await portPromise
   const dir = serverDir()
   const dbFile = path.join(userData, 'gamegrid.db').replace(/\\/g, '/')
 
-  server = utilityProcess.fork(path.join(dir, 'server.js'), [], {
+  let resolveServerListening = () => undefined
+  let resolvedListening = false
+  serverListeningIpc = new Promise<void>((resolve) => {
+    resolveServerListening = () => {
+      if (resolvedListening) return
+      resolvedListening = true
+      resolve()
+    }
+  })
+
+  const child = spawn(process.execPath, ['--preserve-symlinks', '--preserve-symlinks-main', path.join(dir, 'server.js')], {
     cwd: dir,
-    stdio: 'pipe',
-    serviceName: 'GameGrid server',
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    windowsHide: true,
     env: {
       ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
+      UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || '8',
+      NODE_PRESERVE_SYMLINKS: '1',
+      NODE_PRESERVE_SYMLINKS_MAIN: '1',
       PORT: String(port),
       HOSTNAME: HOST,
       DATABASE_URL: `file:${dbFile}`,
@@ -175,6 +222,7 @@ async function startServer(): Promise<string> {
       GG_MAIN_TOKEN: MAIN_TOKEN,
       // Start indexing and analysis jobs in the server (src/runtime). Tests leave it unset.
       GG_AUTOSTART: '1',
+      GG_WARMUP_HOME: smokeOut ? '0' : '1',
       // Worker-thread bundles (FBX scan) built by scripts/prepare-standalone.mjs.
       GG_WORKER_DIR: path.join(dir, 'workers'),
       // Main's decision, always set: whatever the shell held, the server follows main.
@@ -182,20 +230,31 @@ async function startServer(): Promise<string> {
       NEXT_TELEMETRY_DISABLED: '1',
     },
   })
+  server = {
+    postMessage: (m: unknown) => {
+      if (child.connected) child.send(m as never)
+    },
+    kill: () => child.kill(),
+  }
   // end: false, because both feed one file: the first to finish must not close it under the other's last lines (or
   // under the exit line written below).
-  server.stdout?.pipe(plainText()).pipe(log, { end: false })
-  server.stderr?.pipe(plainText()).pipe(log, { end: false })
-  // This server's calls that wait for the person, so it can give one up.
+  child.stdout?.pipe(plainText()).pipe(log, { end: false })
+  child.stderr?.pipe(plainText()).pipe(log, { end: false })
+  // This server's calls that wait for the person, so it can give one up, plus startup readiness IPC.
   const waiting = new Map<number, AbortController>()
-  server.on('message', (msg: unknown) => {
+  child.on('message', (msg: unknown) => {
+    if (isServerListeningMessage(msg)) {
+      resolveServerListening()
+      return
+    }
     if (!isBrokerMessage(msg)) return
     const broker = githubBroker()
-    void handleBrokerMessage(broker, msg, githubWriter, waiting).then((reply) => server?.postMessage(reply))
+    void githubBridge()
+      .handleBrokerMessage(broker, msg as BrokerMessage, githubWriter, waiting)
+      .then((reply) => server?.postMessage(reply))
   })
-  const child = server
-  serverExited = new Promise((resolve) => child.once('exit', resolve))
-  server.on('exit', (code) => {
+  serverExited = new Promise((resolve) => child.once('exit', (code) => resolve(code ?? 1)))
+  child.on('exit', (code) => {
     log.write(`[main] server exited with code ${code}\n`)
     server = null
     // Nothing it asked for that isn't being sent yet is sent.
@@ -378,7 +437,7 @@ function startPosterLoop(base: string): void {
     }
     if (!stopped) setTimeout(() => void tick(), wait)
   }
-  setTimeout(() => void tick(), BUSY_MS)
+  setTimeout(() => void tick(), 8_000)
 }
 
 /**
@@ -452,6 +511,16 @@ function saveBeforeClose(win: BrowserWindow, base: string): void {
 const SPLASH_WIDTH = 480
 const SPLASH_HEIGHT = 300
 const SPLASH_HANDOFF_TIMEOUT_MS = 5_000
+const SPLASH_SHOW_DELAY_MS = 700
+let splashShowTimer: NodeJS.Timeout | undefined
+let appWindowRevealed = false
+
+function cancelSplashShow(): void {
+  if (splashShowTimer) {
+    clearTimeout(splashShowTimer)
+    splashShowTimer = undefined
+  }
+}
 
 function splashBg(): string {
   return nativeTheme.shouldUseDarkColors ? '#171B25' : '#ffffff'
@@ -486,7 +555,7 @@ function createSplashWindow(): BrowserWindow {
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.once('ready-to-show', () => {
-    if (win.isDestroyed()) return
+    if (win.isDestroyed() || appWindowRevealed) return
     if (testArea) win.showInactive()
     else win.show()
   })
@@ -500,7 +569,7 @@ function setSplashStatus(win: BrowserWindow | undefined, text: string): void {
   void win.webContents.executeJavaScript(js).catch(() => undefined)
 }
 
-function createWindow(base: string): void {
+function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void } {
   const testArea = testDisplayArea()
   const win = new BrowserWindow({
     width: 1280,
@@ -515,6 +584,7 @@ function createWindow(base: string): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.cjs'),
       devTools: !app.isPackaged,
     },
@@ -547,6 +617,9 @@ function createWindow(base: string): void {
   const reveal = () => {
     if (revealed || win.isDestroyed()) return
     revealed = true
+    appWindowRevealed = true
+    win.webContents.setBackgroundThrottling(true)
+    cancelSplashShow()
     if (testArea) win.showInactive()
     else win.show()
     if (splashWindow && !splashWindow.isDestroyed()) {
@@ -555,14 +628,23 @@ function createWindow(base: string): void {
     splashWindow = undefined
   }
   win.once('ready-to-show', reveal)
-  setTimeout(reveal, SPLASH_HANDOFF_TIMEOUT_MS)
-  void win.loadURL(base)
+  win.webContents.once('dom-ready', reveal)
+  return { win, reveal }
+}
+
+function loadAppWindow(prepared: { win: BrowserWindow; reveal: () => void }, base: string): void {
+  setTimeout(prepared.reveal, SPLASH_HANDOFF_TIMEOUT_MS)
+  void prepared.win.loadURL(base)
 }
 
 if (!app.requestSingleInstanceLock()) {
   // Two instances on one SQLite file risk lock errors; the first instance keeps the DB.
   app.quit()
 } else {
+  // Start reserving the local server port and launching server.js immediately while Electron finishes ready initialization.
+  earlyPort = freePort()
+  const earlyServerPromise = startServer()
+  earlyServerPromise.catch(() => undefined)
   app.on('window-all-closed', () => app.quit())
 
   // Native folder picker for "Add folder" (window.gamegrid.pickFolder in electron/preload.ts).
@@ -673,6 +755,10 @@ if (!app.requestSingleInstanceLock()) {
   // The quit is held while the server finishes its writes and a GitHub token write is retried.
   let readyToQuit = false
   let quitting = false
+  let quitRequested = false
+  app.on('before-quit', () => {
+    quitRequested = true
+  })
   app.on('will-quit', (event) => {
     if (readyToQuit) return
     event.preventDefault()
@@ -697,27 +783,57 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     let splashClosedByUser = false
     if (!smokeOut) {
-      splashWindow = createSplashWindow()
-      splashWindow.on('closed', () => {
-        if (!appWindow) splashClosedByUser = true
-        splashWindow = undefined
-      })
+      splashShowTimer = setTimeout(() => {
+        splashShowTimer = undefined
+        if (appWindowRevealed || splashClosedByUser || quitRequested) return
+        splashWindow = createSplashWindow()
+        splashWindow.on('closed', () => {
+          if (!appWindowRevealed) splashClosedByUser = true
+          splashWindow = undefined
+        })
+      }, SPLASH_SHOW_DELAY_MS)
     }
     try {
-      const base = await startServer()
+      const base = await earlyServerPromise
       if (smokeOut) {
         await smoke(base)
         app.quit()
         return
       }
       if (splashClosedByUser) return
+      const prepared = prepareWindow(base)
       setSplashStatus(splashWindow, 'Starting local server\u2026')
-      await healthOrExit(waitForHealth(base), serverExited)
-      if (splashClosedByUser) return
+      await healthOrExit(waitForServerListening(base), serverExited)
+      if (splashClosedByUser) {
+        if (!prepared.win.isDestroyed()) prepared.win.destroy()
+        return
+      }
       setSplashStatus(splashWindow, 'Loading workspace\u2026')
-      createWindow(base)
+      loadAppWindow(prepared, base)
+      void serverExited.then((code) => {
+        if (appWindowRevealed || smokeOut || quitRequested) return
+        cancelSplashShow()
+        if (appWindow && !appWindow.isDestroyed()) {
+          appWindow.destroy()
+          appWindow = undefined
+        }
+        if (splashWindow && !splashWindow.isDestroyed()) {
+          splashWindow.destroy()
+          splashWindow = undefined
+        }
+        const err = new ServerStoppedError(code)
+        const box = startupFailure(err, serverLogFile())
+        console.error(err)
+        dialog.showErrorBox(box.title, box.message)
+        setTimeout(() => app.exit(1), 1000)
+      })
       startPosterLoop(base)
     } catch (err) {
+      cancelSplashShow()
+      if (appWindow && !appWindow.isDestroyed()) {
+        appWindow.destroy()
+        appWindow = undefined
+      }
       if (splashWindow && !splashWindow.isDestroyed()) {
         splashWindow.destroy()
         splashWindow = undefined

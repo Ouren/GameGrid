@@ -22,9 +22,12 @@ export function ProjectSelector() {
 
   useEffect(() => {
     let stop = false
-    void listProjects().then((d) => !stop && setData(d))
+    const t = setTimeout(() => {
+      if (!stop) void listProjects().then((d) => !stop && setData(d))
+    }, 100)
     return () => {
       stop = true
+      clearTimeout(t)
     }
   }, [])
 

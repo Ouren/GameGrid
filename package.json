@@ -17,6 +17,7 @@
     "installer:smoke-steps": "npm run build && node scripts/installer.mjs build --smoke-test && node scripts/installer.mjs smoke",
     "smoke:installer": "node scripts/gate-lock.mjs run -- npm run installer:smoke-steps",
     "smoke:packaged": "node scripts/smoke-packaged.mjs",
+    "bench:startup": "node scripts/bench-startup.mjs",
     "generate:importmap": "cross-env NODE_OPTIONS=--no-deprecation payload generate:importmap",
     "generate:types": "cross-env NODE_OPTIONS=--no-deprecation payload generate:types",
     "payload": "cross-env NODE_OPTIONS=--no-deprecation payload",
@@ -46,7 +47,6 @@
     "@mantine/hooks": "^9.8.2",
     "@payloadcms/db-sqlite": "3.94.1",
     "@payloadcms/next": "3.94.1",
-    "@payloadcms/richtext-lexical": "3.94.1",
     "@payloadcms/ui": "3.94.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
@@ -123,7 +123,9 @@
       "artifactName": "GameGrid-Setup-${version}.${ext}"
     },
     "asar": true,
-    "asarUnpack": ["dist-electron/github-content.worker.cjs"],
+    "asarUnpack": [
+      "dist-electron/github-content.worker.cjs"
+    ],
     "npmRebuild": false,
     "afterPack": "scripts/after-pack.mjs"
   },

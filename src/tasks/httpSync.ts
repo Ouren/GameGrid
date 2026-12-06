@@ -3,7 +3,7 @@
  * Sync now, the mirror search, import, link and unlink, and a task's GitHub view. Writes check the
  * origin. Remote text leaves here only as the safe document (§6) or as cleaned plain text. Server only.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import { ValidationError, type Payload } from 'payload'
 
 import { rowReader } from '../lib/pagedRows'

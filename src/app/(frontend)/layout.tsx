@@ -2,17 +2,15 @@ import '@mantine/core/styles.css'
 import './styles.css'
 
 import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core'
-import { cookies } from 'next/headers'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { AppFrame } from '@/components/app/AppFrame'
 import { ColumnResizer } from '@/components/app/ColumnResizer'
 import { MARK_SRC } from '@/components/app/Logo'
-import config from '@/payload.config'
+import { getRequestProfile } from '@/components/app/workspaceContext'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
-import { parsePrefs } from '@/prefs/schema'
-import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
+import { DEFAULT_PREFS } from '@/prefs/constants'
 import { debugState, setDebugLogging } from '@/runtime/logs'
 
 export const metadata = {
@@ -26,18 +24,15 @@ export const dynamic = 'force-dynamic'
 
 export default async function RootLayout(props: { children: React.ReactNode }) {
   let profileId = 'default'
-  let raw: unknown = {}
+  let prefs = DEFAULT_PREFS
   try {
-    const jar = await cookies()
-    const wanted = jar.get(PROFILE_COOKIE)?.value
-    const payload = await getPayload({ config: await config })
-    const profile = await getCurrentProfile({ headers: new Headers(wanted ? { cookie: `${PROFILE_COOKIE}=${encodeURIComponent(wanted)}` } : {}) }, payload)
-    profileId = String(profile.id)
-    raw = profile.preferences
+    const payload = await getAppPayload()
+    const ctx = await getRequestProfile(payload)
+    profileId = ctx.profileId
+    prefs = ctx.prefs
   } catch {
     // Preferences must never stop the app from starting: fall back to the defaults.
   }
-  const prefs = parsePrefs(raw)
   // The logger has no access to profiles: this is where it learns the current profile's debug switch.
   setDebugLogging(prefs.diagnostics.debugLogging)
   const debug = debugState()

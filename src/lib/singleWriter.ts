@@ -36,6 +36,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import type { InArgs, InStatement, ResultSet } from '@libsql/client'
 
 import { localBackend, threadBackend, type WriterBackend } from './writerBackend'
+import { consumePrewarmedWriter } from './writerPrewarm'
 
 type MainClient = {
   transaction: (...args: unknown[]) => Promise<unknown>
@@ -270,7 +271,7 @@ export function singleWriter(client: MainClient, opts: SingleWriterOptions): Sin
   const thread = (opts.thread ?? process.env.GG_WRITER_THREAD !== 'off') && !opts.url.includes(':memory:')
   const stats: SingleWriterStats = { transactions: 0, waited: 0, maxQueue: 0, thread }
 
-  const writer = thread ? threadBackend(opts.url, opts.busyTimeoutMs) : localBackend(opts.url, opts.busyTimeoutMs)
+  const writer = thread ? (consumePrewarmedWriter(opts.url, opts.busyTimeoutMs) ?? threadBackend(opts.url, opts.busyTimeoutMs)) : localBackend(opts.url, opts.busyTimeoutMs)
   writer.ready.catch(() => undefined) // reported by start-up, or by the first transaction that awaits it
   client.__ggSingleWriter = stats
   client.__ggWriterBackend = writer

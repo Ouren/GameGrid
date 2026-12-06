@@ -13,12 +13,33 @@ import { parseNamingSchema } from '@/naming/schema'
 import type { NamingSchema } from '@/naming/schema'
 import type { HighlightRule } from '@/model/highlightSchema'
 import { cleanViews } from '@/prefs/filterState'
-import { defaultViewport, parseViewport } from '@/preview/viewport'
+import { parseViewport } from '@/preview/viewport'
 import type { ViewportPrefs } from '@/preview/viewport'
 
-export type { ViewportPrefs } from '@/preview/viewport'
+import {
+  DEFAULT_AUDIO_VOLUME,
+  DEFAULT_PREFS,
+  LAYOUT_BOUNDS,
+  LAYOUT_REGIONS,
+  MAX_COLUMN_KEYS,
+  MAX_COLUMN_KEY_LENGTH,
+  MAX_COLUMNS_PER_KEY,
+  PREFS_VERSION,
+  type LayoutRegion,
+} from './constants'
 
-export const PREFS_VERSION = 1
+export type { ViewportPrefs } from '@/preview/viewport'
+export {
+  DEFAULT_AUDIO_VOLUME,
+  DEFAULT_PREFS,
+  LAYOUT_BOUNDS,
+  LAYOUT_REGIONS,
+  MAX_COLUMN_KEYS,
+  MAX_COLUMN_KEY_LENGTH,
+  MAX_COLUMNS_PER_KEY,
+  PREFS_VERSION,
+  type LayoutRegion,
+}
 
 export const THEMES = ['light', 'dark', 'system'] as const
 export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const
@@ -80,14 +101,6 @@ function cleanHighlights(raw: unknown): HighlightRule[] {
  * Panel layout (resizable, collapsible side panels), per profile. `size` is the side panel's share of its
  * split in percent; `collapsed` is whether it is folded to its rail. Bad values fall back to the defaults.
  */
-export const LAYOUT_REGIONS = ['sidebar', 'tree', 'meta', 'aside'] as const
-export type LayoutRegion = (typeof LAYOUT_REGIONS)[number]
-export const LAYOUT_BOUNDS: Record<LayoutRegion, { min: number; max: number; def: number }> = {
-  sidebar: { min: 12, max: 30, def: 16 },
-  tree: { min: 12, max: 40, def: 22 },
-  meta: { min: 20, max: 55, def: 36 },
-  aside: { min: 20, max: 55, def: 30 },
-}
 const region = (r: LayoutRegion) =>
   z
     .object({
@@ -114,7 +127,6 @@ const diagnostics = z.object({ debugLogging: z.boolean().catch(false) }).catch({
  * Audio player (docs/areas/audio.md §5): the volume every player starts at, 0 to 1. 25% on first use;
  * a value out of range falls back to that, never up to full volume.
  */
-export const DEFAULT_AUDIO_VOLUME = 0.25
 const audio = z
   .object({ volume: z.number().min(0).max(1).catch(DEFAULT_AUDIO_VOLUME) })
   .catch({ volume: DEFAULT_AUDIO_VOLUME })
@@ -149,9 +161,6 @@ const naming = z.object({ presets: z.unknown().optional().transform((v) => clean
 const taskForm = z.object({ moreOpen: z.boolean().catch(false) }).catch({ moreOpen: false })
 
 /** Column widths the user dragged: a table or list name (at most 200 characters) to at most 20 positive numbers. */
-export const MAX_COLUMN_KEYS = 100
-export const MAX_COLUMN_KEY_LENGTH = 200
-export const MAX_COLUMNS_PER_KEY = 20
 const columnWidths = z.number().positive().finite().max(100_000).transform((n) => Math.round(n * 100) / 100)
 /** Keeps the valid entries, and of those the last 100 (the most recently saved), so the profile stays small. */
 function cleanColumns(raw: unknown): Record<string, number[]> {
@@ -188,8 +197,6 @@ export const prefsSchema = z.object({
 
 export type Prefs = z.infer<typeof prefsSchema>
 export type PrefsSection = Exclude<keyof Prefs, 'version'>
-
-export const DEFAULT_PREFS: Prefs = { ...prefsSchema.parse({}), version: PREFS_VERSION, viewport: defaultViewport() }
 
 /** Never throws. Anything that is not an object (or JSON text of one) gives the defaults. */
 export function parsePrefs(raw: unknown): Prefs {

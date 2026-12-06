@@ -15,8 +15,8 @@ export type { Profile }
 
 async function payloadFor(payload?: Payload): Promise<Payload> {
   if (payload) return payload
-  const [{ getPayload }, { default: config }] = await Promise.all([import('payload'), import('../payload.config')])
-  return getPayload({ config: await config })
+  const { getAppPayload } = await import('../lib/getAppPayload')
+  return getAppPayload()
 }
 
 export function readProfileCookie(req: Pick<Request, 'headers'>): string | null {

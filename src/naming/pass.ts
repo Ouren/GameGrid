@@ -7,7 +7,7 @@
  * them; user tag overrides are stored apart and are never touched. A row remembers what it was
  * computed from, so a pass over unchanged files writes nothing. Server only.
  */
-import { sql } from '@payloadcms/db-sqlite'
+import { sql } from 'drizzle-orm'
 import { createHash } from 'node:crypto'
 import type { Payload } from 'payload'
 

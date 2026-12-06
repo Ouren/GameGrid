@@ -17,9 +17,8 @@
  */
 import { parentPort, workerData } from 'node:worker_threads'
 
-import { LibsqlError } from '@libsql/client'
 import { expandConfig } from '@libsql/core/config'
-import { Sqlite3Client } from '@libsql/client/sqlite3'
+import { LibsqlError, Sqlite3Client } from '@libsql/client/sqlite3'
 import Database from 'libsql'
 
 import { mayPoison } from './mayPoison.mjs'
