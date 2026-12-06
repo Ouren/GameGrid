@@ -12,8 +12,10 @@ import { duplicatesAudit } from '@/audits/duplicates'
 import { csvCell, exportRun } from '@/audits/export'
 import { handleExport, handleListAudits, handleListWaivers, handleRemoveWaiver, handleRun, handleStartAudit, handleWaiver } from '@/audits/http'
 import { DEFAULT_LIMITS, largeFilesAudit } from '@/audits/largeFiles'
+import { AUDIT_META } from '@/audits/meta'
 import { portabilityAudit } from '@/audits/portability'
 import { projectMovesSettled } from '@/audits/projectMove'
+import { AUDITS } from '@/audits/registry'
 import { KEEP_RUNS, listAudits, runAfterScan, runPage, startAudit } from '@/audits/run'
 import type { Audit, AuditContext, AuditFile, Finding } from '@/audits/types'
 import { deleteRuns } from '@/audits/store'
@@ -789,4 +791,8 @@ describe('50k files', () => {
     expect(Math.max(...stalls)).toBeLessThan(perfBudget(1000))
     expect(againMs).toBeLessThan(perfBudget(5000))
   }, 400_000)
+
+  it('AUDIT_META matches the audit registry entries cleanly', () => {
+    expect(AUDIT_META).toEqual(AUDITS.map(({ id, title, question, cheap }) => ({ id, title, question, cheap })))
+  })
 })

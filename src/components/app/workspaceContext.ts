@@ -58,3 +58,17 @@ export const getRequestProject = cache(async (payload: Payload): Promise<{ id: n
 export async function projectHasFolders(payload: Payload, projectId: number): Promise<boolean> {
   return (await payload.count({ collection: 'folder-sources', where: { project: { equals: projectId } } })).totalDocs > 0
 }
+
+/** Updates the current profile's `currentProject` preference without pulling heavy action helpers. */
+export async function rememberProject(payload: Payload, projectId: number): Promise<boolean> {
+  try {
+    const wanted = await getWantedProfileCookie()
+    const profile = await getCurrentProfile({ headers: new Headers(wanted ? { cookie: `${PROFILE_COOKIE}=${encodeURIComponent(wanted)}` } : {}) }, payload)
+    const { parsePrefs } = await import('@/prefs/schema')
+    const next = { ...parsePrefs(profile.preferences), currentProject: projectId }
+    await payload.update({ collection: 'profiles', id: profile.id, data: { preferences: next as never }, depth: 0 })
+    return true
+  } catch {
+    return false
+  }
+}

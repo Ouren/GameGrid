@@ -9,21 +9,10 @@ import type { Payload } from 'payload'
 
 import { pause, rowReader } from '../lib/pagedRows'
 import { inTransaction, txDb } from '../model/tx'
+import { RUN_META } from './meta'
 import type { Counts } from './types'
 
-/** Everything about a run but its large parts, for `select`. */
-export const RUN_META = {
-  auditId: true,
-  project: true,
-  params: true,
-  status: true,
-  startedAt: true,
-  finishedAt: true,
-  counts: true,
-  truncated: true,
-  stale: true,
-  error: true,
-} as const
+export { RUN_META }
 
 type Column = 'findings' | 'fixed' | 'keys'
 

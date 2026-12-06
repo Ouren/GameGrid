@@ -14,28 +14,22 @@ import { mappingsSchema } from '../model/folderSources'
 import { findProject, projectSources } from '../naming/active'
 import { debugLog } from '../runtime/logs'
 import { currentOs } from '../storage/paths'
-import { AUDITS, findAudit } from './registry'
-import { deleteRuns, readRunList, RUN_META, saveResult, setRunsStale } from './store'
-import type { AuditContext, AuditFile, AuditListEntry, AuditSource, Counts, Finding, FindingState, RunFinding, RunPage, RunStatus, RunSummary } from './types'
+import { isFindingWaived, listAudits, summarizeRun, type RunDoc, type StoredFinding } from './list'
+import { afterScanIdsFromMeta, AuditError, liveAuditRuns, RUN_META, startingAudits } from './meta'
+import { findAudit } from './registry'
+import { deleteRuns, readRunList, saveResult, setRunsStale } from './store'
+import type { AuditContext, AuditFile, AuditSource, Counts, Finding, FindingState, RunPage } from './types'
 import { fingerprint, waiversFor } from './waivers'
+
+export { AuditError, listAudits }
 
 export const MAX_FINDINGS = 10_000
 export const PAGE_SIZE = 200
 /** Older runs of one audit in one project are deleted: after-scan runs would pile up for ever. */
 export const KEEP_RUNS = 20
 
-export class AuditError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message)
-    this.name = 'AuditError'
-  }
-}
-
 /** A stored finding also remembers what its file looked like, for waivers. Never sent out. */
-type Stored = RunFinding & { fp?: string }
+type Stored = StoredFinding
 
 export const findingKey = (auditId: string, f: Pick<Finding, 'code' | 'sourceId' | 'path'>): string =>
   createHash('sha1').update(`${auditId}\0${f.code}\0${f.sourceId ?? ''}\0${f.path}`).digest('base64')
@@ -43,11 +37,8 @@ export const findingKey = (auditId: string, f: Pick<Finding, 'code' | 'sourceId'
 const zero = (): Counts => ({ error: 0, warning: 0, info: 0 })
 const SEVERITY_ORDER = { error: 0, warning: 1, info: 2 } as const
 
-/** Runs this process is working on. A run marked unfinished that is not here died with an earlier one. */
-const G = globalThis as unknown as { __ggAuditRuns?: Map<number, Promise<void>>; __ggAuditStarting?: Map<string, number> }
-const live = () => (G.__ggAuditRuns ??= new Map())
-/** How many runs of each audit are being created right now. */
-const starting = () => (G.__ggAuditStarting ??= new Map())
+const live = liveAuditRuns
+const starting = startingAudits
 
 export async function sourcesFor(payload: Payload, projectId: number): Promise<AuditSource[]> {
   return (await projectSources(payload, projectId)).map((s) => {
@@ -235,47 +226,6 @@ export async function startAudit(payload: Payload, auditId: string, projectId: s
   return { runId, done }
 }
 
-type RunDoc = {
-  id: number | string
-  auditId: string
-  status: string
-  startedAt: string
-  finishedAt?: string | null
-  counts?: unknown
-  truncated?: boolean | null
-  stale?: boolean | null
-  error?: string | null
-}
-
-const isWaived = (waivers: Map<string, string>, f: Stored) => f.fileId !== undefined && f.fp !== undefined && waivers.get(`${f.code}\0${f.fileId}`) === f.fp
-
-function summarize(doc: RunDoc, findings: Stored[], waivers: Map<string, string>): { run: RunSummary; shown: Stored[]; waived: number } {
-  const counts = { ...zero(), ...(doc.counts as Partial<Counts> | null) }
-  const shown: Stored[] = []
-  let waived = 0
-  for (const f of findings) {
-    if (!isWaived(waivers, f)) shown.push(f)
-    else {
-      waived++
-      counts[f.severity]--
-    }
-  }
-  const unfinished = doc.status === 'queued' || doc.status === 'running'
-  const orphaned = unfinished && !live().has(Number(doc.id)) && !starting().has(doc.auditId)
-  const run: RunSummary = {
-    id: Number(doc.id),
-    auditId: doc.auditId,
-    status: (orphaned ? 'failed' : doc.status) as RunStatus,
-    startedAt: doc.startedAt,
-    finishedAt: doc.finishedAt ?? null,
-    counts,
-    truncated: !!doc.truncated,
-    stale: !!doc.stale,
-    error: orphaned ? 'GameGrid stopped before the audit finished' : (doc.error ?? null),
-  }
-  return { run, shown, waived }
-}
-
 export interface RunFilter {
   /** 'new', 'still' or 'fixed'. Without it: everything the run found (not the fixed ones). */
   state?: FindingState
@@ -289,10 +239,10 @@ export async function loadRun(payload: Payload, runId: string | number, filter: 
   const doc = (await payload.find({ collection: 'audit-runs', where: { id: { equals: Number(runId) } }, select: RUN_META, limit: 1, depth: 0 })).docs[0]
   if (!doc) throw new AuditError('no such run', 404)
   const waivers = await waiversFor(payload, doc.auditId)
-  const { run, shown, waived } = summarize(doc as unknown as RunDoc, await readRunList<Stored>(payload, Number(doc.id), 'findings'), waivers)
-  const fixed = (await readRunList<Stored>(payload, Number(doc.id), 'fixed')).filter((f) => !isWaived(waivers, f))
+  const { run, shown, waived } = summarizeRun(doc as unknown as RunDoc, await readRunList<Stored>(payload, Number(doc.id), 'findings'), waivers)
+  const fixed = (await readRunList<Stored>(payload, Number(doc.id), 'fixed')).filter((f) => !isFindingWaived(waivers, f))
   const pool = filter.state === 'fixed' ? fixed : shown
-  const findings: RunFinding[] = pool
+  const findings = pool
     .filter(
       (f) =>
         (!filter.state || filter.state === 'fixed' || f.state === filter.state) &&
@@ -300,7 +250,7 @@ export async function loadRun(payload: Payload, runId: string | number, filter: 
         (!filter.code || f.code === filter.code),
     )
     .map(({ fp: _fp, ...f }) => f)
-  return { run, project: Number(doc.project), findings, fixed: fixed.map(({ fp: _fp, ...f }) => f as RunFinding), waived }
+  return { run, project: Number(doc.project), findings, fixed: fixed.map(({ fp: _fp, ...f }) => f), waived }
 }
 
 export async function runPage(payload: Payload, runId: string | number, filter: RunFilter, cursor = 0): Promise<RunPage> {
@@ -309,36 +259,7 @@ export async function runPage(payload: Payload, runId: string | number, filter: 
   return { run, findings: findings.slice(cursor, next), nextCursor: next < findings.length ? String(next) : null, waived }
 }
 
-export const afterScanIds = (settings: unknown): string[] => {
-  const list = (settings as { audits?: { afterScan?: unknown } } | null | undefined)?.audits?.afterScan
-  return Array.isArray(list) ? AUDITS.filter((a) => a.cheap && list.includes(a.id)).map((a) => a.id) : []
-}
-
-export async function listAudits(payload: Payload, projectId: string | number): Promise<AuditListEntry[]> {
-  const project = await findProject(payload, projectId)
-  const on = afterScanIds(project.settings)
-  const out: AuditListEntry[] = []
-  for (const audit of AUDITS) {
-    const doc = (
-      await payload.find({
-        collection: 'audit-runs',
-        where: { and: [{ project: { equals: String(project.id) } }, { auditId: { equals: audit.id } }] },
-        select: RUN_META,
-        sort: '-id',
-        limit: 1,
-        depth: 0,
-      })
-    ).docs[0]
-    let lastRun: RunSummary | null = null
-    if (doc) {
-      const waivers = await waiversFor(payload, audit.id)
-      const findings = waivers.size ? await readRunList<Stored>(payload, Number(doc.id), 'findings') : []
-      lastRun = summarize(doc as unknown as RunDoc, findings, waivers).run
-    }
-    out.push({ id: audit.id, title: audit.title, question: audit.question, cheap: audit.cheap, afterScan: on.includes(audit.id), lastRun })
-  }
-  return out
-}
+export const afterScanIds = afterScanIdsFromMeta
 
 /**
  * Marks every run that has started as out of date. One still waiting to start is left alone: it

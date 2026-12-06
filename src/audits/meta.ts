@@ -1,0 +1,86 @@
+/**
+ * Pure audit metadata and process-local run state shared between the lightweight Overview summary
+ * reader (`src/audits/list.ts`) and full audit runners (`src/audits/run.ts`). Zero runner, naming,
+ * `node-ignore`, or `drizzle-orm` imports.
+ */
+
+export interface AuditMeta {
+  id: string
+  title: string
+  question: string
+  cheap: boolean
+}
+
+export const AUDIT_META: readonly AuditMeta[] = [
+  { id: 'naming', title: 'Naming', question: "Which files break the project's naming schema?", cheap: true },
+  {
+    id: 'portability',
+    title: 'Portability',
+    question: 'What breaks on another operating system, a console or a case-sensitive file system?',
+    cheap: true,
+  },
+  { id: 'duplicates', title: 'Duplicates', question: 'Which files are identical copies?', cheap: false },
+  {
+    id: 'large-files',
+    title: 'Large files',
+    question: 'What is over a size limit for its kind, and which folders use the most space?',
+    cheap: true,
+  },
+  { id: 'missing-references', title: 'Missing references', question: 'Which files point to something that is missing?', cheap: false },
+  {
+    id: 'possibly-unused',
+    title: 'Possibly unused',
+    question: 'Which files have no indexed references? (Godot, Unity, GameMaker and Unreal folders are skipped because scripts are never read.)',
+    cheap: false,
+  },
+  {
+    id: 'stale-exports',
+    title: 'Stale or unpublished exports',
+    question: 'Which exported files are older than their authoring files?',
+    cheap: true,
+  },
+] as const
+
+/** Everything about a run but its large parts, for `select`. */
+export const RUN_META = {
+  auditId: true,
+  project: true,
+  params: true,
+  status: true,
+  startedAt: true,
+  finishedAt: true,
+  counts: true,
+  truncated: true,
+  stale: true,
+  error: true,
+} as const
+
+export class AuditError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message)
+    this.name = 'AuditError'
+  }
+}
+
+export class AuditProjectNotFoundError extends Error {
+  constructor() {
+    super('no such project')
+    this.name = 'ProjectNotFoundError'
+  }
+}
+
+export const afterScanIdsFromMeta = (settings: unknown): string[] => {
+  const list = (settings as { audits?: { afterScan?: unknown } } | null | undefined)?.audits?.afterScan
+  return Array.isArray(list) ? AUDIT_META.filter((a) => a.cheap && list.includes(a.id)).map((a) => a.id) : []
+}
+
+const G = globalThis as unknown as { __ggAuditRuns?: Map<number, Promise<void>>; __ggAuditStarting?: Map<string, number> }
+
+/** Runs this process is working on. A run marked unfinished that is not here died with an earlier one. */
+export const liveAuditRuns = () => (G.__ggAuditRuns ??= new Map())
+
+/** How many runs of each audit are being created right now. */
+export const startingAudits = () => (G.__ggAuditStarting ??= new Map())

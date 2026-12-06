@@ -102,7 +102,7 @@ export default async function OverviewPage() {
       }),
     ),
     // The summary never stops the overview from showing.
-    hasFolders ? import('@/audits/run').then((m) => m.listAudits(payload, project.id)).catch(() => []) : Promise.resolve([]),
+    hasFolders ? import('@/audits/list').then((m) => m.listAudits(payload, project.id)).catch(() => []) : Promise.resolve([]),
   ])
   const engineHidden = rows.reduce((a, r) => a + r.hidden, 0)
   notifyFirstPageRendered()

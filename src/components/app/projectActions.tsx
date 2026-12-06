@@ -6,47 +6,24 @@
  * versions list all read it.
  */
 import { revalidatePath } from 'next/cache'
-import type { Payload } from 'payload'
 
 import { getAppPayload } from '@/lib/getAppPayload'
 import { projectOverviewData, reallyDeleteProject, type ReallyDeleteProjectResult } from '@/model/entityLifecycle'
 
+import { listProjects as selectListProjects, selectProject as selectSelectProject, type ProjectResult } from './projectSelectActions'
 import type { ProjectCounts } from './projectView'
-import { currentProfileId, currentProjectId } from './serverHelpers'
+import { currentProjectId } from './serverHelpers'
+import { rememberProject } from './workspaceContext'
 
-export type ProjectResult = { ok: true; id: number } | { ok: false; error: string }
+export type { ProjectResult }
 export type DeleteProjectResult = ReallyDeleteProjectResult
 
 export async function listProjects(): Promise<{ projects: { id: number; name: string }[]; current: number }> {
-  const payload = await getAppPayload()
-  const current = await currentProjectId(payload)
-  const res = await payload.find({ collection: 'projects', sort: 'name', limit: 200, depth: 0, select: { name: true } })
-  return { projects: res.docs.map((p) => ({ id: Number(p.id), name: String(p.name) })), current }
-}
-
-async function remember(payload: Payload, projectId: number): Promise<boolean> {
-  const profileId = await currentProfileId(payload)
-  if (profileId === null) return false
-  const profile = await payload.findByID({ collection: 'profiles', id: profileId, depth: 0 }).catch(() => null)
-  if (!profile) return false
-  const { parsePrefs } = await import('@/prefs/schema')
-  const next = { ...parsePrefs(profile.preferences), currentProject: projectId }
-  await payload.update({ collection: 'profiles', id: profileId, data: { preferences: next as never }, depth: 0 })
-  return true
+  return selectListProjects()
 }
 
 export async function selectProject(id: number): Promise<ProjectResult> {
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) return { ok: false, error: 'That project does not exist.' }
-  try {
-    const payload = await getAppPayload()
-    const found = await payload.findByID({ collection: 'projects', id, depth: 0, select: { name: true } }).catch(() => null)
-    if (!found) return { ok: false, error: 'That project does not exist.' }
-    if (!(await remember(payload, id))) return { ok: false, error: 'Could not remember the choice for this profile.' }
-    revalidatePath('/', 'layout')
-    return { ok: true, id }
-  } catch {
-    return { ok: false, error: 'Could not switch project.' }
-  }
+  return selectSelectProject(id)
 }
 
 export async function createProject(name: string): Promise<ProjectResult> {
@@ -58,7 +35,7 @@ export async function createProject(name: string): Promise<ProjectResult> {
     const dup = await payload.count({ collection: 'projects', where: { name: { equals: n } } })
     if (dup.totalDocs > 0) return { ok: false, error: 'A project with that name already exists.' }
     const created = await payload.create({ collection: 'projects', data: { name: n }, depth: 0 })
-    await remember(payload, Number(created.id))
+    await rememberProject(payload, Number(created.id))
     revalidatePath('/', 'layout')
     return { ok: true, id: Number(created.id) }
   } catch {

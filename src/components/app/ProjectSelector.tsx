@@ -6,7 +6,7 @@ import React, { useEffect, useState, useTransition } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
 
-import { listProjects, selectProject } from './projectActions'
+import { listProjects, selectProject } from './projectSelectActions'
 
 /**
  * The current project, in the sidebar. With one project it is just its name; with several it is a select.
