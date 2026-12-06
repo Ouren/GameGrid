@@ -21,9 +21,11 @@ import { isBrokerMessage } from '../src/desktop/ipcBrokerGuard'
 import { isServerListeningMessage, SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import type * as GithubBridgeModule from './githubBridge'
+import { classifyExternalUrl } from './externalUrl'
 import { isOpenable } from './openable'
 import { isAppOrigin, mayArmSend } from './origin'
 import { plainText } from './plainLog'
+import { buildServerEnv } from './serverEnv'
 import { stopServer, type StoppableServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
@@ -204,8 +206,7 @@ async function startServer(): Promise<string> {
     cwd: dir,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
-    env: {
-      ...process.env,
+    env: buildServerEnv(process.env, {
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
       UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || '8',
@@ -228,7 +229,7 @@ async function startServer(): Promise<string> {
       // Main's decision, always set: whatever the shell held, the server follows main.
       [ISSUE_FIELD_WRITES_ENV]: issueFieldWrites ? '1' : '0',
       NEXT_TELEMETRY_DISABLED: '1',
-    },
+    }),
   })
   server = {
     postMessage: (m: unknown) => {
@@ -440,6 +441,31 @@ function startPosterLoop(base: string): void {
   setTimeout(() => void tick(), 8_000)
 }
 
+/** Test env hooks are active in dev runs, or in packaged automated runs that isolate GG_USER_DATA. */
+function testHooksAllowed(): boolean {
+  return !app.isPackaged || Boolean(process.env.GG_USER_DATA)
+}
+
+/** Opens an external link after validating scheme, auto-allowing github.com, or prompting the user. */
+async function openExternalGuarded(win: BrowserWindow, rawUrl: string): Promise<void> {
+  const decision = classifyExternalUrl(rawUrl)
+  if (decision.action === 'deny') return
+  if (decision.action === 'allow') {
+    await shell.openExternal(decision.url).catch(() => undefined)
+    return
+  }
+  const r = await dialog.showMessageBox(win, {
+    type: 'question',
+    title: 'Open external link',
+    message: `Open ${decision.host} in your browser?`,
+    detail: decision.url,
+    buttons: ['Cancel', 'Open link'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+  if (r.response === 1) await shell.openExternal(decision.url).catch(() => undefined)
+}
+
 /**
  * Test runs only (GG_TEST_DISPLAY = "secondary" or a display index): the work area of the display the window
  * should open on, without taking focus, so a test run does not interrupt the person at the primary display.
@@ -447,6 +473,7 @@ function startPosterLoop(base: string): void {
  * here: the window is shown and focused before test code can reach it.
  */
 function testDisplayArea(): Rectangle | null {
+  if (!testHooksAllowed()) return null
   const want = process.env.GG_TEST_DISPLAY
   if (!want) return null
   const all = screen.getAllDisplays()
@@ -605,11 +632,11 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
   win.webContents.on('will-navigate', (e, url) => {
     if (!isAppOrigin(url, base)) {
       e.preventDefault()
-      if (url.startsWith('https://')) void shell.openExternal(url)
+      void openExternalGuarded(win, url)
     }
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    void openExternalGuarded(win, url)
     return { action: 'deny' }
   })
   saveBeforeClose(win, base)
@@ -647,13 +674,17 @@ if (!app.requestSingleInstanceLock()) {
   earlyServerPromise.catch(() => undefined)
   app.on('window-all-closed', () => app.quit())
 
+  const isAppMainFrame = (event: Electron.IpcMainInvokeEvent): BrowserWindow | null => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return win && win === appWindow && event.senderFrame === event.sender.mainFrame && isAppOrigin(event.senderFrame?.url ?? '', serverBase) ? win : null
+  }
+
   // Native folder picker for "Add folder" (window.gamegrid.pickFolder in electron/preload.ts).
   // Only the GameGrid window may ask, and only for a folder; the user's own choice is returned.
   // Open with the OS default app / show in folder. The page passes a file id only; this process
   // fetches the real path with its per-launch token, so no page ever sees or chooses a path.
   const shellAction = async (event: Electron.IpcMainInvokeEvent, fileId: unknown, purpose: 'open' | 'reveal') => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || !isAppOrigin(event.senderFrame?.url ?? '', serverBase)) return { ok: false, reason: 'not-allowed' }
+    if (!isAppMainFrame(event)) return { ok: false, reason: 'not-allowed' }
     if (typeof fileId !== 'string' && typeof fileId !== 'number') return { ok: false, reason: 'bad-id' }
     let p: string
     try {
@@ -668,7 +699,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     if (!p || !path.isAbsolute(p)) return { ok: false, reason: 'not-found' }
     if (purpose === 'open' && !isOpenable(p)) return { ok: false, reason: 'not-openable' }
-    if (process.env.GG_TEST_SHELL === 'record') {
+    if (testHooksAllowed() && process.env.GG_TEST_SHELL === 'record') {
       // Test builds: record instead of touching the OS.
       const log = path.join(app.getPath('userData'), 'shell-calls.json')
       const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
@@ -689,17 +720,10 @@ if (!app.requestSingleInstanceLock()) {
   // Settings > Diagnostics "Open log folder". Opens only GameGrid's own userData/logs folder; the
   // page passes nothing. The sender must be a page of our own server (exact origin, not a prefix).
   ipcMain.handle('gamegrid:open-log-folder', async (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    let fromApp = false
-    try {
-      fromApp = Boolean(win && serverBase && new URL(event.senderFrame?.url ?? '').origin === new URL(serverBase).origin)
-    } catch {
-      fromApp = false
-    }
-    if (!fromApp) return { ok: false, reason: 'not-allowed' }
+    if (!isAppMainFrame(event)) return { ok: false, reason: 'not-allowed' }
     const dir = path.join(app.getPath('userData'), 'logs')
     fs.mkdirSync(dir, { recursive: true })
-    if (process.env.GG_TEST_SHELL === 'record') {
+    if (testHooksAllowed() && process.env.GG_TEST_SHELL === 'record') {
       const log = path.join(app.getPath('userData'), 'shell-calls.json')
       const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
       calls.push({ purpose: 'logs', path: dir })
@@ -721,8 +745,8 @@ if (!app.requestSingleInstanceLock()) {
   // The GitHub App's client id decides where sign-ins go, so a page can only ask: this process
   // shows the id and the user decides, in a dialog the page can't reach.
   ipcMain.handle('gamegrid:github-set-client-id', async (event, id: unknown) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || event.senderFrame !== event.sender.mainFrame || !isAppOrigin(event.senderFrame?.url ?? '', serverBase)) {
+    const win = isAppMainFrame(event)
+    if (!win) {
       return { ok: false, reason: 'not-allowed' }
     }
     try {
@@ -746,8 +770,8 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   ipcMain.handle('gamegrid:pick-folder', async (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win || !isAppOrigin(event.senderFrame?.url ?? '', serverBase)) return null
+    const win = isAppMainFrame(event)
+    if (!win) return null
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Add a folder to GameGrid' })
     return r.canceled || r.filePaths.length === 0 ? null : { path: r.filePaths[0] }
   })

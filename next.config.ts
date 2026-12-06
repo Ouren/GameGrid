@@ -111,6 +111,21 @@ const nextConfig: NextConfig = {
   },
 }
 
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ')
+
 const payloadConfig = withPayload(nextConfig, { devBundleServerPackages: false })
 if (Array.isArray(payloadConfig.serverExternalPackages)) {
   payloadConfig.serverExternalPackages = payloadConfig.serverExternalPackages.filter((pkg) => pkg !== 'pino')
@@ -120,11 +135,25 @@ payloadConfig.headers = async () => {
   const rules = origHeaders ? await origHeaders() : []
   // withPayload adds Critical-CH on /:path*; scope it to /admin/:path* so Chromium never restarts
   // the initial GET / navigation against GameGrid's per-launch random localhost port.
-  return rules.map((r) =>
+  const scoped = rules.map((r) =>
     r.source === '/:path*' && Array.isArray(r.headers) && r.headers.some((h) => h.key === 'Critical-CH')
       ? { ...r, source: '/admin/:path*' }
       : r,
   )
+  return [
+    ...scoped,
+    {
+      // Apply app CSP everywhere except /_next/static assets and /files/:id/(raw|thumbnail|image),
+      // which apply stricter sandbox headers in server.js / fileResponse.ts.
+      source: '/((?!_next/static|files/[^/]+/(?:raw|thumbnail|image)).*)',
+      headers: [
+        { key: 'Content-Security-Policy', value: APP_CSP },
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+        { key: 'Referrer-Policy', value: 'no-referrer' },
+      ],
+    },
+  ]
 }
 
 export default payloadConfig

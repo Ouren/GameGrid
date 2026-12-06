@@ -106,15 +106,31 @@ class LocalRoot implements MountedRoot {
     return real
   }
 
-  /** A regular file inside the root that may be read. */
-  private async readable(rel: RelPath, allowCode: boolean): Promise<{ real: string; size: number }> {
+  /** Opens a regular file inside the root with post-open fd identity verification to defeat symlink swaps. */
+  private async openReadable(rel: RelPath, allowCode: boolean): Promise<{ fh: fs.promises.FileHandle; real: string; size: number }> {
     if (!allowCode && isCodeFile(rel)) throw new CodeFileRefusedError(rel)
-    const own = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel))
+    const own = await fs.promises.lstat(/* turbopackIgnore: true */ this.abs(rel), { bigint: true })
     if (own.isSymbolicLink()) throw new NotAFileError(rel, 'link; links are not followed')
     const real = await this.contained(rel)
-    const s = await fs.promises.stat(/* turbopackIgnore: true */ real)
-    if (!s.isFile()) throw new NotAFileError(rel, s.isDirectory() ? 'folder' : 'special file')
-    return { real, size: s.size }
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
+    let fh: fs.promises.FileHandle
+    try {
+      fh = await fs.promises.open(/* turbopackIgnore: true */ real, fs.constants.O_RDONLY | noFollow)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code === 'ELOOP') throw new NotAFileError(rel, 'link; links are not followed')
+      throw e
+    }
+    try {
+      const fdStat = await fh.stat({ bigint: true })
+      if (!fdStat.isFile()) throw new NotAFileError(rel, fdStat.isDirectory() ? 'folder' : 'special file')
+      if (own.ino && fdStat.ino && (fdStat.dev !== own.dev || fdStat.ino !== own.ino)) {
+        throw new OutsideRootError(rel)
+      }
+      return { fh, real, size: Number(fdStat.size) }
+    } catch (e) {
+      await fh.close().catch(() => undefined)
+      throw e
+    }
   }
 
   async *list(opts: ListOptions = {}): AsyncIterable<FileStat> {
@@ -183,29 +199,39 @@ class LocalRoot implements MountedRoot {
   }
 
   async openRead(rel: RelPath, range?: { start: number; end?: number }): Promise<ReadableStream<Uint8Array>> {
-    const { real } = await this.readable(rel, false)
-    const stream = fs.createReadStream(/* turbopackIgnore: true */ real, range ? { start: range.start, end: range.end } : undefined)
+    const { fh } = await this.openReadable(rel, false)
+    const stream = fh.createReadStream(range ? { start: range.start, end: range.end, autoClose: true } : { autoClose: true })
     return Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>
   }
 
   async readBytes(rel: RelPath, maxBytes = DEFAULT_MAX_READ_BYTES): Promise<Uint8Array> {
-    const { real, size } = await this.readable(rel, false)
-    if (size > maxBytes) throw new FileTooLargeError(rel, size, maxBytes)
-    const buf = await fs.promises.readFile(/* turbopackIgnore: true */ real)
-    if (buf.length > maxBytes) throw new FileTooLargeError(rel, buf.length, maxBytes) // grew since stat
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.length)
+    const { fh, size } = await this.openReadable(rel, false)
+    try {
+      if (size > maxBytes) throw new FileTooLargeError(rel, size, maxBytes)
+      const buf = await fh.readFile()
+      if (buf.length > maxBytes) throw new FileTooLargeError(rel, buf.length, maxBytes) // grew since stat
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.length)
+    } finally {
+      await fh.close().catch(() => undefined)
+    }
   }
 
   async hash(rel: RelPath, signal?: AbortSignal): Promise<string> {
-    const { real } = await this.readable(rel, true)
+    const { fh } = await this.openReadable(rel, true)
     const h = createHash('sha256')
-    await pipeline(fs.createReadStream(/* turbopackIgnore: true */ real), h, { signal })
-    return `sha256:${h.digest('hex')}`
+    try {
+      await pipeline(fh.createReadStream({ autoClose: true }), h, { signal })
+      return `sha256:${h.digest('hex')}`
+    } finally {
+      await fh.close().catch(() => undefined)
+    }
   }
 
   async osPath(rel: RelPath): Promise<string> {
     // Same containment checks as every read; code files are allowed here (revealing one is harmless).
-    return (await this.readable(rel, true)).real
+    const { fh, real } = await this.openReadable(rel, true)
+    await fh.close().catch(() => undefined)
+    return real
   }
 
   private readonly watchers = new Set<WatchHandle>()

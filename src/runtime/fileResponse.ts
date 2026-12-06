@@ -207,6 +207,26 @@ export async function handleThumbnail(payload: Payload, rawId: string, req: Requ
 
 /** Largest file /files/:id/image decodes (same cap as the image analyzer). */
 export const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
+/** Caps simultaneous large image decodes so concurrent requests cannot spike RSS unboundedly. */
+export const MAX_CONCURRENT_IMAGE_DECODES = 4
+
+let activeDecodes = 0
+const decodeWaiters: (() => void)[] = []
+
+async function withDecodeSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeDecodes >= MAX_CONCURRENT_IMAGE_DECODES) {
+    await new Promise<void>((resolve) => decodeWaiters.push(resolve))
+  } else {
+    activeDecodes++
+  }
+  try {
+    return await fn()
+  } finally {
+    const next = decodeWaiters.shift()
+    if (next) next()
+    else activeDecodes--
+  }
+}
 
 /**
  * GET /files/:id/image: a PNG of an image the browser cannot show itself (TGA, DDS, PCX, TIFF, and
@@ -235,20 +255,23 @@ export async function handleDecodedImage(payload: Payload, rawId: string, req: R
     if (etag) headers.ETag = etag
     if (etag && req.headers.get('if-none-match')?.split(',').some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers })
 
-    const bytes = await access.readBytes(doc.id, DECODED_IMAGE_MAX_BYTES)
-    let png: Buffer
-    try {
-      const opened = openImage(bytes, ext)
-      if (!opened.pipeline) return fail(415, 'this image format is not decoded')
-      let pipeline = opened.pipeline()
-      if (!opened.legacy) pipeline = pipeline.rotate() // TIFF orientation
-      else if (!opened.transparent) pipeline = pipeline.removeAlpha()
-      png = await pipeline.png({ compressionLevel: 2 }).toBuffer()
-    } catch {
-      return fail(415, 'the image could not be decoded')
-    }
-    headers['Content-Length'] = String(png.length)
-    return new Response(new Uint8Array(png), { status: 200, headers })
+    const decoded = await withDecodeSlot(async (): Promise<{ png?: Buffer; unsupported?: boolean }> => {
+      const bytes = await access.readBytes(doc.id, DECODED_IMAGE_MAX_BYTES)
+      try {
+        const opened = openImage(bytes, ext)
+        if (!opened.pipeline) return { unsupported: true }
+        let pipeline = opened.pipeline()
+        if (!opened.legacy) pipeline = pipeline.rotate() // TIFF orientation
+        else if (!opened.transparent) pipeline = pipeline.removeAlpha()
+        return { png: await pipeline.png({ compressionLevel: 2 }).toBuffer() }
+      } catch {
+        return {}
+      }
+    })
+    if (decoded.unsupported) return fail(415, 'this image format is not decoded')
+    if (!decoded.png) return fail(415, 'the image could not be decoded')
+    headers['Content-Length'] = String(decoded.png.length)
+    return new Response(new Uint8Array(decoded.png), { status: 200, headers })
   } catch (e) {
     return errorResponse(e)
   }
