@@ -208,6 +208,7 @@ export const Notes: CollectionConfig = {
   hooks: { beforeValidate: [notesBeforeValidate], beforeDelete: [notesBeforeDelete] },
   fields: [
     { name: 'body', type: 'json', required: true, validate: isDoc },
+    { name: 'annotation', type: 'json' },
     { name: 'parent', type: 'relationship', relationTo: 'notes' },
     { name: 'target', type: 'relationship', relationTo: ['assets', 'versions', 'tasks'] },
     /** The author. Set when the note is created and never changed afterwards. */

@@ -22,10 +22,12 @@ import {
 } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useState, useTransition } from 'react'
 
 import { formatBytesCompact, formatCountCompact, type FileSpecs } from '@/model/fileSpecs'
 import type { LevelCandidate, LevelReadinessReport, ReadinessDependency, ReadinessReviewStatus } from '@/model/readiness'
+
+import { createReviewPlaylistAction } from './reviewQueueActions'
 
 type FilterMode = 'all' | 'attention' | 'budget' | 'stale'
 
@@ -58,6 +60,25 @@ export function ReadinessView({
 }) {
   const router = useRouter()
   const [filter, setFilter] = useState<FilterMode>('all')
+  const [queuePending, startQueue] = useTransition()
+  const [queueError, setQueueError] = useState<string | null>(null)
+
+  const sendToReviewQueue = () => {
+    if (!report || report.unapprovedVersionIds.length === 0) return
+    setQueueError(null)
+    startQueue(async () => {
+      const res = await createReviewPlaylistAction({
+        name: `${report.level.name} — Unapproved`,
+        kind: 'manual',
+        versionIds: report.unapprovedVersionIds,
+      })
+      if (!res.ok) {
+        setQueueError(res.error)
+        return
+      }
+      router.push(`/review/${res.id}`)
+    })
+  }
 
   const filteredDeps = useMemo((): ReadinessDependency[] => {
     if (!report) return []
@@ -140,22 +161,39 @@ export function ReadinessView({
                   ) : null}
                 </Group>
                 {report.unapprovedVersionIds.length > 0 ? (
-                  <Group gap="xs" wrap="wrap" mt={4}>
-                    <Button
-                      component={Link}
-                      href={`/versions/${report.unapprovedVersionIds[0]}`}
-                      size="xs"
-                      variant="light"
-                      data-testid="readiness-review-unapproved"
-                    >
-                      Review unapproved ({report.unapprovedVersionIds.length})
-                    </Button>
-                    {report.unapprovedVersionIds.length > 1 ? (
-                      <Button component={Link} href="/versions?review=pending" size="xs" variant="subtle">
-                        All pending versions
+                  <Stack gap={4} mt={4}>
+                    <Group gap="xs" wrap="wrap">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="filled"
+                        loading={queuePending}
+                        onClick={sendToReviewQueue}
+                        data-testid="readiness-send-review-queue"
+                      >
+                        Send unapproved to Review Queue ({report.unapprovedVersionIds.length})
                       </Button>
+                      <Button
+                        component={Link}
+                        href={`/versions/${report.unapprovedVersionIds[0]}`}
+                        size="xs"
+                        variant="light"
+                        data-testid="readiness-review-unapproved"
+                      >
+                        Review first
+                      </Button>
+                      {report.unapprovedVersionIds.length > 1 ? (
+                        <Button component={Link} href="/versions?review=pending" size="xs" variant="subtle">
+                          All pending versions
+                        </Button>
+                      ) : null}
+                    </Group>
+                    {queueError ? (
+                      <Text size="xs" c="red" role="alert">
+                        {queueError}
+                      </Text>
                     ) : null}
-                  </Group>
+                  </Stack>
                 ) : null}
               </Stack>
             </Card>

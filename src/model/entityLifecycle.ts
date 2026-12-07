@@ -8,10 +8,11 @@ import { sql } from 'drizzle-orm'
 import type { Payload, PayloadRequest, Where } from 'payload'
 
 import type { ProjectCounts } from '../components/app/projectView'
+import { ASSET_TYPES, type AssetType } from './assetConstants'
 import { CHUNK, inTransaction, txDb } from './tx'
 
-export const ASSET_TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other'] as const
-export type AssetType = (typeof ASSET_TYPES)[number]
+export { ASSET_TYPES }
+export type { AssetType }
 
 export interface DeleteFacts {
   versions: number
@@ -446,6 +447,7 @@ export async function reallyDeleteProject(
     await db.run(sql`DELETE FROM tasks WHERE project_id = ${projectId}`)
     await db.run(sql`DELETE FROM milestones WHERE project_id = ${projectId}`)
     await db.run(sql`DELETE FROM task_labels WHERE project_id = ${projectId}`)
+    await db.run(sql`DELETE FROM playlists WHERE project_id = ${projectId}`)
 
     for (let i = 0; i < versionIds.length; i += CHUNK) {
       const vSql = numList(versionIds.slice(i, i + CHUNK))

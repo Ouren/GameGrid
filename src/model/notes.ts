@@ -16,9 +16,10 @@ import type { CollectionBeforeDeleteHook, CollectionBeforeValidateHook } from 'p
 import { ValidationError } from 'payload'
 
 import { readProfileCookie } from '../profiles'
+import { NoteAnnotationError, validateNoteAnnotation } from './noteAnnotation'
 import { EMPTY_NOTE_DOC, NoteBodyError, validateNoteBody } from './noteBody'
 
-export type NoteErrorCode = NoteBodyError['code'] | 'not-author' | 'author-fixed' | 'cannot-restore' | 'born-deleted' | 'has-replies' | 'needs-target'
+export type NoteErrorCode = NoteBodyError['code'] | 'bad-annotation' | 'not-author' | 'author-fixed' | 'cannot-restore' | 'born-deleted' | 'has-replies' | 'needs-target'
 
 /** A note was refused. `message` is written to be shown to the person who wrote it; `code` says why. */
 export class NoteValidationError extends ValidationError {
@@ -65,12 +66,23 @@ export const notesBeforeValidate: CollectionBeforeValidateHook = async ({ data, 
     // A tombstone: the replies stay, the words go.
     data.deleted = true
     data.body = EMPTY_NOTE_DOC
-  } else if (operation === 'create' || 'body' in data) {
-    try {
-      validateNoteBody(data.body)
-    } catch (e) {
-      if (e instanceof NoteBodyError) throw new NoteValidationError(e.code, e.message)
-      throw e
+    data.annotation = null
+  } else {
+    if (operation === 'create' || 'body' in data) {
+      try {
+        validateNoteBody(data.body)
+      } catch (e) {
+        if (e instanceof NoteBodyError) throw new NoteValidationError(e.code, e.message)
+        throw e
+      }
+    }
+    if ('annotation' in data && data.annotation != null) {
+      try {
+        data.annotation = validateNoteAnnotation(data.annotation)
+      } catch (e) {
+        if (e instanceof NoteAnnotationError) throw new NoteValidationError('bad-annotation', e.message, 'annotation')
+        throw e
+      }
     }
   }
 

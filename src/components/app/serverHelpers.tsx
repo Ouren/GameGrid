@@ -140,6 +140,7 @@ export async function loadTaskData(payload: Payload, where: { status?: string; a
 
 import { cookies } from 'next/headers'
 
+import { parseNoteAnnotation } from '@/model/noteAnnotation'
 import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
 import type { NoteView } from './NoteThread'
 
@@ -177,6 +178,7 @@ export async function loadNotes(payload: Payload, targetType: 'assets' | 'versio
         id: Number(n.id),
         parentId: parent ? Number(parent) : null,
         body: n.deleted ? null : (n.body as Record<string, unknown>),
+        annotation: n.deleted ? null : parseNoteAnnotation((n as { annotation?: unknown }).annotation),
         deleted: Boolean(n.deleted),
         authorId: p ? Number(p.id) : null,
         authorName: p ? p.name : 'Unknown',

@@ -14,6 +14,7 @@ import {
 import { useOptionalTaskSync } from '@/components/tasks/sync/TaskSync'
 import { describeTracker } from '@/tasks/providers/tracker'
 import type { CommentSyncState, TaskCommentSyncItem } from '@/tasks/sync/screenTypes'
+import { formatTimecode, type NoteAnnotation } from '@/model/noteAnnotation'
 
 import { createNote, deleteNote, editNote } from './noteActions'
 import { noteAge, wasEdited } from './noteTime'
@@ -28,6 +29,7 @@ export interface NoteView {
   parentId: number | null
   /** The ProseMirror JSON; null for a deleted note. */
   body: Record<string, unknown> | null
+  annotation?: NoteAnnotation | null
   deleted: boolean
   authorId: number | null
   authorName: string
@@ -86,6 +88,11 @@ export function NoteThread({
   me,
   noun = 'note',
   commentSync,
+  onSelectAnnotation,
+  activeAnnotationNoteId,
+  pendingAnnotation,
+  onClearPendingAnnotation,
+  composerRef,
 }: {
   targetType: NoteTargetType
   targetId: number
@@ -95,6 +102,11 @@ export function NoteThread({
   noun?: 'note' | 'comment'
   /** Optional explicit tracker comment sync state (used in isolated tests; TaskPage uses TaskSyncProvider). */
   commentSync?: NoteCommentSyncOverride
+  onSelectAnnotation?: (annotation: NoteAnnotation, noteId: number) => void
+  activeAnnotationNoteId?: number | null
+  pendingAnnotation?: NoteAnnotation | null
+  onClearPendingAnnotation?: () => void
+  composerRef?: React.RefObject<HTMLDivElement | null>
 }) {
   const router = useRouter()
   const taskSync = useOptionalTaskSync()
@@ -150,8 +162,15 @@ export function NoteThread({
   }
 
   const send = async (parentId: number | null, doc: Record<string, unknown>, optIn = false) => {
-    const r = await createNote({ targetType, targetId, parentId, body: doc })
+    const r = await createNote({
+      targetType,
+      targetId,
+      parentId,
+      body: doc,
+      ...(parentId === null && pendingAnnotation ? { annotation: pendingAnnotation } : {}),
+    })
     if (!r.ok) return r.error
+    if (parentId === null && pendingAnnotation) onClearPendingAnnotation?.()
     if (commentsEnabled && optIn) {
       const opt = await apiSend(
         `/runtime/tasks/${targetId}/tracker/comments/opt-in`,
@@ -333,6 +352,26 @@ export function NoteThread({
           ) : n.body ? (
             // Keyed by the edit time: a Tiptap editor keeps its first content, so an edited note remounts it.
             <RichTextView key={n.updatedAt} doc={n.body} />
+          ) : null}
+
+          {!n.deleted && n.annotation && (n.annotation.camera3d || n.annotation.timeS !== undefined || n.annotation.frame !== undefined || (n.annotation.strokes?.length ?? 0) > 0) ? (
+            <Group gap={6} mt={4} wrap="wrap">
+              <Button
+                type="button"
+                size="compact-xs"
+                variant={activeAnnotationNoteId === n.id ? 'filled' : 'light'}
+                data-testid="note-annotation-pill"
+                onClick={() => onSelectAnnotation?.(n.annotation!, n.id)}
+              >
+                {[
+                  n.annotation.timeS !== undefined ? `@ ${formatTimecode(n.annotation.timeS, n.annotation.frame)}` : n.annotation.frame !== undefined ? `f${n.annotation.frame}` : null,
+                  n.annotation.camera3d ? '3D pose' : null,
+                  n.annotation.strokes?.length ? `${n.annotation.strokes.length} mark${n.annotation.strokes.length === 1 ? '' : 's'}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Button>
+            </Group>
           ) : null}
 
           {commentsEnabled && isConflict && item ? (
@@ -623,7 +662,32 @@ export function NoteThread({
           {error}
         </Text>
       ) : null}
-      <div className="gg-note-new">
+      <div className="gg-note-new" ref={composerRef}>
+        {pendingAnnotation ? (
+          <Group gap="xs" mb={6} wrap="wrap" data-testid="note-pending-annotation">
+            <Text size="xs" c="dimmed">
+              Attached:{' '}
+              {[
+                pendingAnnotation.timeS !== undefined
+                  ? `@ ${formatTimecode(pendingAnnotation.timeS, pendingAnnotation.frame)}`
+                  : pendingAnnotation.frame !== undefined
+                    ? `f${pendingAnnotation.frame}`
+                    : null,
+                pendingAnnotation.camera3d ? '3D camera pose' : null,
+                pendingAnnotation.strokes?.length
+                  ? `${pendingAnnotation.strokes.length} draw mark${pendingAnnotation.strokes.length === 1 ? '' : 's'}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            {onClearPendingAnnotation ? (
+              <Button type="button" size="compact-xs" variant="subtle" onClick={onClearPendingAnnotation}>
+                Clear pin
+              </Button>
+            ) : null}
+          </Group>
+        ) : null}
         <RichTextEditor
           id="note-new"
           submitLabel={`Add ${noun}`}

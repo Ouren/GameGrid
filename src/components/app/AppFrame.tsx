@@ -34,6 +34,7 @@ const GROUPS: { id: string; label: string; items: NavItem[] }[] = [
   { href: '/files', label: 'Files', icon: 'files', hint: 'Browse and search every indexed file' },
   { href: '/assets', label: 'Assets', icon: 'asset', hint: 'The things your game is made of' },
   { href: '/versions', label: 'Versions', icon: 'version', hint: 'All versions and their review status' },
+  { href: '/review', label: 'Review', icon: 'version', hint: 'Review queues with 3D camera poses and draw-over notes' },
     ],
   },
   {

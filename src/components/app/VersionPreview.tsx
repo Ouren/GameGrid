@@ -7,6 +7,7 @@ import React, { useMemo, useState } from 'react'
 import type { BudgetEvaluation } from '@/model/budgets'
 import type { SpecDelta } from '@/model/fileSpecs'
 import type { PreviewSource } from '@/preview'
+import type { ViewSync } from '@/preview/sync'
 
 import { BudgetStrip, PerfDeltaStrip } from './BudgetStrip'
 import { compareHref } from './compareTargets'
@@ -38,6 +39,9 @@ export interface VersionPreviewProps {
   versionNumber: number
   items: VersionPreviewItem[]
   truncatedCount?: number
+  sync?: ViewSync
+  overlay?: React.ReactNode
+  onActiveFileChange?: (item: VersionPreviewItem) => void
 }
 
 const isPreviewable = (item: VersionPreviewItem) =>
@@ -47,12 +51,27 @@ const isPreviewable = (item: VersionPreviewItem) =>
  * Embedded preview on `/versions/[id]` with a file-switcher strip for multi-file versions and a
  * 1-click inline toggle to compare the active file against its counterpart in `v(n-1)`.
  */
-export function VersionPreview({ versionId, versionNumber, items, truncatedCount = 0 }: VersionPreviewProps) {
+export function VersionPreview({
+  versionId,
+  versionNumber,
+  items,
+  truncatedCount = 0,
+  sync,
+  overlay,
+  onActiveFileChange,
+}: VersionPreviewProps) {
   const defaultId = useMemo(() => (items.find(isPreviewable) ?? items[0])?.id ?? null, [items])
   const [selectedId, setSelectedId] = useState<number | null>(defaultId)
   const [comparing, setComparing] = useState(false)
 
-  if (items.length === 0) {
+  const active = items.length > 0 ? (items.find((i) => i.id === selectedId) ?? items[0]!) : null
+  const activeId = active?.id ?? null
+  React.useEffect(() => {
+    if (active && onActiveFileChange) onActiveFileChange(active)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId])
+
+  if (items.length === 0 || !active) {
     return (
       <Text size="sm" data-testid="version-preview-empty">
         No files in this version to preview yet.
@@ -60,7 +79,6 @@ export function VersionPreview({ versionId, versionNumber, items, truncatedCount
     )
   }
 
-  const active = items.find((i) => i.id === selectedId) ?? items[0]!
   const canCompare = Boolean(
     !active.isCode &&
       active.status === 'present' &&
@@ -163,8 +181,9 @@ export function VersionPreview({ versionId, versionNumber, items, truncatedCount
           />
         </div>
       ) : active.source && active.source.kind !== 'none' ? (
-        <div data-testid="version-preview-single">
-          <PreviewWithPrefs key={active.id} source={active.source} />
+        <div data-testid="version-preview-single" style={{ position: 'relative' }}>
+          <PreviewWithPrefs key={active.id} source={active.source} sync={sync} />
+          {overlay}
         </div>
       ) : (
         <Text size="sm" data-testid="version-preview-unavailable">

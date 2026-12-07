@@ -80,6 +80,7 @@ export interface Config {
     'git-commits': GitCommit;
     'version-reviews': VersionReview;
     publishes: Publish;
+    playlists: Playlist;
     'audit-runs': AuditRun;
     'audit-run-chunks': AuditRunChunk;
     'audit-waivers': AuditWaiver;
@@ -119,6 +120,7 @@ export interface Config {
     'git-commits': GitCommitsSelect<false> | GitCommitsSelect<true>;
     'version-reviews': VersionReviewsSelect<false> | VersionReviewsSelect<true>;
     publishes: PublishesSelect<false> | PublishesSelect<true>;
+    playlists: PlaylistsSelect<false> | PlaylistsSelect<true>;
     'audit-runs': AuditRunsSelect<false> | AuditRunsSelect<true>;
     'audit-run-chunks': AuditRunChunksSelect<false> | AuditRunChunksSelect<true>;
     'audit-waivers': AuditWaiversSelect<false> | AuditWaiversSelect<true>;
@@ -560,6 +562,38 @@ export interface Publish {
   checksumAtPublish: string;
   supersedes?: (number | null) | Publish;
   status: 'current' | 'superseded';
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "playlists".
+ */
+export interface Playlist {
+  id: number;
+  project: number | Project;
+  name: string;
+  description?: string | null;
+  kind: 'manual' | 'dynamic';
+  versionIds?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  filter?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  createdBy?: (number | null) | Profile;
   updatedAt: string;
   createdAt: string;
 }
@@ -1013,6 +1047,15 @@ export interface Note {
     | number
     | boolean
     | null;
+  annotation?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
   parent?: (number | null) | Note;
   target?:
     | ({
@@ -1227,6 +1270,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'publishes';
         value: number | Publish;
+      } | null)
+    | ({
+        relationTo: 'playlists';
+        value: number | Playlist;
       } | null)
     | ({
         relationTo: 'audit-runs';
@@ -1575,6 +1622,21 @@ export interface PublishesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "playlists_select".
+ */
+export interface PlaylistsSelect<T extends boolean = true> {
+  project?: T;
+  name?: T;
+  description?: T;
+  kind?: T;
+  versionIds?: T;
+  filter?: T;
+  createdBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "audit-runs_select".
  */
 export interface AuditRunsSelect<T extends boolean = true> {
@@ -1839,6 +1901,7 @@ export interface TasksSelect<T extends boolean = true> {
  */
 export interface NotesSelect<T extends boolean = true> {
   body?: T;
+  annotation?: T;
   parent?: T;
   target?: T;
   profile?: T;

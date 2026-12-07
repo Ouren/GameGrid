@@ -37,6 +37,7 @@ import * as migration_20261204_150000_tracker_seam from './20261204_150000_track
 import * as migration_20261205_040000_project_default_tracker from './20261205_040000_project_default_tracker';
 import * as migration_20261205_150000_github_depth from './20261205_150000_github_depth';
 import * as migration_20261205_220000_github_comments_history from './20261205_220000_github_comments_history';
+import * as migration_20261206_120000_review_queues_annotations from './20261206_120000_review_queues_annotations';
 
 export const migrations = [
   {
@@ -233,5 +234,10 @@ export const migrations = [
     up: migration_20261205_220000_github_comments_history.up,
     down: migration_20261205_220000_github_comments_history.down,
     name: '20261205_220000_github_comments_history'
+  },
+  {
+    up: migration_20261206_120000_review_queues_annotations.up,
+    down: migration_20261206_120000_review_queues_annotations.down,
+    name: '20261206_120000_review_queues_annotations'
   },
 ];

@@ -42,4 +42,5 @@ export const EXPECTED_MIGRATIONS: readonly string[] = [
   '20261205_040000_project_default_tracker',
   '20261205_150000_github_depth',
   '20261205_220000_github_comments_history',
+  '20261206_120000_review_queues_annotations',
 ]

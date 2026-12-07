@@ -6,6 +6,8 @@
 import type { CollectionConfig } from 'payload'
 import { ValidationError } from 'payload'
 
+import { Playlists } from './Playlists'
+
 export const REVIEW_STATUSES = ['pending', 'needs-changes', 'approved'] as const
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number]
 export const MAX_NOTE_LENGTH = 4000
@@ -66,4 +68,4 @@ export const Publishes: CollectionConfig = {
   ],
 }
 
-export const reviewCollections: CollectionConfig[] = [VersionReviews, Publishes]
+export const reviewCollections: CollectionConfig[] = [VersionReviews, Publishes, Playlists]
