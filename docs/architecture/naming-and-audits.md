@@ -20,7 +20,7 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 | `src/naming/http.ts` | Route handlers for `/naming/schema`, `/naming/preview`, `/naming/propose` | `src/app/(frontend)/naming/*/route.ts` |
 | `src/storage/projectConfig.ts` | `readRepoNaming()`: reads `.gamegrid/naming.json` through a mounted root | `active.ts` |
 | `src/audits/types.ts` | `Audit`, `Finding`, `AuditContext`, run shapes | all of `src/audits` |
-| `src/audits/registry.ts` | `AUDITS` = naming, portability, duplicates, large-files, missing-references, possibly-unused, stale-exports; `findAudit()` | `run.ts`, `waivers.ts`, `export.ts` |
+| `src/audits/registry.ts` | `AUDITS` = naming, portability, duplicates, large-files, budgets, missing-references, possibly-unused, stale-exports; `findAudit()` | `run.ts`, `waivers.ts`, `export.ts` |
 | `src/audits/run.ts` | `startAudit()`, `execute()`, compare with last run, `loadRun()`, `runPage()`, `listAudits()`, `runAfterScan()`, `markRunsStale()` | `http.ts`, `src/runtime/sourceLifecycle.ts`, `projectMove.ts` |
 | `src/audits/store.ts` | Plain-SQL chunked storage of a run's lists: `saveResult()`, `readRunList()`, `deleteRuns()`, `setRunsStale()` | `run.ts` |
 | `src/audits/waivers.ts` | `addWaiver()`, `removeWaiver()`, `listWaivers()`, `waiversFor()`, `fingerprint()` | `http.ts`, `run.ts` |
@@ -32,6 +32,7 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 | `src/audits/missingReferences.ts` | Audit `missing-references` (A4, not cheap) | registry |
 | `src/audits/possiblyUnused.ts` | Audit `possibly-unused` (A5, not cheap; skips script-reading engine folders) | registry |
 | `src/audits/largeFiles.ts` | Audit `large-files` (A8, cheap) | registry |
+| `src/audits/budgets.ts` | Audit `budgets` (soft-warn triangle/material/bone/LOD/VRAM/duration/size budgets against `.gamegrid/budgets.json` + local overrides, waiveable) | registry |
 | `src/audits/staleExports.ts` | Audit `stale-exports` (A9, cheap) | registry |
 | `src/audits/util.ts` | `yieldNow()`: cooperative event-loop yield + abort check | `missingReferences.ts`, `possiblyUnused.ts`, `staleExports.ts` |
 | `src/audits/projectMove.ts` | Not an audit: when a folder source changes project, re-runs naming, marks runs stale, re-runs after-scan audits | `src/runtime/index.ts` (folder-sources change hook) |
@@ -79,6 +80,7 @@ The one file read from a user folder is `.gamegrid/naming.json`. Everything else
 - `missing-references` (A4): queries `usesOf()` (`src/model/references.ts`) per file (yielding every 200 files) and emits a `missing-reference` warning for each unresolved `state === 'missing'` target (`kind`, `targetPath`, `targetKey`).
 - `possibly-unused` (A5): queries `usedBy(..., { excludeKinds: SIDECAR_KINDS, limit: 1 })` per file and emits a `possibly-unused` info finding when `total === 0`. Strictly skips any file inside a Godot, Unity, GameMaker or Unreal project folder (`SCRIPT_READING_ENGINES` / `underScriptEngine()` via `engineMarker()`), because scripts are never parsed so absence of an indexed reference proves nothing there.
 - `large-files` (A8): warning when a file is over the limit for its kind (`DEFAULT_LIMITS` in MB: image 50, texture 50, mesh 200, video 500, other 500; project values in `projects.settings.audits.largeFiles`, then run params); plus `folder-size` info for the `TOP_FOLDERS = 20` biggest folders.
+- `budgets`: soft-warn audit evaluating `fileSpecsFor()` (triangles, material slots, bones, missing LODs, texture dimensions/VRAM, audio duration, video/audio size) against `.gamegrid/budgets.json` merged with local `projects.settings.budgets` overrides (`never` hard-blocks Approve/Publish; waiveable cleanly).
 - `stale-exports` (A9, cheap): looks up the `stale-export` derived tag (`effectiveTagNamesFor(..., [{ value: STALE_TAG, exact: true }])`) and emits a `stale-export` warning for each present file whose authoring source is newer.
 
 ## Invariants and limits

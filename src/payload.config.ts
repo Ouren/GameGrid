@@ -71,6 +71,30 @@ export default buildConfig({
   // Nothing in the app uses GraphQL, and it would be a second, open way to every collection.
   graphQL: { disable: true },
   telemetry: false,
+  hooks: {
+    afterError: [
+      ({ error, result }) => {
+        const err = error as { name?: unknown; data?: unknown; message?: unknown; isPublic?: unknown; status?: unknown } | null
+        const first = Array.isArray(result?.errors) ? (result.errors[0] as Record<string, unknown> | undefined) : undefined
+        if (
+          err &&
+          (err.name === 'ValidationError' || err.name === 'APIError') &&
+          err.data &&
+          typeof err.data === 'object' &&
+          !Array.isArray(err.data) &&
+          (err.isPublic === true || (typeof err.status === 'number' && err.status !== 500)) &&
+          first &&
+          !('data' in first)
+        ) {
+          return {
+            response: {
+              errors: [{ name: String(err.name), data: err.data as Record<string, unknown>, message: String(err.message ?? '') }],
+            },
+          }
+        }
+      },
+    ],
+  },
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: { outputFile: path.resolve(dirname, 'payload-types.ts') },
   db: sqliteAdapter({

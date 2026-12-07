@@ -14,7 +14,7 @@ What each entity means to a user is in [../agents/concepts.md](../agents/concept
 | `src/collections/References.ts`, `ClipLinks.ts` | `file-references`, `file-keys` (engine-neutral references and keys; see [references.md](references.md)); `clip-links` (user-chosen or rejected external animation clip pairings per model) | Written by `src/model/references.ts` and `src/preview/clipMatches.ts` |
 | `src/collections/Git.ts` | `git-repos`, `git-commits` | Written by `src/git` |
 | `src/collections/Model.ts` | `folder-sources`, `assets`, `versions`, `tasks`, `notes`, `field-definitions`, `tags`, `tag-assignments`, `tag-overrides` | Payload; hooks call `src/model/*` and `src/tasks/hooks` |
-| `src/collections/Review.ts` | `version-reviews`, `publishes` | Written by `src/model/review.ts`, `publish.ts` |
+| `src/collections/Review.ts` | `version-reviews`, `publishes`, `review-playlists` | Written by `src/model/{review,publish,playlists}.ts` |
 | `src/collections/TaskCollections.ts` | `milestones`, `task-labels`, `task-events`, plus `assignTaskRef` | Payload; rules in `src/tasks` |
 | `src/collections/TaskSync.ts` | `task-connections`, `remote-items`, `task-links`, `task-link-comments`, plus the `taskSyncCascades` schema hook | Written by `src/tasks` |
 | `src/collections/Profiles.ts` | `profiles` (see [prefs-and-profiles.md](prefs-and-profiles.md)) | Payload, `src/profiles` |
@@ -40,14 +40,14 @@ Access is one of two patterns. **Open**: read, create, update and delete all ret
 | `file-references`, `file-keys` | read-only | `file-references` is indexed on `sourceFileId`, `targetFileId` and `(sourceFileId, analyzer)`; `file-keys` on `writerFileId`, `key`, `ownerFileId` and `(writerFileId, analyzer)`; nothing is unique |
 | `git-repos`, `git-commits` | read-only | No email addresses stored (comment in `Git.ts`). `git-repos.scanFailure` (JSON `{ reason, key, failures }`, written by `src/git/sync.ts`) records why the last read failed; null once a read succeeds. A refused worktree link is `{ reason: 'link-refused', link }`. `git-repos.linkedRepoKey` says which repository the row was read from: `in-folder`, or a hash naming a worktree's outside repository; `remoteProvider` and `instanceUrl` widen the row for non-GitHub hosts |
 | `assets` | open | `customFieldsHook('assets')` |
-| `versions` | open | `number` counts up per asset on create, never renumbered and never reused (the asset keeps its hidden `lastVersionNumber`, raised in the creating transaction, so a deleted version's number stays taken); `reviewStatus` has field access create/update false |
-| `tasks` | open | `taskHooks` (from `src/tasks/hooks`), `customFieldsHook('tasks')`, `assignTaskRef`; `ref`, `descriptionText`, `owner` are not writable by requests; `maxRows` from `TASK_LIMITS` |
-| `notes` | open | `notesBeforeValidate`, `notesBeforeDelete` (`src/model/notes.ts`) |
+| `versions` | open | `number` counts up per asset on create, never renumbered and never reused (the asset keeps its hidden `lastVersionNumber`, raised in the creating transaction, so a deleted version's number stays taken); `reviewStatus` has field access create/update false; optional pipeline `step` string |
+| `tasks` | open | `taskHooks` (from `src/tasks/hooks`), `customFieldsHook('tasks')`, `assignTaskRef`; `ref`, `descriptionText`, `owner` are not writable by requests; optional `step` and `blockedBy` task-id array (warn-only cycle checked); `maxRows` from `TASK_LIMITS` |
+| `notes` | open | `notesBeforeValidate`, `notesBeforeDelete` (`src/model/notes.ts`); optional validated `annotation` JSON (`camera3d`, `timeS`/`frame`, `strokes`) |
 | `field-definitions` | open | `fieldDefinitionHook`; unique `(entity, key)` |
 | `tags` | open | Name trimmed and lower-cased; unique name |
 | `tag-assignments` | read-only | `targetKeyHook`; unique `(tag, targetKey, analyzer)` |
 | `tag-overrides` | open | `targetKeyHook`; unique `(tag, targetKey)` |
-| `version-reviews` | read-only | `beforeChange` refuses anything but create; `beforeDelete` always refuses |
+| `version-reviews`, `review-playlists` | `version-reviews` read-only (`beforeChange` create-only, `beforeDelete` refuses); `review-playlists` open (`dynamic` filter or `manual` version-id list) |
 | `publishes` | read-only | `beforeDelete` always refuses |
 | `milestones`, `task-labels` | open | `milestoneHooks`/`labelHooks`; a hidden key column (`nameKeyOf`) with a unique `(project, key)` index makes names unique per project regardless of case |
 | `task-events` | read-only | Hooks refuse update and delete on the local API too; `task` is a plain number (the task ref) so the log outlives the task |
@@ -70,18 +70,9 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## Migrations
 
-- Kept in `src/migrations/`, named `YYYYMMDD_HHMMSS_<name>.ts`. Generated ones have a matching `.json` drizzle snapshot. Hand-written SQL migrations have none (e.g. `20261125_050000_source_project_backfill`, `20261125_070000_task_assignees_from_owner`, `20261125_080000_task_search`, `20261126_012300_commit_refs_ggt`, and the 1.1–1.2 widen/index migrations below).
-- `push: false`: dev, tests and the packaged app all build the schema from the same migrations. A new one is made with `npm run payload -- migrate:create <name>` (comment in `payload.config.ts`) and must be added to `src/migrations/index.ts`.
+- Kept in `src/migrations/`. As of v1.3.0, all prior schema, index, trigger, and `tasks_fts` definitions were squashed into the single baseline migration `20261206_200000_v1_3_baseline.ts` (`EXPECTED_MIGRATIONS` in `src/migrations/manifest.ts`), creating `payload_migrations` if absent plus all 47 tables, `tasks_fts` FTS5 table, 246 indexes, and 3 FTS triggers in topological FK order (and clean reverse-order `down()`).
+- `push: false`: dev, tests and the packaged app all build the schema from migrations (`ensureMigrated()` skips importing `./migrations` on warm DBs when `payload_migrations` already matches `EXPECTED_MIGRATIONS`). Add incremental migrations after `1.3.0` to `src/migrations/index.ts` and `manifest.ts`.
 - They run in order at every start, in `onInit`, after `reportFailedCommits()`, so a failed COMMIT stops the run instead of logging "Migrated".
-- All 39 migrations in `src/migrations/index.ts`:
-  - **1–25 (1.0):** `initial`, `files`, `model`, `analysis`, `git_profiles`, `review_publish`, `notes_author`, `field_definitions_order`, `file_events_history`, `audits`, `audit_run_stale`, `files_naming_columns`, `audit_runs_status_index`, `audit_run_chunks`, `source_project_backfill`, `tasks_t1`, `task_ref`, `task_assignees_from_owner`, `task_search`, `tasks_t2`, `commit_refs_ggt`, `task_links_item_unique`, `task_links_error_kind`, `remote_items_body_doc`, `git_scan_failure`.
-  - **26–34 (1.1):** `20261201_065907_git_linked_repo_key`, `20261201_120000_two_way_sync`, `20261202_054737_hybrid_tasks`, `20261202_150000_task_steps`, `20261202_160000_milestone_remote`, `20261202_230000_profiles_deleted`, `20261203_002759_clip_links`, `20261203_120000_file_references`, `20261203_190710_last_version_number`.
-  - **35–39 (1.2):**
-    - `20261204_140000_perf_indexes`: composite and lookup indexes `file_metadata_analyzer_idx` (`file_metadata(analyzer)`), `file_metadata_thumbnail_key_idx` (`file_metadata(thumbnail_key)`), `sourceId_status_class_idx` (`files(source_id, status, class)`), and `status_class_ext_idx` (`files(status, class, ext)`).
-    - `20261204_150000_tracker_seam`: widen-only columns `task_connections.instance_url`, `task_connections.provider_config`, `remote_items.remote_key`, `git_repos.remote_provider`, and `git_repos.instance_url`.
-    - `20261205_040000_project_default_tracker`: `projects.default_connection` and `projects.default_repo` for online-first task creation.
-    - `20261205_150000_github_depth`: `task_connections.pending_sends` (persisted offline resend queue, default `'[]'`) and `remote_items.pull_state_cache` (conditional PR status/review/check-runs cache).
-    - `20261205_220000_github_comments_history`: generated migration creating `task_link_comments` (with `ON DELETE CASCADE` on `link_id` and `ON DELETE SET NULL` on `note_id`) and adding `remote_items.events` and `remote_items.events_etag`.
 
 ## Invariants and limits
 

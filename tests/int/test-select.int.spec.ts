@@ -134,7 +134,7 @@ describe('choosing what to run', () => {
 })
 
 describe('suites by part of the product', () => {
-  const TASKS = ['git', 'git-root', 'github-hybrid', 'github-signin', 'github-write', 'review', 'tasks-github', 'tasks-t1']
+  const TASKS = ['asset-matrix-palette', 'git', 'git-root', 'github-hybrid', 'github-signin', 'github-write', 'review', 'review-queue', 'tasks-github', 'tasks-t1']
   const one = (file: string) => [{ status: 'M', file }]
 
   it('puts every spec in a suite, and says when one is missing or a name is wrong', () => {
@@ -160,9 +160,9 @@ describe('suites by part of the product', () => {
   it.each([
     ['src/collections/TaskCollections.ts', TASKS],
     ['src/collections/Git.ts', TASKS],
-    ['src/collections/Review.ts', ['browse-extras', ...TASKS]],
+    ['src/collections/Review.ts', [...new Set(['browse-extras', ...TASKS])].sort()],
     ['src/collections/FileEvents.ts', ['top5']],
-    ['src/components/app/AppFrame.tsx', [...suiteSpecs(map, ['shell', 'smoke']), 'overview-counts', 'render-idle', 'render-idle-a', 'render-idle-b'].sort()],
+    ['src/components/app/AppFrame.tsx', [...new Set([...suiteSpecs(map, ['shell', 'smoke']), 'asset-matrix-palette', 'overview-counts', 'render-idle', 'render-idle-a', 'render-idle-b'])].sort()],
     ['src/collections/Files.ts', [...suiteSpecs(map, ['files', 'viewer']), 'top5'].sort()],
     ['src/collections/FileMetadata.ts', suiteSpecs(map, ['files', 'viewer', 'smoke'])],
     ['src/collections/Model.ts', [...new Set([...suiteSpecs(map, ['files', 'tasks', 'smoke']), 'layout'])].sort()],

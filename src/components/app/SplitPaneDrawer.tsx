@@ -8,6 +8,7 @@ import type { LayoutRegion } from '@/prefs/constants'
 interface SplitPaneDrawerProps {
   opened: boolean
   onClose: () => void
+  onExited?: () => void
   side: 'left' | 'right'
   label: string
   reduce: boolean
@@ -15,7 +16,7 @@ interface SplitPaneDrawerProps {
   slot: (el: HTMLDivElement | null) => void
 }
 
-export function SplitPaneDrawer({ opened, onClose, side, label, reduce, region, slot }: SplitPaneDrawerProps) {
+export function SplitPaneDrawer({ opened, onClose, onExited, side, label, reduce, region, slot }: SplitPaneDrawerProps) {
   return (
     <Drawer
       opened={opened}
@@ -29,7 +30,7 @@ export function SplitPaneDrawer({ opened, onClose, side, label, reduce, region, 
       // Mantine's scroll lock follows the React tree, not the DOM: with the side content portalled in, it would
       // cancel every wheel turn and swipe over it. The app shell is a fixed-height layout, so no lock is needed.
       lockScroll={false}
-      transitionProps={{ duration: reduce ? 0 : 200 }}
+      transitionProps={{ duration: reduce ? 0 : 200, onExited }}
       overlayProps={{ backgroundOpacity: 0.35 }}
       data-testid={`drawer-${region}`}
       closeButtonProps={{ 'aria-label': `Close ${label}` }}

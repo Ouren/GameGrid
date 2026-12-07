@@ -140,7 +140,7 @@ export async function removeFileFromVersion(versionId: number, fileId: number): 
 }
 
 /** Reference kinds included when packing referenced textures, materials, shaders, or buffers into an asset or version. */
-export const DEPENDENCY_PACK_KINDS = [
+const DEPENDENCY_PACK_KINDS = [
   'material-lib',
   'material',
   'texture',

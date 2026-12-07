@@ -121,6 +121,8 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   const [collapsed, setCollapsed] = useState(saved.collapsed)
   const panel = usePanelRef()
   const group = useGroupRef()
+  const openerRef = useRef<HTMLButtonElement>(null)
+  const returnFocusTo = useRef<HTMLElement | null>(null)
   const sideId = `${region}-side`
   const mainId = `${region}-main`
   const key = side === 'left' ? '[' : ']'
@@ -131,6 +133,7 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   })
   useModalPause(narrow && drawer)
   useEffect(() => {
+    returnFocusTo.current = null
     const t = setTimeout(() => setDrawer(false), 0)
     return () => clearTimeout(t)
   }, [pathname])
@@ -153,7 +156,13 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   }, [])
 
   const toggle = () => {
-    if (narrow) return setDrawer((o) => !o)
+    if (narrow) {
+      if (!drawer) {
+        returnFocusTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : openerRef.current
+      }
+      setDrawer((o) => !o)
+      return
+    }
     const p = panel.current
     if (!p) return
     cancelFollow()
@@ -309,7 +318,18 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
     <div style={{ height: height ?? '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }} data-layout={narrow ? 'drawer' : 'split'} data-region={region}>
       {narrow ? (
         <div style={{ padding: '4px 8px' }}>
-          <Button size="compact-md" variant="default" data-testid={`drawer-open-${region}`} aria-haspopup="dialog" aria-keyshortcuts={key} onClick={() => setDrawer(true)}>
+          <Button
+            ref={openerRef}
+            size="compact-md"
+            variant="default"
+            data-testid={`drawer-open-${region}`}
+            aria-haspopup="dialog"
+            aria-keyshortcuts={key}
+            onClick={() => {
+              returnFocusTo.current = openerRef.current
+              setDrawer(true)
+            }}
+          >
             <span aria-hidden="true">{'☰'}</span>&nbsp;{label}
           </Button>
         </div>
@@ -327,7 +347,20 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
         </PanelGroup>
       </div>
       {narrow ? (
-        <SplitPaneDrawer opened={drawer} onClose={() => setDrawer(false)} side={side} label={label} reduce={reduce} region={region} slot={slot} />
+        <SplitPaneDrawer
+          opened={drawer}
+          onClose={() => setDrawer(false)}
+          onExited={() => {
+            const target = returnFocusTo.current
+            returnFocusTo.current = null
+            if (target?.isConnected) target.focus()
+          }}
+          side={side}
+          label={label}
+          reduce={reduce}
+          region={region}
+          slot={slot}
+        />
       ) : null}
       {host ? createPortal(sideChildren, host) : null}
     </div>

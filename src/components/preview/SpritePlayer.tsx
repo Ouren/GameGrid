@@ -1,5 +1,6 @@
 'use client'
 
+import 'pixi.js/unsafe-eval'
 import { Application, Graphics, ImageSource, Rectangle, Sprite, Texture } from 'pixi.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 

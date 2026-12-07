@@ -1,8 +1,8 @@
-import { Button, Group, Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
 import Link from 'next/link'
 import React from 'react'
 
-import { AssetMatrix, type MatrixAssetRow, type MatrixTaskCell, type MatrixVersionCell } from '@/components/app/AssetMatrix'
+import { AssetMatrix, AssetsViewToggle, type MatrixAssetRow, type MatrixTaskCell, type MatrixVersionCell } from '@/components/app/AssetMatrix'
 import { EmptyState } from '@/components/app/EmptyState'
 import { FileThumb, firstFileId } from '@/components/app/FileThumb'
 import { PageHeader } from '@/components/app/PageHeader'
@@ -113,26 +113,7 @@ export default async function AssetsPage({
   return (
     <>
       <PageHeader icon="asset" title="Assets" hint="The assets of the current project. An asset collects files into numbered versions that can be reviewed." />
-      <Group gap="xs" mb="sm">
-        <Button
-          component={Link}
-          href="/assets"
-          size="compact-sm"
-          variant={view === 'list' ? 'filled' : 'default'}
-          data-testid="assets-view-list"
-        >
-          List
-        </Button>
-        <Button
-          component={Link}
-          href="/assets?view=matrix"
-          size="compact-sm"
-          variant={view === 'matrix' ? 'filled' : 'default'}
-          data-testid="assets-view-matrix"
-        >
-          Pipeline matrix
-        </Button>
-      </Group>
+      <AssetsViewToggle view={view} />
 
       {res.docs.length === 0 ? (
         <EmptyState icon="asset">No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</EmptyState>

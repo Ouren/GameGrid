@@ -481,10 +481,16 @@ test.describe('6. links in notes', () => {
     await expect(link).toHaveAttribute('rel', /noopener/)
     await expect(link).toHaveAttribute('rel', /noreferrer/)
 
-    // Record what the main process is asked to open instead of opening a browser.
-    await app.evaluate(({ shell }) => {
-      const g = globalThis as unknown as { __ext?: string[] }
+    // Record confirmation prompts and external URLs instead of opening a browser.
+    await app.evaluate(({ dialog, shell }) => {
+      const g = globalThis as unknown as { __dialogs?: string[]; __ext?: string[] }
+      g.__dialogs = []
       g.__ext = []
+      dialog.showMessageBox = (async (...args: unknown[]) => {
+        const opts = (args.length === 2 ? args[1] : args[0]) as { message?: string } | undefined
+        if (opts?.message) g.__dialogs!.push(opts.message)
+        return { response: 1, checkboxChecked: false }
+      }) as typeof dialog.showMessageBox
       shell.openExternal = async (url: string) => {
         g.__ext!.push(url)
       }
@@ -494,6 +500,8 @@ test.describe('6. links in notes', () => {
     await expect
       .poll(() => app.evaluate(() => (globalThis as unknown as { __ext?: string[] }).__ext ?? []), { timeout: 15_000, message: 'the link to be handed to the OS' })
       .toEqual(['https://example.com/docs'])
+    const dialogs = await app.evaluate(() => (globalThis as unknown as { __dialogs?: string[] }).__dialogs ?? [])
+    expect(dialogs).toContain('Open example.com in your browser?')
     expect(page.url(), 'the app window stays where it was').toBe(here)
   })
 })

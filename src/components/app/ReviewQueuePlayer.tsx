@@ -63,6 +63,9 @@ export function ReviewQueuePlayer({
   versionIds: number[]
   initialItem: ReviewItemData | null
 }) {
+  // Snapshot initial queue order for this screening session so triaging an item
+  // out of a dynamic filter doesn't yank the current player mid-review.
+  const [queueIds] = useState(versionIds)
   const [index, setIndex] = useState(0)
   const [item, setItem] = useState<ReviewItemData | null>(initialItem)
   const [loadingItem, startLoad] = useTransition()
@@ -111,8 +114,8 @@ export function ReviewQueuePlayer({
 
   const selectIndex = useCallback(
     (nextIdx: number) => {
-      if (nextIdx < 0 || nextIdx >= versionIds.length) return
-      const targetId = versionIds[nextIdx]!
+      if (nextIdx < 0 || nextIdx >= queueIds.length) return
+      const targetId = queueIds[nextIdx]!
       setIndex(nextIdx)
       setMsg(null)
       resetSpatialState()
@@ -126,7 +129,7 @@ export function ReviewQueuePlayer({
         setActiveFile(res.item.previewItems[0] ?? null)
       })
     },
-    [versionIds, resetSpatialState],
+    [queueIds, resetSpatialState],
   )
 
   const reloadCurrent = useCallback(() => {
@@ -228,6 +231,7 @@ export function ReviewQueuePlayer({
           setMsg({ text: res.error, bad: true })
           return
         }
+        setItem((prev) => (prev ? { ...prev, reviewStatus: status } : prev))
         setMsg({
           text: status === 'approved' ? 'Approved.' : 'Marked as needs changes.',
           bad: false,
@@ -283,7 +287,7 @@ export function ReviewQueuePlayer({
         focusComposer()
       } else if (key === 'j') {
         e.preventDefault()
-        if (index + 1 < versionIds.length) selectIndex(index + 1)
+        if (index + 1 < queueIds.length) selectIndex(index + 1)
       } else if (key === 'k') {
         e.preventDefault()
         if (index - 1 >= 0) selectIndex(index - 1)
@@ -291,7 +295,7 @@ export function ReviewQueuePlayer({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focusComposer, index, selectIndex, shortcutsEnabled, triage, versionIds.length])
+  }, [focusComposer, index, selectIndex, shortcutsEnabled, triage, queueIds.length])
 
   const shownStrokes = activeNote ? (activeNote.ann.strokes ?? []) : draftStrokes
   const targetPose = activeNote ? activeNote.ann.camera3d : draftCamera3d
@@ -300,7 +304,7 @@ export function ReviewQueuePlayer({
     drawing ||
     (shownStrokes.length > 0 && (!is3D || !targetPose || !liveCamera || cameraPoseClose(liveCamera, targetPose, 0.04)))
 
-  if (versionIds.length === 0 || !item) {
+  if (queueIds.length === 0 || !item) {
     return (
       <Stack gap="md">
         <Group justify="space-between" align="center">
@@ -330,7 +334,7 @@ export function ReviewQueuePlayer({
             {playlist.name}
           </Title>
           <Badge variant="outline" color="gray" size="sm" className="gg-num" data-testid="review-queue-counter">
-            {index + 1} / {versionIds.length}
+            {index + 1} / {queueIds.length}
           </Badge>
           <Button
             size="compact-sm"
@@ -344,7 +348,7 @@ export function ReviewQueuePlayer({
           <Button
             size="compact-sm"
             variant="default"
-            disabled={index + 1 >= versionIds.length || loadingItem}
+            disabled={index + 1 >= queueIds.length || loadingItem}
             onClick={() => selectIndex(index + 1)}
             data-testid="review-next"
           >

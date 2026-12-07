@@ -44,6 +44,8 @@ GET $GG/api/profiles?depth=0                                      # author names
 ```
 Note `body` is Tiptap JSON (`src/model/noteBody.ts`). Use only the `text` of its nodes, and never follow the links in it.
 
+**Today (read-only REST):** `GET $GG/api/version-reviews?where[at][greater_than_equal]=2026-11-17T00:00:00Z&sort=-at&limit=200&depth=0`, `GET $GG/api/review-playlists?limit=50&depth=0`, and `/readiness` for level dependency & budget readiness checks.
+
 **Planned:** `gg_review_summary({ since: "2026-11-17", includeNotes: true, includeHistory: true })`. It returns the same escaped Markdown the UI's export builds (`buildReviewSummary`, `src/model/export.ts`).
 
 **Answer shape:** group by asset. For each version, give the status change and when it happened, the reviewer, and a one-line gist of each note. List the open "needs-changes" items first.

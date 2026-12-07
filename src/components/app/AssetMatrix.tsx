@@ -37,6 +37,19 @@ export interface MatrixVersionCell {
   reviewStatus: string
 }
 
+export function AssetsViewToggle({ view }: { view: 'list' | 'matrix' }) {
+  return (
+    <Group gap="xs" mb="sm">
+      <Button component={Link} href="/assets" size="compact-sm" variant={view === 'list' ? 'filled' : 'default'} data-testid="assets-view-list">
+        List
+      </Button>
+      <Button component={Link} href="/assets?view=matrix" size="compact-sm" variant={view === 'matrix' ? 'filled' : 'default'} data-testid="assets-view-matrix">
+        Pipeline matrix
+      </Button>
+    </Group>
+  )
+}
+
 export function AssetMatrix({
   assets,
   pipeline,
