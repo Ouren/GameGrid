@@ -269,12 +269,13 @@ jobs:
           restore-keys: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
       - run: npm run package:installer
       - run: node scripts/release-notes.mjs "$env:GITHUB_REF_NAME" --out release/release-notes.md
-      - name: Upload the installer and the release notes
+      - name: Upload the installer, zip and release notes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gamegrid-windows-installer
           path: |
             release/installer/GameGrid-Setup-*.exe
+            release/installer/GameGrid-*-win.zip
             release/release-notes.md
           retention-days: 1
           if-no-files-found: error
@@ -292,7 +293,7 @@ jobs:
         with:
           name: gamegrid-windows-installer
           path: files/
-      # "gh" is on the runner. Refuses any unexpected file so only the installer .exe is ever attached.
+      # "gh" is on the runner. Refuses any unexpected file so only the installer .exe and Windows .zip are ever attached.
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -300,11 +301,16 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           INSTALLER="files/installer/GameGrid-Setup-${TAG#v}.exe"
+          ZIP="files/installer/GameGrid-${TAG#v}-win.zip"
           if [ ! -f "$INSTALLER" ]; then
             echo "::error::Expected installer $INSTALLER was not found."
             exit 1
           fi
-          EXTRA=$(find files -type f ! -path "$INSTALLER" ! -path "files/release-notes.md")
+          if [ ! -f "$ZIP" ]; then
+            echo "::error::Expected Windows zip $ZIP was not found."
+            exit 1
+          fi
+          EXTRA=$(find files -type f ! -path "$INSTALLER" ! -path "$ZIP" ! -path "files/release-notes.md")
           if [ -n "$EXTRA" ]; then
             echo "::error::Refusing to create release with unexpected files: $EXTRA"
             exit 1
@@ -313,7 +319,7 @@ jobs:
             echo "::error::$TAG already has a release. Delete that draft to make it again."
             exit 1
           fi
-          gh release create "$TAG" "$INSTALLER" --draft --verify-tag --title "GameGrid $TAG" --notes-file files/release-notes.md
+          gh release create "$TAG" "$INSTALLER" "$ZIP" --draft --verify-tag --title "GameGrid $TAG" --notes-file files/release-notes.md
 
   # macOS and Linux were tabled by the owner on 2026-11-25: manual runs with other_os only.
   untested-platforms:

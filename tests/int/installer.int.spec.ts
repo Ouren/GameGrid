@@ -4,8 +4,8 @@ import path from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
-  assertTestFolder, changes, creditsText, installedNoticesProblem, noticesIn, OUTPUT, pruneInstallerOutput, realEntries, TEST_NAME, TEST_PACKAGE, testEntries,
-  testOverrides,
+  assertTestFolder, changes, creditsText, installedNoticesProblem, noticesIn, OUTPUT, pruneInstallerOutput, realEntries,
+  releaseArtifacts, TEST_NAME, TEST_PACKAGE, testEntries, testOverrides,
 } from '../../scripts/installer.mjs'
 
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
@@ -19,20 +19,25 @@ describe('the Windows installer config', () => {
       deleteAppDataOnUninstall: false,
     })
     expect(pkg.build.win.icon).toBe('assets/brand/icon.ico')
+    expect(pkg.build.win.artifactName).toBe('GameGrid-${version}-win.${ext}')
+    expect(releaseArtifacts('1.3.0')).toEqual(['GameGrid-Setup-1.3.0.exe', 'GameGrid-1.3.0-win.zip'])
   })
 
-  it('prunes blockmaps, metadata and unpacked intermediates so release/installer holds only the Setup .exe', () => {
+  it('prunes blockmaps, metadata and unpacked intermediates so release/installer holds only the Setup .exe and Windows .zip', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-inst-prune-'))
     try {
-      expect(() => pruneInstallerOutput(dir, 'GameGrid-Setup-1.2.0.exe')).toThrow('was not produced')
+      const expected = releaseArtifacts('1.2.0')
+      expect(() => pruneInstallerOutput(dir, expected)).toThrow('was not produced')
       fs.writeFileSync(path.join(dir, 'GameGrid-Setup-1.2.0.exe'), 'exe')
+      expect(() => pruneInstallerOutput(dir, expected)).toThrow('was not produced')
+      fs.writeFileSync(path.join(dir, 'GameGrid-1.2.0-win.zip'), 'zip')
       fs.writeFileSync(path.join(dir, 'GameGrid-Setup-1.2.0.exe.blockmap'), 'blockmap')
       fs.writeFileSync(path.join(dir, 'latest.yml'), 'yml')
       fs.writeFileSync(path.join(dir, 'builder-debug.yml'), 'debug')
       fs.mkdirSync(path.join(dir, 'win-unpacked', 'resources'), { recursive: true })
       fs.writeFileSync(path.join(dir, 'win-unpacked', 'GameGrid.exe'), 'unpacked')
-      pruneInstallerOutput(dir, 'GameGrid-Setup-1.2.0.exe')
-      expect(fs.readdirSync(dir)).toEqual(['GameGrid-Setup-1.2.0.exe'])
+      pruneInstallerOutput(dir, expected)
+      expect(fs.readdirSync(dir).sort()).toEqual(['GameGrid-1.2.0-win.zip', 'GameGrid-Setup-1.2.0.exe'])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

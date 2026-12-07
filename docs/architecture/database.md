@@ -1,8 +1,8 @@
 # Database layer
 
-How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code at commit b8a6e26 (2026-12-06).
+How GameGrid talks to its SQLite file: one writer connection for every write transaction, recovery when a statement or COMMIT fails, and the settings that must hold on every connection. Checked against the code on 2026-12-07.
 
-The collections and the single `v1.3` baseline SQLite migration (`src/migrations/index.ts`, `20261206_200000_v1_3_baseline`) are in [data-model.md](data-model.md).
+The collections and the single idempotent `v1.3` baseline SQLite migration (`src/migrations/index.ts`, `20261206_200000_v1_3_baseline` — safe on fresh databases and upgrading existing `v1.0.0`–`v1.2.0` databases in place via `CREATE ... IF NOT EXISTS` and `UPGRADE_COLUMNS`) are in [data-model.md](data-model.md).
 
 ## Main files and entry points
 
@@ -37,7 +37,7 @@ The fix:
 
 ## How data flows
 
-1. `payload.config.ts` `onInit` reads the current `PRAGMA synchronous`, then calls, in order: `recoverFailedStatements(client, ...)`, `keepBusyTimeout(client, SQLITE_BUSY_TIMEOUT_MS)`, `startWriter(() => singleWriter(...); writerReady(client))`, `reportFailedCommits(payload.db)`, `listenForShutdown` (desktop only), then `payload.db.migrate()`.
+1. `payload.config.ts` `onInit` reads the current `PRAGMA synchronous`, then calls, in order: `recoverFailedStatements(client, ...)`, `keepBusyTimeout(client, SQLITE_BUSY_TIMEOUT_MS)`, `startWriter(() => singleWriter(...); writerReady(client))`, `reportFailedCommits(payload.db)`, `listenForShutdown` (desktop only), then `ensureMigrated(payload)` (skipping migration imports when `payload_migrations` already holds `EXPECTED_MIGRATIONS`, and running `payload.db.migrate()` on fresh or pre-1.3 databases).
 2. With the thread backend, the worker opens the file with `libsql` directly (`writerWorker.mjs` `open()`), sets `busy_timeout`, and replies `ready` with its pragmas. `threadBackend()` accepts it only if `journal_mode` is `wal`, `synchronous` is 2 and `foreign_keys` is 1; otherwise the writer is dead and start-up fails.
 3. A transaction: `client.transaction()` waits its turn, then `writer.begin()`. Each `execute` is posted to the worker in call order. The worker handles each message synchronously up to the driver call, so statements cannot be reordered or slip out of their transaction.
 4. `commit()` sends `COMMIT` through `executeMultiple` (exec), never a prepared statement. The lock is released once COMMIT or ROLLBACK has settled.
@@ -75,6 +75,7 @@ Three separate failures are handled:
 - Poisoned connections: `busy-connection.int.spec.ts`.
 - Pragmas: `api.int.spec.ts` (asserts `journalMode` is `wal` and `busyTimeout` equals `SQLITE_BUSY_TIMEOUT_MS`).
 - Code files: `classify.int.spec.ts`, `storage-local.int.spec.ts`.
+- Baseline & upgrades: `tests/int/v1_3-baseline-migration.int.spec.ts` (fresh DB baseline, transactional `down()`/`up()` idempotency, and lossless `v1.0.0` / `v1.2.0` -> `v1.3` `ensureMigrated()` upgrades).
 - `pagedRows()` has no test file of its own (no file under `tests/int` imports it); it runs only through its callers **(coverage through callers unverified)**.
 
 ## Known gaps

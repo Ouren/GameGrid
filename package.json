@@ -112,7 +112,8 @@
       "!**/node_modules/**"
     ],
     "win": {
-      "icon": "assets/brand/icon.ico"
+      "icon": "assets/brand/icon.ico",
+      "artifactName": "GameGrid-${version}-win.${ext}"
     },
     "nsis": {
       "oneClick": true,

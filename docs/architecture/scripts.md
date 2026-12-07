@@ -1,6 +1,6 @@
 # Scripts (`scripts/`)
 
-The Node scripts that build, check, package and gate GameGrid. They are plain `.mjs` files run by npm scripts in `package.json` and by `.github/workflows/build.yml`. Checked against the code at commit 4c6cdd3 (2026-12-05).
+The Node scripts that build, check, package and gate GameGrid. They are plain `.mjs` files run by npm scripts in `package.json` and by `.github/workflows/build.yml`. Checked against the code on 2026-12-07.
 
 How the gate selects tests is in [CI](../ci.md); what the installer does is in [Windows installer](../installer.md). This page maps the files and does not repeat those.
 
@@ -35,7 +35,7 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 | `prepare-standalone.mjs` | Copies `.next/static` and `public/` into `.next/standalone`; bundles each `src/jobs/workers/*.worker.ts` to `standalone/workers/*.cjs`; copies the DB writer files; removes Next's `@vercel/og` (MPL) and any `.env*` or `.db*` file | `build` |
 | `package-dir.mjs` | `electron-builder --dir` into a fresh `release/<timestamp>`, written to `release/latest.txt`. Keeps the two newest builds | `package:dir`; CI `windows-build`, `untested-platforms` |
 | `after-pack.mjs` | electron-builder `afterPack` hook (`package.json` `build.afterPack`). Refuses a missing or stale notices file, copies the standalone server into `resources/server` replacing every symlink with a real copy, and fails if a link is left | electron-builder, during `package:dir` and `package:installer` |
-| `installer.mjs` | `build [--smoke-test]` makes the NSIS installer (`pruneInstallerOutput()` removes blockmaps, metadata and `win-unpacked` so `release/installer/` holds only `GameGrid-Setup-<version>.exe`); `smoke` installs the test-only variant, checks it, uninstalls. See [installer](../installer.md) | `package:installer`, `installer:smoke-steps`, `smoke:installer`; CI `windows-installer` |
+| `installer.mjs` | `build [--smoke-test]` makes the NSIS installer and portable Windows zip (`pruneInstallerOutput()` removes blockmaps, metadata and `win-unpacked` so `release/installer/` holds only `GameGrid-Setup-<version>.exe` and `GameGrid-<version>-win.zip`); `smoke` installs the test-only variant, checks it, uninstalls. See [installer](../installer.md) | `package:installer`, `installer:smoke-steps`, `smoke:installer`; CI `windows-installer` |
 | `smoke-packaged.mjs` | Starts the packaged app in smoke mode (`GG_SMOKE_OUT`) with a temp userData. Checks the Next page, a Payload round trip through the single writer, WAL and busy timeout; that `GG_SINGLE_WRITER=off` refuses to start; that a failing writer stops at once; and that quitting during many writes closes cleanly | `smoke:packaged`, `gate.mjs`; CI `windows-build` |
 | `release-notes.mjs` | `<tag> [--out file]`: fails unless `package.json` has the tag's version and `CHANGELOG.md` has a section for it; prints or writes that section | CI `windows-checks` (release only) and `windows-installer` |
 | `release-tag.mjs` | `vX.Y.Z`: checks tag syntax, `HEAD` on `main`, a clean working tree, `release-notes.mjs`, and that the tag exists neither locally nor on `origin`; pushes `main` alone, creates the tag, and pushes only `refs/tags/vX.Y.Z` (printing the GitHub Actions URL) | `release:tag` (by hand) |
@@ -55,6 +55,7 @@ How the gate selects tests is in [CI](../ci.md); what the installer does is in [
 | `build-icons.mjs` | Builds `assets/brand/icon.png` (256 px) and `icon.ico` (PNG images inside) from the brand mark. Results are committed | `icons` (by hand) |
 | `brand-variants.mjs` | Builds the dark-theme wordmark: turns only the lettering white. Stops on an unexpected export | `brand:variants` (by hand) |
 | `bench-jobs.mjs` | Benchmark, not a gate: request latency while the biggest sample FBX is analysed idle, in-thread, in a worker, or in a child process | None; `node scripts/bench-jobs.mjs [file.fbx] [--json]` |
+| `bench-startup.mjs` | Startup benchmark against the packaged build (`release/latest.txt`), asserting >= 60% latency and file-open reduction vs v1.2.0 baseline | `bench:startup` |
 
 ## How data flows
 

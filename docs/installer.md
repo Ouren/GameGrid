@@ -1,10 +1,9 @@
 # Windows installer
 
-GameGrid's installer is built with electron-builder (NSIS). `npm run package:dir` still builds the unpacked app;
-the installer is a separate step.
+GameGrid's installer and portable Windows zip are built with electron-builder (NSIS + zip). `npm run package:dir` still builds the unpacked app; the release packaging is a separate step.
 
 ```sh
-npm run package:installer   # writes release/installer/GameGrid-Setup-<version>.exe
+npm run package:installer   # writes release/installer/GameGrid-Setup-<version>.exe and GameGrid-<version>-win.zip
 ```
 
 The first build downloads the NSIS tools (about 2 MB) from `electron-userland/electron-builder-binaries` on
@@ -12,9 +11,9 @@ GitHub. electron-builder checks them against checksums in its own code and cache
 
 ## The installer is unsigned
 
-There is no code-signing certificate. **Windows SmartScreen warns** when someone runs the downloaded installer
+There is no code-signing certificate. **Windows SmartScreen warns** when someone runs the downloaded installer, or `GameGrid.exe` extracted from the portable zip
 ("Windows protected your PC", unknown publisher). To continue, they choose **More info**, then **Run anyway**.
-Say so wherever the installer is offered for download.
+Say so wherever the installer or zip is offered for download.
 
 ## What it does
 
@@ -24,6 +23,7 @@ Say so wherever the installer is offered for download.
 - **Uninstalling keeps your data.** Projects, notes and settings stay in `%APPDATA%\GameGrid`. Delete that
   folder yourself to remove them.
 - The installed app uses the same data folder as a `package:dir` build, so it picks up existing data.
+- **Portable zip:** `GameGrid-<version>-win.zip` contains the unpacked app (`GameGrid.exe`). Extract into its own folder and run `GameGrid.exe` directly; it adds no Start menu shortcut or uninstall entry and uses the same `%APPDATA%\GameGrid` data folder.
 
 ## Smoke test
 
@@ -31,7 +31,7 @@ Say so wherever the installer is offered for download.
 npm run smoke:installer     # builds, installs, starts, uninstalls; waits for the gate lock
 ```
 
-It never installs the real installer. It builds a **test-only variant** with its own app id
+It never installs the real installer. It builds a **test-only NSIS variant** with its own app id
 (`dev.gamegrid.app.smoketest`), product name ("GameGrid Smoke Test") and data folder, so its install folder,
 uninstall entry, Start menu shortcut and data cannot be those of a real GameGrid. It then:
 

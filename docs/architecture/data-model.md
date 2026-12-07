@@ -70,7 +70,7 @@ Task refs: `assignTaskRef` raises a row in the `counters` table (`TASK_REF_COUNT
 
 ## Migrations
 
-- Kept in `src/migrations/`. As of v1.3.0, all prior schema, index, trigger, and `tasks_fts` definitions were squashed into the single baseline migration `20261206_200000_v1_3_baseline.ts` (`EXPECTED_MIGRATIONS` in `src/migrations/manifest.ts`), creating `payload_migrations` if absent plus all 47 tables, `tasks_fts` FTS5 table, 246 indexes, and 3 FTS triggers in topological FK order (and clean reverse-order `down()`).
+- Kept in `src/migrations/`. As of v1.3.0, all prior schema, index, trigger, and `tasks_fts` definitions were squashed into the single idempotent baseline migration `20261206_200000_v1_3_baseline.ts` (`EXPECTED_MIGRATIONS` in `src/migrations/manifest.ts`), creating `payload_migrations` if absent plus all 47 tables, `tasks_fts` FTS5 table, 246 indexes, and 3 FTS triggers via `CREATE ... IF NOT EXISTS` in topological FK order (with `UPGRADE_COLUMNS` `PRAGMA table_info` + `ALTER TABLE ... ADD` and backfills for `remote_items.body_truncated`, `profiles.deleted_at` index replacement, and `assets.last_version_number` so existing `v1.0.0`–`v1.2.0` databases upgrade in place, plus clean reverse-order `down()`).
 - `push: false`: dev, tests and the packaged app all build the schema from migrations (`ensureMigrated()` skips importing `./migrations` on warm DBs when `payload_migrations` already matches `EXPECTED_MIGRATIONS`). Add incremental migrations after `1.3.0` to `src/migrations/index.ts` and `manifest.ts`.
 - They run in order at every start, in `onInit`, after `reportFailedCommits()`, so a failed COMMIT stops the run instead of logging "Migrated".
 

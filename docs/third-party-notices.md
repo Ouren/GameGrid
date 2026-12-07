@@ -44,7 +44,7 @@ entry; GPL, EPL and CDDL terms would too. Terms the build does not know stop it.
 before cairo joined it) lists, for each, the upstream source URL of the version that ships with the SHA-256 its build
 recipe states, plus the three archives of build scripts and patches, each pinned to a commit with its SHA-256.
 `scripts/third-party-notices.mjs` verifies the versions on every build and cites those upstream URLs, commits and
-checksums directly in `THIRD_PARTY_NOTICES.txt`. GitHub Releases attach only the installer executable, never loose
+checksums directly in `THIRD_PARTY_NOTICES.txt`. GitHub Releases attach only the installer executable and portable Windows zip, never loose
 source archives.
 
 **After a sharp upgrade** the build stops until `.github/lgpl-sources.json` names the new versions. Take them, and

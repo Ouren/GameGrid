@@ -1,4 +1,4 @@
-// The Windows installer (NSIS, per user, no admin) and its smoke test. See docs/installer.md.
+// The Windows installer (NSIS, per user, no admin), Windows portable zip, and installer smoke test. See docs/installer.md.
 //   node scripts/installer.mjs build [--smoke-test]   after "npm run build"
 //   node scripts/installer.mjs smoke                  after "build --smoke-test"
 //
@@ -29,14 +29,19 @@ const packageJson = () => JSON.parse(fs.readFileSync('package.json', 'utf8'))
 
 // ---- build -------------------------------------------------------------------------------------------------
 
-/** Keeps only the single expected installer executable in the release output folder, removing blockmaps, metadata and unpacked intermediates. */
-export function pruneInstallerOutput(outputDir, expectedExeName) {
-  const expectedPath = path.join(outputDir, expectedExeName)
-  if (!fs.existsSync(expectedPath)) {
-    throw new Error(`expected installer ${expectedPath} was not produced`)
+export const releaseArtifacts = (version) => [`GameGrid-Setup-${version}.exe`, `GameGrid-${version}-win.zip`]
+
+/** Keeps only the expected release artifacts in the release output folder, removing blockmaps, metadata and unpacked intermediates. */
+export function pruneInstallerOutput(outputDir, expectedNames) {
+  const keep = new Set(Array.isArray(expectedNames) ? expectedNames : [expectedNames])
+  for (const name of keep) {
+    const expectedPath = path.join(outputDir, name)
+    if (!fs.existsSync(expectedPath)) {
+      throw new Error(`expected release artifact ${expectedPath} was not produced`)
+    }
   }
   for (const entry of fs.readdirSync(outputDir)) {
-    if (entry === expectedExeName) continue
+    if (keep.has(entry)) continue
     fs.rmSync(path.join(outputDir, entry), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   }
 }
@@ -50,14 +55,14 @@ async function buildInstaller(smokeTest) {
   const own = smokeTest ? testOverrides(pkg.build.appId) : {}
   // Given here, the config is merged over the "build" section of package.json.
   const files = await build({
-    targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64),
+    targets: Platform.WINDOWS.createTarget(smokeTest ? ['nsis'] : ['nsis', 'zip'], Arch.x64),
     publish: 'never',
     config: { ...own, directories: { output } },
   })
   if (!smokeTest) {
-    pruneInstallerOutput(output, `GameGrid-Setup-${pkg.version}.exe`)
+    pruneInstallerOutput(output, releaseArtifacts(pkg.version))
   }
-  console.log(`installer: ${files.filter((f) => f.endsWith('.exe')).join(', ')}`)
+  console.log(`installer: ${files.filter((f) => f.endsWith('.exe') || f.endsWith('.zip')).join(', ')}`)
 }
 
 // ---- smoke test --------------------------------------------------------------------------------------------

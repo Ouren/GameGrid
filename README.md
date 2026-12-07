@@ -11,7 +11,7 @@ Point GameGrid at your project folders and see what every asset is, which versio
 
 Free and open source (GameGrid's own code is MIT). Windows desktop app. No GameGrid account and no cloud service; signing in to GitHub is optional. It never writes into your project folders.
 
-**[Download the latest release](../../releases/latest)**: a Windows installer, unsigned (see [Get started](#get-started)).
+**[Download the latest release](../../releases/latest)**: a Windows installer or portable `.zip`, unsigned (see [Get started](#get-started)).
 
 <p align="center"><img src="assets/readme/gamegrid-3d-preview.png" alt="GameGrid showing a 3D model of six material test spheres in its viewer, with the library sidebar on the left and the file&#39;s tags, tasks and details on the right" width="900"></p>
 
@@ -85,11 +85,11 @@ Named profiles for shared workstations, resizable and collapsible panels, backgr
 
 ## Releases
 
-Each release is a version tag with a Windows installer on the Releases page. [CHANGELOG.md](CHANGELOG.md) lists every change.
+Each release is a version tag with a Windows installer and portable zip on the Releases page. [CHANGELOG.md](CHANGELOG.md) lists every change.
 
 | Release | Date | Highlights |
 |---|---|---|
-| **v1.3.0** | 2026-12-06 | >=60% faster cold & warm startup (`bench:startup`), Actionable Overview & `Ctrl+K` Command Palette, Review Queues (`/review`) with `perfect-freehand` SVG draw-over / 3D camera pose bookmarks / timecode pins, Game Budgets & Level Readiness (`/readiness`) with UE `AssetRegistry.bin` specs, Pipeline Steps & `/assets?view=matrix` & Milestone Timelines, Godot CSG/WorldEnvironment/outliner/scene posters/`SpriteFrames` thumbnails, GameMaker `parentRoom`/Room Compare/animated tilesets/`GmSequenceViewer`/live room posters, Project Delete guard recreating `"My project"`, security hardening, and clean `v1.3` SQLite baseline migration. |
+| **v1.3.0** | 2026-12-07 | >=60% faster cold & warm startup (`bench:startup`), Actionable Overview & `Ctrl+K` Command Palette, Review Queues (`/review`) with `perfect-freehand` SVG draw-over / 3D camera pose bookmarks / timecode pins, Game Budgets & Level Readiness (`/readiness`) with UE `AssetRegistry.bin` specs, Pipeline Steps & `/assets?view=matrix` & Milestone Timelines, Godot CSG/WorldEnvironment/outliner/scene posters/`SpriteFrames` thumbnails, GameMaker `parentRoom`/Room Compare/animated tilesets/`GmSequenceViewer`/live room posters, Project Delete guard recreating `"My project"`, security hardening, idempotent `v1.3` SQLite baseline migration (seamless 1.0–1.2 upgrades), and portable Windows `.zip` release artifact. |
 | **v1.2.0** | 2026-12-05 | GitHub two-way issue comments, read-only issue history, milestone writes, PR status/checks, repo labels, offline resend queue and online-first tasks. Godot 3D `.tscn` scenes, `.tres` materials, `.gdshader` previews and `SpriteFrames`. GameMaker rooms, posters, tilesets, fonts, paths, curves and sprite-set grouping. Unreal 5.0–5.7 thumbnails, links and `.umap` actors. TGA/BMP/DDS/PCX/TIFF and COLLADA `.dae`. Safe folder removal, inline version preview/`v(n-1)` compare, `+ New version`, new audits and startup splash. |
 | **v1.1.4** | 2026-12-04 | People and cached avatars in the Assignees column when a tracker is connected, a search box on Tasks and My tasks, and a fix for tasks whose status already matches GitHub. |
 | **v1.1.3** | 2026-12-04 | GitHub issues both ways: one task, one issue, with Issue Fields, built-in status, milestones and versions. Audio preview and compare. Godot scene cards and Uses / Used by links. GameMaker links. Engine-generated files hidden by default. Deleting assets and versions. Resizable columns and an icon for each kind of file. |
@@ -101,7 +101,7 @@ Each release is a version tag with a Windows installer on the Releases page. [CH
 
 ## Get started
 
-**Installer.** Download `GameGrid-Setup-<version>.exe` from the latest release. It installs for the current user, without administrator rights. It is **unsigned**, so Windows SmartScreen warns ("Windows protected your PC"): choose **More info**, then **Run anyway**. See [docs/installer.md](docs/installer.md).
+**Installer or portable zip.** Download `GameGrid-Setup-<version>.exe` (installs for the current user, without administrator rights) or `GameGrid-<version>-win.zip` (extract into its own folder and run `GameGrid.exe` directly) from the latest release. Both are **unsigned**, so Windows SmartScreen warns ("Windows protected your PC"): choose **More info**, then **Run anyway**. See [docs/installer.md](docs/installer.md).
 
 **From source.** Windows 10 or 11 and Node.js 24 with npm. macOS and Linux are not supported yet.
 
@@ -111,7 +111,7 @@ cp .env.example .env       # local-only settings; change PAYLOAD_SECRET
 npm run package:dir        # builds the desktop app into release/<timestamp>/
 ```
 
-Run `release/<timestamp>/win-unpacked/GameGrid.exe`, click **Add folder**, and point it at your project. `npm run package:installer` builds `release/installer/GameGrid-Setup-<version>.exe`. `npm run dev` serves the web UI at http://localhost:3000, without desktop-only features such as the folder picker.
+Run `release/<timestamp>/win-unpacked/GameGrid.exe`, click **Add folder**, and point it at your project. `npm run package:installer` builds `release/installer/GameGrid-Setup-<version>.exe` and `GameGrid-<version>-win.zip`. `npm run dev` serves the web UI at http://localhost:3000, without desktop-only features such as the folder picker.
 
 ---
 

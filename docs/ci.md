@@ -177,7 +177,7 @@ Expect other times on other machines, and as tests are added. A changed-only run
 ## Releases
 
 A pushed `vN.M.P` tag (`v1.0.0`, `v1.0.1`, `v1.1.0`) makes a **draft** GitHub Release containing **only** the Windows
-installer (`GameGrid-Setup-<version>.exe`). Nothing publishes it: the owner reads the draft and publishes it by hand. A patch
+installer (`GameGrid-Setup-<version>.exe`) and portable Windows zip (`GameGrid-<version>-win.zip`). Nothing publishes it: the owner reads the draft and publishes it by hand. A patch
 release is tagged from a branch with only its fixes (for example `v1/1.0`, which the workflow also runs on), and that
 branch must carry this workflow. Only `vN.M.P` counts: `v1.0.0-rc.1` is no release.
 
@@ -188,9 +188,9 @@ Before pushing the tag:
 3. Run `npm run release:tag -- vN.M.P` from a clean `main` checkout. It verifies `release-notes.mjs`, pushes `main` alone, then creates and pushes `refs/tags/vN.M.P` so GitHub Actions triggers the release build.
 
 The run checks both within minutes (`node scripts/release-notes.mjs vN.M.P` does the same locally). After every job
-has passed, including the full e2e, `windows installer (release)` builds the installer (`scripts/installer.mjs` prunes
-blockmaps, metadata and unpacked intermediates so only `GameGrid-Setup-<version>.exe` remains) with a read-only token,
-and `draft GitHub release` verifies no unexpected file is present before attaching `GameGrid-Setup-<version>.exe`. Only
+has passed, including the full e2e, `windows installer (release)` builds the installer and Windows zip (`scripts/installer.mjs` prunes
+blockmaps, metadata and unpacked intermediates so only `GameGrid-Setup-<version>.exe` and `GameGrid-<version>-win.zip` remain) with a read-only token,
+and `draft GitHub release` verifies no unexpected file is present before attaching both `GameGrid-Setup-<version>.exe` and `GameGrid-<version>-win.zip`. Only
 that last job has `contents: write`; it checks out nothing and runs only `gh` with the run's `GITHUB_TOKEN`. The notes
 end with a warning that the installer is unsigned ([installer.md](installer.md)). If the tag already has a release, the
 job fails; delete the old draft first.

@@ -59,9 +59,10 @@ describe('the release jobs in CI', () => {
     expect(draft).toContain('needs: [plan, windows-installer]')
   })
 
-  it('uploads only the Windows installer and release notes, never loose source archives or build metadata', () => {
+  it('uploads only the Windows installer, Windows zip and release notes, never loose source archives or build metadata', () => {
     expect(installer).toContain('npm run package:installer')
     expect(installer).toContain('release/installer/GameGrid-Setup-*.exe')
+    expect(installer).toContain('release/installer/GameGrid-*-win.zip')
     expect(installer).toContain('release/release-notes.md')
     expect(installer).toContain('if-no-files-found: error')
     expect(workflow).not.toMatch(/lgpl-sources|\.blockmap|latest\.yml|builder-debug\.yml/)
@@ -75,10 +76,11 @@ describe('the release jobs in CI', () => {
     expect(workflow).not.toContain('secrets.')
   })
 
-  it('only ever makes a draft and refuses any unexpected file beside the single installer .exe', () => {
+  it('only ever makes a draft and refuses any unexpected file beside the installer .exe and Windows .zip', () => {
     expect(draft).toContain('INSTALLER="files/installer/GameGrid-Setup-${TAG#v}.exe"')
-    expect(draft).toContain('EXTRA=$(find files -type f ! -path "$INSTALLER" ! -path "files/release-notes.md")')
-    expect(draft).toContain('gh release create "$TAG" "$INSTALLER" --draft --verify-tag')
+    expect(draft).toContain('ZIP="files/installer/GameGrid-${TAG#v}-win.zip"')
+    expect(draft).toContain('EXTRA=$(find files -type f ! -path "$INSTALLER" ! -path "$ZIP" ! -path "files/release-notes.md")')
+    expect(draft).toContain('gh release create "$TAG" "$INSTALLER" "$ZIP" --draft --verify-tag')
     expect(workflow).not.toMatch(/gh release (edit|upload)|--draft=false|--publish (always|onTag)/)
   })
 
