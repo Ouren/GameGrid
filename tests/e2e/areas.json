@@ -16,12 +16,13 @@
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
     "vitest.setup.ts", "src/payload.config.ts", "src/proxy.ts"
   ],
-  "twoWorkers": ["asset-matrix-palette", "audio", "back-to-files", "browse-extras", "engine-files", "git", "git-root", "github-signin", "godot-links", "godot-material-shader", "layout", "naming-audits", "overview-counts", "project-delete", "quake-analyzers", "quake-palette", "readiness-budgets", "render-idle-a", "render-idle-b", "review", "review-queue", "tasks-github", "tasks-t1", "third-party-notices", "ux", "v1-complete"],
+  "twoWorkers": ["asset-matrix-palette", "audio", "back-to-files", "browse-extras", "engine-files", "git", "git-root", "github-signin", "godot-links", "godot-material-shader", "layout", "naming-audits", "overview-counts", "project-delete", "quake-analyzers", "quake-palette", "readiness-budgets", "render-idle-a", "render-idle-b", "review", "review-queue", "setup-wizard", "tasks-github", "tasks-t1", "third-party-notices", "ux", "v1-complete"],
   "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
   "none": ["docs/**", "assets/readme/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
   "unitAlways": [
     { "when": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/gate-graph.mjs", "scripts/post-local-status.mjs"], "tests": ["tests/int/gate-lock.int.spec.ts", "tests/int/gate-graph.int.spec.ts", "tests/int/test-select.int.spec.ts"] },
+    { "when": ["build/installer.nsh"], "tests": ["tests/int/installer.int.spec.ts"] },
     { "when": ["scripts/release-tag.mjs"], "tests": ["tests/int/release-tag.int.spec.ts"] },
     { "when": ["electron/confirm/github-mark/**"], "tests": ["tests/int/github-confirm-window.int.spec.ts"] },
     { "when": ["src/migrations/**"], "tests": ["tests/int/migrations-manifest.int.spec.ts", "tests/int/v1_3-baseline-migration.int.spec.ts", "tests/int/schema-tasks.int.spec.ts"] },
@@ -53,13 +54,13 @@
     { "paths": ["src/payload-types.ts"], "package": true, "why": "part of the Next build; no spec asserts types" },
     { "paths": ["src/app/(payload)/admin/**", "src/app/(payload)/custom.scss"], "package": true, "why": "part of the Next build; no spec visits the admin pages" },
     { "paths": ["assets/brand/**"], "package": true, "why": "the app icon ships in the package; no spec asserts it" },
-    { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/installer.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json"], "package": true, "why": "packaging: the build, license check and packaged smoke test it" },
-    { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/gate-graph.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/release-notes.mjs", "scripts/release-tag.mjs", "scripts/bench-jobs.mjs", "scripts/bench-startup.mjs", "scripts/build-icons.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
+    { "paths": ["scripts/build-electron.mjs", "scripts/prepare-standalone.mjs", "scripts/package-dir.mjs", "scripts/after-pack.mjs", "scripts/smoke-packaged.mjs", "scripts/installer.mjs", "scripts/check-licenses.mjs", "scripts/license-exceptions.json", "build/installer.nsh"], "package": true, "why": "packaging: the build, license check, installer script and packaged smoke test it" },
+    { "paths": ["scripts/gate.mjs", "scripts/gate-lock.mjs", "scripts/gate-graph.mjs", "scripts/test-select.mjs", "scripts/check-asset-licenses.mjs", "scripts/check-fs-boundary.mjs", "scripts/check-no-code-parsing.mjs", "scripts/post-local-status.mjs", "scripts/release-notes.mjs", "scripts/release-tag.mjs", "scripts/bench-jobs.mjs", "scripts/bench-startup.mjs", "scripts/build-icons.mjs", "scripts/build-installer-art.mjs", "scripts/brand-variants.mjs", "tests/stress/**"], "why": "tooling that is not part of the app" }
   ],
   "suites": {
     "files": { "about": "files and index: browse, overview, real samples, naming and audits", "specs": ["back-to-files", "browse-extras", "engine-files", "godot-links", "naming-audits", "overview-counts", "readiness-budgets", "samples"] },
     "viewer": { "about": "viewer and 3D, Quake included", "specs": ["audio", "godot-material-shader", "preview", "quake-analyzers", "quake-palette", "quake-viewer", "render-idle", "render-idle-a", "render-idle-b", "viewport", "viewport-reset"] },
-    "shell": { "about": "layout and shell: panels, window keys, profiles and preferences", "specs": ["layout", "shell-keys", "ux"] },
+    "shell": { "about": "layout and shell: panels, window keys, profiles and preferences", "specs": ["layout", "setup-wizard", "shell-keys", "ux"] },
     "tasks": { "about": "tasks and GitHub: tasks, review flows, repositories, sign-in and issue sync", "specs": ["asset-matrix-palette", "git", "git-root", "github-signin", "github-write", "github-hybrid", "review", "review-queue", "tasks-github", "tasks-t1"] },
     "settings": { "about": "settings and notices", "specs": ["project-delete", "quake-palette", "third-party-notices"] },
     "smoke": { "about": "end-to-end flows across the product, for wide changes", "specs": ["top5", "v1-complete"] }
@@ -75,6 +76,7 @@
     { "paths": ["electron/windowKeys.ts"], "specs": ["shell-keys"], "why": "the packaged window's keys" },
     { "paths": ["electron/main.ts"], "specs": ["shell-keys", "ux", "layout", "browse-extras", "github-signin", "github-write", "github-hybrid", "tasks-github", "top5", "v1-complete", "preview", "samples", "quake-analyzers"], "why": "startup, relaunch, keys and quit, window size, open and reveal, the log folder, the GitHub broker, external links, and the worker folder the server gets; the packaged smoke covers startup too" },
     { "paths": ["electron/startup.ts"], "specs": ["shell-keys", "ux"], "why": "starting and restarting; its logic has unit tests" },
+    { "paths": ["src/storage/setupState.ts", "src/app/(frontend)/setup/**", "src/app/(frontend)/runtime/setup/**", "src/components/setup/**", "src/components/tasks/github/RepoPicker.tsx", "electron/setupTrigger.ts"], "specs": ["setup-wizard"], "package": true, "why": "first-run Setup Wizard state, Electron launch route trigger, UI and runtime completion route" },
     { "paths": ["electron/splash", "electron/splash/**"], "specs": ["shell-keys", "ux"], "why": "splash screen assets packaged by build-electron; splash-assets unit tests and packaged smoke check them" },
     { "paths": ["electron/shutdown.ts", "src/desktop/lifecycle.ts", "src/desktop/shutdown.ts"], "specs": ["shell-keys", "ux"], "why": "quitting lets the server finish its writes: ux quits just after a change and expects it saved, shell-keys closes the window; the packaged smoke quits with writes waiting" },
     { "paths": ["electron/plainLog.ts"], "specs": ["top5"], "why": "how server.log is written; top5 reads the log view, and the packaged smoke checks the file" },

@@ -33,6 +33,7 @@
     "check:secrets": "cross-env NODE_OPTIONS=--no-deprecation vitest run tests/int/step8-gate.int.spec.ts --config ./vitest.config.mts -t \"no committed tokens\"",
     "release:tag": "node scripts/release-tag.mjs",
     "icons": "node scripts/build-icons.mjs",
+    "installer:art": "node scripts/build-installer-art.mjs",
     "brand:variants": "node scripts/brand-variants.mjs",
     "ci:local": "node scripts/gate.mjs",
     "ci:local:full": "node scripts/gate.mjs --full"
@@ -116,12 +117,19 @@
       "artifactName": "GameGrid-${version}-win.${ext}"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
+      "allowElevation": false,
       "packElevateHelper": false,
+      "allowToChangeInstallationDirectory": true,
       "createStartMenuShortcut": true,
       "createDesktopShortcut": false,
       "deleteAppDataOnUninstall": false,
+      "license": "LICENSE",
+      "installerSidebar": "assets/brand/installer-sidebar.bmp",
+      "uninstallerSidebar": "assets/brand/installer-sidebar.bmp",
+      "installerHeader": "assets/brand/installer-header.bmp",
+      "include": "build/installer.nsh",
       "shortcutName": "GameGrid",
       "artifactName": "GameGrid-Setup-${version}.${ext}"
     },

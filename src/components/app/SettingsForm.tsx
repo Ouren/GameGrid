@@ -101,6 +101,7 @@ const GROUPS = [
     items: [
       ['h-diag', 'Diagnostics'],
       ['h-io', 'Export and import'],
+      ['h-setup', 'Setup wizard'],
       ['h-credits', 'Credits'],
     ],
   },
@@ -485,6 +486,18 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
             </Text>
           ) : null}
         </Stack>
+      </section>
+
+      <section aria-labelledby="h-setup">
+        <Title order={2} size="h3" id="h-setup" mb="xs">
+          Setup wizard
+        </Title>
+        <Text size="sm" c="dimmed" mb="xs" maw={560}>
+          Run the guided Setup Wizard again to update your profile, create or configure a project, attach local folders, or connect GitHub.
+        </Text>
+        <Button component={Link} href="/setup?rerun=1" variant="default" data-testid="settings-rerun-setup">
+          Run Setup Wizard…
+        </Button>
       </section>
 
       <section aria-labelledby="h-credits" data-testid="settings-credits">

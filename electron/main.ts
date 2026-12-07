@@ -28,6 +28,7 @@ import { plainText } from './plainLog'
 import { buildServerEnv } from './serverEnv'
 import { stopServer, type StoppableServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
+import { resolveInitialRoute } from './setupTrigger'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
 const HOST = '127.0.0.1'
@@ -659,15 +660,22 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
   return { win, reveal }
 }
 
-function loadAppWindow(prepared: { win: BrowserWindow; reveal: () => void }, base: string): void {
+function loadAppWindow(prepared: { win: BrowserWindow; reveal: () => void }, base: string, route: '/' | '/setup' = '/'): void {
   setTimeout(prepared.reveal, SPLASH_HANDOFF_TIMEOUT_MS)
-  void prepared.win.loadURL(base)
+  void prepared.win.loadURL(route === '/' ? base : `${base}${route}`)
 }
 
 if (!app.requestSingleInstanceLock()) {
   // Two instances on one SQLite file risk lock errors; the first instance keeps the DB.
   app.quit()
 } else {
+  // Decide whether to open the Setup Wizard BEFORE spawning the server so fresh workspaces are detected
+  // before SQLite creates `gamegrid.db`.
+  const initialRoute = resolveInitialRoute({
+    userData: app.getPath('userData'),
+    argv: process.argv,
+    env: process.env,
+  })
   // Start reserving the local server port and launching server.js immediately while Electron finishes ready initialization.
   earlyPort = freePort()
   const earlyServerPromise = startServer()
@@ -833,7 +841,7 @@ if (!app.requestSingleInstanceLock()) {
         return
       }
       setSplashStatus(splashWindow, 'Loading workspace\u2026')
-      loadAppWindow(prepared, base)
+      loadAppWindow(prepared, base, initialRoute)
       void serverExited.then((code) => {
         if (appWindowRevealed || smokeOut || quitRequested) return
         cancelSplashShow()

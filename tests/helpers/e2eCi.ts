@@ -36,8 +36,11 @@ export const STALE_SOCKET_RETRY = { maxRetries: 2 }
 const E2E_DISPLAY = E2E_CI_RUNNER ? 'primary' : process.env.GG_E2E_DISPLAY || 'secondary'
 const MOVED = E2E_DISPLAY !== 'primary'
 
-/** Environment for a packaged-app launch. */
-export const displayEnv = (): Record<string, string> => (MOVED ? { GG_TEST_DISPLAY: E2E_DISPLAY } : {})
+/** Environment for a packaged-app launch. Existing E2E specs opt out of the first-run setup wizard unless testing it explicitly. */
+export const displayEnv = (): Record<string, string> => ({
+  GG_SKIP_SETUP_WIZARD: '1',
+  ...(MOVED ? { GG_TEST_DISPLAY: E2E_DISPLAY } : {}),
+})
 
 /**
  * A window without focus can sit behind others, or beside several other apps (the gate runs the parallel group four at a
