@@ -60,6 +60,7 @@ interface RepoRow {
   githubRepo: string
   sourceId: string
   rootRelPath: string
+  linkedRepoKey: string | null
   etag?: string
   lastSha?: string
 }
@@ -97,9 +98,25 @@ export function createGithubPoller(deps: PollerDeps) {
         githubRepo: String(d.githubRepo),
         sourceId: String(d.sourceId),
         rootRelPath: String(d.rootRelPath ?? ''),
+        linkedRepoKey: typeof d.linkedRepoKey === 'string' && d.linkedRepoKey ? d.linkedRepoKey : null,
         etag: d.githubEtag ?? undefined,
         lastSha: d.githubLastSha ?? undefined,
       }))
+  }
+
+  const norm = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+
+  /** Re-reads the repo row so an in-flight poll never writes stale commits or cursors after a worktree switch or unlink. */
+  async function rowStillMatches(r: RepoRow): Promise<boolean> {
+    const res = await db.find({ collection: 'git-repos', where: { id: { equals: r.id } }, limit: 1, depth: 0 })
+    const cur = res.docs.find((d) => String(d.id) === r.id)
+    if (!cur) return false
+    return (
+      norm(cur.githubRepo) === r.githubRepo &&
+      norm(cur.linkedRepoKey) === r.linkedRepoKey &&
+      norm(cur.githubEtag) === norm(r.etag) &&
+      norm(cur.githubLastSha) === norm(r.lastSha)
+    )
   }
 
   /** A rate-limit wait from a header, made safe: invalid or already past becomes 60 s, and never over an hour. */
@@ -109,10 +126,19 @@ export function createGithubPoller(deps: PollerDeps) {
   }
   const after = (ms: number): string => new Date(now().getTime() + ms).toISOString()
 
-  /** Returns how many commits were new to GameGrid. */
-  async function pollRepo(r: RepoRow): Promise<number> {
+  /** Returns how many commits were new to GameGrid, or null if the repo row changed while polling. */
+  async function pollRepo(r: RepoRow): Promise<number | null> {
+    const clearTracking = () => {
+      delete status.failures[r.id]
+      delete gone[r.id]
+      delete status.waitingUntil[r.id]
+    }
     let added = 0
     const page = await deps.adapter.listCommits(r.githubRepo, { etag: r.etag, untilOid: r.lastSha })
+    if (!(await rowStillMatches(r))) {
+      clearTracking()
+      return null
+    }
     const stamp = now().toISOString()
     if (page.notModified) {
       await db.update({ collection: 'git-repos', id: r.id, data: { githubLastPollAt: stamp } })
@@ -133,15 +159,17 @@ export function createGithubPoller(deps: PollerDeps) {
         })),
         'github',
       )
+      if (!(await rowStillMatches(r))) {
+        clearTracking()
+        return null
+      }
       await db.update({
         collection: 'git-repos',
         id: r.id,
         data: { githubEtag: page.etag ?? null, githubLastSha: page.commits[0]?.oid ?? r.lastSha ?? null, githubLastPollAt: stamp },
       })
     }
-    delete status.failures[r.id]
-    delete gone[r.id]
-    delete status.waitingUntil[r.id]
+    clearTracking()
     // Remaining 0 on a good response: wait for the reset before the next call.
     if (page.rateRemaining === 0 && page.rateResetAt) status.waitingUntil[r.id] = after(limitWait(page.rateResetAt))
     return added
@@ -181,8 +209,11 @@ export function createGithubPoller(deps: PollerDeps) {
             break // shared with issue sync: nobody calls until it frees
           }
           try {
-            result.newCommits += await pollRepo(r)
-            result.checked++
+            const added = await pollRepo(r)
+            if (added !== null) {
+              result.newCommits += added
+              result.checked++
+            }
           } catch (e) {
             const kind = e instanceof GitHubError ? e.kind : 'network'
             if (kind === 'unauthorized') {

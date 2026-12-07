@@ -3,7 +3,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { cannotWriteText } from '@/components/tasks/github/writeText'
+import { BODY_READ_ONLY, cannotWriteText } from '@/components/tasks/github/writeText'
 import { FieldNote } from '@/components/tasks/sync/FieldNote'
 import { SendButton } from '@/components/tasks/sync/SendButton'
 import { fieldSyncs, heldText, liveNoticeText, unmatchedAssignees, unmatchedText, localNoteText, missingFieldKeys, missingFieldsText, sendButtonState, valueText } from '@/components/tasks/sync/syncView'
@@ -290,5 +290,18 @@ describe('a ticked profile with no GitHub user', () => {
     expect(unmatchedText(['Ouren'])).toBe('Ouren isn’t matched to a GitHub user, so this stays in GameGrid.')
     expect(unmatchedText(['Ouren', 'Sam'])).toBe('Ouren and Sam aren’t matched to GitHub users, so they stay in GameGrid.')
     expect(unmatchedText([])).toBeNull()
+  })
+})
+
+describe('cut hold copy distinguishes descriptions from custom text fields', () => {
+  it('explains length/incomplete read for description and 256/line-break/hidden-character limits for custom fields', () => {
+    expect(localNoteText('Description', 'cut')).toBe('Not sent: this description is too long or was not read in full — edit it on GitHub.')
+    expect(localNoteText('Effort', 'cut')).toBe('Not sent: this value is over 256 characters, has line breaks, or has hidden characters.')
+    expect(localNoteText('Version', 'cut')).toBe('Not sent: this value is over 256 characters, has line breaks, or has hidden characters.')
+
+    expect(heldText([{ field: 'description', why: 'cut' }, { field: 'effort', why: 'cut' }])).toBe(
+      'Not sent: Description (too long or not read in full: edit it on GitHub); Effort (over 256 characters, has line breaks, or has hidden characters).',
+    )
+    expect(BODY_READ_ONLY.cut).toBe('This description is too long or wasn’t read in full. Edit it on GitHub.')
   })
 })

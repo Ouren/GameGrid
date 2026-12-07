@@ -18,24 +18,74 @@ import { TaskSearch } from '@/components/app/TaskSearch'
 
 const base = { mode: 'all' as const, clauses: [{ field: 'status' as const, op: 'is' as const, value: 'done' }] }
 
-describe('the search clause and URL state', () => {
-  it('is added, replaced and removed without touching other conditions', () => {
+describe('the search field and URL state', () => {
+  it('is added, replaced and removed without touching clauses or mode', () => {
     const a = withTaskSearch(base, '  rust ')
-    expect(a.clauses).toEqual([base.clauses[0], { field: 'text', op: 'contains', value: 'rust' }])
+    expect(a.clauses).toEqual(base.clauses)
+    expect(a.search).toBe('rust')
     expect(taskSearchText(a)).toBe('rust')
     const b = withTaskSearch(a, 'oil')
-    expect(b.clauses).toHaveLength(2)
+    expect(b.clauses).toEqual(base.clauses)
     expect(taskSearchText(b)).toBe('oil')
-    expect(withTaskSearch(b, '   ').clauses).toEqual(base.clauses)
+    const cleared = withTaskSearch(b, '   ')
+    expect(cleared.clauses).toEqual(base.clauses)
+    expect(cleared.search).toBeUndefined()
+    expect(taskSearchText(cleared)).toBe('')
+
+    const anyGroup = {
+      mode: 'any' as const,
+      clauses: [
+        { field: 'status' as const, op: 'is' as const, value: 'todo' },
+        { field: 'status' as const, op: 'is' as const, value: 'in-progress' },
+      ],
+    }
+    const anyWithSearch = withTaskSearch(anyGroup, 'boss')
+    expect(anyWithSearch).toEqual({ ...anyGroup, search: 'boss' })
   })
 
-  it('serializes search as ?q= and reads both ?q= and legacy text filter clauses', () => {
+  it('serializes search as ?q=, preserves mode=any, and keeps legacy all-mode ?c=text:contains compatible', () => {
     const qs = writeTaskState({ filter: withTaskSearch(base, 'rust'), layout: 'list', sort: { key: 'updated', dir: 'desc' }, boardBy: 'status' })
     const out = new URLSearchParams(qs)
     expect(out.get('q')).toBe('rust')
     expect(out.getAll('c')).toEqual(['status:is:done'])
     expect(taskSearchText(readTaskState(out).filter)).toBe('rust')
-    expect(taskSearchText(readTaskState(new URLSearchParams('c=text:contains:legacy')).filter)).toBe('legacy')
+
+    const anyQs = writeTaskState({
+      filter: withTaskSearch(
+        {
+          mode: 'any',
+          clauses: [
+            { field: 'status', op: 'is', value: 'todo' },
+            { field: 'priority', op: 'is', value: 'high' },
+          ],
+        },
+        'rig',
+      ),
+      layout: 'list',
+      sort: { key: 'updated', dir: 'desc' },
+      boardBy: 'status',
+    })
+    const anyRead = readTaskState(new URLSearchParams(anyQs)).filter
+    expect(anyRead).toEqual({
+      mode: 'any',
+      clauses: [
+        { field: 'status', op: 'is', value: 'todo' },
+        { field: 'priority', op: 'is', value: 'high' },
+      ],
+      search: 'rig',
+    })
+
+    // Legacy ?c=text:contains in 'all' mode migrates into top-level search; explicit 'any' text chips stay in clauses.
+    const legacy = readTaskState(new URLSearchParams('c=text:contains:legacy')).filter
+    expect(taskSearchText(legacy)).toBe('legacy')
+    expect(legacy.clauses).toEqual([])
+    const anyTextChip = readTaskState(new URLSearchParams('mode=any&c=status:is:done&c=text:contains:keep')).filter
+    expect(taskSearchText(anyTextChip)).toBe('')
+    expect(anyTextChip.clauses).toHaveLength(2)
+
+    // Invalid ?q= values are ignored safely rather than breaking filter parsing.
+    expect(readTaskState(new URLSearchParams(`q=${'a'.repeat(201)}`)).filter.search).toBeUndefined()
+    expect(readTaskState(new URLSearchParams('q=bad\u0000text')).filter.search).toBeUndefined()
   })
 })
 

@@ -113,15 +113,21 @@ function syncSupersetSql(c: TaskFilterClause): SQL {
   return sql`EXISTS (SELECT 1 FROM ${T.taskLinks} l WHERE l.task_id = t.id)`
 }
 
-/** The filter group as one SQL predicate over `tasks t`. An empty group is true. */
+/** The filter group as one SQL predicate over `tasks t`. An empty group is true; `search` always narrows with AND. */
 export function compileTaskFilter(group: TaskFilterGroup, ctx: TaskFilterContext): SQL {
-  if (!group.clauses.length) return sql`1`
-  const parts = group.clauses.map((c) => {
-    if (c.field === 'sync') return sql`(${syncSupersetSql(c)})`
-    const p = positive(c, ctx)
-    return c.op === 'is-not' || c.op === 'not-contains' ? sql`(NOT (${p}))` : sql`(${p})`
-  })
-  return sql`(${sql.join(parts, group.mode === 'all' ? sql` AND ` : sql` OR `)})`
+  const clauseSql = group.clauses.length
+    ? sql`(${sql.join(
+        group.clauses.map((c) => {
+          if (c.field === 'sync') return sql`(${syncSupersetSql(c)})`
+          const p = positive(c, ctx)
+          return c.op === 'is-not' || c.op === 'not-contains' ? sql`(NOT (${p}))` : sql`(${p})`
+        }),
+        group.mode === 'all' ? sql` AND ` : sql` OR `,
+      )})`
+    : null
+  const searchSql = group.search ? sql`(${textContains(group.search)})` : null
+  if (clauseSql && searchSql) return sql`(${clauseSql} AND ${searchSql})`
+  return clauseSql ?? searchSql ?? sql`1`
 }
 
 // ---- sorting and keyset paging ----------------------------------------------------------------

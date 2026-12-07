@@ -242,6 +242,16 @@ describe('task query sync summary (Plan 2, Task 1)', () => {
     expect(await idsFor({ mode: 'all', clauses: [{ field: 'sync', op: 'is', value: 'pending-create' }] })).toEqual([pendingTask.id])
     expect(await idsFor({ mode: 'all', clauses: [{ field: 'sync', op: 'is', value: 'local' }] })).toEqual([localTask.id])
     expect(await idsFor({ mode: 'any', clauses: [{ field: 'sync', op: 'is', value: 'unsent' }, { field: 'sync', op: 'is', value: 'conflict' }] })).toEqual([unsentTask.id, conflictTask.id])
+    expect(
+      await idsFor({
+        mode: 'any',
+        clauses: [
+          { field: 'sync', op: 'is', value: 'unsent' },
+          { field: 'sync', op: 'is', value: 'conflict' },
+        ],
+        search: 'Edited',
+      }),
+    ).toEqual([unsentTask.id])
   }, 60_000)
 
   it('uses a constant number of SQL queries per page regardless of row count (Review Focus 3)', async () => {

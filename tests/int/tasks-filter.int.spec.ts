@@ -170,6 +170,43 @@ describe('SQL compile vs reference evaluator', () => {
     }
   }, 120_000)
 
+  it('narrows results when search is paired with mode "any" and agrees with the reference', async () => {
+    const facts = await Q.loadTaskFacts(payload, project)
+    const anyBase = F.parseTaskFilter({
+      mode: 'any',
+      clauses: [
+        { field: 'status', op: 'is', value: 'todo' },
+        { field: 'status', op: 'is', value: 'blocked' },
+      ],
+    })
+    const anyIds = await sqlIds(anyBase, null)
+    expect(anyIds.length).toBeGreaterThan(0)
+
+    for (const needle of ['rg', 'rig', 'ÉCL', 'notes', 'zz']) {
+      const narrowed = F.parseTaskFilter({ ...anyBase, search: needle })
+      const want = facts.filter((t) => F.matchesTask(narrowed, t, { today: TODAY, me: null })).map((t) => t.id)
+      const got = await sqlIds(narrowed, null)
+      expect(got, `mode=any search=${needle}`).toEqual(want)
+      // Search must never widen mode="any" past the matching OR clauses.
+      for (const id of got) expect(anyIds).toContain(id)
+    }
+
+    const shortPage = await Q.queryTasks(payload, {
+      project,
+      filter: F.parseTaskFilter({ ...anyBase, search: 'rg' }),
+      ctx: { today: TODAY, me: null },
+      limit: 50,
+    })
+    expect(shortPage.titleOnly).toBe(true)
+    const longPage = await Q.queryTasks(payload, {
+      project,
+      filter: F.parseTaskFilter({ ...anyBase, search: 'rig' }),
+      ctx: { today: TODAY, me: null },
+      limit: 50,
+    })
+    expect(longPage.titleOnly).toBe(false)
+  })
+
   it('counts groups exactly like the reference', async () => {
     const facts = await Q.loadTaskFacts(payload, project)
     const r = rng(9)
