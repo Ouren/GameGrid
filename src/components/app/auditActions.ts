@@ -1,10 +1,8 @@
 'use server'
 
-import { getPayload } from 'payload'
-
 import { SIZE_KINDS, sizeLimitsSchema } from '@/audits/largeFiles'
 import { findAudit } from '@/audits/registry'
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { updateProjectSetting } from '@/storage'
 
 const objectOf = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
@@ -14,7 +12,7 @@ export async function setAfterScan(projectId: number, auditId: string, on: boole
   const audit = findAudit(String(auditId))
   if (!Number.isInteger(projectId) || projectId < 1 || !audit?.cheap) return { ok: false, error: 'That audit cannot run after a scan.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     await updateProjectSetting(payload, projectId, 'audits', (current: unknown) => {
       const audits = objectOf(current)
       const before = Array.isArray(audits.afterScan) ? audits.afterScan.filter((x): x is string => typeof x === 'string') : []
@@ -32,7 +30,7 @@ export async function setLargeFileLimits(projectId: number, limits: Record<strin
   if (!Number.isInteger(projectId) || projectId < 1 || !parsed.success) return { ok: false, error: 'Each limit must be a number above 0, in MB.' }
   const clean = Object.fromEntries(SIZE_KINDS.flatMap((k) => (parsed.data[k] === undefined ? [] : [[k, parsed.data[k]]])))
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     await updateProjectSetting(payload, projectId, 'audits', (current: unknown) => ({ ...objectOf(current), largeFiles: clean }))
     return { ok: true }
   } catch {

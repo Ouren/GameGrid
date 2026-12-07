@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { FolderSource, OsKey, RelPath } from './types'
 
 export class NoMappingError extends Error {
+  readonly code = 'NO_MAPPING' as const
   constructor(sourceId: string, os: OsKey) {
     super(`Folder source "${sourceId}" has no path mapping for ${os}`)
     this.name = 'NoMappingError'
@@ -14,6 +15,7 @@ export class NoMappingError extends Error {
 }
 
 export class OutsideRootError extends Error {
+  readonly code = 'OUTSIDE_ROOT' as const
   constructor(what: string) {
     super(`Path is outside the folder source root: ${what}`)
     this.name = 'OutsideRootError'
@@ -21,6 +23,7 @@ export class OutsideRootError extends Error {
 }
 
 export class InvalidRelPathError extends Error {
+  readonly code = 'INVALID_REL_PATH' as const
   constructor(rel: string, why: string) {
     super(`Invalid root-relative path ${JSON.stringify(rel)}: ${why}`)
     this.name = 'InvalidRelPathError'

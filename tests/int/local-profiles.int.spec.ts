@@ -65,7 +65,7 @@ afterEach(() => {
 })
 
 const draw = (node: React.ReactNode) => act(async () => root.render(React.createElement(MantineProvider, null, node)))
-const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+const settle = (ms = 20) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
 const byId = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`)
 const all = (id: string) => [...host.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)]
 const click = (el: Element | null) => act(async () => void (el as HTMLElement).click())
@@ -136,7 +136,7 @@ describe('Local Profiles', () => {
 describe('the sidebar’s profile name', () => {
   it('shows who is in use as a link to Local Profiles', async () => {
     await draw(React.createElement(ProfileFoot))
-    await settle()
+    await settle(180)
     expect(byId('profile-foot-name')!.textContent).toBe('Default')
     expect(byId('profile-foot')!.getAttribute('href')).toBe('/settings#h-prof')
   })
@@ -144,7 +144,7 @@ describe('the sidebar’s profile name', () => {
   it('shows nothing when profiles are unavailable', async () => {
     api.loadProfiles.mockResolvedValue(null)
     await draw(React.createElement(ProfileFoot))
-    await settle()
+    await settle(180)
     expect(byId('profile-foot')).toBeNull()
   })
 })

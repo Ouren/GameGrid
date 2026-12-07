@@ -714,7 +714,7 @@ describe('arriving from a link', () => {
 describe('where it is mounted', () => {
   it('stands after Naming, with its jump link there too', () => {
     const form = fs.readFileSync(path.resolve('src/components/app/SettingsForm.tsx'), 'utf8')
-    expect(form).toMatch(/\['h-naming', 'Naming'\],\s*\['h-quake-palette', 'Quake palette'\],/)
-    expect(form).toMatch(/<NamingSettings [^\n]*\n\s*\{project \? <QuakePaletteSettings project=\{project\} \/> : null\}/)
+    expect(form).toMatch(/\['h-naming', 'Naming'\],(?:\s*\['h-budgets', 'Game budgets'\],)?\s*\['h-quake-palette', 'Quake palette'\],/)
+    expect(form).toMatch(/<NamingSettings [^\n]*[\s\S]*?<BudgetSettings [^\n]*[\s\S]*?<QuakePaletteSettings project=\{project\} \/>/)
   })
 })

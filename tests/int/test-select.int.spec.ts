@@ -219,15 +219,15 @@ describe('what no longer selects everything', () => {
   const one = (file: string, status = 'M') => [{ status, file }]
 
   it('lets a migration choose its own tests: the schema tests, the packaged app and v1-complete', () => {
-    for (const file of ['src/migrations/index.ts', 'src/migrations/20261202_150000_task_steps.ts', 'src/migrations/20261202_150000_task_steps.json']) {
+    for (const file of ['src/migrations/index.ts', 'src/migrations/20261206_200000_v1_3_baseline.ts']) {
       const s = run(file)
       expect(s, file).toMatchObject({ mode: 'changed-only', e2e: { mode: 'selected', specs: ['v1-complete'] }, package: true })
-      expect(s.unit.files, file).toEqual(expect.arrayContaining(['tests/int/schema-tasks.int.spec.ts', 'tests/int/notes-migration-down.int.spec.ts', 'tests/int/tasks-two-way-schema.int.spec.ts']))
+      expect(s.unit.files, file).toEqual(expect.arrayContaining(['tests/int/schema-tasks.int.spec.ts', 'tests/int/v1_3-baseline-migration.int.spec.ts', 'tests/int/migrations-manifest.int.spec.ts']))
     }
   })
 
   it('adds the suites of the collections changed in the same diff, and nothing else', () => {
-    const s = run('src/migrations/20261202_150000_task_steps.ts', 'src/collections/TaskSync.ts')
+    const s = run('src/migrations/20261206_200000_v1_3_baseline.ts', 'src/collections/TaskSync.ts')
     expect(s.e2e.specs).toEqual([...new Set([...suiteSpecs(map, ['tasks']), 'v1-complete'])].sort())
     expect(s.e2e.specs).not.toContain('viewport')
   })

@@ -6,16 +6,14 @@
  * requested window of rows is sent to the browser. Code files are never listed. Files the engine writes
  * by itself (src/lib/engineFiles.ts) are left out unless the query asks for them; they stay indexed.
  */
-import { getPayload } from 'payload'
-
 import { createEngineClassifier } from '@/lib/engineFiles'
 import type { FileKind } from '@/lib/fileKind'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { gmIdeTreePaths } from '@/lib/gamemakerView'
 import { groupSpriteSets, type SpriteSetSummary } from '@/lib/spriteSets'
 import { deriveEngineSubtype } from '@/model/fileSpecs'
 import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
-import config from '@/payload.config'
 import { GROUP_BYS } from '@/prefs/filterState'
 import type { GroupBy } from '@/prefs/filterState'
 
@@ -105,7 +103,7 @@ export interface TreeDir {
   count: number
 }
 
-type P = Awaited<ReturnType<typeof getPayload>>
+type P = Awaited<ReturnType<typeof getAppPayload>>
 
 const TTL_MS = 2000
 /** Pre-built natural collator: avoids rebuilding ICU options on every comparator call during 50k-row sorts. */
@@ -252,7 +250,7 @@ async function groupLabeler(payload: P, by: Exclude<GroupBy, 'none'>, rows: Brow
 }
 
 export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const { rows: all, hidden, ide } = await loadRows(payload, false)
   const pathOf = (r: BrowserRow) => (query.gmIde === false ? r.relPath : ide.get(r.id) ?? r.relPath)
   const showEngine = query.showEngine === true
@@ -411,7 +409,7 @@ async function loadEngineSubtypes(payload: P, slice: BrowserRow[]): Promise<Map<
 
 /** Folders per source with the number of files at or below each. */
 export async function browserTree(opts: { showEngine?: boolean; gmIde?: boolean } = {}): Promise<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[]; gameMaker: boolean }> {
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const { rows: all, hidden, ide } = await loadRows(payload, false)
   const counts = new Map<string, number>()
   const perSource = new Map<string, number>()

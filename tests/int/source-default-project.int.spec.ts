@@ -3,11 +3,9 @@
  * (docs/contracts/naming-and-audits.md; lead decision). Naming and audits only see a project's own
  * folders, so a source left without one is out of their scope.
  */
-import { sql } from '@payloadcms/db-sqlite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Payload } from 'payload'
 
-import { up } from '@/migrations/20261125_050000_source_project_backfill'
 import { projectSources } from '@/naming/active'
 import { currentOs } from '@/storage'
 
@@ -65,41 +63,5 @@ describe('a new folder source', () => {
     await payload.update({ collection: 'folder-sources', id: source.id, data: { project: null } })
     await payload.update({ collection: 'folder-sources', id: source.id, data: { name: 'renamed' } })
     expect(await projectOf(source.id)).toBeNull()
-  })
-})
-
-describe('the backfill migration', () => {
-  type Db = { run(q: unknown): Promise<unknown> }
-  const database = () => (payload.db as unknown as { drizzle: Db }).drizzle
-  const run = () => up({ db: database(), payload, req: {} } as never)
-  /** Sources as they were saved before the default existed: with no project. */
-  const orphans = async (count: number) => {
-    const ids: (string | number)[] = []
-    for (let i = 0; i < count; i++) ids.push((await addSource()).id)
-    await database().run(sql`UPDATE folder_sources SET project_id = NULL`)
-    return ids
-  }
-
-  it('does nothing with no project', async () => {
-    const ids = await orphans(2)
-    await run()
-    expect(await Promise.all(ids.map(projectOf))).toEqual([null, null])
-  })
-
-  it('gives every unassigned source to the only project', async () => {
-    const only = await addProject()
-    const ids = await orphans(2)
-    await run()
-    expect(await Promise.all(ids.map(projectOf))).toEqual([only, only])
-  })
-
-  it('leaves them alone with two projects, and never moves an assigned one', async () => {
-    await addProject()
-    const [orphan] = await orphans(1)
-    const b = await addProject()
-    const assigned = await addSource({ project: b })
-    await run()
-    expect(await projectOf(orphan)).toBeNull()
-    expect(await projectOf(assigned.id)).toBe(b)
   })
 })

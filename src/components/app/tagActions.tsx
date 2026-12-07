@@ -1,16 +1,15 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { getPayload } from 'payload'
 
+import { getAppPayload } from '@/lib/getAppPayload'
 import { setTagOverride } from '@/model'
-import config from '@/payload.config'
 
 async function run(fileId: number, tag: string, action: 'add' | 'remove' | null) {
   if (!Number.isInteger(fileId) || fileId < 1) return
   const name = tag.trim()
   if (!name) return
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   await setTagOverride(payload, { relationTo: 'files', value: fileId }, name, action)
   revalidatePath(`/files/${fileId}`)
   revalidatePath('/files')

@@ -50,12 +50,18 @@ export const contentTypeFor = (ext: string): string => TYPES[ext.toLowerCase()] 
 const fail = (status: number, error: string, extra: HeadersInit = {}) =>
   Response.json({ error }, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } })
 
+const errorCodeOf = (e: unknown): string | undefined =>
+  e && typeof e === 'object' && 'code' in e && typeof (e as { code?: unknown }).code === 'string'
+    ? (e as { code: string }).code
+    : undefined
+
 /** Maps any error to a fixed response. The error text is never forwarded. */
 export function errorResponse(e: unknown): Response {
-  if (e instanceof CodeFileExcludedError) return fail(403, 'code files are not served')
-  if (e instanceof OffLimitsRefError) return fail(400, 'that reference is not allowed')
-  if (e instanceof FileNotFoundError) return fail(404, 'not found')
-  if (e instanceof RootUnavailableError) return fail(503, 'the folder is not available')
+  const code = errorCodeOf(e)
+  if (e instanceof CodeFileExcludedError || code === 'CODE_FILE_EXCLUDED' || code === 'CODE_FILE_REFUSED') return fail(403, 'code files are not served')
+  if (e instanceof OffLimitsRefError || code === 'OFF_LIMITS_REF' || code === 'OUTSIDE_ROOT' || code === 'INVALID_REL_PATH') return fail(400, 'that reference is not allowed')
+  if (e instanceof FileNotFoundError || code === 'FILE_NOT_FOUND') return fail(404, 'not found')
+  if (e instanceof RootUnavailableError || code === 'ROOT_UNAVAILABLE') return fail(503, 'the folder is not available')
   console.error('[files] unexpected error while serving a file:', e instanceof Error ? e.name : 'unknown')
   return fail(500, 'could not read the file')
 }

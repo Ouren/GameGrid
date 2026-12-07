@@ -1,19 +1,20 @@
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { PageHeader } from '@/components/app/PageHeader'
 import { TasksWorkspace } from '@/components/app/TaskBrowser'
 import { loadTaskOptions } from '@/components/app/loadTaskDetail'
-import { currentProjectId, fieldDefsFor, loadProjectTrackerInfo } from '@/components/app/serverHelpers'
-import config from '@/payload.config'
+import { fieldDefsFor, loadProjectTrackerInfo } from '@/components/app/serverHelpers'
+import { getRequestProject } from '@/components/app/workspaceContext'
+import { getAppPayload } from '@/lib/getAppPayload'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Tasks' }
 
 export default async function TasksPage() {
-  const payload = await getPayload({ config: await config })
-  const projectId = await currentProjectId(payload)
+  const payload = await getAppPayload()
+  const project = await getRequestProject(payload)
+  const projectId = project.id
   const [options, defs, tracker] = await Promise.all([loadTaskOptions(payload, projectId), fieldDefsFor(payload, 'tasks'), loadProjectTrackerInfo(payload, projectId)])
   return (
     <>

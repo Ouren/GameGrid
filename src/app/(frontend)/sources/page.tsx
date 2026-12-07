@@ -1,5 +1,4 @@
 import { Group, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Title } from '@mantine/core'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { AddSourceForm } from '@/components/app/AddSourceForm'
@@ -9,12 +8,12 @@ import { GitRepos } from '@/components/app/GitRepos'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RemoveSourceButton } from '@/components/app/RemoveSourceButton'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
-import { currentProject } from '@/components/app/serverHelpers'
 import { ShortPath } from '@/components/app/ShortPath'
 import { SourceLinked } from '@/components/app/SourceLinked'
 import { GIT_SECTION_ID } from '@/components/app/sourceLinks'
 import { SourceProject } from '@/components/app/SourceProject'
-import config from '@/payload.config'
+import { getRequestProject } from '@/components/app/workspaceContext'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { currentOs } from '@/storage/paths'
 
 export const dynamic = 'force-dynamic'
@@ -23,9 +22,11 @@ export const metadata = { title: 'Sources' }
 
 export default async function SourcesPage() {
   const os = currentOs()
-  const payload = await getPayload({ config: await config })
-  const sources = await payload.find({ collection: 'folder-sources', limit: 0, pagination: false, depth: 0, sort: 'name' })
-  const project = await currentProject()
+  const payload = await getAppPayload()
+  const [sources, project] = await Promise.all([
+    payload.find({ collection: 'folder-sources', limit: 0, pagination: false, depth: 0, sort: 'name' }),
+    getRequestProject(payload),
+  ])
   // Read after currentProject(), which creates the first project when there is none.
   const projects = (await payload.find({ collection: 'projects', limit: 0, pagination: false, depth: 0, sort: 'name', select: { name: true } })).docs.map((p) => ({ id: Number(p.id), name: String(p.name) }))
   const projectOf = (v: unknown): number | null => (v === null || v === undefined ? null : Number(typeof v === 'object' ? (v as { id: number }).id : v))

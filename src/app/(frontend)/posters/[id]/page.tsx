@@ -1,8 +1,7 @@
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { PosterHost } from '@/components/app/PosterHost'
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { getFilePagePreview } from '@/preview/filePage'
 import { isPosterable, type PosterableSource } from '@/preview/poster'
 
@@ -12,7 +11,7 @@ type Posterable = PosterableSource
 
 async function lookup(id: number): Promise<{ source: Posterable | null; problem?: string }> {
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const source = await getFilePagePreview(payload, id)
     if (isPosterable(source)) return { source }
     return { source: null, problem: source.kind === 'none' ? source.reason : 'not a posterable file' }

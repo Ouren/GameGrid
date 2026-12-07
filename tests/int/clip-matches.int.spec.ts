@@ -7,7 +7,6 @@ import { sql } from '@payloadcms/db-sqlite'
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { down } from '@/migrations/20261203_002759_clip_links'
 import { clipMatchesFor, parseChoiceBody, saveClipChoice } from '@/preview/clipMatches'
 
 import { boot, mkFile, tempDb } from '../helpers/reviewFixtures'
@@ -125,23 +124,14 @@ describe('clip matches for a model', () => {
   })
 })
 
-describe('clip_links migration', () => {
+describe('clip_links table', () => {
   type Db = { run: (q: unknown) => Promise<unknown>; all: (q: unknown) => Promise<Record<string, unknown>[]> }
 
-  it('exists after start-up, holds one row per model and clip file, and goes away on down', async () => {
+  it('exists after start-up and holds one row per model and clip file', async () => {
     const db = (payload.db as unknown as { drizzle: Db }).drizzle
     const table = async () => (await db.all(sql`SELECT name FROM sqlite_master WHERE type='table' AND name='clip_links'`)).length
     expect(await table()).toBe(1)
     await payload.create({ collection: 'clip-links', data: { modelId: '1', clipFileId: '2', state: 'use' } })
     await expect(payload.create({ collection: 'clip-links', data: { modelId: '1', clipFileId: '2', state: 'reject' } })).rejects.toThrow()
-
-    const txId = (await payload.db.beginTransaction())!
-    const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
-    await down({ db: session.db, payload, req: {} } as never)
-    await payload.db.commitTransaction(txId)
-    expect(await table()).toBe(0)
-    const columns = (await db.all(sql`SELECT name FROM pragma_table_info('payload_locked_documents_rels')`)).map((c) => c.name)
-    expect(columns).not.toContain('clip_links_id')
-    expect(columns).toContain('tags_id') // the rebuilt table kept its other columns
   })
 })

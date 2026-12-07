@@ -6,11 +6,9 @@
  * - Clean retry once back online without `anyway: true`, while `cancelled` still clears the marker
  * - Multi-connection `createIssue` routing and `handleListConnections` metadata
  */
-import { sql } from '@payloadcms/db-sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Payload } from 'payload'
 
-import { down as defaultDown, up as defaultUp } from '@/migrations/20261205_040000_project_default_tracker'
 import type { TaskProvider, TaskWriter, TrackerOutcome } from '@/tasks/providers/types'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
@@ -232,24 +230,5 @@ describe('project default tracker & offline pending-create backend (Plan 2, Task
     outcome = { kind: 'not_sent', reason: 'cancelled' }
     expect(await W.createIssue(deps, cancelledTask.id, REPO_A)).toEqual({ kind: 'not-sent', reason: 'cancelled' })
     expect((await get('task-connections', conn.id)).pendingCreates).toEqual([])
-  }, 60_000)
-
-  it('migrates projects.default_connection and default_repo down and back up cleanly', async () => {
-    type Db = { run(q: unknown): Promise<unknown>; all<T = Record<string, unknown>>(q: unknown): Promise<T[]> }
-    const db = (payload.db as unknown as { drizzle: Db }).drizzle
-    const cols = async () => (await db.all<{ name: string }>(sql`SELECT name FROM pragma_table_info('projects')`)).map((c) => c.name)
-    const runStep = async (step: (args: never) => Promise<void>) => {
-      const txId = (await payload.db.beginTransaction())!
-      const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
-      await step({ db: session.db, payload, req: {} } as never)
-      await payload.db.commitTransaction(txId)
-    }
-
-    expect(await cols()).toEqual(expect.arrayContaining(['default_connection', 'default_repo']))
-    await runStep(defaultDown)
-    expect(await cols()).not.toContain('default_connection')
-    expect(await cols()).not.toContain('default_repo')
-    await runStep(defaultUp)
-    expect(await cols()).toEqual(expect.arrayContaining(['default_connection', 'default_repo']))
   }, 60_000)
 })

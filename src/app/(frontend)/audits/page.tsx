@@ -1,20 +1,19 @@
-import { getPayload } from 'payload'
 import React, { Suspense } from 'react'
 
 import { DEFAULT_LIMITS, SIZE_KINDS, limitsFor } from '@/audits/largeFiles'
 import { AuditsView } from '@/components/app/AuditsView'
 import { NoProjectFolders } from '@/components/app/NoProjectFolders'
 import { PageHeader } from '@/components/app/PageHeader'
-import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
-import config from '@/payload.config'
+import { getRequestProject, projectHasFolders } from '@/components/app/workspaceContext'
+import { getAppPayload } from '@/lib/getAppPayload'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Audits' }
 
 export default async function AuditsPage() {
-  const project = await currentProject()
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
+  const project = await getRequestProject(payload)
   const doc = await payload.findByID({ collection: 'projects', id: project.id, depth: 0, disableErrors: true })
   const settings = (doc?.settings && typeof doc.settings === 'object' && !Array.isArray(doc.settings) ? doc.settings : {}) as Record<string, unknown>
   const inUse = limitsFor(settings, {})

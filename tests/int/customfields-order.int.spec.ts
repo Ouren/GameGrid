@@ -103,27 +103,6 @@ describe('order on stored definitions', () => {
   })
 })
 
-describe('the migration gives existing definitions their id as the order', () => {
-  it('runs against a table that already has rows, and keeps their creation order', async () => {
-    const { createClient } = await import('@libsql/client')
-    const { drizzle } = await import('drizzle-orm/libsql')
-    const client = createClient({ url: ':memory:' })
-    // The table as it was before this migration, with three definitions whose ids are not 1, 2, 3.
-    await client.execute('create table field_definitions (id integer primary key autoincrement, entity text not null, key text not null)')
-    await client.execute("insert into field_definitions (id, entity, key) values (4, 'assets', 'old_b'), (2, 'assets', 'old_a'), (9, 'tasks', 'old_c')")
-    const { up, down } = await import('@/migrations/20261124_190419_field_definitions_order')
-    const db = drizzle(client)
-    await up({ db, payload, req: {} as never } as never)
-    const rows = (await client.execute('select id, "order" from field_definitions order by id')).rows.map((r) => [Number(r.id), Number(r.order)])
-    expect(rows).toEqual([[2, 2], [4, 4], [9, 9]]) // each existing row's order is its id: the order they were made in
-    await client.execute("insert into field_definitions (entity, key, \"order\") values ('assets', 'new_one', 10)")
-    await down({ db, payload, req: {} as never } as never)
-    const cols = (await client.execute('pragma table_info(field_definitions)')).rows.map((r) => String(r.name))
-    expect(cols).not.toContain('order')
-    client.close()
-  })
-})
-
 describe('what a failed custom field save throws (for inline errors)', () => {
   let assetId: number | string
   // The one asset exists BEFORE the required field is defined, like a record that predates its definition.

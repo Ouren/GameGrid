@@ -1,21 +1,25 @@
 import { Text } from '@mantine/core'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { PageHeader } from '@/components/app/PageHeader'
 import { TasksWorkspace } from '@/components/app/TaskBrowser'
 import { loadTaskOptions } from '@/components/app/loadTaskDetail'
-import { currentProfileId, currentProjectId, fieldDefsFor, loadProjectTrackerInfo } from '@/components/app/serverHelpers'
-import config from '@/payload.config'
+import { fieldDefsFor, loadProjectTrackerInfo } from '@/components/app/serverHelpers'
+import { getRequestProfile, getRequestProject } from '@/components/app/workspaceContext'
+import { getAppPayload } from '@/lib/getAppPayload'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'My tasks' }
 
 export default async function MyTasksPage() {
-  const payload = await getPayload({ config: await config })
-  const me = await currentProfileId(payload)
-  const projectId = await currentProjectId(payload)
+  const payload = await getAppPayload()
+  const [profileCtx, project] = await Promise.all([
+    getRequestProfile(payload).catch(() => null),
+    getRequestProject(payload),
+  ])
+  const me = profileCtx ? Number(profileCtx.profile.id) : null
+  const projectId = project.id
   const [options, defs, tracker] = await Promise.all([loadTaskOptions(payload, projectId), fieldDefsFor(payload, 'tasks'), loadProjectTrackerInfo(payload, projectId)])
   return (
     <>

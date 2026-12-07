@@ -16,18 +16,21 @@ import type { MountedRoot, RelPath, StorageAdapter } from './types'
 export type { FileDoc }
 
 export class FileNotFoundError extends Error {
+  readonly code = 'FILE_NOT_FOUND' as const
   constructor(what: string) {
     super(`File not found, or not present on disk: ${what}`)
     this.name = 'FileNotFoundError'
   }
 }
 export class CodeFileExcludedError extends Error {
+  readonly code = 'CODE_FILE_EXCLUDED' as const
   constructor(what: string) {
     super(`Code files are tracked but never read or parsed: ${what}`)
     this.name = 'CodeFileExcludedError'
   }
 }
 export class OffLimitsRefError extends Error {
+  readonly code = 'OFF_LIMITS_REF' as const
   constructor(ref: string, why: string) {
     super(`Reference ${JSON.stringify(ref.slice(0, 200))} is not allowed: ${why}`)
     this.name = 'OffLimitsRefError'

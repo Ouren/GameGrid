@@ -47,7 +47,7 @@ describe('the app icon', () => {
     expect(build.files).toContain('assets/brand/icon.ico')
     const main = fs.readFileSync('electron/main.ts', 'utf8')
     expect(main).toContain("path.join(__dirname, '..', 'assets', 'brand', 'icon.ico')")
-    expect(main.slice(main.indexOf('function createWindow'))).toContain('icon: APP_ICON')
+    expect(main.slice(main.indexOf('function prepareWindow'))).toContain('icon: APP_ICON')
   })
 
   it('switches the README header by color scheme, and keeps a text heading', () => {

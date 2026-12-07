@@ -14,6 +14,7 @@ export interface CacheStore {
 }
 
 export class InvalidCacheKeyError extends Error {
+  readonly code = 'INVALID_CACHE_KEY' as const
   constructor(key: string, why: string) {
     super(`Invalid cache key ${JSON.stringify(key)}: ${why}`)
     this.name = 'InvalidCacheKeyError'

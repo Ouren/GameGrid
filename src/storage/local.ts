@@ -25,24 +25,28 @@ import type {
 export const DEFAULT_MAX_READ_BYTES = 64 * 1024 * 1024
 
 export class RootUnavailableError extends Error {
+  readonly code = 'ROOT_UNAVAILABLE' as const
   constructor(sourceId: string, why: string) {
     super(`Folder source "${sourceId}" is not available: ${why}`)
     this.name = 'RootUnavailableError'
   }
 }
 export class CodeFileRefusedError extends Error {
+  readonly code = 'CODE_FILE_REFUSED' as const
   constructor(rel: string) {
     super(`Refusing to read a code file (GameGrid never parses code): ${rel}`)
     this.name = 'CodeFileRefusedError'
   }
 }
 export class NotAFileError extends Error {
+  readonly code = 'NOT_A_FILE' as const
   constructor(rel: string, kind: string) {
     super(`Not a regular file (${kind}): ${rel}`)
     this.name = 'NotAFileError'
   }
 }
 export class FileTooLargeError extends Error {
+  readonly code = 'FILE_TOO_LARGE' as const
   constructor(rel: string, size: number, max: number) {
     super(`File is ${size} bytes, over the ${max}-byte read limit: ${rel}`)
     this.name = 'FileTooLargeError'

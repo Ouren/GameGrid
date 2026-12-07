@@ -1,18 +1,17 @@
 import { Alert, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { EmptyState } from '@/components/app/EmptyState'
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { loadMilestones } from '@/components/app/loadMilestones'
-import { currentProject } from '@/components/app/serverHelpers'
 import { dueText } from '@/components/app/tasksView'
 import { TrackerMark } from '@/components/app/TrackerMark'
 import { conflictFields, originOf, originText, remoteMilestoneUrl, stayingFields } from '@/components/app/milestoneView'
+import { getRequestProject } from '@/components/app/workspaceContext'
 import { MilestoneSyncControl } from '@/components/tasks/sync/MilestoneSyncActions'
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { projectMilestonesView } from '@/tasks/sync/milestones'
 
 export const dynamic = 'force-dynamic'
@@ -20,8 +19,8 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Milestones' }
 
 export default async function MilestonesPage() {
-  const project = await currentProject()
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
+  const project = await getRequestProject(payload)
   const rows = await loadMilestones(payload, project.id)
   const remote = await projectMilestonesView(payload, project.id)
   const repoCount = remote.connection?.repos.length ?? 0

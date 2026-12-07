@@ -19,6 +19,7 @@ vi.mock('@/components/app/assetActions', () => ({
   createAssetFromFiles: (...a: unknown[]) => create(...a),
   listAssets: () => list(),
   addVersionToAsset: vi.fn(),
+  referencedDependenciesForFiles: vi.fn().mockResolvedValue({ ids: [] }),
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }))
 

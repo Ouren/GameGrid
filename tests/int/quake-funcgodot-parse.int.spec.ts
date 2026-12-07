@@ -229,7 +229,7 @@ describe('godot analyzer: FuncGodot metadata', () => {
 
   it('adds nothing to a file without FuncGodot data', async () => {
     const { meta } = await analyze(HEAD + SETTINGS_EXT + node('A', ['map_settings = ExtResource("2_set")', 'x = 1']) + node('B', ['local_map_file = ""']))
-    expect(Object.keys(meta).sort()).toEqual(['embeddedCodeSkipped', 'extResources', 'format', 'kind', 'nodeCount', 'nodeTypes', 'rootType', 'subResourceTypes'])
+    expect(Object.keys(meta).sort()).toEqual(['diagnostics', 'embeddedCodeSkipped', 'extResources', 'format', 'kind', 'nodeCount', 'nodeTypes', 'rootType', 'subResourceTypes'])
   })
 
   it('stores a scriptClass and the settings folders', async () => {

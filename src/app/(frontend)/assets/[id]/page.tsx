@@ -1,9 +1,6 @@
 import { Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { getPayload } from 'payload'
-import React from 'react'
-
 import { BackLink } from '@/components/app/BackLink'
 import { DeleteEntity, RemoveAssetFile } from '@/components/app/DeleteEntity'
 import { AssetForm } from '@/components/app/EntityForms'
@@ -15,7 +12,8 @@ import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { TaskList } from '@/components/app/TaskList'
 import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
 import { SplitPane } from '@/components/app/SplitPane'
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
+import React from 'react'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,7 +25,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
   const { id: raw } = await params
   if (!/^\d{1,15}$/.test(raw)) notFound()
   const id = Number(raw)
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const asset = await payload.findByID({ collection: 'assets', id, depth: 0 }).catch(() => null)
   if (!asset) notFound()
 

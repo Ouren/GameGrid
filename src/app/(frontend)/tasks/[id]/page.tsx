@@ -1,6 +1,5 @@
 import { Group, Stack, Text, Title } from '@mantine/core'
 import { notFound } from 'next/navigation'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
@@ -15,7 +14,7 @@ import { taskRef } from '@/components/app/tasksView'
 import { TaskChangeLog } from '@/components/tasks/sync/TaskChangeLog'
 import { SendDock, TaskSyncProvider } from '@/components/tasks/sync/TaskSync'
 import { TrackerCard } from '@/components/tasks/tracker/TrackerCard'
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +24,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const { id: raw } = await params
   if (!/^\d{1,15}$/.test(raw)) notFound()
   const id = Number(raw)
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const data = await loadTaskDetail(payload, id)
   if (!data) notFound()
   const notes = await loadNotes(payload, 'tasks', id)

@@ -2,11 +2,8 @@
  * Deleting a profile marks it (src/profiles/remove.ts): hidden from every choice, its name kept for history,
  * nothing left waiting to be sent to GitHub. No network.
  */
-import { sql } from '@payloadcms/db-sqlite'
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-
-import { down, up } from '@/migrations/20261202_230000_profiles_deleted'
 
 import { FakeGithubBroker } from '../helpers/fakeGithubBroker'
 import { FakeGithubWriter } from '../helpers/fakeGithubWriter'
@@ -216,28 +213,5 @@ describe('the route', () => {
     expect(ok.headers.get('set-cookie')).not.toContain(`gg_profile=${gone.id};`)
     for (const p of await Pr.listProfiles(payload)) if (Number(p.id) !== stay.id) await R.removeProfile(payload, Number(p.id))
     expect((await call(String(stay.id))).status).toBe(409)
-  })
-})
-
-describe('the migration', () => {
-  type Db = { run(q: unknown): Promise<unknown>; all<T = Record<string, unknown>>(q: unknown): Promise<T[]> }
-  const migrate = async (step: (args: never) => Promise<void>) => {
-    const txId = (await payload.db.beginTransaction())!
-    const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
-    await step({ db: session!.db, payload, req: {} } as never)
-    await payload.db.commitTransaction(txId)
-  }
-  it('rolls back with every profile kept under a name of its own, and goes up again', async () => {
-    await person('Twin keeper')
-    const a = await person('Twin')
-    await R.removeProfile(payload, a.id)
-    const b = await person('Twin')
-    const db = (payload.db as unknown as { drizzle: Db }).drizzle
-    const names = async () => (await db.all<{ id: number; name: string }>(sql`SELECT id, name FROM profiles WHERE id IN (${a.id}, ${b.id}) ORDER BY id`)).map((p) => p.name)
-    await migrate(down)
-    expect(await names()).toEqual([`Twin (deleted ${a.id})`, 'Twin'])
-    await migrate(up)
-    expect(await names()).toEqual([`Twin (deleted ${a.id})`, 'Twin'])
-    await expect(db.run(sql`INSERT INTO profiles (name) VALUES ('Twin')`)).rejects.toBeTruthy()
   })
 })

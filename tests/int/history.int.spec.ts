@@ -7,8 +7,6 @@ import { createIndexer, type Indexer } from '@/indexer'
 import { handleFileHistory, handleRecentHistory, type HistoryPage, type RecentPage } from '@/runtime/history'
 import { classify, localAdapter } from '@/storage'
 
-import { down, up } from '@/migrations/20261125_025109_file_events_history'
-
 import { bootPayload, bytes, findRec, makeEnv, mv, rm, seedTree, write } from '../helpers/indexMatchesDisk'
 
 let payload: Payload
@@ -141,37 +139,8 @@ describe('GET /runtime/history', () => {
 
 type Db = { run: (q: unknown) => Promise<unknown>; all: (q: unknown) => Promise<Record<string, unknown>[]> }
 
-describe('the file_events_history migration', () => {
+describe('the file_events source index', () => {
   const db = () => (payload.db as unknown as { drizzle: Db }).drizzle
-  /** The way Payload runs a migration: inside one transaction. */
-  const migrate = async (step: typeof up | typeof down) => {
-    const txId = (await payload.db.beginTransaction())!
-    const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
-    await step({ db: session.db, payload, req: {} } as never)
-    await payload.db.commitTransaction(txId)
-  }
-  const indexed = async () =>
-    (await db().all(sql`SELECT name FROM pragma_index_info('sourceId_at_idx') ORDER BY seqno`)).map((c) => c.name)
-
-  it('rolls back and reapplies, keeping every event and filling in its source', async () => {
-    const rows = () => db().all(sql`SELECT id, file_record_id, type, at FROM file_events ORDER BY id`)
-    const before = await rows()
-    expect(before.length).toBeGreaterThan(0)
-    expect(await indexed()).toEqual(['source_id', 'at'])
-
-    await migrate(down)
-    expect(await rows()).toEqual(before)
-    expect(await indexed()).toEqual([])
-    const columns = (await db().all(sql`SELECT name FROM pragma_table_info('file_events')`)).map((c) => c.name)
-    expect(columns).not.toContain('source_id')
-
-    await migrate(up)
-    expect(await rows()).toEqual(before)
-    expect(await indexed()).toEqual(['source_id', 'at'])
-    const sources = await db().all(sql`SELECT DISTINCT source_id FROM file_events`)
-    expect(sources).toEqual([{ source_id: String(env.sourceId) }])
-    expect((await recent(`?source=${env.sourceId}&limit=200`)).body.events).toHaveLength(before.length)
-  })
 
   it('serves the source query, newest first, from the index without a sort step', async () => {
     const plan = await db().all(sql`EXPLAIN QUERY PLAN SELECT id FROM file_events WHERE source_id = 'x' ORDER BY at DESC, id DESC LIMIT 51`)

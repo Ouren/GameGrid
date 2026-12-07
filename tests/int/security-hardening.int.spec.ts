@@ -20,9 +20,9 @@ describe('Wave 1A security hardening', () => {
         url: 'https://github.com/owner/repo',
         host: 'github.com',
       })
-      expect(classifyExternalUrl('https://docs.github.com/en/get-started')).toEqual({
+      expect(classifyExternalUrl('https://docs.github.com/docs')).toEqual({
         action: 'allow',
-        url: 'https://docs.github.com/en/get-started',
+        url: 'https://docs.github.com/docs',
         host: 'docs.github.com',
       })
     })

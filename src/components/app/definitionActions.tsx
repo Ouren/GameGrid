@@ -6,9 +6,8 @@
  * its messages come back by field so the editor can show them under the input.
  */
 import { revalidatePath } from 'next/cache'
-import { getPayload } from 'payload'
 
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 
 import { explain } from './serverHelpers'
 import type { FieldErrors } from './serverHelpers'
@@ -34,7 +33,7 @@ const orderOf = (d: unknown) => Number((d as { order?: number | null }).order ??
 
 export async function listDefinitions(entity: string): Promise<DefinitionRow[]> {
   if (!isEntity(entity)) return []
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const res = await payload.find({ collection: 'field-definitions', where: { entity: { equals: entity } }, limit: 0, pagination: false, depth: 0 })
   return [...res.docs]
     .sort((a, b) => orderOf(a) - orderOf(b) || Number(a.id) - Number(b.id))
@@ -54,7 +53,7 @@ export async function saveDefinition(input: { id?: number | null; entity: string
   if (!(TYPES as readonly string[]).includes(input.type)) return { ok: false, error: 'Pick a field type.', fieldErrors: { type: 'Pick a type.' } }
   const options = input.type === 'select' ? input.options.map((o) => String(o).trim()).filter(Boolean) : undefined
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const data = {
       entity: input.entity,
       key: String(input.key ?? '').trim(),
@@ -85,7 +84,7 @@ export async function deleteDefinition(id: number): Promise<{ ok: boolean; error
   const did = asId(id)
   if (did === null) return { ok: false, error: 'That field does not exist.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     await payload.delete({ collection: 'field-definitions', id: did })
     revalidatePath('/settings')
     return { ok: true }
@@ -98,7 +97,7 @@ export async function deleteDefinition(id: number): Promise<{ ok: boolean; error
 export async function reorderDefinitions(entity: string, orderedIds: number[]): Promise<{ ok: boolean; error?: string }> {
   if (!isEntity(entity) || !Array.isArray(orderedIds) || orderedIds.some((i) => asId(i) === null)) return { ok: false, error: 'Could not reorder the fields.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     for (const [i, id] of orderedIds.entries()) {
       await payload.update({ collection: 'field-definitions', id, data: { order: i } as never, depth: 0 })
     }

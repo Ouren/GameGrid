@@ -37,6 +37,7 @@ describe('GameMaker links come from the store', () => {
       'asset-sprite',
       'background',
       'collision',
+      'font-atlas',
       'instance',
       'mask',
       'parent-object',
@@ -46,7 +47,10 @@ describe('GameMaker links come from the store', () => {
       'room-order',
       'sequence',
       'sound',
+      'sound-file',
       'sprite',
+      'sprite-frame',
+      'sprite-layer-frame',
       'tileset',
       'tileset-sprite',
     ])
