@@ -5,9 +5,9 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
-import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, fileViews, readTaskFilter, taskViews, writeTaskFilter } from '@/prefs/filterState'
+import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, isTaskView, readTaskFilter, updateUrlParams, writeTaskFilter } from '@/prefs/filterState'
 import type { TaskFilterClause, TaskFilterGroup, TaskView } from '@/prefs/filterState'
-import { usePrefs } from '@/prefs/PrefsProvider'
+import { useScopedViews } from './useScopedViews'
 
 import { useListMemory } from './BackLink'
 import { Hint } from './PageHeader'
@@ -154,7 +154,9 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
   const pathname = usePathname()
   const search = useSearchParams()
   useListMemory(mine ? '/tasks/mine' : '/tasks')
-  const { prefs, set } = usePrefs()
+  const { views, otherCount, saveViews } = useScopedViews<TaskView>(
+    (v): v is TaskView => isTaskView(v) && Boolean(v.allProjects) === mine,
+  )
   const read = readTaskState(new URLSearchParams(search.toString()))
   // Until My tasks has been changed, the URL says nothing and the defaults apply; after the first change the URL says it all.
   const picked: TaskUrlState = mine ? (search.has('v') ? read : { ...read, filter: MINE_DEFAULT_FILTER, groupBy: read.groupBy ?? 'when' }) : read
@@ -163,10 +165,11 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
   const state: TaskUrlState = offered.includes(picked.boardBy) ? picked : { ...picked, boardBy: 'status' }
   const go = (patch: Partial<TaskUrlState>) => {
     const written = writeTaskState({ ...state, ...patch })
-    const q = mine ? (written ? `${written}&v=1` : 'v=1') : written
+    const p = new URLSearchParams(written)
+    if (mine) p.set('v', '1')
     // The list reads itself from the client, so the URL changes at once, with no trip to the server:
     // a second change made right after builds on the first. Next keeps useSearchParams in step.
-    window.history.replaceState(null, '', q ? `${pathname}?${q}` : pathname)
+    updateUrlParams(pathname, p)
   }
   const group = state.layout === 'board' ? state.boardBy : state.groupBy
   const base = queryUrl(mine ? 'all' : projectId, state.filter, { sort: state.sort.key, dir: state.sort.dir, group, quick: mine })
@@ -232,8 +235,6 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
     })
   }
 
-  const all = prefs.fileBrowser.savedViews
-  const views = taskViews(all).filter((v) => Boolean(v.allProjects) === mine)
   const snapshot = (): Omit<TaskView, 'id' | 'name'> => ({ scope: 'tasks', layout: state.layout, sort: state.sort, filters: state.filter, ...(state.groupBy ? { groupBy: state.groupBy } : {}), boardBy: state.boardBy, ...(mine ? { allProjects: true as const } : {}) })
   const applyView = (v: TaskView) => {
     setActiveView(v.id)
@@ -388,7 +389,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
         ) : (
           <NativeSelect aria-label="Board columns" data-testid="board-by" value={state.boardBy} onChange={(e) => go({ boardBy: oneOf(e.currentTarget.value, TASK_BOARD_BYS) ?? 'status' })} data={(mine ? MINE_BOARD_BYS : PROJECT_BOARD_BYS).map((g) => ({ value: g, label: `Columns by ${GROUP_WORD[g]!.toLowerCase()}` }))} />
         )}
-        <SavedViews<TaskView> views={views} otherCount={all.length - views.length} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={(next) => set('fileBrowser', { savedViews: [...fileViews(all), ...taskViews(all).filter((v) => Boolean(v.allProjects) !== mine), ...next] })} onRefresh={reload} />
+        <SavedViews<TaskView> views={views} otherCount={otherCount} activeId={active?.id ?? null} snapshot={snapshot} onApply={applyView} onChange={saveViews} onRefresh={reload} />
         <TaskSearch value={taskSearchText(state.filter)} onChange={(text) => go({ filter: withTaskSearch(state.filter, text) })} />
         <TaskFilterBar group={state.filter} options={options} onChange={(filter) => go({ filter })} />
       </Group>

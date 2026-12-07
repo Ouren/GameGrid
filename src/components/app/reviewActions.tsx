@@ -7,11 +7,10 @@
  */
 import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
-import { getPayload } from 'payload'
-import type { Where } from 'payload'
 
+import { getAppPayload } from '@/lib/getAppPayload'
 import { ExportLimitError, MAX_EXPORT_VERSIONS, PublishError, ReviewError, buildReviewSummary, isReviewStatus, publishFile, setReviewStatus } from '@/model'
-import config from '@/payload.config'
+import { buildVersionsWhere } from '@/model/versionQuery'
 
 import { currentProjectId } from './serverHelpers'
 import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
@@ -19,7 +18,7 @@ import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
 /** `taskId`: the task this review created. `openLinkedTasks`: on approval, the unfinished tasks linked to the version. */
 export type ActionResult = { ok: true; changed: boolean; taskId?: number; openLinkedTasks?: number[] } | { ok: false; error: string }
 
-async function currentProfileId(payload: Awaited<ReturnType<typeof getPayload>>): Promise<number | string | null> {
+async function currentProfileId(payload: Awaited<ReturnType<typeof getAppPayload>>): Promise<number | string | null> {
   try {
     const jar = await cookies()
     const wanted = jar.get(PROFILE_COOKIE)?.value
@@ -37,7 +36,7 @@ export async function changeReview(versionId: number, status: string, note: stri
   if (id === null) return { ok: false, error: 'That version does not exist.' }
   if (!isReviewStatus(status)) return { ok: false, error: 'Choose pending, needs changes or approved.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const r = await setReviewStatus(payload, id, status, { note: String(note ?? ''), profileId: await currentProfileId(payload), createTask: createTask === true && status === 'needs-changes' })
     revalidatePath(`/versions/${id}`)
     revalidatePath('/tasks')
@@ -54,7 +53,7 @@ export async function markPublished(versionId: number, fileId: number, note: str
   const f = asId(fileId)
   if (v === null || f === null) return { ok: false, error: 'Pick a file from this version.' }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     await publishFile(payload, { versionId: v, fileId: f, note: String(note ?? ''), profileId: await currentProfileId(payload) })
     revalidatePath(`/versions/${v}`)
     revalidatePath('/files')
@@ -72,20 +71,13 @@ export type SummaryResult = { ok: true; markdown: string; filename: string; coun
  */
 export async function exportSummary(opts: { review?: string; q?: string; includeHistory?: boolean; includeNotes?: boolean }): Promise<SummaryResult> {
   try {
-    const payload = await getPayload({ config: await config })
-    const and: Where[] = [{ 'asset.project': { equals: await currentProjectId(payload) } }]
-    if (opts.review) {
-      if (!isReviewStatus(opts.review)) return { ok: false, error: 'Unknown review status.' }
-      and.push({ reviewStatus: { equals: opts.review } })
-    }
-    const q = String(opts.q ?? '').trim()
-    if (q) {
-      const assets = await payload.find({ collection: 'assets', where: { name: { contains: q } }, limit: 0, pagination: false, depth: 0, select: { name: true } })
-      if (assets.docs.length === 0) return { ok: false, error: 'No versions match this view.' }
-      and.push({ asset: { in: assets.docs.map((a) => a.id) } })
-    }
+    const payload = await getAppPayload()
+    const projectId = await currentProjectId(payload)
+    const built = await buildVersionsWhere(payload, { projectId, review: opts.review, q: opts.q })
+    if (built.error) return { ok: false, error: built.error }
+    if (built.empty || !built.where) return { ok: false, error: 'No versions match this view.' }
     // One more than the limit, so "too many" is detected and refused instead of silently cut.
-    const found = await payload.find({ collection: 'versions', where: and.length ? { and } : {}, sort: '-id', limit: MAX_EXPORT_VERSIONS + 1, pagination: false, depth: 0, select: { number: true } })
+    const found = await payload.find({ collection: 'versions', where: built.where, sort: '-id', limit: MAX_EXPORT_VERSIONS + 1, pagination: false, depth: 0, select: { number: true } })
     if (found.docs.length === 0) return { ok: false, error: 'No versions match this view.' }
     const markdown = await buildReviewSummary(payload, found.docs.map((v) => v.id), { includeHistory: Boolean(opts.includeHistory), includeNotes: Boolean(opts.includeNotes) })
     const day = new Date().toISOString().slice(0, 10)

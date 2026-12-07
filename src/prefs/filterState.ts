@@ -5,14 +5,24 @@
  */
 import { z } from 'zod'
 
-import { FILTER_FIELDS, FILTER_OPS, MAX_FILTER_CLAUSES, NAMING_FILTER_VALUES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema } from '@/model/filterSchema'
-import type { FilterClause, FilterField, FilterGroup, FilterOp } from '@/model/filterSchema'
+import {
+  FILTER_FIELDS,
+  FILTER_OPS,
+  MAX_FILTER_CLAUSES,
+  NAMING_FILTER_VALUES,
+  PUBLISHED_FILTER_VALUES,
+  REVIEW_FILTER_VALUES,
+  VERSION_REVIEW_VALUES,
+  filterGroupSchema,
+  versionFilterSchema,
+} from '@/model/filterSchema'
+import type { FilterClause, FilterField, FilterGroup, FilterOp, VersionFilter, VersionReviewValue } from '@/model/filterSchema'
 import { TASK_FILTER_FIELDS, taskFilterGroupSchema } from '@/tasks/taskFilter'
 import type { TaskFilterClause, TaskFilterField, TaskFilterGroup } from '@/tasks/taskFilter'
 import { TASK_GROUPS, TASK_SORTS } from '@/tasks/constants'
 
-export { FILTER_FIELDS, FILTER_OPS, NAMING_FILTER_VALUES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, filterGroupSchema }
-export type { FilterClause, FilterField, FilterGroup, FilterOp }
+export { FILTER_FIELDS, FILTER_OPS, NAMING_FILTER_VALUES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, VERSION_REVIEW_VALUES, filterGroupSchema, versionFilterSchema }
+export type { FilterClause, FilterField, FilterGroup, FilterOp, VersionFilter, VersionReviewValue }
 
 /** How the file list can be grouped (contract §5). */
 export const GROUP_BYS = ['none', 'type', 'class', 'status', 'review', 'published', 'source', 'folder'] as const
@@ -36,25 +46,82 @@ export function opsFor(field: FilterField): readonly FilterOp[] {
 export const negate = (op: FilterOp): FilterOp => (op === 'is' ? 'is-not' : op === 'is-not' ? 'is' : op === 'contains' ? 'not-contains' : 'contains')
 export const isNegated = (op: FilterOp): boolean => op === 'is-not' || op === 'not-contains'
 
+export interface ScopedFilterClause {
+  field: string
+  op: string
+  value: string
+}
+
+export interface ScopedFilterGroup<C extends ScopedFilterClause = ScopedFilterClause> {
+  mode: 'all' | 'any'
+  clauses: C[]
+}
+
+/** Generic URL-param codec (`mode=any&c=field:op:value`, split on first two colons). Invalid clauses are dropped. */
+export function readScopedFilter<C extends ScopedFilterClause>(
+  params: URLSearchParams,
+  schema: z.ZodType<ScopedFilterGroup<C>>,
+  opts: { param?: string; modeParam?: string; maxClauses?: number } = {},
+): ScopedFilterGroup<C> {
+  const param = opts.param ?? 'c'
+  const modeParam = opts.modeParam ?? 'mode'
+  const maxClauses = opts.maxClauses ?? MAX_FILTER_CLAUSES
+  const clauses: C[] = []
+  for (const raw of params.getAll(param)) {
+    const i = raw.indexOf(':')
+    const j = raw.indexOf(':', i + 1)
+    if (i < 0 || j < 0) continue
+    const parsed = schema.safeParse({
+      mode: 'all',
+      clauses: [{ field: raw.slice(0, i), op: raw.slice(i + 1, j), value: raw.slice(j + 1) }],
+    })
+    if (parsed.success && parsed.data.clauses[0] && clauses.length < maxClauses) {
+      clauses.push(parsed.data.clauses[0])
+    }
+  }
+  return { mode: params.get(modeParam) === 'any' ? 'any' : 'all', clauses }
+}
+
+/** Generic URL-param writer for stacked filters. */
+export function writeScopedFilter<C extends ScopedFilterClause>(
+  params: URLSearchParams,
+  group: ScopedFilterGroup<C>,
+  opts: { param?: string; modeParam?: string } = {},
+): void {
+  const param = opts.param ?? 'c'
+  const modeParam = opts.modeParam ?? 'mode'
+  params.delete(param)
+  params.delete(modeParam)
+  for (const c of group.clauses) params.append(param, `${c.field}:${c.op}:${c.value}`)
+  if (group.clauses.length > 0 && group.mode === 'any') params.set(modeParam, 'any')
+}
+
+/**
+ * Updates URL search params: defaults to `window.history.replaceState` for client-queried views
+ * (instant updates with no server round-trip), or `router.replace` when `mode === 'router'`.
+ */
+export function updateUrlParams(
+  pathname: string,
+  params: URLSearchParams,
+  opts: { mode?: 'replaceState' | 'router'; router?: { replace: (href: string, o?: { scroll?: boolean }) => void } } = {},
+): void {
+  const qs = params.toString()
+  const href = qs ? `${pathname}?${qs}` : pathname
+  if (opts.mode === 'router' && opts.router) {
+    opts.router.replace(href, { scroll: false })
+  } else if (typeof window !== 'undefined') {
+    window.history.replaceState(null, '', href)
+  }
+}
+
 /** `mode=any&c=tag:is:wip&c=path:contains:enemies` (repeatable `c`, split on the first two colons). */
 export function writeFilter(params: URLSearchParams, group: FilterGroup): void {
-  params.delete('c')
-  params.delete('mode')
-  for (const c of group.clauses) params.append('c', `${c.field}:${c.op}:${c.value}`)
-  if (group.clauses.length > 0 && group.mode === 'any') params.set('mode', 'any')
+  writeScopedFilter(params, group)
 }
 
 /** Reads the filter from the URL. Anything invalid is dropped, never thrown. */
 export function readFilter(params: URLSearchParams): FilterGroup {
-  const clauses: FilterClause[] = []
-  for (const raw of params.getAll('c')) {
-    const i = raw.indexOf(':')
-    const j = raw.indexOf(':', i + 1)
-    if (i < 0 || j < 0) continue
-    const parsed = filterGroupSchema.safeParse({ mode: 'all', clauses: [{ field: raw.slice(0, i), op: raw.slice(i + 1, j), value: raw.slice(j + 1) }] })
-    if (parsed.success && clauses.length < MAX_FILTER_CLAUSES) clauses.push(parsed.data.clauses[0])
-  }
-  return { mode: params.get('mode') === 'any' ? 'any' : 'all', clauses }
+  return readScopedFilter(params, filterGroupSchema)
 }
 
 export const sameFilter = (a: FilterGroup, b: FilterGroup): boolean => JSON.stringify(a) === JSON.stringify(b)
@@ -128,22 +195,11 @@ export const taskViews = (all: readonly AnyView[]): TaskView[] => all.filter(isT
 
 /** The task filter in the URL, in the same grammar as the file filter. Anything invalid is dropped. */
 export function readTaskFilter(params: URLSearchParams): TaskFilterGroup {
-  const clauses: TaskFilterClause[] = []
-  for (const raw of params.getAll('c')) {
-    const i = raw.indexOf(':')
-    const j = raw.indexOf(':', i + 1)
-    if (i < 0 || j < 0) continue
-    const parsed = taskFilterGroupSchema.safeParse({ mode: 'all', clauses: [{ field: raw.slice(0, i), op: raw.slice(i + 1, j), value: raw.slice(j + 1) }] })
-    if (parsed.success && clauses.length < MAX_FILTER_CLAUSES) clauses.push(parsed.data.clauses[0]!)
-  }
-  return { mode: params.get('mode') === 'any' ? 'any' : 'all', clauses }
+  return readScopedFilter(params, taskFilterGroupSchema)
 }
 
 export function writeTaskFilter(params: URLSearchParams, group: TaskFilterGroup): void {
-  params.delete('c')
-  params.delete('mode')
-  for (const c of group.clauses) params.append('c', `${c.field}:${c.op}:${c.value}`)
-  if (group.clauses.length > 0 && group.mode === 'any') params.set('mode', 'any')
+  writeScopedFilter(params, group)
 }
 
 /** Keeps the valid views, drops duplicate names within a kind (case-insensitive, first wins) and caps the list at 50. */

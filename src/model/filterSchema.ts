@@ -6,6 +6,16 @@
 import { z } from 'zod'
 
 export const REVIEW_STATUS_VALUES = ['pending', 'needs-changes', 'approved'] as const
+export const VERSION_REVIEW_VALUES = REVIEW_STATUS_VALUES
+export type VersionReviewValue = (typeof VERSION_REVIEW_VALUES)[number]
+
+export const versionFilterSchema = z.strictObject({
+  review: z.enum(VERSION_REVIEW_VALUES).optional(),
+  q: z.string().trim().max(100).optional(),
+  assetType: z.string().trim().min(1).max(64).optional(),
+})
+export type VersionFilter = z.infer<typeof versionFilterSchema>
+
 export const FILTER_FIELDS = ['name', 'path', 'type', 'class', 'tag', 'status', 'review', 'published', 'source', 'naming'] as const
 export const FILTER_OPS = ['is', 'is-not', 'contains', 'not-contains'] as const
 export type FilterField = (typeof FILTER_FIELDS)[number]

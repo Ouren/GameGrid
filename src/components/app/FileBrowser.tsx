@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } 
 
 import { usePrefs } from '@/prefs/PrefsProvider'
 import type { SpriteSetSummary } from '@/lib/spriteSets'
-import { GROUP_BYS, GROUP_LABEL, fileViews, readFilter, readGroupBy, sameFilter, taskViews, writeFilter } from '@/prefs/filterState'
+import { GROUP_BYS, GROUP_LABEL, isTaskView, readFilter, readGroupBy, sameFilter, writeFilter } from '@/prefs/filterState'
 import type { GroupBy } from '@/prefs/filterState'
 import type { FilterGroup, SavedView } from '@/prefs/filterState'
 
@@ -32,6 +32,7 @@ import { FileNamingBadge } from './NamingBadge'
 import { TagChips } from './TagChips'
 import { Tip } from './Tip'
 import { useVisibleFiles } from './runtimeActivity'
+import { useScopedViews } from './useScopedViews'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
 type Row = BrowserPage['rows'][number]
@@ -85,6 +86,9 @@ export function FileBrowser() {
   const router = useRouter()
   const sp = useSearchParams()
   const { prefs, set } = usePrefs()
+  const { views: fileSavedViews, otherCount: otherViewsCount, saveViews: saveFileViews } = useScopedViews<SavedView>(
+    (v): v is SavedView => !isTaskView(v),
+  )
   const fb = prefs.fileBrowser
   const rowH = ROW_H[prefs.density]
 
@@ -800,11 +804,11 @@ export function FileBrowser() {
           </>
         ) : null}
         <SavedViews
-          views={fileViews(fb.savedViews)}
-          otherCount={taskViews(fb.savedViews).length}
-          activeId={activeView && fileViews(fb.savedViews).some((v) => v.id === activeView && sameFilter(group, v.filters)) ? activeView : null}
+          views={fileSavedViews}
+          otherCount={otherViewsCount}
+          activeId={activeView && fileSavedViews.some((v) => v.id === activeView && sameFilter(group, v.filters)) ? activeView : null}
           snapshot={() => ({ layout: fb.layout, sort: { key: fb.sortKey, dir: fb.sortDir }, filters: group, folder: folder || undefined, gmIde: folder && fb.gmIdeFolders ? true : undefined, groupBy: groupBy !== 'none' ? groupBy : undefined })}
-          onChange={(next) => set('fileBrowser', { savedViews: [...next, ...taskViews(fb.savedViews)] })}
+          onChange={saveFileViews}
           onApply={(v: SavedView) => {
             // A folder only means something in the tree it was picked in: views saved before the IDE tree are on disk.
             set('fileBrowser', { layout: v.layout, sortKey: v.sort.key, sortDir: v.sort.dir, ...(v.folder ? { gmIdeFolders: v.gmIde === true } : {}) })

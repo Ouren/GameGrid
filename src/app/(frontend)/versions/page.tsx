@@ -1,7 +1,5 @@
 import { Button, Group, NativeSelect, TextInput, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
-import { getPayload } from 'payload'
-import type { Where } from 'payload'
 import React from 'react'
 
 import { RememberList } from '@/components/app/BackLink'
@@ -11,27 +9,27 @@ import { FileThumb, firstFileId } from '@/components/app/FileThumb'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { currentProjectId } from '@/components/app/serverHelpers'
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
+import { buildVersionsWhere, VERSION_REVIEW_VALUES } from '@/model/versionQuery'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Versions' }
 
-const REVIEWS = ['pending', 'needs-changes', 'approved'] as const
+const REVIEWS = VERSION_REVIEW_VALUES
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? ''
 
 export default async function VersionsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams
   const review = (REVIEWS as readonly string[]).includes(first(sp.review)) ? first(sp.review) : ''
   const q = first(sp.q).trim().slice(0, 100)
-  const payload = await getPayload({ config: await config })
-  const and: Where[] = [{ 'asset.project': { equals: await currentProjectId(payload) } }]
-  if (review) and.push({ reviewStatus: { equals: review } })
-  if (q) {
-    const assets = await payload.find({ collection: 'assets', where: { name: { contains: q } }, limit: 0, pagination: false, depth: 0, select: { name: true } })
-    and.push({ asset: { in: assets.docs.length ? assets.docs.map((a) => a.id) : [0] } })
-  }
-  const res = await payload.find({ collection: 'versions', where: and.length ? { and } : {}, sort: '-id', limit: 200, depth: 1 })
+  const payload = await getAppPayload()
+  const projectId = await currentProjectId(payload)
+  const built = await buildVersionsWhere(payload, { projectId, review, q })
+  const res =
+    built.empty || !built.where
+      ? { docs: [], totalDocs: 0 }
+      : await payload.find({ collection: 'versions', where: built.where, sort: '-id', limit: 200, depth: 1 })
 
   return (
     <>
