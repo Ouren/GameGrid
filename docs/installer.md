@@ -17,13 +17,15 @@ Say so wherever the installer or zip is offered for download.
 
 ## What it does
 
+- Runs a classic multi-page Windows Setup Wizard (Welcome, MIT License, Install Location, optional Desktop shortcut, Finish).
 - Installs for the current user only, without administrator rights.
-- Adds a Start menu shortcut with the app icon. No desktop shortcut.
-- Installs in one step, with no pages to click through.
+- Adds a Start menu shortcut with the app icon, and an optional Desktop shortcut (unchecked by default).
+- When left checked on the final page of a fresh install, launches GameGrid directly into its in-app **First-Run Setup Wizard** to create your profile, first project, and optional service connections (such as GitHub).
 - **Uninstalling keeps your data.** Projects, notes and settings stay in `%APPDATA%\GameGrid`. Delete that
   folder yourself to remove them.
-- The installed app uses the same data folder as a `package:dir` build, so it picks up existing data.
-- **Portable zip:** `GameGrid-<version>-win.zip` contains the unpacked app (`GameGrid.exe`). Extract into its own folder and run `GameGrid.exe` directly; it adds no Start menu shortcut or uninstall entry and uses the same `%APPDATA%\GameGrid` data folder.
+- The installed app uses the same data folder as a `package:dir` build, so it picks up existing data without re-running the Setup Wizard.
+- **Portable zip:** `GameGrid-<version>-win.zip` contains the unpacked app (`GameGrid.exe`). Extract into its own folder and run `GameGrid.exe` directly; it adds no Start menu shortcut or uninstall entry, uses the same `%APPDATA%\GameGrid` data folder, and opens the First-Run Setup Wizard if that workspace is brand new.
+- You can re-open the Setup Wizard later from **Settings → About and data → Setup wizard**.
 
 ## Smoke test
 

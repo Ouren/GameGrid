@@ -11,13 +11,35 @@ import {
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
 
 describe('the Windows installer config', () => {
-  it('installs per user without admin and keeps user data on uninstall', () => {
+  it('runs a per-user assisted wizard without admin and keeps user data on uninstall', () => {
     expect(pkg.build.nsis).toMatchObject({
+      oneClick: false,
       perMachine: false,
+      allowElevation: false,
       packElevateHelper: false,
+      allowToChangeInstallationDirectory: true,
       createStartMenuShortcut: true,
+      createDesktopShortcut: false,
       deleteAppDataOnUninstall: false,
+      license: 'LICENSE',
+      installerSidebar: 'assets/brand/installer-sidebar.bmp',
+      uninstallerSidebar: 'assets/brand/installer-sidebar.bmp',
+      installerHeader: 'assets/brand/installer-header.bmp',
+      include: 'build/installer.nsh',
     })
+    expect(fs.existsSync('build/installer.nsh')).toBe(true)
+    const readBmpInfo = (file: string) => {
+      const buf = fs.readFileSync(file)
+      return {
+        magic: buf.toString('ascii', 0, 2),
+        width: buf.readInt32LE(18),
+        height: buf.readInt32LE(22),
+        bpp: buf.readUInt16LE(28),
+        compression: buf.readUInt32LE(30),
+      }
+    }
+    expect(readBmpInfo('assets/brand/installer-sidebar.bmp')).toEqual({ magic: 'BM', width: 164, height: 314, bpp: 24, compression: 0 })
+    expect(readBmpInfo('assets/brand/installer-header.bmp')).toEqual({ magic: 'BM', width: 150, height: 57, bpp: 24, compression: 0 })
     expect(pkg.build.win.icon).toBe('assets/brand/icon.ico')
     expect(pkg.build.win.artifactName).toBe('GameGrid-${version}-win.${ext}')
     expect(releaseArtifacts('1.3.0')).toEqual(['GameGrid-Setup-1.3.0.exe', 'GameGrid-1.3.0-win.zip'])

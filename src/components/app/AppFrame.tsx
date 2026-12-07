@@ -71,7 +71,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
     setPaletteOpen(true)
   }, [])
   React.useEffect(() => {
-    if (pathname.startsWith('/posters/')) return
+    if (pathname.startsWith('/posters/') || pathname === '/setup') return
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -88,8 +88,8 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   useLayoutShortcuts()
   // "Tasks" is not also lit on "My tasks", which has its own entry.
   const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href) && !(href === '/tasks' && pathname.startsWith('/tasks/mine')))
-  // The hidden poster window gets no shell, profile gate or navigation.
-  if (pathname.startsWith('/posters/')) return <>{children}</>
+  // The hidden poster window and Setup Wizard get no shell, profile gate or navigation.
+  if (pathname.startsWith('/posters/') || pathname === '/setup') return <>{children}</>
 
   const link = (n: NavItem) => (
     <NavItemLink key={n.href} href={n.href} label={n.label} hint={n.hint} icon={n.icon} on={active(n.href)} />

@@ -49,21 +49,39 @@ export async function projectOverview(): Promise<{ projects: { id: number; name:
   return projectOverviewData(payload, await currentProjectId(payload))
 }
 
-export async function renameProject(id: number, name: string): Promise<ProjectResult> {
-  const n = String(name ?? '').trim()
+export async function updateProjectDetails(id: number, input: { name?: string; description?: string }): Promise<ProjectResult> {
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) return { ok: false, error: 'That project does not exist.' }
-  if (!n) return { ok: false, error: 'Give the project a name.' }
-  if (n.length > 100) return { ok: false, error: 'Use at most 100 characters for the name.' }
+  const data: Record<string, unknown> = {}
+  if (input.name !== undefined) {
+    const n = String(input.name).trim()
+    if (!n) return { ok: false, error: 'Give the project a name.' }
+    if (n.length > 100) return { ok: false, error: 'Use at most 100 characters for the name.' }
+    data.name = n
+  }
+  if (input.description !== undefined) {
+    const d = String(input.description).trim()
+    if (d.length > 500) return { ok: false, error: 'Use at most 500 characters for the description.' }
+    data.description = d
+  }
+  if (Object.keys(data).length === 0) return { ok: true, id }
   try {
     const payload = await getAppPayload()
-    const dup = await payload.count({ collection: 'projects', where: { and: [{ name: { equals: n } }, { id: { not_equals: id } }] } })
-    if (dup.totalDocs > 0) return { ok: false, error: 'A project with that name already exists.' }
-    await payload.update({ collection: 'projects', id, data: { name: n }, depth: 0 })
+    if (typeof data.name === 'string') {
+      const dup = await payload.count({ collection: 'projects', where: { and: [{ name: { equals: data.name } }, { id: { not_equals: id } }] } })
+      if (dup.totalDocs > 0) return { ok: false, error: 'A project with that name already exists.' }
+    }
+    await payload.update({ collection: 'projects', id, data, depth: 0 })
     revalidatePath('/', 'layout')
     return { ok: true, id }
   } catch {
-    return { ok: false, error: 'Could not rename the project.' }
+    return { ok: false, error: 'Could not update the project.' }
   }
+}
+
+export async function renameProject(id: number, name: string): Promise<ProjectResult> {
+  const res = await updateProjectDetails(id, { name: String(name ?? '') })
+  if (res.ok) return res
+  return { ok: false, error: res.error === 'Could not update the project.' ? 'Could not rename the project.' : res.error }
 }
 
 /**
