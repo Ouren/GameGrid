@@ -18,6 +18,8 @@ A rule applies only to files inside an engine's project folder, which is the fol
 |---|---|---|
 | `godot-import` | any `*.import` in a Godot project | Godot writes an import record beside every imported file |
 | `godot-uid` | any `*.uid` in a Godot project | Godot writes a resource id sidecar |
+| `godot-gdignore` | any `.gdignore` in a Godot project | Godot uses `.gdignore` markers to skip scanning a folder |
+| `godot-dotfile` | any dotfile (`.editorconfig`, `.gitignore`, `.gitattributes`, `.PLACEHOLDER_REMOVE`, etc.) in a Godot project | dotfiles in Godot project trees are tooling/placeholder files, not game assets |
 | `unity-meta` | `*.meta` under `Assets/` or `Packages/` of a Unity project | Unity writes guid and import settings beside every asset |
 | `unity-library`, `unity-temp`, `unity-obj` | the first folder level of a Unity project: `Library/`, `Temp/`, `obj/` | import cache, scratch folder, C# build output |
 | `gm-leftover` | in a GameMaker project (a folder with a `.yyp`): `*.resource_order`, `*.swp`, `*.old.yy`, `*.gms1.yy` | the IDE's order files, editor swap files and old copies of a resource |

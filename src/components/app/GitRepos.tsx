@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 
 import { Hint } from './PageHeader'
 import { useModalPause } from './runtimeActivity'
-import { LINKS_CHANGED, repoCardId } from './sourceLinks'
+import { LINKS_CHANGED, SOURCES_CHANGED, repoCardId } from './sourceLinks'
 import { Tip } from './Tip'
 import { ServiceTitle, TrackerMark } from './TrackerMark'
 import { useRuntimeEvents } from './useRuntimeEvents'
@@ -260,7 +260,12 @@ export function GitRepos() {
   }, [])
   useEffect(() => {
     const t = setTimeout(() => void load(), 0)
-    return () => clearTimeout(t)
+    const onSourcesChanged = () => void load()
+    window.addEventListener(SOURCES_CHANGED, onSourcesChanged)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener(SOURCES_CHANGED, onSourcesChanged)
+    }
   }, [load])
   useEffect(() => {
     if (!scanning) return
@@ -269,7 +274,7 @@ export function GitRepos() {
   }, [scanning, load])
   // A source that was just added or rescanned starts a new round.
   useRuntimeEvents((e) => {
-    if (e.name === 'sourceStatus') void load()
+    if (e.name === 'sourceStatus' || e.name === 'reconnected') void load()
   })
 
   if (failed) return <Text size="sm">Git repositories are not available.</Text>

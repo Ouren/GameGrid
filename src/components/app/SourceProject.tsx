@@ -7,14 +7,18 @@ import React, { useState } from 'react'
 /** A folder's project on the Sources page: a picker, and an "Unassigned" badge while it has none. */
 export function SourceProject({ sourceId, sourceName, projectId, projects }: { sourceId: string; sourceName: string; projectId: number | null; projects: { id: number; name: string }[] }) {
   const router = useRouter()
-  // What the picker shows: the user's choice at once, put back if the save fails.
-  const [chosen, setChosen] = useState<{ from: number | null; to: number | null }>({ from: projectId, to: projectId })
-  const value = chosen.from === projectId ? chosen.to : projectId
+  // What the picker shows: the user's choice at once, put back if the save fails, and synced if projectId changes externally.
+  const [seenProjectId, setSeenProjectId] = useState<number | null>(projectId)
+  const [value, setValue] = useState<number | null>(projectId)
+  if (seenProjectId !== projectId) {
+    setSeenProjectId(projectId)
+    setValue(projectId)
+  }
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
 
   const change = async (next: number | null) => {
-    setChosen({ from: projectId, to: next })
+    setValue(next)
     setBusy(true)
     setMsg(null)
     let ok = false
@@ -30,7 +34,7 @@ export function SourceProject({ sourceId, sourceName, projectId, projects }: { s
     }
     setBusy(false)
     if (!ok) {
-      setChosen({ from: projectId, to: projectId })
+      setValue(projectId)
       return setMsg({ text: 'Could not change the project.', bad: true })
     }
     setMsg({ text: next === null ? 'Unassigned from project.' : 'Project saved.', bad: false })

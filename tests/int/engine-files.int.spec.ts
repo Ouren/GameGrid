@@ -32,6 +32,21 @@ describe('engine file rules (pure)', () => {
     expect(hidden('s', 'game/addons/inner/x.png.import')).toBe('godot-import')
   })
 
+  it('hides Godot .gdignore markers and dotfiles inside a Godot project, leaving assets inside .gdignore folders visible', () => {
+    expect(hidden('s', 'game/.gdignore')).toBe('godot-gdignore')
+    expect(hidden('s', 'game/addons/imgui-godot/include/.gdignore')).toBe('godot-gdignore')
+    expect(hidden('s', 'game/trenchbroom/models/.GDIGNORE')).toBe('godot-gdignore')
+    expect(hidden('s', 'game/.editorconfig')).toBe('godot-dotfile')
+    expect(hidden('s', 'game/.gitattributes')).toBe('godot-dotfile')
+    expect(hidden('s', 'game/.gitignore')).toBe('godot-dotfile')
+    expect(hidden('s', 'game/.cdb/.gitignore')).toBe('godot-dotfile')
+    expect(hidden('s', 'game/.cdb/nwjs/.PLACEHOLDER_REMOVE')).toBe('godot-dotfile')
+    expect(hidden('s', 'loose/.gdignore')).toBeNull()
+    expect(hidden('s', 'loose/.gitignore')).toBeNull()
+    expect(hidden('s', '.editorconfig')).toBeNull()
+    expect(hidden('s', 'game/trenchbroom/models/crate.glb')).toBeNull()
+  })
+
   it('needs the engine project folder above the file: a stray .import elsewhere is a normal file', () => {
     expect(hidden('s', 'loose/stray.import')).toBeNull()
     expect(hidden('s', 'icon.png.import')).toBeNull() // the project is in game/, not at the root
@@ -141,7 +156,17 @@ describe('hiding in the app (indexed folder)', () => {
   let sourceId: string
   // Loaded after bootPayload: this module reads the payload config, which needs PAYLOAD_SECRET first.
   let browser: typeof import('@/components/app/browserActions')
-  const HIDDEN = ['game/icon.png.import', 'game/hero.gd.uid', 'unity/Assets/a.fbx.meta', 'unity/Library/cache.bin']
+  const HIDDEN = [
+    'game/icon.png.import',
+    'game/hero.gd.uid',
+    'game/.editorconfig',
+    'game/addons/pkg/.gdignore',
+    'game/.gitattributes',
+    'game/.gitignore',
+    'game/.cdb/nwjs/.PLACEHOLDER_REMOVE',
+    'unity/Assets/a.fbx.meta',
+    'unity/Library/cache.bin',
+  ]
   const KEPT_BY_USER = 'game/keep.tres.import'
   const VISIBLE = [
     'game/project.godot',
@@ -152,6 +177,7 @@ describe('hiding in the app (indexed folder)', () => {
     'unity/Assets/a.fbx',
     'unity/Assets/Library/rock.fbx',
     'loose/stray.import',
+    'loose/.gitignore',
   ]
 
   const recent = async (qs: string) => {

@@ -6,7 +6,9 @@ import React, { useEffect, useState, useTransition } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
 
+import { onProfileChange } from './profileApi'
 import { listProjects, selectProject } from './projectSelectActions'
+import { announceProjectsChange, onProjectsChange } from './projectView'
 
 /**
  * The current project, in the sidebar. With one project it is just its name; with several it is a select.
@@ -15,19 +17,42 @@ import { listProjects, selectProject } from './projectSelectActions'
  */
 export function ProjectSelector() {
   const router = useRouter()
-  const { set } = usePrefs()
+  const { syncCurrentProject, set } = usePrefs()
   const [data, setData] = useState<{ projects: { id: number; name: string }[]; current: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, start] = useTransition()
+  const reqRef = React.useRef(0)
+  const syncProjectRef = React.useRef<(id: number) => void>(() => {})
+  useEffect(() => {
+    syncProjectRef.current = (id: number) => (syncCurrentProject ? syncCurrentProject(id) : set('currentProject', id as never))
+  }, [syncCurrentProject, set])
 
   useEffect(() => {
     let stop = false
+    const refresh = () => {
+      const seq = ++reqRef.current
+      void listProjects().then(
+        (d) => {
+          if (!stop && seq === reqRef.current) {
+            setData(d)
+            syncProjectRef.current(d.current)
+          }
+        },
+        () => {},
+      )
+    }
     const t = setTimeout(() => {
-      if (!stop) void listProjects().then((d) => !stop && setData(d))
+      if (!stop) refresh()
     }, 100)
+    const offProjects = onProjectsChange((source) => {
+      if (source !== 'sidebar') refresh()
+    })
+    const offProfile = onProfileChange(refresh)
     return () => {
       stop = true
       clearTimeout(t)
+      offProjects()
+      offProfile()
     }
   }, [])
 
@@ -38,8 +63,11 @@ export function ProjectSelector() {
       setError(null)
       const r = await selectProject(id)
       if (!r.ok) return setError(r.error)
-      set('currentProject', id as never)
-      setData(await listProjects())
+      syncProjectRef.current(id)
+      const seq = ++reqRef.current
+      const fresh = await listProjects()
+      if (seq === reqRef.current) setData(fresh)
+      announceProjectsChange('sidebar')
       router.refresh()
     })
 

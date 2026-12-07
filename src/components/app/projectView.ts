@@ -88,6 +88,24 @@ export function deleteImpactSummary(c: ProjectCounts): string[] {
   return items
 }
 
+export const PROJECTS_CHANGED = 'gg-projects-changed'
+export type ProjectsChangeSource = 'sidebar' | 'settings'
+
+/** Tells the sidebar selector and Settings project list that projects or the active project changed. */
+export function announceProjectsChange(source?: ProjectsChangeSource): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<{ source?: ProjectsChangeSource }>(PROJECTS_CHANGED, { detail: { source } }))
+  }
+}
+
+/** Subscribes to project list/selection changes; returns an unsubscribe callback. */
+export function onProjectsChange(handler: (source?: ProjectsChangeSource) => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const listener = (e: Event) => handler((e as CustomEvent<{ source?: ProjectsChangeSource }>).detail?.source)
+  window.addEventListener(PROJECTS_CHANGED, listener)
+  return () => window.removeEventListener(PROJECTS_CHANGED, listener)
+}
+
 /** The name rules shared by creating and renaming. null: the name is fine. */
 export function projectNameProblem(raw: string, others: readonly string[]): string | null {
   const n = raw.trim()

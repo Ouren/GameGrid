@@ -833,7 +833,7 @@ export function FileBrowser() {
             onChange={(e) => set('fileBrowser', { groupSpriteSets: e.currentTarget.checked })}
           />
         </Tip>
-        <Tip label="Files the engine writes by itself, such as Godot .import and .uid, Unity .meta, and GameMaker leftovers and sprite images (a sprite shows its own images). Hidden, not removed.">
+        <Tip label="Files the engine writes by itself, such as Godot .import, .uid, .gdignore and dotfiles, Unity .meta, and GameMaker leftovers and sprite images (a sprite shows its own images). Hidden, not removed.">
           <Checkbox
             size="sm"
             label="Show engine files"

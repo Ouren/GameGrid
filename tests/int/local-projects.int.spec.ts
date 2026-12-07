@@ -14,6 +14,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 const actions = {
   projectOverview: vi.fn(),
+  listProjects: vi.fn(),
   selectProject: vi.fn(),
   createProject: vi.fn(),
   renameProject: vi.fn(),
@@ -25,15 +26,21 @@ vi.mock('@/components/app/projectActions', () => ({
   createProject: (...a: unknown[]) => actions.createProject(...a),
   renameProject: (...a: unknown[]) => actions.renameProject(...a),
   deleteProject: (...a: unknown[]) => actions.deleteProject(...a),
-  listProjects: vi.fn(),
+  listProjects: () => actions.listProjects(),
+}))
+vi.mock('@/components/app/projectSelectActions', () => ({
+  listProjects: () => actions.listProjects(),
+  selectProject: (...a: unknown[]) => actions.selectProject(...a),
 }))
 const refresh = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: () => {}, replace: () => {} }) }))
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 const setPref = vi.fn()
-vi.mock('@/prefs/PrefsProvider', () => ({ usePrefs: () => ({ set: setPref, prefs: { currentProject: 1 }, ready: true }) }))
+const syncCurrentProject = vi.fn()
+vi.mock('@/prefs/PrefsProvider', () => ({ usePrefs: () => ({ set: setPref, syncCurrentProject, prefs: { currentProject: 1 }, ready: true }) }))
 
 import { LocalProjects } from '@/components/app/LocalProjects'
+import { ProjectSelector } from '@/components/app/ProjectSelector'
 import { NO_COUNTS, blockers, cannotDeleteText, contentsText, projectNameProblem } from '@/components/app/projectView'
 
 beforeAll(() => {
@@ -75,8 +82,13 @@ let root: Root
 beforeEach(() => {
   for (const f of Object.values(actions)) f.mockReset()
   setPref.mockReset()
+  syncCurrentProject.mockReset()
   refresh.mockReset()
   actions.projectOverview.mockResolvedValue(projects())
+  actions.listProjects.mockResolvedValue({
+    projects: projects().projects.map((p) => ({ id: p.id, name: p.name })),
+    current: 1,
+  })
   actions.selectProject.mockResolvedValue({ ok: true, id: 2 })
   actions.renameProject.mockResolvedValue({ ok: true, id: 2 })
   actions.createProject.mockResolvedValue({ ok: true, id: 3 })
@@ -116,7 +128,8 @@ describe('Local projects', () => {
     await click(byId('project-switch'))
     await settle()
     expect(actions.selectProject).toHaveBeenCalledWith(2)
-    expect(setPref).toHaveBeenCalledWith('currentProject', 2)
+    expect(syncCurrentProject).toHaveBeenCalledWith(2)
+    expect(setPref).not.toHaveBeenCalled()
     expect(byId('project-message')!.getAttribute('role')).toBe('status')
     expect(byId('project-message')!.textContent).toBe('Switched to “Prototype”.')
   })
@@ -133,7 +146,8 @@ describe('Local projects', () => {
     await click(byId('project-create'))
     await settle()
     expect(actions.createProject).toHaveBeenCalledWith('Jam')
-    expect(setPref).toHaveBeenCalledWith('currentProject', 3)
+    expect(syncCurrentProject).toHaveBeenCalledWith(3)
+    expect(setPref).not.toHaveBeenCalled()
     expect(byId('project-message')!.textContent).toBe('Created “Jam” and switched to it.')
   })
 
@@ -227,5 +241,85 @@ describe('Local projects', () => {
     const src = readFileSync('src/components/app/ProjectSelector.tsx', 'utf8')
     expect(src).not.toContain('project-new')
     expect(src).not.toContain('createProject')
+  })
+
+  it('syncs the sidebar ProjectSelector immediately when a project is deleted, created, or switched in Settings', async () => {
+    await act(async () =>
+      root.render(
+        React.createElement(MantineProvider, null, React.createElement(ProjectSelector), React.createElement(LocalProjects)),
+      ),
+    )
+    await act(async () => void (await new Promise((r) => setTimeout(r, 150))))
+
+    const selectBefore = byId('project-select') as HTMLSelectElement
+    expect(selectBefore).not.toBeNull()
+    expect([...selectBefore.options].map((o) => o.textContent)).toEqual(['Game', 'Prototype'])
+
+    // Delete Prototype -> sidebar selector drops back to single project without page reload.
+    actions.deleteProject.mockResolvedValue({ ok: true, id: 2, nextProjectId: 1, recreatedDefault: false })
+    actions.projectOverview.mockResolvedValue({ projects: [projects().projects[0]!], current: 1 })
+    actions.listProjects.mockResolvedValue({ projects: [{ id: 1, name: 'Game' }], current: 1 })
+    await click(all('project-delete')[1]!)
+    await click(byId('project-delete-confirm'))
+    await settle()
+    expect(byId('project-select')).toBeNull()
+    expect(byId('project-current')!.textContent).toBe('Project: Game')
+
+    // Create Jam -> sidebar selector shows dropdown with both projects without page reload.
+    actions.projectOverview.mockResolvedValue({
+      projects: [projects().projects[0]!, { id: 3, name: 'Jam', counts: { ...NO_COUNTS } }],
+      current: 3,
+    })
+    actions.listProjects.mockResolvedValue({ projects: [{ id: 1, name: 'Game' }, { id: 3, name: 'Jam' }], current: 3 })
+    await typeInto(byId('project-new-name') as HTMLInputElement, 'Jam')
+    await click(byId('project-create'))
+    await settle()
+    const selectAfterCreate = byId('project-select') as HTMLSelectElement
+    expect([...selectAfterCreate.options].map((o) => o.textContent)).toEqual(['Game', 'Jam'])
+
+    // Switch via sidebar -> Settings list updates its In use badge.
+    actions.selectProject.mockResolvedValue({ ok: true, id: 1 })
+    actions.listProjects.mockResolvedValue({ projects: [{ id: 1, name: 'Game' }, { id: 3, name: 'Jam' }], current: 1 })
+    actions.projectOverview.mockResolvedValue({
+      projects: [projects().projects[0]!, { id: 3, name: 'Jam', counts: { ...NO_COUNTS } }],
+      current: 1,
+    })
+    await act(async () => {
+      selectAfterCreate.value = '1'
+      selectAfterCreate.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(all('project-row').map((e) => e.dataset.current)).toEqual(['true', 'false'])
+  })
+
+  it('refreshes project counts when delete fails because contents changed', async () => {
+    await draw()
+    await settle()
+    await click(all('project-delete')[1]!)
+    actions.deleteProject.mockResolvedValue({ ok: false, error: 'The project’s contents changed.' })
+    actions.projectOverview.mockResolvedValue({
+      projects: [
+        projects().projects[0]!,
+        { id: 2, name: 'Prototype', counts: { ...NO_COUNTS, tasks: 1 } },
+      ],
+      current: 1,
+    })
+    await click(byId('project-delete-confirm'))
+    await settle()
+    expect(byId('project-message')!.textContent).toBe('The project’s contents changed.')
+    expect(actions.projectOverview).toHaveBeenCalledTimes(2)
+    expect(all('project-contents')[1]!.textContent).toBe('1 task.')
+  })
+
+  it('reconciles client prefs.currentProject with the server fallback on load without a redundant PATCH', async () => {
+    actions.listProjects.mockResolvedValue({
+      projects: [{ id: 2, name: 'Prototype' }],
+      current: 2,
+    })
+    await act(async () => root.render(React.createElement(MantineProvider, null, React.createElement(ProjectSelector))))
+    await act(async () => void (await new Promise((r) => setTimeout(r, 150))))
+    expect(byId('project-current')!.textContent).toBe('Project: Prototype')
+    expect(syncCurrentProject).toHaveBeenCalledWith(2)
+    expect(setPref).not.toHaveBeenCalled()
   })
 })
