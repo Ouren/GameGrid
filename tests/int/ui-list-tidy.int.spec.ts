@@ -115,7 +115,8 @@ describe('TaskBrowser tidy controls', () => {
 
     const searchInput = byId<HTMLInputElement>('task-search')!
     expect(searchInput.value).toBe('rust')
-    expect(decodeURIComponent(queries[0]!)).toContain('"field":"text","op":"contains","value":"rust"')
+    expect(decodeURIComponent(queries[0]!)).toContain('"search":"rust"')
+    expect(decodeURIComponent(queries[0]!)).toContain('"clauses":[]')
     expect(byId('clear-filters')).not.toBeNull()
 
     vi.useFakeTimers()
