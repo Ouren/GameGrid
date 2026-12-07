@@ -1,6 +1,8 @@
 'use client'
 
 import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import React, { useEffect, useReducer, useState, useSyncExternalStore } from 'react'
 
 import { AppVersion } from './AppVersion'
@@ -11,10 +13,10 @@ import { GithubConnect } from './GithubConnect'
 import { HighlightsSettings } from './HighlightsSettings'
 import { LocalProfiles } from './LocalProfiles'
 import { LocalProjects } from './LocalProjects'
+import { announceProjectsChange } from './projectView'
 import { ServiceTitle, TrackerMark } from './TrackerMark'
 import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
-import Link from 'next/link'
 import { TaskSettings } from './TaskSettings'
 import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
@@ -120,6 +122,7 @@ const seg = (values: readonly string[], labels?: Record<string, string>) =>
   values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
 
 export function SettingsForm({ debugForced = false, project }: { debugForced?: boolean; project?: { id: number; name: string; hasFolders?: boolean } }) {
+  const router = useRouter()
   const { prefs, set, reset, replaceAll, saveError, ready } = usePrefs()
   const [importText, setImportText] = useState('')
   const [note, setNote] = useState<string | null>(null)
@@ -154,6 +157,12 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
 
   const setVp = (patch: Record<string, unknown>) => set('viewport', patch as never)
   const setLight = (patch: Record<string, unknown>) => set('viewport', { lighting: { ...v.lighting, ...patch } } as never)
+  const syncAfterReplaceAll = async () => {
+    const flush = (window as Window & { ggFlushPrefs?: () => Promise<void> }).ggFlushPrefs
+    if (flush) await flush()
+    announceProjectsChange()
+    router.refresh()
+  }
 
   return (
     <div className="gg-settings">
@@ -295,7 +304,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <Switch label="Show the folder tree" checked={prefs.fileBrowser.showTree} onChange={(e) => set('fileBrowser', { showTree: e.currentTarget.checked })} />
         <Switch
           label="Show engine files"
-          description="Files an engine writes by itself (Godot .import and .uid, Unity .meta and its Library folder) are left out of Files, counts, Overview, Recent changes and audits. They stay indexed."
+          description="Files an engine writes by itself (Godot .import, .uid, .gdignore and dotfiles, Unity .meta and its Library folder) are left out of Files, counts, Overview, Recent changes and audits. They stay indexed."
           checked={prefs.fileBrowser.showEngineFiles}
           onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
         />
@@ -418,7 +427,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           <Group>
             <Button
               disabled={!importText.trim()}
-              onClick={() => {
+              onClick={async () => {
                 const read = readSettingsImport(importText)
                 setNote(null)
                 if (!read.ok) {
@@ -428,6 +437,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
                 replaceAll(read.prefs)
                 setImportText('')
                 setNote('Imported. Anything invalid was replaced by its default.')
+                await syncAfterReplaceAll()
               }}
             >
               Import
@@ -454,10 +464,11 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
                 <Button
                   size="compact-sm"
                   color="red"
-                  onClick={() => {
+                  onClick={async () => {
                     replaceAll({})
                     setConfirmingReset(false)
                     setNote('All settings reset to defaults.')
+                    await syncAfterReplaceAll()
                   }}
                 >
                   Yes, reset everything

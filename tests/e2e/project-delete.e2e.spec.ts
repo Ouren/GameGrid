@@ -53,6 +53,8 @@ test('deleting non-empty project and last project recreates empty My project cle
   const secondRow = page.getByTestId('project-row').filter({ hasText: 'Second Project' })
   await expect(secondRow).toBeVisible()
   await expect(secondRow.getByTestId('project-in-use')).toBeVisible()
+  await expect(page.getByTestId('project-select')).toBeVisible()
+  await expect(page.getByTestId('project-select')).toContainText('Second Project')
 
   // Make Second Project non-empty by attaching an asset to it
   const projRes = await page.request.get(`${base}/api/projects?limit=20&depth=0`)
@@ -81,6 +83,9 @@ test('deleting non-empty project and last project recreates empty My project cle
 
   await expect(page.getByTestId('project-message')).toContainText('Deleted “Second Project”.')
   await expect(page.getByTestId('project-row').filter({ hasText: 'Second Project' })).toHaveCount(0)
+  await expect(page.getByTestId('project-select')).toHaveCount(0)
+  await expect(page.getByTestId('project-current')).toHaveText('Project: My project')
+  await expect(page.getByTestId('project-selector')).not.toContainText('Second Project')
 
   // Now delete the last remaining project ("My project") -> recreates fresh empty "My project"
   const lastRow = page.getByTestId('project-row').filter({ hasText: 'My project' })

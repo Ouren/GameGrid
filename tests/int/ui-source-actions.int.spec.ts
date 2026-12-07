@@ -6,8 +6,22 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { GitRepos } from '@/components/app/GitRepos'
 import { RemoveSourceButton, removeSourceSentence } from '@/components/app/RemoveSourceButton'
+import { SOURCES_CHANGED } from '@/components/app/sourceLinks'
 import { SourceProject } from '@/components/app/SourceProject'
+
+const runtimeListeners = new Set<(e: { name: string }) => void>()
+vi.mock('@/components/app/useRuntimeEvents', () => ({
+  useRuntimeEvents: (fn: (e: { name: string }) => void) => {
+    React.useEffect(() => {
+      runtimeListeners.add(fn)
+      return () => {
+        runtimeListeners.delete(fn)
+      }
+    }, [fn])
+  },
+}))
 
 let refreshes = 0
 vi.mock('next/navigation', () => ({
@@ -49,9 +63,10 @@ beforeAll(() => {
 let root: Root
 let box: HTMLDivElement
 
-beforeEach(() => {
+  beforeEach(() => {
   calls.length = 0
   refreshes = 0
+  runtimeListeners.clear()
   box = document.createElement('div')
   document.body.appendChild(box)
   root = createRoot(box)
@@ -154,6 +169,26 @@ describe('SourceProject unassigning', () => {
     expect(one('source-project-message').textContent).toContain('Could not change')
     expect(refreshes).toBe(0)
   })
+
+  it('syncs with external projectId changes even when reverting to a previously left project', async () => {
+    route = () => json({}, 200)
+    const projects = [
+      { id: 1, name: 'One' },
+      { id: 2, name: 'Two' },
+    ]
+    await mount(React.createElement(SourceProject, { sourceId: '7', sourceName: 'Art', projectId: 1, projects }))
+    const select = one('source-project') as HTMLSelectElement
+    await choose(select, '2')
+    expect(select.value).toBe('2')
+
+    // Server refresh brings prop up to date with 2.
+    await mount(React.createElement(SourceProject, { sourceId: '7', sourceName: 'Art', projectId: 2, projects }))
+    expect(select.value).toBe('2')
+
+    // Later, projectId reverts externally back to 1 (e.g., reassignment/deletion).
+    await mount(React.createElement(SourceProject, { sourceId: '7', sourceName: 'Art', projectId: 1, projects }))
+    expect(select.value).toBe('1')
+  })
 })
 
 describe('RemoveSourceButton', () => {
@@ -201,10 +236,14 @@ describe('RemoveSourceButton', () => {
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0)
 
     // Reopen and confirm removal.
+    const onSourcesChanged = vi.fn()
+    window.addEventListener(SOURCES_CHANGED, onSourcesChanged)
     await click(one('source-remove'))
     await click(one('source-remove-confirm'))
+    window.removeEventListener(SOURCES_CHANGED, onSourcesChanged)
     expect(calls.at(-1)).toEqual({ url: '/runtime/folder-sources/7', method: 'DELETE', body: undefined })
     expect(all('source-remove-ask')).toHaveLength(0)
+    expect(onSourcesChanged).toHaveBeenCalledTimes(1)
     expect(refreshes).toBe(1)
   })
 
@@ -235,5 +274,36 @@ describe('RemoveSourceButton', () => {
     deleteStatus = 404
     await click(one('source-remove-confirm'))
     expect(one('source-remove-error').textContent).toContain('already removed')
+  })
+})
+
+describe('GitRepos live sync', () => {
+  it('reloads repositories when SOURCES_CHANGED is dispatched or SSE reconnects', async () => {
+    let docs = [{ id: 1, sourceId: '7', rootRelPath: 'Art/repo', defaultBranch: 'main' }]
+    route = (url) => {
+      if (url.startsWith('/runtime/status')) return json({ sources: [{ state: 'watching', phase: 'idle', git: { lastScanAt: '2026-12-07T00:00:00Z' } }] })
+      if (url.startsWith('/api/git-repos')) return json({ docs })
+      return json({})
+    }
+
+    await mount(React.createElement(GitRepos))
+    expect(all('git-repos')).toHaveLength(1)
+    expect(box.textContent).toContain('Art/repo')
+
+    // Removing a folder source empties the repo list on SOURCES_CHANGED without waiting for page reload.
+    docs = []
+    await act(async () => {
+      window.dispatchEvent(new Event(SOURCES_CHANGED))
+    })
+    await wait(30)
+    expect(box.textContent).toContain('No git repositories found in your folders.')
+
+    // Reconnecting the SSE stream reloads git repos again.
+    docs = [{ id: 2, sourceId: '8', rootRelPath: 'SFX/repo', defaultBranch: 'main' }]
+    await act(async () => {
+      for (const listener of runtimeListeners) listener({ name: 'reconnected' })
+    })
+    await wait(30)
+    expect(box.textContent).toContain('SFX/repo')
   })
 })

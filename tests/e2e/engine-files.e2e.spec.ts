@@ -36,6 +36,11 @@ test.beforeAll(async () => {
   put('icon.png', Buffer.from(await pngBytes(4, 4)))
   put('icon.png.import', '[remap]\nimporter="texture"\n')
   put('hero.gd.uid', 'uid://b1\n')
+  put('.editorconfig', 'root = true\n')
+  put('addons/demo/.gdignore', '')
+  put('.gitattributes', '* text=auto\n')
+  put('.gitignore', '.godot/\n')
+  put('.cdb/nwjs/.PLACEHOLDER_REMOVE', '')
   ;({ app, page, base } = await launchApp(path.join(tmp, 'userData')))
   await ensureProfile(page, base, 'Default')
   await addFolder(page, base, 'engine-fixture', projectRoot)
@@ -49,11 +54,16 @@ test.afterAll(async () => {
 
 test('Files leaves the engine files out and says how many, then shows them with one switch', async () => {
   await page.goto(`${base}/files`)
-  await expect(page.getByTestId('files-engine-hidden')).toHaveAttribute('data-count', '2', { timeout: 60_000 })
-  await expect(page.getByTestId('files-engine-hidden')).toContainText('2 engine files hidden')
+  await expect(page.getByTestId('files-engine-hidden')).toHaveAttribute('data-count', '7', { timeout: 60_000 })
+  await expect(page.getByTestId('files-engine-hidden')).toContainText('7 engine files hidden')
   await expect(rowFor('hero.tscn')).toHaveCount(1)
   await expect(rowFor('icon.png.import')).toHaveCount(0)
   await expect(rowFor('hero.gd.uid')).toHaveCount(0)
+  await expect(rowFor('.editorconfig')).toHaveCount(0)
+  await expect(rowFor('.gdignore')).toHaveCount(0)
+  await expect(rowFor('.gitattributes')).toHaveCount(0)
+  await expect(rowFor('.gitignore')).toHaveCount(0)
+  await expect(rowFor('.PLACEHOLDER_REMOVE')).toHaveCount(0)
 
   // Saved to the profile in the background; the next test reloads, and a reloaded page renders the saved value once.
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && (r.request().postData() ?? '').includes('"showEngineFiles":true') && r.ok(), { timeout: 60_000 })
@@ -62,6 +72,11 @@ test('Files leaves the engine files out and says how many, then shows them with 
   await saved
   await expect(rowFor('icon.png.import')).toHaveCount(1)
   await expect(rowFor('hero.gd.uid')).toHaveCount(1)
+  await expect(rowFor('.editorconfig')).toHaveCount(1)
+  await expect(rowFor('.gdignore')).toHaveCount(1)
+  await expect(rowFor('.gitattributes')).toHaveCount(1)
+  await expect(rowFor('.gitignore')).toHaveCount(1)
+  await expect(rowFor('.PLACEHOLDER_REMOVE')).toHaveCount(1)
   await expect(page.getByTestId('files-engine-hidden')).toHaveCount(0)
 })
 
@@ -80,7 +95,7 @@ test('the switch is kept on the profile across a reload, and the Overview counts
   await expect(rowFor('icon.png.import')).toHaveCount(0, { timeout: 30_000 })
   await saved
   await page.goto(base)
-  await expect(page.getByTestId('overview-engine-hidden')).toHaveAttribute('data-count', '2', { timeout: 60_000 })
+  await expect(page.getByTestId('overview-engine-hidden')).toHaveAttribute('data-count', '7', { timeout: 60_000 })
 })
 
 test('Recent changes leaves them out until the switch is on', async () => {

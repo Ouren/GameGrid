@@ -8,7 +8,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import { STATIC_PALETTE_ROUTES, type PaletteHit } from '@/model/palette'
 
+import { onProfileChange } from './profileApi'
 import { searchPaletteAction } from './paletteActions'
+import { onProjectsChange } from './projectView'
 import { useModalPause } from './runtimeActivity'
 
 const [paletteStore, paletteControls] = createSpotlight()
@@ -23,10 +25,25 @@ export function CommandPalette({
   const router = useRouter()
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<PaletteHit[]>([])
+  const [scopeVersion, setScopeVersion] = useState(0)
   const reqSeq = useRef(0)
 
   // Pause background indexing/jobs while the command palette dialog is open.
   useModalPause(open)
+
+  useEffect(() => {
+    const invalidate = () => {
+      reqSeq.current += 1
+      setHits([])
+      setScopeVersion((v) => v + 1)
+    }
+    const offProjects = onProjectsChange(invalidate)
+    const offProfile = onProfileChange(invalidate)
+    return () => {
+      offProjects()
+      offProfile()
+    }
+  }, [])
 
   useEffect(() => {
     if (open) paletteControls.open()
@@ -42,7 +59,7 @@ export function CommandPalette({
       })
     }, query ? 120 : 0)
     return () => window.clearTimeout(timer)
-  }, [open, query])
+  }, [open, query, scopeVersion])
 
   const actions = useMemo<(SpotlightActionData | SpotlightActionGroupData)[]>(() => {
     const q = query.trim().toLowerCase()

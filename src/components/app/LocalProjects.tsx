@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useRef, useState, useTransition } from '
 import { usePrefs } from '@/prefs/PrefsProvider'
 
 import { createProject, deleteProject, projectOverview, renameProject, selectProject } from './projectActions'
-import { contentsText, deleteImpactSummary, isEmptyProject, projectNameProblem } from './projectView'
+import { announceProjectsChange, contentsText, deleteImpactSummary, isEmptyProject, onProjectsChange, projectNameProblem } from './projectView'
 import type { ProjectCounts } from './projectView'
 
 type Overview = { projects: { id: number; name: string; counts: ProjectCounts }[]; current: number }
@@ -19,7 +19,8 @@ type Overview = { projects: { id: number; name: string; counts: ProjectCounts }[
  */
 export function LocalProjects() {
   const router = useRouter()
-  const { set } = usePrefs()
+  const { syncCurrentProject, set } = usePrefs()
+  const syncProject = (id: number) => (syncCurrentProject ? syncCurrentProject(id) : set('currentProject', id as never))
   const [data, setData] = useState<Overview | null | 'failed'>(null)
   const [renaming, setRenaming] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
@@ -39,7 +40,13 @@ export function LocalProjects() {
   }, [])
   useEffect(() => {
     const t = setTimeout(() => void load(), 0)
-    return () => clearTimeout(t)
+    const offProjects = onProjectsChange((source) => {
+      if (source !== 'settings') void load()
+    })
+    return () => {
+      clearTimeout(t)
+      offProjects()
+    }
   }, [load])
   useEffect(() => {
     if (renaming === null && confirming === null && back.current) {
@@ -69,9 +76,10 @@ export function LocalProjects() {
       setMsg(null)
       const r = await selectProject(id)
       if (!r.ok) return setMsg({ text: r.error, bad: true })
-      set('currentProject', id as never)
+      syncProject(id)
       setMsg({ text: `Switched to “${name}”.`, bad: false })
       await load()
+      announceProjectsChange('settings')
       router.refresh()
     })
 
@@ -86,6 +94,7 @@ export function LocalProjects() {
       setRenaming(null)
       setMsg({ text: `Renamed to “${draft.trim()}”.`, bad: false })
       await load()
+      announceProjectsChange('settings')
       router.refresh()
     })
   }
@@ -96,10 +105,11 @@ export function LocalProjects() {
     start(async () => {
       const r = await createProject(adding)
       if (!r.ok) return setMsg({ text: r.error, bad: true })
-      set('currentProject', r.id as never)
+      syncProject(r.id)
       setAdding('')
       setMsg({ text: `Created “${adding.trim()}” and switched to it.`, bad: false })
       await load()
+      announceProjectsChange('settings')
       router.refresh()
     })
   }
@@ -109,14 +119,19 @@ export function LocalProjects() {
       const r = needsName ? await deleteProject(id, confirmDraft, counts) : await deleteProject(id)
       setConfirming(null)
       setConfirmDraft('')
-      if (!r.ok) return setMsg({ text: r.error, bad: true })
+      if (!r.ok) {
+        setMsg({ text: r.error, bad: true })
+        await load()
+        return
+      }
       setMsg({
         text: r.recreatedDefault ? `Deleted “${name}” and created a fresh empty “My project”.` : `Deleted “${name}”.`,
         bad: false,
       })
       const fresh = await projectOverview()
       setData(fresh)
-      set('currentProject', fresh.current as never)
+      syncProject(fresh.current)
+      announceProjectsChange('settings')
       router.refresh()
     })
 

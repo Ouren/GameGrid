@@ -7,6 +7,8 @@ import { act, createElement, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const routerRefresh = vi.fn()
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: routerRefresh }) }))
 vi.mock('@/components/app/AppVersion', () => ({ AppVersion: () => null }))
 vi.mock('@/components/app/DiagnosticsSettings', () => ({ DiagnosticsSettings: () => null }))
 vi.mock('@/components/app/FieldDefinitionsSettings', () => ({ FieldDefinitionsSettings: () => null }))
@@ -19,6 +21,7 @@ vi.mock('@/components/app/QuakePaletteSettings', () => ({ QuakePaletteSettings: 
 vi.mock('@/components/app/TaskSettings', () => ({ TaskSettings: () => null }))
 vi.mock('@/components/app/ThirdPartyNotices', () => ({ ThirdPartyNotices: () => null }))
 
+import { onProjectsChange } from '@/components/app/projectView'
 import { SettingsForm } from '@/components/app/SettingsForm'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { DEFAULT_PREFS, type Prefs } from '@/prefs/schema'
@@ -43,6 +46,7 @@ let host: HTMLElement
 
 beforeEach(async () => {
   saved.length = 0
+  routerRefresh.mockReset()
   vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
     if (init?.method === 'PATCH') saved.push((JSON.parse(String(init.body)) as { preferences: Prefs }).preferences)
     return new Response('{}', { status: 200 })
@@ -106,9 +110,14 @@ describe('import', () => {
     await click('Import')
     await paste(`﻿  ${JSON.stringify({ ...mine, density: 'spacious' })}\n`)
     expect(refusal(), 'editing the text clears the refusal').toBeNull()
+    const announced = vi.fn()
+    const off = onProjectsChange(announced)
     await click('Import')
+    off()
     expect(exported().density).toBe('spacious')
     expect(saved.at(-1)?.density).toBe('spacious')
+    expect(announced).toHaveBeenCalledTimes(1)
+    expect(routerRefresh).toHaveBeenCalledTimes(1)
     expect(host.textContent).toContain('Imported.')
     expect(pasteBox().value).toBe('')
   })
@@ -124,13 +133,18 @@ describe('Reset everything', () => {
     untouched()
   })
 
-  it('resets once confirmed', async () => {
+  it('resets once confirmed and notifies project listeners plus router refresh', async () => {
+    const announced = vi.fn()
+    const off = onProjectsChange(announced)
     await click('Reset everything')
     await click('Yes, reset everything')
+    off()
     expect(confirmBox()).toBeNull()
     expect(exported().density).toBe(DEFAULT_PREFS.density)
     expect(exported().appearance.theme).toBe(DEFAULT_PREFS.appearance.theme)
     expect(saved).toHaveLength(1)
+    expect(announced).toHaveBeenCalledTimes(1)
+    expect(routerRefresh).toHaveBeenCalledTimes(1)
     expect(host.textContent).toContain('All settings reset to defaults.')
   })
 })

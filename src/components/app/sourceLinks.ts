@@ -16,6 +16,9 @@ export const repoCardId = (id: string | number): string => `git-repo-${id}`
 /** Sent on window when the user links or unlinks a repository here, so a badge can follow without a reload. */
 export const LINKS_CHANGED = 'gg:git-links-changed'
 
+/** Sent on window when folder sources change (e.g. removed), so GitRepos can drop deleted repos without a reload. */
+export const SOURCES_CHANGED = 'gg:sources-changed'
+
 /** The same shape the server accepts for a link (src/git linkGithubRepo). */
 const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 

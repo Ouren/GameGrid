@@ -4,6 +4,8 @@ import { Button, Group, Stack, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
 import React, { useEffect, useId, useRef, useState } from 'react'
 
+import { SOURCES_CHANGED } from './sourceLinks'
+
 export interface SourceRemovePreview {
   sourceId: number
   name: string
@@ -105,6 +107,7 @@ export function RemoveSourceButton({ sourceId, sourceName }: { sourceId: string;
     }
     setAsking(false)
     setPreview(null)
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(SOURCES_CHANGED))
     router.refresh()
   }
 

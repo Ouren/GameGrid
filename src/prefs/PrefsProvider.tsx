@@ -24,6 +24,8 @@ interface PrefsApi {
   /** Last save failed (the value is kept in memory and retried on the next change). */
   saveError: boolean
   set: <K extends PrefsSection>(section: K, value: Prefs[K] extends object ? Partial<Prefs[K]> : Prefs[K]) => void
+  /** Updates `currentProject` in memory only (no PATCH) when the server already persisted it via a project action. */
+  syncCurrentProject: (id: number | null) => void
   reset: (section: PrefsSection) => void
   replaceAll: (raw: unknown) => void
   /** Replaces the whole column-widths record (never merges, so deleting a key sticks). */
@@ -89,6 +91,13 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
     [saveQueue],
   )
 
+  const syncCurrentProject = useCallback((id: number | null) => {
+    if (latest.current.currentProject === id) return
+    const next = { ...latest.current, currentProject: id }
+    latest.current = next
+    setPrefs(next)
+  }, [])
+
   useEffect(() => {
     const el = document.documentElement
     el.dataset.density = prefs.density
@@ -153,8 +162,9 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
           }),
         )
       },
+      syncCurrentProject,
     }),
-    [prefs, profileId, saveError, commit],
+    [prefs, profileId, saveError, commit, syncCurrentProject],
   )
 
   const t = prefs.appearance.theme

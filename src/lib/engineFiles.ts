@@ -45,6 +45,8 @@ const firstSegment = (rel: string) => {
 export const ENGINE_FILE_RULES: readonly EngineFileRule[] = [
   { id: 'godot-import', engine: 'godot', why: 'Godot writes a .import record beside every imported file', test: (rel) => lastDot(baseName(rel)) === '.import' },
   { id: 'godot-uid', engine: 'godot', why: 'Godot writes a .uid sidecar that holds a resource id', test: (rel) => lastDot(baseName(rel)) === '.uid' },
+  { id: 'godot-gdignore', engine: 'godot', why: 'Godot uses .gdignore markers to skip scanning a folder', test: (rel) => baseName(rel).toLowerCase() === '.gdignore' },
+  { id: 'godot-dotfile', engine: 'godot', why: 'Godot hides dotfiles such as .editorconfig, .gitignore, .gitattributes and placeholder files', test: (rel) => { const n = baseName(rel); return n.length > 1 && n.startsWith('.') } },
   { id: 'unity-meta', engine: 'unity', why: 'Unity writes a .meta file (guid and import settings) beside every asset', test: (rel) => lastDot(baseName(rel)) === '.meta' && ['assets', 'packages'].includes(firstSegment(rel)) },
   { id: 'unity-library', engine: 'unity', why: 'Unity Library/ is the import cache', test: (rel) => firstSegment(rel) === 'library' },
   { id: 'unity-temp', engine: 'unity', why: 'Unity Temp/ is a scratch folder', test: (rel) => firstSegment(rel) === 'temp' },
