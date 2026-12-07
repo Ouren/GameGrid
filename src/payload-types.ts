@@ -511,6 +511,7 @@ export interface Version {
   files?: (number | File)[] | null;
   thumbnail?: (number | null) | File;
   description?: string | null;
+  step?: string | null;
   reviewStatus: 'pending' | 'needs-changes' | 'approved';
   customFields?:
     | {
@@ -988,6 +989,8 @@ export interface Task {
   files?: (number | File)[] | null;
   asset?: (number | null) | Asset;
   version?: (number | null) | Version;
+  step?: string | null;
+  blockedBy?: (number | Task)[] | null;
   customFields?:
     | {
         [k: string]: unknown;
@@ -1864,6 +1867,7 @@ export interface VersionsSelect<T extends boolean = true> {
   files?: T;
   thumbnail?: T;
   description?: T;
+  step?: T;
   reviewStatus?: T;
   customFields?: T;
   updatedAt?: T;
@@ -1891,6 +1895,8 @@ export interface TasksSelect<T extends boolean = true> {
   files?: T;
   asset?: T;
   version?: T;
+  step?: T;
+  blockedBy?: T;
   customFields?: T;
   updatedAt?: T;
   createdAt?: T;

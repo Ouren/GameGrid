@@ -8,6 +8,7 @@ import { ValidationError } from 'payload'
 
 import { NoteBodyError, validateNoteBody } from '../model/noteBody'
 import type { NoteNode } from '../model/noteBody'
+import { STEP_KEY_PATTERN, checkTaskBlockedByCycle } from '../model/pipeline'
 import { MILESTONE_STATES, TASK_LIMITS, isTaskPriority, isTaskStatus } from './constants'
 import { isYmd } from './dates'
 
@@ -158,6 +159,30 @@ export async function validateTask(
   if (project !== null && milestone !== null && (changedIds('milestone') || projectChanged || operation === 'create')) {
     if ((await countIn(payload, req, 'milestones', [milestone], { project: { equals: project } })) !== 1) {
       throw fail(C, 'milestone', projectChanged && !changedIds('milestone') ? "The task's milestone belongs to its old project: replace or clear it in the same change." : "The milestone must belong to the task's project.")
+    }
+  }
+
+  if (has('step')) {
+    if (data.step === '' || data.step === null) data.step = null
+    else if (typeof data.step !== 'string' || !STEP_KEY_PATTERN.test(data.step)) {
+      throw fail(C, 'step', 'Pipeline step key must be lowercase letters, numbers, "-" or "_".')
+    }
+  }
+
+  const blockedBy = idsOf(merged('blockedBy'))
+  if (has('blockedBy')) data.blockedBy = blockedBy
+  if (blockedBy.length > 20) throw fail(C, 'blockedBy', 'A task can have at most 20 dependencies.')
+  const currentTaskId = operation === 'update' ? idOf(originalDoc?.id) : null
+  if (project !== null && blockedBy.length && (changedIds('blockedBy') || projectChanged || operation === 'create')) {
+    if (currentTaskId !== null && blockedBy.includes(currentTaskId)) {
+      throw fail(C, 'blockedBy', 'A task cannot block itself.')
+    }
+    if ((await countIn(payload, req, 'tasks', blockedBy, { project: { equals: project } })) !== blockedBy.length) {
+      throw fail(C, 'blockedBy', 'Every blocking task must belong to the same project.')
+    }
+    const cycle = await checkTaskBlockedByCycle(payload, req, currentTaskId, project, blockedBy)
+    if (cycle) {
+      throw fail(C, 'blockedBy', `Circular task dependency detected (${cycle.map((id) => `#${id}`).join(' -> ')}).`)
     }
   }
   return data

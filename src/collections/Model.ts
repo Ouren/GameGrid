@@ -135,6 +135,17 @@ export const Versions: CollectionConfig = {
     { name: 'thumbnail', type: 'relationship', relationTo: 'files' },
     { name: 'description', type: 'text' },
     {
+      name: 'step',
+      type: 'text',
+      index: true,
+      validate: (v: unknown) =>
+        v === null ||
+        v === undefined ||
+        v === '' ||
+        (typeof v === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(v)) ||
+        'invalid step key',
+    },
+    {
       name: 'reviewStatus',
       type: 'select',
       options: ['pending', 'needs-changes', 'approved'],
@@ -193,6 +204,18 @@ export const Tasks: CollectionConfig = {
     { name: 'files', type: 'relationship', relationTo: 'files', hasMany: true, maxRows: TASK_LIMITS.files },
     { name: 'asset', type: 'relationship', relationTo: 'assets' },
     { name: 'version', type: 'relationship', relationTo: 'versions' },
+    {
+      name: 'step',
+      type: 'text',
+      index: true,
+      validate: (v: unknown) =>
+        v === null ||
+        v === undefined ||
+        v === '' ||
+        (typeof v === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(v)) ||
+        'invalid step key',
+    },
+    { name: 'blockedBy', type: 'relationship', relationTo: 'tasks', hasMany: true, maxRows: 20 },
     customFields,
   ],
 }

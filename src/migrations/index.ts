@@ -38,6 +38,7 @@ import * as migration_20261205_040000_project_default_tracker from './20261205_0
 import * as migration_20261205_150000_github_depth from './20261205_150000_github_depth';
 import * as migration_20261205_220000_github_comments_history from './20261205_220000_github_comments_history';
 import * as migration_20261206_120000_review_queues_annotations from './20261206_120000_review_queues_annotations';
+import * as migration_20261206_180000_pipeline_steps from './20261206_180000_pipeline_steps';
 
 export const migrations = [
   {
@@ -239,5 +240,10 @@ export const migrations = [
     up: migration_20261206_120000_review_queues_annotations.up,
     down: migration_20261206_120000_review_queues_annotations.down,
     name: '20261206_120000_review_queues_annotations'
+  },
+  {
+    up: migration_20261206_180000_pipeline_steps.up,
+    down: migration_20261206_180000_pipeline_steps.down,
+    name: '20261206_180000_pipeline_steps'
   },
 ];

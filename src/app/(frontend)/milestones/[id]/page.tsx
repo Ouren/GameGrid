@@ -1,12 +1,12 @@
 import { Group, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { getPayload } from 'payload'
 import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
 import { GameIcon } from '@/components/app/GameIcon'
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
+import { MilestoneTimeline, type TimelineTaskInput } from '@/components/app/MilestoneTimeline'
 import { Hint } from '@/components/app/PageHeader'
 import { TaskMiniList } from '@/components/app/TaskMiniList'
 import { dueText, localDay } from '@/components/app/tasksView'
@@ -14,7 +14,7 @@ import { MilestoneChoice } from '@/components/app/MilestoneChoice'
 import { TrackerMark } from '@/components/app/TrackerMark'
 import { FIELD_WORD, clashText, conflictFields, countsText, originOf, originText, remoteMilestoneUrl, stayingFields } from '@/components/app/milestoneView'
 import { MilestoneDeleteControl, MilestoneSyncControl } from '@/components/tasks/sync/MilestoneSyncActions'
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { projectMilestonesView } from '@/tasks/sync/milestones'
 import { milestoneProgress } from '@/tasks/query'
 
@@ -25,12 +25,35 @@ export const metadata = { title: 'Milestone' }
 export default async function MilestonePage({ params }: { params: Promise<{ id: string }> }) {
   const { id: raw } = await params
   if (!/^\d{1,15}$/.test(raw)) notFound()
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   const today = localDay()
   const m = await milestoneProgress(payload, Number(raw), today)
   if (!m) notFound()
+  const [remote, milestoneTasksRes] = await Promise.all([
+    projectMilestonesView(payload, m.project),
+    payload.find({
+      collection: 'tasks',
+      where: { milestone: { equals: Number(raw) } },
+      select: { ref: true, title: true, status: true, step: true, startDate: true, dueDate: true, blockedBy: true },
+      sort: ['dueDate', 'id'],
+      limit: 200,
+      pagination: false,
+      depth: 0,
+    }),
+  ])
+  const timelineTasks: TimelineTaskInput[] = milestoneTasksRes.docs.map((t) => ({
+    id: Number(t.id),
+    ref: typeof t.ref === 'number' ? t.ref : null,
+    title: String(t.title),
+    status: String(t.status ?? 'todo'),
+    step: typeof (t as { step?: unknown }).step === 'string' ? String((t as { step?: unknown }).step) : null,
+    startDate: t.startDate ?? null,
+    dueDate: t.dueDate ?? null,
+    blockedBy: Array.isArray((t as { blockedBy?: unknown }).blockedBy)
+      ? ((t as { blockedBy?: unknown[] }).blockedBy ?? []).map((b) => Number(typeof b === 'object' && b ? (b as { id: number }).id : b)).filter((n) => Number.isSafeInteger(n) && n > 0)
+      : [],
+  }))
   const closed = m.state === 'closed'
-  const remote = await projectMilestonesView(payload, m.project)
   const view = remote.milestones[m.id]
   const origin = originOf(view)
   const url = origin.kind === 'github' ? remoteMilestoneUrl(origin.repo, origin.number) : null
@@ -113,6 +136,12 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
       <Link className="gg-link" href={`/tasks?c=${encodeURIComponent(`milestone:is:${m.id}`)}`} data-testid="milestone-all-tasks">
         Show all its tasks
       </Link>
+      <section aria-labelledby="mt-h" style={{ marginTop: 16 }}>
+        <Title order={2} size="h3" id="mt-h" mb="xs">
+          Timeline
+        </Title>
+        <MilestoneTimeline milestoneDueOn={m.dueOn} today={today} tasks={timelineTasks} />
+      </section>
       <section aria-labelledby="mo-h">
         <Title order={2} size="h3" id="mo-h" mt="md" mb="xs">
           Overdue tasks
