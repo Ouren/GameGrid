@@ -22,6 +22,7 @@ import type {
   GodotSceneModelAsset,
   GodotSceneResolvedMaterial,
   GodotSceneResolvedNode,
+  GodotSceneSource,
   PreviewSource,
 } from './types'
 
@@ -359,6 +360,7 @@ export async function godotSceneSource(
     nodes,
     materials,
     missingAssets,
+    ...(isObj(rootMeta.scene3d.environment) ? { environment: rootMeta.scene3d.environment as GodotSceneSource['environment'] } : {}),
     ...(truncated ? { truncated: true } : {}),
     stats: {
       nodeCount: nodes.length,

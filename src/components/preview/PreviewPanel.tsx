@@ -25,6 +25,7 @@ const GmTilesetViewer = dynamic(() => import('./gamemaker/GmTilesetViewer').then
 const GmFontViewer = dynamic(() => import('./gamemaker/GmFontViewer').then((m) => m.GmFontViewer), { ssr: false })
 const GmPathViewer = dynamic(() => import('./gamemaker/GmPathViewer').then((m) => m.GmPathViewer), { ssr: false })
 const GmCurveViewer = dynamic(() => import('./gamemaker/GmCurveViewer').then((m) => m.GmCurveViewer), { ssr: false })
+const GmSequenceViewer = dynamic(() => import('./gamemaker/GmSequenceViewer').then((m) => m.GmSequenceViewer), { ssr: false })
 const GmRoomViewer = dynamic(() => import('./gamemaker/GmRoomViewer').then((m) => m.GmRoomViewer), { ssr: false })
 
 
@@ -118,6 +119,7 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'gm-font' && <GmFontViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-path' && <GmPathViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-curve' && <GmCurveViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'gm-sequence' && <GmSequenceViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-room' && <GmRoomViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
       </PreviewErrorBoundary>
       {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}

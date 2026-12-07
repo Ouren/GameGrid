@@ -365,6 +365,15 @@ export const godotAnalyzer: Analyzer = {
     if (spriteFrames) metadata.spriteFrames = spriteFrames
     if (mapNodes.nodes.length) metadata.mapNodes = mapNodes.nodes
     if (Object.keys(funcGodot.dirs).length) metadata.funcGodot = funcGodot.dirs
+    const unresolvedRefs = extResources
+      .filter((e) => e.fileRecordId === null)
+      .map((e) => e.path)
+      .slice(0, 16)
+    metadata.diagnostics = {
+      hasProjectRoot: up !== null,
+      unresolvedCount: extResources.filter((e) => e.fileRecordId === null).length,
+      ...(unresolvedRefs.length ? { unresolvedRefs } : {}),
+    }
     if (truncated || doc.extResources.length > MAX_LISTED || (doc.uid ?? '').length > LIMITS.storedString || (doc.resourceType ?? '').length > LIMITS.storedString) metadata.truncated = true
 
     const tags = ['godot', doc.kind === 'scene' ? 'godot-scene' : 'godot-resource']

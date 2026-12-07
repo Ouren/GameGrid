@@ -7,6 +7,7 @@
  *   background colour, background/tile/asset/instance sprites (all read strictly through FileAccess
  *   and stored only in CacheStore), with clean fallback to a representative layer sprite.
  */
+import { createHash } from 'node:crypto'
 import type { Payload } from 'payload'
 import sharp, { type OverlayOptions } from 'sharp'
 
@@ -43,9 +44,17 @@ function sha256HexOf(checksum: string | null | undefined): string | null {
 }
 
 /** Versioned CacheStore key for a GameMaker room's composited 256px WebP overview thumbnail. */
-export function roomThumbnailKeyFor(checksum: string | null | undefined): string | null {
+export function roomThumbnailHashFor(checksum: string | null | undefined, depChecksums?: readonly string[]): string | null {
   const hex = sha256HexOf(checksum)
-  return hex ? `thumbnails/gm-room-${ROOM_THUMB_VERSION}-${hex}-${ROOM_THUMB_SIZE}.webp` : null
+  if (!hex) return null
+  const deps = (depChecksums ?? []).filter(Boolean).sort()
+  if (deps.length === 0) return hex
+  return createHash('sha256').update(hex).update('\0').update(deps.join('\0')).digest('hex')
+}
+
+export function roomThumbnailKeyFor(checksum: string | null | undefined, depChecksums?: readonly string[]): string | null {
+  const hash = roomThumbnailHashFor(checksum, depChecksums)
+  return hash ? `thumbnails/gm-room-${ROOM_THUMB_VERSION}-${hash}-${ROOM_THUMB_SIZE}.webp` : null
 }
 
 function delegatedThumbnailKeyFor(checksum: string | null | undefined): string | null {
@@ -458,56 +467,18 @@ export async function renderGameMakerRoomThumbnail(opts: {
   meta?: Record<string, unknown> | null
 }): Promise<{ bytes: Uint8Array; etag: string } | null> {
   const { payload, access, cache, doc } = opts
-  const cacheKey = roomThumbnailKeyFor(doc.checksum)
-  if (!cacheKey || !doc.checksum) return null
-  const etag = `"${doc.checksum}-gm-room-${ROOM_THUMB_VERSION}-${ROOM_THUMB_SIZE}"`
+  if (!doc.checksum || !sha256HexOf(doc.checksum)) return null
 
   const gmMeta = opts.meta !== undefined ? opts.meta : await gmMetaOf(payload, doc.id)
   if (!gmMeta || gmMeta.resourceType !== 'room') return null
   if (hasInvalidRoomMetaDims(gmMeta)) return null
 
-  const cached = await cache.get(cacheKey)
-  if (cached) return { bytes: cached, etag }
+  const initialDims = computeRoomThumbDimensions(finiteNum(gmMeta.width) ?? 0, finiteNum(gmMeta.height) ?? 0)
 
-  let room: ReturnType<typeof decodeRoomForRender>
-  try {
-    const rawBytes = await access.readBytes(doc.id, MAX_ROOM_YY_BYTES)
-    room = decodeRoomForRender(new TextDecoder('utf-8').decode(rawBytes))
-  } catch {
-    return null
-  }
-
-  const dims = computeRoomThumbDimensions(room.width, room.height)
-  if (!dims) return null
-
-  const visibleLayers = room.layers.filter((l) => l.visible).slice(0, MAX_ROOM_LAYERS_RENDER)
-  if (visibleLayers.length === 0) return null
-
-  // Collect sanitized paths actually referenced by visible layers.
-  const wantedSprites = new Set<string>()
-  const wantedTilesets = new Set<string>()
-  const wantedObjects = new Set<string>()
-  for (const layer of visibleLayers) {
-    if (layer.kind === 'Background' && isSafeRoomRefPath(layer.spritePath)) wantedSprites.add(layer.spritePath)
-    else if (layer.kind === 'Tile' && isSafeRoomRefPath(layer.tilesetPath) && layer.data.length > 0) wantedTilesets.add(layer.tilesetPath)
-    else if (layer.kind === 'Asset') {
-      for (const a of layer.assets) {
-        if (isSafeRoomRefPath(a.spritePath)) wantedSprites.add(a.spritePath)
-        if (wantedSprites.size >= MAX_ROOM_SPRITES * 2) break
-      }
-    } else if (layer.kind === 'Instance') {
-      for (const inst of layer.instances) {
-        if (isSafeRoomRefPath(inst.objectPath)) wantedObjects.add(inst.objectPath)
-        if (wantedObjects.size >= MAX_ROOM_OBJECTS_RESOLVE) break
-      }
-    }
-  }
-
-  // Resolve room references strictly through indexed file-references (never direct filesystem paths).
-  const roomRefs =
-    wantedSprites.size || wantedTilesets.size || wantedObjects.size
-      ? await resolvedRefsOf(payload, [String(doc.id)], ['background', 'asset-sprite', 'tileset', 'instance'], MAX_ROOM_REFS)
-      : []
+  // Resolve room -> sprite/tileset/object references strictly through indexed DB tables BEFORE reading any
+  // files from disk so a cached room overview performs zero FileAccess reads while invalidating immediately
+  // whenever any referenced sprite PNG checksum changes.
+  const roomRefs = await resolvedRefsOf(payload, [String(doc.id)], ['background', 'asset-sprite', 'tileset', 'instance'], MAX_ROOM_REFS)
 
   const spriteFileIds = new Map<string, string>() // projectRel -> sprite .yy fileRecordId
   const tilesetFileIds = new Map<string, string>()
@@ -516,11 +487,11 @@ export async function renderGameMakerRoomThumbnail(opts: {
     if (!r.targetFileId) continue
     const rel = toProjectRelPath(doc.relPath, r.targetPath)
     if (!isSafeRoomRefPath(rel)) continue
-    if ((r.kind === 'background' || r.kind === 'asset-sprite') && wantedSprites.has(rel) && spriteFileIds.size < MAX_ROOM_SPRITES) {
+    if ((r.kind === 'background' || r.kind === 'asset-sprite') && spriteFileIds.size < MAX_ROOM_SPRITES) {
       spriteFileIds.set(rel, r.targetFileId)
-    } else if (r.kind === 'tileset' && wantedTilesets.has(rel) && tilesetFileIds.size < MAX_ROOM_TILE_LAYERS) {
+    } else if (r.kind === 'tileset' && tilesetFileIds.size < MAX_ROOM_TILE_LAYERS) {
       tilesetFileIds.set(rel, r.targetFileId)
-    } else if (r.kind === 'instance' && wantedObjects.has(rel) && objectFileIds.size < MAX_ROOM_OBJECTS_RESOLVE) {
+    } else if (r.kind === 'instance' && objectFileIds.size < MAX_ROOM_OBJECTS_RESOLVE) {
       objectFileIds.set(rel, r.targetFileId)
     }
   }
@@ -569,11 +540,47 @@ export async function renderGameMakerRoomThumbnail(opts: {
     }
   }
 
+  // Resolve frame FileDocs upfront so sprite PNG checksum changes invalidate cached room posters before decoding bytes.
+  const sprMeta = spriteFileIds.size > 0 ? await gmMetaMany(payload, [...new Set(spriteFileIds.values())].slice(0, MAX_ROOM_SPRITES)) : new Map<string, Record<string, unknown>>()
+  const frameDocById = new Map<string, FileDoc | null>()
+  const depChecksums: string[] = []
+  for (const sid of new Set(spriteFileIds.values())) {
+    const sm = sprMeta.get(sid)
+    if (!sm || sm.resourceType !== 'sprite') continue
+    const frameId = firstFrameIdFromSpriteMeta(sm)
+    if (frameId === null) continue
+    const fKey = String(frameId)
+    if (frameDocById.has(fKey)) continue
+    const imgDoc = await access.get(frameId).catch(() => null)
+    frameDocById.set(fKey, imgDoc)
+    if (imgDoc?.checksum) depChecksums.push(imgDoc.checksum)
+  }
+
+  const compositeHash = roomThumbnailHashFor(doc.checksum, depChecksums)
+  const cacheKey = roomThumbnailKeyFor(doc.checksum, depChecksums)
+  if (!compositeHash || !cacheKey) return null
+  const etag = `"sha256:${compositeHash}-gm-room-${ROOM_THUMB_VERSION}-${ROOM_THUMB_SIZE}"`
+
+  const cached = await cache.get(cacheKey)
+  if (cached) return { bytes: cached, etag }
+
+  let room: ReturnType<typeof decodeRoomForRender>
+  try {
+    const rawBytes = await access.readBytes(doc.id, MAX_ROOM_YY_BYTES)
+    room = decodeRoomForRender(new TextDecoder('utf-8').decode(rawBytes))
+  } catch {
+    return null
+  }
+
+  const dims = initialDims ?? computeRoomThumbDimensions(room.width, room.height)
+  if (!dims) return null
+
+  const visibleLayers = room.layers.filter((l) => l.visible).slice(0, MAX_ROOM_LAYERS_RENDER)
+  if (visibleLayers.length === 0) return null
+
   // Batch-load sprite metadata and read bounded, non-code image files via FileAccess.
   const loadedSprites = new Map<string, LoadedSprite>()
   if (spriteFileIds.size > 0) {
-    const uniqueSpriteIds = [...new Set(spriteFileIds.values())].slice(0, MAX_ROOM_SPRITES)
-    const sprMeta = await gmMetaMany(payload, uniqueSpriteIds)
     const loadedByFrameId = new Map<string, { bytes: Buffer; width: number; height: number } | null>()
 
     for (const [key, sid] of spriteFileIds) {
@@ -586,7 +593,7 @@ export async function renderGameMakerRoomThumbnail(opts: {
       if (decoded === undefined) {
         decoded = null
         try {
-          const imgDoc = await access.get(frameId)
+          const imgDoc = frameDocById.get(fKey)
           if (imgDoc && imgDoc.status === 'present' && imgDoc.class !== 'code' && IMAGE_EXTS.has(extOf(imgDoc))) {
             const raw = await access.readBytes(imgDoc.id, MAX_ROOM_SPRITE_BYTES)
             const buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)

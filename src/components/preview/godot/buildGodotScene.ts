@@ -22,10 +22,12 @@ import { buildGodotPbrMaterial } from './buildGodotMaterial'
 export interface BuiltGodotScene {
   scene: THREE.Group
   content: THREE.Group
+  nodeObjects: THREE.Object3D[]
   radius: number
   empty: boolean
   sceneLights: THREE.Light[]
   setSceneLightsEnabled: (on: boolean) => void
+  setNodeVisible: (index: number, visible: boolean) => void
   setWireframe: (on: boolean) => void
   dispose: () => void
 }
@@ -99,6 +101,18 @@ export function makeGodotPrimitiveGeometry(prim: GodotPrimitiveMesh): THREE.Buff
       shape.closePath()
       g = new THREE.ExtrudeGeometry(shape, { depth: sz, bevelEnabled: false })
       g.translate(0, 0, -sz / 2)
+      g.computeVertexNormals()
+      break
+    }
+    case 'polygon': {
+      const shape = new THREE.Shape()
+      prim.points.forEach(([x, y], idx) => {
+        if (idx === 0) shape.moveTo(x, y)
+        else shape.lineTo(x, y)
+      })
+      shape.closePath()
+      g = new THREE.ExtrudeGeometry(shape, { depth: prim.depth, bevelEnabled: false })
+      g.translate(0, 0, -prim.depth / 2)
       g.computeVertexNormals()
       break
     }
@@ -312,11 +326,16 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
     return {
       scene,
       content,
+      nodeObjects: objects,
       radius,
       empty: !hasGeometry(content),
       sceneLights,
       setSceneLightsEnabled: (on: boolean) => {
         for (const l of sceneLights) l.visible = on
+      },
+      setNodeVisible: (index: number, visible: boolean) => {
+        const obj = objects[index]
+        if (obj) obj.visible = visible
       },
       setWireframe: (on: boolean) => {
         content.traverse((o) => {

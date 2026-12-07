@@ -79,6 +79,12 @@ export interface GmTilesetAnimation {
   frames: number[]
 }
 
+export interface GmSequenceTrackInfo {
+  name: string
+  trackType: string
+  keyframes: number
+}
+
 export interface GmFontGlyph {
   ch: number
   x: number
@@ -264,6 +270,7 @@ export type GmResource =
       yorigin?: number
       trackCount: number
       trackKinds: Record<string, number>
+      tracks?: GmSequenceTrackInfo[]
       refs: GmRef[]
       folder?: string
     }
@@ -651,9 +658,15 @@ function refKindFromPath(path: string): GmRefKind | null {
 }
 
 /** Walks sequence tracks iteratively, counting track kinds and extracting asset references. */
-function inspectSequenceTracks(root: unknown[]): { trackCount: number; trackKinds: Record<string, number>; refs: GmRef[] } {
+function inspectSequenceTracks(root: unknown[]): {
+  trackCount: number
+  trackKinds: Record<string, number>
+  tracks: GmSequenceTrackInfo[]
+  refs: GmRef[]
+} {
   let trackCount = 0
   const kinds: Record<string, number> = Object.create(null) as Record<string, number>
+  const tracks: GmSequenceTrackInfo[] = []
   const refs = new Map<string, GmRef>()
   const stack: unknown[][] = [root]
   while (stack.length && trackCount < MAX_SEQUENCE_TRACKS) {
@@ -665,6 +678,11 @@ function inspectSequenceTracks(root: unknown[]): { trackCount: number; trackKind
       const key = /^[A-Za-z0-9_]{1,40}$/.test(kind) ? kind : 'Other'
       kinds[key] = (kinds[key] ?? 0) + 1
       const kfs = isObj(t.keyframes) && Array.isArray(t.keyframes.Keyframes) ? t.keyframes.Keyframes : null
+      tracks.push({
+        name: nameOf(t) ?? `track_${trackCount}`,
+        trackType: key,
+        keyframes: kfs ? kfs.length : 0,
+      })
       if (kfs) {
         for (const kf of kfs.slice(0, 512)) {
           if (!isObj(kf) || !isObj(kf.Channels)) continue
@@ -680,7 +698,7 @@ function inspectSequenceTracks(root: unknown[]): { trackCount: number; trackKind
       if (Array.isArray(t.tracks)) stack.push(t.tracks)
     }
   }
-  return { trackCount, trackKinds: { ...kinds }, refs: [...refs.values()] }
+  return { trackCount, trackKinds: { ...kinds }, tracks, refs: [...refs.values()] }
 }
 
 /** Recursively collects config names from `.yyp` `configs` tree. */
@@ -1020,12 +1038,13 @@ export function describeYy(root: unknown, ext: string): GmResource {
     }
     case 'GMSequence': {
       const s = parseWith(SequenceS, root, 'sequence')
-      const { trackCount, trackKinds, refs } = inspectSequenceTracks(s.tracks ?? [])
+      const { trackCount, trackKinds, tracks, refs } = inspectSequenceTracks(s.tracks ?? [])
       const out: Extract<GmResource, { type: 'sequence' }> = {
         type: 'sequence',
         name,
         trackCount,
         trackKinds,
+        ...(tracks.length ? { tracks } : {}),
         refs,
       }
       if (s.length !== undefined) out.length = s.length

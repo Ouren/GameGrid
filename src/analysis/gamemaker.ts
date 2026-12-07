@@ -341,6 +341,7 @@ export const gamemakerAnalyzer: Analyzer = {
         if (res.playbackSpeedType !== undefined) metadata.playbackSpeedType = typeof res.playbackSpeedType === 'string' ? cap(res.playbackSpeedType) : res.playbackSpeedType
         metadata.trackCount = res.trackCount
         metadata.trackKinds = Object.fromEntries(Object.entries(res.trackKinds).slice(0, LIMITS.storedKeys))
+        if (res.tracks?.length) metadata.tracks = res.tracks.map((t) => ({ name: capText(t.name), trackType: capText(t.trackType), keyframes: t.keyframes }))
         refsOf(res.refs)
         tags.push('gm-sequence')
         break

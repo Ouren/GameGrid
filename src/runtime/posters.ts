@@ -28,11 +28,12 @@ export const POSTER_MAX_BYTES: Record<string, number> = {
   ply: 128 * MB,
   dae: 128 * MB,
   tres: 32 * MB,
+  tscn: 32 * MB,
   material: 32 * MB,
   gdshader: 256 * 1024,
 }
-const GODOT_POSTER_EXTS = new Set(['tres', 'material', 'gdshader'])
-const DEP_REF_KINDS = new Set(['texture', 'shader', 'include', 'material', 'uses'])
+const GODOT_POSTER_EXTS = new Set(['tres', 'tscn', 'material', 'gdshader'])
+const DEP_REF_KINDS = new Set(['texture', 'shader', 'include', 'material', 'uses', 'instances', 'inherits'])
 const PAGE = 100
 const MAX_PAGES = 10 // up to 1000 newest candidates per call, however big the library is
 export const MAX_LIMIT = 20
@@ -170,6 +171,9 @@ async function isGodotCandidatePosterable(payload: Payload, f: Candidate): Promi
   const data = row.data as Record<string, unknown>
   if (ext === 'gdshader') {
     return data.compatibility === 'full' || data.compatibility === 'partial'
+  }
+  if (ext === 'tscn') {
+    return Boolean(data.scene3d && typeof data.scene3d === 'object')
   }
   const mat = data.material as Record<string, unknown> | undefined
   if (!mat || typeof mat !== 'object') return false

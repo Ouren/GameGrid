@@ -373,10 +373,68 @@ function toProjectRelPath(roomRelPath: string | undefined, targetPath: string): 
   return idx >= 0 ? norm.slice(idx === 0 ? 0 : idx + 1) : norm
 }
 
-async function roomPreview(payload: Payload, file: GmFileRow, meta: Record<string, unknown>, inCompare?: boolean): Promise<PreviewSource> {
-  if (inCompare) return none('GameMaker rooms are not shown in compare')
-  const width = finite(meta.width)
-  const height = finite(meta.height)
+function sequencePreview(file: GmFileRow, meta: Record<string, unknown>): PreviewSource {
+  const tracks = Array.isArray(meta.tracks)
+    ? meta.tracks
+        .filter(isObj)
+        .map((t) => ({
+          name: typeof t.name === 'string' && t.name ? t.name : 'track',
+          trackType: typeof t.trackType === 'string' && t.trackType ? t.trackType : 'Unknown',
+          keyframes: finite(t.keyframes) ?? 0,
+        }))
+    : []
+  return {
+    kind: 'gm-sequence',
+    name: typeof meta.name === 'string' && meta.name ? meta.name : file.name,
+    length: finite(meta.length) ?? 60,
+    playback: finite(meta.playback) ?? 1,
+    playbackSpeed: finite(meta.playbackSpeed) ?? 30,
+    ...(typeof meta.playbackSpeedType === 'number' || typeof meta.playbackSpeedType === 'string' ? { playbackSpeedType: meta.playbackSpeedType } : {}),
+    ...(finite(meta.xorigin) !== undefined ? { xorigin: finite(meta.xorigin) } : {}),
+    ...(finite(meta.yorigin) !== undefined ? { yorigin: finite(meta.yorigin) } : {}),
+    trackCount: finite(meta.trackCount) ?? tracks.length,
+    trackKinds: isObj(meta.trackKinds)
+      ? Object.fromEntries(
+          Object.entries(meta.trackKinds).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1])),
+        )
+      : {},
+    tracks,
+  }
+}
+
+async function resolveParentRoomChain(
+  payload: Payload,
+  startId: Id,
+): Promise<{ parentIds: string[]; fallbackWidth?: number; fallbackHeight?: number }> {
+  const visited = new Set<string>([String(startId)])
+  const childFirst: string[] = []
+  let cur = String(startId)
+  let fallbackWidth: number | undefined
+  let fallbackHeight: number | undefined
+  for (let hop = 0; hop < MAX_PARENT_HOPS; hop++) {
+    const refs = await resolvedRefsOf(payload, [cur], ['parent-room'])
+    const parentId = refs.find((r) => r.targetFileId)?.targetFileId
+    if (!parentId || visited.has(parentId)) break
+    visited.add(parentId)
+    childFirst.push(parentId)
+    if (fallbackWidth === undefined || fallbackHeight === undefined) {
+      const pMeta = await getMetadata(payload, parentId, 'gamemaker')
+      const pw = finite(pMeta?.width)
+      const ph = finite(pMeta?.height)
+      if (fallbackWidth === undefined && pw && pw > 0) fallbackWidth = pw
+      if (fallbackHeight === undefined && ph && ph > 0) fallbackHeight = ph
+    }
+    cur = parentId
+  }
+  return { parentIds: childFirst.reverse(), fallbackWidth, fallbackHeight }
+}
+
+async function roomPreview(payload: Payload, file: GmFileRow, meta: Record<string, unknown>): Promise<PreviewSource> {
+  const chain = typeof meta.parentRoomPath === 'string' && meta.parentRoomPath
+    ? await resolveParentRoomChain(payload, file.id)
+    : { parentIds: [] }
+  const width = finite(meta.width) ?? chain.fallbackWidth
+  const height = finite(meta.height) ?? chain.fallbackHeight
   if (!width || !height || width <= 0 || height <= 0) return none('GameMaker rooms without readable dimensions cannot be previewed')
 
   const check = deadline(ROOM_DEADLINE_MS)
@@ -400,24 +458,33 @@ async function roomPreview(payload: Payload, file: GmFileRow, meta: Record<strin
   }
 
   try {
-    // 1. Direct references emitted by the room analyzer.
-    const roomRefs = (await runBounded(resolvedRefsOf(payload, [String(file.id)], ['background', 'tileset', 'asset-sprite', 'instance', 'path']))) ?? []
+    // 1. Direct and inherited parentRoom references emitted by the room analyzer.
+    const roomSourceIds = [...chain.parentIds, String(file.id)]
+    const allRefs = (await runBounded(resolvedRefsOf(payload, roomSourceIds, ['background', 'tileset', 'asset-sprite', 'instance', 'path']))) ?? []
+    const refsBySource = new Map<string, RefRow[]>()
+    for (const r of allRefs) {
+      const list = refsBySource.get(r.sourceFileId)
+      if (list) list.push(r)
+      else refsBySource.set(r.sourceFileId, [r])
+    }
 
     const spriteFileIds = new Map<string, string>() // projectRel -> fileRecordId
     const tilesetFileIds = new Map<string, string>()
     const objectFileIds = new Map<string, string>()
     const pathFileIds = new Map<string, string>()
 
-    for (const r of roomRefs) {
-      const rel = toProjectRelPath(file.relPath, r.targetPath)
-      if (!r.targetFileId) {
-        if (r.kind === 'background' || r.kind === 'asset-sprite') missingSprites.add(rel)
-        continue
+    for (const srcId of roomSourceIds) {
+      for (const r of refsBySource.get(srcId) ?? []) {
+        const rel = toProjectRelPath(file.relPath, r.targetPath)
+        if (!r.targetFileId) {
+          if (r.kind === 'background' || r.kind === 'asset-sprite') missingSprites.add(rel)
+          continue
+        }
+        if ((r.kind === 'background' || r.kind === 'asset-sprite') && spriteFileIds.size < ROOM_MAX_ASSETS) spriteFileIds.set(rel, r.targetFileId)
+        else if (r.kind === 'tileset' && tilesetFileIds.size < 64) tilesetFileIds.set(rel, r.targetFileId)
+        else if (r.kind === 'instance' && objectFileIds.size < ROOM_MAX_ASSETS) objectFileIds.set(rel, r.targetFileId)
+        else if (r.kind === 'path' && pathFileIds.size < 64) pathFileIds.set(rel, r.targetFileId)
       }
-      if ((r.kind === 'background' || r.kind === 'asset-sprite') && spriteFileIds.size < ROOM_MAX_ASSETS) spriteFileIds.set(rel, r.targetFileId)
-      else if (r.kind === 'tileset' && tilesetFileIds.size < 64) tilesetFileIds.set(rel, r.targetFileId)
-      else if (r.kind === 'instance' && objectFileIds.size < ROOM_MAX_ASSETS) objectFileIds.set(rel, r.targetFileId)
-      else if (r.kind === 'path' && pathFileIds.size < 64) pathFileIds.set(rel, r.targetFileId)
     }
 
     // 2. Resolve tilesets -> their metadata & sprite refs; objects -> their metadata & sprite/parent refs; paths -> metadata.
@@ -551,6 +618,7 @@ async function roomPreview(payload: Payload, file: GmFileRow, meta: Record<strin
     fileRecordId: file.id,
     width,
     height,
+    ...(chain.parentIds.length ? { parentUrls: chain.parentIds.map(rawUrl) } : {}),
     sprites: { ...sprites },
     tilesets: { ...tilesets },
     objects: { ...objects },
@@ -560,7 +628,7 @@ async function roomPreview(payload: Payload, file: GmFileRow, meta: Record<strin
   }
 }
 
-export async function gamemakerPreviewSource(payload: Payload, file: GmFileRow, opts: { inCompare?: boolean } = {}): Promise<PreviewSource> {
+export async function gamemakerPreviewSource(payload: Payload, file: GmFileRow, _opts: { inCompare?: boolean } = {}): Promise<PreviewSource> {
   const meta = await getMetadata(payload, file.id, 'gamemaker')
   if (!meta) return none('not analyzed yet')
   switch (meta.resourceType) {
@@ -578,8 +646,10 @@ export async function gamemakerPreviewSource(payload: Payload, file: GmFileRow, 
       return pathPreview(file, meta)
     case 'animcurve':
       return curvePreview(file, meta)
+    case 'sequence':
+      return sequencePreview(file, meta)
     case 'room':
-      return roomPreview(payload, file, meta, opts.inCompare)
+      return roomPreview(payload, file, meta)
     default:
       return none('no preview for this GameMaker resource')
   }

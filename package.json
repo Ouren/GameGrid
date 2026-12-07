@@ -45,6 +45,7 @@
     "@libsql/core": "0.14.0",
     "@mantine/core": "^9.8.2",
     "@mantine/hooks": "^9.8.2",
+    "@mantine/spotlight": "^9.8.2",
     "@payloadcms/db-sqlite": "3.94.1",
     "@payloadcms/next": "3.94.1",
     "@payloadcms/ui": "3.94.1",

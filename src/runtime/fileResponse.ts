@@ -162,6 +162,45 @@ export const thumbnailKeyFor = (checksum: string): string | null => {
   return m ? `thumbnails/${m[1]}-256.webp` : null
 }
 
+/** Delegates a Godot SpriteFrames `.tres` thumbnail to the first resolved frame image's cached 256px WebP. */
+export async function resolveGodotSpriteFramesThumbnail(
+  payload: Payload,
+  access: FileAccess,
+  cache: NonNullable<ReturnType<typeof sharedCache>>,
+  doc: FileDoc,
+): Promise<{ bytes: Uint8Array; etag: string } | null> {
+  const res = await payload.find({
+    collection: 'file-metadata',
+    where: { and: [{ fileRecordId: { equals: String(doc.id) } }, { analyzer: { equals: 'godot' } }] },
+    select: { data: true, error: true },
+    limit: 1,
+    pagination: false,
+    depth: 0,
+    overrideAccess: true,
+  })
+  const row = res.docs[0] as { data?: unknown; error?: string | null } | undefined
+  if (!row || row.error || !row.data || typeof row.data !== 'object') return null
+  const data = row.data as Record<string, unknown>
+  if (!Array.isArray(data.spriteFrames) || data.spriteFrames.length === 0) return null
+  for (const anim of data.spriteFrames) {
+    if (!anim || typeof anim !== 'object') continue
+    const frames = (anim as { frames?: unknown }).frames
+    if (!Array.isArray(frames)) continue
+    for (const frame of frames) {
+      if (!frame || typeof frame !== 'object') continue
+      const fid = (frame as { fileRecordId?: unknown }).fileRecordId
+      if (typeof fid !== 'string' && typeof fid !== 'number') continue
+      const target = await access.get(fid).catch(() => null)
+      if (!target || target.status !== 'present' || target.class === 'code' || !target.checksum) continue
+      const tKey = thumbnailKeyFor(target.checksum)
+      if (!tKey) continue
+      const bytes = await cache.get(tKey)
+      if (bytes) return { bytes, etag: `"${target.checksum}-256"` }
+    }
+  }
+  return null
+}
+
 /** GET /files/:id/thumbnail: the cached WebP, or 404. For GameMaker .yy assets, serves cached room overviews or delegates to the underlying sprite/atlas image's cached thumbnail. */
 export async function handleThumbnail(payload: Payload, rawId: string, req: Request): Promise<Response> {
   const id = parseId(rawId)
@@ -177,11 +216,18 @@ export async function handleThumbnail(payload: Payload, rawId: string, req: Requ
     let etag = doc.checksum ? `"${doc.checksum}-256"` : null
     let bytes = key ? await cache.get(key) : null
 
-    if (!bytes && (doc.ext ?? '').replace(/^\./, '').toLowerCase() === 'yy') {
+    const ext = (doc.ext ?? '').replace(/^\./, '').toLowerCase()
+    if (!bytes && ext === 'yy') {
       const gm = await resolveGameMakerThumbnail(payload, access, cache, doc).catch(() => null)
       if (gm) {
         bytes = gm.bytes
         etag = gm.etag
+      }
+    } else if (!bytes && ext === 'tres') {
+      const sf = await resolveGodotSpriteFramesThumbnail(payload, access, cache, doc).catch(() => null)
+      if (sf) {
+        bytes = sf.bytes
+        etag = sf.etag
       }
     }
 

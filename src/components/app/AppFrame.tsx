@@ -1,9 +1,12 @@
 'use client'
 
-import { Text, Title } from '@mantine/core'
+import { Button, Kbd, Text, Title } from '@mantine/core'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import React from 'react'
+
+const CommandPalette = dynamic(() => import('./CommandPalette').then((m) => m.CommandPalette), { ssr: false })
 
 import { type GameIconName } from './GameIcon'
 import { Mark, Wordmark } from './Logo'
@@ -61,6 +64,24 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   const pathname = usePathname() ?? '/'
   const { prefs } = usePrefs()
   const debugOn = debugForced || prefs.diagnostics.debugLogging
+  const [paletteLoaded, setPaletteLoaded] = React.useState(false)
+  const [paletteOpen, setPaletteOpen] = React.useState(false)
+  const openPalette = React.useCallback(() => {
+    setPaletteLoaded(true)
+    setPaletteOpen(true)
+  }, [])
+  React.useEffect(() => {
+    if (pathname.startsWith('/posters/')) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteLoaded(true)
+        setPaletteOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pathname])
   useUserActivity()
   // Not in the hidden poster window: it must not resume work the app window has paused.
   useShellPauseGuard(!pathname.startsWith('/posters/'))
@@ -76,9 +97,21 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
 
   const nav = (
     <nav aria-label="Main" style={{ display: 'flex', flexDirection: 'column', flex: '1 0 auto' }}>
-      <Title order={3} mb="md">
+      <Title order={3} mb="sm">
         <Wordmark />
       </Title>
+      <Button
+        variant="default"
+        size="xs"
+        fullWidth
+        justify="space-between"
+        mb="sm"
+        data-testid="palette-trigger"
+        onClick={openPalette}
+        rightSection={<Kbd size="xs">Ctrl+K</Kbd>}
+      >
+        Jump to…
+      </Button>
       {link(OVERVIEW)}
       {GROUPS.map((g) => (
         <div key={g.id} className="gg-navgroup" role="group" aria-labelledby={'gg-nav-' + g.id}>
@@ -114,6 +147,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
           <ProfileGate>{children}</ProfileGate>
         </main>
       </SplitPane>
+      {paletteLoaded ? <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /> : null}
     </div>
   )
 }

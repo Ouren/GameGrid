@@ -25,15 +25,53 @@ const activeBtnStyle = (active: boolean): React.CSSProperties =>
 /** Interactive tileset preview: renders the tileset sprite with a toggleable tile grid and hover cell readout. */
 export function GmTilesetViewer({ source, onRendered }: { source: TilesetSource; onRendered: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const animCanvasRef = useRef<HTMLCanvasElement>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showGrid, setShowGrid] = useState(true)
   const [zoom, setZoom] = useState(2)
   const [hover, setHover] = useState<{ index: number; col: number; row: number } | null>(null)
+  const [selectedAnim, setSelectedAnim] = useState(0)
+  const [animPlaying, setAnimPlaying] = useState(true)
+  const [animStep, setAnimStep] = useState(0)
+
+  const anims = source.animations ?? []
+  const activeAnim = anims[selectedAnim] ?? anims[0] ?? null
+  const activeTileIndex = activeAnim?.frames.length ? activeAnim.frames[animStep % activeAnim.frames.length] ?? null : null
 
   const stepX = source.tileWidth + source.hsep
   const stepY = source.tileHeight + source.vsep
+
+  useEffect(() => {
+    if (!loaded || !activeAnim || !activeAnim.frames.length || !animPlaying) return
+    const fps = Math.max(1, Math.min(60, source.animationSpeed || 15))
+    const timer = window.setInterval(() => {
+      setAnimStep((s) => (s + 1) % activeAnim.frames.length)
+    }, Math.max(16, Math.round(1000 / fps)))
+    return () => window.clearInterval(timer)
+  }, [loaded, activeAnim, animPlaying, source.animationSpeed])
+
+  useEffect(() => {
+    const animCanvas = animCanvasRef.current
+    const img = imgRef.current
+    if (!loaded || !animCanvas || !img || activeTileIndex === null || stepX <= 0 || stepY <= 0) return
+    const cols = Math.max(1, Math.floor((img.naturalWidth - source.xoff + source.hsep) / stepX))
+    const col = activeTileIndex % cols
+    const row = Math.floor(activeTileIndex / cols)
+    const sx = source.xoff + col * stepX
+    const sy = source.yoff + row * stepY
+    const scale = Math.max(2, Math.min(4, Math.floor(64 / Math.max(1, Math.max(source.tileWidth, source.tileHeight)))))
+    animCanvas.width = Math.max(1, source.tileWidth * scale)
+    animCanvas.height = Math.max(1, source.tileHeight * scale)
+    const ctx = animCanvas.getContext('2d')
+    if (!ctx) return
+    ctx.imageSmoothingEnabled = false
+    ctx.clearRect(0, 0, animCanvas.width, animCanvas.height)
+    if (sx >= 0 && sy >= 0 && sx + source.tileWidth <= img.naturalWidth && sy + source.tileHeight <= img.naturalHeight) {
+      ctx.drawImage(img, sx, sy, source.tileWidth, source.tileHeight, 0, 0, animCanvas.width, animCanvas.height)
+    }
+  }, [loaded, activeTileIndex, stepX, stepY, source.xoff, source.yoff, source.hsep, source.tileWidth, source.tileHeight])
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current
@@ -63,6 +101,15 @@ export function GmTilesetViewer({ source, onRendered }: { source: TilesetSource;
           ctx.strokeRect(x, y, source.tileWidth * zoom, source.tileHeight * zoom)
         }
       }
+      if (activeTileIndex !== null && cols > 0) {
+        const ac = activeTileIndex % cols
+        const ar = Math.floor(activeTileIndex / cols)
+        const ax = (source.xoff + ac * stepX) * zoom
+        const ay = (source.yoff + ar * stepY) * zoom
+        ctx.strokeStyle = '#ffd60a'
+        ctx.lineWidth = 2
+        ctx.strokeRect(ax, ay, source.tileWidth * zoom, source.tileHeight * zoom)
+      }
       if (hover) {
         const hx = (source.xoff + hover.col * stepX) * zoom
         const hy = (source.yoff + hover.row * stepY) * zoom
@@ -71,7 +118,7 @@ export function GmTilesetViewer({ source, onRendered }: { source: TilesetSource;
         ctx.strokeRect(hx, hy, source.tileWidth * zoom, source.tileHeight * zoom)
       }
     }
-  }, [zoom, showGrid, hover, source.tileWidth, source.tileHeight, source.xoff, source.yoff, source.hsep, source.vsep, stepX, stepY])
+  }, [zoom, showGrid, hover, activeTileIndex, source.tileWidth, source.tileHeight, source.xoff, source.yoff, source.hsep, source.vsep, stepX, stepY])
 
   useEffect(() => {
     let live = true
@@ -149,6 +196,41 @@ export function GmTilesetViewer({ source, onRendered }: { source: TilesetSource;
           <span style={{ color: 'var(--mantine-color-dimmed)' }}>Hover a tile to inspect its index</span>
         )}
       </div>
+      {anims.length > 0 && activeAnim ? (
+        <div
+          data-testid="gm-tileset-animations"
+          style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--mantine-color-default-border, #333)', fontSize: 13 }}
+        >
+          <canvas
+            ref={animCanvasRef}
+            aria-label={`Animated tileset preview ${activeAnim.name}`}
+            className="gg-checker"
+            style={{ imageRendering: 'pixelated', borderRadius: 4, border: '1px solid var(--mantine-color-default-border, #444)' }}
+          />
+          <label>
+            Animation{' '}
+            <select
+              value={selectedAnim}
+              onChange={(e) => {
+                setSelectedAnim(Number(e.target.value))
+                setAnimStep(0)
+              }}
+            >
+              {anims.map((a, idx) => (
+                <option key={a.name} value={idx}>
+                  {a.name} ({a.frames.length} frames)
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={() => setAnimPlaying((p) => !p)}>
+            {animPlaying ? 'Pause' : 'Play'}
+          </button>
+          <span style={{ color: 'var(--mantine-color-dimmed)' }}>
+            Tile #{activeTileIndex ?? 0} · {source.animationSpeed || 15} fps
+          </span>
+        </div>
+      ) : null}
     </div>
   )
 }

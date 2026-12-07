@@ -5,7 +5,7 @@ import type {
   GodotSkyMaterialData,
   ProceduralTextureDef,
 } from '@/engine/godot/material'
-import type { GodotNodeTransform, GodotPrimitiveMesh, GodotSceneLight } from '@/engine/godot/scene3d'
+import type { GodotNodeTransform, GodotPrimitiveMesh, GodotSceneEnvironment, GodotSceneLight } from '@/engine/godot/scene3d'
 import type { AudioFacts } from './audio'
 
 /** Most files the palette list holds (GET /quake/palette), beside a saved choice from past it. */
@@ -100,6 +100,7 @@ export interface GodotSceneSource {
   nodes: GodotSceneResolvedNode[]
   materials: Record<string, GodotSceneResolvedMaterial>
   missingAssets: { path: string; reason: string }[]
+  environment?: GodotSceneEnvironment
   truncated?: boolean
   stats: {
     nodeCount: number
@@ -187,12 +188,26 @@ export type PreviewSource =
       fileRecordId: string | number
       width: number
       height: number
+      parentUrls?: string[]
       sprites: Record<string, { url: string; width?: number; height?: number; xorigin?: number; yorigin?: number }>
       tilesets: Record<string, { spritePath: string; tileWidth: number; tileHeight: number; xoff: number; yoff: number; hsep: number; vsep: number; outColumns?: number }>
       objects: Record<string, { name: string; spritePath: string | null; visible?: boolean; fileId: string | number }>
       paths: Record<string, { closed: boolean; kind: number; precision: number; points: { x: number; y: number; speed: number }[] }>
       missingSprites: string[]
       incomplete?: boolean
+    }
+  | {
+      kind: 'gm-sequence'
+      name: string
+      length: number
+      playback: number
+      playbackSpeed: number
+      playbackSpeedType?: number | string
+      xorigin?: number
+      yorigin?: number
+      trackCount: number
+      trackKinds: Record<string, number>
+      tracks: { name: string; trackType: string; keyframes: number }[]
     }
   | { kind: 'image'; url: string }
   | { kind: 'video'; url: string; fps?: number; width?: number; height?: number; durationS?: number }

@@ -20,6 +20,7 @@ import {
   renderGameMakerRoomThumbnail,
   resolveGameMakerThumbnail,
   resolveGameMakerThumbnailTarget,
+  roomThumbnailHashFor,
   roomThumbnailKeyFor,
   sanitizeRoomBgColor,
 } from '@/runtime/gmThumbnail'
@@ -311,9 +312,10 @@ describe('renderGameMakerRoomThumbnail & resolveGameMakerThumbnail', () => {
       ],
     )
 
+    const expectedHash = roomThumbnailHashFor(roomDoc.checksum, [checksumOf('2'), checksumOf('3'), checksumOf('4')])
     const first = await renderGameMakerRoomThumbnail({ payload, access, cache, doc: roomDoc })
     expect(first).not.toBeNull()
-    expect(first!.etag).toBe(`"${roomDoc.checksum}-gm-room-v1-256"`)
+    expect(first!.etag).toBe(`"sha256:${expectedHash}-gm-room-v1-256"`)
 
     const imgMeta = await sharp(first!.bytes).metadata()
     expect(imgMeta.format).toBe('webp')
@@ -345,7 +347,7 @@ describe('renderGameMakerRoomThumbnail & resolveGameMakerThumbnail', () => {
 
     // Verify cache hit on second call does NOT re-read files via FileAccess.
     const callsAfterFirst = readBytesSpy.mock.calls.length
-    expect(await cache.has(roomThumbnailKeyFor(roomDoc.checksum)!)).toBe(true)
+    expect(await cache.has(roomThumbnailKeyFor(roomDoc.checksum, [checksumOf('2'), checksumOf('3'), checksumOf('4')])!)).toBe(true)
     const second = await renderGameMakerRoomThumbnail({ payload, access, cache, doc: roomDoc })
     expect(second).not.toBeNull()
     expect(readBytesSpy.mock.calls.length).toBe(callsAfterFirst)

@@ -49,7 +49,12 @@ export const godotSidecarAnalyzer: Analyzer = {
 
     const record = parseImportRecord(text)
     if (record === null) return notApplicable()
-    const metadata: Record<string, unknown> = { kind: 'import', importer: record.importer }
+    const metadata: Record<string, unknown> = {
+      kind: 'import',
+      importer: record.importer,
+      ...(up === null && record.sourceFile === undefined ? { missingProjectRoot: true } : {}),
+      ...(!record.sourceFile ? { missingSourceFile: true } : {}),
+    }
     if (record.type !== undefined) metadata.type = record.type
     if (record.uid !== undefined) metadata.uid = record.uid
     if (record.sourceFile !== undefined) metadata.sourceFile = record.sourceFile

@@ -142,6 +142,7 @@ const NUMERIC_CTORS: ReadonlySet<string> = new Set([
   'Quaternion',
   'PackedFloat32Array',
   'PackedColorArray',
+  'PackedVector2Array',
 ])
 
 const MAX_CTOR_NUMS = 64
@@ -169,6 +170,7 @@ const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
   'GradientTexture2D',
   'FastNoiseLite',
   'NoiseTexture2D',
+  'Environment',
 ])
 
 const SCENE_NODE_PROPS: ReadonlySet<string> = new Set([
@@ -179,6 +181,7 @@ const SCENE_NODE_PROPS: ReadonlySet<string> = new Set([
   'quaternion',
   'visible',
   'mesh',
+  'material',
   'material_override',
   'surface_material_override/0',
   'material/0',
@@ -188,6 +191,15 @@ const SCENE_NODE_PROPS: ReadonlySet<string> = new Set([
   'spot_range',
   'spot_angle',
   'shadow_enabled',
+  'size',
+  'radius',
+  'height',
+  'cone',
+  'inner_radius',
+  'outer_radius',
+  'polygon',
+  'depth',
+  'environment',
 ])
 
 const CODE_TYPES = new Set(['GDScript', 'Shader', 'ShaderInclude', 'CSharpScript'])

@@ -118,15 +118,34 @@ export function GmRoomViewer({
     const abort = new AbortController()
     renderedOnceRef.current = false
 
+    const decodeOne = async (url: string): Promise<DecodedGmRoom> => {
+      const bytes = await fetchCapped(url, LIMITS.textBytes, abort.signal)
+      if (typeof Worker !== 'undefined') return runGmRoomWorker(bytes, { signal: abort.signal })
+      return decodeRoomForRender(new TextDecoder('utf-8').decode(bytes))
+    }
+
     const decodePromise = (async () => {
-      const bytes = await fetchCapped(source.url, LIMITS.textBytes, abort.signal)
-      let decoded: DecodedGmRoom
-      if (typeof Worker !== 'undefined') {
-        decoded = await runGmRoomWorker(bytes, { signal: abort.signal })
-      } else {
-        decoded = decodeRoomForRender(new TextDecoder('utf-8').decode(bytes))
-      }
+      const parentList = source.parentUrls ?? []
+      const [childRoom, ...parentRooms] = await Promise.all([
+        decodeOne(source.url),
+        ...parentList.map((u) => decodeOne(u).catch(() => null)),
+      ])
       if (abort.signal.aborted) return
+      let mergedLayers = childRoom.layers
+      const validParents = parentRooms.filter((p): p is DecodedGmRoom => p !== null)
+      if (validParents.length > 0) {
+        const byName = new Map(childRoom.layers.map((l) => [l.name, l]))
+        const inherited: DecodedRoomLayer[] = []
+        let nextSyntheticId = -1
+        for (const pr of validParents) {
+          for (const pl of pr.layers) {
+            if (byName.has(pl.name)) continue
+            inherited.push({ ...pl, id: nextSyntheticId-- })
+          }
+        }
+        mergedLayers = [...childRoom.layers, ...inherited].sort((a, b) => b.depth - a.depth)
+      }
+      const decoded: DecodedGmRoom = { ...childRoom, layers: mergedLayers }
       const initialVis: Record<number, boolean> = {}
       for (const l of decoded.layers) initialVis[l.id] = l.visible
       setLayerVis(initialVis)

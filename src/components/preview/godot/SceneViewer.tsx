@@ -5,6 +5,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 
+import type { GodotSceneEnvironment } from '@/engine/godot/scene3d'
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import { fromRelativeCamera, toRelativeCamera, type CameraState, type SyncBus } from '@/preview/sync'
 import type { GodotSceneSource } from '@/preview/types'
@@ -98,6 +99,8 @@ function applySceneViewMode(scene: THREE.Scene, built: BuiltGodotScene, mode: Vi
 
 function SceneStage({
   built,
+  environment,
+  nodeHidden,
   prefs,
   sceneLightsOn,
   resetTick,
@@ -105,6 +108,8 @@ function SceneStage({
   sync,
 }: {
   built: BuiltGodotScene
+  environment?: GodotSceneEnvironment
+  nodeHidden: Record<number, boolean>
   prefs: ViewportPrefs
   sceneLightsOn: boolean
   resetTick: number
@@ -130,6 +135,13 @@ function SceneStage({
     built.setSceneLightsEnabled(sceneLightsOn)
     redraw()
   }, [built, sceneLightsOn, redraw])
+
+  useEffect(() => {
+    Object.entries(nodeHidden).forEach(([k, hidden]) => {
+      built.setNodeVisible(Number(k), !hidden)
+    })
+    redraw()
+  }, [built, nodeHidden, redraw])
 
   useEffect(() => {
     applyRenderSettings(gl, camera as THREE.PerspectiveCamera, prefs)
@@ -181,10 +193,15 @@ function SceneStage({
 
   const lift = Math.max(built.radius * 0.001, 0.002)
 
+  const envAmbientHex = environment?.ambientColor
+    ? `#${environment.ambientColor.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`
+    : '#ffffff'
+  const envAmbientEnergy = environment?.ambientEnergy ?? 0.25
+
   return (
     <>
       <primitive object={built.scene} />
-      {sceneLightsOn ? <ambientLight intensity={0.25} /> : <Lighting prefs={prefs} radius={built.radius} />}
+      {sceneLightsOn ? <ambientLight color={envAmbientHex} intensity={envAmbientEnergy} /> : <Lighting prefs={prefs} radius={built.radius} />}
       {prefs.grid && <gridHelper args={[built.radius * 8, 16, '#777777', '#444444']} position-y={lift} />}
       {prefs.axes && <axesHelper args={[built.radius * 1.2]} position-y={lift * 2} />}
       <OrbitControls
@@ -220,6 +237,27 @@ export function SceneViewer({
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
+  const [outlinerOpen, setOutlinerOpen] = useState(false)
+  const [selectedNode, setSelectedNode] = useState<number | null>(null)
+  const [hiddenNodes, setHiddenNodes] = useState<Record<number, boolean>>(() => {
+    const out: Record<number, boolean> = {}
+    source.nodes.forEach((n, idx) => {
+      if (n.visible === false) out[idx] = true
+    })
+    return out
+  })
+
+  const nodeDepths = source.nodes.map((_, idx) => {
+    let d = 0
+    let p = source.nodes[idx]?.parent ?? -1
+    const guard = new Set<number>()
+    while (p >= 0 && p < source.nodes.length && !guard.has(p)) {
+      guard.add(p)
+      d++
+      p = source.nodes[p]!.parent
+    }
+    return d
+  })
 
   const [base, setBase] = useState(() => viewport ?? defaultViewport())
   const [seen, setSeen] = useState(viewport)
@@ -264,6 +302,11 @@ export function SceneViewer({
   if (stats.subSceneCount > 0) parts.push(`${stats.subSceneCount} instanced ${stats.subSceneCount === 1 ? 'scene' : 'scenes'}`)
   if (stats.lightCount > 0) parts.push(`${stats.lightCount} ${stats.lightCount === 1 ? 'light' : 'lights'}`)
 
+  const envBgCss =
+    sceneLightsOn && source.environment?.backgroundColor
+      ? `#${source.environment.backgroundColor.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`
+      : backgroundCss(prefs.background)
+
   return (
     <div data-viewport-preset={prefs.lighting.preset} data-view-mode={prefs.viewMode} data-testid="godot-scene-viewer">
       {built?.empty ? (
@@ -271,7 +314,7 @@ export function SceneViewer({
           This Godot 3D scene has no 3D geometry to preview (nodes, lights, or cameras only, or its mesh files could not be loaded).
         </p>
       ) : (
-        <div className="gg-vp" style={{ background: backgroundCss(prefs.background) }}>
+        <div className="gg-vp" style={{ background: envBgCss }}>
           {contextLost ? (
             <div role="alert" className="gg-vp-lost">
               Preview paused: the graphics context was lost.{' '}
@@ -302,6 +345,8 @@ export function SceneViewer({
               {built && (
                 <SceneStage
                   built={built}
+                  environment={source.environment}
+                  nodeHidden={hiddenNodes}
                   prefs={prefs}
                   sceneLightsOn={sceneLightsOn}
                   resetTick={resetTick}
@@ -312,28 +357,109 @@ export function SceneViewer({
             </Canvas>
           )}
           <ViewportControls prefs={prefs} onChange={change} onResetView={() => setResetTick((t) => t + 1)} />
-          {(built ? built.sceneLights.length > 0 : stats.lightCount > 0) && (
-            <div role="group" aria-label="Scene lighting" className="gg-vp-bar gg-vp-bottom">
-              <button
-                type="button"
-                aria-pressed={!sceneLightsOn}
-                data-testid="studio-lights-toggle"
-                className="gg-vp-btn"
-                onClick={() => setSceneLightsOn(false)}
-              >
-                Studio lights
-              </button>
-              <button
-                type="button"
-                aria-pressed={sceneLightsOn}
-                data-testid="scene-lights-toggle"
-                className="gg-vp-btn"
-                onClick={() => setSceneLightsOn(true)}
-              >
-                Scene lights
-              </button>
-            </div>
-          )}
+          <div role="group" aria-label="Scene lighting and outliner" className="gg-vp-bar gg-vp-bottom">
+            <button
+              type="button"
+              aria-pressed={outlinerOpen}
+              data-testid="godot-outliner-toggle"
+              className="gg-vp-btn"
+              onClick={() => setOutlinerOpen((v) => !v)}
+            >
+              Tree ({source.nodes.length})
+            </button>
+            {(built ? built.sceneLights.length > 0 : stats.lightCount > 0) || Boolean(source.environment) ? (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={!sceneLightsOn}
+                  data-testid="studio-lights-toggle"
+                  className="gg-vp-btn"
+                  onClick={() => setSceneLightsOn(false)}
+                >
+                  Studio lights
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={sceneLightsOn}
+                  data-testid="scene-lights-toggle"
+                  className="gg-vp-btn"
+                  onClick={() => setSceneLightsOn(true)}
+                >
+                  Scene lights
+                </button>
+              </>
+            ) : null}
+          </div>
+          {outlinerOpen ? (
+            <aside
+              data-testid="godot-scene-outliner"
+              aria-label="Godot scene tree outliner"
+              style={{
+                position: 'absolute',
+                top: 8,
+                left: 8,
+                maxHeight: 'calc(100% - 56px)',
+                width: 240,
+                overflowY: 'auto',
+                background: 'rgba(18, 20, 24, 0.88)',
+                color: '#eef1f6',
+                borderRadius: 6,
+                padding: '6px 8px',
+                fontSize: 12,
+                zIndex: 5,
+                border: '1px solid rgba(255,255,255,0.14)',
+              }}
+            >
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>Scene tree</div>
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {source.nodes.map((node, idx) => {
+                  const isHidden = hiddenNodes[idx] === true
+                  const depth = nodeDepths[idx] ?? 0
+                  return (
+                    <li
+                      key={`${idx}-${node.name}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '2px 4px',
+                        paddingLeft: 4 + Math.min(depth, 6) * 10,
+                        borderRadius: 4,
+                        background: selectedNode === idx ? 'rgba(90, 150, 255, 0.25)' : 'transparent',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Toggle ${node.name} visibility`}
+                        checked={!isHidden}
+                        onChange={(e) => {
+                          const vis = e.target.checked
+                          setHiddenNodes((prev) => ({ ...prev, [idx]: !vis }))
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedNode((cur) => (cur === idx ? null : idx))}
+                        style={{
+                          all: 'unset',
+                          cursor: 'pointer',
+                          flex: '1 1 auto',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          opacity: isHidden ? 0.5 : 1,
+                        }}
+                        title={`${node.name}${node.type ? ` (${node.type})` : ''}`}
+                      >
+                        {node.name}
+                        {node.type ? <span style={{ opacity: 0.65 }}> · {node.type}</span> : null}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </aside>
+          ) : null}
         </div>
       )}
       <div style={{ marginTop: 6, fontSize: 12, color: 'var(--mantine-color-dimmed)' }}>

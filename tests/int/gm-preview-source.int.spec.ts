@@ -178,7 +178,7 @@ describe('GameMaker enhanced preview sources', () => {
     expect(await getPreviewSource(p, 28)).toMatchObject({ kind: 'gm-curve', curveFunction: 1 })
   })
 
-  it('builds a gm-room preview source with sprites, tilesets, objects, and paths; disables in compare', async () => {
+  it('builds a gm-room preview source with sprites, tilesets, objects, and paths, including in compare mode', async () => {
     const p = fake(
       [
         f(30, 'g/rooms/rm_1/rm_1.yy'),
@@ -225,6 +225,6 @@ describe('GameMaker enhanced preview sources', () => {
       paths: {},
       missingSprites: ['sprites/s_missing/s_missing.yy'],
     })
-    expect(await getPreviewSource(p, 30, { inCompare: true })).toMatchObject({ kind: 'none', reason: expect.stringContaining('compare') })
+    expect(await getPreviewSource(p, 30, { inCompare: true })).toMatchObject({ kind: 'gm-room', width: 640, height: 360 })
   })
 })

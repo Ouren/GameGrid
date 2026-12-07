@@ -255,6 +255,20 @@ function godotDataFacts(d: Raw): GodotFacts | null {
   if (d.truncated === true) warnings.push('Some long lists or text were shortened.')
   const rejected = count(d.rejectedReferences)
   if (rejected) warnings.push(`${num(rejected)} ${rejected === 1 ? 'reference was' : 'references were'} not kept: the name has hidden or unsafe characters.`)
+  if (isRaw(d.diagnostics)) {
+    if (d.diagnostics.hasProjectRoot === false) {
+      warnings.push('No project.godot found above this file; res:// references cannot be resolved.')
+    }
+    const unres = count(d.diagnostics.unresolvedCount)
+    if (unres && unres > 0) {
+      const sample = Array.isArray(d.diagnostics.unresolvedRefs)
+        ? d.diagnostics.unresolvedRefs.map(text).filter((s): s is string => s !== null).slice(0, 4)
+        : []
+      warnings.push(
+        `${num(unres)} unresolved external ${unres === 1 ? 'reference' : 'references'}${sample.length ? `: ${sample.join(', ')}` : '.'}`,
+      )
+    }
+  }
   return {
     title: scene ? 'Godot scene' : mat ? 'Godot material' : 'Godot resource',
     rows,
@@ -312,12 +326,16 @@ function godotShaderFacts(d: Raw): GodotFacts | null {
 function sidecarFacts(d: Raw): GodotFacts | null {
   if (d.kind !== 'import') return null
   const rows: GodotFactRow[] = []
+  const warnings: string[] = []
   for (const [label, key] of [['Importer', 'importer'], ['Type', 'type'], ['Godot uid', 'uid'], ['Source', 'sourceFile']] as const) {
     const v = text(d[key])
     if (v) rows.push({ label, value: v })
   }
+  if (d.hasProjectRoot === false || d.missingProjectRoot === true) warnings.push('No project.godot found above this .import sidecar.')
+  if (d.missingSourceFile === true) warnings.push('Import record has no source_file entry.')
+  if (d.truncated === true) warnings.push('Some long text was shortened.')
   if (!rows.length) return null
-  return { title: 'Godot import record', rows, nodeTypes: [], warnings: d.truncated === true ? ['Some long text was shortened.'] : [] }
+  return { title: 'Godot import record', rows, nodeTypes: [], warnings }
 }
 
 /** The card for one analyzer's stored result, or null to show it as data. */

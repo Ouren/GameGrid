@@ -4,6 +4,7 @@ import React from 'react'
 
 import { HealthSummary } from '@/components/app/HealthSummary'
 import { MyTasksCard } from '@/components/app/MyTasksCard'
+import { OverviewActionPanels } from '@/components/app/OverviewActionPanels'
 import { OverviewRefresh } from '@/components/app/OverviewRefresh'
 import { auditSignature, auditsMayChange, scanSignature } from '@/components/app/overviewSignature'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
@@ -56,7 +57,7 @@ export default async function OverviewPage() {
   })
   const client = (payload.db as unknown as { client?: { execute?: (sql: string) => Promise<{ rows: Record<string, unknown>[] }> } }).client
   const engineFilesPromise = !showEngine && sources.docs.length > 0 ? import('@/model/engineFiles') : null
-  const [classifier, fileCountRes, mine, engineFilesMod] = await Promise.all([
+  const [classifier, fileCountRes, mine, engineFilesMod, hasAnyVersions, hasAnyPlaylists] = await Promise.all([
     engineFilesPromise ? engineFilesPromise.then((m) => m.loadEngineClassifier(payload)) : Promise.resolve(null),
     client?.execute && sources.docs.length > 0
       ? client.execute(`SELECT source_id, class, COUNT(*) AS n FROM files WHERE status = 'present' GROUP BY source_id, class`)
@@ -74,6 +75,8 @@ export default async function OverviewPage() {
         ).catch(() => null)
       : Promise.resolve(null),
     engineFilesPromise ?? Promise.resolve(null),
+    client?.execute ? client.execute('SELECT 1 FROM versions LIMIT 1').then((r) => r.rows.length > 0).catch(() => true) : Promise.resolve(true),
+    client?.execute ? client.execute('SELECT 1 FROM playlists LIMIT 1').then((r) => r.rows.length > 0).catch(() => true) : Promise.resolve(true),
   ])
   // Single grouped query for present file counts per (source_id, class) instead of 3*N count queries.
   const countMap = new Map<string, number>()
@@ -82,7 +85,7 @@ export default async function OverviewPage() {
       countMap.set(`${String(row.source_id)}:${String(row.class)}`, Number(row.n ?? 0))
     }
   }
-  const [rows, audits] = await Promise.all([
+  const [rows, audits, overviewActions] = await Promise.all([
     Promise.all(
       sources.docs.map(async (s) => {
         const sid = String(s.id)
@@ -103,6 +106,11 @@ export default async function OverviewPage() {
     ),
     // The summary never stops the overview from showing.
     hasFolders ? import('@/audits/list').then((m) => m.listAudits(payload, project.id)).catch(() => []) : Promise.resolve([]),
+    hasAnyVersions || hasAnyPlaylists
+      ? import('@/model/overviewSummary')
+          .then((m) => m.loadOverviewActions(payload, project.id, { hasVersions: hasAnyVersions, hasPlaylists: hasAnyPlaylists }))
+          .catch(() => ({ needsReview: [], playlists: [] }))
+      : Promise.resolve({ needsReview: [], playlists: [] }),
   ])
   const engineHidden = rows.reduce((a, r) => a + r.hidden, 0)
   notifyFirstPageRendered()
@@ -158,6 +166,7 @@ export default async function OverviewPage() {
         </>
       )}
       {mine ? <div style={{ marginTop: 16 }}><MyTasksCard buckets={mine} /></div> : null}
+      <OverviewActionPanels data={overviewActions} hasFolders={hasFolders} />
       {rows.length && (!hasFolders || audits.length) ? <HealthSummary projectName={project.name} audits={audits} hasFolders={hasFolders} /> : null}
     </>
   )

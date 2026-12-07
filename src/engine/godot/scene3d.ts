@@ -33,6 +33,13 @@ export type GodotPrimitiveMesh =
   | { kind: 'capsule'; radius: number; height: number }
   | { kind: 'torus'; innerRadius: number; outerRadius: number }
   | { kind: 'prism'; size: [number, number, number] }
+  | { kind: 'polygon'; points: [number, number][]; depth: number }
+
+export interface GodotSceneEnvironment {
+  backgroundColor?: [number, number, number]
+  ambientColor?: [number, number, number]
+  ambientEnergy?: number
+}
 
 export interface GodotSceneLight {
   kind: 'directional' | 'omni' | 'spot'
@@ -64,6 +71,7 @@ export interface GodotSceneNode {
 export interface GodotScene3dData {
   nodes: GodotSceneNode[]
   subMaterials?: Record<string, GodotPbrMaterialData>
+  environment?: GodotSceneEnvironment
   truncated?: true
 }
 
@@ -163,6 +171,72 @@ function extractPrimitive(sub: GodotSubResource | undefined): GodotPrimitiveMesh
   }
 }
 
+function extractCsgPrimitive(type: string | undefined, props: Record<string, GodotValue> | undefined): GodotPrimitiveMesh | undefined {
+  if (!type || !props) return undefined
+  switch (type) {
+    case 'CSGBox3D':
+      return { kind: 'box', size: vec3Pos(props.size, [1, 1, 1]) }
+    case 'CSGSphere3D': {
+      const r = dim(props.radius, 0.5)
+      return { kind: 'sphere', radius: r, height: r * 2 }
+    }
+    case 'CSGCylinder3D': {
+      const r = dim(props.radius, 0.5)
+      return {
+        kind: 'cylinder',
+        topRadius: props.cone === true ? 0 : r,
+        bottomRadius: r,
+        height: dim(props.height, 2),
+      }
+    }
+    case 'CSGTorus3D': {
+      const inner = dim(props.inner_radius, 0.5)
+      const outer = Math.max(inner + 0.001, dim(props.outer_radius, 1))
+      return { kind: 'torus', innerRadius: inner, outerRadius: outer }
+    }
+    case 'CSGPolygon3D': {
+      const depth = dim(props.depth, 1)
+      const pts: [number, number][] = []
+      const rawPoly = props.polygon
+      if (isObj(rawPoly) && Array.isArray((rawPoly as { args?: unknown }).args)) {
+        const args = (rawPoly as { args: unknown[] }).args
+        if (args.every(finite) && args.length >= 6) {
+          for (let i = 0; i + 1 < args.length && pts.length < 32; i += 2) {
+            pts.push([clamp(args[i]!, -1000, 1000), clamp(args[i + 1]!, -1000, 1000)])
+          }
+        } else {
+          for (const item of args.slice(0, 32)) {
+            const v = ctorArgs(item as GodotValue, 'Vector2')
+            if (v && v.length >= 2) pts.push([clamp(v[0]!, -1000, 1000), clamp(v[1]!, -1000, 1000)])
+          }
+        }
+      }
+      if (pts.length >= 3) return { kind: 'polygon', points: pts, depth }
+      return { kind: 'prism', size: [1, 1, depth] }
+    }
+    default:
+      return undefined
+  }
+}
+
+function extractEnvironment(sub: GodotSubResource | undefined): GodotSceneEnvironment | undefined {
+  if (!sub || sub.type !== 'Environment') return undefined
+  const p = sub.props ?? {}
+  const out: GodotSceneEnvironment = {}
+  const bg = ctorArgs(p.background_color, 'Color')
+  if (bg && bg.length >= 3) {
+    out.backgroundColor = [clamp(bg[0]!, 0, 1), clamp(bg[1]!, 0, 1), clamp(bg[2]!, 0, 1)]
+  }
+  const amb = ctorArgs(p.ambient_light_color, 'Color')
+  if (amb && amb.length >= 3) {
+    out.ambientColor = [clamp(amb[0]!, 0, 1), clamp(amb[1]!, 0, 1), clamp(amb[2]!, 0, 1)]
+  }
+  if (finite(p.ambient_light_energy)) {
+    out.ambientEnergy = clamp(p.ambient_light_energy, 0, 8)
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function extractLight(type: string | undefined, props: Record<string, GodotValue> | undefined): GodotSceneLight | undefined {
   if (type !== 'DirectionalLight3D' && type !== 'OmniLight3D' && type !== 'SpotLight3D') return undefined
   const p = props ?? {}
@@ -202,6 +276,7 @@ function resolveMaterialRef(
     nodeProps?.material_override,
     nodeProps?.['surface_material_override/0'],
     nodeProps?.['material/0'],
+    nodeProps?.material,
     meshSub?.props?.material,
   ]
   for (const cand of candidates) {
@@ -254,6 +329,7 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
   const rawParents: number[] = []
   const pathToRawIdx = new Map<string, number>()
   const extracted: (GodotSceneNode & { renderable: boolean; hasGeometry: boolean })[] = []
+  let environment: GodotSceneEnvironment | undefined
 
   for (let i = 0; i < doc.nodes.length; i++) {
     const n = doc.nodes[i]!
@@ -318,6 +394,18 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
         nodeOut.renderable = true
         nodeOut.hasGeometry = true
       }
+    } else {
+      const csg = extractCsgPrimitive(n.type, n.props)
+      if (csg) {
+        nodeOut.primitive = csg
+        nodeOut.renderable = true
+        nodeOut.hasGeometry = true
+      }
+    }
+
+    if (!environment && n.type === 'WorldEnvironment') {
+      const envRef = refOf(n.props?.environment)
+      if (envRef?.ref === 'sub') environment = extractEnvironment(subById.get(envRef.id))
     }
 
     const matRef = resolveMaterialRef(n.props, meshSub, extById, subById)
@@ -398,6 +486,7 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
   return {
     nodes,
     ...(Object.keys(subMaterials).length > 0 ? { subMaterials } : {}),
+    ...(environment ? { environment } : {}),
     ...(truncated ? { truncated: true } : {}),
   }
 }

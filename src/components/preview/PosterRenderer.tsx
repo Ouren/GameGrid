@@ -15,6 +15,7 @@ import {
 import { defaultViewport } from '@/preview/viewport'
 
 import { buildGodotMaterialScene, type BuiltGodotMaterial } from './godot/buildGodotMaterial'
+import { buildGodotScene, type BuiltGodotScene } from './godot/buildGodotScene'
 import { buildGodotShaderScene, type BuiltGodotShader } from './godot/buildGodotShader'
 import { disposeObject, fitCamera, loadModel } from './loadModel'
 
@@ -42,6 +43,7 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
     let renderer: THREE.WebGLRenderer | null = null
     let loadedScene: THREE.Object3D | null = null
     let builtMat: BuiltGodotMaterial | null = null
+    let builtScene: BuiltGodotScene | null = null
     let builtShader: BuiltGodotShader | null = null
     const fail = (why: string) => {
       setReason(why)
@@ -105,6 +107,20 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
             camera.lookAt(0, 0, -1)
           }
           scene.add(builtMat.scene)
+        } else if (source.kind === 'godot-scene') {
+          builtScene = await buildGodotScene(source, abort.signal)
+          if (abort.signal.aborted) throw new Error('timeout')
+          if (builtScene.empty) throw new Error('no geometry')
+          pmrem = new THREE.PMREMGenerator(renderer)
+          room = new RoomEnvironment()
+          envTarget = pmrem.fromScene(room, 0.04)
+          scene.environment = envTarget.texture
+          const r = builtScene.radius || 1
+          const key = new THREE.DirectionalLight('#ffffff', 0.85)
+          key.position.set(4 * r, 3.5 * r, 4 * r)
+          scene.add(key, new THREE.AmbientLight('#ffffff', 0.2), builtScene.scene)
+          fitCamera(camera, builtScene.scene, null)
+          camera.lookAt(0, r * 0.5, 0)
         } else {
           const res = await buildGodotShaderScene(source, abort.signal, 'sphere')
           if (abort.signal.aborted) throw new Error('timeout')
@@ -147,6 +163,7 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
       abort.abort()
       if (loadedScene) disposeObject(loadedScene)
       builtMat?.dispose()
+      builtScene?.dispose()
       builtShader?.dispose()
       if (renderer) {
         renderer.dispose()
