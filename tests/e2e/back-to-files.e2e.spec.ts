@@ -22,10 +22,11 @@ let base: string
 
 const search = () => page.getByTestId('files-filter-q')
 const rows = () => page.getByTestId('file-row')
+const filesCount = () => page.getByTestId('sidebar-main').getByTestId('files-count')
 
 async function openFiles(query = '') {
   await page.goto(`${base}/files${query}`)
-  await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+  await expect(filesCount()).toBeVisible({ timeout: 60_000 })
 }
 
 test.beforeAll(async () => {
@@ -82,9 +83,9 @@ test('the sidebar’s Files link opens the list as it was left, and Clear search
 
 test('a remembered query that no longer fits does not break the page', async () => {
   await page.goto(`${base}/files?view=a-saved-view-that-was-deleted&folder=gone`)
-  await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+  await expect(filesCount()).toBeVisible({ timeout: 60_000 })
   const cube = await fileByPath(page, base, REL.cube)
   await page.goto(`${base}/files/${cube.id}`)
   await page.getByTestId('back-link').click()
-  await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+  await expect(filesCount()).toBeVisible({ timeout: 60_000 })
 })
