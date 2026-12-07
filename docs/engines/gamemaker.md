@@ -69,7 +69,7 @@ Frame ids and `FrameId` references inside `images[]` and `compositeImage` are `{
 - `parent` (IDE folder) and `parentRoom` (room inheritance) are references, not containment.
 
 **Object** (`objects/<name>/<name>.yy`)
-- `spriteId` and `maskSpriteId`: either `null` or `{ name, path }`. `null` is common.
+- `spriteId` and `spriteMaskId`: either `null` or `{ name, path }`. `null` is common.
 - `parentObjectId`: same shape or `null`.
 - `eventList[]`: each `{ eventType, eventNum, collisionObjectId }` (+ `resourceType: "GMEvent"`). Event count = array length. Do not map `eventType` to a `.gml` file path in v1 unless the owner wants it; the mapping rules are fiddly.
 - `visible`, `solid`, `persistent`, `physicsObject`: simple booleans, optional.

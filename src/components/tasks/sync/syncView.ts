@@ -148,7 +148,7 @@ const HELD_WHY: Record<HeldWhy, string> = {
   'no-option': 'GitHub’s field has no option for this value',
   'not-yet': 'GameGrid will send this once Issue Fields are switched on',
   'does-not-round-trip': 'it has formatting GameGrid would lose: edit it on GitHub',
-  cut: 'it is too long to send from here: edit it on GitHub',
+  cut: 'it is too long, not read in full, or has line breaks or hidden characters',
   'not-read-yet': 'GitHub has not been read in full yet',
 }
 
@@ -165,6 +165,11 @@ export function localNoteText(label: string, note: HeldWhy | undefined, fieldTyp
   if (note === 'only-here') return 'Only in GameGrid: the repository has no such milestone.'
   if (note === 'not-read') return 'Not sent yet: GitHub’s values for this field have not been read.'
   if (note === 'not-yet') return 'Not sent yet: GameGrid will send this once Issue Fields are switched on.'
+  if (note === 'cut') {
+    return label === 'Description'
+      ? 'Not sent: this description is too long or was not read in full — edit it on GitHub.'
+      : 'Not sent: this value is over 256 characters, has line breaks, or has hidden characters.'
+  }
   return `Not sent: ${HELD_WHY[note]}.`
 }
 
@@ -207,7 +212,13 @@ export function missingFieldsText(keys: readonly FieldKey[], unread = false): st
 /** "Not sent: Milestone (only in GameGrid: …)": what a send left out, and why. */
 export function heldText(held: readonly { field: HybridField; why: HeldWhy }[]): string | null {
   if (!held.length) return null
-  return `Not sent: ${held.map((h) => `${FIELD_LABEL[h.field]} (${HELD_WHY[h.why]})`).join('; ')}.`
+  const reason = (h: { field: HybridField; why: HeldWhy }) =>
+    h.why === 'cut'
+      ? h.field === 'description'
+        ? 'too long or not read in full: edit it on GitHub'
+        : 'over 256 characters, has line breaks, or has hidden characters'
+      : HELD_WHY[h.why]
+  return `Not sent: ${held.map((h) => `${FIELD_LABEL[h.field]} (${reason(h)})`).join('; ')}.`
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`

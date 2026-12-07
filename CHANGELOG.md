@@ -4,11 +4,18 @@ All notable changes to GameGrid. Dates are release dates.
 
 ## Unreleased
 
+## 1.3.1 (2026-12-07)
+
+- **Live shell, settings & source synchronization:** Switching, renaming, creating, or deleting projects in Settings now keeps the sidebar project selector and Command Palette cache in sync without reloading; importing or resetting preferences flushes pending saves immediately; removing a folder source refreshes Git repositories live; and changing projects from a source picker respects external reverts.
+- **Godot hidden files & shader `#include` improvements:** `.gdignore` and dotfiles (`.editorconfig`, `.gitignore`, `.gitattributes`, etc.) inside Godot project folders are now hidden by default under **Show engine files** while keeping assets inside `.gdignore` folders visible; the `.gdshader`/`.gdshaderinc` live preview transpiler now supports transitive and diamond `#include` trees with implicit `#pragma once`, missing Godot 4 spatial built-ins, billboard vertex matrix updates, fragment-only guards, and `hint_depth_texture` defaults.
+- **Task search narrowing in "Match any" mode:** Typing in the **Search tasks** box now narrows matching tasks even when the filter bar is switched to **Match any**.
+- **GitHub poller safety & clearer hold wording:** Background GitHub commit polling now verifies the repository row did not change (worktree switch, unlink, or relink) before saving commits or cursors, and held-field notices now distinguish oversized/incomplete issue descriptions from custom text-field length, line-break, and hidden-character limits.
+
 ## 1.3.0 (2026-12-07)
 
 - **60%+ faster startup & lighter runtime:** Removed `@payloadcms/richtext-lexical` from the runtime while keeping `/admin` working, disabled eager entry preloading, pre-warmed the single-writer thread (`writerPrewarm`), added direct `NextNodeServer` boot and `GG_WARMUP_HOME`, deferred post-paint autostart, parallelized Electron startup with 150 ms splash deferral, added warm-DB `ensureMigrated()` fast-path, unified React `cache()` request workspace context across RSC pages and actions, and squashed all database schema history into the single idempotent `20261206_200000_v1_3_baseline` SQLite migration that initializes fresh databases and upgrades existing `1.0`, `1.1` and `1.2` databases losslessly in place (verified by `npm run bench:startup`).
 - **Actionable Overview & Command Palette (`Ctrl+K`):** Added `Action Needed`, `Ready to Approve`, and `My Assigned Tasks` panels to the Overview page (`src/model/overviewSummary.ts`) and a lazy-loaded `CommandPalette` (`@mantine/spotlight`) in the app shell searching assets, versions, tasks, review queues, milestones, and routes.
-- **Game Budgets & Level Readiness (`/readiness`):** Added per-project soft-warn triangle, material, bone, LOD, texture dimension/VRAM, audio, and video budgets (`src/model/budgets.ts`, `.gamegrid/budgets.json` team baseline with local overrides, **Game budgets** Settings card, and `budgets` audit) plus `/readiness` approval percentages, stale/missing reference checks, UE World Partition OFPA actor counts, UE `AssetRegistry.bin` spec ingestion (`src/engine/unreal/assetRegistry.ts`), and 1-click "Send unapproved to Review Queue".
+- **Game Budgets & Level Readiness (`/readiness`):** Added per-project soft-warn triangle, material, bone, LOD, texture dimension/VRAM, audio, and video budgets (`src/model/budgets.ts`, `.gamegrid/budgets.json` team baseline with local overrides, **Game budgets** Settings card, and `budgets` audit) plus `/readiness` approval percentages, stale/missing reference checks, UE World Partition OFPA actor counts, UE per-package `AssetRegistryData` spec ingestion (`src/engine/unreal/assetRegistry.ts`), and 1-click "Send unapproved to Review Queue".
 - **Review Queues (`/review`, `/review/[id]`), Spatial Pins & Vector Draw-Over:** Added screening-room review queues (`review-playlists`, saved dynamic filter queues or manual version lists) with keyboard triage (`A`/`N`/`C`/`J`/`K`), side-by-side `/versions` workspace (`Unified Filter Harness`), `perfect-freehand` SVG vector draw-over (`AnnotationOverlay`), 3D camera pose bookmarks (`camera3d`), and video/audio timecode/frame pins (`timeS`/`frame`) stored on notes and jumped to on click.
 - **Pipeline Steps, Asset Matrix & Milestone Timelines:** Added per-asset-type pipeline step templates (`projects.settings.pipeline`), warning-only `blockedBy` dependencies with cycle detection, `/assets?view=matrix` grid with roving keyboard focus and 1-click **"Generate steps"**, and `/milestones/[id]` grouped progress & SVG schedule bars (`MilestoneTimeline`).
 - **Deepened Godot & GameMaker Analysis & Previews:**
@@ -151,7 +158,7 @@ Windows only. It's tested on Windows 11; Windows 10 hasn't been tested. The inst
 - Audits for naming, portability, duplicates and oversized files, with waivers and Markdown or CSV export. Project health shows on the home page.
 
 ### Git and GitHub
-- Branches, tags and commits for each repo found in your folders, including a folder whose top level is a repo, and which commits touched which assets. `GG-123`-style references link commits to tasks.
+- Branches, tags and commits for each repo found in your folders, including a folder whose top level is a repo, and which commits touched which assets. `GG-123` and `GGT-123`-style references link commits to versions and tasks.
 - **GitHub, read-only:**
   - sign in with your own GitHub App (device flow); your token stays in the desktop app and is encrypted by Windows;
   - *Check now* checks linked repositories for new commits and reports what it found; *Sync now* refreshes linked issues;

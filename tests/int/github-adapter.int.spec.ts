@@ -362,4 +362,97 @@ describe('github poller (mocked API, fake store)', () => {
     expect((await poller.tick()).state).toBe('not-configured')
     expect(gh.requests).toHaveLength(0)
   })
+
+  it('drops stale commits and cursors if a worktree switch resets the repo row while polling', async () => {
+    const s = setup([{ ...linked, linkedRepoKey: 'worktree-a', githubEtag: '"old-etag"', githubLastSha: 'a'.repeat(40) }])
+    let release!: () => void
+    let reached!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const asked = new Promise<void>((r) => (reached = r))
+    const pages = paginatedCommits(2)
+    s.gh.on(COMMITS_ROUTE, async (req) => {
+      reached()
+      await gate
+      return pages(req)
+    })
+
+    const running = s.poller.tick()
+    await asked
+    // Simulate forgetRepo() on worktree switch while listCommits is in flight.
+    s.repos[0] = { ...s.repos[0], linkedRepoKey: 'worktree-b', githubRepo: null, githubEtag: null, githubLastSha: null }
+    release()
+    const status = await running
+
+    expect(s.commits).toHaveLength(0)
+    expect(s.repos[0].githubRepo).toBeNull()
+    expect(s.repos[0].githubEtag).toBeNull()
+    expect(s.repos[0].githubLastSha).toBeNull()
+    expect(status.lastCheck).toMatchObject({ linked: 1, checked: 0, newCommits: 0 })
+  })
+
+  it('skips stale writes if a repo is relinked or deleted while polling', async () => {
+    const s = setup([{ ...linked, linkedRepoKey: 'wt-1', githubEtag: '"e1"', githubLastSha: 'b'.repeat(40) }])
+    let release!: () => void
+    let reached!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const asked = new Promise<void>((r) => (reached = r))
+    const pages = paginatedCommits(2)
+    s.gh.on(COMMITS_ROUTE, async (req) => {
+      reached()
+      await gate
+      return pages(req)
+    })
+
+    const running = s.poller.tick()
+    await asked
+    s.repos[0] = { ...s.repos[0], githubRepo: 'example-owner/other-repo', githubEtag: '"fresh"', githubLastSha: 'c'.repeat(40) }
+    release()
+    await running
+
+    expect(s.commits).toHaveLength(0)
+    expect(s.repos[0].githubRepo).toBe('example-owner/other-repo')
+    expect(s.repos[0].githubEtag).toBe('"fresh"')
+    expect(s.repos[0].githubLastSha).toBe('c'.repeat(40))
+
+    // Also confirm deleted repo rows do not fail or leave commits behind.
+    const d = setup([linked])
+    let releaseDel!: () => void
+    let reachedDel!: () => void
+    const gateDel = new Promise<void>((r) => (releaseDel = r))
+    const askedDel = new Promise<void>((r) => (reachedDel = r))
+    d.gh.on(COMMITS_ROUTE, async (req) => {
+      reachedDel()
+      await gateDel
+      return pages(req)
+    })
+    const runDel = d.poller.tick()
+    await askedDel
+    d.repos.splice(0, 1)
+    releaseDel()
+    const delStatus = await runDel
+    expect(d.commits).toHaveLength(0)
+    expect(delStatus.lastCheck).toMatchObject({ linked: 1, checked: 0, newCommits: 0 })
+  })
+
+  it('does not stamp githubLastPollAt on 304 if the repo row changed while polling', async () => {
+    const s = setup([{ ...linked, githubEtag: '"etag-1"', githubLastSha: 'd'.repeat(40), githubLastPollAt: null }])
+    let release!: () => void
+    let reached!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const asked = new Promise<void>((r) => (reached = r))
+    s.gh.on(COMMITS_ROUTE, async () => {
+      reached()
+      await gate
+      return new Response(null, { status: 304 })
+    })
+
+    const running = s.poller.tick()
+    await asked
+    s.repos[0] = { ...s.repos[0], githubRepo: null, githubEtag: null, githubLastSha: null, githubLastPollAt: null }
+    release()
+    const status = await running
+
+    expect(s.repos[0].githubLastPollAt).toBeNull()
+    expect(status.lastCheck).toMatchObject({ linked: 1, checked: 0, newCommits: 0 })
+  })
 })

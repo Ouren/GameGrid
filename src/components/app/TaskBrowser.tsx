@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
-import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, isTaskView, readTaskFilter, updateUrlParams, writeTaskFilter } from '@/prefs/filterState'
+import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, isTaskView, readTaskFilter, taskFilterGroupSchema, updateUrlParams, writeTaskFilter } from '@/prefs/filterState'
 import type { TaskFilterClause, TaskFilterGroup, TaskView } from '@/prefs/filterState'
 import { useScopedViews } from './useScopedViews'
 
@@ -85,21 +85,36 @@ export interface TaskUrlState {
   boardBy: BoardBy
 }
 
-/** The text of the filter's search clause (the Search box in the filter row writes it), or ''. */
-export const taskSearchText = (g: TaskFilterGroup): string => g.clauses.find((c) => c.field === 'text' && c.op === 'contains')?.value ?? ''
-/** The filter with its search clause replaced by `text` (removed when blank); every other clause stays. */
-export const withTaskSearch = (g: TaskFilterGroup, text: string): TaskFilterGroup => ({
-  ...g,
-  clauses: [...g.clauses.filter((c) => !(c.field === 'text' && c.op === 'contains')), ...(text.trim() ? [{ field: 'text' as const, op: 'contains' as const, value: text.trim() }] : [])],
-})
+/** The text of the filter's search box, or ''. */
+export const taskSearchText = (g: TaskFilterGroup): string => g.search ?? ''
+/** The filter with its top-level search text replaced by `text` (removed when blank); clauses and mode stay untouched. */
+export function withTaskSearch(g: TaskFilterGroup, text: string): TaskFilterGroup {
+  const q = text.trim()
+  const { search: _prev, ...rest } = g
+  return q ? { ...rest, search: q } : rest
+}
 
 export function readTaskState(params: URLSearchParams): TaskUrlState {
   const raw = readTaskFilter(params)
   // An old link: /tasks?status=done.
   const status = oneOf(params.get('status'), TASK_STATUSES)
   if (status && !raw.clauses.length) raw.clauses.push({ field: 'status', op: 'is', value: status })
-  const q = params.get('q')?.trim()
-  const filter = q ? withTaskSearch(raw, q) : raw
+  const q = params.get('q')?.trim() ?? ''
+  let filter: TaskFilterGroup = raw
+  if (q) {
+    const parsed = taskFilterGroupSchema.safeParse({ mode: 'all', clauses: [], search: q })
+    if (parsed.success && parsed.data.search) filter = { ...raw, search: parsed.data.search }
+  } else if (raw.mode === 'all') {
+    // Legacy URLs stored Search in ?c=text:contains:...; in 'all' mode, lift it into `search` (same AND semantics).
+    const legacy = raw.clauses.find((c) => c.field === 'text' && c.op === 'contains')
+    if (legacy) {
+      filter = {
+        ...raw,
+        clauses: raw.clauses.filter((c) => c !== legacy),
+        search: legacy.value,
+      }
+    }
+  }
   const key = oneOf(params.get('sort'), TASK_SORT_KEYS) ?? 'updated'
   return {
     filter,
@@ -113,7 +128,7 @@ export function readTaskState(params: URLSearchParams): TaskUrlState {
 export function writeTaskState(s: TaskUrlState): string {
   const p = new URLSearchParams()
   const q = taskSearchText(s.filter)
-  writeTaskFilter(p, q ? withTaskSearch(s.filter, '') : s.filter)
+  writeTaskFilter(p, { mode: s.filter.mode, clauses: s.filter.clauses })
   if (q) p.set('q', q)
   if (s.layout === 'board') {
     p.set('layout', 'board')
@@ -369,6 +384,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
   }
 
   const groups = fresh && state.layout === 'list' && state.groupBy ? groupRows(state.groupBy, fresh.rows, fresh.groups, options) : null
+  const hasFilters = state.filter.clauses.length > 0 || Boolean(state.filter.search)
 
   return (
     <div data-testid="task-browser">
@@ -463,12 +479,12 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
       ) : state.layout === 'board' ? (
         <TaskBoard showProject={mine} by={state.boardBy} rows={fresh.rows} counts={fresh.groups} capped={fresh.capped} options={options} onMoved={moved} onStale={reload} />
       ) : !fresh.rows.length ? (
-        <div className={state.filter.clauses.length ? undefined : 'gg-card'} style={state.filter.clauses.length ? undefined : { textAlign: 'center', padding: '32px 10px' }}>
-          <Text size={state.filter.clauses.length ? 'sm' : 'lg'} fw={state.filter.clauses.length ? undefined : 700} data-testid="task-empty">
-            {state.filter.clauses.length ? 'No tasks match these filters.' : 'No tasks yet'}
+        <div className={hasFilters ? undefined : 'gg-card'} style={hasFilters ? undefined : { textAlign: 'center', padding: '32px 10px' }}>
+          <Text size={hasFilters ? 'sm' : 'lg'} fw={hasFilters ? undefined : 700} data-testid="task-empty">
+            {hasFilters ? 'No tasks match these filters.' : 'No tasks yet'}
           </Text>
-          <Hint>{state.filter.clauses.length ? 'Change or remove a filter to see more of this project\u2019s tasks.' : 'Type a title above and press Enter. Tasks you assign to yourself also show up in My tasks.'}</Hint>
-          {state.filter.clauses.length ? (
+          <Hint>{hasFilters ? 'Change or remove a filter to see more of this project\u2019s tasks.' : 'Type a title above and press Enter. Tasks you assign to yourself also show up in My tasks.'}</Hint>
+          {hasFilters ? (
             <Button mt="xs" variant="default" data-testid="clear-filters" onClick={() => go({ filter: { mode: 'all', clauses: [] } })}>
               Clear filters
             </Button>

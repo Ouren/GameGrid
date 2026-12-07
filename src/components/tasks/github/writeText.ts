@@ -61,6 +61,6 @@ export function cannotWriteText(why: NotSentReason): string {
 
 export const BODY_READ_ONLY: Record<'does-not-round-trip' | 'cut' | 'not-read-yet', string> = {
   'does-not-round-trip': 'This description has formatting GameGrid would lose. Edit it on GitHub.',
-  cut: 'This description is too long to edit here. Edit it on GitHub.',
+  cut: 'This description is too long or wasn’t read in full. Edit it on GitHub.',
   'not-read-yet': 'Editable once GitHub has been read in full.',
 }

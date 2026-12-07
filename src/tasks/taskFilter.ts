@@ -66,9 +66,21 @@ const clauseSchema = z
     if (c.field === 'sync' && !(TASK_SYNC_VALUES as readonly string[]).includes(c.value)) bad(`use ${TASK_SYNC_VALUES.join(', ')}`)
   })
 
+/** Validated search box text: optional top-level AND predicate so `mode: 'any'` narrows rather than widens. */
+const searchSchema = z
+  .string()
+  .min(1, 'a value is required')
+  .max(MAX_FILTER_VALUE)
+  .superRefine((v, ctx) => {
+    if (!v.trim()) ctx.addIssue({ code: 'custom', message: 'a value is required' })
+    else if (LONE_SURROGATE.test(v)) ctx.addIssue({ code: 'custom', message: 'the value is not well-formed text' })
+    else if (v.includes('\u0000')) ctx.addIssue({ code: 'custom', message: 'the value contains a NUL character' })
+  })
+
 export const taskFilterGroupSchema = z.strictObject({
   mode: z.enum(['all', 'any']),
   clauses: z.array(clauseSchema).max(MAX_FILTER_CLAUSES),
+  search: searchSchema.optional(),
 })
 
 export type TaskFilterClause = z.infer<typeof clauseSchema>
@@ -118,13 +130,16 @@ export interface TaskFacts {
 /** Whether a text "contains" value is too short to search descriptions (it searches titles only). */
 export const isTitleOnlyText = (value: string): boolean => [...value].length < TEXT_DESCRIPTION_MIN_CHARS
 
-/** True when a group has a text contains / not-contains clause that searches titles only. */
+/** True when a group has a text search or text contains / not-contains clause that searches titles only. */
 export const filterIsTitleOnly = (group: TaskFilterGroup): boolean =>
-  group.clauses.some((c) => c.field === 'text' && (c.op === 'contains' || c.op === 'not-contains') && isTitleOnlyText(c.value))
+  Boolean(
+    (group.search && isTitleOnlyText(group.search)) ||
+      group.clauses.some((c) => c.field === 'text' && (c.op === 'contains' || c.op === 'not-contains') && isTitleOnlyText(c.value)),
+  )
 
-/** True when a group has a text contains / not-contains clause: the costly kind, whose counts are capped. */
+/** True when a group has a text search or text contains / not-contains clause: the costly kind, whose counts are capped. */
 export const filterHasTextScan = (group: TaskFilterGroup): boolean =>
-  group.clauses.some((c) => c.field === 'text' && (c.op === 'contains' || c.op === 'not-contains'))
+  Boolean(group.search || group.clauses.some((c) => c.field === 'text' && (c.op === 'contains' || c.op === 'not-contains')))
 
 /** True when a group has a tracker sync-state clause (evaluated via `assess` over linked/pending candidates). */
 export const filterHasSyncClause = (group: TaskFilterGroup): boolean => group.clauses.some((c) => c.field === 'sync')
@@ -182,10 +197,14 @@ export function taskWhen(t: Pick<TaskFacts, 'dueDate' | 'status'>, today: string
 
 /** The reference evaluator: whether a task matches a parsed filter group. An empty group matches everything. */
 export function matchesTask(group: TaskFilterGroup, t: TaskFacts, ctx: TaskFilterContext): boolean {
-  if (!group.clauses.length) return true
-  const results = group.clauses.map((c) => {
-    const p = positive(c, t, ctx)
-    return c.op === 'is-not' || c.op === 'not-contains' ? !p : p
-  })
-  return group.mode === 'all' ? results.every(Boolean) : results.some(Boolean)
+  if (group.clauses.length) {
+    const results = group.clauses.map((c) => {
+      const p = positive(c, t, ctx)
+      return c.op === 'is-not' || c.op === 'not-contains' ? !p : p
+    })
+    const ok = group.mode === 'all' ? results.every(Boolean) : results.some(Boolean)
+    if (!ok) return false
+  }
+  if (group.search) return positive({ field: 'text', op: 'contains', value: group.search }, t, ctx)
+  return true
 }
