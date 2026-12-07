@@ -175,6 +175,68 @@ void fragment() {
     if (!r.ok) return
     expect(r.warnings.some((w) => w.includes('cyclic'))).toBe(true)
   })
+
+  it('expands transitive and diamond #includes once per shader without duplicating functions', () => {
+    const main = `shader_type spatial;
+#include "lib/a.gdshaderinc"
+#include "lib/b.gdshaderinc"
+void fragment() {
+  ALBEDO = vec3(helper_a(UV.x) + helper_b(UV.y));
+}
+`
+    const a = '#include "leaf.gdshaderinc"\nfloat helper_a(float x) { return leaf_fn(x) * 0.5; }\n'
+    const b = '#include "leaf.gdshaderinc"\nfloat helper_b(float x) { return leaf_fn(x) * 0.25; }\n'
+    const leaf = 'float leaf_fn(float x) { return x * x; }\n'
+    const r = transpileGodotShader(main, {
+      includes: {
+        'lib/a.gdshaderinc': a,
+        'lib/b.gdshaderinc': b,
+        'leaf.gdshaderinc': leaf,
+      },
+    })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.warnings).toEqual([])
+    expect(r.fragmentGlsl.match(/float leaf_fn\(/g)).toHaveLength(1)
+    expect(r.fragmentGlsl).toContain('float helper_a(')
+    expect(r.fragmentGlsl).toContain('float helper_b(')
+  })
+
+  it('declares spatial billboard, instance, and inverse projection built-ins and routes fragment-only helpers', () => {
+    const spatial = `shader_type spatial;
+uniform sampler2D depth_tex : hint_depth_texture;
+void maybe_discard(float a) {
+  if (a < 0.1) { discard; }
+}
+void vertex() {
+  VERTEX.y += sin(TIME + float(INSTANCE_ID)) * 0.05;
+  MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+    MAIN_CAM_INV_VIEW_MATRIX[0],
+    MAIN_CAM_INV_VIEW_MATRIX[1],
+    MAIN_CAM_INV_VIEW_MATRIX[2],
+    MODEL_MATRIX[3]);
+  MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);
+}
+void fragment() {
+  float d = textureLod(depth_tex, SCREEN_UV, 0.0).r;
+  vec4 view_pos = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, d, 1.0);
+  view_pos.xyz /= view_pos.w;
+  maybe_discard(abs(view_pos.z));
+  ALBEDO = vec3(1.0);
+}
+`
+    const r = transpileGodotShader(spatial)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.vertexGlsl).toContain('mat4 MAIN_CAM_INV_VIEW_MATRIX = INV_VIEW_MATRIX;')
+    expect(r.vertexGlsl).toContain('mat3 MODELVIEW_NORMAL_MATRIX = normalMatrix;')
+    expect(r.vertexGlsl).toContain('int INSTANCE_ID = 0;')
+    expect(r.vertexGlsl).toContain('MODELVIEW_MATRIX * vec4(VERTEX, 1.0)')
+    expect(r.vertexGlsl).toContain('MODELVIEW_NORMAL_MATRIX * NORMAL')
+    expect(r.vertexGlsl).not.toContain('maybe_discard')
+    expect(r.fragmentGlsl).toContain('mat4 INV_PROJECTION_MATRIX = inverse(projectionMatrix);')
+    expect(r.fragmentGlsl).toContain('maybe_discard')
+  })
 })
 
 describe('godotShaderAnalyzer', () => {

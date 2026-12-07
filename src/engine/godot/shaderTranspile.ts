@@ -61,20 +61,25 @@ export interface TranspileOptions {
 
 const INCLUDE_LINE_RE = /^#\s*include\s+"([^"\r\n]+)"/
 const FRAG_ONLY_IDENTS = new Set([
-  'ALBEDO', 'ALPHA', 'ALPHA_SCISSOR_THRESHOLD', 'METALLIC', 'ROUGHNESS', 'SPECULAR',
-  'EMISSION', 'AO', 'RIM', 'RIM_TINT', 'CLEARCOAT', 'CLEARCOAT_ROUGHNESS',
+  'discard', 'dFdx', 'dFdy', 'fwidth', 'dFdxCoarse', 'dFdxFine', 'dFdyCoarse', 'dFdyFine',
+  'ALBEDO', 'ALPHA', 'ALPHA_SCISSOR_THRESHOLD', 'ALPHA_HASH_SCALE', 'ALPHA_ANTIALIASING_EDGE',
+  'ALPHA_TEXTURE_COORDINATE', 'METALLIC', 'ROUGHNESS', 'SPECULAR',
+  'EMISSION', 'AO', 'AO_LIGHT_AFFECT', 'RIM', 'RIM_TINT', 'CLEARCOAT', 'CLEARCOAT_ROUGHNESS',
+  'BACKLIGHT', 'SSS_STRENGTH', 'SSS_TRANSMITTANCE_COLOR', 'SSS_TRANSMITTANCE_DEPTH', 'SSS_TRANSMITTANCE_BOOST',
+  'ANISOTROPY', 'ANISOTROPY_FLOW', 'FOG', 'RADIANCE', 'IRRADIANCE', 'DEPTH',
   'NORMAL_MAP', 'NORMAL_MAP_DEPTH', 'FRAGCOORD', 'SCREEN_UV', 'SCREEN_PIXEL_SIZE',
-  'TEXTURE', 'TEXTURE_PIXEL_SIZE', 'VIEW', 'FRONT_FACING', 'EYEDIR', 'SKY_COORDS',
+  'TEXTURE', 'TEXTURE_PIXEL_SIZE', 'VIEW', 'FRONT_FACING', 'EYEDIR', 'SKY_COORDS', 'POINT_COORD',
 ])
 const BUILTIN_PREDECLARED = new Set(['PI', 'TAU', 'E'])
 
-/** Expands `#include "..."` directives with strict depth, cycle, and total-byte caps. */
+/** Expands `#include "..."` directives with strict depth, cycle, once-per-shader, and total-byte caps. */
 function expandIncludes(
   src: string,
   includes: Record<string, string>,
   warnings: string[],
   depth = 0,
   visiting: Set<string> = new Set(),
+  expanded: Set<string> = new Set(),
   budget: { bytes: number } = { bytes: src.length },
 ): string {
   if (depth > SHADER_LIMITS.maxIncludeDepth) {
@@ -93,6 +98,9 @@ function expandIncludes(
       warnings.push(`Skipped cyclic #include "${rawPath}".`)
       continue
     }
+    if (expanded.has(rawPath)) {
+      continue
+    }
     const body = includes[rawPath]
     if (body === undefined) {
       warnings.push(`Missing #include "${rawPath}".`)
@@ -103,7 +111,8 @@ function expandIncludes(
       throw new EngineParseError('godot', 'expanded shader exceeds size limit')
     }
     visiting.add(rawPath)
-    out.push(expandIncludes(body, includes, warnings, depth + 1, visiting, budget))
+    expanded.add(rawPath)
+    out.push(expandIncludes(body, includes, warnings, depth + 1, visiting, expanded, budget))
     visiting.delete(rawPath)
   }
   return out.join('\n')
@@ -422,6 +431,7 @@ uniform mat4 modelMatrix;
 uniform mat4 viewMatrix;
 uniform mat4 projectionMatrix;
 uniform float TIME;
+uniform vec2 _ggResolution;
 uniform vec2 TEXTURE_PIXEL_SIZE;
 uniform vec2 SCREEN_PIXEL_SIZE;
 ${uBlock}
@@ -433,12 +443,19 @@ void main() {
   vec2 VERTEX = position.xy * 128.0;
   vec2 UV = uv;
   vec4 COLOR = vec4(1.0);
+  int INSTANCE_ID = 0;
+  int VERTEX_ID = gl_VertexID;
+  vec4 INSTANCE_CUSTOM = vec4(0.0);
+  float POINT_SIZE = 1.0;
+  vec2 VIEWPORT_SIZE = max(_ggResolution, vec2(1.0));
+  bool AT_LIGHT_PASS = false;
   mat4 MODEL_MATRIX = modelMatrix;
   mat4 CANVAS_MATRIX = viewMatrix;
   mat4 SCREEN_MATRIX = projectionMatrix;
   ${stages.vertexBody ?? ''}
   _ggUv = UV;
   _ggColor = COLOR;
+  gl_PointSize = POINT_SIZE;
   gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(VERTEX / 128.0, position.z, 1.0);
 }
 `
@@ -495,6 +512,7 @@ uniform mat4 modelViewMatrix;
 uniform mat3 normalMatrix;
 uniform vec3 cameraPosition;
 uniform float TIME;
+uniform vec2 _ggResolution;
 ${uBlock}
 out vec2 _ggUv;
 out vec2 _ggUv2;
@@ -514,25 +532,41 @@ void main() {
   vec2 UV = uv;
   vec2 UV2 = uv;
   vec4 COLOR = vec4(1.0);
+  int INSTANCE_ID = 0;
+  int VERTEX_ID = gl_VertexID;
+  vec4 INSTANCE_CUSTOM = vec4(0.0);
+  float POINT_SIZE = 1.0;
+  float ROUGHNESS = 1.0;
+  vec3 EYE_OFFSET = vec3(0.0);
+  int VIEW_INDEX = 0;
+  const int VIEW_MONO_LEFT = 0;
+  const int VIEW_RIGHT = 1;
   mat4 MODEL_MATRIX = modelMatrix;
   mat4 VIEW_MATRIX = viewMatrix;
   mat4 INV_VIEW_MATRIX = inverse(viewMatrix);
+  mat4 MAIN_CAM_INV_VIEW_MATRIX = INV_VIEW_MATRIX;
   mat4 PROJECTION_MATRIX = projectionMatrix;
+  mat4 INV_PROJECTION_MATRIX = inverse(projectionMatrix);
   mat4 MODELVIEW_MATRIX = modelViewMatrix;
+  mat3 MODELVIEW_NORMAL_MATRIX = normalMatrix;
   vec3 CAMERA_POSITION_WORLD = cameraPosition;
+  vec3 CAMERA_DIRECTION_WORLD = -INV_VIEW_MATRIX[2].xyz;
   vec3 NODE_POSITION_WORLD = modelMatrix[3].xyz;
+  vec3 NODE_POSITION_VIEW = (VIEW_MATRIX * MODEL_MATRIX[3]).xyz;
+  vec2 VIEWPORT_SIZE = max(_ggResolution, vec2(1.0));
   ${stages.vertexBody ?? ''}
   _ggUv = UV;
   _ggUv2 = UV2;
   _ggColor = COLOR;
-  vec4 wp = ${state.worldVertexCoords ? 'vec4(VERTEX, 1.0)' : 'modelMatrix * vec4(VERTEX, 1.0)'};
-  vec4 vp = viewMatrix * wp;
-  _ggWorldPos = wp.xyz;
+  vec4 wp = ${state.worldVertexCoords ? 'vec4(VERTEX, 1.0)' : 'MODEL_MATRIX * vec4(VERTEX, 1.0)'};
+  vec4 vp = ${state.worldVertexCoords ? 'VIEW_MATRIX * wp' : 'MODELVIEW_MATRIX * vec4(VERTEX, 1.0)'};
+  _ggWorldPos = ${state.worldVertexCoords ? 'wp.xyz' : '(INV_VIEW_MATRIX * vp).xyz'};
   _ggViewPos = vp.xyz;
-  _ggNormalView = normalize(normalMatrix * NORMAL);
-  _ggTangentView = normalize(normalMatrix * TANGENT);
-  _ggBinormalView = normalize(normalMatrix * BINORMAL);
-  gl_Position = projectionMatrix * vp;
+  _ggNormalView = normalize(MODELVIEW_NORMAL_MATRIX * NORMAL);
+  _ggTangentView = normalize(MODELVIEW_NORMAL_MATRIX * TANGENT);
+  _ggBinormalView = normalize(MODELVIEW_NORMAL_MATRIX * BINORMAL);
+  gl_PointSize = POINT_SIZE;
+  gl_Position = PROJECTION_MATRIX * vp;
 }
 `
 
@@ -631,13 +665,22 @@ void main() {
   mat4 MODEL_MATRIX = modelMatrix;
   mat4 VIEW_MATRIX = viewMatrix;
   mat4 INV_VIEW_MATRIX = inverse(viewMatrix);
+  mat4 MAIN_CAM_INV_VIEW_MATRIX = INV_VIEW_MATRIX;
   mat4 PROJECTION_MATRIX = projectionMatrix;
+  mat4 INV_PROJECTION_MATRIX = inverse(projectionMatrix);
   vec3 CAMERA_POSITION_WORLD = cameraPosition;
+  vec3 CAMERA_DIRECTION_WORLD = -INV_VIEW_MATRIX[2].xyz;
   vec3 NODE_POSITION_WORLD = modelMatrix[3].xyz;
+  vec3 NODE_POSITION_VIEW = (VIEW_MATRIX * MODEL_MATRIX[3]).xyz;
+  vec3 EYE_OFFSET = vec3(0.0);
+  int VIEW_INDEX = 0;
+  const int VIEW_MONO_LEFT = 0;
+  const int VIEW_RIGHT = 1;
   vec2 UV = _ggUv;
   vec2 UV2 = _ggUv2;
   vec4 COLOR = _ggColor;
   vec4 FRAGCOORD = gl_FragCoord;
+  vec2 POINT_COORD = gl_PointCoord;
   vec2 SCREEN_UV = clamp(gl_FragCoord.xy / max(_ggResolution, vec2(1.0)), 0.0, 1.0);
   vec2 VIEWPORT_SIZE = max(_ggResolution, vec2(1.0));
   bool FRONT_FACING = gl_FrontFacing;
@@ -650,6 +693,9 @@ void main() {
   vec3 ALBEDO = vec3(1.0);
   float ALPHA = 1.0;
   float ALPHA_SCISSOR_THRESHOLD = -1.0;
+  float ALPHA_HASH_SCALE = 1.0;
+  float ALPHA_ANTIALIASING_EDGE = 0.0;
+  vec2 ALPHA_TEXTURE_COORDINATE = vec2(0.0);
   float METALLIC = 0.0;
   float ROUGHNESS = 1.0;
   float SPECULAR = 0.5;
@@ -660,6 +706,19 @@ void main() {
   float RIM_TINT = 0.5;
   float CLEARCOAT = 0.0;
   float CLEARCOAT_ROUGHNESS = 0.5;
+  vec3 BACKLIGHT = vec3(0.0);
+  float SSS_STRENGTH = 0.0;
+  vec4 SSS_TRANSMITTANCE_COLOR = vec4(0.0);
+  float SSS_TRANSMITTANCE_DEPTH = 0.1;
+  float SSS_TRANSMITTANCE_BOOST = 0.0;
+  float ANISOTROPY = 0.0;
+  vec2 ANISOTROPY_FLOW = vec2(1.0, 0.0);
+  vec4 FOG = vec4(0.0);
+  vec4 RADIANCE = vec4(0.0);
+  vec4 IRRADIANCE = vec4(0.0);
+  float DEPTH = gl_FragCoord.z;
+  bool OUTPUT_IS_SRGB = false;
+  float EXPOSURE = _ggExposure;
   vec3 NORMAL_MAP = vec3(0.5, 0.5, 1.0);
   float NORMAL_MAP_DEPTH = 1.0;
 

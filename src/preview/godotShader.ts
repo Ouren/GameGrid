@@ -27,7 +27,7 @@ interface FileRow {
 const rawUrl = (id: Id) => `/files/${id}/raw`
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const MAX_LINKED_MATERIALS = 10
-const MAX_INCLUDES_RESOLVED = 16
+const MAX_INCLUDES_RESOLVED = 32
 
 async function getAnalysisMeta(payload: Payload, id: Id, analyzer: string): Promise<Record<string, unknown> | null> {
   const res = await payload.find({
@@ -43,7 +43,7 @@ async function getAnalysisMeta(payload: Payload, id: Id, analyzer: string): Prom
   return row.data
 }
 
-/** Collects resolved `#include` URLs (one level + transitive up to cap) for a `.gdshader` file. */
+/** Collects resolved `#include` URLs (direct and transitive up to depth/count caps) for a `.gdshader` file. */
 async function collectShaderIncludes(
   payload: Payload,
   shaderFileId: Id,
@@ -51,26 +51,65 @@ async function collectShaderIncludes(
 ): Promise<{ includes: Record<string, string>; missingIncludes: string[] }> {
   const includes: Record<string, string> = {}
   const missingIncludes: string[] = []
+  const missingSeen = new Set<string>()
   if (declaredIncludes.length === 0) return { includes, missingIncludes }
 
-  const uses = await usesOf(payload, String(shaderFileId), { limit: 64 }).catch(() => [])
-  const resolvedByTail = new Map<string, Id>()
-  for (const u of uses) {
-    if (u.kind !== 'include' || !u.target || u.target.status !== 'present') continue
-    if (u.targetPath) resolvedByTail.set(u.targetPath, u.target.id)
-  }
+  const visitedFiles = new Set<string>([String(shaderFileId)])
+  const queue: { fileId: Id; declared: string[]; depth: number }[] = [
+    { fileId: shaderFileId, declared: declaredIncludes, depth: 0 },
+  ]
+  let resolvedCount = 0
 
-  for (const raw of declaredIncludes.slice(0, MAX_INCLUDES_RESOLVED)) {
-    const clean = raw.replace(/^res:\/\//, '').replace(/^\.?\//, '')
-    let matchedId: Id | undefined
-    for (const [tp, tid] of resolvedByTail) {
-      if (tp === clean || tp.endsWith(`/${clean}`)) {
-        matchedId = tid
-        break
+  while (queue.length > 0 && resolvedCount < MAX_INCLUDES_RESOLVED) {
+    const cur = queue.shift()!
+    if (cur.declared.length === 0 || cur.depth >= SHADER_LIMITS.maxIncludeDepth) continue
+
+    const uses = await usesOf(payload, String(cur.fileId), { limit: 64 }).catch(() => [])
+    const resolvedByPath: { path: string; id: Id }[] = []
+    for (const u of uses) {
+      if (u.kind !== 'include' || !u.target || u.target.status !== 'present') continue
+      if (u.targetPath) resolvedByPath.push({ path: u.targetPath, id: u.target.id })
+    }
+
+    for (const raw of cur.declared.slice(0, MAX_INCLUDES_RESOLVED)) {
+      if (raw in includes) continue
+      if (resolvedCount >= MAX_INCLUDES_RESOLVED) break
+      const clean = raw.replace(/^res:\/\//, '').replace(/^\.?\//, '')
+      const tail = clean.replace(/^(?:\.\.\/)+/, '')
+      let matchedId: Id | undefined
+      for (const entry of resolvedByPath) {
+        if (entry.path === clean || entry.path.endsWith(`/${clean}`)) {
+          matchedId = entry.id
+          break
+        }
+      }
+      if (matchedId === undefined && tail && tail !== clean) {
+        for (const entry of resolvedByPath) {
+          if (entry.path === tail || entry.path.endsWith(`/${tail}`)) {
+            matchedId = entry.id
+            break
+          }
+        }
+      }
+      if (matchedId !== undefined) {
+        includes[raw] = rawUrl(matchedId)
+        resolvedCount++
+        const childKey = String(matchedId)
+        if (!visitedFiles.has(childKey) && cur.depth + 1 < SHADER_LIMITS.maxIncludeDepth) {
+          visitedFiles.add(childKey)
+          const childMeta = await getAnalysisMeta(payload, matchedId, 'godot-shader')
+          const childDeclared = Array.isArray(childMeta?.includes)
+            ? childMeta.includes.filter((x): x is string => typeof x === 'string')
+            : []
+          if (childDeclared.length > 0) {
+            queue.push({ fileId: matchedId, declared: childDeclared, depth: cur.depth + 1 })
+          }
+        }
+      } else if (!missingSeen.has(raw)) {
+        missingSeen.add(raw)
+        missingIncludes.push(raw)
       }
     }
-    if (matchedId !== undefined) includes[raw] = rawUrl(matchedId)
-    else missingIncludes.push(raw)
   }
 
   return { includes, missingIncludes }
