@@ -13,6 +13,7 @@ import type { Payload } from 'payload'
 function mockPayload(opts: {
   files: Record<string, { id: number; name: string; relPath: string; ext: string; class: string; status: string }>
   metadata: Record<string, Record<string, Record<string, unknown>>>
+  refs?: Record<string, { id: number; kind: string; targetPath: string; targetFileId: number }[]>
 }): Payload {
   const byId = new Map(Object.values(opts.files).map((f) => [String(f.id), f]))
   return {
@@ -39,7 +40,21 @@ function mockPayload(opts: {
         return { docs: data ? [{ analyzer, data, error: null }] : [] }
       }
       if (args.collection === 'file-references') {
-        return { docs: [] }
+        const w = args.where ?? {}
+        const srcEq = (w.sourceFileId as { equals?: string } | undefined)?.equals
+        const rows = srcEq ? (opts.refs?.[String(srcEq)] ?? []) : []
+        return {
+          docs: rows.map((r) => ({
+            id: r.id,
+            sourceFileId: srcEq,
+            kind: r.kind,
+            targetPath: r.targetPath,
+            targetFileId: String(r.targetFileId),
+            targetKey: null,
+            resolvedVia: 'path',
+            ambiguous: false,
+          })),
+        }
       }
       return { docs: [] }
     },
@@ -150,5 +165,37 @@ shader_parameter/mask = ExtResource("2")
     expect(matSrc.materialTextures?.mask?.url).toBe('/files/13/raw')
     expect(matSrc.materialParams?.find((p) => p.name === 'tint')?.value).toEqual([1, 0, 0, 1])
     expect(isPosterable(matSrc)).toBe(true)
+  })
+
+  it('collects transitive #include dependencies and reports missing nested includes', async () => {
+    const mainSummary = parseGodotShader('shader_type spatial;\n#include "util/alpha.gdshaderinc"\nvoid fragment() { ALBEDO = vec3(1.0); }\n')
+    const alphaSummary = parseGodotShader('#include "dither.gdshaderinc"\n#include "missing.gdshaderinc"\n', { isInclude: true })
+    const ditherSummary = parseGodotShader('float dither_val() { return 0.5; }\n', { isInclude: true })
+
+    const payload = mockPayload({
+      files: {
+        main: { id: 20, name: 'vfx.gdshader', relPath: 'shaders/vfx.gdshader', ext: 'gdshader', class: 'asset', status: 'present' },
+        alpha: { id: 21, name: 'alpha.gdshaderinc', relPath: 'shaders/util/alpha.gdshaderinc', ext: 'gdshaderinc', class: 'asset', status: 'present' },
+        dither: { id: 22, name: 'dither.gdshaderinc', relPath: 'shaders/util/dither.gdshaderinc', ext: 'gdshaderinc', class: 'asset', status: 'present' },
+      },
+      metadata: {
+        '20': { 'godot-shader': mainSummary as unknown as Record<string, unknown> },
+        '21': { 'godot-shader': alphaSummary as unknown as Record<string, unknown> },
+        '22': { 'godot-shader': ditherSummary as unknown as Record<string, unknown> },
+      },
+      refs: {
+        '20': [{ id: 100, kind: 'include', targetPath: 'shaders/util/alpha.gdshaderinc', targetFileId: 21 }],
+        '21': [{ id: 101, kind: 'include', targetPath: 'shaders/util/dither.gdshaderinc', targetFileId: 22 }],
+      },
+    })
+
+    const src = await godotShaderFileSource(payload, { id: 20, name: 'vfx.gdshader', ext: 'gdshader', class: 'asset', status: 'present' })
+    expect(src.kind).toBe('godot-shader')
+    if (src.kind !== 'godot-shader') return
+    expect(src.includes).toEqual({
+      'util/alpha.gdshaderinc': '/files/21/raw',
+      'dither.gdshaderinc': '/files/22/raw',
+    })
+    expect(src.missingIncludes).toEqual(['missing.gdshaderinc'])
   })
 })

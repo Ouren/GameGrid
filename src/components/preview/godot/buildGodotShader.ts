@@ -136,6 +136,7 @@ function makeThreeUniformValue(u: GodotShaderUniform, raw: boolean | number | nu
 
 function defaultBuiltinForHint(hints: string[]): BuiltinTestTexture {
   if (hints.includes('hint_screen_texture')) return 'uv-grid'
+  if (hints.includes('hint_depth_texture')) return 'white'
   if (hints.includes('hint_normal')) return 'flat-normal'
   if (hints.includes('hint_default_black') || hints.includes('hint_default_transparent')) return 'black'
   if (hints.includes('hint_default_white')) return 'white'
