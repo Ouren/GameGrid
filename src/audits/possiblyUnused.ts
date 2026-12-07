@@ -5,9 +5,8 @@
  */
 import { z } from 'zod'
 
-import { SIDECAR_KINDS } from '../components/app/godotReferenceKinds'
 import { engineMarker, type EngineName } from '../lib/engineFiles'
-import { usedBy } from '../model/references'
+import { SIDECAR_KINDS, usedBy } from '../model/references'
 import type { Audit, AuditFile } from './types'
 import { yieldNow } from './util'
 

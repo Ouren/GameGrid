@@ -19,5 +19,4 @@ export const GODOT_REFERENCE_KINDS = {
 
 for (const [kind, labels] of Object.entries(GODOT_REFERENCE_KINDS)) registerReferenceKind(kind, labels)
 
-/** The kinds the Used by panel leaves out: they feed the import card instead. */
-export const SIDECAR_KINDS = ['import-of', 'uid-of'] as const
+export { SIDECAR_KINDS } from '@/model/references'

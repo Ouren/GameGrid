@@ -857,7 +857,11 @@ export function FileBrowser() {
       </Group>
 
       <FilterBar group={group} onChange={setGroup} ignored={Math.max(0, sp.getAll('c').length - group.clauses.length)} />
-      <SelectionBar selected={selected} onClear={() => setSelected([])} />
+      <SelectionBar
+        selected={selected}
+        onClear={() => setSelected([])}
+        onAddFiles={(ids) => setSelected((prev) => [...new Set([...prev, ...ids])])}
+      />
 
       <Group gap="xs" mb="xs" align="center">
         <Text size="sm" className="gg-num" role={error ? 'alert' : 'status'} aria-live="polite" data-testid="files-count" c={error ? 'red' : undefined}>

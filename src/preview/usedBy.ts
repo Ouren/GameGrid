@@ -4,8 +4,8 @@
  */
 import type { Payload } from 'payload'
 
-import { SIDECAR_KINDS } from '@/components/app/godotReferenceKinds'
-import { usedBy } from '@/model/references'
+import '@/components/app/godotReferenceKinds'
+import { SIDECAR_KINDS, usedBy } from '@/model/references'
 
 export const USED_BY_PAGE = { default: 50, max: 100 } as const
 

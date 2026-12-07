@@ -12,6 +12,7 @@ import sharp, { type OverlayOptions } from 'sharp'
 
 import { gmAbgrToRgba, isObj } from '../engine/gamemaker/helpers'
 import { decodeRoomForRender, decodeTileCell, type DecodedTileLayer } from '../engine/gamemaker/roomDecode'
+import { outgoingForMany } from '../model/references'
 import type { CacheStore, FileAccess, FileDoc } from '../storage'
 
 const MAX_PARENT_HOPS = 8
@@ -162,23 +163,16 @@ async function resolvedRefsOf(
 ): Promise<RefRow[]> {
   const unique = [...new Set(sourceFileIds)]
   if (!unique.length) return []
-  const res = await payload.find({
-    collection: 'file-references',
-    where: {
-      and: [
-        unique.length === 1 ? { sourceFileId: { equals: unique[0] } } : { sourceFileId: { in: unique } },
-        { analyzer: { equals: 'gamemaker' } },
-        kinds.length === 1 ? { kind: { equals: kinds[0] } } : { kind: { in: [...kinds] } },
-        { targetFileId: { exists: true } },
-      ],
-    },
-    select: { sourceFileId: true, kind: true, targetPath: true, targetFileId: true },
-    depth: 0,
-    limit,
-    pagination: false,
-    overrideAccess: true,
-  })
-  return (res.docs as unknown as RefRow[]).filter((r) => typeof r.targetFileId === 'string' && r.targetFileId.length > 0)
+  const bySource = await outgoingForMany(payload, unique, { kinds, excludeKinds: [] })
+  const out: RefRow[] = []
+  for (const id of unique) {
+    for (const e of bySource.get(id) ?? []) {
+      if (typeof e.targetFileId !== 'string' || e.targetFileId.length === 0) continue
+      out.push({ sourceFileId: e.sourceFileId, kind: e.kind, targetPath: e.targetPath ?? '', targetFileId: e.targetFileId })
+      if (out.length >= limit) return out
+    }
+  }
+  return out
 }
 
 async function firstResolvedRefTarget(payload: Payload, sourceFileId: string | number, kind: string): Promise<string | null> {

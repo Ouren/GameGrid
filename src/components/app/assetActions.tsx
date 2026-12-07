@@ -16,6 +16,7 @@ import {
   removeFileFromVersion as lifecycleRemoveFile,
   type AssetType,
 } from '@/model/entityLifecycle'
+import { SIDECAR_KINDS, traverseReferences } from '@/model/references'
 import { getActiveSchema } from '@/naming/active'
 import { suggestAsset } from '@/naming/assetFromFiles'
 import { emptySchema } from '@/naming/schema'
@@ -135,6 +136,67 @@ export async function removeFileFromVersion(versionId: number, fileId: number): 
     return { ok: true }
   } catch {
     return { ok: false, error: 'Could not remove the file.' }
+  }
+}
+
+/** Reference kinds included when packing referenced textures, materials, shaders, or buffers into an asset or version. */
+export const DEPENDENCY_PACK_KINDS = [
+  'material-lib',
+  'material',
+  'texture',
+  'buffer',
+  'shader',
+  'external-resource',
+  'sprite-frame',
+  'sprite-layer-frame',
+  'font-atlas',
+  'sound-file',
+  'sprite',
+  'tileset',
+  'package-import',
+  'soft-package',
+] as const
+
+/** Transitive present non-code referenced dependencies (textures, materials, shaders, buffers) not already in `fileIds`. */
+export async function referencedDependenciesForFiles(
+  fileIds: number[],
+): Promise<{ ids: number[]; names: string[]; truncated: boolean }> {
+  try {
+    const base = asIds(fileIds)
+    if (!base.length) return { ids: [], names: [], truncated: false }
+    const payload = await getAppPayload()
+    const baseSet = new Set(base.map(String))
+    const graph = await traverseReferences(payload, base.map(String), {
+      maxDepth: 3,
+      maxNodes: 200,
+      kinds: DEPENDENCY_PACK_KINDS,
+      excludeKinds: SIDECAR_KINDS,
+    })
+    const candidateIds = graph.nodeIds
+      .filter((id) => !baseSet.has(id) && /^\d+$/.test(id))
+      .map(Number)
+    if (!candidateIds.length) return { ids: [], names: [], truncated: graph.truncated }
+    const found = await payload.find({
+      collection: 'files',
+      where: {
+        and: [
+          { id: { in: candidateIds } },
+          { status: { equals: 'present' } },
+          { class: { not_equals: 'code' } },
+        ],
+      },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+      select: { name: true },
+    })
+    return {
+      ids: found.docs.map((d) => Number(d.id)),
+      names: found.docs.map((d) => String(d.name)),
+      truncated: graph.truncated,
+    }
+  } catch {
+    return { ids: [], names: [], truncated: false }
   }
 }
 

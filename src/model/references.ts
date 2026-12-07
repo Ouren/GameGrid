@@ -20,6 +20,8 @@ export const USES_LIMIT = 1000
 
 export const REFERENCE_LIMITS = { perFile: 5000, keysPerFile: 50, path: 1024, key: 200, kind: 32 } as const
 export const REFERENCE_KIND_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
+/** Reference kinds emitted by sidecar bookkeeping files (.import / .uid) omitted from normal Used by lists. */
+export const SIDECAR_KINDS = ['import-of', 'uid-of'] as const
 /** Reference rows `usedBy` looks at in one call; beyond this the total is a lower bound. */
 export const USED_BY_SCAN_LIMIT = 5000
 /** Rows of missing sources are skipped without counting against the cap, but at most this many times the cap are read. */
@@ -963,4 +965,176 @@ export async function usesOf(payload: Payload, sourceFileId: string, opts: { lim
     } else state = via === 'case' ? 'case' : 'ok'
     return { ...base, state }
   })
+}
+
+export interface GraphEdge {
+  id: string
+  sourceFileId: string
+  targetFileId: string | null
+  targetPath: string | null
+  kind: string
+  via: ReferenceVia | null
+  ambiguous: boolean
+}
+
+export interface TraverseOptions {
+  maxDepth?: number
+  maxNodes?: number
+  kinds?: readonly string[]
+  excludeKinds?: readonly string[]
+  /** Record matching outgoing edges without adding their targets to visited nodes or expanding past them. */
+  stopOnKinds?: readonly string[]
+}
+
+export interface ReferenceGraph {
+  rootIds: string[]
+  nodeIds: string[]
+  depthByNode: Map<string, number>
+  edges: GraphEdge[]
+  missingEdges: GraphEdge[]
+  truncated: boolean
+  maxDepthReached: number
+}
+
+function toGraphEdge(d: Record<string, unknown>): GraphEdge {
+  return {
+    id: String(d.id ?? ''),
+    sourceFileId: String(d.sourceFileId ?? ''),
+    targetFileId: typeof d.targetFileId === 'string' || typeof d.targetFileId === 'number' ? String(d.targetFileId) : null,
+    targetPath: typeof d.targetPath === 'string' ? d.targetPath : null,
+    kind: String(d.kind ?? ''),
+    via: (d.via as ReferenceVia | null) ?? null,
+    ambiguous: Boolean(d.ambiguous),
+  }
+}
+
+/** Batched 1-hop outgoing reference edges keyed by `sourceFileId`. Uses `payload.find` (fake-Payload compatible). */
+export async function outgoingForMany(
+  payload: Payload,
+  sourceFileIds: readonly string[],
+  opts: { kinds?: readonly string[]; excludeKinds?: readonly string[] } = {},
+): Promise<Map<string, GraphEdge[]>> {
+  const out = new Map<string, GraphEdge[]>()
+  const unique = [...new Set(sourceFileIds.filter(Boolean))]
+  for (const batch of chunked(unique, CHUNK)) {
+    const conds: Where[] = [batch.length === 1 ? { sourceFileId: { equals: batch[0]! } } : { sourceFileId: { in: batch } }]
+    if (opts.kinds?.length) conds.push(opts.kinds.length === 1 ? { kind: { equals: opts.kinds[0]! } } : { kind: { in: [...opts.kinds] } })
+    if (opts.excludeKinds?.length) conds.push({ kind: { not_in: [...opts.excludeKinds] } })
+    const res = await payload.find({
+      collection: 'file-references',
+      where: conds.length === 1 ? conds[0] : { and: conds },
+      select: { sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
+      sort: ['analyzer', 'ordinal', 'id'],
+      limit: 0,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    for (const raw of res.docs as unknown as Record<string, unknown>[]) {
+      const edge = toGraphEdge(raw)
+      if (!edge.sourceFileId) continue
+      const list = out.get(edge.sourceFileId)
+      if (list) list.push(edge)
+      else out.set(edge.sourceFileId, [edge])
+    }
+  }
+  return out
+}
+
+/** Batched 1-hop incoming reference edges keyed by `targetFileId`. */
+export async function incomingForMany(
+  payload: Payload,
+  targetFileIds: readonly string[],
+  opts: { kinds?: readonly string[]; excludeKinds?: readonly string[] } = {},
+): Promise<Map<string, GraphEdge[]>> {
+  const out = new Map<string, GraphEdge[]>()
+  const unique = [...new Set(targetFileIds.filter(Boolean))]
+  for (const batch of chunked(unique, CHUNK)) {
+    const conds: Where[] = [batch.length === 1 ? { targetFileId: { equals: batch[0]! } } : { targetFileId: { in: batch } }]
+    if (opts.kinds?.length) conds.push(opts.kinds.length === 1 ? { kind: { equals: opts.kinds[0]! } } : { kind: { in: [...opts.kinds] } })
+    if (opts.excludeKinds?.length) conds.push({ kind: { not_in: [...opts.excludeKinds] } })
+    const res = await payload.find({
+      collection: 'file-references',
+      where: conds.length === 1 ? conds[0] : { and: conds },
+      select: { sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
+      sort: ['analyzer', 'ordinal', 'id'],
+      limit: 0,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    for (const raw of res.docs as unknown as Record<string, unknown>[]) {
+      const edge = toGraphEdge(raw)
+      if (!edge.targetFileId) continue
+      const list = out.get(edge.targetFileId)
+      if (list) list.push(edge)
+      else out.set(edge.targetFileId, [edge])
+    }
+  }
+  return out
+}
+
+/** Bounded, cycle-safe transitive BFS over `file-references` starting at `rootFileIds`. */
+export async function traverseReferences(
+  payload: Payload,
+  rootFileIds: readonly string[],
+  opts: TraverseOptions = {},
+): Promise<ReferenceGraph> {
+  const maxDepth = Math.max(0, Math.min(opts.maxDepth ?? 8, 32))
+  const maxNodes = Math.max(1, Math.min(opts.maxNodes ?? 2000, 10_000))
+  const excludeKinds = opts.excludeKinds ?? SIDECAR_KINDS
+  const stopOn = opts.stopOnKinds?.length ? new Set(opts.stopOnKinds) : null
+
+  const rootIds: string[] = []
+  const nodeIds: string[] = []
+  const visited = new Set<string>()
+  const depthByNode = new Map<string, number>()
+  const edges: GraphEdge[] = []
+  const missingEdges: GraphEdge[] = []
+  let truncated = false
+  let maxDepthReached = 0
+
+  for (const rawRoot of rootFileIds) {
+    const id = String(rawRoot)
+    if (!id || visited.has(id)) continue
+    if (nodeIds.length >= maxNodes) {
+      truncated = true
+      break
+    }
+    visited.add(id)
+    rootIds.push(id)
+    nodeIds.push(id)
+    depthByNode.set(id, 0)
+  }
+
+  let frontier = [...rootIds]
+  for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
+    const bySource = await outgoingForMany(payload, frontier, { kinds: opts.kinds, excludeKinds })
+    const nextFrontier: string[] = []
+    for (const srcId of frontier) {
+      for (const edge of bySource.get(srcId) ?? []) {
+        edges.push(edge)
+        if (!edge.targetFileId) {
+          missingEdges.push(edge)
+          continue
+        }
+        if (stopOn?.has(edge.kind)) continue
+        if (!visited.has(edge.targetFileId)) {
+          if (nodeIds.length >= maxNodes) {
+            truncated = true
+            continue
+          }
+          visited.add(edge.targetFileId)
+          nodeIds.push(edge.targetFileId)
+          depthByNode.set(edge.targetFileId, depth + 1)
+          if (depth + 1 > maxDepthReached) maxDepthReached = depth + 1
+          nextFrontier.push(edge.targetFileId)
+        }
+      }
+    }
+    if (depth + 1 >= maxDepth && nextFrontier.length > 0) truncated = true
+    frontier = nextFrontier
+  }
+
+  return { rootIds, nodeIds, depthByNode, edges, missingEdges, truncated, maxDepthReached }
 }

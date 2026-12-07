@@ -9,7 +9,7 @@ import { sameNamedAsset } from '@/naming/assetFromFiles'
 
 import { compareHref } from './compareTargets'
 import { Hint } from './PageHeader'
-import { addVersionToAsset, createAssetFromFiles, listAssets, suggestAssetFromFiles } from './assetActions'
+import { addVersionToAsset, createAssetFromFiles, listAssets, referencedDependenciesForFiles, suggestAssetFromFiles } from './assetActions'
 import { linkFilesToTask } from './taskApi'
 import { TaskPicker } from './TaskPicker'
 
@@ -19,7 +19,15 @@ const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animat
  * Shown while files are selected in the browser: make them a new asset (with its first version) or a
  * new version of an existing asset. The version number assigns itself.
  */
-export function SelectionBar({ selected, onClear }: { selected: number[]; onClear: () => void }) {
+export function SelectionBar({
+  selected,
+  onClear,
+  onAddFiles,
+}: {
+  selected: number[]
+  onClear: () => void
+  onAddFiles?: (ids: number[]) => void
+}) {
   const router = useRouter()
   const [mode, setMode] = useState<null | 'asset' | 'version' | 'task'>(null)
   // The name and type are filled from the selected files. The name is shown as text; changing it is a deliberate step.
@@ -35,6 +43,10 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
   const [assetId, setAssetId] = useState('')
   const [desc, setDesc] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad: boolean; href?: string; linkLabel?: string } | null>(null)
+  const [extraDeps, setExtraDeps] = useState<{
+    forKey: string
+    data: { ids: number[]; names: string[]; truncated: boolean }
+  } | null>(null)
   const [pending, start] = useTransition()
 
   const key = selected.join(',')
@@ -59,6 +71,20 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
     // selected is read through its key: the parent passes a new array each time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, key, typedName, typedType])
+
+  const depsKey = (mode === 'asset' || mode === 'version') && selected.length > 0 ? `${mode}:${key}` : ''
+  useEffect(() => {
+    if (!depsKey) return
+    let stale = false
+    void referencedDependenciesForFiles(selected).then((data) => {
+      if (!stale) setExtraDeps(data.ids.length > 0 ? { forKey: depsKey, data } : null)
+    })
+    return () => {
+      stale = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [depsKey])
+  const visibleExtraDeps = depsKey && extraDeps?.forKey === depsKey ? extraDeps.data : null
 
   if (selected.length === 0 && !msg) return null
 
@@ -237,6 +263,18 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
               <Button type="submit" loading={pending} disabled={!name.trim()} data-testid="create-asset-confirm">
                 Create
               </Button>
+              {onAddFiles && visibleExtraDeps && visibleExtraDeps.ids.length > 0 ? (
+                <Button
+                  type="button"
+                  size="compact-sm"
+                  variant="light"
+                  data-testid="include-referenced-deps"
+                  onClick={() => onAddFiles(visibleExtraDeps.ids)}
+                  title={visibleExtraDeps.names.slice(0, 8).join(', ')}
+                >
+                  Include referenced textures/materials (+{visibleExtraDeps.ids.length})
+                </Button>
+              ) : null}
             </Group>
           </Stack>
         </form>
@@ -260,6 +298,18 @@ export function SelectionBar({ selected, onClear }: { selected: number[]; onClea
             <Button type="submit" loading={pending} disabled={!assetId} data-testid="add-version-confirm">
               Add version
             </Button>
+            {onAddFiles && visibleExtraDeps && visibleExtraDeps.ids.length > 0 ? (
+              <Button
+                type="button"
+                size="compact-sm"
+                variant="light"
+                data-testid="include-referenced-deps"
+                onClick={() => onAddFiles(visibleExtraDeps.ids)}
+                title={visibleExtraDeps.names.slice(0, 8).join(', ')}
+              >
+                Include referenced textures/materials (+{visibleExtraDeps.ids.length})
+              </Button>
+            ) : null}
           </Group>
         </form>
       ) : null}

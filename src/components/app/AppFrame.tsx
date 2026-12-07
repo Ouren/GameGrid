@@ -50,6 +50,7 @@ const GROUPS: { id: string; label: string; items: NavItem[] }[] = [
     label: 'Check',
     items: [
   { href: '/audits', label: 'Audits', icon: 'audit', hint: 'Check naming, portability, duplicates and file sizes' },
+  { href: '/readiness', label: 'Readiness', icon: 'audit', hint: 'Level approval progress and transitive performance budgets' },
   { href: '/history', label: 'Recent changes', icon: 'history', hint: 'What changed, newest first' },
     ],
   },

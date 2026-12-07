@@ -5,6 +5,8 @@
  */
 import type { Payload } from 'payload'
 
+import { outgoingForMany } from '@/model/references'
+
 import { audioSource } from './audio'
 import { deadline, within } from './quakeDeadline'
 import type { PreviewSource } from './types'
@@ -24,7 +26,7 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const AUDIO_EXTS = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a'])
 const DEFAULT_GM_FPS = 15
 const MAX_FRAMES = 1024
-const MAX_PARENT_HOPS = 16
+const MAX_PARENT_HOPS = 8
 const ROOM_DEADLINE_MS = 4000
 const ROOM_MAX_ASSETS = 512
 
@@ -104,21 +106,12 @@ interface RefRow {
 
 async function resolvedRefsOf(payload: Payload, sourceFileIds: readonly string[], kinds?: readonly string[]): Promise<RefRow[]> {
   if (!sourceFileIds.length) return []
+  const bySource = await outgoingForMany(payload, sourceFileIds, { kinds, excludeKinds: [] })
   const out: RefRow[] = []
-  const unique = [...new Set(sourceFileIds)]
-  for (let i = 0; i < unique.length; i += 200) {
-    const batch = unique.slice(i, i + 200)
-    const clauses: Record<string, unknown>[] = [{ sourceFileId: { in: batch } }, { analyzer: { equals: 'gamemaker' } }]
-    if (kinds?.length) clauses.push({ kind: { in: [...kinds] } })
-    const res = await payload.find({
-      collection: 'file-references',
-      where: { and: clauses } as never,
-      depth: 0,
-      limit: 2000,
-      pagination: false,
-      overrideAccess: true,
-    })
-    for (const d of res.docs as unknown as RefRow[]) out.push(d)
+  for (const id of sourceFileIds) {
+    for (const e of bySource.get(id) ?? []) {
+      out.push({ sourceFileId: e.sourceFileId, kind: e.kind, targetPath: e.targetPath ?? '', targetFileId: e.targetFileId })
+    }
   }
   return out
 }

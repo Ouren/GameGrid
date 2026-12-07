@@ -1,0 +1,379 @@
+'use client'
+
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Group,
+  NativeSelect,
+  Progress,
+  SegmentedControl,
+  SimpleGrid,
+  Stack,
+  Table,
+  TableTbody,
+  TableTd,
+  TableTh,
+  TableThead,
+  TableTr,
+  Text,
+  Title,
+} from '@mantine/core'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import React, { useMemo, useState } from 'react'
+
+import { formatBytesCompact, formatCountCompact, type FileSpecs } from '@/model/fileSpecs'
+import type { LevelCandidate, LevelReadinessReport, ReadinessDependency, ReadinessReviewStatus } from '@/model/readiness'
+
+type FilterMode = 'all' | 'attention' | 'budget' | 'stale'
+
+const STATUS_BADGE: Record<ReadinessReviewStatus, { color: string; label: string }> = {
+  approved: { color: 'green', label: 'Approved' },
+  pending: { color: 'yellow', label: 'Pending' },
+  'needs-changes': { color: 'red', label: 'Needs changes' },
+  untracked: { color: 'gray', label: 'Untracked' },
+}
+
+function compactSpecsSummary(specs: FileSpecs): string {
+  const parts: string[] = []
+  if (specs.triangles !== undefined) parts.push(`${formatCountCompact(specs.triangles)} tris`)
+  if (specs.lods !== undefined) parts.push(`${specs.lods} LOD`)
+  if (specs.width !== undefined && specs.height !== undefined) parts.push(`${specs.width}×${specs.height}`)
+  if (specs.estimatedVramBytes !== undefined) parts.push(`${formatBytesCompact(specs.estimatedVramBytes)} VRAM`)
+  if (specs.durationS !== undefined) parts.push(`${specs.durationS.toFixed(1)}s`)
+  if (specs.nodeCount !== undefined) parts.push(`${specs.nodeCount} nodes`)
+  if (specs.entityCount !== undefined) parts.push(`${specs.entityCount} actors`)
+  if (parts.length === 0 && specs.sizeBytes !== undefined) parts.push(formatBytesCompact(specs.sizeBytes))
+  return parts.join(' · ') || '—'
+}
+
+export function ReadinessView({
+  levels,
+  report,
+}: {
+  levels: LevelCandidate[]
+  report: LevelReadinessReport | null
+}) {
+  const router = useRouter()
+  const [filter, setFilter] = useState<FilterMode>('all')
+
+  const filteredDeps = useMemo((): ReadinessDependency[] => {
+    if (!report) return []
+    if (filter === 'all') return report.dependencies
+    if (filter === 'attention') {
+      return report.dependencies.filter(
+        (d) => d.reviewStatus !== 'approved' || d.stale || d.budget.violations.length > 0,
+      )
+    }
+    if (filter === 'budget') return report.dependencies.filter((d) => d.budget.violations.length > 0)
+    return report.dependencies.filter((d) => d.stale)
+  }, [report, filter])
+
+  return (
+    <Stack gap="md">
+      <Group justify="space-between" align="flex-end" wrap="wrap" gap="sm">
+        <NativeSelect
+          label="Level / Scene"
+          aria-label="Level or scene"
+          data-testid="readiness-level-select"
+          value={report ? String(report.level.id) : levels[0] ? String(levels[0].id) : ''}
+          onChange={(e) => {
+            const id = e.currentTarget.value
+            if (id) router.push(`/readiness?level=${encodeURIComponent(id)}`)
+          }}
+          data={levels.map((l) => ({
+            value: String(l.id),
+            label: `${l.relPath} (${l.label})`,
+          }))}
+          miw={280}
+        />
+        {report && report.ofpaActorCount > 0 ? (
+          <Badge variant="light" color="blue" size="md" data-testid="readiness-ofpa-badge">
+            World Partition: {report.ofpaActorCount} OFPA actor{report.ofpaActorCount === 1 ? '' : 's'}
+          </Badge>
+        ) : null}
+      </Group>
+
+      {report ? (
+        <>
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+            <Card withBorder radius="md" p="md" data-testid="readiness-progress">
+              <Stack gap="xs">
+                <Group justify="space-between" align="center">
+                  <Title order={2} size="h4">
+                    Approval Progress
+                  </Title>
+                  <Text fw={700} className="gg-num" data-testid="readiness-approval-pct">
+                    {report.approvalPct}% approved ({report.approved}/{report.totalDependencies})
+                  </Text>
+                </Group>
+                <Progress
+                  value={report.approvalPct}
+                  color={report.approvalPct === 100 ? 'green' : report.needsChanges > 0 ? 'orange' : 'blue'}
+                  size="lg"
+                  aria-label={`Level approval progress: ${report.approvalPct}%`}
+                />
+                <Group gap="xs" wrap="wrap">
+                  <Badge variant="light" color="green" size="sm">
+                    Approved: {report.approved}
+                  </Badge>
+                  <Badge variant="light" color="yellow" size="sm">
+                    Pending: {report.pending}
+                  </Badge>
+                  <Badge variant="light" color="red" size="sm">
+                    Needs changes: {report.needsChanges}
+                  </Badge>
+                  <Badge variant="light" color="gray" size="sm">
+                    Untracked: {report.untracked}
+                  </Badge>
+                  {report.staleCount > 0 ? (
+                    <Badge variant="light" color="orange" size="sm">
+                      Stale: {report.staleCount}
+                    </Badge>
+                  ) : null}
+                  {report.missingCount > 0 ? (
+                    <Badge variant="light" color="red" size="sm">
+                      Missing refs: {report.missingCount}
+                    </Badge>
+                  ) : null}
+                </Group>
+                {report.unapprovedVersionIds.length > 0 ? (
+                  <Group gap="xs" wrap="wrap" mt={4}>
+                    <Button
+                      component={Link}
+                      href={`/versions/${report.unapprovedVersionIds[0]}`}
+                      size="xs"
+                      variant="light"
+                      data-testid="readiness-review-unapproved"
+                    >
+                      Review unapproved ({report.unapprovedVersionIds.length})
+                    </Button>
+                    {report.unapprovedVersionIds.length > 1 ? (
+                      <Button component={Link} href="/versions?review=pending" size="xs" variant="subtle">
+                        All pending versions
+                      </Button>
+                    ) : null}
+                  </Group>
+                ) : null}
+              </Stack>
+            </Card>
+
+            <Card withBorder radius="md" p="md" data-testid="readiness-perf-rollup">
+              <Stack gap="xs">
+                <Group justify="space-between" align="center">
+                  <Title order={2} size="h4">
+                    Transitive Perf Rollup
+                  </Title>
+                  {report.perfRollup.budgetWarningFiles > 0 ? (
+                    <Badge variant="light" color="orange" size="sm" component={Link} href="/audits" style={{ cursor: 'pointer' }}>
+                      ▲ {report.perfRollup.budgetWarningFiles} budget warning
+                      {report.perfRollup.budgetWarningFiles === 1 ? '' : 's'}
+                    </Badge>
+                  ) : (
+                    <Badge variant="light" color="green" size="sm">
+                      ✓ Within budgets
+                    </Badge>
+                  )}
+                </Group>
+                <SimpleGrid cols={{ base: 2, sm: 3 }} spacing="xs">
+                  <div>
+                    <Text size="xs" c="dimmed">
+                      Triangles
+                    </Text>
+                    <Text fw={700} className="gg-num" data-testid="readiness-total-tris">
+                      {formatCountCompact(report.perfRollup.totalTriangles)}
+                    </Text>
+                  </div>
+                  <div>
+                    <Text size="xs" c="dimmed">
+                      Est. VRAM
+                    </Text>
+                    <Text fw={700} className="gg-num" data-testid="readiness-total-vram">
+                      {formatBytesCompact(report.perfRollup.totalEstimatedVramBytes)}
+                    </Text>
+                  </div>
+                  <div>
+                    <Text size="xs" c="dimmed">
+                      Total Size
+                    </Text>
+                    <Text fw={700} className="gg-num">
+                      {formatBytesCompact(report.perfRollup.totalSizeBytes)}
+                    </Text>
+                  </div>
+                </SimpleGrid>
+                <Group gap="xs" wrap="wrap">
+                  <Badge variant="outline" color="gray" size="sm">
+                    Meshes: {report.perfRollup.meshCount}
+                  </Badge>
+                  <Badge variant="outline" color="gray" size="sm">
+                    Textures: {report.perfRollup.textureCount}
+                  </Badge>
+                  <Badge variant="outline" color="gray" size="sm">
+                    Audio: {report.perfRollup.audioCount}
+                  </Badge>
+                  <Badge variant="outline" color="gray" size="sm">
+                    Scenes: {report.perfRollup.sceneCount}
+                  </Badge>
+                </Group>
+              </Stack>
+            </Card>
+          </SimpleGrid>
+
+          {report.warnings.length > 0 || report.missingPaths.length > 0 || report.excludedCodeCount > 0 ? (
+            <Alert color={report.missingPaths.length > 0 || report.warnings.length > 0 ? 'yellow' : 'blue'} data-testid="readiness-warnings">
+              <Stack gap={4}>
+                {report.excludedCodeCount > 0 ? (
+                  <Text size="sm">
+                    Excluded {report.excludedCodeCount} referenced code file{report.excludedCodeCount === 1 ? '' : 's'} from dependency totals.
+                  </Text>
+                ) : null}
+                {report.warnings.map((w, idx) => (
+                  <Text key={`${w.code}-${w.fileId ?? idx}`} size="sm">
+                    {w.message}
+                  </Text>
+                ))}
+                {report.missingPaths.length > 0 ? (
+                  <Text size="sm">
+                    Missing references ({report.missingPaths.length}): {report.missingPaths.slice(0, 6).join(', ')}
+                    {report.missingPaths.length > 6 ? ` (+${report.missingPaths.length - 6} more)` : ''}
+                  </Text>
+                ) : null}
+              </Stack>
+            </Alert>
+          ) : null}
+
+          <Stack gap="xs">
+            <Group justify="space-between" align="center" wrap="wrap">
+              <Title order={2} size="h4">
+                Dependencies ({filteredDeps.length})
+              </Title>
+              <SegmentedControl
+                size="xs"
+                value={filter}
+                onChange={(v) => setFilter(v as FilterMode)}
+                data={[
+                  { value: 'all', label: `All (${report.dependencies.length})` },
+                  {
+                    value: 'attention',
+                    label: `Needs attention (${report.dependencies.filter((d) => d.reviewStatus !== 'approved' || d.stale || d.budget.violations.length > 0).length})`,
+                  },
+                  {
+                    value: 'budget',
+                    label: `Over budget (${report.dependencies.filter((d) => d.budget.violations.length > 0).length})`,
+                  },
+                  {
+                    value: 'stale',
+                    label: `Stale (${report.dependencies.filter((d) => d.stale).length})`,
+                  },
+                ]}
+              />
+            </Group>
+
+            <Table striped highlightOnHover data-testid="readiness-table">
+              <TableThead>
+                <TableTr>
+                  <TableTh>File</TableTh>
+                  <TableTh>Category / Depth</TableTh>
+                  <TableTh>Review</TableTh>
+                  <TableTh>Specs</TableTh>
+                  <TableTh>Budgets</TableTh>
+                  <TableTh>Freshness</TableTh>
+                </TableTr>
+              </TableThead>
+              <TableTbody>
+                {filteredDeps.length === 0 ? (
+                  <TableTr>
+                    <TableTd colSpan={6}>
+                      <Text size="sm" c="dimmed">
+                        No dependencies match this filter.
+                      </Text>
+                    </TableTd>
+                  </TableTr>
+                ) : (
+                  filteredDeps.map((dep) => {
+                    const sb = STATUS_BADGE[dep.reviewStatus]
+                    return (
+                      <TableTr key={dep.fileId} data-testid={`readiness-row-${dep.fileId}`}>
+                        <TableTd>
+                          <Stack gap={2}>
+                            <Link className="gg-link" href={`/files/${dep.fileId}`}>
+                              {dep.name}
+                            </Link>
+                            <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                              {dep.relPath}
+                            </Text>
+                          </Stack>
+                        </TableTd>
+                        <TableTd>
+                          <Group gap={6} wrap="nowrap">
+                            <Badge variant="outline" color="gray" size="xs">
+                              {dep.category}
+                            </Badge>
+                            <Text size="xs" c="dimmed" className="gg-num">
+                              d{dep.depth}
+                            </Text>
+                          </Group>
+                        </TableTd>
+                        <TableTd>
+                          {dep.versionId ? (
+                            <Link href={`/versions/${dep.versionId}`} style={{ textDecoration: 'none' }}>
+                              <Badge variant="light" color={sb.color} size="sm">
+                                {sb.label}
+                              </Badge>
+                            </Link>
+                          ) : (
+                            <Badge variant="light" color={sb.color} size="sm">
+                              {sb.label}
+                            </Badge>
+                          )}
+                        </TableTd>
+                        <TableTd>
+                          <Text size="xs" className="gg-num">
+                            {compactSpecsSummary(dep.specs)}
+                          </Text>
+                        </TableTd>
+                        <TableTd>
+                          {dep.budget.status === 'warn' ? (
+                            <Badge
+                              variant="light"
+                              color="orange"
+                              size="sm"
+                              title={dep.budget.violations.map((v) => v.message).join('; ')}
+                            >
+                              ▲ {dep.budget.violations.length} warn
+                            </Badge>
+                          ) : dep.budget.status === 'nanite-exempt' ? (
+                            <Badge variant="light" color="blue" size="sm">
+                              ◆ Nanite
+                            </Badge>
+                          ) : (
+                            <Badge variant="light" color="green" size="sm">
+                              ✓ OK
+                            </Badge>
+                          )}
+                        </TableTd>
+                        <TableTd>
+                          {dep.stale ? (
+                            <Badge variant="light" color="orange" size="sm" title={dep.staleReason}>
+                              Stale
+                            </Badge>
+                          ) : (
+                            <Text size="xs" c="dimmed">
+                              Current
+                            </Text>
+                          )}
+                        </TableTd>
+                      </TableTr>
+                    )
+                  })
+                )}
+              </TableTbody>
+            </Table>
+          </Stack>
+        </>
+      ) : null}
+    </Stack>
+  )
+}
