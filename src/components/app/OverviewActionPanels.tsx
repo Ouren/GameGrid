@@ -14,8 +14,8 @@ export function OverviewActionPanels({ data, hasFolders }: { data: OverviewActio
   if (!showReview && !showQueues) return null
 
   return (
-    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md" mt="md" style={{ maxWidth: 820 }} data-testid="overview-action-panels">
-      <Paper withBorder p="sm" radius="sm" data-testid="overview-needs-review">
+    <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md" mt="md" data-testid="overview-action-panels">
+      <Paper withBorder bg="var(--gg-card)" radius="md" p="sm" data-testid="overview-needs-review">
         <Group justify="space-between" mb="xs">
           <Group gap="xs">
             <GameIcon name="version" size={20} />
@@ -50,7 +50,7 @@ export function OverviewActionPanels({ data, hasFolders }: { data: OverviewActio
         )}
       </Paper>
 
-      <Paper withBorder p="sm" radius="sm" data-testid="overview-review-queues">
+      <Paper withBorder bg="var(--gg-card)" radius="md" p="sm" data-testid="overview-review-queues">
         <Group justify="space-between" mb="xs">
           <Group gap="xs">
             <GameIcon name="asset" size={20} />

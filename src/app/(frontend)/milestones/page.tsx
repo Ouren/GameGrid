@@ -1,4 +1,4 @@
-import { Alert, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import React from 'react'
 
@@ -40,13 +40,13 @@ export default async function MilestonesPage() {
         }
       />
       {remote.connection ? null : (
-        <Alert color="gray" mb="sm" maw={900} data-testid="milestones-no-connection">
-          No GitHub connection in this project, so its milestones come from GameGrid only.{' '}
+        <Text size="sm" c="dimmed" mb="sm" data-testid="milestones-no-connection">
+          No GitHub connection in this project — milestones stay local to GameGrid (
           <Link className="gg-link" href="/settings#h-gh">
-            Connect GitHub
-          </Link>{' '}
-          to bring a repository’s milestones in.
-        </Alert>
+            GitHub settings
+          </Link>
+          ).
+        </Text>
       )}
       {rows.length ? (
         <Table aria-label="Milestones" maw={900} data-testid="milestones">

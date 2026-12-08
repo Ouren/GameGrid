@@ -28,6 +28,13 @@ const OVERVIEW: NavItem = { href: '/', label: 'Overview', icon: 'home', hint: 'Y
 /** Settings sits apart, below the project and profile it applies to. */
 const SETTINGS: NavItem = { href: '/settings', label: 'Settings', icon: 'settings', hint: 'Appearance, viewport, tasks and more' }
 
+const THEME_CYCLE = ['light', 'dark', 'system'] as const
+const THEME_LABELS: Record<(typeof THEME_CYCLE)[number], string> = {
+  light: 'Light',
+  dark: 'Dark',
+  system: 'System',
+}
+
 const GROUPS: { id: string; label: string; items: NavItem[] }[] = [
   {
     id: 'library',
@@ -37,7 +44,7 @@ const GROUPS: { id: string; label: string; items: NavItem[] }[] = [
   { href: '/files', label: 'Files', icon: 'files', hint: 'Browse and search every indexed file' },
   { href: '/assets', label: 'Assets', icon: 'asset', hint: 'The things your game is made of' },
   { href: '/versions', label: 'Versions', icon: 'version', hint: 'All versions and their review status' },
-  { href: '/review', label: 'Review', icon: 'version', hint: 'Review queues with 3D camera poses and draw-over notes' },
+  { href: '/review', label: 'Review', icon: 'play', hint: 'Review queues with 3D camera poses and draw-over notes' },
     ],
   },
   {
@@ -54,7 +61,7 @@ const GROUPS: { id: string; label: string; items: NavItem[] }[] = [
     label: 'Check',
     items: [
   { href: '/audits', label: 'Audits', icon: 'audit', hint: 'Check naming, portability, duplicates and file sizes' },
-  { href: '/readiness', label: 'Readiness', icon: 'audit', hint: 'Level approval progress and transitive performance budgets' },
+  { href: '/readiness', label: 'Readiness', icon: 'health', hint: 'Level approval progress and transitive performance budgets' },
   { href: '/history', label: 'Recent changes', icon: 'history', hint: 'What changed, newest first' },
     ],
   },
@@ -62,8 +69,10 @@ const GROUPS: { id: string; label: string; items: NavItem[] }[] = [
 
 export function AppFrame({ children, debugForced = false }: { children: React.ReactNode; debugForced?: boolean }) {
   const pathname = usePathname() ?? '/'
-  const { prefs } = usePrefs()
+  const { prefs, set, saveError } = usePrefs()
   const debugOn = debugForced || prefs.diagnostics.debugLogging
+  const currentTheme = prefs.appearance.theme
+  const nextTheme = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme) + 1) % THEME_CYCLE.length]!
   const [paletteLoaded, setPaletteLoaded] = React.useState(false)
   const [paletteOpen, setPaletteOpen] = React.useState(false)
   const openPalette = React.useCallback(() => {
@@ -97,9 +106,12 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
 
   const nav = (
     <nav aria-label="Main" style={{ display: 'flex', flexDirection: 'column', flex: '1 0 auto' }}>
-      <Title order={3} mb="sm">
+      <Title order={3} mb="xs">
         <Wordmark />
       </Title>
+      <div className="gg-proj-slot">
+        <ProjectSelector />
+      </div>
       <Button
         variant="default"
         size="xs"
@@ -122,13 +134,29 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
         </div>
       ))}
       <div style={{ marginTop: 'auto', paddingTop: 12 }}>
-        <ProjectSelector />
         <ProfileFoot />
+        <Button
+          type="button"
+          variant="subtle"
+          color="gray"
+          size="xs"
+          fullWidth
+          justify="space-between"
+          data-testid="shell-theme-toggle"
+          aria-label={`Theme: ${THEME_LABELS[currentTheme]}. Switch to ${THEME_LABELS[nextTheme]}.`}
+          title={`Switch theme to ${THEME_LABELS[nextTheme]}`}
+          onClick={() => set('appearance', { theme: nextTheme })}
+        >
+          <span>Theme</span>
+          <span>{THEME_LABELS[currentTheme]}</span>
+        </Button>
+        {saveError ? (
+          <Text size="xs" c="orange" role="status" mt={4} px={6} data-testid="prefs-save-error">
+            Settings couldn&rsquo;t save — will retry on next change.
+          </Text>
+        ) : null}
         <div className="gg-navgroup">{link(SETTINGS)}</div>
       </div>
-      <Text size="xs" c="dimmed" mt="xs">
-        Single user, runs on this machine.
-      </Text>
     </nav>
   )
 

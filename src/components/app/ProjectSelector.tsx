@@ -1,6 +1,7 @@
 'use client'
 
 import { NativeSelect, Stack, Text } from '@mantine/core'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useEffect, useState, useTransition } from 'react'
 
@@ -73,13 +74,13 @@ export function ProjectSelector() {
 
   const current = data.projects.find((p) => p.id === data.current)
   return (
-    <Stack gap={4} mb="sm" data-testid="project-selector" role="group" aria-label="Project">
+    <Stack gap={4} data-testid="project-selector" role="group" aria-label="Project">
       {data.projects.length > 1 ? (
         <NativeSelect label="Project" size="xs" data-testid="project-select" value={String(data.current)} disabled={pending} onChange={(e) => switchTo(Number(e.currentTarget.value))} data={data.projects.map((p) => ({ value: String(p.id), label: p.name }))} />
       ) : (
-        <Text size="xs" data-testid="project-current">
+        <Link href="/settings#h-proj" className="gg-projlink" data-testid="project-current">
           Project: {current?.name ?? 'My project'}
-        </Text>
+        </Link>
       )}
       {error ? (
         <Text size="xs" c="red" role="alert" data-testid="project-error">
