@@ -2,6 +2,7 @@
 /**
  * Task 4: One TrackerCard on /tasks/[id] — fixed min-height skeleton, local side-by-side Create & Link,
  * linked status + badge + single Refresh button, missing issue wording, and tracker-neutral labels.
+ * Wave 3A: linked, the card is a summary with a "Go to Send" link to SendDock (#gg-send), never a second Send button.
  */
 import { MantineProvider } from '@mantine/core'
 import React, { act } from 'react'
@@ -132,7 +133,94 @@ describe('TrackerCard', () => {
     expect(document.querySelector('[data-testid="tgh-pulls"]')?.textContent).toContain('example-owner/example-repo#19')
     expect(document.querySelector('[data-testid="tgh-commits"]')?.textContent).toContain('Smooth step')
     expect(document.querySelector('[data-testid="tgh-unlink"]')?.textContent).toContain('Unlink from GitHub')
-    expect(document.querySelector('[data-testid="tracker-card-send"]')?.textContent).toContain('Send (1)')
+    // Summary only: no second Send button; a link points at the one SendDock button instead.
+    expect(document.querySelector('[data-testid="tracker-card-send"]')).toBeNull()
+    const go = document.querySelector<HTMLAnchorElement>('[data-testid="skip-to-send"]')!
+    expect(go).not.toBeNull()
+    expect(go.getAttribute('href')).toBe('#gg-send')
+    expect(go.textContent).toBe('Go to Send (1 change)')
+  })
+
+  it('the Go to Send link focuses the SendDock button and never sends by itself', async () => {
+    const send = vi.fn(async () => {})
+    state.value = {
+      data: {
+        link: { syncState: 'linked', linkedAt: '2026-12-01T10:00:00Z', lastSyncedAt: null, lastError: null, connection: 1 },
+        item: { repo: 'studio/game', number: 3, kind: 'issue', state: 'open', title: 'Jump', url: 'https://github.com/studio/game/issues/3', labels: [], assignees: [], milestone: null, missing: false, body: null },
+        pulls: [],
+        commits: [],
+        willClose: [],
+      },
+      connections: [],
+      sync: { tracker: null, lastRead: null, reachable: true, fields: {}, pending: [], held: [], conflicts: ['title'], canSend: { ok: true } },
+      view: { tracker: 'studio/game', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: true, online: true, phase: 'idle', pending: [], conflicts: ['title'] },
+      repos: [],
+      repo: '',
+      setRepo: () => {},
+      createPending: null,
+      waiting: false,
+      send,
+      reload: async () => {},
+    }
+    await mount(React.createElement(TrackerCard, { taskId: 1, profiles: [] }))
+    const dockButton = document.createElement('button')
+    dockButton.id = 'gg-send'
+    dockButton.scrollIntoView = vi.fn()
+    document.body.appendChild(dockButton)
+    const go = document.querySelector<HTMLAnchorElement>('[data-testid="skip-to-send"]')!
+    expect(go.textContent).toBe('Go to Send to review the conflict')
+    await act(async () => go.click())
+    expect(document.activeElement).toBe(dockButton)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('shows no Go to Send link when the linked task is up to date', async () => {
+    state.value = {
+      data: {
+        link: { syncState: 'linked', linkedAt: '2026-12-01T10:00:00Z', lastSyncedAt: null, lastError: null, connection: 1 },
+        item: { repo: 'studio/game', number: 3, kind: 'issue', state: 'open', title: 'Jump', url: '', labels: [], assignees: [], milestone: null, missing: false, body: null },
+        pulls: [],
+        commits: [],
+        willClose: [],
+      },
+      connections: [],
+      sync: null,
+      view: { tracker: 'studio/game', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: true, online: true, phase: 'idle', pending: [], conflicts: [] },
+      repos: [],
+      repo: '',
+      setRepo: () => {},
+      createPending: null,
+      waiting: false,
+      send: async () => {},
+      reload: async () => {},
+    }
+    await mount(React.createElement(TrackerCard, { taskId: 1, profiles: [] }))
+    expect(document.querySelector('[data-testid="skip-to-send"]')).toBeNull()
+    expect(document.querySelector('[data-testid="tracker-card-send"]')).toBeNull()
+  })
+
+  it('keeps the MayExist recovery on an unlinked task: Create anyway only behind it, never while waiting', async () => {
+    const base = {
+      data: { link: null, item: null, pulls: [], commits: [], willClose: [] },
+      connections: [{ id: 1, project: 1, accountId: 'a', provider: 'github', repos: [{ repoId: 1, fullName: 'studio/game' }], pollSec: 300, loginMap: [], state: 'idle', lastPolledAt: null, lastError: null }],
+      sync: null,
+      view: { tracker: 'studio/game', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: false, online: true, phase: 'idle', pending: [], conflicts: [] },
+      repos: ['studio/game'],
+      repo: 'studio/game',
+      setRepo: () => {},
+      createPending: { repo: 'studio/game', at: '2026-12-05T10:00:00Z', issuesUrl: 'https://github.com/studio/game/issues' },
+      send: async () => {},
+      reload: async () => {},
+    }
+    state.value = { ...base, waiting: true }
+    await mount(React.createElement(TrackerCard, { taskId: 1, profiles: [] }))
+    expect(document.body.textContent).not.toContain('Create anyway')
+
+    state.value = { ...base, waiting: false }
+    await mount(React.createElement(TrackerCard, { taskId: 1, profiles: [] }))
+    expect(document.querySelector('[data-testid="tracker-card-create"]')).toBeNull()
+    expect(document.querySelector('[data-testid="skip-to-send"]')).toBeNull()
+    expect(document.body.textContent).toContain('Create anyway')
   })
 
   it('uses describeTracker name and noun for non-GitHub trackers without hardcoding GitHub', async () => {
