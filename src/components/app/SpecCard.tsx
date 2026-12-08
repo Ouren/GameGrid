@@ -1,9 +1,24 @@
+'use client'
+
 import { Badge, Group, Stack, Table, TableTbody, TableTd, TableTh, TableTr, Title } from '@mantine/core'
 import React from 'react'
 
-import { formatBytesCompact, formatCountCompact, type FileSpecs } from '@/model/fileSpecs'
+import { formatCountCompact, type FileSpecs } from '@/model/fileSpecs'
+import { usePrefs } from '@/prefs/PrefsProvider'
 
-export function SpecCard({ specs, subtype }: { specs: FileSpecs; subtype?: string | null }) {
+import { formatSize } from './format'
+
+export function SpecCard({
+  specs,
+  subtype,
+  sizeMode,
+}: {
+  specs: FileSpecs
+  subtype?: string | null
+  sizeMode?: 'iec' | 'si'
+}) {
+  const { prefs } = usePrefs()
+  const unitMode = sizeMode ?? prefs.units.fileSize
   const rows: { label: string; value: string; title?: string }[] = []
 
   if (specs.triangles !== undefined) {
@@ -32,7 +47,7 @@ export function SpecCard({ specs, subtype }: { specs: FileSpecs; subtype?: strin
       value: specs.depth && specs.depth > 1 ? `${specs.width} × ${specs.height} × ${specs.depth}` : `${specs.width} × ${specs.height}`,
     })
   }
-  if (specs.estimatedVramBytes !== undefined) rows.push({ label: 'Est. VRAM', value: formatBytesCompact(specs.estimatedVramBytes) })
+  if (specs.estimatedVramBytes !== undefined) rows.push({ label: 'Est. VRAM', value: formatSize(specs.estimatedVramBytes, unitMode) })
   if (specs.compression) rows.push({ label: 'Compression', value: specs.compression })
   if (specs.textureGroup) rows.push({ label: 'Texture group', value: specs.textureGroup })
   if (specs.frames !== undefined && specs.frames > 1) rows.push({ label: 'Frames', value: String(specs.frames) })

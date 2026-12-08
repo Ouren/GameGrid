@@ -8,14 +8,18 @@
 <link rel="stylesheet" href="confirm.css">
 <script src="confirm.js" defer></script>
 </head>
-<body>
+<body role="dialog" aria-modal="true" aria-labelledby="dialog-title">
 <main id="content"></main>
 <footer>
+<div class="footer-meta">
 <p id="footnote"></p>
 <p id="mark-credit" class="credit">GitHub mark from Octicons, MIT, &copy; GitHub Inc.; not affiliated with GitHub</p>
+</div>
+<div class="footer-actions">
 <p id="send-reason" class="reason">Send works a second after this window is in front.</p>
 <p id="send-notice" class="sr-only" role="status" aria-live="polite"></p>
 <div id="buttons"></div>
+</div>
 </footer>
 </body>
 </html>

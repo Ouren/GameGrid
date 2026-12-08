@@ -188,7 +188,7 @@ export function VersionForm({ id, description, customFields, defs }: { id: numbe
       }}
     >
       <Stack gap="xs" maw={560}>
-        <TextInput label="Description" description="Shown beside the version number in the asset's list of versions." data-testid="version-edit-description"value={d.description} maxLength={200} onChange={(e) => setD({ ...d, description: e.currentTarget.value })} />
+        <TextInput label="Description" description="Shown beside the version number in the asset's list of versions." data-testid="version-edit-description" value={d.description} maxLength={200} onChange={(e) => setD({ ...d, description: e.currentTarget.value })} />
         <CustomFieldsForm defs={defs} values={d.cf} onChange={(cf) => setD({ ...d, cf })} errors={fieldErrors} idPrefix="version-cf" />
         {error ? (
           <Alert color="red" role="alert" data-testid="version-error">

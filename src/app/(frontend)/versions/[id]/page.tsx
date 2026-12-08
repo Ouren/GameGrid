@@ -4,7 +4,6 @@ import { notFound } from 'next/navigation'
 import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
-import { BudgetStrip } from '@/components/app/BudgetStrip'
 import { CompareAction } from '@/components/app/CompareAction'
 import { counterpart, previousVersion } from '@/components/app/compareTargets'
 import { DeleteEntity } from '@/components/app/DeleteEntity'
@@ -21,7 +20,7 @@ import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
 import { VersionPreview, type VersionPreviewItem } from '@/components/app/VersionPreview'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
-import { evaluateFileBudget, type BudgetEvaluation, type BudgetViolation } from '@/model/budgets'
+import { evaluateFileBudget } from '@/model/budgets'
 import { getActiveBudgets } from '@/model/budgetsActive'
 import { diffFileSpecs, extractFileSpecs, type FileSpecs } from '@/model/fileSpecs'
 import { CHUNK } from '@/model/tx'
@@ -161,18 +160,6 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           : null,
     }
   })
-  const evaluatedBudgets = previewItems.filter((item): item is VersionPreviewItem & { budget: BudgetEvaluation } => Boolean(item.budget))
-  const versionViolations: BudgetViolation[] = evaluatedBudgets.flatMap((item) =>
-    item.budget.violations.map((v) => ({ ...v, message: `${item.name}: ${v.message}` })),
-  )
-  const anyNaniteExempt = evaluatedBudgets.some((item) => item.budget.naniteExempt)
-  const versionBudgetEvaluation: BudgetEvaluation | null = evaluatedBudgets.length
-    ? {
-        status: versionViolations.length > 0 ? 'warn' : anyNaniteExempt ? 'nanite-exempt' : 'within',
-        naniteExempt: anyNaniteExempt,
-        violations: versionViolations,
-      }
-    : null
 
   const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))
   const asset = typeof version.asset === 'object' && version.asset ? version.asset.name : `Asset ${idOf(version.asset)}`
@@ -209,8 +196,8 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
       <Stack gap="lg">
       <div>
         <BackLink list="/versions" label="Back to versions" />
-        <Group gap="sm" mt="xs" wrap="nowrap">
-          <GameIcon name="version" size={40} />
+        <Group gap="sm" mt="xs" wrap="nowrap" align="center">
+          <GameIcon name="version" size={32} />
           <Title order={1} data-testid="version-title" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
             {asset} v{version.number}
           </Title>
@@ -239,7 +226,6 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           </Title>
           <ReviewBadge status={status} />
         </Group>
-        {versionBudgetEvaluation ? <div style={{ marginBottom: 8 }}><BudgetStrip evaluation={versionBudgetEvaluation} scopeLabel="Version budgets" /></div> : null}
         <ReviewPanel versionId={id} status={status} createTaskDefault={createTaskDefault} onGithub={onGithub} />
         <VersionLinkedTasks versionId={id} reviewStatus={status} />
         <Title order={3} size="h4" mt="md" mb={4}>
@@ -325,7 +311,6 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           Published outputs
         </Title>
         <Hint>Publishing records a file as released, with a checksum (fingerprint) of its contents so later changes can be flagged. No file is copied or changed. Publishing the same file again from this version supersedes the earlier record.</Hint>
-        {versionBudgetEvaluation ? <div style={{ marginBottom: 8 }}><BudgetStrip evaluation={versionBudgetEvaluation} scopeLabel="Publish budgets" /></div> : null}
         <PublishPanel versionId={id} files={files.docs.filter((f) => f.status === 'present').map((f) => ({ id: Number(f.id), name: f.name }))} />
         <Title order={3} size="h4" mt="md" mb={4}>
           Publish history

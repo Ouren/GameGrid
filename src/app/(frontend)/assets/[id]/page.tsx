@@ -82,7 +82,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
       <div>
         <BackLink list="/assets" label="Back to assets" />
         <Group gap="sm" mt="xs" wrap="nowrap" align="center">
-          <GameIcon name="asset" size={36} />
+          <GameIcon name="asset" size={32} />
           <Title order={1} data-testid="asset-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             {asset.name}
           </Title>
