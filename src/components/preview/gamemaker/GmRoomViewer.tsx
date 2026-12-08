@@ -9,6 +9,7 @@ import { decodeRoomForRender, decodeTileCell, type DecodedGmRoom, type DecodedIn
 import { LIMITS } from '@/engine/limits'
 import type { PreviewSource } from '@/preview/types'
 
+import { ViewerBar, type ViewerShortcut } from '../ViewerBar'
 import { sampleGmPath } from './GmPathViewer'
 import { runGmRoomWorker } from './runGmRoomWorker'
 
@@ -18,6 +19,16 @@ const VIEW_W = 840
 const VIEW_H = 520
 const MAX_CONCURRENT_IMAGES = 6
 const PLACEHOLDER_SIZE = 32
+
+const GM_ROOM_SHORTCUTS: readonly ViewerShortcut[] = [
+  { keys: 'Drag', action: 'Pan room' },
+  { keys: 'Scroll', action: 'Zoom at cursor' },
+  { keys: 'Arrow keys', action: 'Pan room (when canvas has focus)' },
+  { keys: '+ / −', action: 'Zoom in or out' },
+  { keys: '0', action: 'Fit room to view' },
+  { keys: 'Click', action: 'Inspect instance or asset' },
+  { keys: 'Esc', action: 'Clear selection or close layers' },
+]
 
 interface Camera2D {
   /** Pixels on canvas per room pixel. */
@@ -573,7 +584,15 @@ export function GmRoomViewer({
 
   return (
     <div style={{ display: 'grid', gap: 8 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+      <ViewerBar
+        ariaLabel="Room viewer controls"
+        testId="gm-room-controls-bar"
+        shortcuts={GM_ROOM_SHORTCUTS}
+        shortcutsTitle="Room viewer shortcuts"
+        shortcutsLabel="Room viewer keyboard shortcuts"
+        shortcutsTriggerTestId="gm-room-shortcuts-trigger"
+        shortcutsPopoverTestId="gm-room-shortcuts-popover"
+      >
         <button type="button" onClick={() => room && setCam(fitCamera(room.width, room.height, VIEW_W, VIEW_H))}>
           Fit room
         </button>
@@ -603,7 +622,7 @@ export function GmRoomViewer({
             Layers ({room.layers.length})
           </button>
         )}
-      </div>
+      </ViewerBar>
 
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <canvas

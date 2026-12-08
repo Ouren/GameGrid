@@ -7,12 +7,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PlayState, SyncBus } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 
+import { ViewerBar, type ViewerShortcut } from './ViewerBar'
+
 type SpriteSource = Extract<PreviewSource, { kind: 'sprite' }>
 type FrameRegion = { x: number; y: number; w: number; h: number } | null
 
 const MAX_W = 640
 const MAX_H = 400
 const MAX_STRIP_FRAMES = 128
+
+const SPRITE_SHORTCUTS: readonly ViewerShortcut[] = [
+  { keys: 'Space', action: 'Play or pause animation' },
+  { keys: '← or [', action: 'Previous frame' },
+  { keys: '→ or ]', action: 'Next frame' },
+]
 
 type BgMode = 'checker' | 'dark' | 'light'
 
@@ -549,8 +557,8 @@ export function SpritePlayer({
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null
-    // Never hijack Space or Arrow keys when focus is on an interactive control.
-    if (target && target !== e.currentTarget && target.closest('button, input, select, textarea, a, [role="button"]')) return
+    // Never hijack Space or Arrow keys when focus is on an interactive control or inside an open popover.
+    if (target && target !== e.currentTarget && target.closest('button, input, select, textarea, a, [role="button"], [role="dialog"]')) return
     if (e.key === ' ') {
       e.preventDefault()
       toggle()
@@ -586,7 +594,16 @@ export function SpritePlayer({
         <div ref={host} style={{ display: 'inline-flex', margin: 'auto' }} />
       </div>
 
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+      <ViewerBar
+        ariaLabel="Sprite controls"
+        testId="sprite-controls-bar"
+        shortcuts={SPRITE_SHORTCUTS}
+        shortcutsTitle="Sprite shortcuts"
+        shortcutsLabel="Sprite keyboard shortcuts"
+        shortcutsTriggerTestId="sprite-shortcuts-trigger"
+        shortcutsPopoverTestId="sprite-shortcuts-popover"
+        style={{ gap: 10, marginTop: 8 }}
+      >
         {source.animations && source.animations.length > 1 && (
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
             Animation
@@ -687,7 +704,7 @@ export function SpritePlayer({
             </button>
           ))}
         </span>
-      </div>
+      </ViewerBar>
 
       {effectiveFrameCount > 1 && stripThumbs.length > 0 && (
         <div

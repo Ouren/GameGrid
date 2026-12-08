@@ -9,7 +9,15 @@ import { clampVolume, keySeek, loopJump, spokenPosition } from '@/preview/audioP
 import type { PlayState, SyncBus } from '@/preview/sync'
 import { formatTime } from '@/preview/videoTime'
 
+import { ViewerBar, type ViewerShortcut } from './ViewerBar'
+
 export const UNPLAYABLE_AUDIO = "this audio format can't be played here"
+const AUDIO_SHORTCUTS: readonly ViewerShortcut[] = [
+  { keys: 'Space', action: 'Play or pause (while player has focus)' },
+  { keys: '← / →', action: 'Seek 1 second (on position slider)' },
+  { keys: 'PgUp / PgDn', action: 'Seek 10 seconds (on position slider)' },
+  { keys: 'Home / End', action: 'Jump to start or end (on position slider)' },
+]
 /** While playing, positions closer than this are left alone, so two synced players do not keep seeking. */
 const SYNC_TOLERANCE_S = 0.08
 /** Read by screen readers, not shown. */
@@ -197,11 +205,12 @@ export function AudioPlayer({
     volumePref.save?.(next)
   }
 
-  /** Space plays and pauses while focus is in the player, except on its buttons and checkboxes, which take Space themselves. */
+  /** Space plays and pauses while focus is in the player, except on its buttons, checkboxes, or open dialogs. */
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== ' ') return
     const t = e.target as HTMLElement
     if (t.tagName === 'BUTTON' || (t instanceof HTMLInputElement && t.type === 'checkbox')) return
+    if (t.closest('[role="dialog"]')) return
     e.preventDefault()
     toggle()
   }
@@ -255,7 +264,21 @@ export function AudioPlayer({
         aria-valuetext={spokenPosition(time, duration)}
         style={{ width: '100%' }}
       />
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+      <ViewerBar
+        ariaLabel="Audio controls"
+        testId="audio-controls-bar"
+        shortcuts={AUDIO_SHORTCUTS}
+        shortcutsTitle="Audio shortcuts"
+        shortcutsLabel="Audio keyboard shortcuts"
+        shortcutsNotes={
+          source.loop
+            ? ['Loop region repeats the loop the file states: close to how an engine loops it, not exact.']
+            : undefined
+        }
+        shortcutsTriggerTestId="audio-shortcuts-trigger"
+        shortcutsPopoverTestId="audio-shortcuts-popover"
+        style={{ gap: 12, marginTop: 4 }}
+      >
         <button type="button" onClick={toggle} aria-label={playing ? 'Pause audio' : 'Play audio'}>
           {playing ? 'Pause' : 'Play'}
         </button>
@@ -277,12 +300,10 @@ export function AudioPlayer({
           Volume
           <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => changeVolume(Number(e.target.value))} aria-valuetext={`${Math.round(volume * 100)}%`} data-testid="audio-volume" />
         </label>
-      </div>
-      <Hint>
-        Press Space to play or pause while the player has focus. On the position slider, arrow keys move 1 second and Page Up and Page Down move 10.
-        {source.loop ? ' Loop region repeats the loop the file states: close to how an engine loops it, not exact.' : ''}
-        {source.facts?.durationEstimated ? ' The length is estimated: this MP3 has no length header.' : ''}
-      </Hint>
+      </ViewerBar>
+      {source.facts?.durationEstimated ? (
+        <Hint>The length is estimated: this MP3 has no length header.</Hint>
+      ) : null}
       <AudioFactsList source={source} changed={changedFacts} />
     </div>
   )
