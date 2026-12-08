@@ -63,6 +63,8 @@ test('create a review queue on /review and approve a version inside /review/[id]
   expect(verRes.status).toBe(201)
 
   await page.goto(`${base}/review`)
+  await expect(page.getByTestId('review-queue-new-toggle')).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('review-queue-new-toggle').click()
   await expect(page.getByTestId('review-queue-create-form')).toBeVisible({ timeout: 30_000 })
   await page.getByTestId('review-queue-name').fill('Prop Dailies')
   await page.getByTestId('review-queue-create-submit').click()

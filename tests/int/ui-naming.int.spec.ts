@@ -243,6 +243,7 @@ describe('audit results', () => {
     expect(one('waiver-row').textContent).toContain('console build skips it')
     expect(one('waiver-inactive')).toBeDefined()
     await click(one('waiver-remove'))
+    await click(one('waiver-remove-confirm'))
     expect(calls.find((c) => c.method === 'DELETE')!.url).toBe('/runtime/audits/waivers/5')
     expect(changed).toBe(1)
   })

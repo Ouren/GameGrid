@@ -1,9 +1,9 @@
 'use client'
 
-import { Button, Group, Stack, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
-import React, { useEffect, useRef, useState, useTransition } from 'react'
+import React, { useState } from 'react'
 
+import { ConfirmAction } from './ConfirmAction'
 import { deleteAsset, deleteFacts, deleteVersion, removeFileFromAsset } from './entityActions'
 import type { DeleteFacts } from './entityActions'
 import { Tip } from './Tip'
@@ -27,128 +27,89 @@ export function deleteSentence(kind: 'asset' | 'version', name: string, f: Delet
 export function DeleteEntity({ kind, id, name, compact }: { kind: 'asset' | 'version'; id: number; name: string; compact?: boolean }) {
   const router = useRouter()
   const [facts, setFacts] = useState<DeleteFacts | null>(null)
-  const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [pending, start] = useTransition()
-  const panel = useRef<HTMLDivElement>(null)
-  const opener = useRef<HTMLButtonElement>(null)
-  // The question takes focus when it opens, and the Delete button gets it back when it closes.
-  useEffect(() => {
-    if (asking) panel.current?.focus()
-  }, [asking])
-  const keep = () => {
-    setAsking(false)
-    setTimeout(() => opener.current?.focus(), 0)
+
+  const ask = async (): Promise<boolean> => {
+    setError(null)
+    const f = await deleteFacts(kind, id)
+    if (!f) {
+      setError(`Could not check what deleting this ${kind} removes.`)
+      return false
+    }
+    setFacts(f)
+    return true
   }
 
-  const ask = () =>
-    start(async () => {
-      setError(null)
-      const f = await deleteFacts(kind, id)
-      if (!f) return setError(`Could not check what deleting this ${kind} removes.`)
-      setFacts(f)
-      setAsking(true)
-    })
-  const confirm = () =>
-    start(async () => {
-      const r = kind === 'asset' ? await deleteAsset(id, facts ?? undefined) : await deleteVersion(id, facts ?? undefined)
-      if (!r.ok) {
-        setError(r.error)
-        // Show what is there now, so the next "Yes" is for the counts the user can see.
-        const fresh = await deleteFacts(kind, id)
-        if (fresh) setFacts(fresh)
-        return
-      }
-      router.push(r.assetId ? `/assets/${r.assetId}` : '/assets')
-      router.refresh()
-    })
-
-  if (asking && facts) {
-    return (
-      <Stack gap="xs" role="alert" tabIndex={-1} ref={panel} data-testid={`${kind}-delete-ask`} style={{ maxWidth: 560, outline: 'none' }}>
-        <Text size="sm">{deleteSentence(kind, name, facts)}</Text>
-        <Group gap="xs">
-          <Button color="red" size={compact ? 'compact-sm' : 'sm'} loading={pending} data-testid={`${kind}-delete-confirm`} onClick={confirm}>
-            Yes, delete {kind}
-          </Button>
-          <Button variant="default" size={compact ? 'compact-sm' : 'sm'} disabled={pending} data-testid={`${kind}-delete-keep`} onClick={keep}>
-            Keep
-          </Button>
-        </Group>
-        {error ? (
-          <Text size="sm" c="red" role="alert">
-            {error}
-          </Text>
-        ) : null}
-      </Stack>
-    )
+  const confirm = async (): Promise<boolean> => {
+    const r = kind === 'asset' ? await deleteAsset(id, facts ?? undefined) : await deleteVersion(id, facts ?? undefined)
+    if (!r.ok) {
+      setError(r.error)
+      // Show what is there now, so the next "Yes" is for the counts the user can see.
+      const fresh = await deleteFacts(kind, id)
+      if (fresh) setFacts(fresh)
+      return false
+    }
+    router.push(r.assetId ? `/assets/${r.assetId}` : '/assets')
+    router.refresh()
+    return true
   }
+
   return (
-    <>
-      <Button ref={opener} variant={compact ? 'subtle' : 'default'} color="red" size={compact ? 'compact-sm' : 'sm'} loading={pending} data-testid={`${kind}-delete`} aria-label={`Delete ${kind} ${name}`} onClick={ask}>
-        {compact ? 'Delete' : `Delete ${kind}…`}
-      </Button>
-      {error ? (
-        <Text size="sm" c="red" role="alert">
-          {error}
-        </Text>
-      ) : null}
-    </>
+    <ConfirmAction
+      label={compact ? 'Delete' : `Delete ${kind}…`}
+      ariaLabel={`Delete ${kind} ${name}`}
+      prompt={facts ? deleteSentence(kind, name, facts) : null}
+      confirmLabel={`Yes, delete ${kind}`}
+      cancelLabel="Keep"
+      layout="stack"
+      role="alert"
+      initialFocus="panel"
+      size={compact ? 'compact-sm' : 'sm'}
+      triggerVariant={compact ? 'subtle' : 'default'}
+      error={error}
+      onRequestOpen={ask}
+      onConfirm={confirm}
+      triggerTestId={`${kind}-delete`}
+      panelTestId={`${kind}-delete-ask`}
+      confirmTestId={`${kind}-delete-confirm`}
+      cancelTestId={`${kind}-delete-keep`}
+    />
   )
 }
 
 /** Takes one file out of an asset. Asks first; the file itself is not deleted. */
 export function RemoveAssetFile({ assetId, fileId, name }: { assetId: number; fileId: number; name: string }) {
   const router = useRouter()
-  const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [pending, start] = useTransition()
-  const panel = useRef<HTMLDivElement>(null)
-  const opener = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (asking) panel.current?.focus()
-  }, [asking])
-  const keep = () => {
-    setAsking(false)
-    setTimeout(() => opener.current?.focus(), 0)
-  }
-  if (asking) {
-    return (
-      <Stack gap="xs" role="alert" tabIndex={-1} ref={panel} data-testid="asset-file-ask" style={{ maxWidth: 560, outline: 'none' }}>
-        <Text size="sm">Take {name} out of this asset? The file stays in your library, and no file on your computer is changed.</Text>
-        <Group gap="xs">
-          <Button
-            color="red"
-            size="compact-sm"
-            loading={pending}
-            data-testid="asset-file-confirm"
-            onClick={() =>
-              start(async () => {
-                const r = await removeFileFromAsset(assetId, fileId)
-                if (r.ok) router.refresh()
-                else setError(r.error)
-              })
-            }
-          >
-            Yes, take it out
-          </Button>
-          <Button variant="default" size="compact-sm" disabled={pending} data-testid="asset-file-keep" onClick={keep}>
-            Keep
-          </Button>
-        </Group>
-        {error ? (
-          <Text size="sm" c="red" role="alert">
-            {error}
-          </Text>
-        ) : null}
-      </Stack>
-    )
-  }
+
   return (
-    <Tip label="Takes the file out of this asset; the file itself is not deleted.">
-      <Button ref={opener} size="compact-sm" variant="subtle" color="red" data-testid="asset-file-remove" aria-label={`Remove ${name} from this asset`} onClick={() => setAsking(true)}>
-        Remove
-      </Button>
-    </Tip>
+    <ConfirmAction
+      label="Remove"
+      ariaLabel={`Remove ${name} from this asset`}
+      prompt={`Take ${name} out of this asset? The file stays in your library, and no file on your computer is changed.`}
+      confirmLabel="Yes, take it out"
+      cancelLabel="Keep"
+      layout="stack"
+      role="alert"
+      initialFocus="panel"
+      size="compact-sm"
+      triggerVariant="subtle"
+      error={error}
+      wrapTrigger={(button) => <Tip label="Takes the file out of this asset; the file itself is not deleted.">{button}</Tip>}
+      onConfirm={async () => {
+        setError(null)
+        const r = await removeFileFromAsset(assetId, fileId)
+        if (!r.ok) {
+          setError(r.error)
+          return false
+        }
+        router.refresh()
+        return true
+      }}
+      triggerTestId="asset-file-remove"
+      panelTestId="asset-file-ask"
+      confirmTestId="asset-file-confirm"
+      cancelTestId="asset-file-keep"
+    />
   )
 }

@@ -33,11 +33,10 @@ export default async function SourcesPage() {
 
   return (
     <>
-      <PageHeader icon="source" title="Sources" hint="The folders on this computer that GameGrid watches and indexes, and the Git repositories it knows about." />
+      <PageHeader icon="source" title="Sources" hint="Watched folders and Git repositories." />
       {sources.docs.length === 0 ? (
         <div style={{ marginBottom: 24 }}>
           <EmptyState icon="source">No folders yet.</EmptyState>
-          <Hint>Use the Add folder form below. Its files are then indexed and shown on the Files page.</Hint>
         </div>
       ) : (
         <>
@@ -72,7 +71,7 @@ export default async function SourcesPage() {
           </TableTbody>
         </Table>
         <div style={{ marginBottom: 24 }}>
-          {sources.docs.some((s) => projectOf(s.project) === null) ? <Hint>A folder marked Unassigned belongs to no project. Choose a project for it so that project&rsquo;s naming rules and audits look at its files.</Hint> : null}
+          {sources.docs.some((s) => projectOf(s.project) === null) ? <Hint>Assign a project to Unassigned folders so naming rules and audits include them.</Hint> : null}
         </div>
         </>
       )}
