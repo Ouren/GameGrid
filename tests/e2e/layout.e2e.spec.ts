@@ -453,7 +453,7 @@ test.describe('6. drawers in a narrow window', () => {
 
   test('below 1280 px the sidebar is not drawn; its opener opens a drawer, focus moves in, Esc closes it and focus returns', async () => {
     await page.goto(`${base}/files`)
-    await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+    await expect(main().getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
     await expect(sep('sidebar')).toHaveCount(0)
     const opener = page.getByTestId('drawer-open-sidebar')
     await expect(opener).toBeVisible({ timeout: 30_000 })

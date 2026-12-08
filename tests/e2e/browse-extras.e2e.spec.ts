@@ -41,7 +41,7 @@ async function listedFiles() {
 
 async function openFiles(query = '') {
   await page.goto(`${base}/files${query}`)
-  await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('sidebar-main').getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
 }
 
 async function openFilePage(relPath: string) {

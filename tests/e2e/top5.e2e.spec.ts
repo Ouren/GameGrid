@@ -206,7 +206,7 @@ test.describe('stale exports', () => {
 
   test('the "Stale exports" filter lists the stale export only', async () => {
     await page.goto(`${base}/files`)
-    await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByTestId('sidebar-main').getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
     await expect(async () => {
       if ((await page.getByTestId('filter-stale').getAttribute('aria-pressed')) !== 'true') await page.getByTestId('filter-stale').click()
       await expect(page.getByTestId('file-row')).toHaveCount(1, { timeout: 5000 })
@@ -330,7 +330,7 @@ test.describe('compare', () => {
 
   test('selecting exactly two files offers Compare', async () => {
     await page.goto(`${base}/files`)
-    await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByTestId('sidebar-main').getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
     await expect(async () => {
       await page.getByTestId('files-filter-q').fill('.stl')
       await expect(page.getByTestId('file-row')).toHaveCount(2, { timeout: 4000 })

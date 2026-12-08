@@ -24,7 +24,8 @@ let page: Page
 let base: string
 
 const rows = () => page.getByTestId('file-row')
-const count = async () => Number(/(\d+)/.exec(await page.getByTestId('files-count').innerText())![1])
+const filesCount = () => page.getByTestId('sidebar-main').getByTestId('files-count')
+const count = async () => Number(/(\d+)/.exec(await filesCount().innerText())![1])
 const currentProfile = () => currentProfileName(page)
 
 /** The Default profile's theme as the server has it stored (not as the page shows it). */
@@ -177,10 +178,10 @@ test.describe('B4 file browser', () => {
 
   test('lists indexed files, with a count, and never lists code files', async () => {
     await openFiles()
-    await expect(page.getByTestId('files-count')).toHaveText(/\d+ files?/)
+    await expect(filesCount()).toHaveText(/\d+ files?/)
     await expect(page.getByTestId('files-table')).toHaveAttribute('role', 'grid')
     await page.getByTestId('files-filter-q').fill('player')
-    await expect.poll(async () => page.getByTestId('files-count').innerText(), { timeout: 15_000 }).toMatch(/^0 files?/)
+    await expect.poll(async () => filesCount().innerText(), { timeout: 15_000 }).toMatch(/^0 files?/)
     await page.getByTestId('files-filter-q').fill('')
     await expect(rows().first()).toBeVisible()
   })
@@ -294,14 +295,14 @@ test.describe('B4 file browser', () => {
   test('refresh picks up a file written into the watched folder', async () => {
     await openFiles()
     await page.getByTestId('files-filter-q').fill('fresh_drop')
-    await expect.poll(async () => page.getByTestId('files-count').innerText(), { timeout: 15_000 }).toMatch(/^0 files?/)
+    await expect.poll(async () => filesCount().innerText(), { timeout: 15_000 }).toMatch(/^0 files?/)
     fs.writeFileSync(path.join(projectRoot, 'art', 'fresh_drop.png'), fs.readFileSync(path.join(projectRoot, REL.png)))
     await expect
       .poll(
         async () => {
           await page.getByTestId('view-menu').click()
           await page.getByTestId('view-refresh').click()
-          return /^1 file/.test(await page.getByTestId('files-count').innerText())
+          return /^1 file/.test(await filesCount().innerText())
         },
         { timeout: 60_000, intervals: [1000, 2000], message: 'the new file to appear after the watcher indexes it and Refresh re-queries' },
       )

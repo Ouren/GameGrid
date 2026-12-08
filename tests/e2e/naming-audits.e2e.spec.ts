@@ -108,7 +108,7 @@ async function expectBadges(expected: Record<string, number>, why: string) {
     .poll(
       async () => {
         await page.goto(`${base}/files`)
-        await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+        await expect(page.getByTestId('sidebar-main').getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
         const out: Record<string, number> = {}
         for (const name of Object.keys(expected)) {
           const row = page.getByTestId('file-row').filter({ hasText: name })

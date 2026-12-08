@@ -35,12 +35,13 @@ const CUBE = 'godot/models/cube.glb'
 const rows = () => page.getByTestId('file-row')
 const rowFor = (name: string) => rows().filter({ hasText: name })
 const currentProfile = () => currentProfileName(page)
+const filesCount = () => page.getByTestId('sidebar-main').getByTestId('files-count')
 /** The number in the files count; -1 while the label has no number yet (still loading), so polls simply retry. */
-const count = async () => Number(/(\d+)/.exec(await page.getByTestId('files-count').innerText())?.[1] ?? -1)
+const count = async () => Number(/(\d+)/.exec(await filesCount().innerText())?.[1] ?? -1)
 
 async function openFiles(query = '') {
   await page.goto(`${base}/files${query}`)
-  await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+  await expect(filesCount()).toBeVisible({ timeout: 60_000 })
 }
 
 /** What the browser should list: present, non-code files. */
@@ -566,7 +567,7 @@ test.describe('7. limits, invalid links and chip wording', () => {
     await openFiles(`?${twenty.join('&')}&c=name:contains:surplus&c=bogus:nonsense:x&mode=any`)
     await expect(page.getByTestId('filter-chip')).toHaveCount(20)
     await expect(page.getByTestId('filter-ignored-note')).toContainText(/2 filters in this link were not valid or over the limit of 20, so they were left out/)
-    await expect(page.getByTestId('files-count')).toBeVisible() // the page still works
+    await expect(filesCount()).toBeVisible() // the page still works
   })
 
   test('chips for files in no version say so (wording from the UI)', async () => {
