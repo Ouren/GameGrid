@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Text } from '@mantine/core'
+import { Button, Table, TableTbody, TableTd, TableTh, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import React, { useState } from 'react'
 
@@ -78,26 +78,34 @@ export function UsedByMore({ fileId, after, labels }: { fileId: number; after: s
   return (
     <div data-testid="used-by-more">
       <div aria-live="polite" data-testid="used-by-more-live">
-        {[...groups].map(([kind, list]) => (
-          <div key={kind} data-testid="used-by-more-group" data-kind={kind}>
-            <Text fw={600} size="sm">
-              {labels[kind] ?? kind} ({list.length})
-            </Text>
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {list.map((r) => (
-                <li key={r.id} data-testid="used-by-item" style={{ overflowWrap: 'anywhere' }}>
-                  <Link className="gg-link" href={`/files/${r.source.id}`}>
-                    {r.source.name}
-                  </Link>{' '}
-                  <StateChip state={r.ambiguous ? 'ambiguous' : 'ok'} />
-                  <Text size="xs" c="dimmed">
-                    {r.source.relPath}
-                  </Text>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        {groups.size ? (
+          <Table aria-label="More files that use this file" withRowBorders>
+            {[...groups].map(([kind, list]) => (
+              <TableTbody key={kind} data-testid="used-by-more-group" data-kind={kind}>
+                <TableTr>
+                  <TableTh colSpan={2} scope="colgroup">
+                    {labels[kind] ?? kind} ({list.length})
+                  </TableTh>
+                </TableTr>
+                {list.map((r) => (
+                  <TableTr key={r.id} data-testid="used-by-item">
+                    <TableTd style={{ overflowWrap: 'anywhere' }}>
+                      <Link className="gg-link" href={`/files/${r.source.id}`}>
+                        {r.source.name}
+                      </Link>
+                      <Text size="xs" c="dimmed">
+                        {r.source.relPath}
+                      </Text>
+                    </TableTd>
+                    <TableTd>
+                      <StateChip state={r.ambiguous ? 'ambiguous' : 'ok'} />
+                    </TableTd>
+                  </TableTr>
+                ))}
+              </TableTbody>
+            ))}
+          </Table>
+        ) : null}
         {rows.length ? (
           <Text size="xs" c="dimmed" data-testid="used-by-more-status">
             Showing {rows.length} more

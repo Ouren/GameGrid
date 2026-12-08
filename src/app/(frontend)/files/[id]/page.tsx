@@ -1,4 +1,4 @@
-import { Code, Divider, Group, Stack,Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
+import { Code, Divider, Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import React from 'react'
@@ -144,16 +144,28 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
             {isCode ? null : <Hint>To add it to one, tick it on the Files page, then create an asset from it or add it as a new version of an asset.</Hint>}
           </>
         ) : (
-          <ul data-testid="file-versions" style={{ margin: 0, paddingLeft: 18 }}>
-            {versions.slice(0, 50).map((v) => (
-              <li key={v.id}>
-                <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
-                  {assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? 'Asset'} v{v.number}
-                </Link>{' '}
-                <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
-              </li>
-            ))}
-          </ul>
+          <Table data-testid="file-versions" aria-label="Versions this file is in" withRowBorders>
+            <TableThead>
+              <TableTr>
+                <TableTh>Version</TableTh>
+                <TableTh>Review</TableTh>
+              </TableTr>
+            </TableThead>
+            <TableTbody>
+              {versions.slice(0, 50).map((v) => (
+                <TableTr key={v.id}>
+                  <TableTd>
+                    <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
+                      {assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? 'Asset'} v{v.number}
+                    </Link>
+                  </TableTd>
+                  <TableTd>
+                    <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
+                  </TableTd>
+                </TableTr>
+              ))}
+            </TableTbody>
+          </Table>
         )}
       </section>
 
@@ -187,10 +199,10 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <Title order={2} size="h3" id="info-h" mb="xs">
           Details
         </Title>
-        <Table aria-label="File details" maw={640}>
+        <Table aria-label="File details" withRowBorders>
           <TableTbody>
             <TableTr>
-              <TableTh scope="row">Type</TableTh>
+              <TableTh scope="row" w="30%">Type</TableTh>
               <TableTd>{isCode ? 'Code files are tracked, not previewed.' : subtypeLabel ? `${subtypeLabel} (${file.assetType})` : file.assetType}</TableTd>
             </TableTr>
             <TableTr>
