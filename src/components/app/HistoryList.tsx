@@ -138,7 +138,7 @@ export function HistoryList({ url, withFiles = false, emptyText, refresh = 0 }: 
   }
   if (!current.rows.length) {
     return frame(
-      <Text size="sm" aria-hidden="true" data-testid="history-empty">
+      <Text size="sm" data-testid="history-empty">
         {emptyText}
       </Text>,
     )

@@ -24,30 +24,37 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useMemo, useState, useTransition } from 'react'
 
-import { formatBytesCompact, formatCountCompact, type FileSpecs } from '@/model/fileSpecs'
+import { formatCountCompact, type FileSpecs } from '@/model/fileSpecs'
 import type { LevelCandidate, LevelReadinessReport, ReadinessDependency, ReadinessReviewStatus } from '@/model/readiness'
+import { usePrefs } from '@/prefs/PrefsProvider'
 
+import { formatSize } from './format'
+import { REVIEW_UI, ReviewBadge } from './ReviewBadge'
 import { createReviewPlaylistAction } from './reviewQueueActions'
 
 type FilterMode = 'all' | 'attention' | 'budget' | 'stale'
 
-const STATUS_BADGE: Record<ReadinessReviewStatus, { color: string; label: string }> = {
-  approved: { color: 'green', label: 'Approved' },
-  pending: { color: 'yellow', label: 'Pending' },
-  'needs-changes': { color: 'red', label: 'Needs changes' },
-  untracked: { color: 'gray', label: 'Untracked' },
+function DependencyReviewBadge({ status, testId }: { status: ReadinessReviewStatus; testId: string }) {
+  if (status === 'untracked') {
+    return (
+      <Badge variant="light" color="gray" size="sm" data-testid={testId} data-status="untracked" aria-label="Review: Untracked">
+        <span aria-hidden="true">—</span> Untracked
+      </Badge>
+    )
+  }
+  return <ReviewBadge status={status} testId={testId} />
 }
 
-function compactSpecsSummary(specs: FileSpecs): string {
+function compactSpecsSummary(specs: FileSpecs, sizeMode: 'iec' | 'si'): string {
   const parts: string[] = []
   if (specs.triangles !== undefined) parts.push(`${formatCountCompact(specs.triangles)} tris`)
   if (specs.lods !== undefined) parts.push(`${specs.lods} LOD`)
   if (specs.width !== undefined && specs.height !== undefined) parts.push(`${specs.width}×${specs.height}`)
-  if (specs.estimatedVramBytes !== undefined) parts.push(`${formatBytesCompact(specs.estimatedVramBytes)} VRAM`)
+  if (specs.estimatedVramBytes !== undefined) parts.push(`${formatSize(specs.estimatedVramBytes, sizeMode)} VRAM`)
   if (specs.durationS !== undefined) parts.push(`${specs.durationS.toFixed(1)}s`)
   if (specs.nodeCount !== undefined) parts.push(`${specs.nodeCount} nodes`)
   if (specs.entityCount !== undefined) parts.push(`${specs.entityCount} actors`)
-  if (parts.length === 0 && specs.sizeBytes !== undefined) parts.push(formatBytesCompact(specs.sizeBytes))
+  if (parts.length === 0 && specs.sizeBytes !== undefined) parts.push(formatSize(specs.sizeBytes, sizeMode))
   return parts.join(' · ') || '—'
 }
 
@@ -59,6 +66,8 @@ export function ReadinessView({
   report: LevelReadinessReport | null
 }) {
   const router = useRouter()
+  const { prefs } = usePrefs()
+  const sizeMode = prefs.units.fileSize
   const [filter, setFilter] = useState<FilterMode>('all')
   const [queuePending, startQueue] = useTransition()
   const [queueError, setQueueError] = useState<string | null>(null)
@@ -137,26 +146,26 @@ export function ReadinessView({
                   aria-label={`Level approval progress: ${report.approvalPct}%`}
                 />
                 <Group gap="xs" wrap="wrap">
-                  <Badge variant="light" color="green" size="sm">
-                    Approved: {report.approved}
+                  <Badge variant="light" color={REVIEW_UI.approved.color} size="sm">
+                    <span aria-hidden="true">{REVIEW_UI.approved.glyph}</span> Approved: {report.approved}
                   </Badge>
-                  <Badge variant="light" color="yellow" size="sm">
-                    Pending: {report.pending}
+                  <Badge variant="light" color={REVIEW_UI.pending.color} size="sm">
+                    <span aria-hidden="true">{REVIEW_UI.pending.glyph}</span> Pending: {report.pending}
                   </Badge>
-                  <Badge variant="light" color="red" size="sm">
-                    Needs changes: {report.needsChanges}
+                  <Badge variant="light" color={REVIEW_UI['needs-changes'].color} size="sm">
+                    <span aria-hidden="true">{REVIEW_UI['needs-changes'].glyph}</span> Needs changes: {report.needsChanges}
                   </Badge>
                   <Badge variant="light" color="gray" size="sm">
-                    Untracked: {report.untracked}
+                    <span aria-hidden="true">—</span> Untracked: {report.untracked}
                   </Badge>
                   {report.staleCount > 0 ? (
                     <Badge variant="light" color="orange" size="sm">
-                      Stale: {report.staleCount}
+                      <span aria-hidden="true">▲</span> Stale: {report.staleCount}
                     </Badge>
                   ) : null}
                   {report.missingCount > 0 ? (
                     <Badge variant="light" color="red" size="sm">
-                      Missing refs: {report.missingCount}
+                      <span aria-hidden="true">▲</span> Missing refs: {report.missingCount}
                     </Badge>
                   ) : null}
                 </Group>
@@ -229,15 +238,15 @@ export function ReadinessView({
                       Est. VRAM
                     </Text>
                     <Text fw={700} className="gg-num" data-testid="readiness-total-vram">
-                      {formatBytesCompact(report.perfRollup.totalEstimatedVramBytes)}
+                      {formatSize(report.perfRollup.totalEstimatedVramBytes, sizeMode)}
                     </Text>
                   </div>
                   <div>
                     <Text size="xs" c="dimmed">
                       Total Size
                     </Text>
-                    <Text fw={700} className="gg-num">
-                      {formatBytesCompact(report.perfRollup.totalSizeBytes)}
+                    <Text fw={700} className="gg-num" data-testid="readiness-total-size">
+                      {formatSize(report.perfRollup.totalSizeBytes, sizeMode)}
                     </Text>
                   </div>
                 </SimpleGrid>
@@ -330,9 +339,7 @@ export function ReadinessView({
                     </TableTd>
                   </TableTr>
                 ) : (
-                  filteredDeps.map((dep) => {
-                    const sb = STATUS_BADGE[dep.reviewStatus]
-                    return (
+                  filteredDeps.map((dep) => (
                       <TableTr key={dep.fileId} data-testid={`readiness-row-${dep.fileId}`}>
                         <TableTd>
                           <Stack gap={2}>
@@ -357,19 +364,15 @@ export function ReadinessView({
                         <TableTd>
                           {dep.versionId ? (
                             <Link href={`/versions/${dep.versionId}`} style={{ textDecoration: 'none' }}>
-                              <Badge variant="light" color={sb.color} size="sm">
-                                {sb.label}
-                              </Badge>
+                              <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
                             </Link>
                           ) : (
-                            <Badge variant="light" color={sb.color} size="sm">
-                              {sb.label}
-                            </Badge>
+                            <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
                           )}
                         </TableTd>
                         <TableTd>
                           <Text size="xs" className="gg-num">
-                            {compactSpecsSummary(dep.specs)}
+                            {compactSpecsSummary(dep.specs, sizeMode)}
                           </Text>
                         </TableTd>
                         <TableTd>
@@ -380,22 +383,22 @@ export function ReadinessView({
                               size="sm"
                               title={dep.budget.violations.map((v) => v.message).join('; ')}
                             >
-                              ▲ {dep.budget.violations.length} warn
+                              <span aria-hidden="true">▲</span> {dep.budget.violations.length} warn
                             </Badge>
                           ) : dep.budget.status === 'nanite-exempt' ? (
                             <Badge variant="light" color="blue" size="sm">
-                              ◆ Nanite
+                              <span aria-hidden="true">◆</span> Nanite
                             </Badge>
                           ) : (
                             <Badge variant="light" color="green" size="sm">
-                              ✓ OK
+                              <span aria-hidden="true">✓</span> OK
                             </Badge>
                           )}
                         </TableTd>
                         <TableTd>
                           {dep.stale ? (
                             <Badge variant="light" color="orange" size="sm" title={dep.staleReason}>
-                              Stale
+                              <span aria-hidden="true">▲</span> Stale
                             </Badge>
                           ) : (
                             <Text size="xs" c="dimmed">
@@ -404,8 +407,7 @@ export function ReadinessView({
                           )}
                         </TableTd>
                       </TableTr>
-                    )
-                  })
+                    ))
                 )}
               </TableTbody>
             </Table>

@@ -151,7 +151,7 @@ export default async function AssetsPage({
                 </TableTd>
                 <TableTd>{a.assetType}</TableTd>
                 <TableTd>{a.status}</TableTd>
-                <TableTd>{(a.files ?? []).length}</TableTd>
+                <TableTd className="gg-num">{(a.files ?? []).length}</TableTd>
               </TableTr>
             ))}
           </TableTbody>

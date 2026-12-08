@@ -1,6 +1,6 @@
-import { Text } from '@mantine/core'
 import React from 'react'
 
+import { EmptyState } from '@/components/app/EmptyState'
 import { NoProjectFolders } from '@/components/app/NoProjectFolders'
 import { PageHeader } from '@/components/app/PageHeader'
 import { ReadinessView } from '@/components/app/ReadinessView'
@@ -39,9 +39,9 @@ export default async function ReadinessPage({
     <>
       <PageHeader icon="audit" title="Readiness" hint={<>Transitive dependency review status and performance budgets for {project.name}.</>} />
       {levels.length === 0 ? (
-        <Text size="sm" c="dimmed" data-testid="readiness-empty">
+        <EmptyState icon="audit" testId="readiness-empty">
           No scenes or levels (.tscn, .umap, .map, GameMaker rooms) are indexed in this project yet.
-        </Text>
+        </EmptyState>
       ) : (
         <ReadinessView levels={levels} report={report} />
       )}

@@ -48,13 +48,15 @@
   }
 
   function writeView(model, main) {
-    const head = el('header')
-    const repoName = el('h1', model.repo)
+    const head = el('header', undefined, { class: 'repo-head' })
+    const repoName = el('h1', model.repo, { id: 'dialog-title' })
     repoName.prepend(mark())
-    head.append(repoName, el('p', model.visibility, { class: `visibility ${model.visibility.toLowerCase()}` }), el('p', model.sendsAs))
-    const target = el('section')
+    const meta = el('div', undefined, { class: 'meta-row' })
+    meta.append(el('p', model.visibility, { class: `visibility ${model.visibility.toLowerCase()}` }), el('p', model.sendsAs, { class: 'sends-as' }))
+    head.append(repoName, meta)
+    const target = el('section', undefined, { class: 'target' })
     target.append(el('h2', `${model.operation}: ${model.target}`))
-    if (model.githubTitle !== undefined) target.append(outside('p', model.githubTitle, { 'aria-label': 'Issue title on GitHub' }))
+    if (model.githubTitle !== undefined) target.append(outside('p', model.githubTitle, { class: 'outside github-title', 'aria-label': 'Issue title on GitHub' }))
     for (const note of model.notes) target.append(el('p', note, { class: 'note' }))
     main.append(head, target)
     if (model.warnings.length) {
@@ -64,7 +66,9 @@
     }
     for (const block of model.blocks) {
       const section = el('section', undefined, { class: 'block' })
-      section.append(el('h3', block.label), el('p', `${count(block.lines, 'line')}, ${count(block.characters, 'character')}`, { class: 'size' }), exact(block.label, block.text))
+      const blockHead = el('div', undefined, { class: 'block-head' })
+      blockHead.append(el('h3', block.label), el('p', `${count(block.lines, 'line')}, ${count(block.characters, 'character')}`, { class: 'size' }))
+      section.append(blockHead, exact(block.label, block.text))
       if (block.diff) section.append(diffView(block.diff))
       if (block.current !== undefined) {
         const now = el('details')
@@ -76,20 +80,39 @@
   }
 
   function grantView(model, main) {
-    const head = el('header')
-    head.append(el('h1', 'Allow GameGrid to change issues in these repositories'), el('p', model.sendsAs))
+    const head = el('header', undefined, { class: 'repo-head' })
+    head.append(el('h1', 'Allow GameGrid to change issues in these repositories', { id: 'dialog-title' }), el('p', model.sendsAs, { class: 'sends-as' }))
     const list = el('ul', undefined, { class: 'repos' })
     for (const repo of model.repos) {
       const row = el('li', undefined, { tabindex: '0' })
-      row.append(mark(), outside('strong', repo.name), el('span', repo.visibility, { class: `visibility ${repo.visibility.toLowerCase()}` }), outside('span', repo.owner))
+      row.append(mark(), outside('strong', repo.name, { class: 'outside repo-name' }), el('span', repo.visibility, { class: `visibility ${repo.visibility.toLowerCase()}` }), outside('span', repo.owner, { class: 'outside repo-owner' }))
       list.append(row)
     }
-    main.append(head, list, el('p', 'GameGrid still asks you to confirm each change.'))
+    main.append(head, list, el('p', 'GameGrid still asks you to confirm each change.', { class: 'reassurance' }))
   }
 
   const answer = (what) => api.answer(what)
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') answer('cancel')
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      answer('cancel')
+    }
+  })
+
+  // Keep Tab focus inside the modal dialog without altering the Cancel -> Send order.
+  document.body.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return
+    const focusables = [...document.body.querySelectorAll('button, summary, [tabindex="0"]')].filter((node) => !node.hidden && !node.closest('details:not([open]) > :not(summary)'))
+    if (focusables.length < 2) return
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    } else if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    }
   })
 
   // Colours only, and on its own: nothing waits for it. Without it the system theme stays.
@@ -105,13 +128,15 @@
     const main = document.getElementById('content')
     if (model.kind === 'write') writeView(model, main)
     else grantView(model, main)
-    document.getElementById('footnote').textContent = model.footnote || ''
+    const footnote = document.getElementById('footnote')
+    footnote.textContent = model.footnote || ''
+    footnote.hidden = !model.footnote
 
     const reason = document.getElementById('send-reason')
     reason.textContent = `${model.confirmLabel} works a second after this window is in front.`
-    const cancel = el('button', 'Cancel', { type: 'button' })
+    const cancel = el('button', 'Cancel', { type: 'button', class: 'btn-cancel' })
     // aria-disabled, not disabled: it stays in the tab order and its reason can be read.
-    const confirm = el('button', model.confirmLabel, { type: 'button', 'aria-disabled': 'true', 'aria-describedby': 'send-reason' })
+    const confirm = el('button', model.confirmLabel, { type: 'button', class: 'primary', 'aria-disabled': 'true', 'aria-describedby': 'send-reason' })
     let timer
     /** The key now held on Send, if it was pressed after the delay. */
     let pressed = null

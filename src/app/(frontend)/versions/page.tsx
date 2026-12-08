@@ -23,6 +23,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams
   const review = (REVIEWS as readonly string[]).includes(first(sp.review)) ? first(sp.review) : ''
   const q = first(sp.q).trim().slice(0, 100)
+  const hasFilters = Boolean(q || review)
   const payload = await getAppPayload()
   const projectId = await currentProjectId(payload)
   const built = await buildVersionsWhere(payload, { projectId, review, q })
@@ -49,14 +50,26 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
         {res.totalDocs} version{res.totalDocs === 1 ? '' : 's'}{res.totalDocs > res.docs.length ? ` (showing the newest ${res.docs.length})` : ''}
       </Text>
       {res.docs.length === 0 ? (
-        <>
-          <EmptyState icon="version">No versions yet. A version groups the files of one revision of an asset.</EmptyState>
-          <Hint>
-            {q || review
-              ? 'A filter is on. To see everything, clear the asset name, choose Any review status and press Filter.'
-              : 'To make one, select files on the Files page, then choose Create asset… or Add as new version of….'}
-          </Hint>
-        </>
+        hasFilters ? (
+          <EmptyState
+            icon="version"
+            testId="versions-filtered-empty"
+            action={
+              <Button component={Link} href="/versions" variant="default" size="sm" data-testid="versions-clear-filters">
+                Clear filters
+              </Button>
+            }
+          >
+            No matching versions.
+          </EmptyState>
+        ) : (
+          <>
+            <EmptyState icon="version" testId="versions-empty">
+              No versions yet. A version groups the files of one revision of an asset.
+            </EmptyState>
+            <Hint>To make one, select files on the Files page, then choose Create asset… or Add as new version of….</Hint>
+          </>
+        )
       ) : (
         <Table aria-label="Versions" data-testid="versions-table">
           <TableThead>
@@ -86,7 +99,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
                 <TableTd>
                   <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
                 </TableTd>
-                <TableTd>{(v.files ?? []).length}</TableTd>
+                <TableTd className="gg-num">{(v.files ?? []).length}</TableTd>
               </TableTr>
             ))}
           </TableTbody>

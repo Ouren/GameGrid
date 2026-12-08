@@ -26,9 +26,9 @@ import {
 import type { PlaylistView } from '@/model/playlists'
 import { createViewSync } from '@/preview/sync'
 
-import { BudgetStrip } from './BudgetStrip'
+import { EmptyState } from './EmptyState'
 import { NoteThread } from './NoteThread'
-import { ReviewBadge } from './ReviewBadge'
+import { REVIEW_UI, ReviewBadge } from './ReviewBadge'
 import { changeReview } from './reviewActions'
 import { exportPlaylistSummaryAction, loadReviewItemAction, type ReviewItemData } from './reviewQueueActions'
 import { VersionPreview, type VersionPreviewItem } from './VersionPreview'
@@ -308,16 +308,21 @@ export function ReviewQueuePlayer({
     return (
       <Stack gap="md">
         <Group justify="space-between" align="center">
-          <Title order={2} size="h3">
+          <Title order={1} size="h3">
             {playlist.name}
           </Title>
-          <Button component={Link} href="/review" variant="default" size="sm">
-            Back to queues
-          </Button>
         </Group>
-        <Alert color="blue" data-testid="review-queue-empty">
+        <EmptyState
+          icon="version"
+          testId="review-queue-empty"
+          action={
+            <Button component={Link} href="/review" variant="default" size="sm">
+              Back to queues
+            </Button>
+          }
+        >
           No versions match this review queue yet.
-        </Alert>
+        </EmptyState>
       </Stack>
     )
   }
@@ -330,7 +335,7 @@ export function ReviewQueuePlayer({
           <Button component={Link} href="/review" size="compact-sm" variant="subtle">
             ← Queues
           </Button>
-          <Title order={2} size="h4">
+          <Title order={1} size="h4">
             {playlist.name}
           </Title>
           <Badge variant="outline" color="gray" size="sm" className="gg-num" data-testid="review-queue-counter">
@@ -518,8 +523,6 @@ export function ReviewQueuePlayer({
 
         <Paper withBorder radius="md" p="sm">
           <Stack gap="sm">
-            {item.budgetEvaluation ? <BudgetStrip evaluation={item.budgetEvaluation} scopeLabel="Version budgets" /> : null}
-
             <Stack gap="xs">
               <Text fw={600} size="sm">
                 Triage
@@ -533,7 +536,7 @@ export function ReviewQueuePlayer({
                   onClick={() => triage('approved')}
                   data-testid="review-action-approve"
                 >
-                  ✓ Approve (A)
+                  <span aria-hidden="true">{REVIEW_UI.approved.glyph}</span>&nbsp;Approve (A)
                 </Button>
                 <Button
                   size="sm"
@@ -543,7 +546,7 @@ export function ReviewQueuePlayer({
                   onClick={() => triage('needs-changes')}
                   data-testid="review-action-needs-changes"
                 >
-                  ! Needs changes (N)
+                  <span aria-hidden="true">{REVIEW_UI['needs-changes'].glyph}</span>&nbsp;Needs changes (N)
                 </Button>
                 <Button size="sm" variant="default" onClick={focusComposer} data-testid="review-action-comment">
                   Note (C)
