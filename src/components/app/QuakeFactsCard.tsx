@@ -1,4 +1,4 @@
-import { Table, TableTbody, TableTd, TableTh, TableTr, Text } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
 import React from 'react'
 
 import { Hint } from './PageHeader'
@@ -8,7 +8,9 @@ import type { QuakeFacts } from './quakeFactsView'
 export function QuakeFactsCard({ facts }: { facts: QuakeFacts }) {
   return (
     <div data-testid="quake-facts">
-      <Text fw={600}>{facts.title}</Text>
+      <Title order={3} size="h5">
+        {facts.title}
+      </Title>
       {facts.rows.length ? (
         <Table aria-label={`${facts.title} facts`} maw={640}>
           <TableTbody>

@@ -1,4 +1,4 @@
-import { Text, Title } from '@mantine/core'
+import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import React from 'react'
 
@@ -11,29 +11,35 @@ const USED_BY_SHOWN = 50
 
 const lastSegment = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 
+const CELL = { overflowWrap: 'anywhere' } as const
+
 function UseItem({ row }: { row: UsesRow }) {
   const present = row.target && row.state !== 'missing' && row.state !== 'unknown-target' && /^\d+$/.test(row.target.id)
   return (
-    <li data-testid="uses-item" style={{ overflowWrap: 'anywhere' }}>
-      {present ? (
-        <>
-          <Link className="gg-link" href={`/files/${row.target!.id}`}>
-            {row.target!.name}
-          </Link>{' '}
-          <StateChip state={row.state} />
-          <Text size="xs" c="dimmed">
-            {row.target!.relPath}
-          </Text>
-        </>
-      ) : (
-        <>
-          <Text span>{row.targetPath ? lastSegment(row.targetPath) : (row.targetKey ?? 'Unknown file')}</Text> <StateChip state={row.state} />
-          <Text size="xs" c="dimmed">
-            {row.targetPath ?? row.targetKey}
-          </Text>
-        </>
-      )}
-    </li>
+    <TableTr data-testid="uses-item">
+      <TableTd style={CELL}>
+        {present ? (
+          <>
+            <Link className="gg-link" href={`/files/${row.target!.id}`}>
+              {row.target!.name}
+            </Link>
+            <Text size="xs" c="dimmed">
+              {row.target!.relPath}
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text span>{row.targetPath ? lastSegment(row.targetPath) : (row.targetKey ?? 'Unknown file')}</Text>
+            <Text size="xs" c="dimmed">
+              {row.targetPath ?? row.targetKey}
+            </Text>
+          </>
+        )}
+      </TableTd>
+      <TableTd>
+        <StateChip state={row.state} />
+      </TableTd>
+    </TableTr>
   )
 }
 
@@ -47,32 +53,45 @@ export function UsesPanel({ rows }: { rows: UsesRow[] }) {
       <Title order={2} size="h3" id="uses-h" mb="xs">
         Uses
       </Title>
-      {[...groups].map(([kind, list]) => {
-        const label = referenceKindLabels(kind).uses
-        const id = `uses-${kind}`
-        return (
-          <div key={kind} data-testid="uses-group" data-kind={kind}>
-            <Title order={3} size="h4" id={id}>
-              {label} ({list.length})
-            </Title>
-            <ul aria-labelledby={id} style={{ margin: 0, paddingLeft: 18 }}>
+      <Table aria-label="Files this file uses" withRowBorders>
+        <TableThead>
+          <TableTr>
+            <TableTh>File</TableTh>
+            <TableTh>State</TableTh>
+          </TableTr>
+        </TableThead>
+        {[...groups].map(([kind, list]) => {
+          const label = referenceKindLabels(kind).uses
+          return (
+            <TableTbody key={kind} data-testid="uses-group" data-kind={kind}>
+              <TableTr>
+                <TableTh colSpan={2} scope="colgroup">
+                  {label} ({list.length})
+                </TableTh>
+              </TableTr>
               {list.slice(0, USES_SHOWN).map((r) => (
                 <UseItem key={r.id} row={r} />
               ))}
-            </ul>
-            {list.length > USES_SHOWN ? (
-              <details>
-                <summary>Show {list.length - USES_SHOWN} more</summary>
-                <ul aria-label={`More: ${label}`} style={{ margin: 0, paddingLeft: 18 }}>
-                  {list.slice(USES_SHOWN).map((r) => (
-                    <UseItem key={r.id} row={r} />
-                  ))}
-                </ul>
-              </details>
-            ) : null}
-          </div>
-        )
-      })}
+              {list.length > USES_SHOWN ? (
+                <TableTr>
+                  <TableTd colSpan={2}>
+                    <details>
+                      <summary>Show {list.length - USES_SHOWN} more</summary>
+                      <Table aria-label={`More: ${label}`} withRowBorders>
+                        <TableTbody>
+                          {list.slice(USES_SHOWN).map((r) => (
+                            <UseItem key={r.id} row={r} />
+                          ))}
+                        </TableTbody>
+                      </Table>
+                    </details>
+                  </TableTd>
+                </TableTr>
+              ) : null}
+            </TableTbody>
+          )
+        })}
+      </Table>
       {rows.length >= USES_LIMIT ? <Text size="sm">Up to {USES_LIMIT} are listed.</Text> : null}
     </section>
   )
@@ -80,15 +99,19 @@ export function UsesPanel({ rows }: { rows: UsesRow[] }) {
 
 function UsedByItem({ row }: { row: UsedByRow }) {
   return (
-    <li data-testid="used-by-item" style={{ overflowWrap: 'anywhere' }}>
-      <Link className="gg-link" href={`/files/${row.source.id}`}>
-        {row.source.name}
-      </Link>{' '}
-      <StateChip state={row.ambiguous ? 'ambiguous' : 'ok'} />
-      <Text size="xs" c="dimmed">
-        {row.source.relPath}
-      </Text>
-    </li>
+    <TableTr data-testid="used-by-item">
+      <TableTd style={CELL}>
+        <Link className="gg-link" href={`/files/${row.source.id}`}>
+          {row.source.name}
+        </Link>
+        <Text size="xs" c="dimmed">
+          {row.source.relPath}
+        </Text>
+      </TableTd>
+      <TableTd>
+        <StateChip state={row.ambiguous ? 'ambiguous' : 'ok'} />
+      </TableTd>
+    </TableTr>
   )
 }
 
@@ -115,22 +138,27 @@ export function UsedByPanel({ fileId, used }: { fileId: number; used: UsedBy }) 
             {atLeast}
             {used.total} {used.total === 1 ? 'file refers' : 'files refer'} to this file.
           </Text>
-          {[...groups].map(([kind, list]) => {
-            const id = `usedby-${kind}`
-            return (
-              <div key={kind} data-testid="used-by-group" data-kind={kind}>
-                <Title order={3} size="h4" id={id}>
-                  {referenceKindLabels(kind).usedBy} ({atLeast}
-                  {used.byKind[kind] ?? list.length})
-                </Title>
-                <ul aria-labelledby={id} style={{ margin: 0, paddingLeft: 18 }}>
-                  {list.map((r) => (
-                    <UsedByItem key={r.id} row={r} />
-                  ))}
-                </ul>
-              </div>
-            )
-          })}
+          <Table aria-label="Files that use this file" withRowBorders mt="xs">
+            <TableThead>
+              <TableTr>
+                <TableTh>File</TableTh>
+                <TableTh>State</TableTh>
+              </TableTr>
+            </TableThead>
+            {[...groups].map(([kind, list]) => (
+              <TableTbody key={kind} data-testid="used-by-group" data-kind={kind}>
+                <TableTr>
+                  <TableTh colSpan={2} scope="colgroup">
+                    {referenceKindLabels(kind).usedBy} ({atLeast}
+                    {used.byKind[kind] ?? list.length})
+                  </TableTh>
+                </TableTr>
+                {list.map((r) => (
+                  <UsedByItem key={r.id} row={r} />
+                ))}
+              </TableTbody>
+            ))}
+          </Table>
           {used.nextAfterId ? <UsedByMore fileId={fileId} after={used.nextAfterId} labels={labels} /> : null}
         </>
       )}

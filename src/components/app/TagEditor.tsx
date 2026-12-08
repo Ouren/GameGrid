@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Group, Stack, Text, TextInput } from '@mantine/core'
+import { Button, Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, TextInput } from '@mantine/core'
 import React, { useState, useTransition } from 'react'
 
 import { addTag, hideTag, resetTag } from './tagActions'
@@ -19,48 +19,78 @@ export function TagEditor({ fileId, tags, hidden }: { fileId: number; tags: Edit
 
   return (
     <Stack gap="sm">
-      <Stack gap={4} role="list" aria-label="Effective tags">
-        {tags.length === 0 ? <Text size="sm">No tags yet.</Text> : null}
-        {tags.map((t) => (
-          <Group key={t.name} gap="xs" role="listitem" data-testid="tag-row">
-            <Text span>{t.name}</Text>
-            <Text span size="xs" c="dimmed">
-              {t.source === 'derived' ? 'derived from the file' : 'added by you'}
-            </Text>
-            {t.source === 'manual' ? (
-              <Tip label="Remove the tag you added">
-                <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Remove tag ${t.name}`} onClick={() => start(() => resetTag(fileId, t.name))}>
-                  Remove
-                </Button>
-              </Tip>
-            ) : (
-              <Tip label="Hide this tag on this file. You can restore it.">
-                <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Hide tag ${t.name}`} onClick={() => start(() => hideTag(fileId, t.name))}>
-                  Hide
-                </Button>
-              </Tip>
-            )}
-          </Group>
-        ))}
-      </Stack>
-
-      {hidden.length > 0 ? (
-        <Stack gap={4} role="list" aria-label="Tags hidden by you">
-          <Text size="sm" fw={600}>
-            Hidden by you
-          </Text>
-          {hidden.map((h) => (
-            <Group key={h} gap="xs" role="listitem">
-              <Text span td="line-through">
-                {h}
-              </Text>
-              <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Restore tag ${h}`} onClick={() => start(() => resetTag(fileId, h))}>
-                Restore
-              </Button>
-            </Group>
-          ))}
-        </Stack>
-      ) : null}
+      {tags.length === 0 && hidden.length === 0 ? (
+        <Text size="sm">No tags yet.</Text>
+      ) : (
+        <Table aria-label="Tags on this file" withRowBorders>
+          <TableThead>
+            <TableTr>
+              <TableTh>Tag</TableTh>
+              <TableTh>Source</TableTh>
+              <TableTh w={1}>
+                <span className="gg-sr">Action</span>
+              </TableTh>
+            </TableTr>
+          </TableThead>
+          <TableTbody>
+            {tags.length === 0 ? (
+              <TableTr>
+                <TableTd colSpan={3}>
+                  <Text size="sm">No tags yet.</Text>
+                </TableTd>
+              </TableTr>
+            ) : null}
+            {tags.map((t) => (
+              <TableTr key={t.name} data-testid="tag-row">
+                <TableTd style={{ overflowWrap: 'anywhere' }}>{t.name}</TableTd>
+                <TableTd>
+                  <Text span size="xs" c="dimmed">
+                    {t.source === 'derived' ? 'derived from the file' : 'added by you'}
+                  </Text>
+                </TableTd>
+                <TableTd>
+                  {t.source === 'manual' ? (
+                    <Tip label="Remove the tag you added">
+                      <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Remove tag ${t.name}`} onClick={() => start(() => resetTag(fileId, t.name))}>
+                        Remove
+                      </Button>
+                    </Tip>
+                  ) : (
+                    <Tip label="Hide this tag on this file. You can restore it.">
+                      <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Hide tag ${t.name}`} onClick={() => start(() => hideTag(fileId, t.name))}>
+                        Hide
+                      </Button>
+                    </Tip>
+                  )}
+                </TableTd>
+              </TableTr>
+            ))}
+            {hidden.length > 0 ? (
+              <>
+                <TableTr>
+                  <TableTh colSpan={3} scope="colgroup">
+                    Hidden by you ({hidden.length})
+                  </TableTh>
+                </TableTr>
+                {hidden.map((h) => (
+                  <TableTr key={h} data-testid="tag-hidden-row">
+                    <TableTd colSpan={2} style={{ overflowWrap: 'anywhere' }}>
+                      <Text span td="line-through">
+                        {h}
+                      </Text>
+                    </TableTd>
+                    <TableTd>
+                      <Button size="compact-sm" variant="default" disabled={pending} aria-label={`Restore tag ${h}`} onClick={() => start(() => resetTag(fileId, h))}>
+                        Restore
+                      </Button>
+                    </TableTd>
+                  </TableTr>
+                ))}
+              </>
+            ) : null}
+          </TableTbody>
+        </Table>
+      )}
 
       <form
         aria-label="Add a tag"
