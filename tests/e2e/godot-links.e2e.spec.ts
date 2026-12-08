@@ -35,6 +35,12 @@ let page: Page
 let base: string
 
 const open = async (rel: string) => page.goto(`${base}/files/${(await fileByPath(page, base, rel)).id}`)
+const openLinksTab = async () => {
+  await expect(async () => {
+    await page.getByTestId('file-side-tab-links').click()
+    await expect(page.getByTestId('file-side-tab-links')).toHaveAttribute('aria-selected', 'true', { timeout: 2000 })
+  }).toPass({ timeout: 30_000 })
+}
 
 test.beforeAll(async () => {
   test.setTimeout(600_000)
@@ -72,6 +78,7 @@ test('a scene shows the Godot card and a Uses list that finds a moved texture by
   await expect(card).toBeVisible({ timeout: 120_000 })
   await expect(card).toContainText('Godot scene')
   await expect(card).toContainText('Node2D')
+  await openLinksTab()
   const uses = page.getByTestId('uses-panel')
   await expect(uses).toBeVisible({ timeout: 120_000 })
   await expect(uses.getByRole('heading', { name: 'Uses', level: 2 })).toBeVisible()
@@ -82,14 +89,16 @@ test('a scene shows the Godot card and a Uses list that finds a moved texture by
 
 test('the instanced model shows who instances it, and the texture shows Used by', async () => {
   await open('models/crate.tscn')
+  await openLinksTab()
   const panel = page.getByTestId('used-by-panel')
   await expect(panel).toBeVisible({ timeout: 120_000 })
   await expect(panel).toContainText('Instanced by')
   await expect(panel.getByRole('link', { name: 'level.tscn' })).toBeVisible()
   await open('new/hero.png')
+  // The import record feeds its own card (on Inspect), and "unused" is never claimed.
+  await expect(page.getByTestId('godot-import-card')).toContainText('Imported by Godot')
+  await openLinksTab()
   await expect(page.getByTestId('used-by-panel')).toContainText('Used by')
   await expect(page.getByTestId('used-by-panel').getByRole('link', { name: 'level.tscn' })).toBeVisible()
-  // The import record feeds its own card, and "unused" is never claimed.
-  await expect(page.getByTestId('godot-import-card')).toContainText('Imported by Godot')
   await expect(page.locator('body')).not.toContainText(/unused/i)
 })
