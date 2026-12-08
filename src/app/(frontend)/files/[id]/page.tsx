@@ -6,6 +6,7 @@ import React from 'react'
 import { BackLink } from '@/components/app/BackLink'
 import { BudgetStrip } from '@/components/app/BudgetStrip'
 import { FileTabs } from '@/components/app/FileTabs'
+import { FileTabsRight } from '@/components/app/FileTabsRight'
 import { GameMakerCard } from '@/components/app/GameMakerCard'
 import { SpecCard } from '@/components/app/SpecCard'
 import { TypeIcon } from '@/components/app/TypeIcon'
@@ -117,81 +118,11 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       : null
   const isStale = tags.some((t) => t.name === STALE_TAG)
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
+  const linksCount = versions.length + linked.madeFrom.length + linked.exportsTotal + uses.length + used.total
+  const tasksCount = tasks.tasks.length
 
-  return (
-    <SplitPane
-      region="meta"
-      side="right"
-      label="Details"
-      height="calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))"
-      sideChildren={
-        <Stack gap="lg">
-      <section aria-labelledby="ft-h">
-        <Title order={2} size="h3" id="ft-h" mb="xs">
-          Tasks
-        </Title>
-        <FileTaskLink fileId={id} projectId={tasks.projectId} linkedTaskIds={tasks.tasks.map((t) => t.id)} />
-        <TaskList projectId={tasks.projectId} tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ fileId: id }} />
-      </section>
-
-      <section aria-labelledby="ver-h">
-        <Title order={2} size="h3" id="ver-h" mb="xs">
-          Versions
-        </Title>
-        {versions.length === 0 ? (
-          <>
-            <Text size="sm">This file is not part of any version.</Text>
-            {isCode ? null : <Hint>To add it to one, tick it on the Files page, then create an asset from it or add it as a new version of an asset.</Hint>}
-          </>
-        ) : (
-          <Table data-testid="file-versions" aria-label="Versions this file is in" withRowBorders>
-            <TableThead>
-              <TableTr>
-                <TableTh>Version</TableTh>
-                <TableTh>Review</TableTh>
-              </TableTr>
-            </TableThead>
-            <TableTbody>
-              {versions.slice(0, 50).map((v) => (
-                <TableTr key={v.id}>
-                  <TableTd>
-                    <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
-                      {assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? 'Asset'} v{v.number}
-                    </Link>
-                  </TableTd>
-                  <TableTd>
-                    <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
-                  </TableTd>
-                </TableTr>
-              ))}
-            </TableTbody>
-          </Table>
-        )}
-      </section>
-
-      {naming && !isCode ? <NamingSection view={naming} /> : null}
-
-      <LinkedFiles madeFrom={linked.madeFrom} exports={linked.exports} exportsTotal={linked.exportsTotal} />
-
-      <UsesPanel rows={uses} />
-      {showUsedBy ? <UsedByPanel fileId={id} used={used} /> : null}
-      {importFacts ? (
-        <section aria-labelledby="imp-h" data-testid="godot-import-card">
-          <Title order={2} size="h3" id="imp-h" mb="xs">
-            Imported by Godot
-          </Title>
-          <GodotFactsCard facts={importFacts} />
-        </section>
-      ) : null}
-
-      <section aria-labelledby="tags-h">
-        <Title order={2} size="h3" id="tags-h" mb="xs">
-          Tags
-        </Title>
-        <Hint>GameGrid derives some tags from the file; you can add your own. Hiding or adding a tag is kept when the file is analyzed again.</Hint>
-        <TagEditor fileId={id} tags={tags} hidden={hidden} />
-      </section>
-
+  const inspectContent = (
+    <>
       {budgetEval ? <BudgetStrip evaluation={budgetEval} scopeLabel="Budget" /> : null}
       <SpecCard specs={specs} subtype={subtypeLabel} />
 
@@ -222,6 +153,25 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           </TableTbody>
         </Table>
       </section>
+
+      {naming && !isCode ? <NamingSection view={naming} /> : null}
+
+      <section aria-labelledby="tags-h">
+        <Title order={2} size="h3" id="tags-h" mb="xs">
+          Tags
+        </Title>
+        <Hint>GameGrid derives some tags from the file; you can add your own. Hiding or adding a tag is kept when the file is analyzed again.</Hint>
+        <TagEditor fileId={id} tags={tags} hidden={hidden} />
+      </section>
+
+      {importFacts ? (
+        <section aria-labelledby="imp-h" data-testid="godot-import-card">
+          <Title order={2} size="h3" id="imp-h" mb="xs">
+            Imported by Godot
+          </Title>
+          <GodotFactsCard facts={importFacts} />
+        </section>
+      ) : null}
 
       {analysis.length > 0 ? (
         <section aria-labelledby="meta-h">
@@ -261,7 +211,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                     </>
                   ) : m.analyzer === 'audio' && !m.error ? (
                     <>
-                      <Text fw={600}>audio</Text>
+                      <Text fw={600}>Audio</Text>
                       <details data-testid="technical-details">
                         <summary>Technical details</summary>
                         {stored}
@@ -284,7 +234,88 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           </Stack>
         </section>
       ) : null}
-        </Stack>
+    </>
+  )
+
+  const linksContent = (
+    <>
+      <section aria-labelledby="ver-h">
+        <Title order={2} size="h3" id="ver-h" mb="xs">
+          Versions
+        </Title>
+        {versions.length === 0 ? (
+          <>
+            <Text size="sm">This file is not part of any version.</Text>
+            {isCode ? null : <Hint>To add it to one, tick it on the Files page, then create an asset from it or add it as a new version of an asset.</Hint>}
+          </>
+        ) : (
+          <Table data-testid="file-versions" aria-label="Versions this file is in" withRowBorders>
+            <TableThead>
+              <TableTr>
+                <TableTh>Version</TableTh>
+                <TableTh>Review</TableTh>
+              </TableTr>
+            </TableThead>
+            <TableTbody>
+              {versions.slice(0, 50).map((v) => (
+                <TableTr key={v.id}>
+                  <TableTd>
+                    <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
+                      {assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? 'Asset'} v{v.number}
+                    </Link>
+                  </TableTd>
+                  <TableTd>
+                    <ReviewBadge status={v.reviewStatus ?? 'pending'} testId="version-review-badge" />
+                  </TableTd>
+                </TableTr>
+              ))}
+            </TableTbody>
+          </Table>
+        )}
+      </section>
+
+      <LinkedFiles madeFrom={linked.madeFrom} exports={linked.exports} exportsTotal={linked.exportsTotal} />
+
+      <UsesPanel rows={uses} />
+      {showUsedBy ? <UsedByPanel fileId={id} used={used} /> : null}
+    </>
+  )
+
+  const tasksContent = (
+    <section aria-labelledby="ft-h">
+      <Title order={2} size="h3" id="ft-h" mb="xs">
+        Tasks
+      </Title>
+      <FileTaskLink fileId={id} projectId={tasks.projectId} linkedTaskIds={tasks.tasks.map((t) => t.id)} />
+      <TaskList projectId={tasks.projectId} tasks={tasks.tasks} assets={tasks.assets} versions={tasks.versions} defs={tasks.defs} fixed={{ fileId: id }} />
+    </section>
+  )
+
+  return (
+    <SplitPane
+      region="meta"
+      side="right"
+      label="Details"
+      height="calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))"
+      sideChildren={
+        <FileTabsRight
+          pinned={
+            <Stack gap={4}>
+              <OpenReveal fileId={id} isCode={isCode} />
+              {isStale ? (
+                <Text size="sm">
+                  <StaleBadge /> A file it was made from has changed since this export was written.
+                </Text>
+              ) : null}
+            </Stack>
+          }
+          inspect={inspectContent}
+          links={linksContent}
+          tasks={tasksContent}
+          linksCount={linksCount}
+          linksCountIsLowerBound={used.totalIsLowerBound}
+          tasksCount={tasksCount}
+        />
       }
     >
       <Stack gap="lg">
@@ -298,12 +329,6 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           </Title>
         </Group>
         <Text c="dimmed">{file.relPath}</Text>
-        {isStale ? (
-          <Text size="sm" mt={4}>
-            <StaleBadge /> A file it was made from has changed since this export was written.
-          </Text>
-        ) : null}
-        <OpenReveal fileId={id} isCode={isCode} />
       </div>
       {links && 'view' in links ? <QuakeLinks view={links.view} /> : null}
       {links && 'finding' in links ? <QuakeLinksLoader key={id} fileId={id} finding={links.finding} revision={linksRevision(file.checksum, metadata.docs)} /> : null}
@@ -311,10 +336,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
       <FileTabs
         fileId={id}
         preview={
-          <section aria-labelledby="preview-h">
-            <Title order={2} size="h3" id="preview-h" mb="xs">
-              Preview
-            </Title>
+          <section aria-label="Preview">
             {source ? (
               <PreviewWithPrefs source={source} />
             ) : (

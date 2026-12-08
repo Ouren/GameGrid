@@ -161,6 +161,13 @@ test.describe('change history', () => {
 // ------------------------------------------------------------------ export to authoring links
 
 test.describe('stale exports', () => {
+  const openLinksTab = async () => {
+    await expect(async () => {
+      await page.getByTestId('file-side-tab-links').click()
+      await expect(page.getByTestId('file-side-tab-links')).toHaveAttribute('aria-selected', 'true', { timeout: 2000 })
+    }).toPass({ timeout: 30_000 })
+  }
+
   test('an export older than the .blend beside it shows stale-export and what it was made from', async () => {
     const f = await waitForFile('export/hero.obj')
     await expect
@@ -174,6 +181,7 @@ test.describe('stale exports', () => {
       )
       .toBe(1)
     await expect(page.getByTestId('stale-badge')).toContainText('Stale export')
+    await openLinksTab()
     const from = page.getByTestId('made-from-item')
     await expect(from).toHaveCount(1)
     await expect(from).toContainText('hero.blend')
@@ -183,6 +191,7 @@ test.describe('stale exports', () => {
   test('the .blend lists its export, and an export newer than its .blend is not stale', async () => {
     const blend = await waitForFile('export/hero.blend')
     await page.goto(`${base}/files/${blend.id}`)
+    await openLinksTab()
     const out = page.getByTestId('exports-list-item')
     await expect(out).toHaveCount(1, { timeout: 60_000 })
     await expect(out).toContainText('hero.obj')
@@ -190,6 +199,7 @@ test.describe('stale exports', () => {
 
     const fresh = await waitForFile('export/crate.obj')
     await page.goto(`${base}/files/${fresh.id}`)
+    await openLinksTab()
     await expect(page.getByTestId('made-from-item')).toContainText('crate.blend', { timeout: 60_000 })
     await expect(page.getByTestId('stale-badge')).toHaveCount(0)
   })

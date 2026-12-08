@@ -121,6 +121,12 @@ let base: string
 const pageErrors: string[] = []
 
 const open = async (rel: string) => page.goto(`${base}/files/${(await fileByPath(page, base, rel)).id}`)
+const openLinksTab = async () => {
+  await expect(async () => {
+    await page.getByTestId('file-side-tab-links').click()
+    await expect(page.getByTestId('file-side-tab-links')).toHaveAttribute('aria-selected', 'true', { timeout: 2000 })
+  }).toPass({ timeout: 30_000 })
+}
 
 test.afterEach(async ({}, testInfo) => {
   if (testInfo.status === testInfo.expectedStatus) return
@@ -221,6 +227,7 @@ test('StandardMaterial3D renders interactive Three.js preview, facts card, and t
   await expect(card).toContainText('Albedo')
   await expect(card).toContainText('Texture slots')
 
+  await openLinksTab()
   const uses = page.getByTestId('uses-panel')
   await expect(uses).toContainText('Uses texture')
   await expect(uses).toContainText('brick_albedo.png')
@@ -253,6 +260,7 @@ test('standalone .gdshader with #include renders live WebGL2 preview, uniform co
   await expect(card).toContainText('spatial')
   await expect(card).toContainText('Uniforms')
 
+  await openLinksTab()
   const uses = page.getByTestId('uses-panel')
   await expect(uses).toContainText('Includes')
   await expect(uses).toContainText('common.gdshaderinc')
@@ -275,6 +283,7 @@ test('ShaderMaterial binds its .gdshader + parameters, and unsupported particles
   await expect(card).toContainText('ShaderMaterial')
   await expect(card).toContainText('Shader parameters')
 
+  await openLinksTab()
   const uses = page.getByTestId('uses-panel')
   await expect(uses).toContainText('Uses shader')
   await expect(uses).toContainText('rim.gdshader')
