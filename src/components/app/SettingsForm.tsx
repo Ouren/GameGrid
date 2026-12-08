@@ -1,9 +1,9 @@
 'use client'
 
-import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, Textarea, Title } from '@mantine/core'
+import { Alert, Button, Group, NativeSelect, SegmentedControl, Slider, Stack, Switch, Text, TextInput, Textarea, Title } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import React, { useEffect, useReducer, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 
 import { AppVersion } from './AppVersion'
 import { BudgetSettings } from './BudgetSettings'
@@ -32,7 +32,7 @@ function Section({ id, title, onReset, children }: { id: PrefsSection; title: st
   return (
     <section aria-labelledby={`h-${id}`} data-testid={`settings-${id}`}>
       <Group justify="space-between" mb="xs">
-        <Title order={2} size="h3" id={`h-${id}`}>
+        <Title order={3} size="h4" id={`h-${id}`}>
           {title}
         </Title>
         <Tip label="Put only this section back to its defaults">
@@ -77,7 +77,7 @@ const GROUPS = [
   {
     id: 'g-project',
     title: 'This project',
-    hint: 'Rules, fields and palettes that belong to the current project.',
+    hint: 'Rules, tasks and palettes for the current project, plus your project list, shared custom fields and profile highlights.',
     items: [
       ['h-projects', 'Local projects'],
       ['h-tasks', 'Tasks'],
@@ -107,6 +107,68 @@ const GROUPS = [
   },
 ] as const
 
+type GroupId = (typeof GROUPS)[number]['id']
+type CategoryFilter = 'all' | GroupId
+type SectionId = (typeof GROUPS)[number]['items'][number][0]
+
+const CATEGORIES: readonly { id: CategoryFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  ...GROUPS.map((g) => ({ id: g.id, label: g.title })),
+]
+
+/** Searchable descriptions and keywords for each of the 19 settings sections. */
+const SECTION_KEYWORDS: Record<SectionId, string> = {
+  'h-prof': 'profiles people users switch launch picker who is using',
+  'h-appearance': 'theme light dark system panel layout sidebar reset',
+  'h-density': 'compact comfortable spacious row height spacing files list',
+  'h-motion': 'reduce animation sprite hover play loading',
+  'h-units': 'model length meters centimeters millimeters inches feet file size kib mib kb mb iec si',
+  'h-fileBrowser': 'list grid thumbnail size folder tree engine files godot unity import meta dotfiles',
+  'h-viewport': '3d orbit pan zoom speed invert grid axes view mode wireframe fov field of view exposure tone mapping lighting preset shadows ground plane',
+  'h-projects': 'create rename delete switch projects machine workspace across all projects',
+  'h-tasks': 'review labels milestones default',
+  'h-naming': 'rules conventions schema presets audit regex pattern',
+  'h-budgets': 'triangles mesh materials bones lods nanite texture width height vram power of two audio duration video size limits',
+  'h-quake-palette': 'palette.lmp map wad colors colours automatic id1',
+  'h-cf': 'field definitions metadata assets versions tasks shared across projects',
+  'h-hl': 'rules badge icon color colour filter files list profile',
+  'h-gh': 'sign in account client id repositories commits issues sync labels polling',
+  'h-diag': 'logs debug logging folder copy server',
+  'h-io': 'json backup restore reset everything preferences',
+  'h-setup': 'rerun onboarding guided wizard folders',
+  'h-credits': 'version license notices third party icons trademark brand copyright',
+}
+
+const SECTION_TO_GROUP: Record<string, GroupId> = {}
+const SECTION_HAYSTACK: Record<SectionId, string> = {} as Record<SectionId, string>
+let TOTAL_SECTIONS = 0
+for (const g of GROUPS) {
+  SECTION_TO_GROUP[g.id] = g.id
+  for (const [id, title] of g.items) {
+    SECTION_TO_GROUP[id] = g.id
+    SECTION_HAYSTACK[id] = `${g.title} ${g.hint} ${title} ${SECTION_KEYWORDS[id]}`.toLowerCase()
+    TOTAL_SECTIONS++
+  }
+}
+
+function resolveLocationTarget(hash: string, search: string): { elementId: string; groupId: GroupId } | null {
+  const rawHash = hash.replace(/^#/, '')
+  if (rawHash) {
+    let decoded = rawHash
+    try {
+      decoded = decodeURIComponent(rawHash)
+    } catch {
+      // keep raw hash if malformed
+    }
+    const groupId = SECTION_TO_GROUP[decoded]
+    if (groupId) return { elementId: decoded, groupId }
+  }
+  if (search && new URLSearchParams(search).has('palette')) {
+    return { elementId: 'h-quake-palette', groupId: 'g-project' }
+  }
+  return null
+}
+
 function SettingsGroup({ id, title, hint, children }: { id: string; title: string; hint: string; children: React.ReactNode }) {
   return (
     <section className="gg-set-group" id={id} aria-labelledby={`${id}-h`}>
@@ -132,6 +194,76 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
   const v = prefs.viewport
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const skipPicker = useSyncExternalStore(() => () => undefined, getSkipPicker, () => false)
+  const [category, setCategory] = useState<CategoryFilter>('all')
+  const [query, setQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const pendingScrollId = useRef<string | null>(null)
+  const filterRef = useRef<{ category: CategoryFilter; query: string }>({ category: 'all', query: '' })
+  useEffect(() => {
+    filterRef.current = { category, query }
+  }, [category, query])
+
+  const trimmedQuery = query.trim().toLowerCase()
+  const queryTokens = useMemo(() => (trimmedQuery ? trimmedQuery.split(/\s+/) : []), [trimmedQuery])
+
+  const visibleIds = useMemo(() => {
+    const out = new Set<SectionId>()
+    for (const g of GROUPS) {
+      if (category !== 'all' && g.id !== category) continue
+      for (const [id] of g.items) {
+        if (queryTokens.length === 0 || queryTokens.every((tok) => SECTION_HAYSTACK[id].includes(tok))) {
+          out.add(id)
+        }
+      }
+    }
+    return out
+  }, [category, queryTokens])
+
+  const showSection = (id: SectionId) => visibleIds.has(id)
+  const showGroup = (id: GroupId) => GROUPS.find((g) => g.id === id)!.items.some(([itemId]) => visibleIds.has(itemId))
+
+  const filteredNavGroups = useMemo(
+    () =>
+      GROUPS.map((g) => ({
+        ...g,
+        items: g.items.filter(([id]) => visibleIds.has(id)),
+      })).filter((g) => g.items.length > 0),
+    [visibleIds],
+  )
+
+  const syncLocation = useCallback(() => {
+    if (typeof window === 'undefined') return
+    const target = resolveLocationTarget(window.location.hash, window.location.search)
+    if (!target) return
+    const cur = filterRef.current
+    const needsClear = cur.query.trim() !== ''
+    const needsCategoryReset = cur.category !== 'all' && cur.category !== target.groupId
+    if (needsClear || needsCategoryReset) pendingScrollId.current = target.elementId
+    setQuery((prev) => (prev ? '' : prev))
+    setCategory((prev) => (prev !== 'all' && prev !== target.groupId ? 'all' : prev))
+  }, [])
+
+  useEffect(() => {
+    // Initial state defaults to category 'all' and empty query so mount-time hash/query anchors
+    // (#h-*, ?palette=...) are already mounted; subscribe for in-page navigation changes.
+    window.addEventListener('hashchange', syncLocation)
+    window.addEventListener('popstate', syncLocation)
+    return () => {
+      window.removeEventListener('hashchange', syncLocation)
+      window.removeEventListener('popstate', syncLocation)
+    }
+  }, [syncLocation])
+
+  useEffect(() => {
+    const id = pendingScrollId.current
+    if (!id) return
+    const el = document.getElementById(id)
+    if (!el) return
+    pendingScrollId.current = null
+    // QuakePaletteSettings runs its own arrival scroll and focus for #h-quake-palette.
+    if (id !== 'h-quake-palette') el.scrollIntoView?.({ block: 'start' })
+  }, [category, query])
+
   // The menu marks the group that is in view.
   const [active, setActive] = useState<string>(GROUPS[0].id)
   useEffect(() => {
@@ -154,7 +286,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
     )
     document.querySelectorAll('.gg-set-group').forEach((el) => io.observe(el))
     return () => io.disconnect()
-  }, [])
+  }, [category, trimmedQuery])
 
   const setVp = (patch: Record<string, unknown>) => set('viewport', patch as never)
   const setLight = (patch: Record<string, unknown>) => set('viewport', { lighting: { ...v.lighting, ...patch } } as never)
@@ -168,7 +300,60 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
   return (
     <div className="gg-settings">
       <nav aria-label="Settings sections" data-testid="settings-jump" className="gg-settings-nav">
-        {GROUPS.map((g) => (
+        <div style={{ flex: '1 0 100%', marginBottom: 12 }}>
+          <TextInput
+            ref={searchInputRef}
+            size="xs"
+            aria-label="Filter settings"
+            placeholder="Filter settings…"
+            data-testid="settings-search"
+            value={query}
+            onChange={(e) => {
+              const next = e.currentTarget.value
+              setQuery(next)
+              if (next.trim() !== '') setCategory('all')
+            }}
+            rightSectionWidth={query ? 48 : undefined}
+            rightSection={
+              query ? (
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  px={6}
+                  data-testid="settings-search-clear"
+                  aria-label="Clear settings filter"
+                  onClick={() => {
+                    setQuery('')
+                    searchInputRef.current?.focus()
+                  }}
+                >
+                  Clear
+                </Button>
+              ) : null
+            }
+          />
+          <Group gap={4} mt="xs" role="group" aria-label="Settings categories">
+            {CATEGORIES.map((cat) => {
+              const selected = category === cat.id
+              return (
+                <Button
+                  key={cat.id}
+                  size="compact-xs"
+                  variant={selected ? 'filled' : 'default'}
+                  aria-pressed={selected}
+                  data-testid={`settings-cat-${cat.id}`}
+                  onClick={() => {
+                    setCategory(cat.id)
+                    setQuery('')
+                  }}
+                >
+                  {cat.label}
+                </Button>
+              )
+            })}
+          </Group>
+        </div>
+        {filteredNavGroups.map((g) => (
           <div key={g.id} className="gg-settings-navgroup">
             <a className={`gg-settings-navhead${active === g.id ? ' gg-settings-navhead-on' : ''}`} href={`#${g.id}`} aria-current={active === g.id ? 'true' : undefined}>
               {g.title}
@@ -191,9 +376,35 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         ))}
       </nav>
     <Stack gap="xl" className="gg-settings-body">
-      <Text size="sm" c="dimmed">
-        Changes apply immediately.
+      <Text size="sm" c="dimmed" data-testid="settings-save-note">
+        Profile preferences save automatically. Project rules, tasks, and palette choices save when you press Save in that card.
       </Text>
+      {trimmedQuery && visibleIds.size > 0 ? (
+        <Text size="xs" c="dimmed" role="status" data-testid="settings-filter-count">
+          Showing {visibleIds.size} of {TOTAL_SECTIONS} settings.
+        </Text>
+      ) : null}
+      {visibleIds.size === 0 ? (
+        <Stack gap="xs" data-testid="settings-empty" role="status">
+          <Text size="sm" c="dimmed">
+            No settings match &ldquo;{query.trim()}&rdquo;.
+          </Text>
+          <div>
+            <Button
+              size="compact-sm"
+              variant="default"
+              data-testid="settings-empty-clear"
+              onClick={() => {
+                setQuery('')
+                setCategory('all')
+                searchInputRef.current?.focus()
+              }}
+            >
+              Clear filter
+            </Button>
+          </div>
+        </Stack>
+      ) : null}
       {!ready ? <Text role="status">Loading your settings&hellip;</Text> : null}
       {saveError ? (
         <Alert color="orange" role="alert" title="Could not save">
@@ -201,9 +412,11 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Alert>
       ) : null}
 
+      {showGroup('g-you') ? (
       <SettingsGroup id="g-you" title="You" hint="How GameGrid looks and behaves for you. Saved for the profile you are using.">
+      {showSection('h-prof') ? (
       <section aria-labelledby="h-prof" data-testid="settings-profiles">
-        <Title order={2} size="h3" id="h-prof" mb="xs">
+        <Title order={3} size="h4" id="h-prof" mb="xs">
           Local Profiles
         </Title>
         <LocalProfiles />
@@ -219,7 +432,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           }}
         />
       </section>
+      ) : null}
 
+      {showSection('h-appearance') ? (
       <Section id="appearance" title="Appearance" onReset={() => reset('appearance')}>
         <div>
           <Text id="lbl-theme" size="sm" fw={500} mb={4}>
@@ -252,7 +467,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           </Button>
         </div>
       </Section>
+      ) : null}
 
+      {showSection('h-density') ? (
       <Section id="density" title="Density" onReset={() => reset('density')}>
         <SegmentedControl
           aria-label="Density"
@@ -265,7 +482,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           Sets how tall and closely spaced the rows are in the Files list.
         </Text>
       </Section>
+      ) : null}
 
+      {showSection('h-motion') ? (
       <Section id="motion" title="Motion" onReset={() => reset('motion')}>
         <SegmentedControl
           aria-label="Motion"
@@ -278,7 +497,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           Reduce stops sprite hover-play and animated loading effects. Play buttons always work.
         </Text>
       </Section>
+      ) : null}
 
+      {showSection('h-units') ? (
       <Section id="units" title="Units" onReset={() => reset('units')}>
         <NativeSelect label="Model length" data={[...LENGTH_UNITS]} value={prefs.units.length} onChange={(e) => set('units', { length: e.currentTarget.value as (typeof LENGTH_UNITS)[number] })} />
         <NativeSelect
@@ -291,9 +512,13 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           onChange={(e) => set('units', { fileSize: e.currentTarget.value as 'iec' | 'si' })}
         />
       </Section>
+      ) : null}
       </SettingsGroup>
+      ) : null}
 
+      {showGroup('g-viewing') ? (
       <SettingsGroup id="g-viewing" title="Files and 3D view" hint="How files are listed and how models are shown.">
+      {showSection('h-fileBrowser') ? (
       <Section id="fileBrowser" title="File browser" onReset={() => reset('fileBrowser')}>
         <SegmentedControl aria-label="Default layout" value={prefs.fileBrowser.layout} onChange={(x) => set('fileBrowser', { layout: x as 'grid' | 'list' })} data={seg(['list', 'grid'])} />
         <div>
@@ -310,7 +535,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
         />
       </Section>
+      ) : null}
 
+      {showSection('h-viewport') ? (
       <Section id="viewport" title="3D viewport" onReset={() => reset('viewport')}>
         {(['orbitSpeed', 'panSpeed', 'zoomSpeed'] as const).map((k) => (
           <div key={k}>
@@ -352,32 +579,57 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>
+      ) : null}
       </SettingsGroup>
+      ) : null}
 
-      <SettingsGroup id="g-project" title="This project" hint="Rules, fields and palettes that belong to the current project.">
+      {showGroup('g-project') ? (
+      <SettingsGroup id="g-project" title="This project" hint="Rules, tasks and palettes for the current project, plus your project list, shared custom fields and profile highlights.">
+      {showSection('h-projects') ? (
       <section aria-labelledby="h-projects" data-testid="settings-projects">
-        <Title order={2} size="h3" id="h-projects" mb="xs">
+        <Title order={3} size="h4" id="h-projects" mb={4}>
           Local projects
         </Title>
+        <Text size="xs" c="dimmed" mb="xs" data-testid="scope-note-projects">
+          Applies across all projects on this machine.
+        </Text>
         <LocalProjects />
       </section>
+      ) : null}
 
-      {project ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
+      {project && showSection('h-tasks') ? <TaskSettings key={`tasks-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
-      {project ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
+      {project && showSection('h-naming') ? <NamingSettings key={project.id} projectId={project.id} projectName={project.name} hasFolders={project.hasFolders} /> : null}
 
-      {project ? <BudgetSettings key={`budgets-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
+      {project && showSection('h-budgets') ? <BudgetSettings key={`budgets-${project.id}`} projectId={project.id} projectName={project.name} /> : null}
 
-      {project ? <QuakePaletteSettings project={project} /> : null}
+      {project && showSection('h-quake-palette') ? <QuakePaletteSettings project={project} /> : null}
 
-      <FieldDefinitionsSettings />
+      {showSection('h-cf') ? (
+        <>
+          <Text size="xs" c="dimmed" data-testid="scope-note-cf" style={{ marginBottom: -10, paddingLeft: 2 }}>
+            Custom fields are shared across all projects.
+          </Text>
+          <FieldDefinitionsSettings />
+        </>
+      ) : null}
 
-      <HighlightsSettings />
+      {showSection('h-hl') ? (
+        <>
+          <Text size="xs" c="dimmed" data-testid="scope-note-hl" style={{ marginBottom: -10, paddingLeft: 2 }}>
+            Highlight rules are saved per profile, not per project.
+          </Text>
+          <HighlightsSettings />
+        </>
+      ) : null}
       </SettingsGroup>
+      ) : null}
 
+      {showGroup('g-connect') ? (
       <SettingsGroup id="g-connect" title="Connections" hint="Other services GameGrid can talk to.">
+      {showSection('h-gh') ? (
       <section aria-labelledby="h-gh" data-testid="settings-github">
-        <Title order={2} size="h3" id="h-gh" mb="xs">
+        <Title order={3} size="h4" id="h-gh" mb="xs">
           <ServiceTitle>GitHub</ServiceTitle>
         </Title>
         <Text size="sm" c="dimmed" mb="xs" maw={560}>
@@ -405,13 +657,17 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           </Text>
         </div>
       </section>
+      ) : null}
       </SettingsGroup>
+      ) : null}
 
+      {showGroup('g-app') ? (
       <SettingsGroup id="g-app" title="About and data" hint="Logs, your settings as a file, and credits.">
-      <DiagnosticsSettings debugForced={debugForced} />
+      {showSection('h-diag') ? <DiagnosticsSettings debugForced={debugForced} /> : null}
 
+      {showSection('h-io') ? (
       <section aria-labelledby="h-io">
-        <Title order={2} size="h3" id="h-io" mb="xs">
+        <Title order={3} size="h4" id="h-io" mb="xs">
           Export and import
         </Title>
         <Stack gap="sm" maw={560}>
@@ -487,9 +743,11 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           ) : null}
         </Stack>
       </section>
+      ) : null}
 
+      {showSection('h-setup') ? (
       <section aria-labelledby="h-setup">
-        <Title order={2} size="h3" id="h-setup" mb="xs">
+        <Title order={3} size="h4" id="h-setup" mb="xs">
           Setup wizard
         </Title>
         <Text size="sm" c="dimmed" mb="xs" maw={560}>
@@ -499,14 +757,16 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           Run Setup Wizard…
         </Button>
       </section>
+      ) : null}
 
+      {showSection('h-credits') ? (
       <section aria-labelledby="h-credits" data-testid="settings-credits">
-        <Title order={2} size="h3" id="h-credits" mb="xs">
+        <Title order={3} size="h4" id="h-credits" mb="xs">
           Credits
         </Title>
         <AppVersion />
-        <Text size="sm" maw={560} mb="xs">
-          GameGrid logo © the owner, all rights reserved
+        <Text size="sm" maw={560} mb="xs" data-testid="credits-brand-notice">
+          The GameGrid name and logo are reserved trademarks, not covered by the MIT license; forks must replace them.
         </Text>
         <Text size="sm" maw={560}>
           Icons made by Delapouite, Lorc, Sbed and Guard13007, from{' '}
@@ -524,7 +784,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </Text>
         <ThirdPartyNotices />
       </section>
+      ) : null}
       </SettingsGroup>
+      ) : null}
     </Stack>
     </div>
   )
