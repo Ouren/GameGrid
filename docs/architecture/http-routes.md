@@ -39,6 +39,7 @@ Guard key:
 | `/files/:id/quake-links` | GET | `src/preview/quakeLinks.ts` `handleQuakeLinks()` | read |
 | `/files/:id/used-by?after=&limit=` | GET | `src/preview/usedBy.ts` `handleUsedBy()` | read |
 | `/files/:id/clip-matches` | GET, POST | `src/preview/clipMatches.ts` `clipMatchesFor()`, `saveClipChoice()` | GET read; POST SO (route) |
+| `/files/:id/inspector` | GET | `src/app/(frontend)/files/[id]/inspector/route.ts` DB-only inspector summary (no disk read; code files return `thumbnailUrl: null`) | read |
 
 ### Runtime, jobs and diagnostics
 
@@ -55,6 +56,8 @@ Guard key:
 | `/runtime/history` | GET | `history.ts` `handleRecentHistory()`; `engine=hide` leaves out engine-written files, `engine=show` or nothing returns all | read |
 | `/runtime/logs?part=&lines=` | GET | `src/runtime/logs.ts` `readLogTail()` | read (output redacted) |
 | `/runtime/third-party-notices` | GET | `src/runtime/notices.ts` `handleThirdPartyNotices()` | read |
+| `/runtime/palette?q=` | GET | `src/app/(frontend)/runtime/palette/route.ts` active-project palette & cached file search | read |
+| `/runtime/setup` | GET, POST | `src/app/(frontend)/runtime/setup/route.ts` first-run setup state | GET read; POST SO (route) |
 | `/health` | GET | `src/lib/dbPragmas.ts` `readDbPragmas()`, `src/lib/singleWriter.ts` `writerStats()` | read |
 
 ### Naming, audits and Quake palette
@@ -104,6 +107,7 @@ Guard key:
 | `/runtime/tasks/:id/tracker/comments/resolve` | POST | `httpSync.ts` `handleCommentResolve()` (`{ noteId, choice: 'mine' | 'theirs' }`) | SO (in handler) |
 | `/runtime/tasks/:id/tracker/labels?repo=&refresh=1` | GET | `httpSync.ts` `handleTaskTrackerLabels()` | `assertOwnPage()` (ETag-cached repo labels) |
 | `/runtime/versions/:id/tasks` | GET | `httpSync.ts` `handleVersionTasks()` (`src/tasks/sync/versionTasks.ts`) | read (local data only) |
+| `/runtime/tasks/sync-summary?project=` | GET | `src/app/(frontend)/runtime/tasks/sync-summary/route.ts` (`summary.ts`) signature-cached read-only sync counts (`summarizeLinkSync`) | read (local data only) |
 
 ### Git, GitHub, profiles, versions
 
