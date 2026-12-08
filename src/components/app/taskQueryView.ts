@@ -109,8 +109,11 @@ export function valueChoices(field: TaskFilterField, o: TaskOptions): { value: s
   }
 }
 
+/** Due values that links set but the value menu does not offer (it already has this-week, the same days). */
+const LINK_ONLY_DUE: Record<string, string> = { soon: 'Soon (today to 6 days ahead)' }
+
 export function describeTaskClause(c: TaskFilterClause, o: TaskOptions, opLabel: Record<string, string>): string {
-  const said = c.op === 'contains' || c.op === 'not-contains' ? undefined : valueChoices(c.field, o)?.find((x) => x.value === c.value)?.label
+  const said = c.op === 'contains' || c.op === 'not-contains' ? undefined : (valueChoices(c.field, o)?.find((x) => x.value === c.value)?.label ?? (c.field === 'due' ? LINK_ONLY_DUE[c.value] : undefined))
   return `${TASK_FIELD_LABEL[c.field]} ${opLabel[c.op] ?? c.op} ${said ?? c.value}`
 }
 

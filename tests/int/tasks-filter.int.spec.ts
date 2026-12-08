@@ -44,6 +44,9 @@ describe('taskFilterSchema', () => {
     expect(ok('due', 'is', 'overdue')).toBe(true)
     expect(ok('due', 'is', 'today')).toBe(true)
     expect(ok('due', 'is-not', 'next-7-days')).toBe(true)
+    expect(ok('due', 'is', 'soon')).toBe(true)
+    expect(ok('due', 'is-not', 'soon')).toBe(true)
+    expect(ok('due', 'contains', 'soon')).toBe(false)
     expect(ok('due', 'is', '2026-02-29')).toBe(false)
     expect(ok('due', 'is', '2028-02-29')).toBe(true)
     expect(ok('linked', 'is', 'file:3')).toBe(true)
@@ -56,6 +59,19 @@ describe('taskFilterSchema', () => {
     expect(ok('text', 'contains', '😀')).toBe(true)
     expect(F.taskFilterGroupSchema.safeParse({ mode: 'all', clauses: [{ field: 'text', op: 'contains', value: 'x', extra: 1 }] }).success).toBe(false)
     expect(() => F.parseTaskFilter({ mode: 'all', clauses: Array.from({ length: 21 }, () => ({ field: 'text', op: 'contains', value: 'a' })) })).toThrow(F.TaskFilterLimitError)
+  })
+})
+
+describe('due soon', () => {
+  it('is today through today + 6, the days of the home page count, and is-not is its complement', () => {
+    const today = '2026-12-31'
+    const t = (dueDate: string | null) => ({ id: 1, title: 'x', descriptionText: '', status: 'todo', priority: 'none', dueDate, milestone: null, asset: null, version: null, versionAsset: null, assignees: [], labels: [], files: [] })
+    const is = (dueDate: string | null) => F.matchesTask({ mode: 'all', clauses: [{ field: 'due', op: 'is', value: 'soon' }] }, t(dueDate), { today, me: null })
+    const isNot = (dueDate: string | null) => F.matchesTask({ mode: 'all', clauses: [{ field: 'due', op: 'is-not', value: 'soon' }] }, t(dueDate), { today, me: null })
+    // Across a year end: yesterday, today, today + 6, today + 7, today + 8, no date.
+    const days = ['2026-12-30', today, '2027-01-06', '2027-01-07', '2027-01-08', null]
+    expect(days.map(is)).toEqual([false, true, true, false, false, false])
+    expect(days.map(isNot)).toEqual([true, false, false, true, true, true])
   })
 })
 
@@ -132,7 +148,7 @@ describe('SQL compile vs reference evaluator', () => {
         value = r.pick(['none', String(r.pick(milestones))])
         break
       case 'due':
-        value = r.pick(['overdue', 'today', 'this-week', 'next-7-days', 'none', TODAY, '2026-06-21', '2026-06-22'])
+        value = r.pick(['overdue', 'today', 'this-week', 'soon', 'next-7-days', 'none', TODAY, '2026-06-21', '2026-06-22'])
         break
       case 'linked':
         value = r.pick([`asset:${r.pick(assets)}`, `version:${r.pick(versions)}`, `file:${r.pick(files)}`])
@@ -439,6 +455,29 @@ describe('My tasks: every project, When groups and quick counts', () => {
     const g = await Q.queryTasks(payload, { project: projects[0]!.id, filter: mine, ctx: { today: TODAY, me }, limit: 1, quick: true })
     expect(g.quick).toEqual({ overdue: 1, today: 1, next7Days: 1, inProgress: 1, inReview: 1, blocked: 0 })
     expect((await Q.queryTasks(payload, { project: projects[0]!.id, filter: mine, ctx: { today: TODAY, me }, limit: 1 })).quick).toBeUndefined()
+  })
+
+  it('opens each home-page count as a My tasks link that lists exactly those tasks', async () => {
+    const { mineHref, readTaskFilter } = await import('@/prefs/filterState')
+    const links = {
+      overdue: mineHref([{ field: 'due', op: 'is', value: 'overdue' }]),
+      dueSoon: mineHref([{ field: 'due', op: 'is', value: 'soon' }]),
+      blocked: mineHref([{ field: 'status', op: 'is', value: 'blocked' }]),
+      open: mineHref(),
+    }
+    for (const project of projects.map((p) => p.id)) {
+      const buckets = await Q.myTasks(payload, me, TODAY, project)
+      for (const [key, href] of Object.entries(links) as [keyof typeof links, string][]) {
+        const filter = F.parseTaskFilter(readTaskFilter(new URL(href, 'http://x').searchParams))
+        const page = await Q.queryTasks(payload, { project, filter, ctx: { today: TODAY, me }, sort: 'id', limit: 200 })
+        expect(page.total, `${key} in project ${project}`).toBe(buckets[key].count)
+        expect(page.rows.map((r) => r.id).sort(), `${key} in project ${project}`).toEqual(buckets[key].tasks.map((t) => t.id).sort())
+      }
+    }
+    // Due soon is today (cliffs) to today + 6 (dodge): not yesterday (harbour), not today + 7 (level3), not done work.
+    const soon = await Q.myTasks(payload, me, TODAY, projects[0]!.id)
+    expect(soon.dueSoon.tasks.map((t) => t.title)).toEqual(['cliffs', 'dodge'])
+    expect((await Q.myTasks(payload, me, TODAY, projects[1]!.id)).dueSoon.count).toBe(0)
   })
 
   it('sorts by project name across projects', async () => {

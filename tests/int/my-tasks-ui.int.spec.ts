@@ -18,7 +18,10 @@ vi.mock('@/prefs/PrefsProvider', async () => {
   return { usePrefs: () => ({ prefs: DEFAULT_PREFS, set: () => {} }) }
 })
 
+import { MyTasksCard } from '@/components/app/MyTasksCard'
 import { TaskBrowser } from '@/components/app/TaskBrowser'
+import { mineHref, readTaskFilter } from '@/prefs/filterState'
+import { MINE_DEFAULT_FILTER } from '@/tasks/taskFilter'
 import { groupLabel, groupRows, queryUrl, rowKeys } from '@/components/app/taskQueryView'
 import type { QueryRow } from '@/components/app/taskQueryView'
 
@@ -132,5 +135,48 @@ describe('the My tasks page', () => {
     expect(next).toContain('/tasks/mine?')
     expect(next).toContain('v=1')
     expect(decodeURIComponent(next)).toContain('due:is:overdue')
+  })
+})
+
+describe('links into My tasks', () => {
+  const clauses = (href: string) => {
+    const url = new URL(href, 'http://x')
+    expect(url.pathname).toBe('/tasks/mine')
+    // Without v=1 the page ignores the URL; without assignee:is:me it lists everyone's tasks.
+    expect(url.searchParams.get('v')).toBe('1')
+    return url.searchParams.getAll('c')
+  }
+
+  it('always keeps v=1 and assignee:is:me, and leaves finished work out unless a status is chosen', () => {
+    expect(clauses(mineHref())).toEqual(['assignee:is:me', 'status:is-not:done', 'status:is-not:cancelled'])
+    expect(readTaskFilter(new URL(mineHref(), 'http://x').searchParams)).toEqual(MINE_DEFAULT_FILTER)
+    expect(clauses(mineHref([{ field: 'due', op: 'is', value: 'overdue' }]))).toEqual(['assignee:is:me', 'status:is-not:done', 'status:is-not:cancelled', 'due:is:overdue'])
+    expect(clauses(mineHref([{ field: 'due', op: 'is', value: 'soon' }]))).toEqual(['assignee:is:me', 'status:is-not:done', 'status:is-not:cancelled', 'due:is:soon'])
+    expect(clauses(mineHref([{ field: 'status', op: 'is', value: 'blocked' }]))).toEqual(['assignee:is:me', 'status:is:blocked'])
+    // A repeated clause is kept once; the assignee clause cannot be dropped by extra clauses.
+    expect(clauses(mineHref([{ field: 'assignee', op: 'is', value: 'me' }, { field: 'status', op: 'is-not', value: 'done' }]))).toEqual(['assignee:is:me', 'status:is-not:done', 'status:is-not:cancelled'])
+    expect(new URL(mineHref(), 'http://x').searchParams.get('group')).toBe('when')
+  })
+
+  it('makes each home-page count a link to its tasks, with the count last', async () => {
+    const b = (count: number) => ({ count, tasks: [] })
+    await act(async () => root.render(React.createElement(MantineProvider, { env: 'test' } as React.ComponentProps<typeof MantineProvider>, React.createElement(MyTasksCard, { buckets: { overdue: b(2), dueSoon: b(0), blocked: b(1), open: b(5) } }))))
+    const card = q('[data-testid="my-tasks-card"]')!
+    expect(card.tagName).toBe('SECTION')
+    expect(card.getAttribute('aria-labelledby')).toBe('mt-h')
+    const tile = (key: string) => q<HTMLAnchorElement>(`[data-testid="my-tasks-count-${key}"]`)!
+    const want: [string, string, RegExp][] = [
+      ['overdue', mineHref([{ field: 'due', op: 'is', value: 'overdue' }]), /Overdue: 2$/],
+      ['dueSoon', mineHref([{ field: 'due', op: 'is', value: 'soon' }]), /Due in the next 7 days: 0$/],
+      ['blocked', mineHref([{ field: 'status', op: 'is', value: 'blocked' }]), /Blocked: 1$/],
+      ['open', mineHref(), /Open: 5$/],
+    ]
+    for (const [key, href, text] of want) {
+      expect(tile(key).tagName).toBe('A')
+      expect(tile(key).getAttribute('href')).toBe(href)
+      expect(tile(key).textContent).toMatch(text)
+    }
+    expect(tile('overdue').className).toContain('gg-tile-alert')
+    expect(tile('blocked').className).not.toContain('gg-tile-alert')
   })
 })

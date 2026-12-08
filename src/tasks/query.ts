@@ -84,7 +84,8 @@ function positive(c: TaskFilterClause, ctx: TaskFilterContext): SQL {
       if (c.value === 'none') return sql`t.due_date IS NULL`
       if (c.value === 'overdue') return sql`coalesce(t.due_date < ${ctx.today} AND t.status NOT IN ('done', 'cancelled'), 0)`
       if (c.value === 'today') return sql`coalesce(t.due_date = ${ctx.today}, 0)`
-      if (c.value === 'this-week') return sql`coalesce(t.due_date >= ${ctx.today} AND t.due_date <= ${addDays(ctx.today, DUE_SOON_DAYS)}, 0)`
+      // soon matches myTasks().dueSoon's days (with the default My tasks filter, its count too).
+      if (c.value === 'this-week' || c.value === 'soon') return sql`coalesce(t.due_date >= ${ctx.today} AND t.due_date <= ${addDays(ctx.today, DUE_SOON_DAYS)}, 0)`
       if (c.value === 'next-7-days') return sql`coalesce(t.due_date > ${ctx.today} AND t.due_date <= ${addDays(ctx.today, NEXT_DAYS)}, 0)`
       return sql`coalesce(t.due_date = ${c.value}, 0)`
     case 'linked': {

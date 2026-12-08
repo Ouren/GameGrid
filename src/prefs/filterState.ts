@@ -17,7 +17,7 @@ import {
   versionFilterSchema,
 } from '@/model/filterSchema'
 import type { FilterClause, FilterField, FilterGroup, FilterOp, VersionFilter, VersionReviewValue } from '@/model/filterSchema'
-import { TASK_FILTER_FIELDS, taskFilterGroupSchema } from '@/tasks/taskFilter'
+import { MINE_DEFAULT_FILTER, TASK_FILTER_FIELDS, taskFilterGroupSchema } from '@/tasks/taskFilter'
 import type { TaskFilterClause, TaskFilterField, TaskFilterGroup } from '@/tasks/taskFilter'
 import { TASK_GROUPS, TASK_SORTS } from '@/tasks/constants'
 
@@ -200,6 +200,24 @@ export function readTaskFilter(params: URLSearchParams): TaskFilterGroup {
 
 export function writeTaskFilter(params: URLSearchParams, group: TaskFilterGroup): void {
   writeScopedFilter(params, group)
+}
+
+/**
+ * A link into My tasks with `extra` clauses on top of its default filter. It always says `v=1` and
+ * `assignee:is:me`: without `v` the page shows its defaults, and without the assignee clause it would
+ * list everyone's tasks in every project. A `status:is` clause in `extra` replaces the default
+ * not-done / not-cancelled clauses (they would add nothing). Grouped by when, as the page's default.
+ */
+export function mineHref(extra: readonly TaskFilterClause[] = []): string {
+  const ownStatus = extra.some((c) => c.field === 'status' && c.op === 'is')
+  const clauses: TaskFilterClause[] = []
+  for (const c of [...MINE_DEFAULT_FILTER.clauses.filter((d) => !(ownStatus && d.field === 'status')), ...extra]) {
+    if (!clauses.some((k) => k.field === c.field && k.op === c.op && k.value === c.value)) clauses.push(c)
+  }
+  const p = new URLSearchParams({ v: '1' })
+  writeTaskFilter(p, { mode: 'all', clauses })
+  p.set('group', 'when')
+  return `/tasks/mine?${p}`
 }
 
 /** Keeps the valid views, drops duplicate names within a kind (case-insensitive, first wins) and caps the list at 50. */
