@@ -207,6 +207,7 @@ test('the ceiling cut and its slider change what is seen', async () => {
 
 test('switching a layer off removes its brushes', async () => {
   await openOrbitRoom()
+  await page.getByTestId('quake-tab-layers').click()
   const layer = page.getByTestId('quake-layers').getByLabel(`Layer: ${PILLAR_LAYER}`)
   await expect(layer).toBeChecked()
   await poll(() => countOf(PILLAR_COLOUR), 'the pillar').toBeGreaterThan(200)
@@ -471,7 +472,9 @@ test('the entity list filters, shows keys with paths hidden, marks hidden layers
 
   await filterBy('item_hidden')
   await expect(listed()).toContainText('Hidden: its layer or group is switched off')
+  await page.getByTestId('quake-tab-layers').click()
   await page.getByTestId('quake-layers').getByLabel(/Layer: Kept back/).check()
+  await page.getByTestId('quake-tab-entities').click()
   await expect(listed()).not.toContainText('Hidden:')
 
   await filterBy('trigger_relay')
@@ -570,7 +573,7 @@ test('WAD textures show in the 3D view: a WAD2 through the palette file, a WAD3 
   await expect(page.getByTestId('quake-notices').locator('[data-notice="wads-missing"]')).toContainText('absent.wad')
   await expect(page.getByTestId('quake-notices')).not.toContainText('not shown yet')
   await expect(page.getByTestId('quake-missing')).toHaveCount(0)
-  await openPanel('quake-textures')
+  await page.getByTestId('quake-tab-textures').click()
   await expect(page.getByTestId('quake-texture').filter({ hasText: 'wadfloor' }).getByTestId('quake-texture-from')).toHaveText('From floors.wad')
   await expect(page.getByTestId('quake-texture').filter({ hasText: 'WadPillar' }).getByTestId('quake-texture-from')).toHaveText('From pillars.wad')
   await expect(page.getByTestId('quake-texture-picture')).toHaveCount(2)
@@ -697,7 +700,7 @@ test('choosing a texture on the sheet paints its faces, and choosing it again ta
   await poll(() => countOf(FLOOR_COLOURS.topLeft), 'the floor').toBeGreaterThan(500)
   const floorPixels = await countOf(FLOOR_COLOURS.topLeft)
   const before = await countOf(HIGHLIGHT_RGB)
-  await openPanel('quake-textures')
+  await page.getByTestId('quake-tab-textures').click()
   const tile = page.getByTestId('quake-texture').filter({ hasText: 'floor' })
   await expect(tile).toContainText('64 × 64 px')
   await expect(tile).toContainText('1 face')
@@ -736,12 +739,47 @@ test('the view modes and the brightness change the picture, and it all comes bac
 
 test('the level facts name the level and count what it holds', async () => {
   await openRoom()
-  await openPanel('quake-level-facts')
+  await page.getByTestId('quake-tab-facts').click()
   await expect(page.getByTestId('quake-fact-name')).toHaveText('room.map')
   await expect(page.getByTestId('quake-fact-size')).toContainText('288 west to east × 288 south to north × 112 high')
   await expect(page.getByTestId('quake-fact-layers')).toContainText('1 layer besides the default one, 0 groups')
   await expect(page.getByTestId('quake-fact-textures')).toContainText('2 shown, 1 missing')
   await expect(page.getByTestId('quake-fact-classes')).toContainText('info_player_start')
+})
+
+test('the bottom inspector tabs keep legend, notices and texture status accessible with zero redraws on switch', async () => {
+  await openOrbitRoom()
+  const tabs = page.getByTestId('quake-inspector-tabs')
+  await expect(tabs.getByRole('tablist')).toBeVisible()
+  await expect(page.getByTestId('quake-tab-entities')).toHaveAttribute('aria-selected', 'true')
+  // Textures grid is unmounted and facts are lazy until their tabs are opened.
+  await expect(page.getByTestId('quake-texture')).toHaveCount(0)
+  await expect(page.getByTestId('quake-fact-name')).toHaveCount(0)
+  await expect(page.getByTestId('quake-texture-chosen')).toBeAttached()
+
+  await pause()
+  const before = await frames()
+  for (const tab of ['quake-tab-layers', 'quake-tab-textures', 'quake-tab-facts', 'quake-tab-entities'] as const) {
+    await page.getByTestId(tab).click()
+    await expect(page.getByTestId(tab)).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('quake-legend')).toBeVisible()
+    await expect(page.getByTestId('quake-notices')).toBeVisible()
+    await expect(page.getByTestId('quake-missing')).toBeVisible()
+    await expect(page.getByTestId('quake-texture-chosen')).toBeAttached()
+  }
+  await pause()
+  expect(await frames(), 'switching inspector tabs draws no WebGL frames').toBe(before)
+
+  // Textures unmounts again when leaving the Textures tab, while chosen status stays visible.
+  await page.getByTestId('quake-tab-textures').click()
+  await expect(page.getByTestId('quake-texture').first()).toBeVisible()
+  await page.getByTestId('quake-texture').filter({ hasText: 'floor' }).click()
+  await expect(page.getByTestId('quake-texture-chosen')).toContainText('Chosen: floor.')
+  await page.getByTestId('quake-tab-facts').click()
+  await expect(page.getByTestId('quake-texture')).toHaveCount(0)
+  await expect(page.getByTestId('quake-texture-chosen')).toBeVisible()
+  await expect(page.getByTestId('quake-texture-chosen')).toContainText('Chosen: floor.')
+  await expect(page.getByTestId('quake-fact-name')).toHaveText('room.map')
 })
 
 test('a map links to the scene built from it, and the scene links back', async () => {
