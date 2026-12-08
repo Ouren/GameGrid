@@ -17,6 +17,7 @@ import { browserInvalidate, browserQuery, browserTree } from './browserActions'
 import type { BrowserGroup, BrowserPage, BrowserQuery, TreeDir } from './browserActions'
 import { GridColumnHandle, useGridColumns } from './ColumnResizer'
 import { FilterBar } from './FilterBar'
+import { FileBrowserInspector } from './FileBrowserInspector'
 import { HighlightBadge } from './HighlightBadge'
 import { PublishBadge, ReviewBadge } from './ReviewBadge'
 import { SavedViews } from './SavedViews'
@@ -170,6 +171,7 @@ export function FileBrowser() {
   const [treeError, setTreeError] = useState(false)
   const [error, setError] = useState(false)
   const [active, setActive] = useState(0)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const colW = useGridColumns('files-list', 6)
   const headerRef = useRef<HTMLDivElement>(null)
   const measureCols = () => [...(headerRef.current?.children ?? [])].slice(2).map((c) => c.getBoundingClientRect().width)
@@ -244,6 +246,37 @@ export function FileBrowser() {
     void fetchPage(0)
     loadTree()
   }, [fetchPage, loadTree])
+
+  const refreshQuiet = useCallback(() => {
+    void browserInvalidate().then(() => {
+      gen.current++
+      pages.current = new Map()
+      asked.current = new Set()
+      void fetchPage(Math.floor(active / PAGE))
+      bump()
+    })
+  }, [active, fetchPage])
+
+  // Keyboard shortcut `Q` (case-insensitive) toggles the docked file inspector without affecting `Space` row selection.
+  useEffect(() => {
+    const onWindowKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'q') return
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
+      if (document.querySelector('[role="dialog"]')) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"]') ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      e.preventDefault()
+      setInspectorOpen((open) => !open)
+    }
+    window.addEventListener('keydown', onWindowKey)
+    return () => window.removeEventListener('keydown', onWindowKey)
+  }, [])
 
   // Live updates (B7): file events refresh the list after a short quiet period, so a burst is one refresh.
   const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -519,6 +552,7 @@ export function FileBrowser() {
           role="gridcell"
           data-testid={r.spriteSetChildOf ? 'sprite-set-child' : 'file-row'}
           data-file-id={r.id}
+          onClick={() => setActive(i)}
           {...common}
           style={{
             width: thumb + 8,
@@ -601,6 +635,7 @@ export function FileBrowser() {
         role="row"
         data-testid={r.spriteSetChildOf ? 'sprite-set-child' : 'file-row'}
         data-file-id={r.id}
+        onClick={() => setActive(i)}
         {...common}
         style={{
           ...EDGE,
@@ -782,8 +817,37 @@ export function FileBrowser() {
         </div>
       </div>
       <Text size="xs" c="dimmed" mt={4}>
-        Arrow keys move, Space selects, Enter opens{grouped ? ', Left collapses the group' : ''}{activeRow ? `: ${activeRow.name}` : ''}.
+        Arrow keys move, Space selects, Enter opens, Q toggles inspector{grouped ? ', Left collapses the group' : ''}{activeRow ? `: ${activeRow.name}` : ''}.
       </Text>
+    </div>
+  )
+
+  const mainContent = (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'row', minWidth: 0, minHeight: 0, position: 'relative' }}>
+      <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
+        {listArea}
+      </div>
+      {inspectorOpen ? (
+        <FileBrowserInspector
+          fileId={activeRow?.id ?? null}
+          hint={
+            activeRow
+              ? {
+                  id: activeRow.id,
+                  name: activeRow.name,
+                  relPath: activeRow.relPath,
+                  assetType: activeRow.assetType,
+                  ext: activeRow.ext,
+                  kindHint: activeRow.kindHint,
+                }
+              : null
+          }
+          sizeMode={sizeMode}
+          onClose={() => setInspectorOpen(false)}
+          onOpenFull={opened}
+          onMutated={refreshQuiet}
+        />
+      ) : null}
     </div>
   )
 
@@ -858,6 +922,18 @@ export function FileBrowser() {
             />
           </Tip>
         ) : null}
+        <Tip label="Show or hide the file inspector (Q)">
+          <Button
+            type="button"
+            variant={inspectorOpen ? 'filled' : 'default'}
+            aria-pressed={inspectorOpen}
+            aria-keyshortcuts="q"
+            data-testid="files-inspector-toggle"
+            onClick={() => setInspectorOpen((open) => !open)}
+          >
+            Inspector
+          </Button>
+        </Tip>
       </Group>
 
       <FilterBar group={group} onChange={setGroup} ignored={Math.max(0, sp.getAll('c').length - group.clauses.length)} />
@@ -894,10 +970,10 @@ export function FileBrowser() {
       <div style={{ flex: 1, minHeight: 360 }}>
         {fb.showTree ? (
           <SplitPane region="tree" side="left" label="Folders" height="100%" sideChildren={<FolderTree sources={tree.sources} dirs={tree.dirs} selected={folder} onSelect={setFolder} error={treeError} onRetry={loadTree} />}>
-            {listArea}
+            {mainContent}
           </SplitPane>
         ) : (
-          listArea
+          mainContent
         )}
       </div>
       <SpriteSetFlipbook set={flipbookSet} onClose={() => setFlipbookSet(null)} />
