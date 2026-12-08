@@ -9,7 +9,8 @@ import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { CustomValues, FieldDef } from './CustomFieldsForm'
 import { AssignTo } from './AssignTo'
 import { Checks } from './Checks'
-import { Hint } from './PageHeader'
+import { ConfirmAction } from './ConfirmAction'
+import { EmptyState } from './EmptyState'
 import { apiSend } from './taskApi'
 import type { TaskRowSync } from './taskQueryView'
 import { STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, statusWord } from './tasksView'
@@ -140,7 +141,7 @@ function TaskForm({ projectId, assets, versions, profiles, milestones, labels, d
     })
 
   const statusSelect = <NativeSelect label="Status" data-testid="task-status" value={d.status} onChange={(e) => setD({ ...d, status: e.currentTarget.value })} data={TASK_STATUSES.map((value) => ({ value, label: statusWord(value) }))} />
-  const titleInput = <TextInput ref={titleBox} label="Title" required={foldable} style={foldable ? { flex: 1, minWidth: 220 } : undefined} data-testid="task-title" value={d.title} maxLength={256} error={fieldErrors.title} placeholder={foldable ? 'Add a task, then press Enter to add the next' : undefined} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
+  const titleInput = <TextInput ref={titleBox} label="Title" required={foldable} style={foldable ? { flex: 1, minWidth: 220 } : undefined} data-testid="task-title" value={d.title} maxLength={256} error={fieldErrors.title} placeholder={foldable ? 'Add a task…' : undefined} onChange={(e) => setD({ ...d, title: e.currentTarget.value })} />
   const people = profiles?.map((p) => ({ id: p.id, name: p.label }))
   const assignees = people ? foldable ? <AssignTo people={people} chosen={d.assignees} onChange={(next) => setD({ ...d, assignees: next })} /> : <Checks legend="Assignees" testId="task-assignees" items={people} chosen={d.assignees} onChange={(next) => setD({ ...d, assignees: next })} /> : null
   const onlineToggle = !offersOnline ? null : hasSingleDefault && createTarget ? (
@@ -256,13 +257,9 @@ function TaskForm({ projectId, assets, versions, profiles, milestones, labels, d
             {submitRow}
           </Group>
           {onlineToggle ? <Group gap="xs" align="center" wrap="wrap">{onlineToggle}</Group> : null}
-          <Group justify="space-between" gap="xs">
-            <Text size="xs" c="dimmed">
-              Enter adds the task and keeps this open for the next one. The assignee stays as you set it.
-            </Text>
+          <Group justify="flex-end" gap="xs">
             <Button type="button" variant="subtle" size="compact-sm" aria-expanded={moreOpen} data-testid="task-more" onClick={() => set('taskForm', { moreOpen: !moreOpen })}>
               {moreOpen ? 'Fewer fields' : 'More fields'}
-              {moreOpen ? '' : ' (asset, version, labels, milestone, due date…)'}
             </Button>
           </Group>
           {moreOpen ? (
@@ -318,21 +315,21 @@ export function NewTask({ projectId, assets, versions, profiles, milestones, lab
  */
 export function TaskList({ projectId, tasks, assets, versions, defs, fixed }: { projectId: number; tasks: TaskRow[]; assets: LinkOption[]; versions: LinkOption[]; defs: FieldDef[]; fixed?: FixedLink }) {
   const router = useRouter()
-  const [confirming, setConfirming] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [pending, start] = useTransition()
   const assetName = new Map(assets.map((a) => [a.id, a.label]))
   const versionName = new Map(versions.map((v) => [v.id, v.label]))
   const refresh = () => router.refresh()
 
-  const remove = (id: number) =>
-    start(async () => {
-      const r = await apiSend(`/api/tasks/${id}`, 'DELETE', undefined, 'Could not delete the task.')
-      if (r.ok) {
-        setConfirming(null)
-        refresh()
-      } else setError(r.error)
-    })
+  const remove = async (id: number): Promise<boolean> => {
+    setError(null)
+    const r = await apiSend(`/api/tasks/${id}`, 'DELETE', undefined, 'Could not delete the task.')
+    if (r.ok) {
+      refresh()
+      return true
+    }
+    setError(r.error)
+    return false
+  }
 
   return (
     <Stack gap="sm" data-testid="task-list">
@@ -343,12 +340,9 @@ export function TaskList({ projectId, tasks, assets, versions, defs, fixed }: { 
         </Text>
       ) : null}
       {tasks.length === 0 ? (
-        <>
-          <Text size="sm" data-testid="task-empty">
-            No tasks yet.
-          </Text>
-          <Hint>{fixed ? 'Type a title above to add one. It is linked to this page automatically.' : 'Type a title above to add one.'}</Hint>
-        </>
+        <EmptyState icon="tasks" compact testId="task-empty">
+          No tasks yet.
+        </EmptyState>
       ) : (
         <ul aria-label="Tasks" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {tasks.map((t) => (
@@ -374,23 +368,19 @@ export function TaskList({ projectId, tasks, assets, versions, defs, fixed }: { 
                 <Button component={Link} href={`/tasks/${t.id}`} size="compact-sm" variant="default" data-testid="task-edit" aria-label={`Edit task ${t.title}`}>
                   Edit
                 </Button>
-                {confirming === t.id ? (
-                  <>
-                    <Text span size="sm">
-                      Delete this task and its comments?
-                    </Text>
-                    <Button size="compact-sm" color="red" loading={pending} data-testid="task-delete-confirm" onClick={() => remove(t.id)}>
-                      Yes, delete
-                    </Button>
-                    <Button size="compact-sm" variant="subtle" onClick={() => setConfirming(null)}>
-                      Keep
-                    </Button>
-                  </>
-                ) : (
-                  <Button size="compact-sm" variant="subtle" color="red" data-testid="task-delete" aria-label={`Delete task ${t.title}`} onClick={() => setConfirming(t.id)}>
-                    Delete
-                  </Button>
-                )}
+                <ConfirmAction
+                  label="Delete"
+                  ariaLabel={`Delete task ${t.title}`}
+                  prompt="Delete this task and its comments?"
+                  confirmLabel="Yes, delete"
+                  cancelLabel="Keep"
+                  size="compact-sm"
+                  groupLabel={`Delete task ${t.title}`}
+                  triggerTestId="task-delete"
+                  confirmTestId="task-delete-confirm"
+                  cancelTestId="task-delete-keep"
+                  onConfirm={() => remove(t.id)}
+                />
               </Group>
             </li>
           ))}

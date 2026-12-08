@@ -8,10 +8,10 @@ import type { HighlightRule } from '@/model/highlightSchema'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import type { FilterGroup } from '@/prefs/filterState'
 
+import { ConfirmAction } from './ConfirmAction'
+import { EmptyState } from './EmptyState'
 import { FilterBar } from './FilterBar'
 import { HighlightBadge } from './HighlightBadge'
-import { Hint } from './PageHeader'
-import { Tip } from './Tip'
 
 const ICON_LABEL: Record<(typeof HIGHLIGHT_ICONS)[number], string> = { alert: 'Alert (!)', warn: 'Warning (triangle)', info: 'Info (i)', check: 'Check (tick)', star: 'Star' }
 const LIMIT_TEXT = `You can have up to ${MAX_HIGHLIGHT_RULES} highlight rules. Delete one first.`
@@ -88,14 +88,13 @@ export function HighlightsSettings() {
         Highlights
       </Title>
       <Text size="sm" c="dimmed" mb="xs">
-        Mark files that match a condition with an icon and a word. Rules are checked top to bottom, and the first match wins.
+        Mark matching files with an icon and word. Checked top to bottom; first match wins.
       </Text>
 
       {rules.length === 0 ? (
-        <>
-          <Text size="sm">No rules yet. None are on by default.</Text>
-          <Hint>Create your own rule or take one of the suggestions below. Matching files are then marked in the Files list.</Hint>
-        </>
+        <EmptyState icon="naming" compact testId="highlights-empty">
+          No highlight rules yet.
+        </EmptyState>
       ) : null}
       <Stack gap={4} component="ul" aria-label="Highlight rules, in the order they are checked" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {rules.map((r, i) => (
@@ -117,11 +116,23 @@ export function HighlightsSettings() {
               <Button size="compact-sm" variant="subtle" data-testid="highlight-down" disabled={i === rules.length - 1} aria-label={`Move ${r.name} down`} onClick={() => move(i, 1)}>
                 Down
               </Button>
-              <Tip label="Deletes this rule straight away, without asking">
-                <Button size="compact-sm" variant="subtle" color="red" data-testid="highlight-delete" aria-label={`Delete rule ${r.name}`} onClick={() => { save(rules.filter((x) => x.id !== r.id)); setNote(`Deleted "${r.name}".`); if (draft?.id === r.id) setDraft(null) }}>
-                  Delete
-                </Button>
-              </Tip>
+              <ConfirmAction
+                label="Delete"
+                ariaLabel={`Delete rule ${r.name}`}
+                prompt={`Delete "${r.name}"?`}
+                confirmLabel="Yes, delete"
+                cancelLabel="Keep"
+                size="compact-sm"
+                groupLabel={`Delete rule ${r.name}`}
+                triggerTestId="highlight-delete"
+                confirmTestId="highlight-delete-confirm"
+                cancelTestId="highlight-delete-keep"
+                onConfirm={() => {
+                  save(rules.filter((x) => x.id !== r.id))
+                  setNote(`Deleted "${r.name}".`)
+                  if (draft?.id === r.id) setDraft(null)
+                }}
+              />
             </Group>
           </li>
         ))}
@@ -147,13 +158,13 @@ export function HighlightsSettings() {
       {draft ? (
         <div role="group" aria-label={draft.id === null ? 'New highlight rule' : 'Edit highlight rule'} data-testid="highlight-editor">
           <Stack gap="xs" mt="sm" maw={640}>
-            <TextInput label="Rule name" description="Identifies the rule in this list." data-testid="highlight-name" value={draft.name} maxLength={60} onChange={(e) => setDraft({ ...draft, name: e.currentTarget.value })} />
+            <TextInput label="Rule name" data-testid="highlight-name" value={draft.name} maxLength={60} onChange={(e) => setDraft({ ...draft, name: e.currentTarget.value })} />
             <div>
               <Text size="sm" fw={500} mb={2}>
                 When a file matches
               </Text>
               <FilterBar idPrefix="hl-" group={draft.when} onChange={(when) => setDraft({ ...draft, when })} />
-              {draft.when.clauses.length === 0 ? <Text size="xs">With no conditions, this rule marks every file that no earlier rule claims.</Text> : null}
+              {draft.when.clauses.length === 0 ? <Text size="xs" c="dimmed">Matches every file not claimed by an earlier rule.</Text> : null}
             </div>
             <Group align="flex-end" gap="xs">
               <TextInput label="Word shown on the file" data-testid="highlight-word" value={draft.word} maxLength={MAX_HIGHLIGHT_WORD} onChange={(e) => setDraft({ ...draft, word: e.currentTarget.value })} />
@@ -179,7 +190,7 @@ export function HighlightsSettings() {
       {suggestions.length > 0 ? (
         <div data-testid="highlight-suggestions">
           <Text size="sm" fw={600} mt="md" mb={2}>
-            Suggestions (not on until you add them)
+            Suggestions
           </Text>
           <Stack gap={4} component="ul" aria-label="Suggested rules" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {suggestions.map((s) => (

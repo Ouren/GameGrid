@@ -22,6 +22,8 @@ import { ASSET_TYPES } from '@/model/assetConstants'
 import { VERSION_REVIEW_VALUES } from '@/model/filterSchema'
 import type { PlaylistView } from '@/model/playlists'
 
+import { ConfirmAction } from './ConfirmAction'
+import { EmptyState } from './EmptyState'
 import { createReviewPlaylistAction, deleteReviewPlaylistAction } from './reviewQueueActions'
 
 export interface PlaylistSummaryRow {
@@ -43,6 +45,7 @@ export function ReviewQueueList({
   recentVersions: VersionPickOption[]
 }) {
   const router = useRouter()
+  const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'dynamic' | 'manual'>('dynamic')
   const [review, setReview] = useState('pending')
@@ -99,13 +102,15 @@ export function ReviewQueueList({
     })
   }
 
-  const removeQueue = (id: number) => {
+  const removeQueue = async (id: number): Promise<boolean> => {
     setMsg(null)
-    start(async () => {
-      const res = await deleteReviewPlaylistAction(id)
-      if (!res.ok) setMsg(res.error)
-      else router.refresh()
-    })
+    const res = await deleteReviewPlaylistAction(id)
+    if (!res.ok) {
+      setMsg(res.error)
+      return false
+    }
+    router.refresh()
+    return true
   }
 
   return (
@@ -118,7 +123,7 @@ export function ReviewQueueList({
           data-testid="review-quick-pending"
           onClick={() => quickCreate('Pending Review', 'pending')}
         >
-          Start Pending Queue
+          Start pending queue
         </Button>
         <Button
           variant="default"
@@ -127,16 +132,32 @@ export function ReviewQueueList({
           data-testid="review-quick-changes"
           onClick={() => quickCreate('Needs Changes Follow-up', 'needs-changes')}
         >
-          Start Needs-Changes Queue
+          Start needs-changes queue
+        </Button>
+        <Button
+          variant={createOpen ? 'filled' : 'default'}
+          size="sm"
+          aria-expanded={createOpen}
+          data-testid="review-queue-new-toggle"
+          onClick={() => setCreateOpen((o) => !o)}
+        >
+          {createOpen ? 'Close form' : 'New queue'}
         </Button>
       </Group>
 
+      {msg && !createOpen ? (
+        <Alert color="red" role="alert">
+          {msg}
+        </Alert>
+      ) : null}
+
+      {createOpen ? (
       <Card withBorder radius="md" p="md">
         <form onSubmit={createQueue} aria-label="Create review queue" data-testid="review-queue-create-form">
           <Stack gap="sm">
             <Group justify="space-between" align="center" wrap="wrap">
               <Text fw={600} size="sm">
-                New Review Queue
+                New queue
               </Text>
               <SegmentedControl
                 size="xs"
@@ -197,7 +218,7 @@ export function ReviewQueueList({
                 </Text>
                 {recentVersions.length === 0 ? (
                   <Text size="xs" c="dimmed">
-                    No versions exist in this project yet.
+                    No versions in this project yet.
                   </Text>
                 ) : (
                   recentVersions.map((v) => (
@@ -219,7 +240,7 @@ export function ReviewQueueList({
               </Alert>
             ) : null}
 
-            <Group>
+            <Group gap="xs">
               <Button
                 type="submit"
                 loading={pending}
@@ -228,15 +249,37 @@ export function ReviewQueueList({
               >
                 Create &amp; Open Queue
               </Button>
+              <Button
+                type="button"
+                variant="subtle"
+                disabled={pending}
+                onClick={() => {
+                  setCreateOpen(false)
+                  setMsg(null)
+                }}
+              >
+                Cancel
+              </Button>
             </Group>
           </Stack>
         </form>
       </Card>
+      ) : null}
 
       {queues.length === 0 ? (
-        <Text size="sm" c="dimmed" data-testid="review-queues-empty">
-          No review queues yet. Use the form above or click Start Pending Queue to screen versions with keyboard triage and 3D camera annotations.
-        </Text>
+        <EmptyState
+          icon="version"
+          testId="review-queues-empty"
+          action={
+            !createOpen ? (
+              <Button size="xs" variant="light" onClick={() => setCreateOpen(true)}>
+                New queue
+              </Button>
+            ) : undefined
+          }
+        >
+          No review queues yet.
+        </EmptyState>
       ) : (
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md" data-testid="review-queues-list">
           {queues.map(({ playlist, resolvedCount }) => (
@@ -255,7 +298,7 @@ export function ReviewQueueList({
                     {resolvedCount} version{resolvedCount === 1 ? '' : 's'}
                   </Text>
                 </Stack>
-                <Group gap="xs" justify="space-between">
+                <Group gap="xs" justify="space-between" wrap="wrap">
                   <Button
                     component={Link}
                     href={`/review/${playlist.id}`}
@@ -265,15 +308,20 @@ export function ReviewQueueList({
                   >
                     Open
                   </Button>
-                  <Button
+                  <ConfirmAction
+                    label="Delete"
+                    ariaLabel={`Delete queue ${playlist.name}`}
+                    prompt={`Delete "${playlist.name}"?`}
+                    confirmLabel="Yes, delete"
+                    cancelLabel="Keep"
                     size="xs"
-                    variant="subtle"
-                    color="red"
                     disabled={pending}
-                    onClick={() => removeQueue(playlist.id)}
-                  >
-                    Delete
-                  </Button>
+                    groupLabel={`Delete queue ${playlist.name}`}
+                    triggerTestId={`review-queue-delete-${playlist.id}`}
+                    confirmTestId={`review-queue-delete-confirm-${playlist.id}`}
+                    cancelTestId={`review-queue-delete-keep-${playlist.id}`}
+                    onConfirm={() => removeQueue(playlist.id)}
+                  />
                 </Group>
               </Stack>
             </Card>

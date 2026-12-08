@@ -11,7 +11,7 @@ import { MINE_DEFAULT_FILTER } from '@/tasks/taskFilter'
 import { useScopedViews } from './useScopedViews'
 
 import { useListMemory } from './BackLink'
-import { Hint } from './PageHeader'
+import { EmptyState } from './EmptyState'
 import { SavedViews } from './SavedViews'
 import { TaskBoard } from './TaskBoard'
 import type { BoardBy } from './TaskBoard'
@@ -471,21 +471,23 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
       ) : state.layout === 'board' ? (
         <TaskBoard showProject={mine} by={state.boardBy} rows={fresh.rows} counts={fresh.groups} capped={fresh.capped} options={options} onMoved={moved} onStale={reload} />
       ) : !fresh.rows.length ? (
-        <div className={hasFilters ? undefined : 'gg-card'} style={hasFilters ? undefined : { textAlign: 'center', padding: '32px 10px' }}>
-          <Text size={hasFilters ? 'sm' : 'lg'} fw={hasFilters ? undefined : 700} data-testid="task-empty">
-            {hasFilters ? 'No tasks match these filters.' : 'No tasks yet'}
-          </Text>
-          <Hint>{hasFilters ? 'Change or remove a filter to see more of this project\u2019s tasks.' : 'Type a title above and press Enter. Tasks you assign to yourself also show up in My tasks.'}</Hint>
-          {hasFilters ? (
-            <Button mt="xs" variant="default" data-testid="clear-filters" onClick={() => go({ filter: { mode: 'all', clauses: [] } })}>
-              Clear filters
-            </Button>
-          ) : (
-            <Button mt="xs" data-testid="task-empty-add" onClick={() => onFocusNewTask?.()}>
-              Add your first task
-            </Button>
-          )}
-        </div>
+        <EmptyState
+          icon="tasks"
+          testId="task-empty"
+          action={
+            hasFilters ? (
+              <Button variant="default" data-testid="clear-filters" onClick={() => go({ filter: { mode: 'all', clauses: [] } })}>
+                Clear filters
+              </Button>
+            ) : (
+              <Button data-testid="task-empty-add" onClick={() => onFocusNewTask?.()}>
+                Add your first task
+              </Button>
+            )
+          }
+        >
+          {hasFilters ? 'No tasks match these filters.' : 'No tasks yet.'}
+        </EmptyState>
       ) : (
         <div style={{ overflowX: 'auto' }}>
           <Table aria-label="Tasks" data-testid="task-table">

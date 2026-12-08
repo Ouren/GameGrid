@@ -2,7 +2,7 @@
 
 import { Avatar, Button, Checkbox, Group, Stack, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
-import React, { useMemo, useState, useTransition } from 'react'
+import React, { useMemo, useState } from 'react'
 
 import {
   buildQuotedReplyDoc,
@@ -16,9 +16,10 @@ import { describeTracker } from '@/tasks/providers/tracker'
 import type { CommentSyncState, TaskCommentSyncItem } from '@/tasks/sync/screenTypes'
 import { formatTimecode, type NoteAnnotation } from '@/model/noteAnnotation'
 
+import { ConfirmAction } from './ConfirmAction'
+import { EmptyState } from './EmptyState'
 import { createNote, deleteNote, editNote } from './noteActions'
 import { noteAge, wasEdited } from './noteTime'
-import { Hint } from './PageHeader'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
 
@@ -118,7 +119,6 @@ export function NoteThread({
   const [replyOptIn, setReplyOptIn] = useState(false)
   const [busyNote, setBusyNote] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [pending, start] = useTransition()
 
   const activeTracker = commentSync
     ? { name: commentSync.trackerName, capabilities: commentSync.capabilities, unavailable: false }
@@ -188,14 +188,17 @@ export function NoteThread({
     return null
   }
 
-  const remove = (id: number) =>
-    start(async () => {
-      setError(null)
-      const r = await deleteNote(id)
-      setConfirming(null)
-      if (r.ok) await refreshAll()
-      else setError(r.error)
-    })
+  const remove = async (id: number): Promise<boolean> => {
+    setError(null)
+    const r = await deleteNote(id)
+    setConfirming(null)
+    if (r.ok) {
+      await refreshAll()
+      return true
+    }
+    setError(r.error)
+    return false
+  }
 
   const toggleOptIn = async (noteId: number, optIn: boolean) => {
     setError(null)
@@ -519,9 +522,21 @@ export function NoteThread({
                 </Button>
               ) : null}
               {canDelete ? (
-                confirming === n.id ? (
-                  commentsEnabled && item?.remoteId && !item.goneOnRemote ? (
-                    <Group gap={6} wrap="wrap" align="center" role="group" aria-label={`Delete ${noun}`}>
+                commentsEnabled && item?.remoteId && !item.goneOnRemote ? (
+                  confirming === n.id ? (
+                    <Group
+                      gap={6}
+                      wrap="wrap"
+                      align="center"
+                      role="group"
+                      aria-label={`Delete ${noun}`}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && busyNote !== n.id) {
+                          e.preventDefault()
+                          setConfirming(null)
+                        }
+                      }}
+                    >
                       <Text span size="sm">
                         Delete this {noun}?
                       </Text>
@@ -555,45 +570,51 @@ export function NoteThread({
                       >
                         Keep
                       </Button>
-                      {kids.length > 0 ? <Hint>It has replies, so they stay and this {noun} shows as deleted.</Hint> : null}
+                      {kids.length > 0 ? (
+                        <Text span size="xs" c="dimmed">
+                          Replies stay; this {noun} shows as deleted.
+                        </Text>
+                      ) : null}
                     </Group>
                   ) : (
-                    <>
-                      <Text span size="sm">
-                        Delete this {noun}?
-                      </Text>
-                      <Button
-                        type="button"
-                        size="compact-sm"
-                        color="red"
-                        loading={pending || busyNote === n.id}
-                        data-testid="note-delete-confirm"
-                        onClick={() =>
-                          commentsEnabled && item && item.state !== 'local'
-                            ? void removeLinked(n.id, 'local-only')
-                            : remove(n.id)
-                        }
-                      >
-                        Yes, delete
-                      </Button>
-                      <Button type="button" size="compact-sm" variant="subtle" onClick={() => setConfirming(null)}>
-                        Keep
-                      </Button>
-                      {kids.length > 0 ? <Hint>It has replies, so they stay and this {noun} shows as deleted.</Hint> : null}
-                    </>
+                    <Button
+                      type="button"
+                      size="compact-sm"
+                      variant="subtle"
+                      color="red"
+                      data-testid="note-delete"
+                      aria-label={`Delete ${mine ? `your ${noun}` : `deleted ${trackerName} ${noun}`}`}
+                      onClick={() => setConfirming(n.id)}
+                    >
+                      Delete
+                    </Button>
                   )
                 ) : (
-                  <Button
-                    type="button"
+                  <ConfirmAction
+                    label="Delete"
+                    ariaLabel={`Delete ${mine ? `your ${noun}` : `deleted ${trackerName} ${noun}`}`}
+                    prompt={`Delete this ${noun}?`}
+                    confirmLabel="Yes, delete"
+                    cancelLabel="Keep"
                     size="compact-sm"
-                    variant="subtle"
-                    color="red"
-                    data-testid="note-delete"
-                    aria-label={`Delete ${mine ? `your ${noun}` : `deleted ${trackerName} ${noun}`}`}
-                    onClick={() => setConfirming(n.id)}
-                  >
-                    Delete
-                  </Button>
+                    loading={busyNote === n.id}
+                    groupLabel={`Delete ${noun}`}
+                    triggerTestId="note-delete"
+                    confirmTestId="note-delete-confirm"
+                    cancelTestId="note-delete-keep"
+                    extra={
+                      kids.length > 0 ? (
+                        <Text span size="xs" c="dimmed">
+                          Replies stay; this {noun} shows as deleted.
+                        </Text>
+                      ) : null
+                    }
+                    onConfirm={() =>
+                      commentsEnabled && item && item.state !== 'local'
+                        ? removeLinked(n.id, 'local-only')
+                        : remove(n.id)
+                    }
+                  />
                 )
               ) : null}
             </Group>
@@ -633,12 +654,9 @@ export function NoteThread({
   return (
     <Stack gap="sm" data-testid="note-thread">
       {roots.length === 0 ? (
-        <>
-          <Text size="sm" data-testid="note-empty">
-            No {noun}s yet.
-          </Text>
-          <Hint>Write the first one in the box below.</Hint>
-        </>
+        <EmptyState icon="tasks" compact testId="note-empty">
+          No {noun}s yet.
+        </EmptyState>
       ) : (
         <ul aria-label={`${noun === 'comment' ? 'Comments' : 'Notes'} (${notes.filter((n) => !n.deleted).length})`} className="gg-notes">
           {roots.map((n) => render(n, 0))}

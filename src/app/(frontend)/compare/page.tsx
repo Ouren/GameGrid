@@ -6,8 +6,9 @@ import React from 'react'
 import { PerfDeltaStrip } from '@/components/app/BudgetStrip'
 import { compareHref } from '@/components/app/compareTargets'
 import { CompareWithPrefs } from '@/components/app/CompareWithPrefs'
+import { EmptyState } from '@/components/app/EmptyState'
 import { formatSize } from '@/components/app/format'
-import { Hint, PageHeader } from '@/components/app/PageHeader'
+import { PageHeader } from '@/components/app/PageHeader'
 import { diffMetadata } from '@/components/app/metadataDiff'
 import type { MetaBlock } from '@/components/app/metadataDiff'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
@@ -57,16 +58,23 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   if (!a || !b) {
     return (
       <Stack gap="sm">
-        <PageHeader icon="compare" title="Compare" hint="Look at two files side by side, with the differences in their analysis values." />
-        <Text data-testid="compare-missing">Pick two files to compare: select two on the Files page, or use Compare on a version.</Text>
-        <Group>
-          <Link className="gg-link" href="/files">
-            Files
-          </Link>
-          <Link className="gg-link" href="/versions">
-            Versions
-          </Link>
-        </Group>
+        <PageHeader icon="compare" title="Compare" hint="Compare two files and their analysis values side by side." />
+        <EmptyState
+          icon="compare"
+          testId="compare-missing"
+          action={
+            <Group gap="sm">
+              <Link className="gg-link" href="/files">
+                Files
+              </Link>
+              <Link className="gg-link" href="/versions">
+                Versions
+              </Link>
+            </Group>
+          }
+        >
+          Pick two files from Files or a version to compare them.
+        </EmptyState>
       </Stack>
     )
   }
@@ -114,7 +122,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
 
   return (
     <Stack gap="lg" data-testid="compare-page">
-      <PageHeader icon="compare" title="Compare" hint="Look at two files side by side, with the differences in their analysis values.">
+      <PageHeader icon="compare" title="Compare" hint="Compare two files and their analysis values side by side.">
         <Link className="gg-link" href={compareHref(b.id, a.id, { va: b.chosen, vb: a.chosen })} data-testid="compare-swap">
           Swap A and B
         </Link>
@@ -155,14 +163,15 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
           </Text>
         ) : null}
         {diff.rows.length === 0 ? (
-          <Text size="sm">There is no analysis data for these files.</Text>
+          <EmptyState icon="compare" compact>
+            No analysis data for these files.
+          </EmptyState>
         ) : (
           <>
             <Text size="sm" mb="xs" data-testid="compare-diff-count">
               {diff.changed === 0 ? 'No differences.' : `${diff.changed} ${diff.changed === 1 ? 'value differs' : 'values differ'}, listed first.`}
               {diff.truncated ? ` Only the first ${diff.rows.length} rows are shown.` : ''}
             </Text>
-            {diff.changed > 0 ? <Hint>Rows marked ≠ are the ones that differ.</Hint> : null}
             <Table aria-label="Analysis values of A and B" data-testid="compare-diff" withTableBorder>
               <TableThead>
                 <TableTr>

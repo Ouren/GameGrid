@@ -3,7 +3,7 @@
 import { Button, Checkbox, Group, Stack, Text, TextInput, Title } from '@mantine/core'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import { Hint } from './PageHeader'
+import { EmptyState } from './EmptyState'
 import { apiSend } from './taskApi'
 import { MilestoneEditorFields, RowActions, type MilestoneRow } from './TaskMilestoneEditor'
 import { setReviewToTask } from './taskSettingsActions'
@@ -133,7 +133,11 @@ export function TaskSettings({ projectId, projectName }: { projectId: number; pr
             <Title order={3} size="h4">
               Labels
             </Title>
-            {data.labels.length ? null : <Hint>No labels yet. Add one below to put it on this project&rsquo;s tasks.</Hint>}
+            {data.labels.length ? null : (
+              <EmptyState icon="naming" compact testId="task-labels-empty">
+                No labels yet.
+              </EmptyState>
+            )}
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {data.labels.map((l) => (
                 <LabelItem key={l.id} row={l} onSave={(p) => void send(`/api/task-labels/${l.id}`, 'PATCH', p, 'Label saved.')} onDelete={() => void send(`/api/task-labels/${l.id}`, 'DELETE', undefined, 'Label deleted.')} />
@@ -161,7 +165,11 @@ export function TaskSettings({ projectId, projectName }: { projectId: number; pr
             <Title order={3} size="h4">
               Milestones
             </Title>
-            {data.milestones.length ? null : <Hint>None yet. A milestone groups tasks, with an optional due date. Add one below.</Hint>}
+            {data.milestones.length ? null : (
+              <EmptyState icon="milestone" compact testId="task-milestones-empty">
+                No milestones yet.
+              </EmptyState>
+            )}
             <MilestoneEditorFields projectId={projectId} milestones={data.milestones} send={send} onProblem={(text) => setMsg({ text, bad: true })} />
           </div>
         </Stack>

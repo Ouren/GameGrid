@@ -4,7 +4,6 @@ import { Button, Menu, Text } from '@mantine/core'
 import Link from 'next/link'
 import React, { useEffect, useRef, useState } from 'react'
 
-import { Hint } from './PageHeader'
 import { moveTask } from './taskApi'
 import type { TaskOptions } from './taskDetailView'
 import { applyMove, boardKeys, countText, loadedText, groupLabel, groupRows, moveBody } from './taskQueryView'
@@ -63,10 +62,11 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
 
   return (
     <div ref={root}>
-      <Hint>
-        {readOnly ? 'The columns follow each task’s due date. Open a task to change its date.' : 'Drag a card to another column, or use the menu button on the card.'}
-        {by === 'assignee' ? ' Moving swaps only the assignee of the column the card leaves; other assignees stay on the task.' : ''}
-      </Hint>
+      {readOnly || by === 'assignee' ? (
+        <Text size="xs" c="dimmed" mb="xs">
+          {readOnly ? 'Columns follow each task’s due date. Open a task to change it.' : 'Moving replaces only the column’s assignee; other assignees stay.'}
+        </Text>
+      ) : null}
       <Text size="sm" role={note?.bad ? 'alert' : 'status'} c={note?.bad ? 'red' : undefined} data-testid="board-message" style={{ overflowWrap: 'anywhere' }}>
         {note?.text ?? ''}
       </Text>

@@ -12,7 +12,6 @@ import { AUDIT_API, countsText, isRunning } from './auditView'
 import { relativeTime } from './format'
 import { WaiversPanel } from './WaiversPanel'
 import { LargeFileLimits } from './LargeFileLimits'
-import { Hint } from './PageHeader'
 import type { SizeLimitRow } from './LargeFileLimits'
 
 const POLL_MS = 1500
@@ -133,7 +132,6 @@ export function AuditsView({ projectId, sizeLimits }: { projectId: number; sizeL
           Could not update the audits.{busy ? ' Trying again.' : ''}
         </Text>
       ) : null}
-      {chosen ? null : <Hint>Each card answers one question. Run an audit; when it finishes, its findings show below the cards.</Hint>}
       <SimpleGrid cols={{ base: 1, md: 2, xl: 4 }}>
         {list.audits.map((a) => (
           <section key={a.id} aria-labelledby={`audit-${a.id}`} data-testid="audit-card" data-audit={a.id} data-status={a.lastRun?.status ?? 'never'} style={{ background: 'var(--gg-card)', border: `${a.id === selected ? 2 : 1}px solid ${a.id === selected ? 'var(--mantine-primary-color-filled)' : 'var(--mantine-color-default-border)'}`, borderRadius: 8, padding: 14, boxShadow: a.id === selected ? 'var(--mantine-shadow-sm)' : 'var(--mantine-shadow-xs)', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -144,7 +142,7 @@ export function AuditsView({ projectId, sizeLimits }: { projectId: number; sizeL
             <Text size="sm" role="status" className="gg-num" data-testid="audit-last-run" mt="auto">
               {lastRunText(a, list.now)}
             </Text>
-            {a.cheap ? <Switch size="xs" label="Run after each scan" description="Runs after a scan that finds changes, and when a folder moves into or out of this project." aria-label={`Run ${a.title} after each scan`} data-testid="audit-after-scan" checked={a.afterScan} onChange={(e) => void toggle(a, e.currentTarget.checked)} /> : null}
+            {a.cheap ? <Switch size="xs" label="Run after each scan" description="Runs after scans with changes." aria-label={`Run ${a.title} after each scan`} data-testid="audit-after-scan" checked={a.afterScan} onChange={(e) => void toggle(a, e.currentTarget.checked)} /> : null}
             {a.id === 'large-files' && sizeLimits ? <LargeFileLimits projectId={projectId} rows={sizeLimits} /> : null}
             <Group gap="xs" wrap="wrap">
               <Button size="compact-md" data-testid="audit-run" aria-label={`Run ${a.title}`} aria-disabled={isRunning(a.lastRun) || undefined} onClick={() => (isRunning(a.lastRun) ? undefined : void run(a))}>
@@ -184,7 +182,7 @@ export function AuditsView({ projectId, sizeLimits }: { projectId: number; sizeL
         </Text>
       ) : (
         <Text size="sm" c="dimmed">
-          Audits only read what GameGrid has already indexed. They never change a file.
+          Read-only — audits never modify files on disk.
         </Text>
       )}
       <WaiversPanel projectId={projectId} titles={Object.fromEntries(list.audits.map((a) => [a.id, a.title]))} version={waivers} onChanged={waiversChanged} />

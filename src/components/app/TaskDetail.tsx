@@ -10,7 +10,7 @@ import type { FieldDef } from './CustomFieldsForm'
 import { searchFilesToAdd } from './assetActions'
 import { NewTaskLabel } from './NewTaskLabel'
 import { Checks } from './Checks'
-import { Hint } from './PageHeader'
+import { ConfirmAction } from './ConfirmAction'
 import { RichTextEditor, RichTextView } from './RichTextEditor'
 import { apiSend } from './taskApi'
 import type { Named, TaskDetailData, TaskFile, TaskOptions } from './taskDetailView'
@@ -140,7 +140,6 @@ export function FilePicker({ files, onChange, error }: { files: TaskFile[]; onCh
           </li>
         ))}
       </ul>
-      <Hint>Linked files name files on this computer, so they stay in GameGrid.</Hint>
       <Group gap="xs" align="flex-end">
         <TextInput
           size="xs"
@@ -226,7 +225,6 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [confirming, setConfirming] = useState(false)
   const [editingText, setEditingText] = useState(false)
   // A newer copy from the server (after a save, or a change elsewhere) fills the fields the user has
   // not touched; what they are still editing stays.
@@ -334,13 +332,17 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
     return null
   }
 
-  const remove = async () => {
+  const remove = async (): Promise<boolean> => {
     setBusy(true)
     const r = await apiSend(`/api/tasks/${task.id}`, 'DELETE', undefined, 'Could not delete the task.')
     setBusy(false)
-    if (!r.ok) return setMsg({ text: r.error, bad: true })
+    if (!r.ok) {
+      setMsg({ text: r.error, bad: true })
+      return false
+    }
     router.push('/tasks')
     router.refresh()
+    return true
   }
 
   // How a field stands against the tracker: tinted when changed here, with its note under it.
@@ -395,7 +397,6 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
           <Title order={2} size="h3" id="td-h" mb="xs">
             Description
           </Title>
-          {editingText ? <Hint>The description is saved with its own button, separately from the task fields.</Hint> : null}
           {editingText ? (
             <RichTextEditor id="task-description-form" initial={task.description ?? undefined} placeholder="Describe the task" submitLabel="Save description" keepContent allowEmpty onSubmit={saveText} onCancel={() => setEditingText(false)} />
           ) : (
@@ -438,21 +439,19 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
               </Text>
             ) : null}
           </div>
-          {confirming ? (
-            <Group gap="xs" role="group" aria-label="Delete this task?">
-              <Text size="sm">Delete this task and its comments?</Text>
-              <Button type="button" size="compact-md" color="red" loading={busy} data-testid="task-delete-confirm" onClick={() => void remove()}>
-                Yes, delete
-              </Button>
-              <Button type="button" size="compact-md" variant="subtle" autoFocus onClick={() => setConfirming(false)}>
-                Keep
-              </Button>
-            </Group>
-          ) : (
-            <Button type="button" variant="subtle" color="red" data-testid="task-delete" onClick={() => setConfirming(true)}>
-              Delete task
-            </Button>
-          )}
+          <ConfirmAction
+            label="Delete task"
+            prompt="Delete this task and its comments?"
+            confirmLabel="Yes, delete"
+            cancelLabel="Keep"
+            size="compact-md"
+            loading={busy}
+            groupLabel="Delete this task?"
+            triggerTestId="task-delete"
+            confirmTestId="task-delete-confirm"
+            cancelTestId="task-delete-keep"
+            onConfirm={remove}
+          />
         </Group>
       </Stack>
 
@@ -490,7 +489,6 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
                 chosen={d.labels}
                 onChange={(labels) => set({ labels })}
                 color
-                emptyHint="Add the first one below."
                 footer={
                   <>
                     <NewTaskLabel projectId={d.projectId} labels={allLabels} chosen={d.labels} sendable={sync.view !== null} onTick={tickLabel} onMade={(l) => (setMadeLabels((m) => [...m, l]), tickLabel(l.id))} />
@@ -504,9 +502,9 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
                       onToggle={(id, checked) => set({ labels: checked ? (d.labels.includes(id) ? d.labels : [...d.labels, id]) : d.labels.filter((x) => x !== id) })}
                       onMade={(l) => (setMadeLabels((m) => [...m, l]), tickLabel(l.id))}
                     />
-                    <Hint>
-                      Rename, recolour or delete labels in <Link className="gg-link" href="/settings#h-tasks">Settings, Tasks</Link>.
-                    </Hint>
+                    <Text size="xs" c="dimmed">
+                      Manage labels in <Link className="gg-link" href="/settings#h-tasks">Settings</Link>.
+                    </Text>
                   </>
                 }
               />

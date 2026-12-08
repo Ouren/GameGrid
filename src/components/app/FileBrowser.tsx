@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Checkbox, Group, NativeSelect, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
+import { Button, Checkbox, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core'
 import { useDebouncedValue, useElementSize } from '@mantine/hooks'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import Link from 'next/link'
@@ -16,6 +16,7 @@ import type { FilterGroup, SavedView } from '@/prefs/filterState'
 import { browserInvalidate, browserQuery, browserTree } from './browserActions'
 import type { BrowserGroup, BrowserPage, BrowserQuery, TreeDir } from './browserActions'
 import { GridColumnHandle, useGridColumns } from './ColumnResizer'
+import { EmptyState } from './EmptyState'
 import { FilterBar } from './FilterBar'
 import { FileBrowserInspector } from './FileBrowserInspector'
 import { HighlightBadge } from './HighlightBadge'
@@ -773,22 +774,23 @@ export function FileBrowser() {
         style={{ flex: 1, minHeight: 240, overflow: 'auto', position: 'relative', scrollbarGutter: 'stable' }}
       >
         {total === 0 ? (
-          <Stack p="md" gap="xs" data-testid="files-empty">
-            <Text>No files match.</Text>
-            {q || group.clauses.length > 0 || folder || groupBy !== 'none' ? (
-              <Button variant="default" size="compact-md" w="fit-content" data-testid="files-clear-filters" onClick={() => { setQ(''); urlWith((p) => { for (const k of ['c', 'mode', 'folder', 'group', 'view', 'q']) p.delete(k) }) }}>
-                Clear search and filters
-              </Button>
-            ) : (
-              <Text size="sm" c="dimmed">
-                Add a folder on the{' '}
-                <Link className="gg-link" href="/sources" data-testid="files-empty-sources">
-                  Sources
-                </Link>{' '}
-                page to see its files here.
-              </Text>
-            )}
-          </Stack>
+          <EmptyState
+            icon="files"
+            testId="files-empty"
+            action={
+              q || group.clauses.length > 0 || folder || groupBy !== 'none' ? (
+                <Button variant="default" size="compact-md" data-testid="files-clear-filters" onClick={() => { setQ(''); urlWith((p) => { for (const k of ['c', 'mode', 'folder', 'group', 'view', 'q']) p.delete(k) }) }}>
+                  Clear search and filters
+                </Button>
+              ) : (
+                <Button component={Link} href="/sources" variant="default" size="compact-md" data-testid="files-empty-sources">
+                  Add a folder in Sources
+                </Button>
+              )
+            }
+          >
+            {q || group.clauses.length > 0 || folder || groupBy !== 'none' ? 'No files match these filters.' : 'No files yet.'}
+          </EmptyState>
         ) : null}
         <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
           {items.map((it) => {
@@ -946,7 +948,7 @@ export function FileBrowser() {
       <Group gap="xs" mb="xs" align="center">
         <Text size="sm" className="gg-num" role={error ? 'alert' : 'status'} aria-live="polite" data-testid="files-count" c={error ? 'red' : undefined}>
           {error ? 'Could not load files.' : total === null ? 'Loading files…' : `${total} file${total === 1 ? '' : 's'}`}
-          {!error && folder ? ' in the selected folder' : ''}{error ? '' : '. Code files are not listed.'}
+          {!error && folder ? ' in the selected folder' : ''}
         </Text>
         {error ? (
           <Button size="compact-sm" variant="default" data-testid="files-retry" onClick={refresh}>
