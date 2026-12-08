@@ -492,6 +492,10 @@ main .mantine-Table-th {
   border-radius: 8px;
 }
 
+.mantine-Stack-root:has(> .gg-taskpage) {
+  container-type: inline-size;
+}
+
 .gg-taskpage {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -503,9 +507,17 @@ main .mantine-Table-th {
   min-width: 0;
 }
 
-@media (max-width: 1100px) {
+@container (max-width: 760px) {
   .gg-taskpage {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@supports not (container-type: inline-size) {
+  @media (max-width: 1100px) {
+    .gg-taskpage {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 }
 
@@ -791,6 +803,23 @@ main .mantine-Table-th {
   background: var(--gg-panel);
 }
 
+a.gg-tile {
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+a.gg-tile:hover {
+  background: var(--mantine-color-default-hover);
+  border-color: var(--mantine-primary-color-filled);
+}
+
+a.gg-tile:focus-visible {
+  border-color: var(--mantine-primary-color-filled);
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
 .gg-tile-label {
   font-size: 12px;
   color: var(--mantine-color-dimmed);
@@ -901,6 +930,35 @@ main .mantine-Table-th {
 }
 
 /* ---- Sidebar -------------------------------------------------------------------------------- */
+/* Reserved slot for ProjectSelector so its deferred mount fetch never shifts the nav links below it. */
+.gg-proj-slot {
+  min-height: 52px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.gg-projlink {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mantine-color-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.gg-projlink:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.gg-projlink:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 2px;
+}
+
 .gg-navgroup {
   margin-top: 12px;
 }

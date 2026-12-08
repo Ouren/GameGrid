@@ -1,7 +1,8 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
+import { Group, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Title } from '@mantine/core'
 import Link from 'next/link'
 import React from 'react'
 
+import { GameIcon } from '@/components/app/GameIcon'
 import { HealthSummary } from '@/components/app/HealthSummary'
 import { MyTasksCard } from '@/components/app/MyTasksCard'
 import { OverviewActionPanels } from '@/components/app/OverviewActionPanels'
@@ -118,56 +119,69 @@ export default async function OverviewPage() {
   return (
     <>
       <OverviewRefresh seen={seen} audits={auditsMayChange(audits) ? { projectId: Number(project.id), seen: auditSignature(audits) } : undefined} />
-      <PageHeader icon="home" title="Overview" hint="Your folders at a glance, with your tasks and the project's latest health checks." />
-      {rows.length === 0 ? (
-        <Hint>
-          No folders yet.{' '}
-          <Link className="gg-link" href="/sources">
-            Add a folder
-          </Link>{' '}
-          to start.
-        </Hint>
-      ) : (
-        <>
-        <Table aria-label="Folder sources" data-testid="overview-table">
-          <TableThead>
-            <TableTr>
-              <TableTh scope="col">Source</TableTh>
-              <TableTh scope="col">Status</TableTh>
-              {CLASSES.map((c) => (
-                <TableTh key={c.value} scope="col" title={CLASS_TITLE[c.value]}>
-                  {c.label}
-                </TableTh>
-              ))}
-            </TableTr>
-          </TableThead>
-          <TableTbody>
-            {rows.map((r) => (
-              <TableTr key={r.id}>
-                <TableTd>{r.name}</TableTd>
-                <TableTd>
-                  <RuntimeStatus sourceId={r.id} />
-                </TableTd>
-                {r.counts.map((n, i) => (
-                  <TableTd key={CLASSES[i].value}>{n}</TableTd>
-                ))}
-              </TableTr>
-            ))}
-          </TableTbody>
-        </Table>
-        <Hint>The numbers count files present on disk. Code files are only counted here: they are not listed in Files.</Hint>
-        {engineHidden > 0 ? (
-          <Hint>
-            <span data-testid="overview-engine-hidden" data-count={engineHidden}>
-              {engineHidden.toLocaleString('en-US')} engine file{engineHidden === 1 ? '' : 's'} (Godot .import and .uid, Unity .meta and Library) {engineHidden === 1 ? 'is' : 'are'} hidden from these numbers. Turn on Show engine files in Settings or Files to count them.
-            </span>
-          </Hint>
-        ) : null}
-        </>
-      )}
-      {mine ? <div style={{ marginTop: 16 }}><MyTasksCard buckets={mine} /></div> : null}
+      <PageHeader icon="home" title="Overview" hint="Your tasks, reviews, project health and indexed folders." />
+      {mine ? <MyTasksCard buckets={mine} /> : null}
       <OverviewActionPanels data={overviewActions} hasFolders={hasFolders} />
       {rows.length && (!hasFolders || audits.length) ? <HealthSummary projectName={project.name} audits={audits} hasFolders={hasFolders} /> : null}
+      <section aria-labelledby="overview-folders-h" style={{ marginTop: 20 }}>
+        <Group gap="xs" mb="xs">
+          <GameIcon name="source" size={20} />
+          <Title order={2} size="h4" id="overview-folders-h">
+            Folders
+          </Title>
+        </Group>
+        {rows.length === 0 ? (
+          <Hint>
+            No folders yet.{' '}
+            <Link className="gg-link" href="/sources">
+              Add a folder
+            </Link>{' '}
+            to start.
+          </Hint>
+        ) : (
+          <>
+            <Table aria-label="Folder sources" data-testid="overview-table">
+              <TableThead>
+                <TableTr>
+                  <TableTh scope="col">Source</TableTh>
+                  <TableTh scope="col">Status</TableTh>
+                  {CLASSES.map((c) => (
+                    <TableTh key={c.value} scope="col" className="gg-num" title={CLASS_TITLE[c.value]}>
+                      {c.label}
+                    </TableTh>
+                  ))}
+                </TableTr>
+              </TableThead>
+              <TableTbody>
+                {rows.map((r) => (
+                  <TableTr key={r.id}>
+                    <TableTd>
+                      <Link className="gg-link" href={`/files?c=${encodeURIComponent(`source:is:${r.id}`)}`}>
+                        {r.name}
+                      </Link>
+                    </TableTd>
+                    <TableTd>
+                      <RuntimeStatus sourceId={r.id} />
+                    </TableTd>
+                    {r.counts.map((n, i) => (
+                      <TableTd key={CLASSES[i].value} className="gg-num">
+                        {n}
+                      </TableTd>
+                    ))}
+                  </TableTr>
+                ))}
+              </TableTbody>
+            </Table>
+            {engineHidden > 0 ? (
+              <Hint>
+                <span data-testid="overview-engine-hidden" data-count={engineHidden}>
+                  {engineHidden.toLocaleString('en-US')} engine file{engineHidden === 1 ? '' : 's'} (Godot .import and .uid, Unity .meta and Library) {engineHidden === 1 ? 'is' : 'are'} hidden from these numbers. Turn on Show engine files in Settings or Files to count them.
+                </span>
+              </Hint>
+            ) : null}
+          </>
+        )}
+      </section>
     </>
   )
 }

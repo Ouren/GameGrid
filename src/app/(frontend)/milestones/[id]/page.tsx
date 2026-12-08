@@ -125,11 +125,8 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
             />
           </>
         ) : (
-          <Text size="sm" data-testid="milestone-no-connection">
-            Only in GameGrid: there is no GitHub connection in this project.{' '}
-            <Link className="gg-link" href="/settings#h-gh">
-              Connect GitHub
-            </Link>
+          <Text size="sm" c="dimmed" data-testid="milestone-no-connection">
+            Only in GameGrid: there is no GitHub connection in this project.
           </Text>
         )}
       </section>
