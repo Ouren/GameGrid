@@ -26,7 +26,7 @@ import { isCodeFile } from '../lib/codeFiles'
 import { matchProjectRoot, type EngineName } from '../lib/engineFiles'
 import { relinkUnresolved, resolveWaitingOn } from '../model/references'
 import { announceNaming, namingPass } from '../naming/pass'
-import type { RuntimeEvent, RuntimeEventName } from './events'
+import { sourceStatusEventData, type RuntimeEvent, type RuntimeEventName } from './events'
 import { createArrivedResolver, createRelinkScheduler, needsFullRelink } from './relink'
 import type { SourceStatus } from './state'
 
@@ -140,7 +140,7 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
   const publishStatus = () =>
     publish({
       name: 'sourceStatus',
-      data: { sourceId: id, state: status.state, phase: status.phase, pendingAnalysis: status.pendingAnalysis },
+      data: sourceStatusEventData(id, status),
     })
 
   const analyze = async () => {

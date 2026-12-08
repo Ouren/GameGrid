@@ -6,9 +6,10 @@
  * - Heartbeats: a ": ping" comment every `heartbeatMs` keeps proxies and the client honest.
  * - Cleanup: the subscription, timers and controller are released when the client disconnects,
  *   when the stream is cancelled, or when a slow client stops reading (it reconnects and refetches).
- * - Payloads hold ids and root-relative paths only (see events.ts).
+ * - Payloads hold ids, counts and root-relative paths only (see events.ts); a source's unreadable folders are never
+ *   sent here (GET /runtime/status has them). A burst of `taskSync` for one project becomes one event.
  */
-import { subscribeRuntimeEvents, runtimeSubscriberCount } from './events'
+import { sourceStatusEventData, subscribeRuntimeEvents, runtimeSubscriberCount } from './events'
 import type { RuntimeEvent } from './events'
 import { getRuntimeStatus } from './state'
 
@@ -105,11 +106,13 @@ export function eventStreamResponse(req: Request, opts: SseOptions = {}): Respon
         controller.enqueue(enc.encode('retry: 3000\n\n: connected\n\n'))
         // Tell a new client where every source stands right now.
         for (const s of getRuntimeStatus().sources) {
-          controller.enqueue(frame('sourceStatus', { sourceId: s.id, state: s.state, phase: s.phase, pendingAnalysis: s.pendingAnalysis }))
+          controller.enqueue(frame('sourceStatus', sourceStatusEventData(s.id, s)))
         }
         unsubscribe = subscribeRuntimeEvents((e) => {
           if (closed) return
+          // Status-like events keep only the latest: per source, for the queue, and per project for task sync.
           if (e.name === 'sourceStatus' || e.name === 'queueStatus') statusLatest.set(`${e.name}|${e.data.sourceId}`, e)
+          else if (e.name === 'taskSync') statusLatest.set(`taskSync|${String(e.data.projectId)}`, e)
           else queue.push(e)
         })
         flushTimer = setInterval(flush, flushMs)

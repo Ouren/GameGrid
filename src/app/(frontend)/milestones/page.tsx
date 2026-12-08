@@ -5,6 +5,7 @@ import React from 'react'
 import { EmptyState } from '@/components/app/EmptyState'
 import { MilestoneProgress } from '@/components/app/MilestoneProgress'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
+import { TaskMilestoneEditor } from '@/components/app/TaskMilestoneEditor'
 import { loadMilestones } from '@/components/app/loadMilestones'
 import { dueText } from '@/components/app/tasksView'
 import { TrackerMark } from '@/components/app/TrackerMark'
@@ -29,15 +30,7 @@ export default async function MilestonesPage() {
       <PageHeader
         icon="milestone"
         title="Milestones"
-        hint={
-          <>
-            Milestones of &ldquo;{project.name}&rdquo;. Add or change them in{' '}
-            <Link className="gg-link" href="/settings#h-tasks">
-              Settings, Tasks
-            </Link>
-            .
-          </>
-        }
+        hint={<>Milestones of &ldquo;{project.name}&rdquo;. Open one to see its tasks, or add and change them under Manage milestones.</>}
       />
       {remote.connection ? null : (
         <Text size="sm" c="dimmed" mb="sm" data-testid="milestones-no-connection">
@@ -48,6 +41,7 @@ export default async function MilestonesPage() {
           ).
         </Text>
       )}
+      <TaskMilestoneEditor key={project.id} projectId={project.id} trackerName={remote.trackerName ?? 'GitHub'} defaultOpen={rows.length === 0} />
       {rows.length ? (
         <Table aria-label="Milestones" maw={900} data-testid="milestones">
           <TableThead>
@@ -130,7 +124,11 @@ export default async function MilestonesPage() {
           <EmptyState icon="milestone" testId="milestones-empty">
             No milestones yet.
           </EmptyState>
-          <Hint>{remote.connection ? 'Add one in Settings, Tasks (linked above), or create it on GitHub: its milestones are read in by themselves.' : 'Add one in Settings, Tasks (linked above), then choose it on a task to track progress here.'}</Hint>
+          <Hint>
+            {remote.connection
+              ? `Add one above, or create it on ${remote.trackerName ?? 'GitHub'}: its milestones are read in by themselves.`
+              : 'Add one above, then choose it on a task to track progress here.'}
+          </Hint>
         </>
       )}
     </>

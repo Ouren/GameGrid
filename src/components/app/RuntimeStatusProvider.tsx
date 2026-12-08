@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useRuntimeEvents, useRuntimeStreamConnected } from './useRuntimeEvents'
+import { useRuntimeEvents, useRuntimeStreamConnected, type RuntimeEvent } from './useRuntimeEvents'
 
 /** One source as File IO's GET /runtime/status reports it. */
 export interface SourceStatus {
@@ -14,6 +14,7 @@ export interface SourceStatus {
   filesTotal?: number | null
   analysisDone?: number
   analysisTotal?: number
+  revision?: number
   lastReconcile?: {
     unreadableFolders?: string[]
     unreadableTotal?: number
@@ -37,6 +38,37 @@ export function needsWatching(s: SourceStatus): boolean {
 
 const Ctx = createContext<RuntimeStatusStore | null>(null)
 
+const PHASES = new Set(['idle', 'scanning', 'analyzing'])
+const COUNTS = ['pendingAnalysis', 'filesSeen', 'analysisDone', 'analysisTotal', 'revision'] as const
+
+/**
+ * A `sourceStatus` event applied to the list in place: its state, phase and counts, nothing else (the last scan's
+ * report, with its unreadable folders, only comes from GET /runtime/status). `read` says the event needs that read
+ * too: an unknown source, a change of state (offline, error, back to watching) or a scan or analysis that finished.
+ * Returns the list unchanged (same array) when the event says nothing new.
+ */
+export function applySourceStatusEvent(sources: SourceStatus[], data: RuntimeEvent['data']): { sources: SourceStatus[]; read: boolean } {
+  if (!data || data.sourceId === undefined) return { sources, read: true }
+  const at = sources.findIndex((x) => String(x.id) === String(data.sourceId))
+  if (at < 0) return { sources, read: true }
+  const before = sources[at]!
+  const next: SourceStatus = { ...before }
+  if (typeof data.state === 'string') next.state = data.state
+  if (typeof data.phase === 'string' && PHASES.has(data.phase)) next.phase = data.phase as SourceStatus['phase']
+  for (const k of COUNTS) {
+    const v = data[k]
+    if (typeof v === 'number' && Number.isFinite(v)) next[k] = v
+  }
+  if (data.filesTotal === null || (typeof data.filesTotal === 'number' && Number.isFinite(data.filesTotal))) next.filesTotal = data.filesTotal
+  const settled = (before.phase ?? 'idle') !== 'idle' && (next.phase ?? 'idle') === 'idle'
+  const read = next.state !== before.state || settled || (next.revision !== undefined && next.revision !== before.revision)
+  const same = (Object.keys(next) as (keyof SourceStatus)[]).every((k) => next[k] === before[k])
+  if (same) return { sources, read }
+  const copy = sources.slice()
+  copy[at] = next
+  return { sources: copy, read }
+}
+
 /**
  * The status store. `enabled: false` makes it inert (no reads, no timers), so a row can call it unconditionally
  * and use it only when no provider is above it.
@@ -48,6 +80,8 @@ function useStatusStore(enabled: boolean): RuntimeStatusStore {
   const inflight = useRef<Promise<void> | null>(null)
   const again = useRef(false)
   const alive = useRef(true)
+  /** The list as last set, for events that arrive between renders. */
+  const latest = useRef<SourceStatus[]>([])
 
   useEffect(() => {
     alive.current = true
@@ -70,7 +104,8 @@ function useStatusStore(enabled: boolean): RuntimeStatusStore {
           if (!res.ok) throw new Error('status')
           const body = (await res.json()) as { sources?: SourceStatus[] }
           if (!alive.current) return
-          setSources(Array.isArray(body.sources) ? body.sources : [])
+          latest.current = Array.isArray(body.sources) ? body.sources : []
+          setSources(latest.current)
           setReached(true)
         } catch {
           if (alive.current) setReached(false)
@@ -90,8 +125,17 @@ function useStatusStore(enabled: boolean): RuntimeStatusStore {
     return () => clearTimeout(first)
   }, [enabled, refresh])
 
+  // A status event moves the rows at once; the full read follows only when the event says it is due.
   useRuntimeEvents((e) => {
-    if (enabled && (e.name === 'sourceStatus' || e.name === 'reconnected')) void refresh()
+    if (!enabled) return
+    if (e.name === 'reconnected') return void refresh()
+    if (e.name !== 'sourceStatus') return
+    const out = applySourceStatusEvent(latest.current, e.data)
+    if (out.sources !== latest.current) {
+      latest.current = out.sources
+      setSources(out.sources)
+    }
+    if (out.read) void refresh()
   })
 
   // A quiet page with the stream open reads nothing on a timer: events say when to read.

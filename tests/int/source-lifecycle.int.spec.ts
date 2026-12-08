@@ -702,7 +702,7 @@ describe('status and events', () => {
     expect(h.status).toMatchObject({ state: 'watching', phase: 'idle', revision: 1, lastReconcile: report })
     expect(h.ports.runAfterScan).toHaveBeenCalledWith(expect.anything(), 'A')
     expect(h.named('sourceStatus')).toHaveLength(2)
-    expect(h.named('sourceStatus')[1].data).toEqual({ sourceId: 'A', state: 'watching', phase: 'idle', pendingAnalysis: 0 })
+    expect(h.named('sourceStatus')[1].data).toEqual({ sourceId: 'A', state: 'watching', phase: 'idle', pendingAnalysis: 0, filesSeen: 8, filesTotal: 20, analysisDone: 0, analysisTotal: 0, revision: 1 })
     await waitFor(() => h.ports.enqueueAnalysisPending.mock.calls.length === 1)
     await h.lc.stop()
   })
