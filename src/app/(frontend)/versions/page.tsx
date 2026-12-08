@@ -55,9 +55,9 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
             icon="version"
             testId="versions-filtered-empty"
             action={
-              <Button component={Link} href="/versions" variant="default" size="sm" data-testid="versions-clear-filters">
+              <Link className="gg-link" href="/versions" data-testid="versions-clear-filters">
                 Clear filters
-              </Button>
+              </Link>
             }
           >
             No matching versions.

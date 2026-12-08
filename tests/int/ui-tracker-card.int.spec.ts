@@ -146,14 +146,14 @@ describe('TrackerCard', () => {
     state.value = {
       data: {
         link: { syncState: 'linked', linkedAt: '2026-12-01T10:00:00Z', lastSyncedAt: null, lastError: null, connection: 1 },
-        item: { repo: 'studio/game', number: 3, kind: 'issue', state: 'open', title: 'Jump', url: 'https://github.com/studio/game/issues/3', labels: [], assignees: [], milestone: null, missing: false, body: null },
+        item: { repo: 'example-owner/example-repo', number: 3, kind: 'issue', state: 'open', title: 'Jump', url: 'https://github.com/example-owner/example-repo/issues/3', labels: [], assignees: [], milestone: null, missing: false, body: null },
         pulls: [],
         commits: [],
         willClose: [],
       },
       connections: [],
       sync: { tracker: null, lastRead: null, reachable: true, fields: {}, pending: [], held: [], conflicts: ['title'], canSend: { ok: true } },
-      view: { tracker: 'studio/game', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: true, online: true, phase: 'idle', pending: [], conflicts: ['title'] },
+      view: { tracker: 'example-owner/example-repo', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: true, online: true, phase: 'idle', pending: [], conflicts: ['title'] },
       repos: [],
       repo: '',
       setRepo: () => {},
@@ -202,13 +202,13 @@ describe('TrackerCard', () => {
   it('keeps the MayExist recovery on an unlinked task: Create anyway only behind it, never while waiting', async () => {
     const base = {
       data: { link: null, item: null, pulls: [], commits: [], willClose: [] },
-      connections: [{ id: 1, project: 1, accountId: 'a', provider: 'github', repos: [{ repoId: 1, fullName: 'studio/game' }], pollSec: 300, loginMap: [], state: 'idle', lastPolledAt: null, lastError: null }],
+      connections: [{ id: 1, project: 1, accountId: 'a', provider: 'github', repos: [{ repoId: 1, fullName: 'example-owner/example-repo' }], pollSec: 300, loginMap: [], state: 'idle', lastPolledAt: null, lastError: null }],
       sync: null,
-      view: { tracker: 'studio/game', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: false, online: true, phase: 'idle', pending: [], conflicts: [] },
-      repos: ['studio/game'],
-      repo: 'studio/game',
+      view: { tracker: 'example-owner/example-repo', trackerKind: 'github', trackerName: 'GitHub', itemNoun: 'issue', linked: false, online: true, phase: 'idle', pending: [], conflicts: [] },
+      repos: ['example-owner/example-repo'],
+      repo: 'example-owner/example-repo',
       setRepo: () => {},
-      createPending: { repo: 'studio/game', at: '2026-12-05T10:00:00Z', issuesUrl: 'https://github.com/studio/game/issues' },
+      createPending: { repo: 'example-owner/example-repo', at: '2026-12-05T10:00:00Z', issuesUrl: 'https://github.com/example-owner/example-repo/issues' },
       send: async () => {},
       reload: async () => {},
     }
