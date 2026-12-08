@@ -15,6 +15,7 @@ import { ProfileFoot, ProfileGate } from './ProfileGate'
 import { ProjectSelector } from './ProjectSelector'
 import { useShellPauseGuard, useUserActivity } from './runtimeActivity'
 import { SplitPane, useLayoutShortcuts } from './SplitPane'
+import { TaskSyncShellIndicator } from './TaskSyncShellIndicator'
 import { usePrefs } from '@/prefs/PrefsProvider'
 
 interface NavItem {
@@ -134,6 +135,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
         </div>
       ))}
       <div style={{ marginTop: 'auto', paddingTop: 12 }}>
+        <TaskSyncShellIndicator />
         <ProfileFoot />
         <Button
           type="button"

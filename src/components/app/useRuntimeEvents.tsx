@@ -2,15 +2,42 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 
-export type RuntimeEventName = 'fileAdded' | 'fileChanged' | 'fileRemoved' | 'fileMoved' | 'analysisDone' | 'sourceStatus'
+export type RuntimeEventName = 'fileAdded' | 'fileChanged' | 'fileRemoved' | 'fileMoved' | 'analysisDone' | 'sourceStatus' | 'queueStatus' | 'taskSync'
 
 export interface RuntimeEvent {
   name: RuntimeEventName | 'reconnected'
   /** Parsed JSON data. `overflow: true` (after a big scan, with a `count`) means "refetch your list". */
-  data: { sourceId?: string | number; fileId?: string | number; overflow?: boolean; count?: number; phase?: string; state?: string } | null
+  data: {
+    sourceId?: string | number
+    fileId?: string | number
+    overflow?: boolean
+    count?: number
+    phase?: string
+    state?: string
+    /** `sourceStatus`: the source's progress counts, as GET /runtime/status has them. */
+    pendingAnalysis?: number
+    filesSeen?: number
+    filesTotal?: number | null
+    analysisDone?: number
+    analysisTotal?: number
+    revision?: number
+    /** `queueStatus`: the job queue. */
+    queued?: number
+    running?: number
+    paused?: boolean
+    /** `taskSync`: the project whose linked tasks changed. */
+    projectId?: number
+  } | null
 }
 
-const NAMES: RuntimeEventName[] = ['fileAdded', 'fileChanged', 'fileRemoved', 'fileMoved', 'analysisDone', 'sourceStatus']
+const NAMES: RuntimeEventName[] = ['fileAdded', 'fileChanged', 'fileRemoved', 'fileMoved', 'analysisDone', 'sourceStatus', 'queueStatus', 'taskSync']
+
+/**
+ * Events a handler gets only when it asks for them. Older handlers treat any event but `sourceStatus` as a file
+ * change (the file browser refetches on one), so the job queue's and task sync's events must not reach them.
+ */
+export type OptInEventName = 'queueStatus' | 'taskSync'
+const OPT_IN: ReadonlySet<string> = new Set<OptInEventName>(['queueStatus', 'taskSync'])
 
 /** First wait before reconnecting after the stream fails; it doubles on each failure in a row, up to the cap. */
 export const RECONNECT_BASE_MS = 1000
@@ -26,11 +53,13 @@ let failures = 0
 /** The stream failed since the last open: the next open emits `reconnected`, because events were missed. */
 let missed = false
 let connected = false
-const handlers = new Set<Handler>()
+/** Each handler with the opt-in events it asked for. */
+const handlers = new Map<Handler, ReadonlySet<string>>()
 const watchers = new Set<() => void>()
 
 function emit(e: RuntimeEvent) {
-  for (const h of [...handlers]) h(e)
+  const optIn = OPT_IN.has(e.name)
+  for (const [h, wants] of [...handlers]) if (!optIn || wants.has(e.name)) h(e)
 }
 
 function setConnected(next: boolean) {
@@ -90,9 +119,11 @@ function teardown() {
   setConnected(false)
 }
 
-function subscribe(h: Handler): () => void {
+const NONE: ReadonlySet<string> = new Set()
+
+function subscribe(h: Handler, also: ReadonlySet<string> = NONE): () => void {
   if (typeof EventSource === 'undefined') return () => undefined
-  handlers.add(h)
+  handlers.set(h, also)
   if (!source && !retry) connect()
   return () => {
     handlers.delete(h)
@@ -112,14 +143,16 @@ function watchConnected(onChange: () => void): () => void {
 
 /**
  * Subscribes to File IO's GET /runtime/events (server-sent events). The stream has no replay, so
- * after a reconnect the handler gets a `reconnected` event and should refetch.
+ * after a reconnect the handler gets a `reconnected` event and should refetch. `also` adds the opt-in events
+ * (`queueStatus`, `taskSync`), which a handler never gets otherwise.
  */
-export function useRuntimeEvents(handler: Handler): void {
+export function useRuntimeEvents(handler: Handler, also: readonly OptInEventName[] = []): void {
   const ref = useRef(handler)
   useEffect(() => {
     ref.current = handler
   })
-  useEffect(() => subscribe((e) => ref.current(e)), [])
+  const key = [...also].sort().join(',')
+  useEffect(() => subscribe((e) => ref.current(e), new Set(key ? key.split(',') : [])), [key])
 }
 
 /** Whether the shared event stream is open now. False while it connects, after it fails, and on the server. */

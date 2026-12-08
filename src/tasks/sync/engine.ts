@@ -9,6 +9,7 @@
 import { ValidationError, type Payload, type PayloadRequest } from 'payload'
 
 import { chunked, inTransaction } from '../../model/tx'
+import { publishTaskSync } from '../../runtime/events'
 import { dropMilestoneEntries, syncMilestones } from './milestones'
 import { writeTaskEvents } from '../events'
 import { REPO_PART, parseIssueRef } from '../refs'
@@ -81,6 +82,25 @@ const find = async (payload: Payload, collection: string, where: Record<string, 
 
 const one = async (payload: Payload, collection: string, where: Record<string, unknown>, req?: PayloadRequest) =>
   (await find(payload, collection, where, req, 1))[0] as Doc | undefined
+
+/**
+ * Tells the shell's sync summary (GET /runtime/tasks/sync-summary) that a project's links changed: one `taskSync`
+ * event with the project id only. A rolled-back write only costs the client one extra read.
+ */
+const announce = (conn: Doc | null | undefined): void => {
+  const project = conn ? idOf(conn.project) : null
+  if (project !== null) publishTaskSync(project)
+}
+
+async function announceConnection(payload: Payload, connectionId: unknown, req?: PayloadRequest): Promise<void> {
+  const id = idOf(connectionId)
+  if (id === null) return
+  try {
+    announce(await one(payload, COLLECTIONS.connections, { id: { equals: id } }, req))
+  } catch {
+    // a missed notice only delays the summary until the next focus or page change
+  }
+}
 
 /** Runs fn with extra req.context keys set, then restores them. */
 async function withContext<T>(req: PayloadRequest, ctx: Record<string, unknown>, fn: () => Promise<T>): Promise<T> {
@@ -237,40 +257,45 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
   if (!links.length) return 0
   const itemById = new Map(items.map((i) => [i.id, i]))
   let changed = 0
-  for (const link of links) {
-    const item = itemById.get(idOf(link.remoteItem) as number)
-    if (!item) continue
-    try {
-      const did = await inTransaction(payload, async (req) => {
-        // The link may have gone meanwhile (unlink, repo removed): then there is nothing to apply.
-        const live = await one(payload, COLLECTIONS.links, { id: { equals: link.id } }, req)
-        const task = live ? await one(payload, 'tasks', { id: { equals: idOf(live.task) } }, req) : undefined
-        if (!live || !task) return false
-        // One task, one issue: the tracker's value where only it changed; unsent changes and conflicts stay.
-        const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(providerOf(conn)), settle: opts.settle, keepUnsent: opts.keepUnsent })
-        await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
-        return changed
-      })
-      if (did) changed++
-    } catch (e) {
-      // An apply error: retried from the mirror with a back-off (retryErroredLinks). If even this mark
-      // fails, the error goes up: the repo turns 'internal' and its cursor is not saved, so the
-      // update is fetched again rather than lost (lead S2 item A). Written BY ID: Payload's update by
-      // `where` records a failed document in result.errors and resolves, which would hide it (review
-      // finding 5). A link deleted meanwhile (unlinked) answers 404: then there is nothing to mark.
-      const again = link.syncState === 'error' && link.errorKind === 'apply'
+  try {
+    for (const link of links) {
+      const item = itemById.get(idOf(link.remoteItem) as number)
+      if (!item) continue
       try {
-        await payload.update({
-          collection: COLLECTIONS.links as never,
-          id: link.id,
-          data: { syncState: 'error', errorKind: 'apply', lastError: errorText(e), lastErrorAt: at, errorCount: again ? (Number(link.errorCount) || 0) + 1 : 1 } as never,
-          depth: 0,
+        const did = await inTransaction(payload, async (req) => {
+          // The link may have gone meanwhile (unlink, repo removed): then there is nothing to apply.
+          const live = await one(payload, COLLECTIONS.links, { id: { equals: link.id } }, req)
+          const task = live ? await one(payload, 'tasks', { id: { equals: idOf(live.task) } }, req) : undefined
+          if (!live || !task) return false
+          // One task, one issue: the tracker's value where only it changed; unsent changes and conflicts stay.
+          const { changed } = await reconcileFields(payload, req, conn, live, task, item, { context: remoteCtx(providerOf(conn)), settle: opts.settle, keepUnsent: opts.keepUnsent })
+          await payload.update({ collection: COLLECTIONS.links as never, id: live.id, data: { syncState: 'linked', lastSyncedAt: at, ...CLEAR_ERROR } as never, req, depth: 0 })
+          return changed
         })
-      } catch (markError) {
-        if ((markError as { status?: number }).status === 404 && !(await one(payload, COLLECTIONS.links, { id: { equals: link.id } }))) continue
-        throw markError
+        if (did) changed++
+      } catch (e) {
+        // An apply error: retried from the mirror with a back-off (retryErroredLinks). If even this mark
+        // fails, the error goes up: the repo turns 'internal' and its cursor is not saved, so the
+        // update is fetched again rather than lost (lead S2 item A). Written BY ID: Payload's update by
+        // `where` records a failed document in result.errors and resolves, which would hide it (review
+        // finding 5). A link deleted meanwhile (unlinked) answers 404: then there is nothing to mark.
+        const again = link.syncState === 'error' && link.errorKind === 'apply'
+        try {
+          await payload.update({
+            collection: COLLECTIONS.links as never,
+            id: link.id,
+            data: { syncState: 'error', errorKind: 'apply', lastError: errorText(e), lastErrorAt: at, errorCount: again ? (Number(link.errorCount) || 0) + 1 : 1 } as never,
+            depth: 0,
+          })
+        } catch (markError) {
+          if ((markError as { status?: number }).status === 404 && !(await one(payload, COLLECTIONS.links, { id: { equals: link.id } }))) continue
+          throw markError
+        }
       }
     }
+  } finally {
+    // Every link above was written (a sync time at least): the summary reads again.
+    announce(conn)
   }
   return changed
 }
@@ -462,6 +487,7 @@ async function markUnstored(payload: Payload, connectionId: number, item: Remote
     // By id: Payload's update by `where` records a failed row in its result and resolves.
     await payload.update({ collection: COLLECTIONS.links as never, id: link.id, data: { syncState: 'error', errorKind: 'fetch', lastError: error, lastErrorAt: at, errorCount: 0 } as never, depth: 0 })
   }
+  await announceConnection(payload, connectionId)
 }
 
 /** The repo's record after a page: items stored now come off it, newly failed ones go on. */
@@ -793,6 +819,7 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
       writeTaskEvents(payload, req, task, [{ field: 'link', from: null, to: { repo: summary.repo, number: summary.number } }]),
     )
   })
+  announce(conn)
   return { linked: true, changes, item: summary }
 }
 
@@ -820,6 +847,7 @@ export async function unlinkTask(payload: Payload, taskId: number, profileId?: n
       )
     }
   })
+  await announceConnection(payload, link.connection)
   return { unlinked: true }
 }
 
@@ -927,6 +955,7 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
     }
     await new Promise<void>((resolve) => setImmediate(resolve))
   }
+  if (created) announce(conn)
   return { ...result, created, failed: failures.length, ...(failures.length ? { failures: failures.slice(0, 20) } : {}) }
 }
 
@@ -964,7 +993,7 @@ async function dropLinksAndMirror(payload: Payload, req: PayloadRequest, conn: D
 export async function disconnect(payload: Payload, connectionId: number, profileId?: number | null): Promise<{ unlinked: number }> {
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
-  return inTransaction(payload, async (req) => {
+  const out = await inTransaction(payload, async (req) => {
     const unlinked = await dropLinksAndMirror(payload, req, conn, null, profileId)
     await dropMilestoneEntries(payload, req, conn, null)
     const projId = idOf(conn.project)
@@ -977,6 +1006,8 @@ export async function disconnect(payload: Payload, connectionId: number, profile
     await payload.delete({ collection: COLLECTIONS.connections as never, id: conn.id, req })
     return { unlinked }
   })
+  announce(conn)
+  return out
 }
 
 /**
@@ -989,7 +1020,7 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
   if (!conn) throw new SyncError('no such connection', 404)
   if (repos.length > 20) throw new SyncError('A project can connect at most 20 repos.')
   const keep = new Set(repos.map((r) => r.fullName))
-  return inTransaction(payload, async (req) => {
+  const out = await inTransaction(payload, async (req) => {
     let unlinked = 0
     for (const old of reposOf(conn)) if (!keep.has(old.fullName)) unlinked += await dropLinksAndMirror(payload, req, conn, old.fullName, profileId)
     const removed = reposOf(conn).filter((r) => !keep.has(r.fullName)).map((r) => r.repoId)
@@ -1018,6 +1049,8 @@ export async function setRepos(payload: Payload, connectionId: number, repos: Co
     }
     return { unlinked, added }
   })
+  announce(conn)
+  return out
 }
 
 /**
@@ -1040,6 +1073,8 @@ async function readMissingStatuses(deps: EngineDeps, connectionId: number, repo:
 export async function markMissing(payload: Payload, itemId: number, reason: string, at: string, req?: PayloadRequest): Promise<void> {
   await payload.update({ collection: COLLECTIONS.items as never, id: itemId, data: { missing: true, lastSeenAt: at } as never, req, depth: 0 })
   await payload.update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: itemId } } as never, data: { syncState: 'remote-missing', ...CLEAR_ERROR, lastError: reason } as never, req, depth: 0 })
+  const item = await one(payload, COLLECTIONS.items, { id: { equals: itemId } }, req).catch(() => undefined)
+  if (item) await announceConnection(payload, item.connection, req)
 }
 
 /**
@@ -1156,6 +1191,7 @@ export async function setPendingCreates(payload: Payload, connectionId: number, 
     const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } }, req)
     if (!conn) return
     await payload.update({ collection: COLLECTIONS.connections as never, id: conn.id, data: { pendingCreates: change(pendingCreatesOf(conn)).slice(-200) } as never, req, depth: 0 })
+    announce(conn)
   })
 }
 
@@ -1171,6 +1207,7 @@ export async function linkCreated(payload: Payload, taskId: number, connectionId
     const link = (await payload.create({ collection: COLLECTIONS.links as never, data: { task: taskId, connection: connectionId, remoteItem: itemId, linkedAt: new Date().toISOString(), base: { v: 2, local: {}, remote: {} } } as never, req, depth: 0 })) as unknown as Doc
     const item = await one(payload, COLLECTIONS.items, { id: { equals: itemId } }, req)
     if (item) await settleNewLink(payload, req, conn, link, taskId, item, { preferLocal: true })
+    announce(conn)
     return true
   })
 }
