@@ -605,7 +605,7 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
     ...(testArea ? { x: testArea.x, y: testArea.y } : {}),
     show: false,
     backgroundColor: splashBg(),
-    minWidth: 1024,
+    minWidth: 768,
     title: 'GameGrid',
     icon: APP_ICON,
     webPreferences: {

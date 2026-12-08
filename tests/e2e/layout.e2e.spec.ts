@@ -513,6 +513,52 @@ test.describe('6. drawers in a narrow window', () => {
   })
 })
 
+// ------------------------------------------------------------------ half-screen snapping (768px & 960px)
+
+test.describe('6b. half-screen narrow widths (768 px and 960 px)', () => {
+  const drawer = (region: string) => page.getByTestId(`drawer-${region}`).getByRole('dialog')
+
+  test.afterAll(async () => {
+    await setWindow(1600)
+  })
+
+  test('768 px and 960 px viewports have no document horizontal overflow on main screens and drawers remain usable', async () => {
+    const routes: { path: string; readyTestId: string }[] = [
+      { path: '/', readyTestId: 'overview-table' },
+      { path: '/files', readyTestId: 'files-count' },
+      { path: '/tasks', readyTestId: 'task-browser' },
+      { path: '/settings', readyTestId: 'settings-jump' },
+    ]
+
+    for (const width of [768, 960]) {
+      await setWindow(width)
+      for (const route of routes) {
+        await page.goto(`${base}${route.path}`)
+        await expect(page.getByTestId(route.readyTestId)).toBeVisible({ timeout: 60_000 })
+        const metrics = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        }))
+        expect(metrics.scrollWidth, `${route.path} at ${width}px must not overflow horizontally`).toBeLessThanOrEqual(metrics.innerWidth)
+      }
+
+      // Drawers stay usable at half-screen widths.
+      await page.goto(`${base}/files`)
+      await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+      await expect(sep('sidebar')).toHaveCount(0)
+      const opener = page.getByTestId('drawer-open-sidebar')
+      await expect(opener).toBeVisible({ timeout: 30_000 })
+      await expect(async () => {
+        await opener.click()
+        await expect(drawer('sidebar')).toBeVisible({ timeout: 3000 })
+      }).toPass({ timeout: 30_000 })
+      await page.keyboard.press('Escape')
+      await expect(drawer('sidebar')).toHaveCount(0, { timeout: 10_000 })
+      await expect(opener, `focus returns to sidebar opener at ${width}px`).toBeFocused()
+    }
+  })
+})
+
 // ------------------------------------------------------------------ double click (last: a failure here must not hide the rest)
 
 test.describe('7. double click on the handle', () => {

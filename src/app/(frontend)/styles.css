@@ -1,7 +1,7 @@
 html,
 body {
   margin: 0;
-  min-width: 1024px;
+  min-width: 768px;
 }
 
 .gg-link {
@@ -36,15 +36,21 @@ body {
   outline-offset: 2px;
 }
 
-/* Density (Settings > Density). Rows and gaps read these. */
+/* Density (Settings > Density). Rows, table cells and gaps read these. */
 :root {
   --gg-row-h: 36px;
   --gg-gap: 10px;
+  --gg-cell-py: max(4px, calc((var(--gg-row-h) - 20px) / 2));
 }
 
 :root[data-density='compact'] {
   --gg-row-h: 28px;
   --gg-gap: 6px;
+}
+
+:root[data-density='comfortable'] {
+  --gg-row-h: 36px;
+  --gg-gap: 10px;
 }
 
 :root[data-density='spacious'] {
@@ -247,9 +253,36 @@ main .mantine-Table-thead .mantine-Table-th {
   white-space: nowrap;
 }
 
+main {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+main .mantine-Table-table {
+  --table-vertical-spacing: max(4px, calc((var(--gg-row-h) - 20px) / 2));
+}
+
 main .mantine-Table-td,
 main .mantine-Table-th {
-  padding-block: 8px;
+  padding-block: max(4px, calc((var(--gg-row-h) - 20px) / 2));
+}
+
+/* Half-screen widths (768px-1023px): keep wide tables scrollable inside their containers without document overflow. */
+@media (max-width: 1023.98px) {
+  main :is(div, section):has(> .mantine-Table-table),
+  main :is(div, section):has(> table:not([class])) {
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 960px) {
+  main .mantine-Table-td,
+  main .mantine-Table-th {
+    padding-inline: 8px;
+  }
 }
 
 .gg-num {
@@ -393,6 +426,13 @@ main .mantine-Table-th {
   color: var(--mantine-color-dimmed);
 }
 
+.gg-settings-body,
+.gg-set-group,
+.gg-set-cards,
+.gg-set-cards > section {
+  min-width: 0;
+}
+
 .gg-set-cards {
   display: flex;
   flex-direction: column;
@@ -401,6 +441,7 @@ main .mantine-Table-th {
 
 /* Each section is a card. */
 .gg-set-cards > section {
+  max-width: 100%;
   padding: 16px 18px;
   background: var(--gg-card);
   border: 1px solid var(--mantine-color-default-border);
@@ -431,6 +472,10 @@ main .mantine-Table-th {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 16px;
+  }
+
+  .gg-settings-navgroup {
+    min-width: 0;
   }
 
   .gg-settings-navgroup + .gg-settings-navgroup {
@@ -486,6 +531,7 @@ main .mantine-Table-th {
 
 /* The task page: the fields in a main column, and a Properties card beside it. */
 .gg-card {
+  min-width: 0;
   padding: 14px 16px;
   background: var(--gg-card);
   border: 1px solid var(--mantine-color-default-border);
@@ -584,7 +630,7 @@ main .mantine-Table-th {
 
 .gg-fboth {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -865,7 +911,7 @@ a.gg-tile:focus-visible {
 /* A long path is cut in the middle: its start shrinks with an ellipsis, its last two parts stay. */
 .gg-path {
   display: flex;
-  max-width: 460px;
+  max-width: min(460px, 100%);
   min-width: 0;
 }
 
@@ -1010,8 +1056,10 @@ a.gg-tile:focus-visible {
 
 .gg-page-header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  max-width: 100%;
 }
 
 .gg-hint {
@@ -1096,7 +1144,7 @@ a.gg-tile:focus-visible {
 }
 
 :where(main) :where(table:not([class]) th, table:not([class]) td) {
-  padding: 6px 10px;
+  padding: max(3px, calc((var(--gg-row-h) - 24px) / 2)) 10px;
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--mantine-color-default-border);
