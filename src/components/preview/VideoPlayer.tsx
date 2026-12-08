@@ -8,9 +8,17 @@ import type { PlayState, SyncBus } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 import { formatTime, frameAt, stepTime, usableFps } from '@/preview/videoTime'
 
+import { ViewerBar, type ViewerShortcut } from './ViewerBar'
+
 type VideoSource = Extract<PreviewSource, { kind: 'video' }>
 
 export const UNPLAYABLE = "this video format can't be played here"
+const VIDEO_SHORTCUTS: readonly ViewerShortcut[] = [
+  { keys: 'Click video', action: 'Play or pause' },
+  { keys: '◀ Frame / Frame ▶', action: 'Pause and step one frame' },
+  { keys: '← / →', action: 'Scrub timeline (on position slider)' },
+]
+const VIDEO_NOTES: readonly string[] = ['Video starts muted; tick Sound to turn audio on.']
 /** While playing, positions closer than this are left alone, so two synced videos do not keep seeking. */
 const SYNC_TOLERANCE_S = 0.08
 
@@ -166,7 +174,17 @@ export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: Vid
         aria-valuetext={`${formatTime(time)}, frame ${frame}`}
         style={{ width: '100%' }}
       />
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+      <ViewerBar
+        ariaLabel="Video controls"
+        testId="video-controls-bar"
+        shortcuts={VIDEO_SHORTCUTS}
+        shortcutsTitle="Video controls"
+        shortcutsLabel="Video controls and shortcuts"
+        shortcutsNotes={VIDEO_NOTES}
+        shortcutsTriggerTestId="video-shortcuts-trigger"
+        shortcutsPopoverTestId="video-shortcuts-popover"
+        style={{ gap: 12, marginTop: 4 }}
+      >
         <button type="button" onClick={toggle} aria-label={playing ? 'Pause video' : 'Play video'}>
           {playing ? 'Pause' : 'Play'}
         </button>
@@ -189,11 +207,10 @@ export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: Vid
         <label>
           <input type="checkbox" checked={!muted} onChange={(e) => setMuted(!e.target.checked)} aria-label="Sound" /> Sound
         </label>
-      </div>
-      <Hint>
-        Click the picture to play or pause. Video starts muted; tick Sound to turn audio on.
-        {source.fps ? '' : ' The frame rate is not known, so frame numbers and steps are estimates.'}
-      </Hint>
+      </ViewerBar>
+      {!source.fps ? (
+        <Hint>The frame rate is not known, so frame numbers and steps are estimates.</Hint>
+      ) : null}
     </div>
   )
 }

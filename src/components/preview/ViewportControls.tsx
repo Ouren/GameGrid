@@ -7,10 +7,18 @@ import { LIGHTING_PRESETS, panelIsDefault, PRESET_LABELS, resetPanelControls, SH
 import { GameIcon, type GameIconName } from '../app/GameIcon'
 import { Tip } from '../app/Tip'
 import { ClipControls, type ViewportAnimation } from './ClipControls'
+import { ViewerBar, type ViewerShortcut } from './ViewerBar'
 
 export type { ViewportAnimation } from './ClipControls'
 
 const VIEW_LABELS = { shaded: 'Shaded', wireframe: 'Wireframe', normals: 'Normals', uv: 'UV checker' } as const
+
+const VIEWPORT_SHORTCUTS: readonly ViewerShortcut[] = [
+  { keys: 'Drag', action: 'Rotate camera' },
+  { keys: 'Right-drag', action: 'Pan camera' },
+  { keys: 'Scroll', action: 'Zoom in / out' },
+  { keys: 'Esc', action: 'Close open settings panel' },
+]
 
 function Toggle({ icon, label, tip, checked, onChange }: { icon: GameIconName; label: string; tip: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
@@ -27,10 +35,11 @@ function Toggle({ icon, label, tip, checked, onChange }: { icon: GameIconName; l
 const Value = ({ children }: { children: string }) => <span aria-hidden="true"> {children}</span>
 
 /**
- * Every 3D control, drawn over the viewport: a toolbar (top left), the settings panel (top right), the
- * animation bar (bottom left) and a line on how to move the camera. Everything but the animation is also
- * a user preference (`ViewportPrefs`); the settings page edits the same object. Changes apply live.
- * The overlays carry `gg-vp-` classes so a canvas screenshot can hide them.
+ * Every 3D control, drawn over the viewport: a toolbar (top left) with a compact `?` controls
+ * popover, the settings panel (top right), and the animation bar (bottom left). Everything but the
+ * animation is also a user preference (`ViewportPrefs`); the settings page edits the same object.
+ * Changes apply live. The overlays carry `gg-vp-` classes and `data-vp-overlay` so a canvas
+ * screenshot can hide them.
  */
 export function ViewportControls({ prefs, onChange, onResetView, animation }: { prefs: ViewportPrefs; onChange: (next: ViewportPrefs) => void; onResetView: () => void; animation?: ViewportAnimation }) {
   /** Said to screen readers after a reset; cleared by the next change so the same words can be said again. */
@@ -57,7 +66,16 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
   }
   return (
     <>
-      <div className="gg-vp-bar gg-vp-tools" role="group" aria-label="Viewport tools">
+      <ViewerBar
+        variant="overlay"
+        className="gg-vp-tools"
+        ariaLabel="Viewport tools"
+        shortcuts={VIEWPORT_SHORTCUTS}
+        shortcutsTitle="3D viewport controls"
+        shortcutsLabel="Viewport controls help"
+        shortcutsTriggerTestId="viewport-shortcuts-trigger"
+        shortcutsPopoverTestId="viewport-shortcuts-popover"
+      >
         <Toggle icon="grid" label="Grid" tip="Grid: a floor grid to judge size and position" checked={prefs.grid} onChange={(grid) => set({ grid })} />
         <Toggle icon="axes" label="Axes" tip="Axes: X is red, Y is green, Z is blue" checked={prefs.axes} onChange={(axes) => set({ axes })} />
         <Tip label="Reset view: frame the whole model again" position="bottom">
@@ -72,7 +90,7 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
             </option>
           ))}
         </select>
-      </div>
+      </ViewerBar>
 
       <details className="gg-vp-panel" data-testid="viewport-controls" onKeyDown={onKeyDown}>
         <summary title="Lighting, camera and rendering settings">
@@ -150,8 +168,6 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
       </details>
 
       {animation && (animation.clips.length > 0 || (animation.library?.matches.length ?? 0) > 0) && <ClipControls animation={animation} />}
-
-      <p className="gg-vp-hint">Drag: rotate · Right-drag: pan · Scroll: zoom</p>
     </>
   )
 }
