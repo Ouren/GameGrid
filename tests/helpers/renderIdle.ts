@@ -84,7 +84,11 @@ export function idleApp() {
   }
 
   async function open(rel: string): Promise<void> {
-    await page.goto(`${base}/files/${(await fileByPath(page, base, rel)).id}`)
+    const id = (await fileByPath(page, base, rel)).id
+    await expect(async () => {
+      await page.goto(`${base}/files/${id}`)
+      await expect(preview()).not.toHaveAttribute('data-kind', 'none', { timeout: 5_000 })
+    }).toPass({ timeout: 90_000, intervals: [1000, 2000] })
     await expect(preview()).toHaveAttribute('data-rendered', 'true', { timeout: 90_000 })
   }
 

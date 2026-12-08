@@ -98,15 +98,23 @@ export async function addFolder(page: Page, base: string, name: string, folder: 
   await expect(page.getByTestId('source-row').filter({ hasText: name }).or(page.getByText(name)).first()).toBeVisible()
 }
 
-/** Waits until every source is watching with nothing pending. */
+/** Waits until every source is watching with nothing pending (two consecutive idle polls to bridge reconciled -> enqueueAnalysisPending). */
 export async function waitSettled(page: Page, base: string, timeout = 180_000): Promise<void> {
+  let settledStreak = 0
   await expect
     .poll(
       async () => {
         const res = await page.request.get(`${base}/runtime/status`, STALE_SOCKET_RETRY)
-        if (!res.ok()) return false
-        const sources = ((await res.json()) as { sources?: { state: string; lastReconcile?: unknown; pendingAnalysis: number }[] }).sources ?? []
-        return sources.length > 0 && sources.every((s) => s.state === 'watching' && !!s.lastReconcile && s.pendingAnalysis === 0)
+        if (!res.ok()) {
+          settledStreak = 0
+          return false
+        }
+        const sources = ((await res.json()) as { sources?: { state: string; phase?: string; lastReconcile?: unknown; pendingAnalysis: number }[] }).sources ?? []
+        const ready =
+          sources.length > 0 &&
+          sources.every((s) => s.state === 'watching' && (s.phase === undefined || s.phase === 'idle') && !!s.lastReconcile && s.pendingAnalysis === 0)
+        settledStreak = ready ? settledStreak + 1 : 0
+        return settledStreak >= 2
       },
       { timeout, intervals: [500, 1000], message: '/runtime/status to settle' },
     )
