@@ -347,6 +347,8 @@ function LinkedDetails({
 /**
  * Single tracker status & link card shown directly below the task title on /tasks/[id].
  * Merges the former TaskSyncHeader status line and TaskGithubPanel into one card with fixed-height skeleton loading.
+ * Linked: a status summary plus a "Go to Send" link to SendDock (#gg-send), which owns every send, review and retry.
+ * Unlinked: Create on the tracker (with the MayExist / CreatedNotLinked recovery) and Link an existing item.
  */
 export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Named[] }) {
   const t = useTaskSync()
@@ -434,24 +436,23 @@ export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Na
     const waitingUntil = data.waitingUntil ?? syncView?.waitingUntil ?? data.pulls.find((p) => p.waitingUntil)?.waitingUntil
     const showPulls = tracker?.capabilities ? tracker.capabilities.pullRequests : desc.capabilities.pullRequests
 
+    // The card is a summary only: SendDock (#gg-send) is the one place to send, review a conflict or retry.
+    // When the dock has something to do, the card points to it instead of repeating its controls.
+    const goToSend = sendState && !sendState.inactive
+    const goToSendText =
+      sendState?.kind === 'conflict' || (sendState?.kind === 'ready' && hasConflict)
+        ? 'Go to Send to review the conflict'
+        : sendState?.kind === 'failed'
+          ? 'Go to Send to try again'
+          : pendingCount > 0
+            ? `Go to Send (${pendingCount} ${pendingCount === 1 ? 'change' : 'changes'})`
+            : 'Go to Send'
+
     return (
       <section aria-labelledby="tgh-panel-h" data-testid="tgh-panel" data-tracker-card="true" className="gg-card">
         <h2 id="tgh-panel-h" className="gg-sr">
           {trackerName} status
         </h2>
-        {pendingCount > 0 ? (
-          <a
-            className="gg-skip"
-            href="#gg-send"
-            data-testid="skip-to-send"
-            onClick={(e) => {
-              e.preventDefault()
-              document.getElementById('gg-send')?.focus()
-            }}
-          >
-            Skip to Send ({pendingCount} {pendingCount === 1 ? 'change' : 'changes'})
-          </a>
-        ) : null}
         <Stack gap="xs">
           <Group justify="space-between" gap="xs" wrap="wrap">
             <Group gap="xs" wrap="wrap" align="center" data-testid="task-sync-line">
@@ -480,21 +481,21 @@ export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Na
               {t.view && !t.view.online ? 'Offline. ' : ''}
               {stateText}
             </Text>
-            {sendState && !sendState.inactive ? (
-              <Button
-                type="button"
-                size="compact-sm"
-                variant={sendState.kind === 'conflict' ? 'light' : 'filled'}
-                color={sendState.kind === 'conflict' || sendState.kind === 'failed' ? 'red' : undefined}
-                loading={t.waiting}
-                data-testid="tracker-card-send"
-                onClick={() => {
-                  if (sendState.kind === 'conflict') document.querySelector<HTMLElement>('.gg-fconflict')?.scrollIntoView({ block: 'center' })
-                  else void t.send(false)
+            {goToSend ? (
+              <a
+                className="gg-link"
+                href="#gg-send"
+                data-testid="skip-to-send"
+                onClick={(e) => {
+                  const dock = document.getElementById('gg-send')
+                  if (!dock) return
+                  e.preventDefault()
+                  dock.scrollIntoView({ block: 'nearest' })
+                  dock.focus()
                 }}
               >
-                {sendState.kind === 'conflict' ? sendState.text : sendState.kind === 'failed' ? 'Retry send' : `Send (${pendingCount})`}
-              </Button>
+                {goToSendText}
+              </a>
             ) : null}
           </Group>
           {waitingUntil ? (
