@@ -12,6 +12,7 @@ import { getAppPayload } from '@/lib/getAppPayload'
 import { gmIdeTreePaths } from '@/lib/gamemakerView'
 import { groupSpriteSets, type SpriteSetSummary } from '@/lib/spriteSets'
 import { deriveEngineSubtype } from '@/model/fileSpecs'
+import { PALETTE_FILE_HITS_MAX, PALETTE_QUERY_MAX } from '@/model/palette'
 import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
 import { GROUP_BYS } from '@/prefs/filterState'
@@ -432,6 +433,70 @@ export async function browserTree(opts: { showEngine?: boolean; gmIde?: boolean 
     })
     .sort((a, b) => (a.sourceId + a.path < b.sourceId + b.path ? -1 : 1))
   return { sources, dirs, gameMaker: ide.size > 0 }
+}
+
+/** A file the Ctrl+K palette can jump to. */
+export type CachedFileHit = Pick<BrowserRow, 'id' | 'sourceId' | 'name' | 'relPath' | 'assetType'>
+
+export interface CachedFileFilter {
+  /** Folder sources of the active project; rows from any other source are skipped. */
+  sourceIds: ReadonlySet<string> | readonly string[]
+  /** Engine-written file ids (see src/lib/engineFiles.ts); skipped. */
+  hidden?: ReadonlySet<number>
+  query: string
+  /** Clamped to 1..PALETTE_FILE_HITS_MAX. */
+  limit?: number
+}
+
+const clampFileLimit = (limit: number | undefined) => Math.min(PALETTE_FILE_HITS_MAX, Math.max(1, Math.floor(Number.isFinite(limit) ? Number(limit) : PALETTE_FILE_HITS_MAX)))
+
+/**
+ * Palette file match over the cached row list: one pass, no sort of the whole list. Rank 0 is an exact file name,
+ * 1 a name prefix, 2 a name substring, 3 a path substring; ties go to the shorter, then alphabetically first name.
+ * Code files, engine-written files and other projects' sources never match. Async only because this module is
+ * a server-action module; the work itself is synchronous.
+ */
+export async function filterCachedFileRows(rows: readonly BrowserRow[], filter: CachedFileFilter): Promise<CachedFileHit[]> {
+  const q = String(filter.query ?? '').slice(0, PALETTE_QUERY_MAX).trim().toLowerCase()
+  if (!q) return []
+  const sources = filter.sourceIds instanceof Set ? (filter.sourceIds as ReadonlySet<string>) : new Set(filter.sourceIds as readonly string[])
+  if (sources.size === 0) return []
+  const hidden = filter.hidden
+  const limit = clampFileLimit(filter.limit)
+  // Best `limit` matches so far, kept sorted; a candidate is compared only against the worst of them.
+  const top: { row: BrowserRow; rank: number }[] = []
+  const before = (a: { row: BrowserRow; rank: number }, b: { row: BrowserRow; rank: number }) =>
+    a.rank !== b.rank ? a.rank < b.rank : a.row.name.length !== b.row.name.length ? a.row.name.length < b.row.name.length : a.row.relPath < b.row.relPath
+  for (const row of rows) {
+    if (!sources.has(row.sourceId) || row.class === 'code' || hidden?.has(row.id)) continue
+    const name = row.name.toLowerCase()
+    let rank: number
+    if (name === q) rank = 0
+    else if (name.startsWith(q)) rank = 1
+    else if (name.includes(q)) rank = 2
+    else if (row.relPath.toLowerCase().includes(q)) rank = 3
+    else continue
+    const entry = { row, rank }
+    if (top.length === limit && !before(entry, top[top.length - 1])) continue
+    let i = top.length
+    while (i > 0 && before(entry, top[i - 1])) i--
+    top.splice(i, 0, entry)
+    if (top.length > limit) top.pop()
+  }
+  return top.map(({ row }) => ({ id: row.id, sourceId: row.sourceId, name: row.name, relPath: row.relPath, assetType: row.assetType }))
+}
+
+/** Files in the active project's folders whose name or path matches, from the cached row list (no extra file query). */
+export async function searchCachedFiles(payload: P, opts: { projectId: number | string; query: string; limit?: number }): Promise<CachedFileHit[]> {
+  const pid = Number(opts.projectId)
+  if (!Number.isSafeInteger(pid) || pid <= 0) return []
+  const query = String(opts.query ?? '').slice(0, PALETTE_QUERY_MAX)
+  if (!query.trim()) return []
+  const sources = await payload.find({ collection: 'folder-sources', where: { project: { equals: pid } }, limit: 0, pagination: false, depth: 0, select: { name: true } })
+  const sourceIds = new Set(sources.docs.map((d) => String(d.id)))
+  if (sourceIds.size === 0) return []
+  const { rows, hidden } = await loadRows(payload, false)
+  return filterCachedFileRows(rows, { sourceIds, hidden, query, limit: opts.limit })
 }
 
 /** Drops the cached row list so the next query sees the latest index (used by live updates). */

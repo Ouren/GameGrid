@@ -5,7 +5,16 @@ import type { Payload } from 'payload'
 
 import { buildVersionsWhere } from './versionQuery'
 
-export type PaletteGroup = 'Navigate' | 'Assets' | 'Versions' | 'Tasks' | 'Review queues' | 'Milestones'
+export type PaletteGroup = 'Recent' | 'Files' | 'Assets' | 'Versions' | 'Tasks' | 'Review queues' | 'Milestones' | 'Commands' | 'Navigate'
+
+/** Order the palette shows its groups in. */
+export const PALETTE_GROUP_ORDER: readonly PaletteGroup[] = ['Recent', 'Files', 'Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones', 'Commands', 'Navigate']
+
+/** Longest query the palette sends or searches; longer input is cut. */
+export const PALETTE_QUERY_MAX = 100
+
+/** Most file hits one palette search returns. */
+export const PALETTE_FILE_HITS_MAX = 8
 
 export interface PaletteHit {
   id: string
@@ -33,6 +42,19 @@ export const STATIC_PALETTE_ROUTES: readonly PaletteHit[] = [
   { id: 'nav-settings', group: 'Navigate', label: 'Settings', description: 'Appearance, budgets, naming and task trackers', href: '/settings', keywords: ['prefs', 'config'] },
 ]
 
+/** One indexed file as a palette entry. */
+export function fileRowToPaletteHit(row: { id: number | string; name: string; relPath: string; assetType?: string }): PaletteHit {
+  const slash = row.relPath.lastIndexOf('/')
+  const folder = slash < 0 ? '' : row.relPath.slice(0, slash)
+  return {
+    id: `file-${row.id}`,
+    group: 'Files',
+    label: row.name,
+    description: [folder, row.assetType].filter(Boolean).join(' · ') || undefined,
+    href: `/files/${row.id}`,
+  }
+}
+
 export async function searchProjectPalette(
   payload: Payload,
   projectId: number | string,
@@ -41,7 +63,7 @@ export async function searchProjectPalette(
   const pid = Number(projectId)
   if (!Number.isSafeInteger(pid) || pid <= 0) return []
 
-  const q = rawQuery.trim().slice(0, 100)
+  const q = String(rawQuery ?? '').trim().slice(0, PALETTE_QUERY_MAX)
   const refMatch = /^(?:ggt-)?(\d+)$/i.exec(q)
   const refNum = refMatch ? Number(refMatch[1]) : null
 

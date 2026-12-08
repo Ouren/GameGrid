@@ -11,11 +11,21 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const push = vi.fn()
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
 
+// The palette searches through GET /runtime/palette; this fake answers with whatever the test's search returns.
 const searchPaletteAction = vi.fn()
-vi.mock('@/components/app/paletteActions', () => ({
-  searchPaletteAction: (...args: unknown[]) => searchPaletteAction(...args),
-}))
+vi.stubGlobal('fetch', async (url: string) => {
+  const q = new URL(url, 'http://127.0.0.1').searchParams.get('q') ?? ''
+  const hits = await searchPaletteAction(q)
+  return new Response(JSON.stringify({ hits }), { status: 200 })
+})
 vi.mock('@/components/app/runtimeActivity', () => ({ useModalPause: () => undefined }))
+vi.mock('@/prefs/PrefsProvider', () => ({
+  usePrefs: () => ({ prefs: { appearance: { theme: 'system' }, density: 'comfortable' }, set: () => undefined, syncCurrentProject: () => undefined }),
+}))
+vi.mock('@/components/app/projectSelectActions', () => ({
+  listProjects: async () => ({ projects: [{ id: 1, name: 'Alpha' }], current: 1 }),
+  selectProject: async () => ({ ok: true, id: 1 }),
+}))
 
 import { CommandPalette } from '@/components/app/CommandPalette'
 import { announceProfileChange } from '@/components/app/profileApi'

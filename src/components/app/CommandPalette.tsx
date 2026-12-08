@@ -2,18 +2,80 @@
 
 import '@mantine/spotlight/styles.css'
 
-import { createSpotlight, Spotlight, type SpotlightActionData, type SpotlightActionGroupData } from '@mantine/spotlight'
+import { Text } from '@mantine/core'
+import { createSpotlight, Spotlight } from '@mantine/spotlight'
 import { useRouter } from 'next/navigation'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
-import { STATIC_PALETTE_ROUTES, type PaletteHit } from '@/model/palette'
+import { PALETTE_GROUP_ORDER, PALETTE_QUERY_MAX, STATIC_PALETTE_ROUTES, type PaletteGroup, type PaletteHit } from '@/model/palette'
+import { usePrefs } from '@/prefs/PrefsProvider'
+import type { Prefs } from '@/prefs/schema'
 
 import { onProfileChange } from './profileApi'
-import { searchPaletteAction } from './paletteActions'
-import { onProjectsChange } from './projectView'
+import { listProjects, selectProject } from './projectSelectActions'
+import { announceProjectsChange, onProjectsChange } from './projectView'
 import { useModalPause } from './runtimeActivity'
 
 const [paletteStore, paletteControls] = createSpotlight()
+
+/** Search requests wait this long after the last keystroke (none for an empty query). */
+export const PALETTE_DEBOUNCE_MS = 120
+const RECENT_MAX = 5
+const RECENT_GROUPS: ReadonlySet<PaletteGroup> = new Set(['Files', 'Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones'])
+// Kept here rather than imported from the prefs schema, so the palette chunk does not pull in zod.
+const THEMES = ['light', 'dark', 'system'] as const satisfies readonly Prefs['appearance']['theme'][]
+const DENSITIES = ['compact', 'comfortable', 'spacious'] as const satisfies readonly Prefs['density'][]
+const recentKey = (projectId: number) => `gg-palette-recent:${projectId}`
+
+const isSafeHref = (href: unknown): href is string => typeof href === 'string' && href.startsWith('/') && !href.startsWith('//') && href.length <= 2048
+
+/** The project's recently opened palette entries, newest first. Anything unreadable counts as none. */
+export function readRecentHits(projectId: number): PaletteHit[] {
+  try {
+    const raw = window.sessionStorage.getItem(recentKey(projectId))
+    const list: unknown = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(list)) return []
+    const out: PaletteHit[] = []
+    for (const v of list) {
+      if (!v || typeof v !== 'object') continue
+      const h = v as Record<string, unknown>
+      if (typeof h.id !== 'string' || typeof h.label !== 'string' || !RECENT_GROUPS.has(h.group as PaletteGroup) || !isSafeHref(h.href)) continue
+      out.push({ id: h.id, group: h.group as PaletteGroup, label: h.label, href: h.href, ...(typeof h.description === 'string' ? { description: h.description } : {}) })
+      if (out.length === RECENT_MAX) break
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+/** Puts an opened entry first in the project's recent list (best effort: storage may be full or blocked). */
+export function rememberRecentHit(projectId: number, hit: PaletteHit): PaletteHit[] {
+  const entry: PaletteHit = { id: hit.id, group: hit.group, label: hit.label, href: hit.href, ...(hit.description ? { description: hit.description } : {}) }
+  const next = [entry, ...readRecentHits(projectId).filter((h) => h.id !== hit.id)].slice(0, RECENT_MAX)
+  try {
+    window.sessionStorage.setItem(recentKey(projectId), JSON.stringify(next))
+  } catch {
+    // Not remembered this time; the palette works the same without it.
+  }
+  return next
+}
+
+function parseHits(body: unknown): PaletteHit[] {
+  const hits = (body as { hits?: unknown } | null)?.hits
+  if (!Array.isArray(hits)) return []
+  return hits.filter((h): h is PaletteHit => !!h && typeof h === 'object' && typeof (h as PaletteHit).id === 'string' && typeof (h as PaletteHit).label === 'string' && isSafeHref((h as PaletteHit).href))
+}
+
+interface PaletteItem {
+  id: string
+  label: string
+  description?: string
+  keywords?: string[]
+  run: () => void
+}
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 export function CommandPalette({
   open,
@@ -23,10 +85,16 @@ export function CommandPalette({
   onOpenChange: (next: boolean) => void
 }) {
   const router = useRouter()
+  const { prefs, set, syncCurrentProject } = usePrefs()
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<PaletteHit[]>([])
+  const [projects, setProjects] = useState<{ projects: { id: number; name: string }[]; current: number } | null>(null)
+  const [recent, setRecent] = useState<PaletteHit[]>([])
+  const [notice, setNotice] = useState<string | null>(null)
+  const [switching, setSwitching] = useState(false)
   const [scopeVersion, setScopeVersion] = useState(0)
   const reqSeq = useRef(0)
+  const projectSeq = useRef(0)
 
   // Pause background indexing/jobs while the command palette dialog is open.
   useModalPause(open)
@@ -34,7 +102,10 @@ export function CommandPalette({
   useEffect(() => {
     const invalidate = () => {
       reqSeq.current += 1
+      projectSeq.current += 1
       setHits([])
+      setProjects(null)
+      setRecent([])
       setScopeVersion((v) => v + 1)
     }
     const offProjects = onProjectsChange(invalidate)
@@ -50,72 +121,164 @@ export function CommandPalette({
     else paletteControls.close()
   }, [open])
 
+  // A failed project switch is reported until the palette closes.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (wasOpen !== open) {
+    setWasOpen(open)
+    if (!open) setNotice(null)
+  }
+
+  // The project list feeds "Switch project" and names the project whose recent entries are shown.
+  useEffect(() => {
+    if (!open) return
+    const seq = ++projectSeq.current
+    void listProjects().then(
+      (d) => {
+        if (seq !== projectSeq.current) return
+        setProjects(d)
+        setRecent(readRecentHits(d.current))
+      },
+      () => {},
+    )
+  }, [open, scopeVersion])
+
   useEffect(() => {
     if (!open) return
     const id = ++reqSeq.current
-    const timer = window.setTimeout(() => {
-      void searchPaletteAction(query).then((rows) => {
-        if (reqSeq.current === id) setHits(rows)
-      })
-    }, query ? 120 : 0)
-    return () => window.clearTimeout(timer)
+    const ctrl = new AbortController()
+    const q = query.slice(0, PALETTE_QUERY_MAX)
+    const timer = window.setTimeout(
+      () => {
+        fetch(`/runtime/palette?q=${encodeURIComponent(q)}`, { signal: ctrl.signal, cache: 'no-store', headers: { accept: 'application/json' } })
+          .then((res) => (res.ok ? res.json() : { hits: [] }))
+          .then(
+            (body: unknown) => {
+              if (reqSeq.current === id) setHits(parseHits(body))
+            },
+            () => {
+              // Aborted by a newer query (ignored) or the server could not answer (no hits).
+              if (!ctrl.signal.aborted && reqSeq.current === id) setHits([])
+            },
+          )
+      },
+      q.trim() ? PALETTE_DEBOUNCE_MS : 0,
+    )
+    return () => {
+      window.clearTimeout(timer)
+      ctrl.abort()
+    }
   }, [open, query, scopeVersion])
 
-  const actions = useMemo<(SpotlightActionData | SpotlightActionGroupData)[]>(() => {
+  const groups = useMemo<{ group: PaletteGroup; items: PaletteItem[] }[]>(() => {
     const q = query.trim().toLowerCase()
-    const matchingNav = STATIC_PALETTE_ROUTES.filter((r) => {
-      if (!q) return true
-      return (
-        r.label.toLowerCase().includes(q) ||
-        (r.description?.toLowerCase().includes(q) ?? false) ||
-        (r.keywords?.some((k) => k.toLowerCase().includes(q)) ?? false)
-      )
-    })
-
-    const grouped = new Map<string, PaletteHit[]>()
-    for (const h of hits) {
-      const list = grouped.get(h.group) ?? []
-      list.push(h)
-      grouped.set(h.group, list)
+    const matches = (label: string, description?: string, keywords?: string[]) =>
+      !q || label.toLowerCase().includes(q) || (description?.toLowerCase().includes(q) ?? false) || (keywords?.some((k) => k.toLowerCase().includes(q)) ?? false)
+    const close = () => onOpenChange(false)
+    const go = (href: string) => {
+      close()
+      router.push(href)
     }
-    if (matchingNav.length > 0) grouped.set('Navigate', matchingNav)
+    const openHit = (hit: PaletteHit) => {
+      if (projects && RECENT_GROUPS.has(hit.group)) setRecent(rememberRecentHit(projects.current, hit))
+      go(hit.href)
+    }
+    const toItem = (hit: PaletteHit, idPrefix = ''): PaletteItem => ({ id: idPrefix + hit.id, label: hit.label, description: hit.description, keywords: hit.keywords, run: () => openHit(hit) })
 
-    const out: (SpotlightActionData | SpotlightActionGroupData)[] = []
-    for (const groupName of ['Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones', 'Navigate'] as const) {
-      const items = grouped.get(groupName)
-      if (!items?.length) continue
-      out.push({
-        group: groupName,
-        actions: items.map((item) => ({
-          id: item.id,
-          label: item.label,
-          description: item.description,
-          keywords: item.keywords,
-          onClick: () => {
-            onOpenChange(false)
-            router.push(item.href)
+    const commands: PaletteItem[] = [
+      ...THEMES.map((theme) => ({
+        id: `cmd-theme-${theme}`,
+        label: `Theme: ${capitalize(theme)}`,
+        description: prefs.appearance.theme === theme ? 'Current' : undefined,
+        keywords: ['appearance', 'colour', 'color', 'mode'],
+        run: () => {
+          set('appearance', { theme })
+          close()
+        },
+      })),
+      ...DENSITIES.map((density) => ({
+        id: `cmd-density-${density}`,
+        label: `Density: ${capitalize(density)}`,
+        description: prefs.density === density ? 'Current' : undefined,
+        keywords: ['spacing', 'rows', 'layout'],
+        run: () => {
+          set('density', density)
+          close()
+        },
+      })),
+      { id: 'cmd-new-task', label: 'New task', description: 'Add a task in the current project', keywords: ['create', 'add', 'todo'], run: () => go('/tasks') },
+      { id: 'cmd-setup', label: 'Setup wizard', description: 'Add folders and pick an engine again', keywords: ['onboarding', 'folders', 'start'], run: () => go('/setup?rerun=1') },
+    ]
+    if (projects && projects.projects.length > 1) {
+      for (const p of projects.projects) {
+        if (p.id === projects.current) continue
+        commands.push({
+          id: `cmd-project-${p.id}`,
+          label: `Switch project: ${p.name}`,
+          keywords: ['project', 'change'],
+          run: () => {
+            if (switching) return
+            setSwitching(true)
+            setNotice(null)
+            void selectProject(p.id)
+              .then((r) => {
+                if (!r.ok) return setNotice(r.error)
+                syncCurrentProject(p.id)
+                announceProjectsChange()
+                close()
+                router.refresh()
+              })
+              .catch(() => setNotice('Could not switch project.'))
+              .finally(() => setSwitching(false))
           },
-        })),
-      })
+        })
+      }
     }
-    return out
-  }, [hits, query, router, onOpenChange])
+
+    const byGroup = new Map<PaletteGroup, PaletteItem[]>()
+    const add = (group: PaletteGroup, items: PaletteItem[]) => {
+      if (items.length) byGroup.set(group, [...(byGroup.get(group) ?? []), ...items])
+    }
+    if (!q) add('Recent', recent.map((h) => toItem(h, 'recent:')))
+    for (const h of hits) if (h.group !== 'Recent' && h.group !== 'Commands' && h.group !== 'Navigate') add(h.group, [toItem(h)])
+    add('Commands', commands.filter((c) => matches(c.label, undefined, c.keywords)))
+    add(
+      'Navigate',
+      STATIC_PALETTE_ROUTES.filter((r) => matches(r.label, r.description, r.keywords)).map((r) => ({ ...toItem(r), run: () => go(r.href) })),
+    )
+    return PALETTE_GROUP_ORDER.filter((g) => byGroup.has(g)).map((g) => ({ group: g, items: byGroup.get(g)! }))
+  }, [hits, query, recent, projects, prefs.appearance.theme, prefs.density, switching, set, syncCurrentProject, router, onOpenChange])
 
   return (
-    <Spotlight
+    <Spotlight.Root
       store={paletteStore}
       data-testid="command-palette"
-      actions={actions}
       query={query}
       onQueryChange={setQuery}
       onSpotlightClose={() => onOpenChange(false)}
-      filter={(_q, a) => a}
+      closeOnActionTrigger={false}
       shortcut={null}
-      nothingFound="No matching assets, versions, tasks, queues, or routes."
-      searchProps={{
-        placeholder: 'Jump to asset, v12, GGT-14, review queue, or page...',
-        'aria-label': 'Command palette search',
-      }}
-    />
+    >
+      <Spotlight.Search placeholder="Jump to file, asset, task, review queue, command, or page..." aria-label="Command palette search" />
+      {groups.length > 0 ? (
+        <Spotlight.ActionsList>
+          {groups.map(({ group, items }) => (
+            <Spotlight.ActionsGroup key={group} label={group}>
+              {items.map((item) => (
+                <Spotlight.Action key={item.id} label={item.label} description={item.description} onClick={item.run} />
+              ))}
+            </Spotlight.ActionsGroup>
+          ))}
+        </Spotlight.ActionsList>
+      ) : (
+        <Spotlight.Empty>No matching files, assets, versions, tasks, queues, commands, or pages.</Spotlight.Empty>
+      )}
+      {notice ? (
+        <Spotlight.Footer>
+          <Text size="sm" c="red" role="alert" data-testid="command-palette-error">
+            {notice}
+          </Text>
+        </Spotlight.Footer>
+      ) : null}
+    </Spotlight.Root>
   )
 }
