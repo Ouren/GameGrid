@@ -7,6 +7,7 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react
 
 import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, isTaskView, readTaskFilter, taskFilterGroupSchema, updateUrlParams, writeTaskFilter } from '@/prefs/filterState'
 import type { TaskFilterClause, TaskFilterGroup, TaskView } from '@/prefs/filterState'
+import { MINE_DEFAULT_FILTER } from '@/tasks/taskFilter'
 import { useScopedViews } from './useScopedViews'
 
 import { useListMemory } from './BackLink'
@@ -44,15 +45,6 @@ const MINE_COLUMNS: { title: string; sort?: SortKey }[] = [
   { title: 'Due', sort: 'due' },
   { title: 'Updated', sort: 'updated' },
 ]
-/** What My tasks shows until a filter is chosen: the tasks assigned to me that are not finished, grouped by when they are due. */
-export const MINE_DEFAULT_FILTER: TaskFilterGroup = {
-  mode: 'all',
-  clauses: [
-    { field: 'assignee', op: 'is', value: 'me' },
-    { field: 'status', op: 'is-not', value: 'done' },
-    { field: 'status', op: 'is-not', value: 'cancelled' },
-  ],
-}
 /** The chips over My tasks: each one is a plain filter clause. */
 export const QUICK_CHIPS: { key: keyof QuickCounts; label: string; clause: TaskFilterClause }[] = [
   { key: 'overdue', label: 'Overdue', clause: { field: 'due', op: 'is', value: 'overdue' } },

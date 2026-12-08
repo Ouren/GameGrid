@@ -8,6 +8,7 @@
  *  - status, priority: is / is-not an exact value; contains / not-contains any text.
  *  - assignee: a profile id, `me` or `none`. label, milestone: an id or `none`. is / is-not only.
  *  - due: `overdue` (before today, not done), `today`, `this-week` (today to today + 6),
+ *    `soon` (today to today + 6: the home page's "due soon" count, `myTasks().dueSoon`),
  *    `next-7-days` (tomorrow to today + 7, My tasks' group), `none`, or a YYYY-MM-DD day.
  *    is / is-not only.
  *  - linked: `asset:<id>` (the asset itself or any of its versions), `version:<id>` (exact) or
@@ -25,7 +26,7 @@ import { addDays, isYmd } from './dates'
 
 export const TASK_FILTER_FIELDS = ['status', 'assignee', 'priority', 'label', 'milestone', 'due', 'linked', 'text', 'sync'] as const
 export type TaskFilterField = (typeof TASK_FILTER_FIELDS)[number]
-export const TASK_DUE_VALUES = ['overdue', 'today', 'this-week', 'next-7-days', 'none'] as const
+export const TASK_DUE_VALUES = ['overdue', 'today', 'this-week', 'soon', 'next-7-days', 'none'] as const
 export const TASK_SYNC_VALUES = ['local', 'in-step', 'unsent', 'conflict', 'remote-missing', 'pending-create'] as const
 export type TaskSyncValue = (typeof TASK_SYNC_VALUES)[number]
 
@@ -61,7 +62,7 @@ const clauseSchema = z
     if (c.field === 'priority' && exact && !(TASK_PRIORITIES as readonly string[]).includes(c.value)) bad(`use ${TASK_PRIORITIES.join(', ')}`)
     if (c.field === 'assignee' && !(ID.test(c.value) || c.value === 'me' || c.value === 'none')) bad('use a profile id, me or none')
     if ((c.field === 'label' || c.field === 'milestone') && !(ID.test(c.value) || c.value === 'none')) bad('use an id or none')
-    if (c.field === 'due' && !((TASK_DUE_VALUES as readonly string[]).includes(c.value) || isYmd(c.value))) bad('use overdue, today, this-week, next-7-days, none or a YYYY-MM-DD day')
+    if (c.field === 'due' && !((TASK_DUE_VALUES as readonly string[]).includes(c.value) || isYmd(c.value))) bad('use overdue, today, this-week, soon, next-7-days, none or a YYYY-MM-DD day')
     if (c.field === 'linked' && !LINKED.test(c.value)) bad('use asset:<id>, version:<id> or file:<id>')
     if (c.field === 'sync' && !(TASK_SYNC_VALUES as readonly string[]).includes(c.value)) bad(`use ${TASK_SYNC_VALUES.join(', ')}`)
   })
@@ -85,6 +86,16 @@ export const taskFilterGroupSchema = z.strictObject({
 
 export type TaskFilterClause = z.infer<typeof clauseSchema>
 export type TaskFilterGroup = z.infer<typeof taskFilterGroupSchema>
+
+/** What My tasks shows until a filter is chosen: the tasks assigned to me that are not finished. */
+export const MINE_DEFAULT_FILTER: TaskFilterGroup = {
+  mode: 'all',
+  clauses: [
+    { field: 'assignee', op: 'is', value: 'me' },
+    { field: 'status', op: 'is-not', value: 'done' },
+    { field: 'status', op: 'is-not', value: 'cancelled' },
+  ],
+}
 
 export class TaskFilterLimitError extends Error {
   readonly code = 'too-many-clauses'
@@ -169,7 +180,8 @@ function positive(c: TaskFilterClause, t: TaskFacts, ctx: TaskFilterContext): bo
       if (t.dueDate === null) return false
       if (c.value === 'overdue') return t.dueDate < ctx.today && t.status !== 'done' && t.status !== 'cancelled'
       if (c.value === 'today') return t.dueDate === ctx.today
-      if (c.value === 'this-week') return t.dueDate >= ctx.today && t.dueDate <= addDays(ctx.today, DUE_SOON_DAYS)
+      // soon and this-week are the same days: soon names the home page's "due soon" count.
+      if (c.value === 'this-week' || c.value === 'soon') return t.dueDate >= ctx.today && t.dueDate <= addDays(ctx.today, DUE_SOON_DAYS)
       if (c.value === 'next-7-days') return t.dueDate > ctx.today && t.dueDate <= addDays(ctx.today, NEXT_DAYS)
       return t.dueDate === c.value
     case 'linked': {
