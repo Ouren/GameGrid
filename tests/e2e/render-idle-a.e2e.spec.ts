@@ -39,7 +39,7 @@ test('orbit, resize, a setting and reset view each draw again, then it is idle a
     await page.mouse.up()
   })
   await expectRedrawThenIdle('resize', () => setWindowWidth(app, page, 1400))
-  await expectRedrawThenIdle('wireframe', () => page.getByLabel('Wireframe', { exact: true }).check())
+  await expectRedrawThenIdle('wireframe', () => page.getByLabel('View mode', { exact: true }).selectOption('wireframe'))
   const panel = page.getByTestId('viewport-controls')
   if (!(await panel.evaluate((el) => (el as HTMLDetailsElement).open))) await panel.locator('summary').click()
   await expectIdle('controls open')

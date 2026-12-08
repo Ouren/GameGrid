@@ -38,12 +38,24 @@ const activeBtnStyle = (active: boolean): React.CSSProperties =>
         padding: '2px 8px',
       }
 
-async function fetchImageSource(url: string, signal: AbortSignal, cache: Map<string, ImageSource>): Promise<ImageSource> {
+async function fetchImageSource(
+  url: string,
+  signal: AbortSignal,
+  cache: Map<string, ImageSource>,
+  bitmaps: Set<ImageBitmap>,
+): Promise<ImageSource> {
   const cached = cache.get(url)
   if (cached) return cached
   const res = await fetch(url, { signal })
   if (!res.ok) throw new Error('frame failed to load')
-  const bitmap = await createImageBitmap(await res.blob())
+  const blob = await res.blob()
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+  const bitmap = await createImageBitmap(blob)
+  if (signal.aborted) {
+    bitmap.close?.()
+    throw new DOMException('Aborted', 'AbortError')
+  }
+  bitmaps.add(bitmap)
   const imgSrc = new ImageSource({ resource: bitmap, scaleMode: 'nearest' })
   cache.set(url, imgSrc)
   return imgSrc
@@ -268,16 +280,20 @@ export function SpritePlayer({
     const abort = new AbortController()
     const app = new Application()
     let initDone = false
-    let destroyed = false
+    let appDestroyed = false
+    let disposed = false
+    let contextLostCleanup: (() => void) | null = null
     const imgCache = new Map<string, ImageSource>()
+    const bitmaps = new Set<ImageBitmap>()
     const textures: Texture[] = []
     const layerTextures: (Texture | null)[][] = []
     frameRef.current = 0
     dirRef.current = 1
 
     const destroy = () => {
-      if (destroyed) return
-      destroyed = true
+      disposed = true
+      contextLostCleanup?.()
+      contextLostCleanup = null
       spriteRef.current = null
       layerSpritesRef.current = []
       overlayRef.current = null
@@ -285,19 +301,67 @@ export function SpritePlayer({
       appRef.current = null
       texturesRef.current = []
       layerTexturesRef.current = []
-      if (initDone) app.destroy({ removeView: true }, { children: true, texture: true, textureSource: true })
-      else {
-        textures.forEach((t) => t.destroy(false))
-        layerTextures.flat().forEach((t) => t?.destroy(false))
-        imgCache.forEach((s) => s.destroy())
+
+      const hasRenderer = Boolean((app as unknown as { renderer?: unknown }).renderer)
+      if ((initDone || hasRenderer) && !appDestroyed) {
+        appDestroyed = true
+        const renderer = (app as unknown as {
+          renderer?: {
+            gl?: WebGLRenderingContext | WebGL2RenderingContext
+            context?: { gl?: WebGLRenderingContext | WebGL2RenderingContext }
+          }
+        }).renderer
+        const gl = renderer?.gl ?? renderer?.context?.gl
+        let canvas: HTMLCanvasElement | undefined
+        try {
+          canvas = app.canvas as HTMLCanvasElement | undefined
+        } catch {
+          canvas = undefined
+        }
+        try {
+          app.destroy({ removeView: true }, { children: true, texture: true, textureSource: true })
+        } catch {
+          // Ignore partial-init teardown errors.
+        }
+        try {
+          if (gl && !gl.isContextLost?.()) {
+            gl.getExtension?.('WEBGL_lose_context')?.loseContext()
+          }
+        } catch {
+          // Context may already be lost or unavailable in tests.
+        }
+        canvas?.remove()
       }
+
+      for (const t of textures) {
+        if (!t.destroyed) t.destroy(false)
+      }
+      textures.length = 0
+      for (const row of layerTextures) {
+        for (const t of row) {
+          if (t && !t.destroyed) t.destroy(false)
+        }
+      }
+      layerTextures.length = 0
+      for (const s of imgCache.values()) {
+        if (!s.destroyed) s.destroy()
+      }
+      imgCache.clear()
+      for (const bm of bitmaps) {
+        try {
+          bm.close?.()
+        } catch {
+          // Ignore already-closed ImageBitmap.
+        }
+      }
+      bitmaps.clear()
     }
 
     ;(async () => {
       try {
         const thumbs: (string | null)[] = []
         if (source.gridSlice && activeAnim.frames.length === 1) {
-          const imgSrc = await fetchImageSource(activeAnim.frames[0]!, abort.signal, imgCache)
+          const imgSrc = await fetchImageSource(activeAnim.frames[0]!, abort.signal, imgCache, bitmaps)
           const { cols, rows } = source.gridSlice
           const cw = Math.max(1, Math.floor(imgSrc.width / Math.max(1, cols)))
           const ch = Math.max(1, Math.floor(imgSrc.height / Math.max(1, rows)))
@@ -312,7 +376,7 @@ export function SpritePlayer({
           for (let i = 0; i < activeAnim.frames.length; i++) {
             const url = activeAnim.frames[i]!
             const region = activeAnim.frameRegions?.[i] ?? null
-            const imgSrc = await fetchImageSource(url, abort.signal, imgCache)
+            const imgSrc = await fetchImageSource(url, abort.signal, imgCache, bitmaps)
             textures.push(makeTexture(imgSrc, region))
             if (thumbs.length < MAX_STRIP_FRAMES) {
               thumbs.push(region ? renderThumbUrl(imgSrc, region) : url)
@@ -322,20 +386,22 @@ export function SpritePlayer({
 
         if (source.layers?.length && !source.animations?.length) {
           for (const layer of source.layers) {
+            if (abort.signal.aborted) break
             const row: (Texture | null)[] = []
             for (const url of layer.frames) {
+              if (abort.signal.aborted) break
               if (!url) {
                 row.push(null)
                 continue
               }
-              const imgSrc = await fetchImageSource(url, abort.signal, imgCache).catch(() => null)
+              const imgSrc = await fetchImageSource(url, abort.signal, imgCache, bitmaps).catch(() => null)
               row.push(imgSrc ? makeTexture(imgSrc) : null)
             }
             layerTextures.push(row)
           }
         }
 
-        if (abort.signal.aborted || !textures.length) return destroy()
+        if (disposed || abort.signal.aborted || !textures.length) return destroy()
         const first = textures[0]!
         const hasRegions = Boolean(source.gridSlice || activeAnim.frameRegions?.some((r) => r !== null))
         const w = hasRegions ? first.width : (source.width ?? first.width)
@@ -346,14 +412,17 @@ export function SpritePlayer({
         const ch = Math.max(1, Math.round(h * baseScale))
         await app.init({ width: cw, height: ch, backgroundAlpha: 0, antialias: false, autoDensity: true, preference: 'webgl', preserveDrawingBuffer: true })
         initDone = true
-        if (abort.signal.aborted || !host.current) return destroy()
+        if (disposed || abort.signal.aborted || !host.current) return destroy()
         const canvas = app.canvas as HTMLCanvasElement
         canvas.style.imageRendering = 'pixelated'
         canvas.style.display = 'block'
-        canvas.addEventListener('webglcontextlost', (e) => {
+        const onContextLost = (e: Event) => {
+          if (disposed) return
           e.preventDefault()
           setError('Preview paused: the graphics context was lost.')
-        })
+        }
+        canvas.addEventListener('webglcontextlost', onContextLost)
+        contextLostCleanup = () => canvas.removeEventListener('webglcontextlost', onContextLost)
         host.current.appendChild(canvas)
         canvasRef.current = canvas
 

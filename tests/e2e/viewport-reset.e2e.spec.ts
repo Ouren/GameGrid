@@ -91,7 +91,7 @@ test('the button is last in the panel, named, and disabled while everything is a
 
 test('one change enables it; a click resets only the panel, saves, and leaves focus in the panel', async () => {
   await open()
-  await control('Wireframe').check()
+  await control('View mode').selectOption('wireframe')
   await control('Axes').check()
   await control('Grid').uncheck()
   await control('Lighting preset').selectOption('outdoor')
@@ -112,7 +112,6 @@ test('one change enables it; a click resets only the panel, saves, and leaves fo
   await expect(control('Lighting preset'), 'focus moves to the first control, not lost').toBeFocused()
   await expect(page.getByTestId('viewport-controls').getByRole('status')).toHaveText(/reset to defaults/)
   // Not part of the panel: they stay as they were.
-  await expect(control('Wireframe')).toBeChecked()
   await expect(control('Axes')).toBeChecked()
   await expect(control('Grid')).not.toBeChecked()
   await expect(control('View mode')).toHaveValue('wireframe')
@@ -132,13 +131,13 @@ test('one change enables it; a click resets only the panel, saves, and leaves fo
   await page.reload()
   await open()
   await expectDefaults()
-  await expect(control('Wireframe')).toBeChecked()
+  await expect(control('View mode')).toHaveValue('wireframe')
   await expect(resetButton()).toBeDisabled()
 })
 
 test('it works from the keyboard', async () => {
   await open()
-  await control('Wireframe').uncheck()
+  await control('View mode').selectOption('shaded')
   await control('Axes').uncheck()
   await control('Grid').check()
   await setRange('Exposure', 3)

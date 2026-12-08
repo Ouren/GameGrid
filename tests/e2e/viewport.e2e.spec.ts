@@ -298,7 +298,8 @@ test('the controls exist, are reachable by their labels, and the model is fully 
   for (const label of ['Lighting preset', 'Exposure', 'Environment rotation', 'Shadows', 'Ground plane', 'Show environment as background', 'Grid', 'Axes', 'Field of view', 'View mode', 'Tone mapping', 'Reset view']) {
     await expect(control(label), label).toBeVisible()
   }
-  await expect(control('Wireframe')).toBeVisible()
+  const viewModeOptions = await control('View mode').locator('option').evaluateAll((os) => (os as HTMLOptionElement[]).map((o) => o.value))
+  expect(viewModeOptions).toEqual(expect.arrayContaining(['shaded', 'wireframe', 'normals', 'uv']))
   const options = await control('Lighting preset').locator('option').evaluateAll((os) => (os as HTMLOptionElement[]).map((o) => o.value))
   expect(options).toEqual(expect.arrayContaining([...PRESETS]))
   // Camera framing: nothing cut off at the edges (the row spans x = +-6.5 world units). Needs the ground off first.
@@ -435,9 +436,10 @@ test('exposure, view mode and wireframe change the render', async () => {
   expect(await meanBrightness(await crop(bright)), 'exposure 3 is brighter than 0.5').toBeGreaterThan((await meanBrightness(await crop(dim))) + 5)
   await changeAndSettle(() => setRange('Exposure', 1), false)
   const shaded = await shot()
-  await changeAndSettle(() => control('Wireframe').check())
+  await changeAndSettle(() => control('View mode').selectOption('wireframe'))
+  await expect(page.locator('[data-view-mode]').first()).toHaveAttribute('data-view-mode', 'wireframe')
   expect(await diff(shaded, await shot()), 'wireframe (a repeated render differs by exactly 0.00, so 1 is far above noise)').toBeGreaterThan(1)
-  await changeAndSettle(() => control('Wireframe').uncheck())
+  await changeAndSettle(() => control('View mode').selectOption('shaded'))
   for (const mode of ['normals', 'uv']) {
     await changeAndSettle(() => control('View mode').selectOption(mode))
     await expect(page.locator('[data-view-mode]').first()).toHaveAttribute('data-view-mode', mode)
