@@ -40,7 +40,7 @@ Owner area: UX/UI. Source of truth: `gamegrid-context-package.md` (2026-11-23) a
 - Previews of GameMaker rooms, Godot full scene composition, particles and material graphs (show "Not previewed in v1" with metadata instead).
 - Code file viewers of any kind.
 - Custom-field **editor** beyond a basic form (proposed; see open questions).
-- Mobile or narrow-window layouts below 1024 px wide (the window has a minimum size instead).
+- Mobile or narrow-window layouts below 768 px wide (the window has a 768 px minimum size instead).
 
 ## 3. Information architecture
 
@@ -225,7 +225,7 @@ Target **WCAG 2.2 AA**.
 - **Drag and drop** (dashboard, playlists): every drag has a non-drag alternative: move buttons, or a keyboard arrange mode for the dashboard (2.5.7).
 - **Charts**: title, short summary, and a "Show as table" toggle per widget; colour-blind-safe palette.
 - **Contrast**: text 4.5:1, UI parts 3:1 in both themes (1.4.3, 1.4.11). Targets at least 24×24 px (2.5.8).
-- **Zoom**: works at 200% without loss of function, checked at the 1024 px window minimum.
+- **Zoom**: works at 200% without loss of function, checked at the 768 px window minimum.
 - **Live regions**: scan progress and job results announced politely, not per file.
 - **Errors**: tied to fields with `aria-describedby`, and say how to fix.
 
@@ -252,6 +252,6 @@ UI gate (proposed; runs with each step's gate once that step adds UI):
 7. **Task board** (kanban): v1 or later?
 8. **Custom field editor**: basic Settings form enough for v1?
 9. **Scale target**: is 50,000 assets per project right?
-10. **Window minimum** 1024 px, no narrow layout — OK?
+10. **Window minimum** 768 px, drawers below 1280 px — OK?
 11. **Branding**: name, logo, colour, font — or Mantine defaults with a neutral palette for now?
 12. **Localization**: English only in v1, with strings kept in one place for later?
