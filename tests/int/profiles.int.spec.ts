@@ -72,6 +72,22 @@ describe('current profile and the cookie', () => {
     expect((await (await route.GET(withCookie(`gg_profile=${second.id}`))).json()).profile.name).toBe('Second')
   })
 
+  it('GET omits Set-Cookie when gg_profile already matches, and sets it on missing or stale cookies', async () => {
+    const matching = await route.GET(withCookie(`gg_profile=${second.id}`))
+    expect(matching.headers.get('set-cookie')).toBeNull()
+    expect((await matching.json()).profile.name).toBe('Second')
+
+    const missing = await route.GET(withCookie())
+    const missingBody = await missing.json()
+    expect(missingBody.profile.name).toBe('Default')
+    expect(missing.headers.get('set-cookie')).toContain(`gg_profile=${missingBody.profile.id}`)
+
+    const stale = await route.GET(withCookie('gg_profile=99999'))
+    const staleBody = await stale.json()
+    expect(staleBody.profile.name).toBe('Default')
+    expect(stale.headers.get('set-cookie')).toContain(`gg_profile=${staleBody.profile.id}`)
+  })
+
   it('a stale, malformed or hostile cookie falls back to the first profile', async () => {
     for (const c of ['gg_profile=99999', 'gg_profile=abc', 'gg_profile=1;2', 'gg_profile=', 'gg_profile=-1', 'gg_profile=1%00']) {
       expect((await profiles.getCurrentProfile(withCookie(c), payload)).name, c).toBe('Default')

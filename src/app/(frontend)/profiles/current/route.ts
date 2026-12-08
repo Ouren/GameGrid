@@ -1,17 +1,18 @@
 import { getAppPayload } from '@/lib/getAppPayload'
-import { getCurrentProfile, listProfiles, profileCookie } from '@/profiles'
+import { getCurrentProfile, listProfiles, profileCookie, readProfileCookie } from '@/profiles'
 import { assertSameOrigin } from '@/runtime/http'
 
 export const dynamic = 'force-dynamic'
 
 const headers = (extra: Record<string, string> = {}) => ({ 'Cache-Control': 'no-store', ...extra })
 
-/** GET /profiles/current -> { profile, profiles: [{ id, name, color }] }. Also pins the cookie. */
+/** GET /profiles/current -> { profile, profiles: [{ id, name, color }] }. Pins the cookie only when missing or stale. */
 export async function GET(req: Request) {
   const payload = await getAppPayload()
   const profile = await getCurrentProfile(req, payload)
   const profiles = (await listProfiles(payload)).map((p) => ({ id: p.id, name: p.name, color: p.color }))
-  return Response.json({ profile, profiles }, { headers: headers({ 'Set-Cookie': profileCookie(profile.id) }) })
+  const extra: Record<string, string> = readProfileCookie(req) === String(profile.id) ? {} : { 'Set-Cookie': profileCookie(profile.id) }
+  return Response.json({ profile, profiles }, { headers: headers(extra) })
 }
 
 /** POST /profiles/current { id } switches the current profile for this machine. */
