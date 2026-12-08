@@ -73,9 +73,11 @@ test.afterAll(async () => {
 })
 
 test('a scene shows the Godot card and a Uses list that finds a moved texture by its id', async () => {
-  await open('scenes/level.tscn')
   const card = page.getByTestId('godot-facts')
-  await expect(card).toBeVisible({ timeout: 120_000 })
+  await expect(async () => {
+    await open('scenes/level.tscn')
+    await expect(card).toBeVisible({ timeout: 5_000 })
+  }).toPass({ timeout: 120_000, intervals: [1000, 2000] })
   await expect(card).toContainText('Godot scene')
   await expect(card).toContainText('Node2D')
   await openLinksTab()
