@@ -224,6 +224,8 @@ export function MaterialViewer({
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
+  const unmountingRef = useRef(false)
+  const rendererCleanupRef = useRef<(() => void) | null>(null)
 
   const [base, setBase] = useState(() => viewport ?? defaultViewport())
   const [seen, setSeen] = useState(viewport)
@@ -256,6 +258,17 @@ export function MaterialViewer({
       active?.dispose()
     }
   }, [source])
+
+  const showCanvas = !error && !contextLost
+  useEffect(() => {
+    if (!showCanvas) return
+    unmountingRef.current = false
+    return () => {
+      unmountingRef.current = true
+      rendererCleanupRef.current?.()
+      rendererCleanupRef.current = null
+    }
+  }, [showCanvas, canvasKey])
 
   if (error) return <p role="alert">{error}</p>
 
@@ -291,11 +304,40 @@ export function MaterialViewer({
             shadows
             camera={{ fov: prefs.fov, position: [1.9, 1.65, 2.3] }}
             gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-            onCreated={({ gl }) => {
-              gl.domElement.addEventListener('webglcontextlost', (e) => {
+            onCreated={({ gl, scene }) => {
+              unmountingRef.current = false
+              rendererCleanupRef.current?.()
+              const onContextLost = (e: Event) => {
+                if (unmountingRef.current) return
                 e.preventDefault()
                 setContextLost(true)
-              })
+              }
+              gl.domElement.addEventListener('webglcontextlost', onContextLost)
+              rendererCleanupRef.current = () => {
+                gl.domElement.removeEventListener('webglcontextlost', onContextLost)
+                const env = scene.environment
+                if (env) {
+                  scene.environment = null
+                  env.dispose()
+                }
+                if (scene.background instanceof THREE.Texture) {
+                  const bg = scene.background
+                  scene.background = null
+                  if (bg !== env) bg.dispose()
+                }
+                if (scene.overrideMaterial) {
+                  const mat = scene.overrideMaterial
+                  scene.overrideMaterial = null
+                  if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+                  else mat.dispose()
+                }
+                try {
+                  gl.dispose()
+                  if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
+                } catch {
+                  // Renderer or context may already be disposed by R3F.
+                }
+              }
             }}
           >
             {built && (

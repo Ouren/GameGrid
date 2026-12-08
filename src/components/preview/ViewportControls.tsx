@@ -58,7 +58,6 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
   return (
     <>
       <div className="gg-vp-bar gg-vp-tools" role="group" aria-label="Viewport tools">
-        <Toggle icon="wireframe" label="Wireframe" tip="Wireframe: show the model's triangle edges" checked={prefs.viewMode === 'wireframe'} onChange={(on) => set({ viewMode: on ? 'wireframe' : 'shaded' })} />
         <Toggle icon="grid" label="Grid" tip="Grid: a floor grid to judge size and position" checked={prefs.grid} onChange={(grid) => set({ grid })} />
         <Toggle icon="axes" label="Axes" tip="Axes: X is red, Y is green, Z is blue" checked={prefs.axes} onChange={(axes) => set({ axes })} />
         <Tip label="Reset view: frame the whole model again" position="bottom">

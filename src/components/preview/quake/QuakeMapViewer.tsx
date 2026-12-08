@@ -343,6 +343,8 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const [resetTick, setResetTick] = useState(0)
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
+  const unmountingRef = useRef(false)
+  const rendererCleanupRef = useRef<(() => void) | null>(null)
   const [renderMode, setRenderMode] = useState<RenderMode>('textured')
   const [brightness, setBrightness] = useState(1)
   const [highlightTexture, setHighlightTexture] = useState<number | null>(null)
@@ -361,6 +363,17 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const fly = useFly(scene, prefs, rootRef, viewportRef, filterRef)
   const { controller, mode } = fly
   const spawns = scene.spawns.length
+
+  const showCanvas = !contextLost
+  useEffect(() => {
+    if (!showCanvas) return
+    unmountingRef.current = false
+    return () => {
+      unmountingRef.current = true
+      rendererCleanupRef.current?.()
+      rendererCleanupRef.current = null
+    }
+  }, [showCanvas, canvasKey])
 
   const wadNotes = useMemo(() => mapWadNotes(source, preview.wad), [source, preview])
   const banner = preview.wad ? paletteBanner(preview.wad.palette, source.paletteUnsearched === true, 'map', preview.wad.textures.some((t) => t.colours === 'placeholder'), source) : null
@@ -429,13 +442,42 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
               flat
               camera={{ fov: prefs.fov, position: [10, 10, 10] }}
               gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-              onCreated={({ gl }) => {
+              onCreated={({ gl, scene: r3fScene }) => {
+                unmountingRef.current = false
+                rendererCleanupRef.current?.()
                 gl.localClippingEnabled = true
-                gl.domElement.addEventListener('webglcontextlost', (e) => {
+                const onContextLost = (e: Event) => {
+                  if (unmountingRef.current) return
                   e.preventDefault()
                   controller.setSuspended(true)
                   setContextLost(true)
-                })
+                }
+                gl.domElement.addEventListener('webglcontextlost', onContextLost)
+                rendererCleanupRef.current = () => {
+                  gl.domElement.removeEventListener('webglcontextlost', onContextLost)
+                  const env = r3fScene.environment
+                  if (env) {
+                    r3fScene.environment = null
+                    env.dispose()
+                  }
+                  if (r3fScene.background instanceof THREE.Texture) {
+                    const bg = r3fScene.background
+                    r3fScene.background = null
+                    if (bg !== env) bg.dispose()
+                  }
+                  if (r3fScene.overrideMaterial) {
+                    const mat = r3fScene.overrideMaterial
+                    r3fScene.overrideMaterial = null
+                    if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+                    else mat.dispose()
+                  }
+                  try {
+                    gl.dispose()
+                    if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
+                  } catch {
+                    // Renderer or context may already be disposed by R3F.
+                  }
+                }
               }}
             >
               <LevelScene preview={preview} view={view} look={look} ceiling={ceiling} mode={mode} fly={fly} prefs={prefs} resetTick={resetTick} keysRef={keysRef} onFirstFrame={onFirstFrame} />

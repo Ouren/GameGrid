@@ -239,6 +239,10 @@ export function SceneViewer({
   const [resetTick, setResetTick] = useState(0)
   const [outlinerOpen, setOutlinerOpen] = useState(false)
   const [selectedNode, setSelectedNode] = useState<number | null>(null)
+  const outlinerToggleRef = useRef<HTMLButtonElement>(null)
+  const outlinerRef = useRef<HTMLElement>(null)
+  const unmountingRef = useRef(false)
+  const rendererCleanupRef = useRef<(() => void) | null>(null)
   const [hiddenNodes, setHiddenNodes] = useState<Record<number, boolean>>(() => {
     const out: Record<number, boolean> = {}
     source.nodes.forEach((n, idx) => {
@@ -292,6 +296,36 @@ export function SceneViewer({
     }
   }, [source, onEmpty])
 
+  const showCanvas = !error && !built?.empty && !contextLost
+  useEffect(() => {
+    if (!showCanvas) return
+    unmountingRef.current = false
+    return () => {
+      unmountingRef.current = true
+      rendererCleanupRef.current?.()
+      rendererCleanupRef.current = null
+    }
+  }, [showCanvas, canvasKey])
+
+  const closeOutliner = useCallback((returnFocus: boolean) => {
+    setOutlinerOpen(false)
+    if (returnFocus) outlinerToggleRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!outlinerOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const target = e.target instanceof Element ? e.target : null
+      if (target?.closest('details.gg-vp-panel[open]')) return
+      const insideOutliner = Boolean(outlinerRef.current && target && outlinerRef.current.contains(target))
+      e.preventDefault()
+      closeOutliner(insideOutliner)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [outlinerOpen, closeOutliner])
+
   if (error) return <p role="alert">{error}</p>
 
   const { stats } = source
@@ -335,11 +369,40 @@ export function SceneViewer({
               shadows
               camera={{ fov: prefs.fov, position: [2.2, 1.8, 2.5] }}
               gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-              onCreated={({ gl }) => {
-                gl.domElement.addEventListener('webglcontextlost', (e) => {
+              onCreated={({ gl, scene }) => {
+                unmountingRef.current = false
+                rendererCleanupRef.current?.()
+                const onContextLost = (e: Event) => {
+                  if (unmountingRef.current) return
                   e.preventDefault()
                   setContextLost(true)
-                })
+                }
+                gl.domElement.addEventListener('webglcontextlost', onContextLost)
+                rendererCleanupRef.current = () => {
+                  gl.domElement.removeEventListener('webglcontextlost', onContextLost)
+                  const env = scene.environment
+                  if (env) {
+                    scene.environment = null
+                    env.dispose()
+                  }
+                  if (scene.background instanceof THREE.Texture) {
+                    const bg = scene.background
+                    scene.background = null
+                    if (bg !== env) bg.dispose()
+                  }
+                  if (scene.overrideMaterial) {
+                    const mat = scene.overrideMaterial
+                    scene.overrideMaterial = null
+                    if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+                    else mat.dispose()
+                  }
+                  try {
+                    gl.dispose()
+                    if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
+                  } catch {
+                    // Renderer or context may already be disposed by R3F.
+                  }
+                }
               }}
             >
               {built && (
@@ -359,6 +422,7 @@ export function SceneViewer({
           <ViewportControls prefs={prefs} onChange={change} onResetView={() => setResetTick((t) => t + 1)} />
           <div role="group" aria-label="Scene lighting and outliner" className="gg-vp-bar gg-vp-bottom">
             <button
+              ref={outlinerToggleRef}
               type="button"
               aria-pressed={outlinerOpen}
               data-testid="godot-outliner-toggle"
@@ -392,21 +456,30 @@ export function SceneViewer({
           </div>
           {outlinerOpen ? (
             <aside
+              ref={outlinerRef}
               data-testid="godot-scene-outliner"
+              data-vp-overlay=""
+              className="gg-vp-outliner"
               aria-label="Godot scene tree outliner"
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return
+                e.preventDefault()
+                e.stopPropagation()
+                closeOutliner(true)
+              }}
               style={{
                 position: 'absolute',
-                top: 8,
+                top: 56,
                 left: 8,
-                maxHeight: 'calc(100% - 56px)',
-                width: 240,
+                maxHeight: 'calc(100% - 108px)',
+                width: 'min(240px, calc(100cqw - 16px))',
                 overflowY: 'auto',
                 background: 'rgba(18, 20, 24, 0.88)',
                 color: '#eef1f6',
                 borderRadius: 6,
                 padding: '6px 8px',
                 fontSize: 12,
-                zIndex: 5,
+                zIndex: 4,
                 border: '1px solid rgba(255,255,255,0.14)',
               }}
             >
