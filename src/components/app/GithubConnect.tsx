@@ -173,7 +173,7 @@ export function GithubConnect() {
       <Stack gap="sm" data-testid="github-not-configured">
         <Text size="sm">GitHub sign-in isn&rsquo;t configured.</Text>
         <Text size="sm" c="dimmed" maw={560}>
-          Register your own GitHub App, then enter its Client ID here. The steps are in docs/integrations/github-sign-in.md.
+          Register a GitHub App under your GitHub Developer settings with Device Flow enabled (no client secret or webhook needed), install it on your repositories, and paste its Client ID below.
         </Text>
         <GithubClientId onChanged={(saved) => void appChanged(saved)} />
       </Stack>

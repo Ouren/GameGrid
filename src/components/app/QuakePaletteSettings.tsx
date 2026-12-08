@@ -130,9 +130,22 @@ function ForgetKeptPages() {
   return null
 }
 
+/** Captures Next's router when mounted inside the app so a save can refresh even if the card unmounts mid-flight. */
+function RouterBridge({ onRouter }: { onRouter: (router: ReturnType<typeof useRouter>) => void }) {
+  const router = useRouter()
+  useEffect(() => {
+    onRouter(router)
+  }, [onRouter, router])
+  return null
+}
+
 export function QuakePaletteSettings({ project }: { project: { id: number; name: string } }) {
-  /** Saves that the server took. */
+  /** Saves that the server took when no imperative router ref was captured yet. */
   const [saves, setSaves] = useState(0)
+  const routerRef = useRef<ReturnType<typeof useRouter> | null>(null)
+  const captureRouter = useCallback((router: ReturnType<typeof useRouter>) => {
+    routerRef.current = router
+  }, [])
   const params = useSearchParams()
   // Without Next's router (a test that renders a part of Settings) there are no search params to ask.
   const raw = params ? params.get('palette') : typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('palette')
@@ -259,8 +272,12 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
     } catch {
       // the general sentence
     }
-    // Whatever is shown by now, the app's pages are old.
-    if (saved) setSaves((n) => n + 1)
+    // Whatever is shown by now, the app's pages are old. Call router.refresh() imperatively so
+    // switching Settings categories right after saving still invalidates Back-navigation pages.
+    if (saved) {
+      if (routerRef.current) routerRef.current.refresh()
+      else setSaves((n) => n + 1)
+    }
     // The section shows another project by now, or is gone.
     if (mine !== asked.current) {
       // Or this project again, with a list that may be older than the save: look once more.
@@ -309,9 +326,10 @@ export function QuakePaletteSettings({ project }: { project: { id: number; name:
 
   return (
     <section ref={section} aria-labelledby={HEADING_ID} data-testid="settings-quake-palette">
+      {params ? <RouterBridge onRouter={captureRouter} /> : null}
       {params && saves > 0 ? <ForgetKeptPages key={saves} /> : null}
       <Group justify="space-between" mb="xs" maw={560}>
-        <Title order={2} size="h3" id={HEADING_ID} ref={heading} tabIndex={-1} style={{ scrollMarginTop: 16 }}>
+        <Title order={3} size="h4" id={HEADING_ID} ref={heading} tabIndex={-1} style={{ scrollMarginTop: 16 }}>
           Quake palette
         </Title>
         <Tip label={RELOAD_TIP}>
