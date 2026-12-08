@@ -17,6 +17,11 @@ interface Props {
   scene: ViewerScene
   images: ReadonlyMap<string, DecodedImage>
   fileName: string
+  /** Whether the "About this level" tab is currently active (defaults to true when rendered standalone). */
+  active?: boolean
+  /** Tabpanel id / labelledby when hosted inside the bottom inspector tabs. */
+  panelId?: string
+  tabId?: string
 }
 
 function Facts({ facts }: { facts: LevelFacts }) {
@@ -78,17 +83,17 @@ function Facts({ facts }: { facts: LevelFacts }) {
 }
 
 /** Counted only once the panel has been opened. */
-function Counted({ scene, images, fileName }: Props) {
+function Counted({ scene, images, fileName }: Pick<Props, 'scene' | 'images' | 'fileName'>) {
   const facts = useMemo(() => levelFacts(scene, fileName, images), [scene, fileName, images])
   return <Facts facts={facts} />
 }
 
-export function LevelFactsPanel(props: Props) {
-  const [opened, setOpened] = useState(false)
+export function LevelFactsPanel({ active = true, panelId, tabId, scene, images, fileName }: Props) {
+  const [opened, setOpened] = useState(active)
+  if (active && !opened) setOpened(true)
   return (
-    <details data-testid="quake-level-facts" style={{ marginTop: 8 }} onToggle={(e) => e.currentTarget.open && setOpened(true)}>
-      <summary style={{ fontWeight: 700, cursor: 'pointer' }}>About this level</summary>
-      {opened && <Counted {...props} />}
-    </details>
+    <div id={panelId} role={panelId ? 'tabpanel' : undefined} aria-labelledby={tabId} data-testid="quake-level-facts" hidden={!active}>
+      {opened && <Counted scene={scene} images={images} fileName={fileName} />}
+    </div>
   )
 }

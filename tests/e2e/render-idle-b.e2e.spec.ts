@@ -18,11 +18,17 @@ test('a Quake map with the overview, the facts and the texture sheet open: only 
   await open(ROOM_MAP)
   await expectRedrawThenIdle('to orbit', () => page.getByTestId('quake-orbit').click())
   await expectRedrawThenIdle('framed', () => page.getByTestId('quake-reset-view').click())
-  for (const panel of ['quake-overview-panel', 'quake-level-facts', 'quake-textures', 'quake-display']) {
+  for (const panel of ['quake-overview-panel', 'quake-display']) {
     await page.getByTestId(panel).locator('summary').first().click()
   }
   const overview = page.getByTestId('quake-overview')
   await expect(overview).toHaveAttribute('data-state', 'drawn', { timeout: 20_000 * TIMEOUT_SCALE })
+  await expectNothingDrawn('switching inspector tabs', async () => {
+    for (const tab of ['quake-tab-layers', 'quake-tab-facts', 'quake-tab-entities', 'quake-tab-textures'] as const) {
+      await page.getByTestId(tab).click()
+      await expect(page.getByTestId(tab)).toHaveAttribute('aria-selected', 'true')
+    }
+  })
   await expect(page.getByTestId('quake-texture').first()).toBeVisible()
   await expectIdle('every panel open')
 
@@ -60,7 +66,7 @@ test('a Quake map with WAD textures: idle after loading, and its texture sheet d
   expect((await counts()).draws, 'it was drawn at all').toBeGreaterThan(0)
   await expectIdle('WAD map loaded')
   await expectNothingDrawn('opening the textures', async () => {
-    await page.getByTestId('quake-textures').locator('summary').first().click()
+    await page.getByTestId('quake-tab-textures').click()
     await expect(page.getByTestId('quake-texture-picture').first()).toBeVisible()
   })
   // The pictures really are the WADs' own: with a checker in their place this would prove nothing.

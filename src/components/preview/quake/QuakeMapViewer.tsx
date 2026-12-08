@@ -8,7 +8,7 @@
  */
 import { OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import * as THREE from 'three'
 
 import { QUAKE_LIMITS } from '@/engine/quake/limits'
@@ -266,7 +266,13 @@ function Check({ label, tip, checked, onChange, testId }: { label: string; tip: 
 
 function Layers({ scene, hidden, onToggle }: { scene: ViewerScene; hidden: Uint8Array; onToggle: (entity: number, shown: boolean) => void }) {
   const byEntity = useMemo(() => new Map(scene.items.map((item) => [item.entity, item])), [scene])
-  if (scene.items.length === 0) return null
+  if (scene.items.length === 0) {
+    return (
+      <p data-testid="quake-layers" style={{ margin: '4px 0' }}>
+        This map has no layers or groups.
+      </p>
+    )
+  }
   const hiddenByAuthor = scene.items.some((item) => item.hidden)
   return (
     <fieldset data-testid="quake-layers" style={{ maxHeight: 220, overflow: 'auto' }}>
@@ -290,6 +296,164 @@ function Layers({ scene, hidden, onToggle }: { scene: ViewerScene; hidden: Uint8
         </p>
       )}
     </fieldset>
+  )
+}
+
+export type QuakeInspectorTab = 'entities' | 'layers' | 'textures' | 'facts'
+
+const INSPECTOR_TABS: readonly { id: QuakeInspectorTab; label: string; testId: string }[] = [
+  { id: 'entities', label: 'Entities', testId: 'quake-tab-entities' },
+  { id: 'layers', label: 'Layers', testId: 'quake-tab-layers' },
+  { id: 'textures', label: 'Textures', testId: 'quake-tab-textures' },
+  { id: 'facts', label: 'About this level', testId: 'quake-tab-facts' },
+]
+
+const tabListStyle: CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 6,
+  borderBottom: '1px solid #8886',
+  paddingBottom: 6,
+  marginBottom: 8,
+}
+const tabBaseStyle: CSSProperties = {
+  padding: '4px 10px',
+  borderRadius: 4,
+  borderWidth: 1,
+  borderStyle: 'solid',
+  borderColor: '#8886',
+  background: 'transparent',
+  color: 'inherit',
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+  fontSize: 'inherit',
+  fontWeight: 400,
+}
+const tabActiveStyle: CSSProperties = {
+  ...tabBaseStyle,
+  borderColor: '#1c7ed6',
+  background: 'rgba(28, 126, 214, 0.16)',
+  fontWeight: 700,
+  textDecoration: 'underline',
+  textUnderlineOffset: 4,
+}
+
+export interface QuakeInspectorTabsProps {
+  scene: ViewerScene
+  images: ReadonlyMap<string, DecodedImage>
+  fileName: string
+  origins?: ReadonlyMap<string, string>
+  wadNotes: readonly WadNote[]
+  hidden: Uint8Array
+  onToggleLayer: (entity: number, shown: boolean) => void
+  selectedTexture: number | null
+  onSelectTexture: (index: number | null) => void
+  showTools: boolean
+  showSky: boolean
+  filter: PickFilter
+  onGoTo: (row: number) => void
+}
+
+/**
+ * Tabbed bottom inspector strip: keeps Entities, Layers, Textures and About this level organized
+ * behind accessible tabs. Holds its own tab state so switching tabs never re-renders the WebGL
+ * canvas or triggers redraws.
+ */
+export function QuakeInspectorTabs({
+  scene,
+  images,
+  fileName,
+  origins,
+  wadNotes,
+  hidden,
+  onToggleLayer,
+  selectedTexture,
+  onSelectTexture,
+  showTools,
+  showSky,
+  filter,
+  onGoTo,
+}: QuakeInspectorTabsProps) {
+  const [activeTab, setActiveTab] = useState<QuakeInspectorTab>('entities')
+  const tabsId = useId()
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const texturesTabRef = useRef<HTMLButtonElement | null>(null)
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    let next: number | null = null
+    if (event.key === 'ArrowRight') next = (index + 1) % INSPECTOR_TABS.length
+    else if (event.key === 'ArrowLeft') next = (index - 1 + INSPECTOR_TABS.length) % INSPECTOR_TABS.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = INSPECTOR_TABS.length - 1
+    if (next === null) return
+    event.preventDefault()
+    setActiveTab(INSPECTOR_TABS[next]!.id)
+    tabRefs.current[next]?.focus()
+  }
+
+  return (
+    <div data-testid="quake-inspector-tabs" style={{ marginTop: 8 }}>
+      <div role="tablist" aria-label="Map inspector" style={tabListStyle}>
+        {INSPECTOR_TABS.map((tab, index) => {
+          const selected = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              ref={(el) => {
+                tabRefs.current[index] = el
+                if (tab.id === 'textures') texturesTabRef.current = el
+              }}
+              type="button"
+              role="tab"
+              id={`${tabsId}-tab-${tab.id}`}
+              data-testid={tab.testId}
+              aria-selected={selected}
+              aria-controls={`${tabsId}-panel-${tab.id}`}
+              tabIndex={selected ? 0 : -1}
+              style={selected ? tabActiveStyle : tabBaseStyle}
+              onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(e) => onTabKeyDown(e, index)}
+            >
+              {tab.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {/* TextureSheetPanel keeps quake-texture-chosen always mounted and unmounts the tile grid when inactive. */}
+      <TextureSheetPanel
+        scene={scene}
+        images={images}
+        selected={selectedTexture}
+        onSelect={onSelectTexture}
+        showTools={showTools}
+        showSky={showSky}
+        origins={origins}
+        wadNotes={wadNotes}
+        active={activeTab === 'textures'}
+        panelId={`${tabsId}-panel-textures`}
+        tabId={`${tabsId}-tab-textures`}
+        clearFocusRef={texturesTabRef}
+      />
+
+      <div id={`${tabsId}-panel-entities`} role="tabpanel" aria-labelledby={`${tabsId}-tab-entities`} hidden={activeTab !== 'entities'}>
+        <EntityPanel table={scene.entities} notShown={(row) => notShown(scene, row, filter)} onGoTo={onGoTo} />
+      </div>
+
+      <div id={`${tabsId}-panel-layers`} role="tabpanel" aria-labelledby={`${tabsId}-tab-layers`} hidden={activeTab !== 'layers'}>
+        <Layers scene={scene} hidden={hidden} onToggle={onToggleLayer} />
+      </div>
+
+      <LevelFactsPanel
+        scene={scene}
+        images={images}
+        fileName={fileName}
+        active={activeTab === 'facts'}
+        panelId={`${tabsId}-panel-facts`}
+        tabId={`${tabsId}-tab-facts`}
+      />
+    </div>
   )
 }
 
@@ -556,11 +720,22 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
           </li>
         ))}
       </ul>
-      <LevelFactsPanel scene={scene} images={preview.images} fileName={source.name} />
-      <TextureSheetPanel scene={scene} images={preview.images} selected={highlightTexture} onSelect={setHighlightTexture} showTools={showTools} showSky={showSky} origins={preview.origins} wadNotes={wadNotes} />
-      <Layers scene={scene} hidden={hidden} onToggle={toggle} />
-      <EntityPanel table={scene.entities} notShown={(row) => notShown(scene, row, filter)} onGoTo={fly.goTo} />
       <Notes source={source} scene={scene} wadNotes={wadNotes} />
+      <QuakeInspectorTabs
+        scene={scene}
+        images={preview.images}
+        fileName={source.name}
+        origins={preview.origins}
+        wadNotes={wadNotes}
+        hidden={hidden}
+        onToggleLayer={toggle}
+        selectedTexture={highlightTexture}
+        onSelectTexture={setHighlightTexture}
+        showTools={showTools}
+        showSky={showSky}
+        filter={filter}
+        onGoTo={fly.goTo}
+      />
     </div>
   )
 }

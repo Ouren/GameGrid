@@ -13,8 +13,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { EntityPanel } from '@/components/preview/quake/EntityPanel'
 import { FlySettingsPanel } from '@/components/preview/quake/FlyUi'
+import * as levelFactsModule from '@/components/preview/quake/levelFacts'
+import { LevelFactsPanel } from '@/components/preview/quake/LevelFactsPanel'
 import { OverviewPanel } from '@/components/preview/quake/OverviewPanel'
 import { QuakeLinksLoader } from '@/components/preview/quake/QuakeLinksLoader'
+import { QuakeInspectorTabs } from '@/components/preview/quake/QuakeMapViewer'
 import { TextureSheetPanel } from '@/components/preview/quake/TextureSheetPanel'
 import type { Fly } from '@/components/preview/quake/useFly'
 import { ViewModeControls } from '@/components/preview/quake/ViewModeControls'
@@ -304,14 +307,13 @@ describe('the texture sheet', () => {
   const images = new Map([['wall', picture]]) as never
 
   const WAD_NOTES = [{ key: 'wads-missing', text: 'WAD files not found: <img src=x onerror=1>.wad.' }]
-  function Harness({ scene, wads }: { scene: ViewerScene; wads?: boolean }) {
+  function Harness({ scene, wads, active = true }: { scene: ViewerScene; wads?: boolean; active?: boolean }) {
     const [selected, onSelect] = useState<number | null>(null)
     const more = wads ? { wadNotes: WAD_NOTES, origins: new Map([['wall', '<b>one</b>.wad']]) } : {}
-    return createElement(TextureSheetPanel, { scene, images, selected, onSelect, showTools: false, showSky: true, ...more })
+    return createElement(TextureSheetPanel, { scene, images, selected, onSelect, showTools: false, showSky: true, active, ...more })
   }
   async function openSheet(scene: ViewerScene = two, wads = false) {
-    await render(createElement(Harness, { scene, wads }))
-    await open('quake-textures')
+    await render(createElement(Harness, { scene, wads, active: true }))
   }
   const tile = (name: string) => all('quake-texture').find((t) => t.textContent!.includes(name))!
 
@@ -572,6 +574,157 @@ describe('the texture sheet of a .wad page', () => {
 
 // ------------------------------------------------------------------ what is where
 
+describe('the tabbed bottom inspector strip', () => {
+  const room = buildViewerScene(utf8(roomMap()), [
+    { name: 'floor', width: 64, height: 64 },
+    { name: 'pillar', width: 64, height: 64 },
+  ])
+  const picture = { width: 64, height: 64, close() {} }
+  const images = new Map([
+    ['floor', picture],
+    ['pillar', picture],
+  ]) as never
+
+  function InspectorHarness({ scene = room }: { scene?: ViewerScene }) {
+    const [hidden, setHidden] = useState(() => defaultView(scene).hidden)
+    const [selectedTexture, setSelectedTexture] = useState<number | null>(null)
+    const filter = pickFilter(scene, { hidden, showTools: false, showSky: true, showMarkers: true })
+    return createElement(QuakeInspectorTabs, {
+      scene,
+      images,
+      fileName: 'room.map',
+      wadNotes: [],
+      hidden,
+      onToggleLayer: (entity, shown) =>
+        setHidden((before) => {
+          const next = before.slice()
+          next[entity] = shown ? 0 : 1
+          return next
+        }),
+      selectedTexture,
+      onSelectTexture: setSelectedTexture,
+      showTools: false,
+      showSky: true,
+      filter,
+      onGoTo() {},
+    })
+  }
+
+  it('organizes Entities, Layers, Textures and About this level behind accessible tabs with keyboard navigation', async () => {
+    await render(createElement(InspectorHarness))
+    const container = one('quake-inspector-tabs')
+    const tablist = container.querySelector('[role="tablist"]')!
+    expect(tablist).not.toBeNull()
+    const ids = ['quake-tab-entities', 'quake-tab-layers', 'quake-tab-textures', 'quake-tab-facts'] as const
+    const tabs = ids.map((id) => one<HTMLButtonElement>(id))
+    expect(tabs.map((t) => t.getAttribute('role'))).toEqual(['tab', 'tab', 'tab', 'tab'])
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false'])
+    expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1, -1])
+    for (const tab of tabs) {
+      const panelId = tab.getAttribute('aria-controls')
+      expect(panelId).toBeTruthy()
+      const panel = document.getElementById(panelId!)!
+      expect(panel).not.toBeNull()
+      expect(panel.getAttribute('role')).toBe('tabpanel')
+      expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
+    }
+
+    // ArrowRight moves through tabs and wraps; Home / End jump to ends.
+    const press = (el: HTMLElement, key: string) => act(async () => void el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    tabs[0]!.focus()
+    await press(tabs[0]!, 'ArrowRight')
+    expect(one('quake-tab-layers').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabs[1])
+    await press(tabs[1]!, 'End')
+    expect(one('quake-tab-facts').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabs[3])
+    await press(tabs[3]!, 'ArrowRight')
+    expect(one('quake-tab-entities').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabs[0])
+    await press(tabs[0]!, 'ArrowLeft')
+    expect(one('quake-tab-facts').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabs[3])
+    await press(tabs[3]!, 'Home')
+    expect(one('quake-tab-entities').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabs[0])
+  })
+
+  it('unmounts the Textures sheet when inactive while keeping quake-texture-chosen always mounted and accessible', async () => {
+    await render(createElement(InspectorHarness))
+    // Initially on Entities: sheet/grid is unmounted, chosen status is already mounted and not hidden.
+    expect(all('quake-texture')).toHaveLength(0)
+    expect(all('quake-texture-filter')).toHaveLength(0)
+    expect(all('quake-texture-picture')).toHaveLength(0)
+    const chosen = one('quake-texture-chosen')
+    expect(chosen.getAttribute('role')).toBe('status')
+    expect(chosen.closest('[hidden]')).toBeNull()
+    expect(chosen.textContent).toBe('')
+
+    // Open Textures tab: tiles mount, same status element stays connected.
+    await click(one('quake-tab-textures'))
+    expect(all('quake-texture').length).toBeGreaterThan(0)
+    expect(one('quake-texture-chosen')).toBe(chosen)
+    const floorTile = all('quake-texture').find((t) => t.textContent!.includes('floor'))!
+    await click(floorTile)
+    expect(chosen.textContent).toContain('Chosen: floor.')
+
+    // Switch away to Entities: sheet unmounts, chosen status stays mounted/accessible with the selection.
+    await click(one('quake-tab-entities'))
+    expect(all('quake-texture')).toHaveLength(0)
+    expect(all('quake-texture-picture')).toHaveLength(0)
+    expect(one('quake-texture-chosen')).toBe(chosen)
+    expect(chosen.isConnected).toBe(true)
+    expect(chosen.closest('[hidden]')).toBeNull()
+    expect(chosen.textContent).toContain('Chosen: floor.')
+    expect(all('quake-texture-clear')).toHaveLength(1)
+
+    // Clearing while on Entities clears status and moves focus cleanly to the Textures tab.
+    await click(one('quake-texture-clear'))
+    expect(chosen.textContent).toBe('')
+    expect(document.activeElement).toBe(one('quake-tab-textures'))
+  })
+
+  it('computes LevelFactsPanel lazily only once About this level is opened', async () => {
+    const spy = vi.spyOn(levelFactsModule, 'levelFacts')
+    await render(createElement(InspectorHarness))
+    expect(spy).toHaveBeenCalledTimes(0)
+    expect(all('quake-fact-name')).toHaveLength(0)
+
+    await click(one('quake-tab-layers'))
+    await click(one('quake-tab-textures'))
+    expect(spy).toHaveBeenCalledTimes(0)
+
+    await click(one('quake-tab-facts'))
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(one('quake-fact-name').textContent).toBe('room.map')
+
+    // Switching away and back reuses memoized facts without recomputing.
+    await click(one('quake-tab-entities'))
+    await click(one('quake-tab-facts'))
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('LevelFactsPanel stays idle when rendered standalone with active=false until activated', async () => {
+    const spy = vi.spyOn(levelFactsModule, 'levelFacts')
+    await render(createElement(LevelFactsPanel, { scene: room, images, fileName: 'room.map', active: false }))
+    expect(spy).toHaveBeenCalledTimes(0)
+    await render(createElement(LevelFactsPanel, { scene: room, images, fileName: 'room.map', active: true }))
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(one('quake-fact-name').textContent).toBe('room.map')
+  })
+
+  it('preserves Entities filter state across switching to Layers and back', async () => {
+    await render(createElement(InspectorHarness))
+    const filterInput = one<HTMLInputElement>('quake-entity-filter')
+    await setValue(filterInput, 'light')
+    expect(filterInput.value).toBe('light')
+    await click(one('quake-tab-layers'))
+    expect(one('quake-layers').closest('[hidden]')).toBeNull()
+    await click(one('quake-tab-entities'))
+    expect(one<HTMLInputElement>('quake-entity-filter').value).toBe('light')
+  })
+})
+
 describe('the column beside the picture', () => {
   // The viewer needs a graphics context, so the order is read from its source; the DOM follows it.
   it('has the overview above the readout, which appears while flying and would push it down', () => {
@@ -582,5 +735,16 @@ describe('the column beside the picture', () => {
     expect(readout).toBeGreaterThan(overview)
     expect(source).toContain('wadNotes={wadNotes}')
     expect(source).not.toContain('not shown yet')
+  })
+
+  it('keeps quake-legend and Notes outside QuakeInspectorTabs and preserves WebGL context-loss cleanup', () => {
+    const source = fs.readFileSync(path.resolve('src/components/preview/quake/QuakeMapViewer.tsx'), 'utf8')
+    const legend = source.indexOf('data-testid="quake-legend"')
+    const notes = source.indexOf('<Notes source={source}')
+    const tabs = source.indexOf('<QuakeInspectorTabs')
+    expect(legend).toBeGreaterThan(0)
+    expect(notes).toBeGreaterThan(legend)
+    expect(tabs).toBeGreaterThan(notes)
+    expect(source).toContain('gl.forceContextLoss()')
   })
 })

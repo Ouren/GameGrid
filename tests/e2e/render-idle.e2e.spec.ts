@@ -64,6 +64,13 @@ test('a Quake map: the readout and the entity list draw only when the view chang
   await page.keyboard.up('ArrowRight')
   await expectIdle('turned to the door')
 
+  await expectNothingDrawn('switching bottom inspector tabs', async () => {
+    for (const tab of ['quake-tab-layers', 'quake-tab-textures', 'quake-tab-facts', 'quake-tab-entities'] as const) {
+      await page.getByTestId(tab).click()
+      await expect(page.getByTestId(tab)).toHaveAttribute('aria-selected', 'true')
+    }
+  })
+
   const filter = page.getByTestId('quake-entity-filter')
   // Moving to the list takes the focus from the viewport, which draws nothing either.
   await expectNothingDrawn('filtering the list', async () => {
