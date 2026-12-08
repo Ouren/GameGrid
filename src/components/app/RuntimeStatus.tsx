@@ -1,9 +1,9 @@
 'use client'
 
-import { Badge, Button, Progress, Text } from '@mantine/core'
-import React, { useCallback, useEffect, useState } from 'react'
+import { Badge, Button, Progress, Text, VisuallyHidden } from '@mantine/core'
+import React, { useState } from 'react'
 
-import { useRuntimeEvents } from './useRuntimeEvents'
+import { useRuntimeSourceStatus } from './RuntimeStatusProvider'
 
 const STATE_TEXT: Record<string, string> = {
   starting: 'Getting ready: waiting for a scan to finish',
@@ -14,55 +14,16 @@ const STATE_TEXT: Record<string, string> = {
   unknown: 'The status could not be read',
 }
 
-interface SourceStatus {
-  id: string | number
-  state: string
-  phase?: 'idle' | 'scanning' | 'analyzing'
-  pendingAnalysis: number
-  filesSeen?: number
-  filesTotal?: number | null
-  analysisDone?: number
-  analysisTotal?: number
-  lastReconcile?: {
-    unreadableFolders?: string[]
-    unreadableTotal?: number
-  }
-}
-
-/** One source's state, first-scan progress and a Rescan button (File IO: /runtime/status, /runtime/sources/:id/rescan). */
+/** One source's state, first-scan progress and a Rescan button (File IO: /runtime/status through the shared store, /runtime/sources/:id/rescan). */
 export function RuntimeStatus({ sourceId, beside }: { sourceId: string; /** Shown right after the state badge (the "linked" badge on Sources). */ beside?: React.ReactNode }) {
-  const [s, setS] = useState<SourceStatus | null>(null)
-  const [reached, setReached] = useState(true)
+  // The shared store (RuntimeStatusProvider) reads /runtime/status once for every row and follows the event stream.
+  const { status: s, reached, refresh: load } = useRuntimeSourceStatus(sourceId)
   const [note, setNote] = useState<string | null>(null)
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch('/runtime/status', { cache: 'no-store' })
-      if (!res.ok) throw new Error('status')
-      const body = (await res.json()) as { sources?: SourceStatus[] }
-      setS(body.sources?.find((x) => String(x.id) === sourceId) ?? null)
-      setReached(true)
-    } catch {
-      setReached(false)
-    }
-  }, [sourceId])
-
-  useEffect(() => {
-    const first = setTimeout(() => void load(), 0)
-    const t = setInterval(() => void load(), 3000)
-    return () => {
-      clearTimeout(first)
-      clearInterval(t)
-    }
-  }, [load])
-
-  useRuntimeEvents((e) => {
-    if (e.name === 'reconnected' || (e.name === 'sourceStatus' && String(e.data?.sourceId) === sourceId)) void load()
-  })
 
   const state = !reached ? 'unknown' : (s?.state ?? 'not started')
   const phase = s?.phase ?? 'idle'
   const busy = phase !== 'idle'
+  const quiet = state === 'watching' && phase === 'idle'
   const unreadableTotal = s?.lastReconcile?.unreadableTotal ?? 0
   const unreadableFolders = s?.lastReconcile?.unreadableFolders ?? []
   const unreadableExtra = Math.max(0, unreadableTotal - unreadableFolders.length)
@@ -91,9 +52,14 @@ export function RuntimeStatus({ sourceId, beside }: { sourceId: string; /** Show
 
   return (
     <span data-testid="runtime-status" data-state={state} data-phase={phase}>
-      <Badge color={color} variant="light" aria-label={`Source status: ${state}`} title={STATE_TEXT[state]}>
-        {state}
-      </Badge>
+      {/* A healthy, idle folder is the usual case: no pill for it, only the words for a screen reader. */}
+      {quiet ? (
+        <VisuallyHidden>Source status: {state}</VisuallyHidden>
+      ) : (
+        <Badge color={color} variant="light" aria-label={`Source status: ${state}`} title={STATE_TEXT[state]}>
+          {state}
+        </Badge>
+      )}
       {beside}
       {state === 'offline' || state === 'error' ? (
         <Text span size="xs" ml="xs">

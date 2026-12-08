@@ -7,6 +7,7 @@ import React from 'react'
 import { AppFrame } from '@/components/app/AppFrame'
 import { ColumnResizer } from '@/components/app/ColumnResizer'
 import { MARK_SRC } from '@/components/app/Logo'
+import { RuntimeStatusProvider } from '@/components/app/RuntimeStatusProvider'
 import { getRequestProfile } from '@/components/app/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
@@ -46,7 +47,10 @@ export default async function RootLayout(props: { children: React.ReactNode }) {
       </head>
       <body>
         <PrefsProvider initialPrefs={prefs} profileId={profileId}>
-          <AppFrame debugForced={debug.forced}>{props.children}</AppFrame>
+          {/* One /runtime/status store for every status row on the page. */}
+          <RuntimeStatusProvider>
+            <AppFrame debugForced={debug.forced}>{props.children}</AppFrame>
+          </RuntimeStatusProvider>
           <ColumnResizer />
         </PrefsProvider>
       </body>
