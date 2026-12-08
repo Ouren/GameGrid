@@ -33,6 +33,7 @@ let fileId: number | string
 const SIDEBAR = { minOpen: 12, max: 30, def: 16 }
 const TOL = 1.2
 
+const main = () => page.getByTestId('sidebar-main')
 const sep = (region: string) => page.getByTestId(`resize-${region}`)
 const size = async (region: string) => Number(await sep(region).getAttribute('aria-valuenow'))
 
@@ -40,7 +41,7 @@ const setWindow = (width: number) => setWindowWidth(app, page, width)
 
 async function openFiles() {
   await page.goto(`${base}/files`)
-  await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+  await expect(main().getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
   await expect(sep('sidebar')).toBeVisible({ timeout: 30_000 })
   // The handle gets its value once the panel library has it. Read earlier, Number(null) is 0.
   await expect.poll(() => size('sidebar'), { timeout: 30_000, message: 'the handle to report a width' }).toBeGreaterThan(0)
@@ -534,7 +535,7 @@ test.describe('6b. half-screen narrow widths (768 px and 960 px)', () => {
       await setWindow(width)
       for (const route of routes) {
         await page.goto(`${base}${route.path}`)
-        await expect(page.getByTestId(route.readyTestId)).toBeVisible({ timeout: 60_000 })
+        await expect(main().getByTestId(route.readyTestId)).toBeVisible({ timeout: 60_000 })
         const metrics = await page.evaluate(() => ({
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
@@ -544,7 +545,7 @@ test.describe('6b. half-screen narrow widths (768 px and 960 px)', () => {
 
       // Drawers stay usable at half-screen widths.
       await page.goto(`${base}/files`)
-      await expect(page.getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
+      await expect(main().getByTestId('files-count')).toBeVisible({ timeout: 60_000 })
       await expect(sep('sidebar')).toHaveCount(0)
       const opener = page.getByTestId('drawer-open-sidebar')
       await expect(opener).toBeVisible({ timeout: 30_000 })
