@@ -16,7 +16,11 @@ import { recentUrl, sinceIso } from '@/components/app/recentQuery'
 import type { FilterGroup } from '@/prefs/filterState'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
 
-vi.mock('@/components/app/debugActions', () => ({ applyDebugLogging: vi.fn(async () => undefined) }))
+vi.mock('@/components/app/debugActions', () => ({
+  applyDebugLogging: vi.fn(async () => undefined),
+  getDiskStats: vi.fn(async () => ({ cache: null, db: null })),
+  clearCache: vi.fn(async () => null),
+}))
 
 describe('compare helpers', () => {
   const f = (id: number, name: string) => ({ id, name })

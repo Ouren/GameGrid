@@ -5,7 +5,8 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
-import { applyDebugLogging } from './debugActions'
+import { ConfirmAction } from './ConfirmAction'
+import { applyDebugLogging, clearCache, getDiskStats, type DiagnosticsDiskStats } from './debugActions'
 import { formatSize } from './format'
 import { Tip } from './Tip'
 
@@ -23,6 +24,20 @@ function asTail(body: unknown): Tail | null {
   const b = body as Partial<Tail> | null
   if (!b || !Array.isArray(b.lines)) return null
   return { lines: b.lines.map(String), truncated: b.truncated === true, sizeBytes: typeof b.sizeBytes === 'number' ? b.sizeBytes : 0 }
+}
+
+interface WriterFigures {
+  transactions: number
+  waited: number
+  maxQueue: number
+  thread: boolean
+}
+
+/** /health's "writer" is only there when the single writer is on; anything else is left out. */
+function asWriter(body: unknown): WriterFigures | null {
+  const w = (body as { writer?: Partial<WriterFigures> } | null)?.writer
+  if (!w || typeof w.transactions !== 'number' || typeof w.waited !== 'number' || typeof w.maxQueue !== 'number') return null
+  return { transactions: w.transactions, waited: w.waited, maxQueue: w.maxQueue, thread: w.thread === true }
 }
 
 const canOpenFolder = () => typeof window !== 'undefined' && typeof window.gamegrid?.openLogFolder === 'function'
@@ -59,6 +74,10 @@ export function DiagnosticsSettings({ debugForced = false }: { debugForced?: boo
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
   const [round, setRound] = useState(0)
+  const [disk, setDisk] = useState<DiagnosticsDiskStats | null>(null)
+  const [writer, setWriter] = useState<WriterFigures | null>(null)
+  const [clearing, setClearing] = useState(false)
+  const [cleared, setCleared] = useState<{ text: string; bad: boolean } | null>(null)
   const folder = useSyncExternalStore(never, canOpenFolder, () => false)
 
   // The server's logger follows the preference however it changes (switch, import, reset); if this fails, the next page render tells it.
@@ -84,6 +103,51 @@ export function DiagnosticsSettings({ debugForced = false }: { debugForced?: boo
       stale = true
     }
   }, [round])
+
+  // Database, write-ahead log and cache sizes, and the writer's own figures. Each is optional: a failure shows nothing.
+  useEffect(() => {
+    let stale = false
+    void (async () => {
+      const [d, w] = await Promise.all([
+        (async () => {
+          try {
+            return await getDiskStats()
+          } catch {
+            return null
+          }
+        })(),
+        (async () => {
+          try {
+            const r = await fetch('/health', { cache: 'no-store' })
+            return r.ok ? asWriter(await r.json()) : null
+          } catch {
+            return null
+          }
+        })(),
+      ])
+      if (stale) return
+      setDisk(d)
+      setWriter(w)
+    })()
+    return () => {
+      stale = true
+    }
+  }, [round])
+
+  const clear = async (): Promise<boolean> => {
+    setClearing(true)
+    try {
+      const r = await clearCache()
+      setCleared(r ? { text: `Removed ${r.removedFiles} cached files (${formatSize(r.removedBytes, prefs.units.fileSize)}). They are made again when needed.`, bad: false } : { text: 'There is no cache folder.', bad: true })
+      setRound((n) => n + 1)
+      return true
+    } catch {
+      setCleared({ text: 'Could not clear the cache.', bad: true })
+      return true
+    } finally {
+      setClearing(false)
+    }
+  }
 
   const refresh = useCallback(() => {
     setNote(null)
@@ -156,6 +220,47 @@ export function DiagnosticsSettings({ debugForced = false }: { debugForced?: boo
           </Text>
         ) : null}
         {tail && tail.lines.length ? <LogView lines={tail.lines} /> : null}
+        <Stack gap={4} data-testid="diag-storage">
+          <Text size="sm" fw={500}>
+            Storage
+          </Text>
+          {disk?.db ? (
+            <Text size="xs" c="dimmed" data-testid="diag-db-size">
+              Database {formatSize(disk.db.dbBytes, prefs.units.fileSize)}, write-ahead log {formatSize(disk.db.walBytes, prefs.units.fileSize)}, shared memory {formatSize(disk.db.shmBytes, prefs.units.fileSize)}.
+            </Text>
+          ) : null}
+          {disk?.cache ? (
+            <Text size="xs" c="dimmed" data-testid="diag-cache-size">
+              Cache (thumbnails and other derived files): {disk.cache.files} files, {formatSize(disk.cache.bytes, prefs.units.fileSize)}.
+            </Text>
+          ) : null}
+          {writer ? (
+            <Text size="xs" c="dimmed" data-testid="diag-writer">
+              Writer: {writer.transactions} transactions, {writer.waited} waited, longest queue {writer.maxQueue}{writer.thread ? ', own thread' : ''}.
+            </Text>
+          ) : null}
+          {disk?.cache ? (
+            <ConfirmAction
+              label="Clear cache"
+              prompt="Delete the cached thumbnails and other derived files? Your own files are not touched; GameGrid makes the cache again as it needs it."
+              confirmLabel="Yes, clear cache"
+              cancelLabel="Keep"
+              size="compact-md"
+              triggerVariant="default"
+              loading={clearing}
+              onConfirm={clear}
+              triggerTestId="cache-clear"
+              panelTestId="cache-clear-ask"
+              confirmTestId="cache-clear-confirm"
+              cancelTestId="cache-clear-keep"
+            />
+          ) : null}
+          {cleared ? (
+            <Text size="sm" c={cleared.bad ? 'red' : undefined} role={cleared.bad ? 'alert' : 'status'} data-testid="cache-clear-note">
+              {cleared.text}
+            </Text>
+          ) : null}
+        </Stack>
       </Stack>
     </section>
   )

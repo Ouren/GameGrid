@@ -22,13 +22,15 @@ import { isServerListeningMessage, SERVER_STOP_MS } from '../src/desktop/lifecyc
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import type * as GithubBridgeModule from './githubBridge'
 import { classifyExternalUrl } from './externalUrl'
-import { isOpenable } from './openable'
+import { createRotatingLog, rotateIfLarge } from '../src/storage/logRotate'
+import { isOpenable, isScriptCapable } from './openable'
 import { isAppOrigin, mayArmSend } from './origin'
 import { plainText } from './plainLog'
 import { buildServerEnv } from './serverEnv'
 import { stopServer, type StoppableServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { resolveInitialRoute } from './setupTrigger'
+import { MIN_HEIGHT, MIN_WIDTH, parseSavedBounds, placeWindow, type WindowPlacement } from '../src/desktop/windowBounds'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
 const HOST = '127.0.0.1'
@@ -187,7 +189,10 @@ async function startServer(): Promise<string> {
   const portPromise = earlyPort ?? freePort()
   earlyPort = null
   fs.mkdirSync(logDir, { recursive: true })
-  const log = fs.createWriteStream(path.join(logDir, 'server.log'), { flags: 'a' })
+  // server.log stays near 5 MB, with two older generations (server.log.1, .2): rotated now if it is already big, and
+  // by the stream itself if it grows past the limit while the app runs.
+  rotateIfLarge(path.join(logDir, 'server.log'))
+  const log = createRotatingLog(path.join(logDir, 'server.log'))
 
   const port = await portPromise
   const dir = serverDir()
@@ -447,6 +452,52 @@ function testHooksAllowed(): boolean {
   return !app.isPackaged || Boolean(process.env.GG_USER_DATA)
 }
 
+/**
+ * Folders whose script-capable scene files (.blend, .ma, .mb, .max) the person has already agreed to open. The answer
+ * is kept in userData so that it is asked once per folder, not on every launch. Bounded; never holds file names.
+ */
+const SCRIPT_ACK_MAX = 200
+const scriptAckFile = () => path.join(app.getPath('userData'), 'script-file-ack.json')
+let scriptAck: string[] | null = null
+function loadScriptAck(): string[] {
+  if (scriptAck) return scriptAck
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(scriptAckFile(), 'utf8'))
+    scriptAck = Array.isArray(raw) ? raw.filter((s): s is string => typeof s === 'string').slice(-SCRIPT_ACK_MAX) : []
+  } catch {
+    scriptAck = []
+  }
+  return scriptAck
+}
+
+/** True when the file may be opened: the folder was agreed to before, or the person agrees now. */
+async function confirmScriptCapableOpen(win: BrowserWindow, filePath: string): Promise<boolean> {
+  // Automated runs have no one to answer a box.
+  if (testHooksAllowed() && (process.env.GG_TEST_SHELL === 'record' || process.env.GG_USER_DATA)) return true
+  const folder = path.dirname(filePath)
+  const key = process.platform === 'linux' ? folder : folder.toLowerCase()
+  const known = loadScriptAck()
+  if (known.includes(key)) return true
+  const r = await dialog.showMessageBox(win, {
+    type: 'warning',
+    title: 'Open scene file',
+    message: `Open ${path.basename(filePath)}?`,
+    detail: 'This kind of scene file can contain scripts. The app that opens it may run them. Open it only if you trust where it came from.\n\nYou are asked once for each folder.',
+    buttons: ['Cancel', 'Open file'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+  if (r.response !== 1) return false
+  known.push(key)
+  if (known.length > SCRIPT_ACK_MAX) known.splice(0, known.length - SCRIPT_ACK_MAX)
+  try {
+    fs.writeFileSync(scriptAckFile(), JSON.stringify(known))
+  } catch {
+    // asked again next launch
+  }
+  return true
+}
+
 /** Opens an external link after validating scheme, auto-allowing github.com, or prompting the user. */
 async function openExternalGuarded(win: BrowserWindow, rawUrl: string): Promise<void> {
   const decision = classifyExternalUrl(rawUrl)
@@ -597,15 +648,193 @@ function setSplashStatus(win: BrowserWindow | undefined, text: string): void {
   void win.webContents.executeJavaScript(js).catch(() => undefined)
 }
 
+/**
+ * Remembering the window's size and place (userData/window-bounds.json) and recovery prompts are for real use only:
+ * automated runs isolate GG_USER_DATA and resize the window themselves, and no one is there to answer a box.
+ */
+const realUseOnly = (): boolean => !process.env.GG_USER_DATA || process.env.GG_REAL_USE === '1'
+const boundsFile = () => path.join(app.getPath('userData'), 'window-bounds.json')
+
+/** Where the window opens: the saved size and place, kept on a display that still exists; else the default, centred. */
+function loadWindowPlacement(): WindowPlacement {
+  if (!realUseOnly()) return placeWindow(null, [])
+  let saved = null
+  try {
+    saved = parseSavedBounds(JSON.parse(fs.readFileSync(boundsFile(), 'utf8')))
+  } catch {
+    // none yet, or unreadable: the default
+  }
+  return placeWindow(saved, screen.getAllDisplays().map((d) => d.workArea))
+}
+
+const BOUNDS_SAVE_DELAY_MS = 500
+
+/** Saves the window's restored size and place, and whether it is maximized: after moves and resizes settle, and on close. */
+function rememberWindowBounds(win: BrowserWindow): void {
+  if (!realUseOnly()) return
+  let timer: NodeJS.Timeout | undefined
+  const save = () => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    if (win.isDestroyed()) return
+    try {
+      // The restored bounds, so that a maximized or minimized window does not save its full-screen size.
+      const b = win.getNormalBounds()
+      const tmp = `${boundsFile()}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() }))
+      fs.renameSync(tmp, boundsFile())
+    } catch {
+      // the window just opens at the default next time
+    }
+  }
+  const later = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(save, BOUNDS_SAVE_DELAY_MS)
+  }
+  win.on('resize', later)
+  win.on('move', later)
+  win.on('maximize', later)
+  win.on('unmaximize', later)
+  win.on('close', save)
+  win.on('closed', () => timer && clearTimeout(timer))
+}
+
+/**
+ * The page's process or the window can fail while the server is fine: offer to reload it (or, if it keeps failing,
+ * to restart GameGrid). A hang gets a few seconds to clear by itself first.
+ */
+const HANG_GRACE_MS = 10_000
+const CRASH_WINDOW_MS = 120_000
+function watchWindowHealth(win: BrowserWindow): void {
+  let crashes: number[] = []
+  let asking = false
+  win.webContents.on('render-process-gone', (_e, details) => {
+    noteInServerLog(`[main] window process gone: ${details.reason} (exit code ${details.exitCode})`)
+    if (details.reason === 'clean-exit' || details.reason === 'killed' || quittingNow() || !realUseOnly() || win.isDestroyed() || asking) return
+    const now = Date.now()
+    crashes = [...crashes.filter((t) => now - t < CRASH_WINDOW_MS), now]
+    const repeated = crashes.length >= 3
+    asking = true
+    void dialog
+      .showMessageBox(win, {
+        type: 'error',
+        title: 'GameGrid window stopped',
+        message: 'The GameGrid window stopped working.',
+        detail: repeated ? 'It has stopped several times in a row. Restart GameGrid to start fresh.' : 'Your files and data are safe. Reload to carry on.',
+        buttons: repeated ? ['Restart GameGrid', 'Quit'] : ['Reload', 'Restart GameGrid', 'Quit'],
+        defaultId: 0,
+        cancelId: repeated ? 1 : 2,
+      })
+      .then((r) => {
+        const choice = repeated ? ['restart', 'quit'][r.response] : ['reload', 'restart', 'quit'][r.response]
+        if (choice === 'reload' && !win.isDestroyed()) win.webContents.reload()
+        else if (choice === 'restart') restartApp()
+        else app.quit()
+      })
+      .finally(() => {
+        asking = false
+      })
+  })
+  let hangTimer: NodeJS.Timeout | undefined
+  let hangBox: AbortController | undefined
+  win.on('unresponsive', () => {
+    noteInServerLog('[main] window is not responding')
+    if (!realUseOnly() || hangTimer) return
+    hangTimer = setTimeout(() => {
+      hangTimer = undefined
+      if (win.isDestroyed() || quittingNow() || asking) return
+      asking = true
+      hangBox = new AbortController()
+      void dialog
+        .showMessageBox(win, {
+          type: 'warning',
+          title: 'GameGrid is not responding',
+          message: 'The GameGrid window is not responding.',
+          detail: 'Wait to see if it recovers, or reload it. Unsaved changes in the window may be lost if you reload.',
+          buttons: ['Wait', 'Reload', 'Quit'],
+          defaultId: 0,
+          cancelId: 0,
+          signal: hangBox.signal,
+        })
+        .then((r) => {
+          if (r.response === 1 && !win.isDestroyed()) win.webContents.reload()
+          else if (r.response === 2) app.quit()
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          asking = false
+          hangBox = undefined
+        })
+    }, HANG_GRACE_MS)
+  })
+  win.on('responsive', () => {
+    if (hangTimer) clearTimeout(hangTimer)
+    hangTimer = undefined
+    // It recovered while the box was up: the box is not needed.
+    hangBox?.abort()
+  })
+  win.on('closed', () => {
+    if (hangTimer) clearTimeout(hangTimer)
+    hangBox?.abort()
+  })
+}
+
+/** True once the app is quitting: set by the quit handlers below, so recovery prompts never get in the way of a quit. */
+let quitFlag = false
+const quittingNow = (): boolean => quitFlag
+
+/** Starts a fresh GameGrid and leaves this one. Only used after the server is gone or the window keeps failing. */
+function restartApp(): void {
+  quitFlag = true
+  // The second instance must not be refused by the first one's lock: exit right after relaunch is scheduled.
+  app.relaunch()
+  void (async () => {
+    const running = server
+    if (running) await stopServer(running, serverExited).catch(() => undefined)
+    app.exit(0)
+  })()
+}
+
+/**
+ * The server ended while the app was open and nobody asked it to (quitting is handled by will-quit and shutdown.ts, and
+ * never gets here): the pages can no longer load anything. Say so and offer a restart, which starts a new server.
+ */
+let recoveringServer = false
+async function recoverFromServerExit(code: number): Promise<void> {
+  if (recoveringServer || quittingNow()) return
+  recoveringServer = true
+  noteInServerLog(`[main] server stopped while the app was open (exit code ${code})`)
+  if (!realUseOnly()) return
+  const win = appWindow && !appWindow.isDestroyed() ? appWindow : undefined
+  const options: Electron.MessageBoxOptions = {
+    type: 'error',
+    title: 'GameGrid stopped',
+    message: 'GameGrid\u2019s local server stopped unexpectedly.',
+    detail: `Your files and data are safe on your computer. Restart GameGrid to carry on. The log has the reason: ${serverLogFile()}`,
+    buttons: ['Restart GameGrid', 'Quit'],
+    defaultId: 0,
+    cancelId: 1,
+  }
+  const r = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+  if (quittingNow()) return
+  if (r.response === 0) restartApp()
+  else {
+    quitFlag = true
+    app.exit(0)
+  }
+}
+
 function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void } {
   const testArea = testDisplayArea()
+  const placement = testArea ? placeWindow(null, []) : loadWindowPlacement()
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    ...(testArea ? { x: testArea.x, y: testArea.y } : {}),
+    width: placement.width,
+    height: placement.height,
+    ...(testArea ? { x: testArea.x, y: testArea.y } : placement.x !== undefined && placement.y !== undefined ? { x: placement.x, y: placement.y } : {}),
     show: false,
     backgroundColor: splashBg(),
-    minWidth: 768,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
     title: 'GameGrid',
     icon: APP_ICON,
     webPreferences: {
@@ -618,6 +847,9 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
     },
   })
   if (app.isPackaged) addWindowKeys(win)
+  if (placement.maximized && !testArea) win.maximize()
+  rememberWindowBounds(win)
+  watchWindowHealth(win)
   appWindow = win
   win.webContents.on('input-event', (_event, e) => input.saw(e.type))
   // A Send click's arm does not outlive the page it was made on, or the window.
@@ -692,7 +924,8 @@ if (!app.requestSingleInstanceLock()) {
   // Open with the OS default app / show in folder. The page passes a file id only; this process
   // fetches the real path with its per-launch token, so no page ever sees or chooses a path.
   const shellAction = async (event: Electron.IpcMainInvokeEvent, fileId: unknown, purpose: 'open' | 'reveal') => {
-    if (!isAppMainFrame(event)) return { ok: false, reason: 'not-allowed' }
+    const senderWindow = isAppMainFrame(event)
+    if (!senderWindow) return { ok: false, reason: 'not-allowed' }
     if (typeof fileId !== 'string' && typeof fileId !== 'number') return { ok: false, reason: 'bad-id' }
     let p: string
     try {
@@ -719,6 +952,8 @@ if (!app.requestSingleInstanceLock()) {
       shell.showItemInFolder(p)
       return { ok: true }
     }
+    // Scene files of some modelling tools can carry scripts that their own app may run: ask once per folder.
+    if (isScriptCapable(p) && !(await confirmScriptCapableOpen(senderWindow, p))) return { ok: false, reason: 'cancelled' }
     const err = await shell.openPath(p)
     return err ? { ok: false, reason: 'no-app' } : { ok: true }
   }
@@ -790,6 +1025,7 @@ if (!app.requestSingleInstanceLock()) {
   let quitRequested = false
   app.on('before-quit', () => {
     quitRequested = true
+    quitFlag = true
   })
   app.on('will-quit', (event) => {
     if (readyToQuit) return
@@ -843,7 +1079,11 @@ if (!app.requestSingleInstanceLock()) {
       setSplashStatus(splashWindow, 'Loading workspace\u2026')
       loadAppWindow(prepared, base, initialRoute)
       void serverExited.then((code) => {
-        if (appWindowRevealed || smokeOut || quitRequested) return
+        if (smokeOut || quitRequested || quitting) return
+        if (appWindowRevealed) {
+          void recoverFromServerExit(code)
+          return
+        }
         cancelSplashShow()
         if (appWindow && !appWindow.isDestroyed()) {
           appWindow.destroy()
