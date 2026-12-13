@@ -10,6 +10,7 @@ import type { Payload } from 'payload'
 
 import { projectMovesSettled } from '../audits/projectMove'
 import { markRunsStale } from '../audits/run'
+import { browserInvalidate } from '../components/app/browserActions'
 import { rowReader } from '../lib/pagedRows'
 import { stopFolderSource } from '../runtime'
 import { resetSharedFileAccess } from '../runtime/shared'
@@ -145,6 +146,9 @@ export async function removeFolderSource(payload: Payload, sourceId: number): Pr
       await db.run(sql`DELETE FROM tag_overrides WHERE target_key IN (${keysSql})`)
       await db.run(sql`DELETE FROM audit_waivers WHERE file_id IN (${strsSql})`)
 
+      // An admin edit lock (payload_locked_documents_rels) holds a foreign key to the file it locks.
+      await db.run(sql`DELETE FROM payload_locked_documents_rels WHERE files_id IN (${idsSql})`)
+
       // Finally remove the file rows themselves.
       await db.run(sql`DELETE FROM files WHERE id IN (${idsSql})`)
     }
@@ -159,11 +163,15 @@ export async function removeFolderSource(payload: Payload, sourceId: number): Pr
       await db.run(sql`DELETE FROM git_repos WHERE id IN (${chunkRepos})`)
     }
 
-    // Delete the folder-sources document itself inside the same transaction.
+    // Delete the folder-sources document itself inside the same transaction (after dropping any admin edit
+    // lock on it: payload_locked_documents_rels.folder_sources_id is a foreign key).
+    await db.run(sql`DELETE FROM payload_locked_documents_rels WHERE folder_sources_id = ${sourceId}`)
     await payload.delete({ collection: 'folder-sources', id: sourceId, req, overrideAccess: true })
   })
 
   await resetSharedFileAccess()
+  // The file browser's cached row list still holds the removed files.
+  await browserInvalidate()
   if (projectId) await markRunsStale(payload, projectId).catch(() => undefined)
 
   return {

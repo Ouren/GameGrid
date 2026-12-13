@@ -51,12 +51,12 @@ type LoadedFile = AuditFile & { fp: string }
 
 async function loadFiles(payload: Payload, sourceIds: string[], signal: AbortSignal): Promise<LoadedFile[]> {
   if (!sourceIds.length) return []
-  type Row = { id: number; source_id: string; rel_path: string; class: string; size: number; mtime_ms: number; checksum: string | null }
+  type Row = { id: number; source_id: string; rel_path: string; class: string; asset_type: string; size: number; mtime_ms: number; checksum: string | null }
   const wanted = sql.join(sourceIds.map((s) => sql`${s}`), sql`, `)
   const pages = pagedRows<Row>(
     payload,
     (after, limit) =>
-      sql`SELECT id, source_id, rel_path, class, size, mtime_ms, checksum FROM files WHERE id > ${after} AND +source_id IN (${wanted}) AND +status = 'present' ORDER BY id LIMIT ${limit}`,
+      sql`SELECT id, source_id, rel_path, class, asset_type, size, mtime_ms, checksum FROM files WHERE id > ${after} AND +source_id IN (${wanted}) AND +status = 'present' ORDER BY id LIMIT ${limit}`,
     signal,
   )
   const out: LoadedFile[] = []
@@ -67,6 +67,7 @@ async function loadFiles(payload: Payload, sourceIds: string[], signal: AbortSig
         sourceId: r.source_id,
         relPath: r.rel_path,
         class: r.class,
+        assetType: r.asset_type,
         size: r.size,
         mtimeMs: r.mtime_ms,
         checksum: r.checksum,

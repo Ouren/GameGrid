@@ -110,8 +110,8 @@ export interface FileReview {
 }
 
 /**
- * Review status of many files at once: each file takes the status of the NEWEST version (highest
- * id) that includes it. Files in no version are absent from the Map. Keyed by String(fileId).
+ * Review status of many files at once: each file takes the status of the NEWEST version that includes
+ * it (latest `createdAt`; ties go to the higher version number, then the higher id). Files in no version are absent from the Map. Keyed by String(fileId).
  * Queries per call: one per chunk of 400 files, however many versions there are.
  */
 export async function reviewStatusForFiles(payload: Payload, fileIds: readonly (string | number)[]): Promise<Map<string, FileReview>> {
