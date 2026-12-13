@@ -143,9 +143,12 @@ const plain = (bytesPerPixel: number): PixelLayout => ({ blockW: 1, blockH: 1, b
 const block4 = (blockBytes: number): PixelLayout => ({ blockW: 4, blockH: 4, blockBytes })
 const RGBA8 = plain(4)
 
-/** Bits of each channel token (`R8`, `G16`, `A2`, ...) in the first run of them, or null when there is none. */
+/**
+ * Bits of an explicit channel-list prefix (`R8G8B8A8_UNORM`, `B5G6R5`, `A32B32G32R32F`), anchored at
+ * the start so unrelated names like `KTX2` or `BGRA8` never match a trailing letter+digit pair.
+ */
 function channelBits(name: string): number | null {
-  const run = /(?:[RGBAXLUVDS]\d+)+/.exec(name)
+  const run = /^(?:[RGBAXLUVDS]\d+)+(?=$|_|[FUSIN](?!\d))/.exec(name)
   if (!run) return null
   let bits = 0
   for (const m of run[0].matchAll(/[A-Z](\d+)/g)) bits += Number(m[1])
@@ -154,24 +157,36 @@ function channelBits(name: string): number | null {
 
 /**
  * Layout of a named pixel format: UE `PF_*`, DXGI and short names (`DXT5`, `BC7_UNORM`, `RGBA16F`,
- * `R8G8B8A8_UNORM`). Undefined when the name says nothing about the storage (`PNG`, `none`, `PF_Unknown`).
+ * `BGRA8`, `RGB10A2`, `R8G8B8A8_UNORM`). Undefined when the name says nothing about the storage (`PNG`,
+ * `KTX2`, `none`, `PF_Unknown`).
  */
 function formatLayout(raw: string): PixelLayout | undefined {
   const name = raw.trim().toUpperCase().replace(/^DXGI_FORMAT_/, '').replace(/^PF_/, '')
   const astc = /^ASTC_(\d+)X(\d+)/.exec(name)
-  if (astc) return { blockW: Number(astc[1]), blockH: Number(astc[2]), blockBytes: 16 }
+  if (astc) {
+    const blockW = Number(astc[1])
+    const blockH = Number(astc[2])
+    return blockW > 0 && blockH > 0 ? { blockW, blockH, blockBytes: 16 } : undefined
+  }
   if (/^(DXT[2-5]|BC[23567]|ETC2_RGBA|ETC2_RG11|EAC_RG11)/.test(name)) return block4(16)
   if (/^(DXT1|BC[14]|ETC1|ETC2_RGB|ETC2_R11|EAC_R11)/.test(name)) return block4(8)
   // UE's float formats have no channel digits: FloatRGBA is RGBA16F, FloatRGB is R11G11B10.
-  if (/^FLOAT_?RGBA/.test(name)) return plain(8)
-  if (/^FLOAT_?RGB/.test(name)) return plain(4)
-  // Compact names: RGBA16F, RG8, R32_FLOAT. A three-channel format is padded to four on a GPU.
-  const compact = /^(RGBA|RGB|RG|R)(\d+)(?!\d)(?![A-Z]\d)/.exec(name)
+  if (/^FLOAT_?RGBA(?=$|_)/.test(name)) return plain(8)
+  if (/^FLOAT_?RGB(?=$|_)/.test(name)) return plain(4)
+  // Strip an optional UE `Float` prefix (e.g. `PF_FloatR11G11B10`) before matching explicit channels.
+  const chanName = name.replace(/^FLOAT_?/, '')
+  if (/^(RGB|BGR)10A2(?=$|_|[FUSIN](?!\d))/.test(chanName)) return plain(4)
+  // Compact uniform-width names: RGBA16F, BGRA8, BGRX8, RG8, R32_FLOAT, A8. Three-channel formats pad to four on a GPU.
+  const compact = /^(RGBA|BGRA|BGRX|ARGB|ABGR|RGBX|RGB|BGR|RG|R|G|A|L)(\d+)(?=$|_|[FUSIN](?!\d))/.exec(chanName)
   if (compact) {
-    const channels = compact[1] === 'RGB' ? 4 : compact[1]!.length
-    return plain((channels * Number(compact[2])) / 8)
+    const bitsPerChannel = Number(compact[2])
+    if (bitsPerChannel > 0) {
+      const ch = compact[1]!
+      const channels = ch === 'RGB' || ch === 'BGR' ? 4 : ch.length
+      return plain((channels * bitsPerChannel) / 8)
+    }
   }
-  const bits = channelBits(name)
+  const bits = channelBits(chanName)
   if (bits !== null) return plain(bits / 8)
   if (name.includes('GRAY')) return plain(1)
   return undefined

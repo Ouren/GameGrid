@@ -383,13 +383,22 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
       // DXGI names. "B8G8R8A8" is 4 B/px; the old substring match took it for a one-byte format.
       expect(estimateVramBytes(16, 16, { compression: 'B8G8R8A8_UNORM', mipmaps: false })).toBe(1024)
       expect(estimateVramBytes(16, 16, { compression: 'DXGI_FORMAT_R8G8B8A8_UNORM_SRGB', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'BGRA8', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'BGRX8', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'RGB10A2', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'BGR10A2', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'B5G6R5', mipmaps: false })).toBe(512)
+      expect(estimateVramBytes(16, 16, { compression: 'B5G5R5A1', mipmaps: false })).toBe(512)
+      expect(estimateVramBytes(16, 16, { compression: 'A8', mipmaps: false })).toBe(256)
       expect(estimateVramBytes(16, 16, { compression: 'R8_UNORM', mipmaps: false })).toBe(256)
       expect(estimateVramBytes(16, 16, { compression: 'R5G6B5_UNORM', mipmaps: false })).toBe(512)
       expect(estimateVramBytes(16, 16, { compression: 'BC1 (DXT1)', mipmaps: false })).toBe(128)
       expect(estimateVramBytes(16, 16, { compression: 'BC4_UNORM', mipmaps: false })).toBe(128)
       expect(estimateVramBytes(16, 16, { compression: 'BC6H_UF16', mipmaps: false })).toBe(256)
-      // Labels that say nothing about storage (file formats) stay RGBA8.
-      for (const label of ['png', 'jpeg', 'none', 'rle', 'PF_Unknown', 'TC_Nothing']) expect(estimateVramBytes(16, 16, { compression: label, mipmaps: false }), label).toBe(1024)
+      // Malformed zero-dimension ASTC and container/unknown labels fall back to RGBA8 (never Infinity or partial-suffix matches).
+      for (const label of ['png', 'jpeg', 'KTX2', 'none', 'rle', 'PF_Unknown', 'TC_Nothing', 'ASTC_0x0', 'PF_ASTC_4x0']) {
+        expect(estimateVramBytes(16, 16, { compression: label, mipmaps: false }), label).toBe(1024)
+      }
       expect(estimateVramBytes(0, 16)).toBeUndefined()
       expect(estimateVramBytes(undefined, 16)).toBeUndefined()
     })
