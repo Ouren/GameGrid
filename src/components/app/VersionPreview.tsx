@@ -2,7 +2,7 @@
 
 import { Button, Group, Stack, Text } from '@mantine/core'
 import Link from 'next/link'
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { BudgetEvaluation } from '@/model/budgets'
 import type { SpecDelta } from '@/model/fileSpecs'
@@ -44,6 +44,101 @@ export interface VersionPreviewProps {
   onActiveFileChange?: (item: VersionPreviewItem) => void
 }
 
+interface StageRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** The rendered picture of a viewer: video, canvas (3D, sprites) or image. Never its controls bar. */
+const MEDIA_SELECTOR = 'video, canvas, img'
+
+/** The largest visible rendered media element inside `host`, ignoring the overlay stage itself. */
+function findMediaStage(host: HTMLElement): HTMLElement | null {
+  let best: HTMLElement | null = null
+  let bestArea = -1
+  for (const el of Array.from(host.querySelectorAll<HTMLElement>(MEDIA_SELECTOR))) {
+    if (el.closest('[data-testid="annotation-stage"]')) continue
+    const r = el.getBoundingClientRect()
+    const area = r.width * r.height
+    if (area > bestArea) {
+      best = el
+      bestArea = area
+    }
+  }
+  return best
+}
+
+const sameRect = (a: StageRect | null, b: StageRect | null) =>
+  a === b || (a !== null && b !== null && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height)
+
+/**
+ * Pins `children` (the draw-over layer) exactly over the rendered media element, so it never covers
+ * the scrubber, `ViewerBar`, or any toolbar below it, even while drawing. Renders nothing until a
+ * media element exists (e.g. audio has no picture to draw on).
+ */
+function MediaStageOverlay({ hostRef, children }: { hostRef: React.RefObject<HTMLDivElement | null>; children: React.ReactNode }) {
+  const [rect, setRect] = useState<StageRect | null>(null)
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    let observed: HTMLElement | null = null
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measure()) : null
+    function measure() {
+      const media = findMediaStage(host!)
+      if (media !== observed) {
+        if (observed) ro?.unobserve(observed)
+        observed = media
+        if (media) ro?.observe(media)
+      }
+      let next: StageRect | null = null
+      if (media) {
+        const h = host!.getBoundingClientRect()
+        const m = media.getBoundingClientRect()
+        next = {
+          left: Math.round((m.left - h.left) * 100) / 100,
+          top: Math.round((m.top - h.top) * 100) / 100,
+          width: Math.round(m.width * 100) / 100,
+          height: Math.round(m.height * 100) / 100,
+        }
+      }
+      setRect((prev) => (sameRect(prev, next) ? prev : next))
+    }
+    measure()
+    ro?.observe(host)
+    // Viewers load lazily and swap their media element: re-measure on structural / sizing changes.
+    const mo = new MutationObserver(measure)
+    mo.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'width', 'height', 'src'] })
+    window.addEventListener('resize', measure)
+    return () => {
+      ro?.disconnect()
+      mo.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [hostRef])
+
+  if (!rect) return null
+  return (
+    <div
+      data-testid="annotation-stage"
+      style={{
+        position: 'absolute',
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        overflow: 'hidden',
+        pointerEvents: 'none',
+        zIndex: 4,
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
 const isPreviewable = (item: VersionPreviewItem) =>
   !item.isCode && item.status === 'present' && item.source !== null && item.source.kind !== 'none'
 
@@ -63,6 +158,7 @@ export function VersionPreview({
   const defaultId = useMemo(() => (items.find(isPreviewable) ?? items[0])?.id ?? null, [items])
   const [selectedId, setSelectedId] = useState<number | null>(defaultId)
   const [comparing, setComparing] = useState(false)
+  const singleRef = useRef<HTMLDivElement>(null)
 
   const active = items.length > 0 ? (items.find((i) => i.id === selectedId) ?? items[0]!) : null
   const activeId = active?.id ?? null
@@ -181,9 +277,9 @@ export function VersionPreview({
           />
         </div>
       ) : active.source && active.source.kind !== 'none' ? (
-        <div data-testid="version-preview-single" style={{ position: 'relative' }}>
+        <div ref={singleRef} data-testid="version-preview-single" style={{ position: 'relative' }}>
           <PreviewWithPrefs key={active.id} source={active.source} sync={sync} />
-          {overlay}
+          {overlay ? <MediaStageOverlay hostRef={singleRef}>{overlay}</MediaStageOverlay> : null}
         </div>
       ) : (
         <Text size="sm" data-testid="version-preview-unavailable">

@@ -15,8 +15,8 @@ Owner session: 2D Files. Status: plan, no code yet. Runbook steps: **5** (metada
 | WebP (incl. animated) | exifr + sharp metadata | sharp | full | sharp reports `pages` for animated WebP. |
 | GIF | sharp metadata | sharp (first frame) | full | Animated GIF counts as `animated`. |
 | TGA | own header parser | own decoder, then sharp | full | sharp/libvips can't read TGA. Needs a small decoder written in-house. |
-| PSD | own header parser; ag-psd for the composite | embedded composite, else placeholder | size, layer count, alpha | Read the flattened composite only. No layer rendering in v1. |
-| KTX2 | ktx-parse (header) | placeholder icon | size, mip count, format, array/cube | No transcoding in v1 (the Basis transcoder is a large WASM blob). |
+| PSD | none yet (classified by extension only). Planned: own header parser, optionally `ag-psd` (not installed) for the composite | placeholder icon | none yet. Planned: size, layer count, alpha | Not implemented. `ag-psd` is a candidate dependency, not in `package.json`. Plan: flattened composite only, no layer rendering. |
+| KTX2 | none yet (classified by extension only). Planned: header read, optionally `ktx-parse` (not installed) | placeholder icon | none yet. Planned: size, mip count, format, array/cube | Not implemented. `ktx-parse` is a candidate dependency, not in `package.json`. Plan: no transcoding (the Basis transcoder is a large WASM blob). |
 | DDS | own header parser | placeholder icon | size, mip count, format (DXT/BC) | Header only. |
 
 ### Out of v1
@@ -103,8 +103,8 @@ type FrameRef =
 | libvips (prebuilt `@img/sharp-libvips-*`) | LGPL-3.0-or-later for the prebuilt bundle (libvips itself LGPL-2.1-or-later; the bundled libraries are mostly permissive) | native decoder | **Flag.** LGPL loaded as a separate shared library is compatible with an MIT app. Packaging must keep it as a separate file the user can replace (not statically linked, unpacked from the asar archive) and ship its license notices. Check the exact licenses in the installed package's `THIRD-PARTY-NOTICES` during step 5. |
 | exifr | MIT | EXIF/XMP/ICC | OK |
 | jimp | MIT | fallback thumbnailer | OK |
-| ag-psd | MIT | PSD composite and layer count | check the license at install |
-| ktx-parse | MIT | KTX2 header | check the license at install |
+| ag-psd | MIT | PSD composite and layer count | **Not installed** (not in `package.json`); planned only. Check the license if adopted. |
+| ktx-parse | MIT | KTX2 header | **Not installed** (not in `package.json`); planned only. Check the license if adopted. |
 | PixiJS | MIT | sprite preview (step 7) | OK |
 | TGA decoder | in-house | TGA decode (uncompressed + RLE, ~150 lines) | rather than depend on an unmaintained package |
 | DDS header parser | in-house | header parse (<100 lines) | |
