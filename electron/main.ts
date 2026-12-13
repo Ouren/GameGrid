@@ -847,7 +847,6 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
     },
   })
   if (app.isPackaged) addWindowKeys(win)
-  if (placement.maximized && !testArea) win.maximize()
   rememberWindowBounds(win)
   watchWindowHealth(win)
   appWindow = win
@@ -881,7 +880,11 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
     win.webContents.setBackgroundThrottling(true)
     cancelSplashShow()
     if (testArea) win.showInactive()
-    else win.show()
+    else {
+      // maximize() shows the window too, so it waits for the reveal: a blank maximized window must not appear early.
+      if (placement.maximized) win.maximize()
+      win.show()
+    }
     if (splashWindow && !splashWindow.isDestroyed()) {
       splashWindow.close()
     }

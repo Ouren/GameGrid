@@ -25,6 +25,13 @@ describe('Wave 2F: Half-screen snapping (768px) & app-wide table density', () =>
     expect(block).toContain('minHeight: MIN_HEIGHT,')
     expect(block).not.toContain('minWidth: 1024')
     expect(main).toContain('win.getNormalBounds()')
+    // maximize() shows a hidden window: it happens in reveal(), before win.show(), never while the window is still hidden.
+    const revealAt = main.indexOf('const reveal = () => {', start)
+    expect(revealAt).toBeGreaterThan(-1)
+    expect(main.slice(start, revealAt)).not.toContain('.maximize()')
+    const reveal = main.slice(revealAt, main.indexOf("win.once('ready-to-show'", revealAt))
+    expect(reveal).toContain('if (placement.maximized) win.maximize()')
+    expect(reveal.indexOf('win.maximize()')).toBeLessThan(reveal.indexOf('win.show()'))
     const bounds = read('src/desktop/windowBounds.ts')
     expect(bounds).toContain('export const DEFAULT_WIDTH = 1280')
     expect(bounds).toContain('export const DEFAULT_HEIGHT = 800')

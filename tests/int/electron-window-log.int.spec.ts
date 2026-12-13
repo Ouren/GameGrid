@@ -5,8 +5,8 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { createRotatingLog, rotateIfLarge, rotateLog } from '@/storage/logRotate'
 import { DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, parseSavedBounds, placeWindow, type Rect } from '@/desktop/windowBounds'
+import { createRotatingLog, rotateIfLarge, rotateLog } from '@/storage/logRotate'
 
 let dir: string
 let log: string
