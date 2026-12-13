@@ -11,7 +11,7 @@ import type { Analyzer, FileDoc } from '@/analysis/types'
 import { EngineParseError } from '@/engine/errors'
 import { QUAKE_LIMITS, QUAKE_STORE_LIMITS } from '@/engine/quake'
 import { isCodeFile } from '@/lib/codeFiles'
-import type { FileAccess } from '@/storage/fileAccess'
+import { resolveRef, type FileAccess } from '@/storage/fileAccess'
 
 import { boxBrush, buildWad, concatBytes, directoryBytes, mapText, miptexHeader, packedMipOffsets, sampleWad, simpleMap, utf8, wadHeaderBytes, worldspawn } from '../helpers/fixturesQuake'
 
@@ -30,15 +30,20 @@ interface Open {
   cancelled: boolean
 }
 
-/** One file whose bytes come from `read`, so a huge file needs no huge buffer. */
-function fake(name: string, size: number, read: (start: number, end: number) => Uint8Array) {
+/**
+ * One file whose bytes come from `read`, so a huge file needs no huge buffer. `siblings` are the root-relative
+ * paths the index knows: only these answer resolveSiblings (the lookup of references; never a read).
+ */
+function fake(name: string, size: number, read: (start: number, end: number) => Uint8Array, siblings: readonly string[] = []) {
   const opens: Open[] = []
   const wholeReads: { id: unknown; max: number | undefined }[] = []
+  const lookups: string[][] = []
   const others: string[] = []
   const refuse = (what: string) => async (): Promise<never> => {
     others.push(what)
     throw new Error(`${what} must not be used`)
   }
+  const relPath = `maps/${name}`
   const access: FileAccess = {
     async openRead(id, range) {
       if (!range) throw new Error('a read without a range')
@@ -72,15 +77,27 @@ function fake(name: string, size: number, read: (start: number, end: number) => 
     },
     get: refuse('get'),
     resolveSibling: refuse('resolveSibling'),
-    resolveSiblings: refuse('resolveSiblings'),
+    async resolveSiblings(_id, refs) {
+      lookups.push([...refs])
+      return refs.map((ref) => {
+        let rel: string
+        try {
+          rel = resolveRef(relPath, ref)
+        } catch {
+          return null
+        }
+        const at = siblings.indexOf(rel)
+        return at < 0 ? null : ({ id: 100 + at, relPath: rel } as unknown as FileDoc)
+      })
+    },
     osPath: refuse('osPath'),
     close: async () => undefined,
   }
-  const file = { id: 7, name, ext: name.slice(name.lastIndexOf('.') + 1), size, class: 'asset', status: 'present', relPath: `maps/${name}` } as unknown as FileDoc
-  return { access, file, opens, wholeReads, others }
+  const file = { id: 7, name, ext: name.slice(name.lastIndexOf('.') + 1), size, class: 'asset', status: 'present', relPath } as unknown as FileDoc
+  return { access, file, opens, wholeReads, lookups, others }
 }
 
-const fromBytes = (name: string, bytes: Uint8Array, size = bytes.length) => fake(name, size, (start, end) => bytes.slice(start, end + 1))
+const fromBytes = (name: string, bytes: Uint8Array, size = bytes.length, siblings: readonly string[] = []) => fake(name, size, (start, end) => bytes.slice(start, end + 1), siblings)
 
 async function analyze(analyzer: Analyzer, world: ReturnType<typeof fake>, signal?: AbortSignal) {
   const result = await analyzer.analyze({ file: world.file, access: world.access, signal })
@@ -106,7 +123,7 @@ describe('quake analyzers: what they accept', () => {
   const doc = (ext: string) => ({ ext, name: `a.${ext}` }) as unknown as FileDoc
 
   it('by extension, in any case', () => {
-    expect(quakeMapAnalyzer).toMatchObject({ id: 'quake-map', version: 3 })
+    expect(quakeMapAnalyzer).toMatchObject({ id: 'quake-map', version: 4 })
     expect(quakeWadAnalyzer).toMatchObject({ id: 'quake-wad', version: 2 })
     expect(quakeMapAnalyzer.accepts(doc('map'))).toBe(true)
     expect(quakeMapAnalyzer.accepts(doc('.MAP'))).toBe(true)
@@ -208,6 +225,64 @@ describe('quake-map analyzer', () => {
     expect(JSON.stringify(result)).not.toContain('SecretPerson')
     expect(result.metadata.wads).toEqual(['base.wad', 'other.wad'])
     expect([...world.opens, ...world.wholeReads].every((o) => o.id === 7)).toBe(true)
+    // Only the index is asked, and a reference never holds the path that was written in the map.
+    expect(world.lookups.flat().join('|')).not.toContain('SecretPerson')
+  })
+
+  const referenceMap = mapText([
+    worldspawn(
+      [boxBrush({ texture: 'e1u1/wall' }), boxBrush({ texture: 'sky1', min: [100, 0, 0], max: [164, 64, 64] }), boxBrush({ texture: 'clip', min: [200, 0, 0], max: [264, 64, 64] }), boxBrush({ texture: 'gone', min: [300, 0, 0], max: [364, 64, 64] })],
+      [['wad', 'base.wad;other.wad;missing.wad;../up/skipped.png']],
+    ),
+  ])
+
+  it('reports the WADs and loose textures found beside the map as references, nearest first, and opens nothing', async () => {
+    const world = fromBytes('level.map', utf8(referenceMap), undefined, [
+      'maps/wads/base.wad',
+      'base.wad', // farther: the map's own folder wins
+      'textures/other.wad',
+      'textures/e1u1/wall.png',
+      'maps/textures/e1u1/wall.png', // nearer
+      'maps/textures/e1u1/wall.jpg', // same folder, a later extension
+    ])
+    const result = await analyze(quakeMapAnalyzer, world)
+    expect(result.references).toEqual([
+      { kind: 'wad', targetPath: 'maps/wads/base.wad' },
+      { kind: 'wad', targetPath: 'textures/other.wad' },
+      { kind: 'texture', targetPath: 'maps/textures/e1u1/wall.png' },
+    ])
+    // Sky and tool surfaces are never pictures; a name that is not a plain .wad file name is never asked for.
+    const asked = world.lookups.flat().join('|')
+    expect(asked).toContain('missing.wad')
+    expect(asked).not.toMatch(/sky1|clip|skipped/)
+    expect(world.opens).toHaveLength(1)
+    expect(world.wholeReads).toEqual([{ id: 7, max: QUAKE_LIMITS.mapBytes }])
+  })
+
+  it('reports no reference for what is not in the folder source, and does not guess a path', async () => {
+    const result = await analyze(quakeMapAnalyzer, fromBytes('level.map', utf8(referenceMap)))
+    expect(result.references).toEqual([])
+  })
+
+  it('keeps the map result and leaves the stored references alone when the index cannot be asked', async () => {
+    const world = fromBytes('level.map', utf8(referenceMap))
+    world.access.resolveSiblings = async () => {
+      throw new Error('the index is down')
+    }
+    const result = await analyze(quakeMapAnalyzer, world)
+    expect(result.references).toBeUndefined()
+    expect(result.metadata).toMatchObject({ kind: 'quake-map', brushes: 4 })
+    expect(result.thumbnail!.byteLength).toBeGreaterThan(0)
+  })
+
+  it('does not swallow a cancel that comes during the lookup', async () => {
+    const world = fromBytes('level.map', utf8(referenceMap))
+    const ctrl = new AbortController()
+    world.access.resolveSiblings = async () => {
+      ctrl.abort()
+      throw new Error('stopped')
+    }
+    await expect(analyze(quakeMapAnalyzer, world, ctrl.signal)).rejects.toThrow()
   })
 
   it('stops after the sniff when cancelled during it, with the stream drained', async () => {

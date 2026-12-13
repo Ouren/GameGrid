@@ -153,6 +153,9 @@ export const gltfAnalyzer = {
   // 3: external buffer and texture reference emission.
   version: 3,
   exts: ['glb', 'gltf'] as const,
+  // The Godot `<model>.import` file beside the model names the clips (`rig.godotNames`), so a change to it
+  // re-analyzes the model.
+  companionExts: ['import'] as const,
 
   accepts(file: GltfFileDoc): boolean {
     const ext = (file.ext ?? '').toLowerCase().replace(/^\./, '')

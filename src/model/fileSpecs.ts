@@ -25,6 +25,10 @@ export interface FileSpecs {
   frames?: number
   hasAlpha?: boolean
   compression?: string
+  /** UE `Format` (`PF_*`): the stored GPU pixel format. */
+  pixelFormat?: string
+  /** UE `CompressionSettings` (`TC_*`): the author's compression choice, kept apart from the pixel format. */
+  compressionSettings?: string
   estimatedVramBytes?: number
   textureGroup?: string
   durationS?: number
@@ -129,29 +133,134 @@ export function deriveEngineSubtype(metaByAnalyzer: ReadonlyMap<string, Record<s
   return {}
 }
 
+/** The GPU storage of one pixel format: a block of `blockW` x `blockH` pixels takes `blockBytes`. */
+interface PixelLayout {
+  blockW: number
+  blockH: number
+  blockBytes: number
+}
+const plain = (bytesPerPixel: number): PixelLayout => ({ blockW: 1, blockH: 1, blockBytes: bytesPerPixel })
+const block4 = (blockBytes: number): PixelLayout => ({ blockW: 4, blockH: 4, blockBytes })
+const RGBA8 = plain(4)
+
+/** Bits of each channel token (`R8`, `G16`, `A2`, ...) in the first run of them, or null when there is none. */
+function channelBits(name: string): number | null {
+  const run = /(?:[RGBAXLUVDS]\d+)+/.exec(name)
+  if (!run) return null
+  let bits = 0
+  for (const m of run[0].matchAll(/[A-Z](\d+)/g)) bits += Number(m[1])
+  return bits > 0 ? bits : null
+}
+
 /**
- * Estimates GPU VRAM footprint (including standard 1.33x mipmap chain overhead) for 2D/texture
- * dimensions and compression format.
+ * Layout of a named pixel format: UE `PF_*`, DXGI and short names (`DXT5`, `BC7_UNORM`, `RGBA16F`,
+ * `R8G8B8A8_UNORM`). Undefined when the name says nothing about the storage (`PNG`, `none`, `PF_Unknown`).
  */
-export function estimateVramBytes(
-  width: number | undefined,
-  height: number | undefined,
-  opts: { compression?: string; frames?: number; depth?: number; mipmaps?: boolean } = {},
-): number | undefined {
-  if (!width || !height || width <= 0 || height <= 0) return undefined
-  const pixels = width * height * Math.max(1, opts.frames ?? 1) * Math.max(1, opts.depth ?? 1)
-  const fmt = (opts.compression ?? '').toUpperCase()
-  let bpp = 4 // RGBA8 default
-  if (fmt.includes('DXT1') || fmt.includes('BC1')) bpp = 0.5
-  else if (fmt.includes('DXT5') || fmt.includes('DXT3') || fmt.includes('BC3') || fmt.includes('BC5') || fmt.includes('BC7') || fmt.includes('BC6')) {
-    bpp = 1
-  } else if (fmt.includes('BC4')) {
-    bpp = 0.5
-  } else if (fmt.includes('R8') || fmt.includes('G8') || fmt.includes('GRAY')) {
-    bpp = 1
+function formatLayout(raw: string): PixelLayout | undefined {
+  const name = raw.trim().toUpperCase().replace(/^DXGI_FORMAT_/, '').replace(/^PF_/, '')
+  const astc = /^ASTC_(\d+)X(\d+)/.exec(name)
+  if (astc) return { blockW: Number(astc[1]), blockH: Number(astc[2]), blockBytes: 16 }
+  if (/^(DXT[2-5]|BC[23567]|ETC2_RGBA|ETC2_RG11|EAC_RG11)/.test(name)) return block4(16)
+  if (/^(DXT1|BC[14]|ETC1|ETC2_RGB|ETC2_R11|EAC_R11)/.test(name)) return block4(8)
+  // UE's float formats have no channel digits: FloatRGBA is RGBA16F, FloatRGB is R11G11B10.
+  if (/^FLOAT_?RGBA/.test(name)) return plain(8)
+  if (/^FLOAT_?RGB/.test(name)) return plain(4)
+  // Compact names: RGBA16F, RG8, R32_FLOAT. A three-channel format is padded to four on a GPU.
+  const compact = /^(RGBA|RGB|RG|R)(\d+)(?!\d)(?![A-Z]\d)/.exec(name)
+  if (compact) {
+    const channels = compact[1] === 'RGB' ? 4 : compact[1]!.length
+    return plain((channels * Number(compact[2])) / 8)
   }
-  const mipFactor = opts.mipmaps === false ? 1 : 4 / 3
-  return Math.round(pixels * bpp * mipFactor)
+  const bits = channelBits(name)
+  if (bits !== null) return plain(bits / 8)
+  if (name.includes('GRAY')) return plain(1)
+  return undefined
+}
+
+/**
+ * Layout UE gives a `TC_*` compression setting. `TC_Default` and `TC_Masks` choose BC1, or BC3 when the
+ * texture has an alpha channel. Undefined for a name this table does not know.
+ */
+function settingsLayout(raw: string, hasAlpha: boolean | undefined): PixelLayout | undefined {
+  const name = raw.trim().toUpperCase()
+  switch (name) {
+    case 'TC_DEFAULT':
+    case 'TC_MASKS':
+      return block4(hasAlpha === true ? 16 : 8)
+    case 'TC_NORMALMAP':
+    case 'TC_BC7':
+    case 'TC_HDR_COMPRESSED': // BC5, BC7 and BC6H are all 16 bytes per 4x4 block
+      return block4(16)
+    case 'TC_ALPHA': // BC4
+      return block4(8)
+    case 'TC_GRAYSCALE':
+    case 'TC_DISPLACEMENTMAP':
+    case 'TC_DISTANCEFIELDFONT': // G8
+      return plain(1)
+    case 'TC_HALFFLOAT': // R16F
+      return plain(2)
+    case 'TC_SINGLEFLOAT': // R32F
+      return plain(4)
+    case 'TC_HDR': // uncompressed RGBA16F
+      return plain(8)
+    case 'TC_VECTORDISPLACEMENTMAP':
+    case 'TC_EDITORICON':
+      return RGBA8
+    default:
+      return undefined
+  }
+}
+
+export interface VramOptions {
+  /** One label of unknown kind: a `TC_*` setting, a pixel format name, or an image analyzer's compression or format. */
+  compression?: string
+  /** UE `Format` (`PF_*`): the stored format, preferred over the compression setting. */
+  pixelFormat?: string
+  /** UE `CompressionSettings` (`TC_*`). */
+  compressionSettings?: string
+  /** Picks BC3 over BC1 for `TC_Default`. */
+  hasAlpha?: boolean
+  frames?: number
+  depth?: number
+  /** `false` or 1: no mip chain. A number: exactly that many levels. `true` or absent: a full chain (4/3 of the base level, 8/7 for a volume). */
+  mipmaps?: boolean | number
+  /** Six faces. */
+  cubemap?: boolean
+  /** `depth` is a volume's depth, which halves with each mip; otherwise it is a layer count. */
+  volume?: boolean
+}
+
+function layoutOf(o: VramOptions): PixelLayout {
+  for (const label of [o.pixelFormat, o.compressionSettings, o.compression]) {
+    if (!label) continue
+    const hit = /^\s*TC_/i.test(label) ? settingsLayout(label, o.hasAlpha) : formatLayout(label)
+    if (hit) return hit
+  }
+  return RGBA8
+}
+
+/**
+ * Estimates GPU VRAM (bytes, mip chain included) from dimensions and the storage format: UE `Format` (`PF_*`)
+ * first, then its `CompressionSettings` (`TC_*`), then any other format label; RGBA8 when none is known.
+ * Compressed formats are counted per whole block, float and HDR formats at their real width, a cube map
+ * as six faces and a volume with its depth halving per mip.
+ */
+export function estimateVramBytes(width: number | undefined, height: number | undefined, opts: VramOptions = {}): number | undefined {
+  if (!width || !height || width <= 0 || height <= 0) return undefined
+  const layout = layoutOf(opts)
+  const depth = Math.max(1, opts.depth ?? 1)
+  const layers = Math.max(1, opts.frames ?? 1) * (opts.cubemap ? 6 : 1) * (opts.volume ? 1 : depth)
+  const volumeDepth = opts.volume ? depth : 1
+  const level = (i: number): number =>
+    Math.ceil(Math.max(1, width >> i) / layout.blockW) * Math.ceil(Math.max(1, height >> i) / layout.blockH) * Math.max(1, volumeDepth >> i) * layout.blockBytes
+  const chain = Math.floor(Math.log2(Math.max(width, height, volumeDepth))) + 1
+  const wanted = opts.mipmaps === false ? 1 : typeof opts.mipmaps === 'number' ? Math.max(1, Math.min(Math.floor(opts.mipmaps), chain)) : undefined
+  if (wanted !== undefined) {
+    let total = 0
+    for (let i = 0; i < wanted; i++) total += level(i)
+    return Math.round(total * layers)
+  }
+  return Math.round(level(0) * (opts.volume ? 8 / 7 : 4 / 3) * layers)
 }
 
 export function formatBytesCompact(bytes: number): string {
@@ -216,10 +325,15 @@ export function extractFileSpecs(
     out.frames = num(img.frames)
     out.hasAlpha = bool(img.hasAlpha)
     out.compression = str(img.compression) ?? str(img.dxgiFormat) ?? str(img.format)
+    const mips = num(img.mipmaps)
     out.estimatedVramBytes = estimateVramBytes(out.width, out.height, {
+      // The DXGI format (when the header names one) is the stored layout; `compression` may only say "none".
+      pixelFormat: str(img.dxgiFormat),
       compression: out.compression,
       frames: out.frames,
       depth: out.depth,
+      ...(mips !== undefined && mips > 0 ? { mipmaps: mips } : {}),
+      cubemap: img.cubemap === true,
     })
     return out
   }
@@ -266,11 +380,19 @@ export function extractFileSpecs(
       out.width = num(arSpecs.width)
       out.height = num(arSpecs.height)
       out.depth = num(arSpecs.depth)
-      out.compression = str(arSpecs.compression)
+      out.compression = str(arSpecs.pixelFormat) ?? str(arSpecs.compressionSettings) ?? str(arSpecs.compression)
+      out.pixelFormat = str(arSpecs.pixelFormat)
+      out.compressionSettings = str(arSpecs.compressionSettings)
       out.hasAlpha = bool(arSpecs.hasAlpha)
       out.estimatedVramBytes = estimateVramBytes(out.width, out.height, {
-        compression: out.compression,
+        pixelFormat: out.pixelFormat,
+        compressionSettings: out.compressionSettings,
+        // Rows stored before `pixelFormat` and `compressionSettings` were split hold one `compression` label.
+        compression: str(arSpecs.compression),
+        hasAlpha: out.hasAlpha,
         depth: out.depth,
+        cubemap: cls === 'TextureCube',
+        volume: cls === 'VolumeTexture',
       })
       return out
     }
