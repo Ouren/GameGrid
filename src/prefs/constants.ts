@@ -68,7 +68,10 @@ export function cleanPaletteRecentList(raw: unknown): PaletteRecentEntry[] {
   return out
 }
 
-/** Keeps the valid lists of at most 20 projects (keys are positive whole numbers; of too many, the last ones stay). Never throws. */
+/**
+ * Keeps the valid lists of at most 20 projects (keys are positive whole numbers). JavaScript orders such keys by number, so of more than
+ * 20 projects the ones with the highest ids stay; a lower id's list is then not kept (a bound on size, not a recency order). Never throws.
+ */
 export function cleanPaletteRecents(raw: unknown): PaletteRecents {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const entries: [string, PaletteRecentEntry[]][] = []
