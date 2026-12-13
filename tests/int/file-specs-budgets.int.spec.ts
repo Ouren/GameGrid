@@ -430,7 +430,8 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
     expect(spills[0]!.estimatedPages).toBeGreaterThanOrEqual(2)
   })
 
-  it('wires Unreal v4 analyzer, .gamegrid/budgets.json, budgetsAudit, and staleExportsAudit end-to-end', async () => {
+  it('wires Unreal v5 analyzer, .gamegrid/budgets.json, budgetsAudit, and staleExportsAudit end-to-end', async () => {
+    expect(unrealAnalyzer.version).toBe(5)
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'gg-wave2a-'))
     const env = makeEnv()
     try {

@@ -91,7 +91,8 @@ export const unrealAnalyzer: Analyzer = {
   // 3: .umap header analysis (PersistentLevel actor breakdown + World Partition detection) and
   //    Uses / Used by dependency links for /Game/... and /<Plugin>/... imports & soft package refs.
   // 4: bounded AssetRegistryData specs (triangles, LODs, Nanite, Dimensions) and AssetImportData source-import provenance.
-  version: 4,
+  // 5: UE5 PersistentGuid skip for AssetRegistryDataOffset and separate pixelFormat (Format) vs compressionSettings (CompressionSettings).
+  version: 5,
   exts: ['uasset', 'umap'],
   projectScoped: 'unreal',
 
