@@ -15,6 +15,7 @@ import { LinkedFiles, StaleBadge } from '@/components/app/LinkedFiles'
 import { loadLinkedFiles } from '@/components/app/loadLinkedFiles'
 import { loadNamingView } from '@/components/app/loadNamingView'
 import { NamingSection } from '@/components/app/NamingSection'
+import { formatSize } from '@/components/app/format'
 import { OpenReveal } from '@/components/app/OpenReveal'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
@@ -22,6 +23,7 @@ import { TagEditor } from '@/components/app/TagEditor'
 import { TaskList } from '@/components/app/TaskList'
 import { FileTaskLink } from '@/components/app/TaskPicker'
 import { loadTaskData } from '@/components/app/serverHelpers'
+import { getRequestProfile } from '@/components/app/workspaceContext'
 import { PreviewWithPrefs } from '@/components/app/PreviewWithPrefs'
 import { QuakeLinks } from '@/components/preview/quake/QuakeLinks'
 import { QuakeLinksLoader } from '@/components/preview/quake/QuakeLinksLoader'
@@ -50,8 +52,6 @@ export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'File' }
 
-const formatSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`)
-
 export default async function FileDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: rawId } = await params
   if (!/^\d+$/.test(rawId)) notFound()
@@ -62,6 +62,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   if (!file) notFound()
 
   const tasks = await loadTaskData(payload, { fileId: id })
+  // The profile's chosen file-size units (KiB/MiB or kB/MB), same as the Files list.
+  const sizeUnits = (await getRequestProfile(payload).catch(() => null))?.prefs.units.fileSize ?? 'iec'
   const isCode = file.class === 'code'
 
   const [versions, tags, hiddenOverrides, metadata, { source, links }, uses, used, importOf] = await Promise.all([
@@ -138,7 +140,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
             </TableTr>
             <TableTr>
               <TableTh scope="row">Size</TableTh>
-              <TableTd>{formatSize(file.size)}</TableTd>
+              <TableTd>{formatSize(file.size, sizeUnits)}</TableTd>
             </TableTr>
             <TableTr>
               <TableTh scope="row">Status</TableTh>

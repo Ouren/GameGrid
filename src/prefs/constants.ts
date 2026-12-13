@@ -22,6 +22,64 @@ export const MAX_COLUMN_KEYS = 100
 export const MAX_COLUMN_KEY_LENGTH = 200
 export const MAX_COLUMNS_PER_KEY = 20
 
+/** Command palette Recent (`prefs.paletteRecents`): at most 5 entries for each of at most 20 projects, kept small so the profile stays well under its 64 KB limit. */
+export const PALETTE_RECENTS_PER_PROJECT = 5
+export const PALETTE_RECENTS_MAX_PROJECTS = 20
+export const PALETTE_RECENT_GROUPS = ['Files', 'Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones'] as const
+export type PaletteRecentGroup = (typeof PALETTE_RECENT_GROUPS)[number]
+/** One remembered palette entry. No description: for a file it names a folder, and a preference holds no paths. */
+export interface PaletteRecentEntry {
+  id: string
+  group: PaletteRecentGroup
+  label: string
+  href: string
+}
+/** Recent entries by project id (as text), newest first. */
+export type PaletteRecents = Record<string, PaletteRecentEntry[]>
+
+const PALETTE_ID_MAX = 40
+const PALETTE_LABEL_MAX = 80
+const PALETTE_HREF_MAX = 100
+
+/** An app-relative link: starts with one `/`, never `//` or `/\`, no control characters. */
+export function isSafePaletteHref(href: unknown): href is string {
+  if (typeof href !== 'string' || href.length > PALETTE_HREF_MAX || !href.startsWith('/') || href.startsWith('//')) return false
+  for (let i = 0; i < href.length; i++) {
+    const c = href.charCodeAt(i)
+    if (c <= 0x1f || c === 0x7f || c === 0x5c) return false // control characters and backslashes (`/\evil` is read as `//evil`)
+  }
+  return true
+}
+
+/** The valid entries of one project's list: at most 5, unique ids, safe links; a long label is cut. Never throws. */
+export function cleanPaletteRecentList(raw: unknown): PaletteRecentEntry[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: PaletteRecentEntry[] = []
+  for (const v of raw) {
+    if (!v || typeof v !== 'object') continue
+    const h = v as Record<string, unknown>
+    if (typeof h.id !== 'string' || h.id.length === 0 || h.id.length > PALETTE_ID_MAX || seen.has(h.id)) continue
+    if (typeof h.label !== 'string' || h.label.length === 0 || !(PALETTE_RECENT_GROUPS as readonly unknown[]).includes(h.group) || !isSafePaletteHref(h.href)) continue
+    seen.add(h.id)
+    out.push({ id: h.id, group: h.group as PaletteRecentGroup, label: h.label.slice(0, PALETTE_LABEL_MAX), href: h.href })
+    if (out.length >= PALETTE_RECENTS_PER_PROJECT) break
+  }
+  return out
+}
+
+/** Keeps the valid lists of at most 20 projects (keys are positive whole numbers; of too many, the last ones stay). Never throws. */
+export function cleanPaletteRecents(raw: unknown): PaletteRecents {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const entries: [string, PaletteRecentEntry[]][] = []
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[1-9]\d{0,9}$/.test(key)) continue
+    const list = cleanPaletteRecentList(value)
+    if (list.length) entries.push([key, list])
+  }
+  return Object.fromEntries(entries.slice(-PALETTE_RECENTS_MAX_PROJECTS))
+}
+
 export const DEFAULT_VIEWPORT: ViewportPrefs = {
   orbitSpeed: 1,
   panSpeed: 1,
@@ -71,6 +129,7 @@ export const DEFAULT_PREFS: Prefs = {
   highlights: [],
   audio: { volume: DEFAULT_AUDIO_VOLUME },
   viewport: DEFAULT_VIEWPORT,
+  paletteRecents: {},
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -106,7 +165,8 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     isObj(value.layout) &&
     Array.isArray(value.highlights) &&
     isObj(value.audio) &&
-    isObj(value.viewport)
+    isObj(value.viewport) &&
+    isObj(value.paletteRecents)
   ) {
     return value as Prefs
   }
@@ -140,6 +200,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     },
     highlights: Array.isArray(r.highlights) ? (r.highlights as Prefs['highlights']) : [],
     audio: mergeObj(DEFAULT_PREFS.audio, r.audio),
+    paletteRecents: cleanPaletteRecents(r.paletteRecents),
     viewport: {
       ...DEFAULT_VIEWPORT,
       ...(vpCand as Partial<ViewportPrefs>),

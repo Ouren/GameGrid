@@ -1,4 +1,4 @@
-'use client'
+﻿'use client'
 
 import '@mantine/spotlight/styles.css'
 
@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import { PALETTE_GROUP_ORDER, PALETTE_QUERY_MAX, STATIC_PALETTE_ROUTES, type PaletteGroup, type PaletteHit } from '@/model/palette'
+import { cleanPaletteRecentList, PALETTE_RECENTS_PER_PROJECT, type PaletteRecentEntry } from '@/prefs/constants'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import type { Prefs } from '@/prefs/schema'
 
@@ -20,7 +21,7 @@ const [paletteStore, paletteControls] = createSpotlight()
 
 /** Search requests wait this long after the last keystroke (none for an empty query). */
 export const PALETTE_DEBOUNCE_MS = 120
-const RECENT_MAX = 5
+const RECENT_MAX = PALETTE_RECENTS_PER_PROJECT
 const RECENT_GROUPS: ReadonlySet<PaletteGroup> = new Set(['Files', 'Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones'])
 // Kept here rather than imported from the prefs schema, so the palette chunk does not pull in zod.
 const THEMES = ['light', 'dark', 'system'] as const satisfies readonly Prefs['appearance']['theme'][]
@@ -29,8 +30,8 @@ const recentKey = (projectId: number) => `gg-palette-recent:${projectId}`
 
 const isSafeHref = (href: unknown): href is string => typeof href === 'string' && href.startsWith('/') && !href.startsWith('//') && href.length <= 2048
 
-/** The project's recently opened palette entries, newest first. Anything unreadable counts as none. */
-export function readRecentHits(projectId: number): PaletteHit[] {
+/** This browser session's list for the project (it keeps each entry's description). Anything unreadable counts as none. */
+function readSessionHits(projectId: number): PaletteHit[] {
   try {
     const raw = window.sessionStorage.getItem(recentKey(projectId))
     const list: unknown = raw ? JSON.parse(raw) : []
@@ -49,10 +50,30 @@ export function readRecentHits(projectId: number): PaletteHit[] {
   }
 }
 
+/**
+ * The project's recently opened palette entries, newest first. `saved` is the list kept in the profile's preferences, which is what
+ * survives a restart of the app (the server's port, and so the browser's session storage, changes with every launch); when it has
+ * none, this session's storage is read. Anything unreadable counts as none.
+ */
+export function readRecentHits(projectId: number, saved?: unknown): PaletteHit[] {
+  const session = readSessionHits(projectId)
+  const fromPrefs = cleanPaletteRecentList(saved)
+  if (!fromPrefs.length) return session
+  // The preferences keep no descriptions; this session's entries still have theirs.
+  return fromPrefs.map((h) => {
+    const description = session.find((s) => s.id === h.id)?.description
+    return description ? { ...h, description } : h
+  })
+}
+
+/** What the preferences keep of the entries: no descriptions (a file's names its folder, and a preference holds no paths). */
+export const toRecentEntries = (hits: readonly PaletteHit[]): PaletteRecentEntry[] =>
+  cleanPaletteRecentList(hits.map((h) => ({ id: h.id, group: h.group, label: h.label, href: h.href })))
+
 /** Puts an opened entry first in the project's recent list (best effort: storage may be full or blocked). */
-export function rememberRecentHit(projectId: number, hit: PaletteHit): PaletteHit[] {
+export function rememberRecentHit(projectId: number, hit: PaletteHit, saved?: unknown): PaletteHit[] {
   const entry: PaletteHit = { id: hit.id, group: hit.group, label: hit.label, href: hit.href, ...(hit.description ? { description: hit.description } : {}) }
-  const next = [entry, ...readRecentHits(projectId).filter((h) => h.id !== hit.id)].slice(0, RECENT_MAX)
+  const next = [entry, ...readRecentHits(projectId, saved).filter((h) => h.id !== hit.id)].slice(0, RECENT_MAX)
   try {
     window.sessionStorage.setItem(recentKey(projectId), JSON.stringify(next))
   } catch {
@@ -95,6 +116,11 @@ export function CommandPalette({
   const [scopeVersion, setScopeVersion] = useState(0)
   const reqSeq = useRef(0)
   const projectSeq = useRef(0)
+  // The saved Recent lists, read when the palette opens and when an entry is opened (not a reason to ask for the projects again).
+  const savedRecents = useRef(prefs.paletteRecents)
+  useEffect(() => {
+    savedRecents.current = prefs.paletteRecents
+  }, [prefs.paletteRecents])
 
   // Pause background indexing/jobs while the command palette dialog is open.
   useModalPause(open)
@@ -136,7 +162,7 @@ export function CommandPalette({
       (d) => {
         if (seq !== projectSeq.current) return
         setProjects(d)
-        setRecent(readRecentHits(d.current))
+        setRecent(readRecentHits(d.current, savedRecents.current?.[String(d.current)]))
       },
       () => {},
     )
@@ -179,7 +205,12 @@ export function CommandPalette({
       router.push(href)
     }
     const openHit = (hit: PaletteHit) => {
-      if (projects && RECENT_GROUPS.has(hit.group)) setRecent(rememberRecentHit(projects.current, hit))
+      if (projects && RECENT_GROUPS.has(hit.group)) {
+        const key = String(projects.current)
+        const next = rememberRecentHit(projects.current, hit, prefs.paletteRecents?.[key])
+        setRecent(next)
+        set('paletteRecents', { [key]: toRecentEntries(next) })
+      }
       go(hit.href)
     }
     const toItem = (hit: PaletteHit, idPrefix = ''): PaletteItem => ({ id: idPrefix + hit.id, label: hit.label, description: hit.description, keywords: hit.keywords, run: () => openHit(hit) })
@@ -246,7 +277,7 @@ export function CommandPalette({
       STATIC_PALETTE_ROUTES.filter((r) => matches(r.label, r.description, r.keywords)).map((r) => ({ ...toItem(r), run: () => go(r.href) })),
     )
     return PALETTE_GROUP_ORDER.filter((g) => byGroup.has(g)).map((g) => ({ group: g, items: byGroup.get(g)! }))
-  }, [hits, query, recent, projects, prefs.appearance.theme, prefs.density, switching, set, syncCurrentProject, router, onOpenChange])
+  }, [hits, query, recent, projects, prefs.appearance.theme, prefs.density, prefs.paletteRecents, switching, set, syncCurrentProject, router, onOpenChange])
 
   return (
     <Spotlight.Root
