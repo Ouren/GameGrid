@@ -17,6 +17,7 @@ import { loadClipFile } from './loadClipFiles'
 import type { ClipMatchesResult } from '@/preview/clipMatches'
 import { Lighting } from './Lighting'
 import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
+import { buildHumanScaleRef, disposeDiagnosticGroup, formatBoundsDimensions, hasSkinnedMesh } from './meshDiagnostics'
 import { ViewportControls } from './ViewportControls'
 
 type MeshSource = ModelSource
@@ -178,7 +179,12 @@ interface ModelPlayback {
   onEnded: () => void
 }
 
-function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; playback: ModelPlayback; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
+interface ModelDiagnostics {
+  showScaleRef: boolean
+  showBones: boolean
+}
+
+function Model({ loaded, playback, prefs, diagnostics, resetTick, onFirstFrame, sync }: { loaded: Loaded; playback: ModelPlayback; prefs: ViewportPrefs; diagnostics: ModelDiagnostics; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
   const { clips, clip, playing, loop, speed, seek, setTime, onEnded } = playback
   const current = clips[clip]
   const { camera, gl, scene, clock, invalidate } = useThree()
@@ -292,6 +298,37 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
   // Textures that arrive after the loader stopped waiting for them.
   useEffect(() => loaded.onLateTextures?.(() => redraw()), [loaded, redraw])
 
+  useEffect(() => {
+    if (!diagnostics.showScaleRef) return
+    loaded.scene.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(loaded.scene)
+    if (box.isEmpty()) return
+    const refGroup = buildHumanScaleRef(box)
+    const boxHelper = new THREE.Box3Helper(box, new THREE.Color('#74c0fc'))
+    scene.add(refGroup)
+    scene.add(boxHelper)
+    redraw()
+    return () => {
+      scene.remove(refGroup)
+      scene.remove(boxHelper)
+      disposeDiagnosticGroup(refGroup)
+      boxHelper.dispose()
+      redraw()
+    }
+  }, [diagnostics.showScaleRef, loaded, scene, redraw])
+
+  useEffect(() => {
+    if (!diagnostics.showBones || !hasSkinnedMesh(loaded.scene)) return
+    const helper = new THREE.SkeletonHelper(loaded.scene)
+    scene.add(helper)
+    redraw()
+    return () => {
+      scene.remove(helper)
+      helper.dispose()
+      redraw()
+    }
+  }, [diagnostics.showBones, loaded, scene, redraw])
+
   useFrame((_, dt) => {
     stampCanvas(gl, null)
     stampCamera(gl, camera, loaded.radius)
@@ -356,7 +393,14 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
+  const [showScaleRef, setShowScaleRef] = useState(false)
+  const [showBones, setShowBones] = useState(false)
   const unmountingRef = useRef(false)
+  const hasSkinned = useMemo(() => (loaded ? hasSkinnedMesh(loaded.content) : false), [loaded])
+  const boundsLabel = useMemo(
+    () => (loaded && showScaleRef ? formatBoundsDimensions(new THREE.Box3().setFromObject(loaded.scene)) : ''),
+    [loaded, showScaleRef],
+  )
   const rendererCleanupRef = useRef<(() => void) | null>(null)
 
   const [base, setBase] = useState(() => viewport ?? defaultViewport())
@@ -564,7 +608,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
               }
             }}
           >
-            {loaded && <Model loaded={loaded} playback={playback} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
+            {loaded && <Model loaded={loaded} playback={playback} prefs={prefs} diagnostics={{ showScaleRef, showBones }} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
           </Canvas>
         )}
         <ViewportControls
@@ -590,6 +634,69 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
               : undefined
           }
         />
+        {loaded && !loaded.empty && !error && !contextLost && (
+          <div
+            data-vp-overlay=""
+            data-testid="mesh-diagnostics-bar"
+            style={{
+              position: 'absolute',
+              left: 10,
+              bottom: 10,
+              zIndex: 5,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              background: 'rgba(18, 20, 24, 0.78)',
+              color: '#f1f3f5',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              borderRadius: 6,
+              padding: '4px 8px',
+              fontSize: 12,
+            }}
+          >
+            <button
+              type="button"
+              aria-pressed={showScaleRef}
+              data-testid="toggle-scale-ref"
+              onClick={() => setShowScaleRef((v) => !v)}
+              style={{
+                background: showScaleRef ? '#228be6' : 'transparent',
+                color: '#f1f3f5',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: 4,
+                padding: '2px 8px',
+                cursor: 'pointer',
+                fontSize: 12,
+              }}
+            >
+              Scale 1.8m
+            </button>
+            {hasSkinned && (
+              <button
+                type="button"
+                aria-pressed={showBones}
+                data-testid="toggle-bones"
+                onClick={() => setShowBones((v) => !v)}
+                style={{
+                  background: showBones ? '#228be6' : 'transparent',
+                  color: '#f1f3f5',
+                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                  borderRadius: 4,
+                  padding: '2px 8px',
+                  cursor: 'pointer',
+                  fontSize: 12,
+                }}
+              >
+                Bones
+              </button>
+            )}
+            {boundsLabel && (
+              <span data-testid="mesh-bounds-label" style={{ opacity: 0.9 }}>
+                {boundsLabel}
+              </span>
+            )}
+          </div>
+        )}
         {loaded && loaded.skippedInFit.length > 0 && (
           <p className="gg-vp-hint gg-vp-note" role="status" data-testid="fit-note">
             {`${loaded.skippedInFit.join(', ')} ${loaded.skippedInFit.length === 1 ? 'is' : 'are'} far larger than the rest of the model, so the view is fitted without ${loaded.skippedInFit.length === 1 ? 'it' : 'them'}.`}

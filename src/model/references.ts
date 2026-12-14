@@ -20,8 +20,8 @@ export const USES_LIMIT = 1000
 
 export const REFERENCE_LIMITS = { perFile: 5000, keysPerFile: 50, path: 1024, key: 200, kind: 32 } as const
 export const REFERENCE_KIND_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
-/** Reference kinds emitted by sidecar bookkeeping files (.import / .uid) omitted from normal Used by lists. */
-export const SIDECAR_KINDS = ['import-of', 'uid-of'] as const
+/** Reference kinds emitted by sidecar bookkeeping files (.import / .uid / .meta) omitted from normal Used by lists. */
+export const SIDECAR_KINDS = ['import-of', 'uid-of', 'meta-of'] as const
 /** Reference rows `usedBy` looks at in one call; beyond this the total is a lower bound. */
 export const USED_BY_SCAN_LIMIT = 5000
 /** Rows of missing sources are skipped without counting against the cap, but at most this many times the cap are read. */

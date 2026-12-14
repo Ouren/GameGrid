@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
+import { DependencyGraph } from '@/components/app/DependencyGraph'
 import { BudgetStrip } from '@/components/app/BudgetStrip'
 import { FileTabs } from '@/components/app/FileTabs'
 import { FileTabsRight } from '@/components/app/FileTabsRight'
@@ -37,6 +38,9 @@ import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
 import { quakeFacts } from '@/components/app/quakeFactsView'
 import { UnrealFactsCard } from '@/components/app/UnrealFactsCard'
 import { unrealFacts } from '@/components/app/unrealFactsView'
+import '@/analysis/unityKinds'
+import { UnityFactsCard } from '@/components/app/UnityFactsCard'
+import { unityFacts } from '@/components/app/unityFactsView'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { effectiveTags, versionsForFile } from '@/model'
 import { evaluateFileBudget } from '@/model/budgets'
@@ -66,7 +70,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const sizeUnits = (await getRequestProfile(payload).catch(() => null))?.prefs.units.fileSize ?? 'iec'
   const isCode = file.class === 'code'
 
-  const [versions, tags, hiddenOverrides, metadata, { source, links }, uses, used, importOf] = await Promise.all([
+  const [versions, tags, hiddenOverrides, metadata, { source, links }, uses, used, importOf, unityMetaOf] = await Promise.all([
     versionsForFile(payload, id),
     effectiveTags(payload, { relationTo: 'files', value: id }),
     payload.find({
@@ -82,6 +86,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     usesOf(payload, String(id), { limit: USES_LIMIT }),
     usedBy(payload, String(id), { excludeKinds: SIDECAR_KINDS, limit: 50 }),
     usedBy(payload, String(id), { kinds: ['import-of'], limit: 1 }),
+    usedBy(payload, String(id), { kinds: ['meta-of'], limit: 1 }),
   ])
   const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
   const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
@@ -91,8 +96,14 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     ? (await payload.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: sidecarId } }, { analyzer: { equals: 'godot-sidecar' } }] }, limit: 1, pagination: false, depth: 0 })).docs[0]
     : undefined
   const importFacts = importRow && !importRow.error ? godotFacts('godot-sidecar', importRow.data) : null
+  // The Unity .meta record beside this file, when there is one.
+  const unitySidecarId = unityMetaOf.rows[0]?.source.id
+  const unityMetaRow = unitySidecarId
+    ? (await payload.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: unitySidecarId } }, { analyzer: { equals: 'unity-meta' } }] }, limit: 1, pagination: false, depth: 0 })).docs[0]
+    : undefined
+  const unityMetaFacts = unityMetaRow && !unityMetaRow.error ? unityFacts('unity-meta', unityMetaRow.data) : null
   // Used by is shown when something refers to the file, or when the file is itself an engine file that emits references (so "nothing refers to it" can be said).
-  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker' || m.analyzer === 'unreal')
+  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker' || m.analyzer === 'unreal' || m.analyzer === 'unity' || m.analyzer === 'unity-meta' || m.analyzer === 'unity-project')
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
   const namingRow = metadata.docs.find((m) => m.analyzer === 'naming')
@@ -175,6 +186,15 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         </section>
       ) : null}
 
+      {unityMetaFacts ? (
+        <section aria-labelledby="uimp-h" data-testid="unity-import-card">
+          <Title order={2} size="h3" id="uimp-h" mb="xs">
+            Imported by Unity
+          </Title>
+          <UnityFactsCard facts={unityMetaFacts} />
+        </section>
+      ) : null}
+
       {analysis.length > 0 ? (
         <section aria-labelledby="meta-h">
           <Divider mb="sm" />
@@ -187,7 +207,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
               const qFacts = m.error ? null : quakeFacts(m.analyzer, m.data)
               const gFacts = m.error || qFacts ? null : godotFacts(m.analyzer, m.data)
               const uFacts = m.error || qFacts || gFacts ? null : unrealFacts(m.analyzer, m.data)
-              const facts = qFacts ?? gFacts ?? uFacts
+              const unFacts = m.error || qFacts || gFacts || uFacts ? null : unityFacts(m.analyzer, m.data)
+              const facts = qFacts ?? gFacts ?? uFacts ?? unFacts
               const stored = (
                 <Code block aria-label={`${m.analyzer} metadata`}>
                   {JSON.stringify(m.data ?? {}, null, 2)}
@@ -197,7 +218,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                 <div key={m.id} data-testid="metadata-block">
                   {facts ? (
                     <>
-                      {qFacts ? <QuakeFactsCard facts={qFacts} /> : gFacts ? <GodotFactsCard facts={gFacts} /> : <UnrealFactsCard facts={uFacts!} />}
+                      {qFacts ? <QuakeFactsCard facts={qFacts} /> : gFacts ? <GodotFactsCard facts={gFacts} /> : uFacts ? <UnrealFactsCard facts={uFacts} /> : <UnityFactsCard facts={unFacts!} />}
                       <details data-testid="technical-details">
                         <summary>Technical details</summary>
                         {stored}
@@ -278,6 +299,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
 
       <LinkedFiles madeFrom={linked.madeFrom} exports={linked.exports} exportsTotal={linked.exportsTotal} />
 
+      {uses.length > 0 || used.rows.length > 0 ? <DependencyGraph fileId={String(id)} /> : null}
       <UsesPanel rows={uses} />
       {showUsedBy ? <UsedByPanel fileId={id} used={used} /> : null}
     </>

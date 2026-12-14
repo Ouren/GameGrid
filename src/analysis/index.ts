@@ -17,15 +17,18 @@ import { quakeMapAnalyzer } from './quakeMap'
 import { quakeWadAnalyzer } from './quakeWad'
 import { stlAnalyzer } from './stl'
 import type { Analyzer } from './types'
+import { unityAnalyzer } from './unity'
+import { unityMetaAnalyzer } from './unityMeta'
+import { unityProjectAnalyzer } from './unityProject'
 import { unrealAnalyzer } from './unreal'
 import { unrealProjectAnalyzer } from './unrealProject'
 import { videoAnalyzer } from './video'
 
 export { analyzePending, runAnalysis } from './runner'
 export type { AnalysisDeps, AnalysisResult, Analyzer, FileDoc, RunReport } from './types'
-export { audioAnalyzer, daeAnalyzer, fbxAnalyzer, fontAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, imageAnalyzer, mtlAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer }
+export { audioAnalyzer, daeAnalyzer, fbxAnalyzer, fontAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, imageAnalyzer, mtlAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unityAnalyzer, unityMetaAnalyzer, unityProjectAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer }
 
-export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, mtlAnalyzer, daeAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, gamemakerAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer, audioAnalyzer, fontAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
+export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, mtlAnalyzer, daeAnalyzer, stlAnalyzer, plyAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, gamemakerAnalyzer, unityAnalyzer, unityMetaAnalyzer, unityProjectAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer, audioAnalyzer, fontAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
 
 export interface InvalidationTarget {
   analyzer: string

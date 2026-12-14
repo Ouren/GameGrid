@@ -4,6 +4,11 @@ All notable changes to GameGrid. Dates are release dates.
 
 ## Unreleased
 
+### Features & Improvements
+- **First-class Unity engine support**: added bounded clean-room readers and analyzers for Unity `.meta` sidecars (GUID indexing and importer settings), `ProjectSettings/ProjectVersion.txt` + `Packages/manifest.json` (editor version and URP/HDRP/Built-in render pipeline detection), and Force-Text YAML assets (`.unity`, `.prefab`, `.mat`, `.asset`, `.anim`, `.controller`, etc.) with project-scoped GUID reference resolution, readiness level detection for `.unity` scenes, file specs integration, `UnityFactsCard` + "Imported by Unity" views, and desktop open allowlist updates (protecting non-YAML MATLAB `.mat` files outside Unity projects).
+- **Interactive Dependency & Impact Graph Explorer**: added `GET /files/:id/graph` (`loadDependencyGraph`) and a lazy-loaded interactive SVG graph viewer (`Explore graph`) on `/files/[id]` supporting 1–3 hop upstream impact and downstream dependency exploration, zoom/fit controls, hover neighborhood highlighting, and unresolved target indicators.
+- **3D Technical Artist Diagnostics**: added per-session `Scale 1.8m` (1.80-unit human silhouette + bounding box wireframe + axis dimensions readout) and `Bones` (`SkeletonHelper` overlay for skinned meshes) viewport toggles in the 3D viewer, plus `KHR_draco_mesh_compression` (`draco` tag and `metadata.draco`) reporting in the glTF analyzer.
+
 ## 1.3.1 (2026-12-07)
 
 - **Live shell, settings & source synchronization:** Switching, renaming, creating, or deleting projects in Settings now keeps the sidebar project selector and Command Palette cache in sync without reloading; importing or resetting preferences flushes pending saves immediately; removing a folder source refreshes Git repositories live; and changing projects from a source picker respects external reverts.

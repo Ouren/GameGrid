@@ -19,7 +19,7 @@ import { reviewStatusForFiles, type ReviewStatus } from './review'
 import { effectiveTagNamesFor, targetKeyOf } from './tags'
 import { chunked } from './tx'
 
-export type LevelEngine = 'godot' | 'unreal' | 'gamemaker' | 'quake'
+export type LevelEngine = 'godot' | 'unreal' | 'gamemaker' | 'quake' | 'unity'
 
 export interface LevelCandidate {
   id: number
@@ -95,7 +95,7 @@ const extOf = (ext: unknown, relPath: string): string =>
     .toLowerCase()
     .replace(/^\./, '')
 
-const LEVEL_EXTS = ['tscn', 'umap', 'map', 'yy', 'yyp'] as const
+const LEVEL_EXTS = ['tscn', 'umap', 'map', 'yy', 'yyp', 'unity'] as const
 
 const REVIEW_PRIORITY: Record<ReadinessReviewStatus, number> = {
   'needs-changes': 0,
@@ -107,6 +107,7 @@ const REVIEW_PRIORITY: Record<ReadinessReviewStatus, number> = {
 function candidateForExt(ext: string, gmResourceType?: string): { engine: LevelEngine; label: string } | null {
   if (ext === 'tscn') return { engine: 'godot', label: 'Godot scene' }
   if (ext === 'umap') return { engine: 'unreal', label: 'Unreal map' }
+  if (ext === 'unity') return { engine: 'unity', label: 'Unity scene' }
   if (ext === 'map') return { engine: 'quake', label: 'Quake map' }
   if (ext === 'yyp') return { engine: 'gamemaker', label: 'GameMaker project' }
   if (ext === 'yy' && gmResourceType === 'room') return { engine: 'gamemaker', label: 'GameMaker room' }
