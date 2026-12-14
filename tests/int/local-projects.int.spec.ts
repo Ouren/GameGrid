@@ -33,7 +33,8 @@ vi.mock('@/components/app/projectSelectActions', () => ({
   selectProject: (...a: unknown[]) => actions.selectProject(...a),
 }))
 const refresh = vi.fn()
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: () => {}, replace: () => {} }) }))
+const replace = vi.fn()
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh, push: () => {}, replace }) }))
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 const setPref = vi.fn()
 const syncCurrentProject = vi.fn()
@@ -84,6 +85,7 @@ beforeEach(() => {
   setPref.mockReset()
   syncCurrentProject.mockReset()
   refresh.mockReset()
+  replace.mockReset()
   actions.projectOverview.mockResolvedValue(projects())
   actions.listProjects.mockResolvedValue({
     projects: projects().projects.map((p) => ({ id: p.id, name: p.name })),
@@ -321,5 +323,65 @@ describe('Local projects', () => {
     expect(byId('project-current')!.textContent).toBe('Project: Prototype')
     expect(syncCurrentProject).toHaveBeenCalledWith(2)
     expect(setPref).not.toHaveBeenCalled()
+  })
+})
+
+describe('sidebar ProjectSelector navigation', () => {
+  const twoProjects = () => actions.listProjects.mockResolvedValue({ projects: [{ id: 1, name: 'Game' }, { id: 2, name: 'Prototype' }], current: 1 })
+  const switchOn = async (path: string) => {
+    window.history.pushState({}, '', path)
+    twoProjects()
+    await act(async () => root.render(React.createElement(MantineProvider, null, React.createElement(ProjectSelector))))
+    await act(async () => void (await new Promise((r) => setTimeout(r, 150))))
+    const select = byId('project-select') as HTMLSelectElement
+    await act(async () => {
+      select.value = '2'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(actions.selectProject).toHaveBeenCalledWith(2)
+  }
+
+  it('links the single-project name to the Local projects section of Settings', async () => {
+    actions.listProjects.mockResolvedValue({ projects: [{ id: 1, name: 'Game' }], current: 1 })
+    await act(async () => root.render(React.createElement(MantineProvider, null, React.createElement(ProjectSelector))))
+    await act(async () => void (await new Promise((r) => setTimeout(r, 150))))
+    expect(byId('project-current')!.getAttribute('href')).toBe('/settings#h-projects')
+  })
+
+  it.each([
+    ['/files/12', '/files'],
+    ['/assets/3', '/assets'],
+    ['/versions/9', '/versions'],
+    ['/tasks/4', '/tasks'],
+    ['/milestones/2', '/milestones'],
+    ['/review/7', '/review'],
+    ['/files/12/', '/files'],
+  ])('leaves the other project’s %s for %s after a switch', async (path, root_) => {
+    await switchOn(path)
+    expect(replace).toHaveBeenCalledWith(root_)
+    expect(refresh).toHaveBeenCalled()
+  })
+
+  it.each(['/', '/files', '/assets', '/tasks/mine', '/settings', '/assets?view=matrix', '/review'])('stays on %s and only refreshes', async (path) => {
+    await switchOn(path)
+    expect(replace).not.toHaveBeenCalled()
+    expect(refresh).toHaveBeenCalled()
+  })
+
+  it('does not leave the page when the switch is refused', async () => {
+    actions.selectProject.mockResolvedValue({ ok: false, error: 'That project does not exist.' })
+    window.history.pushState({}, '', '/files/12')
+    twoProjects()
+    await act(async () => root.render(React.createElement(MantineProvider, null, React.createElement(ProjectSelector))))
+    await act(async () => void (await new Promise((r) => setTimeout(r, 150))))
+    const select = byId('project-select') as HTMLSelectElement
+    await act(async () => {
+      select.value = '2'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(replace).not.toHaveBeenCalled()
+    expect(byId('project-error')!.textContent).toBe('That project does not exist.')
   })
 })

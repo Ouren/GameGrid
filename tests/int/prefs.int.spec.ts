@@ -111,3 +111,70 @@ describe('panel layout preference', () => {
     expect(resetSection(a, 'layout').layout).toEqual(DEFAULT_PREFS.layout)
   })
 })
+
+describe('palette recents preference', () => {
+  const entry = (n: number) => ({ id: `file-${n}`, group: 'Files', label: `f${n}.png`, href: `/files/${n}` })
+
+  it('is empty by default, and for a profile saved before it existed', () => {
+    expect(DEFAULT_PREFS.paletteRecents).toEqual({})
+    expect(parsePrefs({ density: 'compact' }).paletteRecents).toEqual({})
+    for (const bad of [null, 5, 'x', [], [entry(1)]]) expect(parsePrefs({ paletteRecents: bad }).paletteRecents).toEqual({})
+  })
+
+  it('keeps at most 5 entries per project, newest first, with unique ids', () => {
+    const list = [1, 2, 3, 4, 5, 6, 7].map(entry)
+    expect(parsePrefs({ paletteRecents: { 1: list } }).paletteRecents['1']!.map((e) => e.id)).toEqual(['file-1', 'file-2', 'file-3', 'file-4', 'file-5'])
+    expect(parsePrefs({ paletteRecents: { 1: [entry(1), entry(1), entry(2)] } }).paletteRecents['1']).toEqual([entry(1), entry(2)])
+  })
+
+  it('keeps at most 20 projects (the last ones) and only whole-number project ids', () => {
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [String(i + 1), [entry(i + 1)]]))
+    const kept = Object.keys(parsePrefs({ paletteRecents: { ...many, '0': [entry(1)], abc: [entry(1)], '-3': [entry(1)], '1.5': [entry(1)] } }).paletteRecents)
+    expect(kept).toHaveLength(20)
+    expect(kept[0]).toBe('11')
+    expect(kept.at(-1)).toBe('30')
+  })
+
+  it('drops entries that are not safe app-relative links or not a palette group', () => {
+    const bad = [
+      { ...entry(1), href: '//evil.example' },
+      { ...entry(2), href: 'https://evil.example/x' },
+      { ...entry(3), href: '/\\evil.example' },
+      { ...entry(4), href: 'javascript:alert(1)' },
+      { ...entry(5), href: '/files/5\n' },
+      { ...entry(6), href: `/files/${'1'.repeat(200)}` },
+      { ...entry(7), group: 'Commands' },
+      { ...entry(8), group: 'Navigate' },
+      { ...entry(9), label: '' },
+      { ...entry(10), id: 'x'.repeat(41) },
+      { id: 5, group: 'Files', label: 'x', href: '/files/1' },
+      null,
+      'str',
+    ]
+    expect(parsePrefs({ paletteRecents: { 1: [...bad, entry(11)] } }).paletteRecents).toEqual({ 1: [entry(11)] })
+    expect(parsePrefs({ paletteRecents: { 1: bad } }).paletteRecents).toEqual({})
+  })
+
+  it('cuts a long label, drops unknown keys such as a description, and stays small', () => {
+    const p = parsePrefs({ paletteRecents: { 1: [{ ...entry(1), label: 'L'.repeat(500), description: 'C:/secret/dir', extra: true }] } })
+    expect(p.paletteRecents['1']).toEqual([{ ...entry(1), label: 'L'.repeat(80) }])
+    const full = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i + 1), [1, 2, 3, 4, 5].map((n) => ({ ...entry(n), id: 'i'.repeat(40), label: 'L'.repeat(500), href: `/files/${'9'.repeat(90)}` }))]))
+    expect(JSON.stringify(parsePrefs({ paletteRecents: full }).paletteRecents).length).toBeLessThan(40 * 1024)
+  })
+
+  it('sets one project without touching the others, round-trips, and resets', () => {
+    const a = setPref(DEFAULT_PREFS, 'paletteRecents', { '1': [entry(1)] } as never)
+    const b = setPref(a, 'paletteRecents', { '2': [entry(2)] } as never)
+    expect(b.paletteRecents).toEqual({ 1: [entry(1)], 2: [entry(2)] })
+    expect(parsePrefs(JSON.stringify(b))).toEqual(b)
+    expect(resetSection(b, 'paletteRecents').paletteRecents).toEqual({})
+  })
+
+  it('is filled in by the synchronous merge used before the schema loads', async () => {
+    const { mergeInitialPrefs } = await import('@/prefs/constants')
+    expect(mergeInitialPrefs({ density: 'compact' }).paletteRecents).toEqual({})
+    expect(mergeInitialPrefs({ paletteRecents: { 3: [entry(1), { ...entry(2), href: '//evil' }] } }).paletteRecents).toEqual({ 3: [entry(1)] })
+    const full = parsePrefs({ paletteRecents: { 3: [entry(1)] } })
+    expect(mergeInitialPrefs(full)).toBe(full)
+  })
+})
