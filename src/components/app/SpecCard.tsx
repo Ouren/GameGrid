@@ -49,6 +49,9 @@ export function SpecCard({
   }
   if (specs.estimatedVramBytes !== undefined) rows.push({ label: 'Est. VRAM', value: formatSize(specs.estimatedVramBytes, unitMode) })
   if (specs.compression) rows.push({ label: 'Compression', value: specs.compression })
+  if (specs.pixelFormat && specs.pixelFormat !== specs.compression) {
+    rows.push({ label: 'Pixel format', value: specs.pixelFormat })
+  }
   if (specs.textureGroup) rows.push({ label: 'Texture group', value: specs.textureGroup })
   if (specs.frames !== undefined && specs.frames > 1) rows.push({ label: 'Frames', value: String(specs.frames) })
   if (specs.hasAlpha !== undefined) rows.push({ label: 'Alpha', value: specs.hasAlpha ? 'Yes' : 'No' })

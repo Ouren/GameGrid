@@ -11,7 +11,7 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   // 2D
   png: 'png', jpg: 'jpg', jpeg: 'jpg', webp: 'webp', gif: 'gif', tga: 'tga', bmp: 'bmp',
   dib: 'bmp', targa: 'tga', tif: 'tiff', tiff: 'tiff', dds: 'dds', pcx: 'pcx',
-  psd: 'psd', kra: 'kra', aseprite: 'aseprite', exr: 'exr', hdr: 'hdr', svg: 'svg',
+  psd: 'psd', psb: 'psd', kra: 'kra', aseprite: 'aseprite', ase: 'aseprite', ktx2: 'ktx2', exr: 'exr', hdr: 'hdr', svg: 'svg',
   // engine text files & Godot visual materials/shaders
   tscn: 'tscn', tres: 'tres', material: 'material', scn: 'scn', yy: 'yy', yyp: 'yyp',
   uproject: 'uproject', uplugin: 'uplugin',
