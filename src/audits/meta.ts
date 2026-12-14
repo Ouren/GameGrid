@@ -51,6 +51,12 @@ export const AUDIT_META: readonly AuditMeta[] = [
     question: 'Which exported files are older than their authoring files?',
     cheap: true,
   },
+  {
+    id: 'scene-breakdown',
+    title: 'Scene breakdown',
+    question: 'Which scenes or prefabs reference outdated versions, stale exports, changed publishes, or rejected assets?',
+    cheap: false,
+  },
 ] as const
 
 /** Everything about a run but its large parts, for `select`. */

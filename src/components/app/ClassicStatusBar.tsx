@@ -53,6 +53,7 @@ export function ClassicStatusBar() {
   const currentTheme = prefs.appearance.theme
   const nextTheme = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme) + 1) % THEME_CYCLE.length]!
   const watcherText = statusStore ? summarizeSources(statusStore.sources, statusStore.reached) : 'Ready'
+  const pinnedCount = (prefs.pinnedWork ?? []).length
 
   return (
     <footer className="gg-classic-statusbar" data-testid="classic-statusbar" aria-label="Workspace status">
@@ -71,6 +72,14 @@ export function ClassicStatusBar() {
         </button>
       </div>
       <div className="gg-classic-status-pane gg-classic-status-links">
+        {pinnedCount > 0 ? (
+          <>
+            <Link href="/" className="gg-classic-status-link" data-testid="classic-status-pinned">
+              {pinnedCount} pinned
+            </Link>
+            <span aria-hidden="true">·</span>
+          </>
+        ) : null}
         <Link href="/settings#h-tools" className="gg-classic-status-link">
           My tools
         </Link>

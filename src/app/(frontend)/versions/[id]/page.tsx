@@ -10,6 +10,7 @@ import { DeleteEntity } from '@/components/app/DeleteEntity'
 import { VersionForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
 import { Hint } from '@/components/app/PageHeader'
+import { PinWorkButton } from '@/components/app/PinWorkButton'
 import { PublishBadge, ReviewBadge } from '@/components/app/ReviewBadge'
 import { NoteThread } from '@/components/app/NoteThread'
 import { TaskList } from '@/components/app/TaskList'
@@ -198,9 +199,10 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         <BackLink list="/versions" label="Back to versions" />
         <Group gap="sm" mt="xs" wrap="nowrap" align="center">
           <GameIcon name="version" size={32} />
-          <Title order={1} data-testid="version-title" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+          <Title order={1} data-testid="version-title" style={{ overflowWrap: 'anywhere', minWidth: 0, flex: 1 }}>
             {asset} v{version.number}
           </Title>
+          <PinWorkButton kind="version" id={id} label={`${asset} v${version.number}`} href={`/versions/${id}`} />
         </Group>
         {version.description ? <Text c="dimmed">{version.description}</Text> : null}
       </div>

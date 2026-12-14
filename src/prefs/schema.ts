@@ -24,13 +24,18 @@ import {
   MAX_COLUMN_KEYS,
   MAX_COLUMN_KEY_LENGTH,
   MAX_COLUMNS_PER_KEY,
+  MAX_PINNED_WORK,
   PALETTE_RECENTS_MAX_PROJECTS,
   PALETTE_RECENTS_PER_PROJECT,
+  PIN_WORK_KINDS,
   PREFS_VERSION,
   cleanPaletteRecents,
+  cleanPinnedWork,
   type LayoutRegion,
   type PaletteRecentEntry,
   type PaletteRecents,
+  type PinWorkKind,
+  type PinnedWorkItem,
 } from './constants'
 
 export type { ViewportPrefs } from '@/preview/viewport'
@@ -42,12 +47,16 @@ export {
   MAX_COLUMN_KEYS,
   MAX_COLUMN_KEY_LENGTH,
   MAX_COLUMNS_PER_KEY,
+  MAX_PINNED_WORK,
   PALETTE_RECENTS_MAX_PROJECTS,
   PALETTE_RECENTS_PER_PROJECT,
+  PIN_WORK_KINDS,
   PREFS_VERSION,
   type LayoutRegion,
   type PaletteRecentEntry,
   type PaletteRecents,
+  type PinWorkKind,
+  type PinnedWorkItem,
 }
 
 export const THEMES = ['light', 'dark', 'system'] as const
@@ -211,6 +220,8 @@ export const prefsSchema = z.object({
   viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),
   /** Command palette Recent, per project id: at most 5 entries for 20 projects, app-relative links only. Missing in older profiles (then none). */
   paletteRecents: z.unknown().optional().transform((v): PaletteRecents => cleanPaletteRecents(v)),
+  /** Active focus workbench pins (up to 6 items with app-relative links). */
+  pinnedWork: z.unknown().optional().transform((v): PinnedWorkItem[] => cleanPinnedWork(v)),
 })
 
 export type Prefs = z.infer<typeof prefsSchema>

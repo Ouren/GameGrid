@@ -47,7 +47,10 @@ import { evaluateFileBudget } from '@/model/budgets'
 import { getActiveBudgets } from '@/model/budgetsActive'
 import { deriveEngineSubtype, extractFileSpecs } from '@/model/fileSpecs'
 import { describeGameMakerView } from '@/model/gamemakerView'
+import { evaluateSceneBreakdown } from '@/model/breakdown'
 import { SIDECAR_KINDS, USES_LIMIT, usedBy, usesOf } from '@/model/references'
+import { PinWorkButton } from '@/components/app/PinWorkButton'
+import { SceneBreakdownCard } from '@/components/app/SceneBreakdownCard'
 import { SplitPane } from '@/components/app/SplitPane'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import { getFilePageWithLinks } from '@/preview/filePage'
@@ -103,6 +106,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     : undefined
   const unityMetaFacts = unityMetaRow && !unityMetaRow.error ? unityFacts('unity-meta', unityMetaRow.data) : null
   // Used by is shown when something refers to the file, or when the file is itself an engine file that emits references (so "nothing refers to it" can be said).
+  const breakdown = !isCode && uses.length > 0 ? await evaluateSceneBreakdown(payload, id) : null
   const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker' || m.analyzer === 'unreal' || m.analyzer === 'unity' || m.analyzer === 'unity-meta' || m.analyzer === 'unity-project')
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
@@ -299,6 +303,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
 
       <LinkedFiles madeFrom={linked.madeFrom} exports={linked.exports} exportsTotal={linked.exportsTotal} />
 
+      {breakdown ? <SceneBreakdownCard breakdown={breakdown} /> : null}
       {uses.length > 0 || used.rows.length > 0 ? <DependencyGraph fileId={String(id)} /> : null}
       <UsesPanel rows={uses} />
       {showUsedBy ? <UsedByPanel fileId={id} used={used} /> : null}
@@ -348,9 +353,10 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <BackLink list="/files" label="Back to files" />
         <Group gap="sm" mt="xs" wrap="nowrap" align="center">
           <TypeIcon type={file.assetType} name={file.name} hint={kindHint} size={32} />
-          <Title order={1} data-testid="file-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Title order={1} data-testid="file-title" style={{ minWidth: 0, overflowWrap: 'anywhere', flex: 1 }}>
             {file.name}
           </Title>
+          <PinWorkButton kind="file" id={id} label={file.name} href={`/files/${id}`} />
         </Group>
         <Text c="dimmed">{file.relPath}</Text>
       </div>

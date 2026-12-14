@@ -31,7 +31,9 @@ vi.mock('@/components/app/TaskSettings', () => ({ TaskSettings: () => null }))
 vi.mock('@/components/app/ThirdPartyNotices', () => ({ ThirdPartyNotices: () => null }))
 vi.mock('@/components/app/ToolsSettings', () => ({ ToolsSettings: () => null }))
 
+import { PinWorkButton } from '@/components/app/PinWorkButton'
 import { SettingsForm } from '@/components/app/SettingsForm'
+import { WorkingOnCard } from '@/components/app/WorkingOnCard'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { DEFAULT_PREFS } from '@/prefs/schema'
 import { classicTheme, theme, themeForStyle } from '@/prefs/theme'
@@ -191,5 +193,41 @@ describe('Classic installer theme default & Modern switch', () => {
     const splashCss = read('electron/splash/splash.css')
     expect(splashCss).toContain('.splash-banner')
     expect(splashCss).toContain('.progress-track')
+  })
+
+  it('pins and unpins workbench items across PinWorkButton and WorkingOnCard', async () => {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          PrefsProvider,
+          { initialPrefs: DEFAULT_PREFS, profileId: '1' } as React.ComponentProps<typeof PrefsProvider>,
+          React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(PinWorkButton, { kind: 'asset', id: 42, label: 'Shadow Boss', href: '/assets/42' }),
+            React.createElement(WorkingOnCard),
+          ),
+        ),
+      )
+    })
+
+    expect(host.querySelector('[data-testid="working-on-card"]')).toBeNull()
+    const pinBtn = host.querySelector<HTMLButtonElement>('[data-testid="pin-work-button"]')!
+    expect(pinBtn.textContent).toBe('Pin to workbench')
+
+    await act(async () => {
+      pinBtn.click()
+    })
+    expect(pinBtn.textContent).toBe('Pinned')
+    expect(pinBtn.getAttribute('aria-pressed')).toBe('true')
+    const card = host.querySelector('[data-testid="working-on-card"]')
+    expect(card?.textContent).toContain('Shadow Boss')
+
+    const unpinBtn = card!.querySelector<HTMLButtonElement>('button[aria-label="Unpin Shadow Boss"]')!
+    await act(async () => {
+      unpinBtn.click()
+    })
+    expect(host.querySelector('[data-testid="working-on-card"]')).toBeNull()
+    expect(pinBtn.textContent).toBe('Pin to workbench')
   })
 })
