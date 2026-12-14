@@ -2,7 +2,7 @@
 
 import { useState, type KeyboardEvent, type MouseEvent } from 'react'
 
-import { LIGHTING_PRESETS, panelIsDefault, PRESET_LABELS, resetPanelControls, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES, type ViewportPrefs } from '@/preview/viewport'
+import { LIGHTING_PRESETS, LIGHTING_SOURCES, panelIsDefault, PRESET_LABELS, resetPanelControls, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES, type LightingSource, type ViewportPrefs } from '@/preview/viewport'
 
 import { GameIcon, type GameIconName } from '../app/GameIcon'
 import { Tip } from '../app/Tip'
@@ -110,11 +110,33 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
                 ))}
               </select>
             </label>
+            <label className="gg-vp-field" title="Choose between bundled CC0 HDRI skies and procedural studio softboxes">
+              <span>Source</span>
+              <select aria-label="Environment source" value={L.source ?? 'hdri'} onChange={(e) => setLight({ source: e.target.value as LightingSource })}>
+                {LIGHTING_SOURCES.map((s) => (
+                  <option key={s} value={s}>
+                    {s === 'hdri' ? 'HDRI (CC0)' : 'Procedural studio'}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="gg-vp-field" title="Turn the lights around the model">
               <span>
                 Rotation<Value>{`${L.rotationDeg}°`}</Value>
               </span>
               <input type="range" min={0} max={360} step={5} aria-label="Environment rotation" value={L.rotationDeg} onChange={(e) => setLight({ rotationDeg: Number(e.target.value) })} />
+            </label>
+            <label className="gg-vp-field" title="Brightness of the sky/environment light">
+              <span>
+                Sky light<Value>{`${(L.envIntensity ?? 1).toFixed(1)}×`}</Value>
+              </span>
+              <input type="range" min={0.1} max={3} step={0.1} aria-label="Sky brightness" value={L.envIntensity ?? 1} onChange={(e) => setLight({ envIntensity: Number(e.target.value) })} />
+            </label>
+            <label className="gg-vp-field" title="Blur when drawing the sky as background">
+              <span>
+                Sky blur<Value>{`${Math.round((L.backgroundBlur ?? 0.15) * 100)}%`}</Value>
+              </span>
+              <input type="range" min={0} max={1} step={0.05} aria-label="Sky blur" value={L.backgroundBlur ?? 0.15} onChange={(e) => setLight({ backgroundBlur: Number(e.target.value) })} />
             </label>
             <label className="gg-vp-field" title="Contact: a soft patch under the model. Soft: cast shadows">
               <span>Shadows</span>

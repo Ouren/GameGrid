@@ -20,6 +20,7 @@ vi.mock('@/components/app/NamingSettings', () => ({ NamingSettings: () => null }
 vi.mock('@/components/app/QuakePaletteSettings', () => ({ QuakePaletteSettings: () => null }))
 vi.mock('@/components/app/TaskSettings', () => ({ TaskSettings: () => null }))
 vi.mock('@/components/app/ThirdPartyNotices', () => ({ ThirdPartyNotices: () => null }))
+vi.mock('@/components/app/ToolsSettings', () => ({ ToolsSettings: () => null }))
 
 import { onProjectsChange } from '@/components/app/projectView'
 import { SettingsForm } from '@/components/app/SettingsForm'

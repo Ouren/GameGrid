@@ -97,7 +97,7 @@ export const DEFAULT_VIEWPORT: ViewportPrefs = {
   fov: 45,
   toneMapping: 'neutral',
   exposure: 1,
-  lighting: { preset: 'neutral', rotationDeg: 0, shadows: 'contact', ground: true, showEnvironment: false },
+  lighting: { preset: 'neutral', source: 'hdri', rotationDeg: 0, envIntensity: 1, backgroundBlur: 0.15, shadows: 'contact', ground: true, showEnvironment: false },
   fly: { speed: 1, sensitivity: 1, invertY: false, fov: 70 },
 }
 

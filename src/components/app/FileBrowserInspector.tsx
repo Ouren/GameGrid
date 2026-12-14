@@ -488,7 +488,7 @@ export function FileBrowserInspector({
                   </TableTbody>
                 </Table>
 
-                <OpenReveal fileId={data.id} isCode={data.isCode} />
+                <OpenReveal fileId={data.id} isCode={data.isCode} ext={data.ext} />
 
                 {version && effectiveReviewStatus ? (
                   <>

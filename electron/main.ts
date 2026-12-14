@@ -23,6 +23,7 @@ import { singleWriterEnabled } from '../src/lib/writerMode'
 import type * as GithubBridgeModule from './githubBridge'
 import { classifyExternalUrl } from './externalUrl'
 import { createRotatingLog, rotateIfLarge } from '../src/storage/logRotate'
+import { buildLaunchArgs, detectInstalledTools, readTools, writeTools } from './toolsStore'
 import { isOpenable, isScriptCapable } from './openable'
 import { isAppOrigin, mayArmSend } from './origin'
 import { plainText } from './plainLog'
@@ -974,6 +975,80 @@ if (!app.requestSingleInstanceLock()) {
   }
   ipcMain.handle('gamegrid:open-file', (e, id) => shellAction(e, id, 'open'))
   ipcMain.handle('gamegrid:reveal-file', (e, id) => shellAction(e, id, 'reveal'))
+
+  ipcMain.handle('gamegrid:tools-list', (event) => {
+    if (!isAppMainFrame(event)) return []
+    return readTools(app.getPath('userData'))
+  })
+
+  ipcMain.handle('gamegrid:tools-save', (event, tools: unknown) => {
+    if (!isAppMainFrame(event)) return { ok: false, reason: 'not-allowed', tools: [] }
+    const saved = writeTools(app.getPath('userData'), tools)
+    return { ok: true, tools: saved }
+  })
+
+  ipcMain.handle('gamegrid:tools-detect', (event) => {
+    if (!isAppMainFrame(event)) return []
+    return detectInstalledTools()
+  })
+
+  ipcMain.handle('gamegrid:pick-executable', async (event) => {
+    const win = isAppMainFrame(event)
+    if (!win) return null
+    const r = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      title: 'Select application executable',
+      filters: process.platform === 'win32' ? [{ name: 'Applications', extensions: ['exe'] }] : undefined,
+    })
+    return r.canceled || r.filePaths.length === 0 ? null : { path: r.filePaths[0] }
+  })
+
+  ipcMain.handle('gamegrid:open-file-with-tool', async (event, fileId: unknown, toolId: unknown) => {
+    const senderWindow = isAppMainFrame(event)
+    if (!senderWindow) return { ok: false, reason: 'not-allowed' }
+    if ((typeof fileId !== 'string' && typeof fileId !== 'number') || typeof toolId !== 'string' || !toolId.trim()) {
+      return { ok: false, reason: 'bad-id' }
+    }
+    const tool = readTools(app.getPath('userData')).find((t) => t.id === toolId && t.enabled)
+    if (!tool) return { ok: false, reason: 'tool-not-found' }
+
+    let p: string
+    try {
+      const res = await fetch(`${serverBase}/files/${encodeURIComponent(String(fileId))}/os-path?purpose=open`, {
+        headers: { 'x-gg-main-token': MAIN_TOKEN },
+      })
+      if (res.status === 403) return { ok: false, reason: 'code-file' }
+      if (!res.ok) return { ok: false, reason: 'not-found' }
+      p = String(((await res.json()) as { path?: unknown }).path ?? '')
+    } catch {
+      return { ok: false, reason: 'server' }
+    }
+    if (!p || !path.isAbsolute(p)) return { ok: false, reason: 'not-found' }
+    if (!isOpenable(p)) return { ok: false, reason: 'not-openable' }
+
+    if (testHooksAllowed() && process.env.GG_TEST_SHELL === 'record') {
+      const log = path.join(app.getPath('userData'), 'shell-calls.json')
+      const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
+      calls.push({ purpose: 'tool', toolId: tool.id, execPath: tool.execPath, path: p })
+      fs.writeFileSync(log, JSON.stringify(calls, null, 2))
+      return { ok: true }
+    }
+
+    if (!fs.existsSync(tool.execPath)) return { ok: false, reason: 'tool-missing' }
+    if (isScriptCapable(p) && !(await confirmScriptCapableOpen(senderWindow, p))) return { ok: false, reason: 'cancelled' }
+
+    try {
+      const child = spawn(tool.execPath, buildLaunchArgs(tool.argsTemplate, p), {
+        shell: false,
+        detached: true,
+        stdio: 'ignore',
+      })
+      child.unref()
+      return { ok: true }
+    } catch {
+      return { ok: false, reason: 'launch-failed' }
+    }
+  })
 
   // Settings > Diagnostics "Open log folder". Opens only GameGrid's own userData/logs folder; the
   // page passes nothing. The sender must be a page of our own server (exact origin, not a prefix).

@@ -1,9 +1,11 @@
 'use client'
 
 import { Button, Group, Text } from '@mantine/core'
-import React, { useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
-const has = (name: 'openFile' | 'revealFile') => () => typeof window !== 'undefined' && typeof window.gamegrid?.[name] === 'function'
+import type { ExternalToolInfo } from './AddSourceForm'
+
+const has = (name: 'openFile' | 'revealFile' | 'listTools') => () => typeof window !== 'undefined' && typeof window.gamegrid?.[name] === 'function'
 const never = () => () => undefined
 
 /** Plain-language text for the reasons the desktop shell can give. */
@@ -15,28 +17,71 @@ const REASONS: Record<string, string> = {
   server: 'GameGrid could not look up the file. Try again.',
   'not-openable': 'This kind of file (a program or script) is not opened from GameGrid. You can show it in its folder.',
   'no-app': 'No app is set up to open this file type.',
+  'tool-not-found': 'That configured tool could not be found or is disabled.',
+  'tool-missing': 'The configured executable could not be found on disk.',
+  'launch-failed': 'GameGrid could not start that application.',
 }
 
 /**
- * "Open" (the OS default app) and "Show in folder", for the desktop app only: both buttons are hidden
- * when the preload functions are missing. The page only ever passes the file id; the main process
- * finds the real path and refuses what it must (code files and executables cannot be opened).
+ * "Open" (the OS default app), configured "Open in <Tool>" actions, and "Show in folder", for the
+ * desktop app only: buttons are hidden when the preload functions are missing. The page only ever passes
+ * the file id; the main process finds the real path and refuses what it must (code files and executables
+ * cannot be opened).
  */
-export function OpenReveal({ fileId, isCode }: { fileId: number; isCode: boolean }) {
+export function OpenReveal({ fileId, isCode, ext }: { fileId: number; isCode: boolean; ext?: string }) {
   const canOpen = useSyncExternalStore(never, has('openFile'), () => false)
   const canReveal = useSyncExternalStore(never, has('revealFile'), () => false)
+  const canTools = useSyncExternalStore(never, has('listTools'), () => false)
+  const [tools, setTools] = useState<ExternalToolInfo[]>([])
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
 
-  if (!canOpen && !canReveal) return null
+  const normExt = String(ext ?? '').trim().replace(/^\.+/, '').toLowerCase()
 
-  async function run(kind: 'open' | 'reveal') {
+  useEffect(() => {
+    if (!canTools || !window.gamegrid?.listTools || typeof window.gamegrid?.openFileWithTool !== 'function') return
+    let stop = false
+    void window.gamegrid
+      .listTools()
+      .then((list) => {
+        if (!stop && Array.isArray(list)) setTools(list)
+      })
+      .catch(() => {
+        if (!stop) setTools([])
+      })
+    return () => {
+      stop = true
+    }
+  }, [canTools])
+
+  const matchingTools = useMemo(() => {
+    if (!canTools || isCode || !normExt) return []
+    return tools.filter((t) => t.enabled && Array.isArray(t.extensions) && t.extensions.includes(normExt))
+  }, [canTools, isCode, normExt, tools])
+
+  if (!canOpen && !canReveal && matchingTools.length === 0) return null
+
+  async function run(kind: 'open' | 'reveal' | { tool: ExternalToolInfo }) {
     setBusy(true)
     setMsg(null)
     try {
-      const r = await (kind === 'open' ? window.gamegrid?.openFile?.(fileId) : window.gamegrid?.revealFile?.(fileId))
-      if (r?.ok) setMsg({ text: kind === 'open' ? 'Opened with your default app.' : 'Shown in your file manager.', bad: false })
-      else setMsg({ text: (r?.reason && REASONS[r.reason]) || 'That did not work.', bad: true })
+      const r =
+        kind === 'open'
+          ? await window.gamegrid?.openFile?.(fileId)
+          : kind === 'reveal'
+            ? await window.gamegrid?.revealFile?.(fileId)
+            : await window.gamegrid?.openFileWithTool?.(fileId, kind.tool.id)
+      if (r?.ok) {
+        const text =
+          kind === 'open'
+            ? 'Opened with your default app.'
+            : kind === 'reveal'
+              ? 'Shown in your file manager.'
+              : `Opened in ${kind.tool.name}.`
+        setMsg({ text, bad: false })
+      } else {
+        setMsg({ text: (r?.reason && REASONS[r.reason]) || 'That did not work.', bad: true })
+      }
     } catch {
       setMsg({ text: 'That did not work.', bad: true })
     } finally {
@@ -46,12 +91,25 @@ export function OpenReveal({ fileId, isCode }: { fileId: number; isCode: boolean
 
   return (
     <div data-testid="open-reveal">
-      <Group gap="xs">
+      <Group gap="xs" wrap="wrap">
         {canOpen ? (
           <Button size="compact-md" variant="default" disabled={busy} onClick={() => void run('open')} data-testid="file-open" aria-describedby={isCode ? 'open-code-note' : undefined} title="Open with your computer's default app">
             Open
           </Button>
         ) : null}
+        {matchingTools.map((tool) => (
+          <Button
+            key={tool.id}
+            size="compact-md"
+            variant="default"
+            disabled={busy}
+            onClick={() => void run({ tool })}
+            data-testid="file-open-tool"
+            title={`Open with ${tool.name}`}
+          >
+            Open in {tool.name}
+          </Button>
+        ))}
         {canReveal ? (
           <Button size="compact-md" variant="default" disabled={busy} onClick={() => void run('reveal')} data-testid="file-reveal">
             Show in folder

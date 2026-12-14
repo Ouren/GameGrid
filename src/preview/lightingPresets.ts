@@ -1,7 +1,7 @@
 /**
- * Procedural lighting presets for the 3D viewer (B3a): our own studio look-dev style rigs. Pure data;
- * `src/components/preview/Lighting.tsx` turns them into drei Lightformers and lights. No HDR files,
- * nothing from the network, and no assets or layouts taken from any product.
+ * Lighting presets for the 3D viewer (B3a + offline CC0 HDRI maps): each preset pairs a bundled
+ * 1K CC0 Radiance `.hdr` environment (`public/env/*.hdr`, offline, no network fetches) with a
+ * procedural studio Lightformer / RoomEnvironment fallback and a shadow-casting directional key.
  */
 import type { LightingPresetId } from './viewport'
 
@@ -35,6 +35,14 @@ export interface LightingPreset {
   exposure: number
   /** Scales only the environment light (the key stays), for presets whose environment is much brighter than their key. */
   environmentIntensity: number
+  /** App-relative path to the bundled CC0 1K Radiance `.hdr` file under `public/env/`. */
+  hdriPath: string
+  /** Calibrated environment intensity when using `hdriPath`. */
+  hdriIntensity: number
+  /** Base yaw offset in degrees aligning the HDRI's dominant light with the directional key. */
+  hdriRotationDeg: number
+  /** Short credit label for display in tooltips. */
+  hdriLabel: string
 }
 
 /**
@@ -52,6 +60,10 @@ export const LIGHTING_PRESET_DATA: Record<LightingPresetId, LightingPreset> = {
     groundRoughness: 0.9,
     exposure: 1,
     environmentIntensity: 0.32,
+    hdriPath: '/env/neutral.hdr',
+    hdriIntensity: 0.72,
+    hdriRotationDeg: 0,
+    hdriLabel: 'Studio Small 08 (CC0)',
   },
   'studio-softbox': {
     id: 'studio-softbox',
@@ -67,6 +79,10 @@ export const LIGHTING_PRESET_DATA: Record<LightingPresetId, LightingPreset> = {
     groundRoughness: 0.8,
     exposure: 1.3,
     environmentIntensity: 1,
+    hdriPath: '/env/studio-softbox.hdr',
+    hdriIntensity: 0.85,
+    hdriRotationDeg: 25,
+    hdriLabel: 'Studio Small 09 (CC0)',
   },
   outdoor: {
     id: 'outdoor',
@@ -81,6 +97,10 @@ export const LIGHTING_PRESET_DATA: Record<LightingPresetId, LightingPreset> = {
     groundRoughness: 1,
     exposure: 1,
     environmentIntensity: 1,
+    hdriPath: '/env/outdoor.hdr',
+    hdriIntensity: 0.88,
+    hdriRotationDeg: 35,
+    hdriLabel: 'Kloofendal Pure Sky (CC0)',
   },
   rim: {
     id: 'rim',
@@ -96,6 +116,10 @@ export const LIGHTING_PRESET_DATA: Record<LightingPresetId, LightingPreset> = {
     groundRoughness: 0.7,
     exposure: 1.4,
     environmentIntensity: 1,
+    hdriPath: '/env/rim.hdr',
+    hdriIntensity: 0.82,
+    hdriRotationDeg: 180,
+    hdriLabel: 'Studio Small 06 (CC0)',
   },
   'dark-turntable': {
     id: 'dark-turntable',
@@ -111,5 +135,9 @@ export const LIGHTING_PRESET_DATA: Record<LightingPresetId, LightingPreset> = {
     groundRoughness: 0.35,
     exposure: 0.6,
     environmentIntensity: 1,
+    hdriPath: '/env/dark-turntable.hdr',
+    hdriIntensity: 0.78,
+    hdriRotationDeg: 0,
+    hdriLabel: 'Studio Small 05 (CC0)',
   },
 }

@@ -29,6 +29,7 @@ vi.mock('@/components/app/NamingSettings', () => ({ NamingSettings: () => null }
 vi.mock('@/components/app/QuakePaletteSettings', () => ({ QuakePaletteSettings: () => null }))
 vi.mock('@/components/app/TaskSettings', () => ({ TaskSettings: () => null }))
 vi.mock('@/components/app/ThirdPartyNotices', () => ({ ThirdPartyNotices: () => null }))
+vi.mock('@/components/app/ToolsSettings', () => ({ ToolsSettings: () => null }))
 
 import { SettingsForm } from '@/components/app/SettingsForm'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
@@ -180,5 +181,15 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(contrastRatio('#b9d8f8', '#194d78')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#ffffff', '#143658')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#b9d8f8', '#143658')).toBeGreaterThanOrEqual(4.5)
+
+    // Classic workstation status bar, scrollbars, active explorer row, and sunken viewport bezel rules exist
+    expect(css).toContain('.gg-classic-statusbar')
+    expect(css).toContain('.gg-classic-status-pane')
+    expect(css).toContain(":root[data-gg-theme='classic'] ::-webkit-scrollbar-thumb")
+    expect(css).toContain(":root[data-gg-theme='classic'] [data-testid='preview']")
+
+    const splashCss = read('electron/splash/splash.css')
+    expect(splashCss).toContain('.splash-banner')
+    expect(splashCss).toContain('.progress-track')
   })
 })

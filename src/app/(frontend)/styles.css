@@ -2561,6 +2561,120 @@ a.gg-tile:focus-visible {
 
 :root[data-gg-theme='classic'] .gg-debug {
   border-radius: 2px;
+  bottom: 34px;
+}
+
+/* Classic 24px recessed 2000s workstation status bar */
+:root[data-gg-theme='classic'] .gg-classic-statusbar {
+  flex: none;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: var(--gg-wiz-face);
+  color: var(--gg-wiz-ink);
+  font-size: 11.5px;
+  line-height: 1;
+  border-top: 1px solid var(--gg-wiz-hi);
+  box-shadow: inset 0 1px 0 var(--gg-wiz-mid);
+  user-select: none;
+}
+
+:root[data-gg-theme='classic'] .gg-classic-status-pane {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 18px;
+  padding: 0 8px;
+  background: var(--gg-wiz-face);
+  border-top: 1px solid var(--gg-wiz-lo);
+  border-left: 1px solid var(--gg-wiz-lo);
+  border-right: 1px solid var(--gg-wiz-hi);
+  border-bottom: 1px solid var(--gg-wiz-hi);
+  white-space: nowrap;
+}
+
+:root[data-gg-theme='classic'] .gg-classic-status-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-gg-theme='classic'] .gg-classic-status-btn {
+  all: unset;
+  cursor: pointer;
+  color: var(--gg-wiz-ink);
+  font: inherit;
+}
+
+:root[data-gg-theme='classic'] .gg-classic-status-btn:hover,
+:root[data-gg-theme='classic'] .gg-classic-status-link:hover {
+  text-decoration: underline;
+}
+
+:root[data-gg-theme='classic'] .gg-classic-status-link {
+  color: var(--mantine-color-anchor);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+:root[data-gg-theme='classic'] .gg-classic-status-btn:focus-visible,
+:root[data-gg-theme='classic'] .gg-classic-status-link:focus-visible {
+  outline: 1px dotted var(--gg-wiz-ink);
+  outline-offset: 1px;
+}
+
+/* Classic beveled 2000s scrollbars */
+:root[data-gg-theme='classic'] ::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-gg-theme='classic'] ::-webkit-scrollbar-track,
+:root[data-gg-theme='classic'] ::-webkit-scrollbar-corner {
+  background: var(--gg-wiz-face);
+}
+
+:root[data-gg-theme='classic'] ::-webkit-scrollbar-thumb {
+  background: var(--gg-classic-btn-bg);
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+/* Classic Explorer navy active row highlight */
+:root[data-gg-theme='classic'] [data-testid='file-row'][data-active] {
+  background-color: var(--mantine-primary-color-filled) !important;
+  color: #ffffff !important;
+}
+
+:root[data-gg-theme='classic'] [data-testid='file-row'][data-active] .gg-link,
+:root[data-gg-theme='classic'] [data-testid='file-row'][data-active] a,
+:root[data-gg-theme='classic'] [data-testid='file-row'][data-active] .mantine-Text-root {
+  color: #ffffff !important;
+}
+
+/* Classic Overview tiles & Settings group headings */
+:root[data-gg-theme='classic'] .gg-tile {
+  border-top: 3px solid var(--gg-classic-header-rule);
+}
+
+:root[data-gg-theme='classic'] .gg-set-grouphead h2 {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--gg-wiz-lo);
+  box-shadow: 0 1px 0 var(--gg-wiz-hi);
+}
+
+/* Sunken 2px classic viewport bezel without altering viewport overlay controls */
+:root[data-gg-theme='classic'] [data-testid='preview'] {
+  border-top: 2px solid var(--gg-wiz-dark);
+  border-left: 2px solid var(--gg-wiz-dark);
+  border-right: 2px solid var(--gg-wiz-hi);
+  border-bottom: 2px solid var(--gg-wiz-hi);
 }
 
 @media (forced-colors: active) {
@@ -2575,7 +2689,9 @@ a.gg-tile:focus-visible {
   :root[data-gg-theme='classic'] main .mantine-Paper-root,
   :root[data-gg-theme='classic'] .gg-note-card,
   :root[data-gg-theme='classic'] .gg-empty,
-  :root[data-gg-theme='classic'] .gg-tile {
+  :root[data-gg-theme='classic'] .gg-tile,
+  :root[data-gg-theme='classic'] .gg-classic-statusbar,
+  :root[data-gg-theme='classic'] .gg-classic-status-pane {
     background: Canvas !important;
     background-image: none !important;
     color: CanvasText !important;

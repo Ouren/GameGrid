@@ -10,7 +10,10 @@ import { defaultViewport, panelControls, panelIsDefault, parseViewport, resetPan
 /** Every control in the panel moved off its default, one at a time. */
 const CHANGES: Record<string, (p: ViewportPrefs) => ViewportPrefs> = {
   'lighting preset': (p) => ({ ...p, lighting: { ...p.lighting, preset: 'outdoor' } }),
+  'lighting source': (p) => ({ ...p, lighting: { ...p.lighting, source: 'studio' } }),
   rotation: (p) => ({ ...p, lighting: { ...p.lighting, rotationDeg: 90 } }),
+  'env intensity': (p) => ({ ...p, lighting: { ...p.lighting, envIntensity: 1.8 } }),
+  'background blur': (p) => ({ ...p, lighting: { ...p.lighting, backgroundBlur: 0.6 } }),
   shadows: (p) => ({ ...p, lighting: { ...p.lighting, shadows: 'none' } }),
   ground: (p) => ({ ...p, lighting: { ...p.lighting, ground: false } }),
   environment: (p) => ({ ...p, lighting: { ...p.lighting, showEnvironment: true } }),

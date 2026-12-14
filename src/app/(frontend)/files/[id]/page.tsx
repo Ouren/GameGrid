@@ -325,7 +325,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <FileTabsRight
           pinned={
             <Stack gap={4}>
-              <OpenReveal fileId={id} isCode={isCode} />
+              <OpenReveal fileId={id} isCode={isCode} ext={file.ext ?? undefined} />
               {isStale ? (
                 <Text size="sm">
                   <StaleBadge /> A file it was made from has changed since this export was written.
