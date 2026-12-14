@@ -49,7 +49,7 @@ function makeFakePayload(rows: FakeRow[]): Payload {
 
 describe('traverseReferences (fake Payload)', () => {
   it('excludes SIDECAR_KINDS by default and terminates on 2- and 3-node cycles', async () => {
-    expect(SIDECAR_KINDS).toEqual(['import-of', 'uid-of'])
+    expect(SIDECAR_KINDS).toEqual(['import-of', 'uid-of', 'meta-of'])
     const fake = makeFakePayload([
       { id: '1', sourceFileId: '10', targetFileId: '20', targetPath: 'b.mat', kind: 'material', via: 'path', ambiguous: false },
       { id: '2', sourceFileId: '10', targetFileId: '99', targetPath: 'a.import', kind: 'import-of', via: 'path', ambiguous: false },

@@ -74,18 +74,34 @@ function valueWord(field: string, v: unknown, options: TaskOptions): string {
 
 const WRITTEN_WORD: Record<string, string> = { title: 'title', body: 'description', state: 'open or closed state', labels: 'label', assignees: 'assignee' }
 
+function formatNamedList(list: readonly unknown[]): string {
+  const names = list
+    .map((x) => {
+      if (typeof x === 'string') return x.trim()
+      if (x && typeof x === 'object') {
+        const obj = x as Record<string, unknown>
+        const label = obj.name ?? obj.login ?? obj.title
+        if (typeof label === 'string') return label.trim()
+      }
+      return ''
+    })
+    .filter(Boolean)
+  return names.length ? names.join(', ').slice(0, 300) : 'none'
+}
+
 /** The value in a write's log entry, in words: GitHub's own shape, or the one the conflict prompt showed. */
 function writtenValue(logged: unknown): string {
   const wrapped = logged as { value?: unknown; unknown?: boolean } | null
   if (!wrapped || wrapped.unknown) return 'not known'
   const v = (wrapped.value ?? wrapped) as Record<string, unknown>
+  if (Array.isArray(v)) return formatNamedList(v)
   if (typeof v !== 'object') return String(v).slice(0, 300)
   if (typeof v.present === 'boolean') return v.present ? 'added' : 'removed'
   if (typeof v.state === 'string') return v.state === 'open' ? 'open' : v.stateReason === 'not_planned' ? 'closed as won’t do' : 'closed as done'
   const text = v.text ?? v.title ?? v.body
   if (typeof text === 'string') return text === '' ? '(empty)' : text.slice(0, 300)
   const list = v.labels ?? v.assignees
-  if (Array.isArray(list)) return list.length ? list.join(', ').slice(0, 300) : 'none'
+  if (Array.isArray(list)) return formatNamedList(list)
   return JSON.stringify(v).slice(0, 200)
 }
 

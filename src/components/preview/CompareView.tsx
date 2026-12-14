@@ -9,6 +9,7 @@ import { audioDifferences } from '@/preview/audio'
 import type { PreviewSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
 
+import { computePixelDiff, formatDiffSummary } from './imageDiff'
 import { PreviewPanel } from './PreviewPanel'
 
 export interface CompareItem {
@@ -206,6 +207,152 @@ function SplitSlider({ a, b, width, height }: { a: { url: string; label: string 
   )
 }
 
+function OnionSkinView({
+  a,
+  b,
+  width,
+  height,
+}: {
+  a: { url: string; label: string }
+  b: { url: string; label: string }
+  width: number
+  height: number
+}) {
+  const [opacityPct, setOpacityPct] = useState(50)
+  return (
+    <div data-testid="compare-onion" style={{ maxWidth: `min(100%, ${Math.max(width, 320)}px, ${(560 * width) / height}px)`, margin: '0 auto' }}>
+      <div className="gg-checker" style={{ position: 'relative', aspectRatio: `${width} / ${height}`, overflow: 'hidden' }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={a.url} alt={a.label} draggable={false} style={layer} />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={b.url} alt={b.label} draggable={false} style={{ ...layer, opacity: opacityPct / 100 }} />
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+        <button type="button" onClick={() => setOpacityPct(0)}>
+          Show A
+        </button>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={opacityPct}
+          onChange={(e) => setOpacityPct(Number(e.target.value))}
+          aria-label="Blend opacity"
+          style={{ flex: '1 1 160px' }}
+        />
+        <button type="button" onClick={() => setOpacityPct(100)}>
+          Show B
+        </button>
+        <span style={{ fontSize: 12, minWidth: 72, textAlign: 'right' }}>B opacity {opacityPct}%</span>
+      </div>
+    </div>
+  )
+}
+
+const MAX_DIFF_SIDE = 2048
+
+function DiffHeatmapView({
+  a,
+  b,
+  width,
+  height,
+}: {
+  a: { url: string; label: string }
+  b: { url: string; label: string }
+  width: number
+  height: number
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [gain, setGain] = useState<1 | 4 | 16>(4)
+  const [settled, setSettled] = useState<{ key: string; summary: string | null; failed: boolean } | null>(null)
+  const reqKey = `${a.url}|${b.url}|${gain}`
+
+  useEffect(() => {
+    let alive = true
+    const loadImg = (url: string) =>
+      new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image()
+        img.onload = () => resolve(img)
+        img.onerror = reject
+        img.src = url
+      })
+
+    Promise.all([loadImg(a.url), loadImg(b.url)])
+      .then(([imgA, imgB]) => {
+        if (!alive) return
+        const scale = Math.min(1, MAX_DIFF_SIDE / Math.max(width, height))
+        const cw = Math.max(1, Math.round(width * scale))
+        const ch = Math.max(1, Math.round(height * scale))
+        const offA = document.createElement('canvas')
+        const offB = document.createElement('canvas')
+        offA.width = offB.width = cw
+        offA.height = offB.height = ch
+        const ctxA = offA.getContext('2d', { willReadFrequently: true })
+        const ctxB = offB.getContext('2d', { willReadFrequently: true })
+        if (!ctxA || !ctxB) {
+          setSettled({ key: reqKey, summary: null, failed: true })
+          return
+        }
+        ctxA.drawImage(imgA, 0, 0, cw, ch)
+        ctxB.drawImage(imgB, 0, 0, cw, ch)
+        const res = computePixelDiff(ctxA.getImageData(0, 0, cw, ch).data, ctxB.getImageData(0, 0, cw, ch).data, cw, ch, gain)
+        const target = canvasRef.current
+        if (target) {
+          target.width = cw
+          target.height = ch
+          const outCtx = target.getContext('2d')
+          outCtx?.putImageData(new ImageData(new Uint8ClampedArray(res.pixels), cw, ch), 0, 0)
+        }
+        setSettled({ key: reqKey, summary: formatDiffSummary(res), failed: false })
+      })
+      .catch(() => {
+        if (alive) setSettled({ key: reqKey, summary: null, failed: true })
+      })
+
+    return () => {
+      alive = false
+    }
+  }, [a.url, b.url, width, height, gain, reqKey])
+
+  const current = settled?.key === reqKey ? settled : null
+
+  return (
+    <div data-testid="compare-diff" style={{ maxWidth: `min(100%, ${Math.max(width, 320)}px, ${(560 * width) / height}px)`, margin: '0 auto' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 8, fontSize: 12 }}>
+        <span data-testid="compare-diff-summary">
+          {current?.failed ? 'Could not compute pixel diff.' : (current?.summary ?? 'Computing pixel diff...')}
+        </span>
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <span>Gain</span>
+          {([1, 4, 16] as const).map((g) => (
+            <button
+              key={g}
+              type="button"
+              aria-pressed={gain === g}
+              onClick={() => setGain(g)}
+              style={{
+                padding: '2px 8px',
+                fontSize: 12,
+                fontWeight: gain === g ? 700 : 400,
+              }}
+            >
+              {g}x
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="gg-checker" style={{ display: 'flex', justifyContent: 'center', padding: 4 }}>
+        <canvas
+          ref={canvasRef}
+          data-testid="compare-diff-canvas"
+          aria-label="Pixel difference heatmap"
+          style={{ width: '100%', height: 'auto', imageRendering: 'pixelated', display: 'block' }}
+        />
+      </div>
+    </div>
+  )
+}
+
 /**
  * The viewer part of version compare: two panes using the normal viewers, an optional "Synced views"
  * switch (one camera for models, shared zoom and pan for images and sprites, shared play position for
@@ -214,9 +361,12 @@ function SplitSlider({ a, b, width, height }: { a: { url: string; label: string 
  */
 export function CompareView({ a, b, viewport, onViewportChange }: CompareViewProps) {
   const [synced, setSynced] = useState(false)
-  const [mode, setMode] = useState<'sides' | 'split'>('sides')
+  const [mode, setMode] = useState<'sides' | 'split' | 'onion' | 'diff'>('sides')
   const sameSize = useSameSize(a.source, b.source)
-  const split = mode === 'split' && sameSize !== null && a.source.kind === 'image' && b.source.kind === 'image'
+  const bothImages = a.source.kind === 'image' && b.source.kind === 'image'
+  const split = mode === 'split' && sameSize !== null && bothImages
+  const onion = mode === 'onion' && sameSize !== null && bothImages
+  const diff = mode === 'diff' && sameSize !== null && bothImages
   const pair = JSON.stringify([a.source, b.source])
   // A fresh channel each time sync is switched on, and for each new pair.
   const sync = useMemo(() => (synced && pair ? createViewSync() : undefined), [synced, pair])
@@ -228,11 +378,12 @@ export function CompareView({ a, b, viewport, onViewportChange }: CompareViewPro
   )
   // With synced views both audio panes play together: only the chosen one is heard.
   const audible = (pane: 'a' | 'b') => (bothAudio && synced ? listen === pane : true)
+  const activeMode = split ? 'split' : onion ? 'onion' : diff ? 'diff' : 'sides'
 
   return (
-    <div data-testid="compare" data-synced={String(synced)} data-mode={split ? 'split' : 'sides'}>
+    <div data-testid="compare" data-synced={String(synced)} data-mode={activeMode}>
       <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-        {!split && (
+        {activeMode === 'sides' && (
           <label>
             <Tip label="What you do on one side also happens on the other: 3D camera, picture zoom and pan, or video and audio playback.">
               <input type="checkbox" checked={synced} onChange={(e) => setSynced(e.target.checked)} aria-label="Synced views" />
@@ -253,24 +404,38 @@ export function CompareView({ a, b, viewport, onViewportChange }: CompareViewPro
         {sameSize && (
           <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', gap: 12 }} aria-label="Compare mode">
             <label>
-              <input type="radio" name="compare-mode" checked={!split} onChange={() => setMode('sides')} aria-label="Side by side" /> Side by side
+              <input type="radio" name="compare-mode" checked={activeMode === 'sides'} onChange={() => setMode('sides')} aria-label="Side by side" /> Side by side
             </label>
             <label>
-              <input type="radio" name="compare-mode" checked={split} onChange={() => setMode('split')} aria-label="Split slider" /> Split slider
+              <input type="radio" name="compare-mode" checked={activeMode === 'split'} onChange={() => setMode('split')} aria-label="Split slider" /> Split slider
+            </label>
+            <label>
+              <input type="radio" name="compare-mode" checked={activeMode === 'onion'} onChange={() => setMode('onion')} aria-label="Onion skin" /> Onion skin
+            </label>
+            <label>
+              <input type="radio" name="compare-mode" checked={activeMode === 'diff'} onChange={() => setMode('diff')} aria-label="Diff heatmap" /> Diff heatmap
             </label>
           </fieldset>
         )}
       </div>
       {split ? (
         <Hint>Drag across the picture, or use the slider below it, to move the divider.</Hint>
+      ) : onion ? (
+        <Hint>Adjust B opacity to inspect subtle framing, color, or silhouette shifts.</Hint>
+      ) : diff ? (
+        <Hint>Changed pixels glow amber to magenta over dimmed unchanged areas.</Hint>
       ) : (
         <>
           {[a, b].some((x) => x.source.kind === 'image' || x.source.kind === 'hdr-image' || x.source.kind === 'sprite') ? <Hint>Scroll over a picture or sprite to zoom, and drag it to pan.</Hint> : null}
-          {!sameSize && a.source.kind === 'image' && b.source.kind === 'image' ? <Hint>A split slider is offered when both images have the same pixel size.</Hint> : null}
+          {!sameSize && bothImages ? <Hint>Overlay compare modes are offered when both images have the same pixel size.</Hint> : null}
         </>
       )}
       {split && a.source.kind === 'image' && b.source.kind === 'image' ? (
         <SplitSlider a={{ url: a.source.url, label: a.label }} b={{ url: b.source.url, label: b.label }} width={sameSize.width} height={sameSize.height} />
+      ) : onion && a.source.kind === 'image' && b.source.kind === 'image' ? (
+        <OnionSkinView a={{ url: a.source.url, label: a.label }} b={{ url: b.source.url, label: b.label }} width={sameSize.width} height={sameSize.height} />
+      ) : diff && a.source.kind === 'image' && b.source.kind === 'image' ? (
+        <DiffHeatmapView a={{ url: a.source.url, label: a.label }} b={{ url: b.source.url, label: b.label }} width={sameSize.width} height={sameSize.height} />
       ) : (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <Pane pane="a" item={a} sync={sync} viewport={viewport} onViewportChange={onViewportChange} audible={audible('a')} changedFacts={changedFacts} />

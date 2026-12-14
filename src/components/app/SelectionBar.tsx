@@ -10,10 +10,17 @@ import { sameNamedAsset } from '@/naming/assetFromFiles'
 import { compareHref } from './compareTargets'
 import { Hint } from './PageHeader'
 import { addVersionToAsset, createAssetFromFiles, listAssets, referencedDependenciesForFiles, suggestAssetFromFiles } from './assetActions'
+import { bulkReviewFiles } from './reviewActions'
+import { bulkTagFiles } from './tagActions'
 import { linkFilesToTask } from './taskApi'
 import { TaskPicker } from './TaskPicker'
 
 const TYPES = ['character', 'environment', 'prop', 'vfx', 'ui', 'audio', 'animation', 'other']
+const REVIEW_CHOICES = [
+  { value: 'approved', label: 'Approved' },
+  { value: 'needs-changes', label: 'Needs changes' },
+  { value: 'pending', label: 'Pending' },
+]
 
 /**
  * Shown while files are selected in the browser: make them a new asset (with its first version) or a
@@ -29,7 +36,7 @@ export function SelectionBar({
   onAddFiles?: (ids: number[]) => void
 }) {
   const router = useRouter()
-  const [mode, setMode] = useState<null | 'asset' | 'version' | 'task'>(null)
+  const [mode, setMode] = useState<null | 'asset' | 'version' | 'task' | 'tag' | 'review'>(null)
   // The name and type are filled from the selected files. The name is shown as text; changing it is a deliberate step.
   const [name, setName] = useState('')
   const [type, setType] = useState('other')
@@ -42,6 +49,10 @@ export function SelectionBar({
   const [assets, setAssets] = useState<{ id: number; name: string }[] | null>(null)
   const [assetId, setAssetId] = useState('')
   const [desc, setDesc] = useState('')
+  const [bulkTag, setBulkTag] = useState('')
+  const [bulkReviewStatus, setBulkReviewStatus] = useState('approved')
+  const [bulkReviewNote, setBulkReviewNote] = useState('')
+  const [exportingFormat, setExportingFormat] = useState<null | 'csv' | 'json'>(null)
   const [msg, setMsg] = useState<{ text: string; bad: boolean; href?: string; linkLabel?: string } | null>(null)
   const [extraDeps, setExtraDeps] = useState<{
     forKey: string
@@ -163,6 +174,71 @@ export function SelectionBar({
       else setMsg({ text: r.error, bad: true })
     })
 
+  const applyBulkTag = (action: 'add' | 'remove') =>
+    start(async () => {
+      const r = await bulkTagFiles(selected, bulkTag, action)
+      if (r.ok) {
+        setMsg({
+          text: `${r.action === 'add' ? 'Added' : 'Hid'} tag "${r.tag}" on ${r.count} file${r.count === 1 ? '' : 's'}.`,
+          bad: false,
+        })
+        setBulkTag('')
+        setMode(null)
+        router.refresh()
+      } else {
+        setMsg({ text: r.error, bad: true })
+      }
+    })
+
+  const applyBulkReview = () =>
+    start(async () => {
+      const r = await bulkReviewFiles(selected, bulkReviewStatus, bulkReviewNote)
+      if (r.ok) {
+        const skipped = r.skippedUnversioned > 0 ? ` (${r.skippedUnversioned} unversioned skipped.)` : ''
+        setMsg({
+          text: `Marked ${r.updated} version${r.updated === 1 ? '' : 's'} as ${r.status}.${skipped}`,
+          bad: false,
+        })
+        setBulkReviewNote('')
+        setMode(null)
+        router.refresh()
+      } else {
+        setMsg({ text: r.error, bad: true })
+      }
+    })
+
+  const downloadManifest = async (format: 'csv' | 'json') => {
+    setMsg(null)
+    setExportingFormat(format)
+    try {
+      const res = await fetch('/runtime/files/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileIds: selected, format }),
+      })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string }
+        setMsg({ text: body.error ?? 'Could not export manifest.', bad: true })
+        return
+      }
+      const blob = await res.blob()
+      const day = new Date().toISOString().slice(0, 10)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `gamegrid-manifest-${day}.${format}`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      setMsg({ text: `Exported ${selected.length} file${selected.length === 1 ? '' : 's'} as ${format.toUpperCase()}.`, bad: false })
+    } catch {
+      setMsg({ text: 'Could not export manifest.', bad: true })
+    } finally {
+      setExportingFormat(null)
+    }
+  }
+
   const sameAsset = mode === 'asset' ? sameNamedAsset(assets ?? [], name) : undefined
 
   return (
@@ -181,11 +257,23 @@ export function SelectionBar({
           <Button size="compact-sm" variant="default" onClick={() => { setMode((m) => (m === 'task' ? null : 'task')); setMsg(null) }} aria-expanded={mode === 'task'} data-testid="link-task-open">
             Link to task…
           </Button>
+          <Button size="compact-sm" variant="default" onClick={() => { setMode((m) => (m === 'tag' ? null : 'tag')); setMsg(null) }} aria-expanded={mode === 'tag'} data-testid="bulk-tag-open">
+            Tag…
+          </Button>
+          <Button size="compact-sm" variant="default" onClick={() => { setMode((m) => (m === 'review' ? null : 'review')); setMsg(null) }} aria-expanded={mode === 'review'} data-testid="bulk-review-open">
+            Review…
+          </Button>
           {selected.length === 2 ? (
             <Button size="compact-sm" variant="default" component={Link} href={compareHref(selected[0]!, selected[1]!)} data-testid="compare-selected">
               Compare
             </Button>
           ) : null}
+          <Button size="compact-sm" variant="default" loading={exportingFormat === 'csv'} onClick={() => void downloadManifest('csv')} data-testid="export-manifest-csv">
+            Export CSV
+          </Button>
+          <Button size="compact-sm" variant="default" loading={exportingFormat === 'json'} onClick={() => void downloadManifest('json')} data-testid="export-manifest-json">
+            Export JSON
+          </Button>
           <Button size="compact-sm" variant="subtle" onClick={() => { onClear(); setMode(null) }} data-testid="selection-clear">
             Clear selection
           </Button>
@@ -195,6 +283,8 @@ export function SelectionBar({
       {mode === 'asset' ? <Hint>This makes a new asset with the selected files as version 1. Its name and type come from the files.</Hint> : null}
       {mode === 'version' ? <Hint>The selected files become the chosen asset&rsquo;s next version. The version number is assigned for you.</Hint> : null}
       {mode === 'task' ? <Hint>Link the selected files to an existing task.</Hint> : null}
+      {mode === 'tag' ? <Hint>Add or hide a tag across all selected files.</Hint> : null}
+      {mode === 'review' ? <Hint>Update review status on every versioned file in this selection.</Hint> : null}
 
       {mode === 'asset' ? (
         <form
@@ -315,6 +405,63 @@ export function SelectionBar({
       ) : null}
 
       {mode === 'task' ? <TaskPicker onPick={linkSelectedToTask} /> : null}
+
+      {mode === 'tag' ? (
+        <form
+          aria-label="Bulk tag selected files"
+          onSubmit={(e) => {
+            e.preventDefault()
+            applyBulkTag('add')
+          }}
+        >
+          <Group align="flex-end" gap="sm" wrap="wrap">
+            <TextInput
+              label="Tag name"
+              placeholder="e.g. hero-prop"
+              maxLength={64}
+              value={bulkTag}
+              onChange={(e) => setBulkTag(e.currentTarget.value)}
+              data-testid="bulk-tag-input"
+            />
+            <Button type="submit" loading={pending} disabled={!bulkTag.trim()} data-testid="bulk-tag-add">
+              Add tag
+            </Button>
+            <Button type="button" variant="default" loading={pending} disabled={!bulkTag.trim()} onClick={() => applyBulkTag('remove')} data-testid="bulk-tag-remove">
+              Hide tag
+            </Button>
+          </Group>
+        </form>
+      ) : null}
+
+      {mode === 'review' ? (
+        <form
+          aria-label="Bulk review selected files"
+          onSubmit={(e) => {
+            e.preventDefault()
+            applyBulkReview()
+          }}
+        >
+          <Group align="flex-end" gap="sm" wrap="wrap">
+            <NativeSelect
+              label="Review status"
+              value={bulkReviewStatus}
+              onChange={(e) => setBulkReviewStatus(e.currentTarget.value)}
+              data={REVIEW_CHOICES}
+              data-testid="bulk-review-status"
+            />
+            <TextInput
+              label="Note (optional)"
+              maxLength={200}
+              value={bulkReviewNote}
+              onChange={(e) => setBulkReviewNote(e.currentTarget.value)}
+              data-testid="bulk-review-note"
+            />
+            <Button type="submit" loading={pending} data-testid="bulk-review-apply">
+              Apply review
+            </Button>
+          </Group>
+        </form>
+      ) : null}
 
       {msg ? (
         <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid="selection-message">

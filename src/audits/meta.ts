@@ -32,6 +32,24 @@ export const AUDIT_META: readonly AuditMeta[] = [
     question: 'Which assets exceed triangle, texture, VRAM, audio, or GameMaker texture-group budgets?',
     cheap: true,
   },
+  {
+    id: 'texture-hygiene',
+    title: 'Texture & VRAM health',
+    question: 'Which textures have non-power-of-two sizes, oversize dimensions, heavy VRAM, or Unity Read/Write enabled?',
+    cheap: true,
+  },
+  {
+    id: 'audio-hygiene',
+    title: 'Audio hygiene',
+    question: 'Which audio files are uncompressed long tracks, oversampled (> 48 kHz), high bit-depth (> 16-bit), clipping, or stereo short SFX?',
+    cheap: true,
+  },
+  {
+    id: 'mesh-hygiene',
+    title: '3D mesh & rig health',
+    question: 'Which 3D models have very high triangle counts, excessive material draw calls, heavy bone rigs, missing glTF textures, or uncompressed geometry?',
+    cheap: true,
+  },
   { id: 'missing-references', title: 'Missing references', question: 'Which files point to something that is missing?', cheap: false },
   {
     id: 'possibly-unused',
@@ -44,6 +62,12 @@ export const AUDIT_META: readonly AuditMeta[] = [
     title: 'Stale or unpublished exports',
     question: 'Which exported files are older than their authoring files?',
     cheap: true,
+  },
+  {
+    id: 'scene-breakdown',
+    title: 'Scene breakdown',
+    question: 'Which scenes or prefabs reference outdated versions, stale exports, changed publishes, or rejected assets?',
+    cheap: false,
   },
 ] as const
 

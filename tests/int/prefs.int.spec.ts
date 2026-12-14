@@ -178,3 +178,22 @@ describe('palette recents preference', () => {
     expect(mergeInitialPrefs(full)).toBe(full)
   })
 })
+
+describe('appearance style preference', () => {
+  it('defaults to classic, keeps modern, and falls back to classic for invalid or older profiles', async () => {
+    expect(DEFAULT_PREFS.appearance).toEqual({ theme: 'system', style: 'classic' })
+    expect(parsePrefs({ appearance: { theme: 'dark' } }).appearance).toEqual({ theme: 'dark', style: 'classic' })
+    expect(parsePrefs({ appearance: { theme: 'light', style: 'modern' } }).appearance).toEqual({ theme: 'light', style: 'modern' })
+    expect(parsePrefs({ appearance: { theme: 'light', style: 'futuristic' } }).appearance).toEqual({ theme: 'light', style: 'classic' })
+
+    const { mergeInitialPrefs } = await import('@/prefs/constants')
+    const legacy = { ...DEFAULT_PREFS, appearance: { theme: 'dark' } }
+    expect(mergeInitialPrefs(legacy).appearance).toEqual({ theme: 'dark', style: 'classic' })
+    expect(mergeInitialPrefs({ appearance: { theme: 'dark', style: 'modern' } }).appearance).toEqual({ theme: 'dark', style: 'modern' })
+
+    const updated = setPref(DEFAULT_PREFS, 'appearance', { style: 'modern' })
+    expect(updated.appearance).toEqual({ theme: 'system', style: 'modern' })
+    expect(parsePrefs(JSON.stringify(updated)).appearance).toEqual({ theme: 'system', style: 'modern' })
+    expect(resetSection(updated, 'appearance').appearance).toEqual({ theme: 'system', style: 'classic' })
+  })
+})

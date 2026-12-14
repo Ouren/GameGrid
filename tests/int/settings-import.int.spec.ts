@@ -20,6 +20,7 @@ vi.mock('@/components/app/NamingSettings', () => ({ NamingSettings: () => null }
 vi.mock('@/components/app/QuakePaletteSettings', () => ({ QuakePaletteSettings: () => null }))
 vi.mock('@/components/app/TaskSettings', () => ({ TaskSettings: () => null }))
 vi.mock('@/components/app/ThirdPartyNotices', () => ({ ThirdPartyNotices: () => null }))
+vi.mock('@/components/app/ToolsSettings', () => ({ ToolsSettings: () => null }))
 
 import { onProjectsChange } from '@/components/app/projectView'
 import { SettingsForm } from '@/components/app/SettingsForm'
@@ -27,7 +28,7 @@ import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { DEFAULT_PREFS, type Prefs } from '@/prefs/schema'
 
 const saved: Prefs[] = []
-const mine = { ...DEFAULT_PREFS, density: 'compact', appearance: { theme: 'dark' } }
+const mine = { ...DEFAULT_PREFS, density: 'compact', appearance: { ...DEFAULT_PREFS.appearance, theme: 'dark' } }
 
 beforeAll(() => {
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true

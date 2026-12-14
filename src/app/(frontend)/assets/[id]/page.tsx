@@ -1,6 +1,7 @@
 import { Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { AssetActivityFeed } from '@/components/app/AssetActivityFeed'
 import { BackLink } from '@/components/app/BackLink'
 import { DeleteEntity, RemoveAssetFile } from '@/components/app/DeleteEntity'
 import { AssetForm } from '@/components/app/EntityForms'
@@ -8,11 +9,15 @@ import { GameIcon } from '@/components/app/GameIcon'
 import { NewVersionForm, type NewVersionQuickFile } from '@/components/app/NewVersionForm'
 import { NoteThread } from '@/components/app/NoteThread'
 import { Hint } from '@/components/app/PageHeader'
+import { PinWorkButton } from '@/components/app/PinWorkButton'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { TaskList } from '@/components/app/TaskList'
+import { VersionProgressionCard } from '@/components/app/VersionProgressionCard'
 import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
 import { SplitPane } from '@/components/app/SplitPane'
 import { getAppPayload } from '@/lib/getAppPayload'
+import { loadAssetActivity } from '@/model/assetActivity'
+import { loadAssetVersionProgression } from '@/model/versionProgression'
 import React from 'react'
 
 export const dynamic = 'force-dynamic'
@@ -30,10 +35,12 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
   if (!asset) notFound()
 
   const notes = await loadNotes(payload, 'assets', id)
-  const [versions, defs, tasks] = await Promise.all([
+  const [versions, defs, tasks, activity, progression] = await Promise.all([
     payload.find({ collection: 'versions', where: { asset: { equals: id } }, sort: '-number', limit: 200, depth: 0 }),
     fieldDefsFor(payload, 'assets'),
     loadTaskData(payload, { assetId: id }),
+    loadAssetActivity(payload, id),
+    loadAssetVersionProgression(payload, id),
   ])
   const latest = versions.docs[0] ?? null
   const latestFileIds = (latest?.files ?? []).map(idOf)
@@ -83,9 +90,10 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
         <BackLink list="/assets" label="Back to assets" />
         <Group gap="sm" mt="xs" wrap="nowrap" align="center">
           <GameIcon name="asset" size={32} />
-          <Title order={1} data-testid="asset-title" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Title order={1} data-testid="asset-title" style={{ minWidth: 0, overflowWrap: 'anywhere', flex: 1 }}>
             {asset.name}
           </Title>
+          <PinWorkButton kind="asset" id={id} label={asset.name} href={`/assets/${id}`} />
         </Group>
       </div>
 
@@ -137,6 +145,22 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
           </Table>
         )}
         <NewVersionForm assetId={id} nextVersionNumber={nextVersionNumber} latestVersion={latestVersionQuick} assetFiles={assetFilesQuick} />
+      </section>
+
+      {progression.length >= 2 || progression.some((p) => p.totalBytes > 0 || p.totalTriangles > 0 || p.totalVramBytes > 0) ? (
+        <section aria-labelledby="aprog-h">
+          <Title order={2} size="h3" id="aprog-h" mb="xs">
+            Spec Progression
+          </Title>
+          <VersionProgressionCard points={progression} />
+        </section>
+      ) : null}
+
+      <section aria-labelledby="aa-h">
+        <Title order={2} size="h3" id="aa-h" mb="xs">
+          Activity
+        </Title>
+        <AssetActivityFeed events={activity} />
       </section>
 
       <section aria-labelledby="af-h">

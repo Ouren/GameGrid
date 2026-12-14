@@ -10,13 +10,15 @@ import path from 'node:path'
 // SVG is not listed: the default app is usually a browser, which would run its <script> from file://.
 const OPENABLE = new Set([
   // images and textures
-  'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tga', 'tif', 'tiff', 'psd', 'exr', 'hdr', 'dds', 'ktx2', 'kra', 'aseprite',
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tga', 'tif', 'tiff', 'psd', 'psb', 'exr', 'hdr', 'dds', 'ktx2', 'kra', 'ase', 'aseprite',
+  // fonts
+  'ttf', 'otf', 'woff', 'woff2',
   // 3D and DCC files (opened by the user's modelling tools)
   'glb', 'gltf', 'fbx', 'obj', 'mtl', 'stl', 'ply', 'dae', '3ds', 'blend', 'ma', 'mb', 'max', 'c4d', 'ztl', 'spp', 'usd', 'usda', 'usdc', 'usdz', 'abc',
   // audio and video
   'wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a', 'mp4', 'mov', 'webm', 'mkv', 'avi',
   // engine asset files (opened by the user's engine/editor association)
-  'tscn', 'tres', 'scn', 'res', 'yy', 'yyp', 'uasset', 'umap',
+  'tscn', 'tres', 'scn', 'res', 'yy', 'yyp', 'uasset', 'umap', 'unity', 'prefab', 'mat', 'asset', 'anim', 'controller',
   // level editor maps (TrenchBroom .map is plain brush text; .qc/.qh QuakeC stays code)
   'map',
   // documents

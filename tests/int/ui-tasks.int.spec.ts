@@ -77,6 +77,19 @@ describe('task helpers', () => {
     expect(changeText({ id: 8, at: '', who: null, field: 'remote:title', from: { value: { title: 'Old' } }, to: { value: { kind: 'text', text: 'New' } } }, options)).toBe('Saved the title to GitHub: New (it replaced: Old)')
     expect(changeText({ id: 9, at: '', who: null, field: 'remote:assignees:e2e-user:mine-kept', from: null, to: { value: { kind: 'present', present: true } } }, options)).toMatch(/^Used GitHub’s /)
     expect(changeText({ id: 10, at: '', who: null, field: 'remote-created', from: null, to: { repo: 'studio/game', number: 4 } }, options)).toBe('Created issue studio/game#4 on GitHub')
+    expect(
+      changeText(
+        {
+          id: 11,
+          at: '',
+          who: null,
+          field: 'remote:labels',
+          from: { value: ['bug', 'needs-art'] },
+          to: { value: [{ id: 7, name: 'slow-save' }, { id: 6, name: 'slow-made' }] },
+        },
+        options,
+      ),
+    ).toBe('Saved the label to GitHub: slow-save, slow-made (it replaced: bug, needs-art)')
     expect(readError({ errors: [{ message: 'Invalid', data: { errors: [{ path: 'title', message: 'Too long.' }] } }] }, 'x')).toEqual({ error: 'Too long.', fieldErrors: { title: 'Too long.' } })
     expect(safeColor('red;background:url(x)')).toBeNull()
   })

@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const root = process.cwd()
-const ASSET = /\.(svg|png|ico|webp|jpe?g|gif|ttf|otf|woff2?)$/i
+const ASSET = /\.(svg|png|ico|webp|jpe?g|gif|ttf|otf|woff2?|hdr|exr)$/i
 const failures = []
 const esc = (s) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')
 
@@ -38,7 +38,7 @@ const walk = (dir) => {
   }
   for (const e of entries) if (e.isDirectory() && e.name !== 'node_modules') walk(path.join(dir, e.name))
 }
-for (const dir of ['src', 'assets']) if (fs.existsSync(path.join(root, dir))) walk(path.join(root, dir))
+for (const dir of ['src', 'assets', 'public']) if (fs.existsSync(path.join(root, dir))) walk(path.join(root, dir))
 
 if (failures.length) {
   console.error('check-asset-licenses: FAIL\n  ' + failures.join('\n  '))

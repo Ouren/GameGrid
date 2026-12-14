@@ -9,6 +9,9 @@ import { z } from 'zod'
 export const LIGHTING_PRESETS = ['neutral', 'studio-softbox', 'outdoor', 'rim', 'dark-turntable'] as const
 export type LightingPresetId = (typeof LIGHTING_PRESETS)[number]
 
+export const LIGHTING_SOURCES = ['hdri', 'studio'] as const
+export type LightingSource = (typeof LIGHTING_SOURCES)[number]
+
 export const VIEW_MODES = ['shaded', 'wireframe', 'normals', 'uv'] as const
 export type ViewMode = (typeof VIEW_MODES)[number]
 
@@ -30,8 +33,14 @@ const backgroundSchema = z.object({
 
 const lightingSchema = z.object({
   preset: z.enum(LIGHTING_PRESETS),
+  /** Environment lighting source: bundled CC0 HDRI map or procedural studio Lightformers. */
+  source: z.enum(LIGHTING_SOURCES).catch('hdri'),
   /** Environment rotation about the vertical axis, degrees. */
   rotationDeg: z.number().min(0).max(360),
+  /** Multiplier on environment (sky) intensity, leaving the directional key light unchanged. */
+  envIntensity: z.number().min(0.1).max(3).catch(1),
+  /** Blur applied when drawing the environment as the viewport background. */
+  backgroundBlur: z.number().min(0).max(1).catch(0.15),
   shadows: z.enum(SHADOW_MODES),
   ground: z.boolean(),
   /** Draw the environment itself behind the model instead of the background colour. */
@@ -84,7 +93,7 @@ export function defaultViewport(): ViewportPrefs {
     fov: 45,
     toneMapping: 'neutral',
     exposure: 1,
-    lighting: { preset: 'neutral', rotationDeg: 0, shadows: 'contact', ground: true, showEnvironment: false },
+    lighting: { preset: 'neutral', source: 'hdri', rotationDeg: 0, envIntensity: 1, backgroundBlur: 0.15, shadows: 'contact', ground: true, showEnvironment: false },
     fly: { speed: 1, sensitivity: 1, invertY: false, fov: 70 },
   }
 }
@@ -145,7 +154,10 @@ export function parseViewport(raw: unknown): ViewportPrefs {
     exposure: field(viewportSchema.shape.exposure, r.exposure, d.exposure),
     lighting: {
       preset: field(lightingSchema.shape.preset, li.preset, d.lighting.preset),
+      source: field(lightingSchema.shape.source, li.source, d.lighting.source),
       rotationDeg: field(lightingSchema.shape.rotationDeg, li.rotationDeg, d.lighting.rotationDeg),
+      envIntensity: field(lightingSchema.shape.envIntensity, li.envIntensity, d.lighting.envIntensity),
+      backgroundBlur: field(lightingSchema.shape.backgroundBlur, li.backgroundBlur, d.lighting.backgroundBlur),
       shadows: field(lightingSchema.shape.shadows, li.shadows, d.lighting.shadows),
       ground: field(z.boolean(), li.ground, d.lighting.ground),
       showEnvironment: field(z.boolean(), li.showEnvironment, d.lighting.showEnvironment),

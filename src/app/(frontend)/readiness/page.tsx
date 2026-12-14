@@ -3,9 +3,11 @@ import React from 'react'
 import { EmptyState } from '@/components/app/EmptyState'
 import { NoProjectFolders } from '@/components/app/NoProjectFolders'
 import { PageHeader } from '@/components/app/PageHeader'
+import { ProjectBuildGateCard } from '@/components/app/ProjectBuildGateCard'
 import { ReadinessView } from '@/components/app/ReadinessView'
 import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
 import { getAppPayload } from '@/lib/getAppPayload'
+import { evaluateProjectBuildGate } from '@/model/buildGate'
 import { evaluateLevelReadiness, listProjectLevels } from '@/model/readiness'
 
 export const dynamic = 'force-dynamic'
@@ -33,7 +35,10 @@ export default async function ReadinessPage({
   const levels = await listProjectLevels(payload, project.id)
   const chosenId = sp.level ? Number(sp.level) : undefined
   const chosen = (chosenId && levels.find((l) => l.id === chosenId)) || levels[0] || null
-  const report = chosen ? await evaluateLevelReadiness(payload, project.id, chosen.id) : null
+  const [report, buildGate] = await Promise.all([
+    chosen ? evaluateLevelReadiness(payload, project.id, chosen.id) : Promise.resolve(null),
+    levels.length > 0 ? evaluateProjectBuildGate(payload, project.id) : Promise.resolve(null),
+  ])
 
   return (
     <>
@@ -43,7 +48,10 @@ export default async function ReadinessPage({
           No scenes or levels (.tscn, .umap, .map, GameMaker rooms) are indexed in this project yet.
         </EmptyState>
       ) : (
-        <ReadinessView levels={levels} report={report} />
+        <>
+          <ProjectBuildGateCard gate={buildGate} projectName={project.name} />
+          <ReadinessView levels={levels} report={report} />
+        </>
       )}
     </>
   )

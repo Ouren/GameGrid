@@ -16,6 +16,10 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   tscn: 'tscn', tres: 'tres', material: 'material', scn: 'scn', yy: 'yy', yyp: 'yyp',
   uproject: 'uproject', uplugin: 'uplugin',
   gdshader: 'gdshader', gdshaderinc: 'gdshaderinc',
+  // Unity scenes, prefabs, materials, assets, anims, controllers and meta sidecars
+  unity: 'unity', prefab: 'prefab', mat: 'mat', asset: 'asset', anim: 'anim',
+  controller: 'controller', overridecontroller: 'controller', playable: 'playable',
+  spriteatlas: 'spriteatlas', rendertexture: 'rendertexture', physicmaterial: 'physicmaterial', meta: 'meta',
   // Quake family. The names say nothing more: .map is also a source map or a linker map, and only
   // the analyzer's tags identify a Quake file.
   map: 'map', wad: 'wad',

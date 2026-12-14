@@ -20,6 +20,7 @@ import { QuakePaletteSettings } from './QuakePaletteSettings'
 import { TaskSettings } from './TaskSettings'
 import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
+import { ToolsSettings } from './ToolsSettings'
 import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { readSettingsImport } from '@/prefs/importSettings'
@@ -63,6 +64,7 @@ const GROUPS = [
       ['h-density', 'Density'],
       ['h-motion', 'Motion'],
       ['h-units', 'Units'],
+      ['h-tools', 'My tools'],
     ],
   },
   {
@@ -119,12 +121,13 @@ const CATEGORIES: readonly { id: CategoryFilter; label: string }[] = [
 /** Searchable descriptions and keywords for each of the 19 settings sections. */
 const SECTION_KEYWORDS: Record<SectionId, string> = {
   'h-prof': 'profiles people users switch launch picker who is using',
-  'h-appearance': 'theme light dark system panel layout sidebar reset',
+  'h-appearance': 'theme light dark system classic modern style panel layout sidebar reset',
   'h-density': 'compact comfortable spacious row height spacing files list',
   'h-motion': 'reduce animation sprite hover play loading',
   'h-units': 'model length meters centimeters millimeters inches feet file size kib mib kb mb iec si',
+  'h-tools': 'tools launcher blender godot aseprite krita gimp audacity photoshop marmoset substance open with external app dcc',
   'h-fileBrowser': 'list grid thumbnail size folder tree engine files godot unity import meta dotfiles',
-  'h-viewport': '3d orbit pan zoom speed invert grid axes view mode wireframe fov field of view exposure tone mapping lighting preset shadows ground plane',
+  'h-viewport': '3d orbit pan zoom speed invert grid axes view mode wireframe fov field of view exposure tone mapping lighting preset hdri sky blur brightness shadows ground plane',
   'h-projects': 'create rename delete switch projects machine workspace across all projects',
   'h-tasks': 'review labels milestones default',
   'h-naming': 'rules conventions schema presets audit regex pattern',
@@ -449,6 +452,24 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           />
         </div>
         <div>
+          <Text id="lbl-style" size="sm" fw={500} mb={4}>
+            Style
+          </Text>
+          <SegmentedControl
+            aria-labelledby="lbl-style"
+            data-testid="pref-style"
+            value={prefs.appearance.style ?? 'classic'}
+            onChange={(x) => set('appearance', { style: x as 'classic' | 'modern' })}
+            data={[
+              { value: 'classic', label: 'Classic' },
+              { value: 'modern', label: 'Modern' },
+            ]}
+          />
+          <Text size="xs" c="dimmed" mt={4}>
+            Classic uses the beveled 2000s desktop look. Modern uses the flat layout.
+          </Text>
+        </div>
+        <div>
           <Text size="sm" fw={500} mb={4}>
             Panel layout
           </Text>
@@ -513,6 +534,8 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         />
       </Section>
       ) : null}
+
+      {showSection('h-tools') ? <ToolsSettings /> : null}
       </SettingsGroup>
       ) : null}
 
@@ -576,6 +599,27 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           value={v.lighting.preset}
           onChange={(e) => setLight({ preset: e.currentTarget.value })}
         />
+        <NativeSelect
+          label="Environment source"
+          data={[
+            { value: 'hdri', label: 'HDRI (CC0)' },
+            { value: 'studio', label: 'Procedural studio' },
+          ]}
+          value={v.lighting.source ?? 'hdri'}
+          onChange={(e) => setLight({ source: e.currentTarget.value })}
+        />
+        <div>
+          <Text id="lbl-sky-intensity" size="sm" fw={500}>
+            Sky brightness: {(v.lighting.envIntensity ?? 1).toFixed(1)}&times;
+          </Text>
+          <Slider aria-labelledby="lbl-sky-intensity" min={0.1} max={3} step={0.1} value={v.lighting.envIntensity ?? 1} onChange={(n) => setLight({ envIntensity: n })} />
+        </div>
+        <div>
+          <Text id="lbl-sky-blur" size="sm" fw={500}>
+            Sky blur: {Math.round((v.lighting.backgroundBlur ?? 0.15) * 100)}%
+          </Text>
+          <Slider aria-labelledby="lbl-sky-blur" min={0} max={1} step={0.05} value={v.lighting.backgroundBlur ?? 0.15} onChange={(n) => setLight({ backgroundBlur: n })} />
+        </div>
         <NativeSelect label="Shadows" data={[...SHADOW_MODES]} value={v.lighting.shadows} onChange={(e) => setLight({ shadows: e.currentTarget.value })} />
         <Switch label="Ground plane" checked={v.lighting.ground} onChange={(e) => setLight({ ground: e.currentTarget.checked })} />
       </Section>

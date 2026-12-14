@@ -40,7 +40,7 @@ process.on('exit', (code) => {
   }
 })
 const child = spawn(exe, [], {
-  env: { ...process.env, GG_SMOKE_OUT: out, GG_USER_DATA: path.join(tmp, 'userData') },
+  env: { ...process.env, GG_TEST_HEADLESS: '1', GG_SMOKE_OUT: out, GG_USER_DATA: path.join(tmp, 'userData') },
   stdio: 'inherit',
 })
 const timer = setTimeout(() => {

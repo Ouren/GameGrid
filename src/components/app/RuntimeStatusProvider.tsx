@@ -155,6 +155,11 @@ export function RuntimeStatusProvider({ children }: { children: React.ReactNode 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>
 }
 
+/** Reads the shared /runtime/status store when present, or null outside RuntimeStatusProvider. */
+export function useOptionalRuntimeStatus(): RuntimeStatusStore | null {
+  return useContext(Ctx)
+}
+
 /** One source's status from the shared store; without a provider above, the caller reads its own. */
 export function useRuntimeSourceStatus(sourceId: string): { status: SourceStatus | null; reached: boolean; refresh: () => Promise<void> } {
   const shared = useContext(Ctx)

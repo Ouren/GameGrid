@@ -20,6 +20,12 @@ contextBridge.exposeInMainWorld('gamegrid', {
   openFile: (fileId: string | number): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-file', fileId),
   /** Shows the file in Explorer/Finder. */
   revealFile: (fileId: string | number): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:reveal-file', fileId),
+  /** Reads, saves and detects user-configured external applications in userData/tools.json. */
+  listTools: (): Promise<unknown[]> => ipcRenderer.invoke('gamegrid:tools-list'),
+  saveTools: (tools: unknown): Promise<{ ok: boolean; reason?: string; tools: unknown[] }> => ipcRenderer.invoke('gamegrid:tools-save', tools),
+  detectTools: (): Promise<unknown[]> => ipcRenderer.invoke('gamegrid:tools-detect'),
+  pickExecutable: (): Promise<{ path: string } | null> => ipcRenderer.invoke('gamegrid:pick-executable'),
+  openFileWithTool: (fileId: string | number, toolId: string): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-file-with-tool', fileId, toolId),
   /** Opens GameGrid's own log folder (userData/logs) in Explorer/Finder. Takes no arguments. */
   openLogFolder: (): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-log-folder'),
   /** Asks to use another GitHub App. The main process shows the id, and the user confirms or not. */

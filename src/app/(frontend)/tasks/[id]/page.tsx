@@ -6,6 +6,7 @@ import { BackLink } from '@/components/app/BackLink'
 import { CopyText } from '@/components/app/CopyText'
 import { GameIcon } from '@/components/app/GameIcon'
 import { NoteThread } from '@/components/app/NoteThread'
+import { PinWorkButton } from '@/components/app/PinWorkButton'
 import { SplitPane } from '@/components/app/SplitPane'
 import { TaskDetail } from '@/components/app/TaskDetail'
 import { loadTaskDetail } from '@/components/app/loadTaskDetail'
@@ -30,7 +31,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const notes = await loadNotes(payload, 'tasks', id)
 
   return (
-    <TaskSyncProvider taskId={id} projectId={data.task.projectId} profiles={data.options.profiles}>
+    <TaskSyncProvider taskId={id} projectId={data.task.projectId} profiles={data.options.profiles} knownNoteIds={notes.notes.map((n) => n.id)}>
     <SplitPane
       region="aside"
       side="right"
@@ -56,7 +57,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       <Stack gap="md">
         <div>
           <BackLink list="/tasks" label="Back to tasks" />
-          <Group gap="sm" mt="xs" align="center">
+          <Group gap="sm" mt="xs" align="center" wrap="wrap">
             <GameIcon name="tasks" size={32} />
             <Title order={1} data-testid="task-heading" style={{ overflowWrap: 'anywhere' }}>
               {data.task.title}
@@ -65,6 +66,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
               {taskRef(data.task.ref)}
             </Text>
             <CopyText text={taskRef(data.task.ref)} label="Copy ref" testId="task-copy-ref" ariaLabel={`Copy the reference ${taskRef(data.task.ref)}`} />
+            <PinWorkButton kind="task" id={id} label={data.task.title} href={`/tasks/${id}`} />
           </Group>
         </div>
         <TrackerCard taskId={id} profiles={data.options.profiles} />

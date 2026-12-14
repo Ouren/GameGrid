@@ -43,7 +43,8 @@ test.beforeAll(async () => {
   }
   // The file `../escape.mtl` lives one level above the fixture root, where it must never be read.
   for (const o of meshes.outside) fs.writeFileSync(path.resolve(projectRoot, o.rel), o.bytes)
-  ;({ app, page, base } = await launchApp(userData, { GG_TEST_SHELL: 'record' }))
+  // Keep WebGL rAF/compositor rendering active on Windows DWM via secondary display `showInactive()`.
+  ;({ app, page, base } = await launchApp(userData, { GG_TEST_SHELL: 'record', GG_TEST_HEADLESS: '0' }))
   await ensureProfile(page, base, 'Default')
   await addFolder(page, base, 'v1c-fixture', projectRoot)
   await waitSettled(page, base)

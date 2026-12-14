@@ -5,11 +5,13 @@ import React from 'react'
 import type { Prefs } from '@/prefs/schema'
 
 type ThemeChoice = Prefs['appearance']['theme']
+type StyleChoice = Prefs['appearance']['style']
 type DensityChoice = Prefs['density']
 
 export interface WizardSummary {
   profileName: string
   theme: ThemeChoice
+  style?: StyleChoice
   density: DensityChoice
   projectName: string
   projectDescription: string
@@ -22,8 +24,13 @@ export interface WizardSummary {
 
 const THEME_LABELS: Record<ThemeChoice, string> = {
   system: 'Match system',
-  light: 'Light (Classic)',
+  light: 'Light',
   dark: 'Dark',
+}
+
+const STYLE_LABELS: Record<StyleChoice, string> = {
+  classic: 'Classic',
+  modern: 'Modern',
 }
 
 const DENSITY_LABELS: Record<DensityChoice, string> = {
@@ -56,7 +63,7 @@ export function FinishStep({ summary, error }: { summary: WizardSummary; error: 
             <tr>
               <th scope="row">Profile</th>
               <td>
-                <strong>{summary.profileName}</strong> ({THEME_LABELS[summary.theme]}, {DENSITY_LABELS[summary.density]})
+                <strong>{summary.profileName}</strong> ({THEME_LABELS[summary.theme]}, {STYLE_LABELS[summary.style ?? 'classic']}, {DENSITY_LABELS[summary.density]})
               </td>
             </tr>
             <tr>

@@ -101,7 +101,8 @@ export function idleApp() {
     await writeQuakeRoom(root)
     fs.mkdirSync(path.join(root, 'anim'))
     fs.writeFileSync(path.join(root, ...ANIMATED.split('/')), await animatedCubeGlb())
-    ;({ app, page, base } = await launchApp(path.join(tmp, 'userData')))
+    // Keep VSync/rAF compositor callbacks active on Windows DWM via secondary display `showInactive()`.
+    ;({ app, page, base } = await launchApp(path.join(tmp, 'userData'), { GG_TEST_HEADLESS: '0' }))
     await ensureProfile(page, base, 'Default')
     await addFolder(page, base, 'idle-fixture', root)
     await waitSettled(page, base)

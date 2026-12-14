@@ -247,6 +247,9 @@ export const gltfAnalyzer = {
     const accessors = arr(json.accessors)
     const bufferViews = arr(json.bufferViews)
     let usesMeshopt = arr(json.extensionsUsed).includes('EXT_meshopt_compression')
+    let usesDraco =
+      arr(json.extensionsUsed).includes('KHR_draco_mesh_compression') ||
+      arr(json.extensionsRequired).includes('KHR_draco_mesh_compression')
     let meshoptDecodedBytes = 0
     for (let i = 0; i < bufferViews.length; i++) {
       const bv = bufferViews[i]
@@ -315,6 +318,7 @@ export const gltfAnalyzer = {
       for (const prim of arr(mesh.primitives)) {
         if (!isObj(prim)) continue
         primitives++
+        if (isObj(prim.extensions) && isObj(prim.extensions.KHR_draco_mesh_compression)) usesDraco = true
         const attrs = isObj(prim.attributes) ? prim.attributes : {}
         const posIdx = attrs.POSITION
         const vcount = accessorCount(posIdx)
@@ -364,6 +368,7 @@ export const gltfAnalyzer = {
     }
     if (missingImages.length) metadata.missingImages = missingImages
     if (usesMeshopt) metadata.meshopt = true
+    if (usesDraco) metadata.draco = true
     const rig = rigIndex(json)
     if (rig) {
       // Godot's names for the clips, from the .import file beside the model (best effort: a missing or odd file says nothing).
@@ -387,6 +392,7 @@ export const gltfAnalyzer = {
     if (morphTargets > 0) tags.push('morph-targets')
     if (arr(json.textures).length > 0) tags.push('textured')
     if (triangles > HIGH_POLY_TRIANGLES) tags.push('high-poly')
+    if (usesDraco) tags.push('draco')
     return { tags, metadata, references }
   },
 }

@@ -153,9 +153,9 @@ async function exec(label, cmd, args, options = {}) {
 // `env` is added for this one command only: it is never put into the gate's own environment, so no other step inherits it.
 const npm = (script, env) => exec(`npm run ${script}`, `npm run ${script}`, [], { shell: true, ...(env ? { env: { ...process.env, ...env } } : {}) })
 // Tools are started with node and no shell: file names come from git and may hold brackets or spaces.
-const tool = (label, entry, args) =>
+const tool = (label, entry, args, extraEnv) =>
   exec(label, process.execPath, [path.join('node_modules', entry), ...args], {
-    env: { ...process.env, NODE_OPTIONS: '--no-deprecation' },
+    env: { ...process.env, NODE_OPTIONS: '--no-deprecation', ...(extraEnv ?? {}) },
   })
 
 export async function lintStep({ mode, files }) {
@@ -199,6 +199,20 @@ export function e2eRuns(selected, twoWorkers, workers = DEFAULT_E2E_WORKERS) {
 }
 
 /**
+ * Local E2E runs whose specs all sit in `twoWorkers` (non-focus, non-GPU-exclusive) run headless by
+ * default so automated checks never pop up windows or steal focus on the developer's PC (`GG_E2E_HEADLESS=0`
+ * forces visible windows; CI runners keep their own display config).
+ * @param {{ workers?: number, specs: string[] }} run
+ * @param {string[]} twoWorkers
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function e2eHeadlessEnv(run, twoWorkers, env = process.env) {
+  if (env.CI || env.GG_E2E_HEADLESS === '0') return {}
+  if (!run.specs.length || !run.specs.every((s) => twoWorkers.includes(s))) return {}
+  return { GG_E2E_HEADLESS: '1' }
+}
+
+/**
  * The e2e runs as graph steps. `needs` is what must have passed before the parallel group starts. The one-at-a-time run
  * starts only when every other step has finished, however they ended: it needs the machine and the keyboard to itself,
  * and one gate names the failures of both runs.
@@ -211,10 +225,15 @@ export function e2eNodes({ mode, specs }, needs, others, { twoWorkers = loadMap(
   const runs = e2eRuns(selected, twoWorkers, workers)
   return runs.map((run) => {
     const parallel = run.workers > 1
+    const headlessEnv = e2eHeadlessEnv(run, twoWorkers)
+    const modeLabel = headlessEnv.GG_E2E_HEADLESS === '1' ? 'headless' : 'visible window'
     const go = () =>
-      tool(`e2e, ${run.workers} at a time: ${run.specs.join(', ')}`, '@playwright/test/cli.js', [
-        'test', '--config=playwright.config.ts', `--workers=${run.workers}`, ...run.specs.map(specPath),
-      ])
+      tool(
+        `e2e (${modeLabel}), ${run.workers} at a time: ${run.specs.join(', ')}`,
+        '@playwright/test/cli.js',
+        ['test', '--config=playwright.config.ts', `--workers=${run.workers}`, ...run.specs.map(specPath)],
+        headlessEnv,
+      )
     return parallel
       ? { id: 'e2e-parallel', needs, run: go }
       : { id: 'e2e-alone', needs, after: [...others, ...(runs.length > 1 ? ['e2e-parallel'] : [])], run: go }

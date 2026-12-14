@@ -17,7 +17,48 @@ const nice = (v: string) => v.replace(/-/g, ' ')
 
 /** The derived tag File IO's linker puts on an export that is older than its source (top5 contract §4). */
 const STALE_VALUE = 'stale-export'
-const isStaleClause = (c: FilterClause) => c.field === 'tag' && c.op === 'is' && c.value === STALE_VALUE
+
+interface QuickFilterDef {
+  testId: string
+  label: string
+  clause: FilterClause
+  title: string
+}
+
+const QUICK_FILTERS: readonly QuickFilterDef[] = [
+  {
+    testId: 'filter-stale',
+    label: 'Stale exports',
+    clause: { field: 'tag', op: 'is', value: STALE_VALUE },
+    title: 'Exports that are older than a file they were made from',
+  },
+  {
+    testId: 'filter-needs-changes',
+    label: 'Needs changes',
+    clause: { field: 'review', op: 'is', value: 'needs-changes' },
+    title: 'Files whose latest version needs changes',
+  },
+  {
+    testId: 'filter-pending',
+    label: 'Unreviewed',
+    clause: { field: 'review', op: 'is', value: 'pending' },
+    title: 'Files whose latest version is pending review',
+  },
+  {
+    testId: 'filter-naming-fail',
+    label: 'Naming fails',
+    clause: { field: 'naming', op: 'is', value: 'fail' },
+    title: 'Files that fail a project naming rule',
+  },
+  {
+    testId: 'filter-audio',
+    label: 'Audio',
+    clause: { field: 'type', op: 'is', value: 'audio' },
+    title: 'Audio files',
+  },
+]
+
+const sameClause = (a: FilterClause, b: FilterClause) => a.field === b.field && a.op === b.op && a.value === b.value
 
 /**
  * Chip text. Files in no version match "review is not X" and "published is not X" and never match
@@ -134,17 +175,33 @@ export function FilterBar({ group, onChange, ignored = 0, idPrefix = '' }: { gro
         </form>
       )}
       leadingControls={
-        <Button
-          variant="default"
-          size="compact-sm"
-          data-testid={t('filter-stale')}
-          aria-pressed={group.clauses.some(isStaleClause)}
-          disabled={!group.clauses.some(isStaleClause) && (full || (group.mode === 'any' && group.clauses.length > 1))}
-          title={group.mode === 'any' && group.clauses.length > 1 && !group.clauses.some(isStaleClause) ? 'Switch to Match all to narrow the list to stale exports' : 'Exports that are older than a file they were made from'}
-          onClick={() => onChange({ ...group, clauses: group.clauses.some(isStaleClause) ? group.clauses.filter((c) => !isStaleClause(c)) : [...group.clauses, { field: 'tag', op: 'is', value: STALE_VALUE }], ...(group.clauses.some(isStaleClause) ? {} : { mode: 'all' as const }) })}
-        >
-          {group.clauses.some(isStaleClause) ? '✓ ' : ''}Stale exports
-        </Button>
+        <>
+          {QUICK_FILTERS.map((qf) => {
+            const active = group.clauses.some((c) => sameClause(c, qf.clause))
+            const disabled = !active && (full || (group.mode === 'any' && group.clauses.length > 1))
+            return (
+              <Button
+                key={qf.testId}
+                variant="default"
+                size="compact-sm"
+                data-testid={t(qf.testId)}
+                aria-pressed={active}
+                disabled={disabled}
+                title={group.mode === 'any' && group.clauses.length > 1 && !active ? `Switch to Match all to narrow the list to ${qf.label.toLowerCase()}` : qf.title}
+                onClick={() =>
+                  onChange({
+                    ...group,
+                    clauses: active ? group.clauses.filter((c) => !sameClause(c, qf.clause)) : [...group.clauses, qf.clause],
+                    ...(active ? {} : { mode: 'all' as const }),
+                  })
+                }
+              >
+                {active ? '✓ ' : ''}
+                {qf.label}
+              </Button>
+            )
+          })}
+        </>
       }
     />
   )

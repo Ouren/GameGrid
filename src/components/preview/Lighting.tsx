@@ -2,33 +2,128 @@
 
 import { ContactShadows, Environment, Lightformer } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import type { ViewportPrefs } from '@/preview/viewport'
 
 const DEG = Math.PI / 180
 
+/** Per-renderer PMREM cache so switching presets or rotating the sky never reloads the .hdr file. */
+const hdriCache = new WeakMap<THREE.WebGLRenderer, Map<string, Promise<THREE.WebGLRenderTarget>>>()
+
+function loadHdriTarget(gl: THREE.WebGLRenderer, url: string): Promise<THREE.WebGLRenderTarget> {
+  let byUrl = hdriCache.get(gl)
+  if (!byUrl) {
+    byUrl = new Map()
+    hdriCache.set(gl, byUrl)
+  }
+  const existing = byUrl.get(url)
+  if (existing) return existing
+  const promise = (async () => {
+    const loader = new RGBELoader()
+    loader.setDataType(THREE.HalfFloatType)
+    const raw = await loader.loadAsync(url)
+    const pmrem = new THREE.PMREMGenerator(gl)
+    pmrem.compileEquirectangularShader()
+    try {
+      return pmrem.fromEquirectangular(raw)
+    } finally {
+      raw.dispose()
+      pmrem.dispose()
+    }
+  })().catch((err) => {
+    byUrl!.delete(url)
+    throw err
+  })
+  byUrl.set(url, promise)
+  return promise
+}
+
 /** Plain functions so the three.js scene objects from hooks are mutated outside React render. */
-function setSceneEnvironment(scene: THREE.Scene, tex: THREE.Texture | null, showBackground: boolean, rotationRad: number, intensity = 1): void {
+function setSceneEnvironment(
+  scene: THREE.Scene,
+  tex: THREE.Texture | null,
+  showBackground: boolean,
+  rotationRad: number,
+  intensity = 1,
+  backgroundBlur = 0,
+): void {
   scene.environment = tex
   scene.environmentIntensity = intensity
   scene.background = tex && showBackground ? tex : null
+  scene.backgroundBlurriness = tex && showBackground ? backgroundBlur : 0
   scene.environmentRotation.set(0, rotationRad, 0)
   scene.backgroundRotation.set(0, rotationRad, 0)
 }
 
-/** The neutral look: three.js RoomEnvironment, generated in the browser. */
-function RoomEnv({ rotationRad, showBackground, intensity }: { rotationRad: number; showBackground: boolean; intensity: number }) {
+/** Bundled offline CC0 HDRI environment map, baked via PMREMGenerator and cached per renderer. */
+function HdriEnv({
+  url,
+  rotationRad,
+  showBackground,
+  intensity,
+  backgroundBlur,
+  onError,
+}: {
+  url: string
+  rotationRad: number
+  showBackground: boolean
+  intensity: number
+  backgroundBlur: number
+  onError: (url: string) => void
+}) {
+  const gl = useThree((s) => s.gl)
+  const scene = useThree((s) => s.scene)
+  const invalidate = useThree((s) => s.invalidate)
+
+  useEffect(() => {
+    let cancelled = false
+    let ownedTex: THREE.Texture | null = null
+    loadHdriTarget(gl, url)
+      .then((target) => {
+        if (cancelled) return
+        ownedTex = target.texture
+        setSceneEnvironment(scene, target.texture, showBackground, rotationRad, intensity, backgroundBlur)
+        invalidate()
+      })
+      .catch(() => {
+        if (!cancelled) onError(url)
+      })
+    return () => {
+      cancelled = true
+      if (ownedTex && scene.environment === ownedTex) {
+        setSceneEnvironment(scene, null, false, 0, 1, 0)
+        invalidate()
+      }
+    }
+  }, [gl, scene, invalidate, url, showBackground, rotationRad, intensity, backgroundBlur, onError])
+
+  return null
+}
+
+/** Procedural fallback for the neutral look: three.js RoomEnvironment, generated in the browser. */
+function RoomEnv({
+  rotationRad,
+  showBackground,
+  intensity,
+  backgroundBlur,
+}: {
+  rotationRad: number
+  showBackground: boolean
+  intensity: number
+  backgroundBlur: number
+}) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl)
     const room = new RoomEnvironment()
     const target = pmrem.fromScene(room, 0.04)
-    setSceneEnvironment(scene, target.texture, showBackground, rotationRad, intensity)
+    setSceneEnvironment(scene, target.texture, showBackground, rotationRad, intensity, backgroundBlur)
     return () => {
       // Only clear what is still ours: when switching to a Lightformer preset its Environment has
       // already set scene.environment (layout effect) before this passive cleanup runs.
@@ -37,7 +132,7 @@ function RoomEnv({ rotationRad, showBackground, intensity }: { rotationRad: numb
       pmrem.dispose()
       room.dispose()
     }
-  }, [gl, scene, showBackground, rotationRad, intensity])
+  }, [gl, scene, showBackground, rotationRad, intensity, backgroundBlur])
   return null
 }
 
@@ -52,7 +147,7 @@ function lightDebug(): 'key' | 'env' | null {
  * lowest point at y = 0 (MeshViewer does that), so the ground and shadows are at y = 0.
  */
 export function Lighting({ prefs, radius }: { prefs: ViewportPrefs; radius: number }) {
-  const { preset: id, rotationDeg, shadows, ground, showEnvironment } = prefs.lighting
+  const { preset: id, source = 'hdri', rotationDeg, envIntensity = 1, backgroundBlur = 0.15, shadows, ground, showEnvironment } = prefs.lighting
   const preset = LIGHTING_PRESET_DATA[id]
   const rot = rotationDeg * DEG
   const lift = radius * 0.001
@@ -61,13 +156,42 @@ export function Lighting({ prefs, radius }: { prefs: ViewportPrefs; radius: numb
   const useEnv = debug !== 'key'
   const useKey = debug !== 'env'
 
+  const [failedUrls, setFailedUrls] = useState<Record<string, true>>({})
+  const handleHdriError = useCallback((url: string) => {
+    setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }))
+  }, [])
+  const wantHdri = source === 'hdri' && Boolean(preset.hdriPath) && !failedUrls[preset.hdriPath]
+
   return (
     <>
-      {!useEnv ? null : preset.room ? (
-        <RoomEnv rotationRad={rot} showBackground={showEnvironment} intensity={preset.environmentIntensity} />
+      {!useEnv ? null : wantHdri ? (
+        <HdriEnv
+          url={preset.hdriPath}
+          rotationRad={rot + preset.hdriRotationDeg * DEG}
+          showBackground={showEnvironment}
+          intensity={preset.hdriIntensity * envIntensity}
+          backgroundBlur={backgroundBlur}
+          onError={handleHdriError}
+        />
+      ) : preset.room ? (
+        <RoomEnv
+          rotationRad={rot}
+          showBackground={showEnvironment}
+          intensity={preset.environmentIntensity * envIntensity}
+          backgroundBlur={backgroundBlur}
+        />
       ) : (
         // Remounts per preset: the environment cube is rendered once (frames = 1) from these emitters.
-        <Environment key={id} resolution={256} frames={1} environmentIntensity={preset.environmentIntensity} background={showEnvironment} environmentRotation={[0, rot, 0]} backgroundRotation={[0, rot, 0]}>
+        <Environment
+          key={id}
+          resolution={256}
+          frames={1}
+          environmentIntensity={preset.environmentIntensity * envIntensity}
+          background={showEnvironment}
+          backgroundBlurriness={showEnvironment ? backgroundBlur : 0}
+          environmentRotation={[0, rot, 0]}
+          backgroundRotation={[0, rot, 0]}
+        >
           {preset.forms.map((f, i) => (
             <Lightformer key={i} form="rect" position={f.position} scale={f.size} color={f.color} intensity={f.intensity} target={[0, 0, 0]} />
           ))}

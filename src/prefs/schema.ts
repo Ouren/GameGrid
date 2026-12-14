@@ -24,13 +24,18 @@ import {
   MAX_COLUMN_KEYS,
   MAX_COLUMN_KEY_LENGTH,
   MAX_COLUMNS_PER_KEY,
+  MAX_PINNED_WORK,
   PALETTE_RECENTS_MAX_PROJECTS,
   PALETTE_RECENTS_PER_PROJECT,
+  PIN_WORK_KINDS,
   PREFS_VERSION,
   cleanPaletteRecents,
+  cleanPinnedWork,
   type LayoutRegion,
   type PaletteRecentEntry,
   type PaletteRecents,
+  type PinWorkKind,
+  type PinnedWorkItem,
 } from './constants'
 
 export type { ViewportPrefs } from '@/preview/viewport'
@@ -42,15 +47,21 @@ export {
   MAX_COLUMN_KEYS,
   MAX_COLUMN_KEY_LENGTH,
   MAX_COLUMNS_PER_KEY,
+  MAX_PINNED_WORK,
   PALETTE_RECENTS_MAX_PROJECTS,
   PALETTE_RECENTS_PER_PROJECT,
+  PIN_WORK_KINDS,
   PREFS_VERSION,
   type LayoutRegion,
   type PaletteRecentEntry,
   type PaletteRecents,
+  type PinWorkKind,
+  type PinnedWorkItem,
 }
 
 export const THEMES = ['light', 'dark', 'system'] as const
+export const UI_STYLES = ['classic', 'modern'] as const
+export type UiStyle = (typeof UI_STYLES)[number]
 export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const
 export const MOTIONS = ['system', 'reduce', 'allow'] as const
 export const SORT_KEYS = ['name', 'relPath', 'size', 'assetType', 'mtimeMs'] as const
@@ -62,7 +73,12 @@ const clampInt = (min: number, max: number, def: number) =>
     .transform((n) => Math.min(max, Math.max(min, Math.round(n))))
     .catch(def)
 
-const appearance = z.object({ theme: z.enum(THEMES).catch('system') }).catch({ theme: 'system' })
+const appearance = z
+  .object({
+    theme: z.enum(THEMES).catch('system'),
+    style: z.enum(UI_STYLES).catch('classic'),
+  })
+  .catch({ theme: 'system', style: 'classic' })
 
 const units = z
   .object({
@@ -204,6 +220,8 @@ export const prefsSchema = z.object({
   viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),
   /** Command palette Recent, per project id: at most 5 entries for 20 projects, app-relative links only. Missing in older profiles (then none). */
   paletteRecents: z.unknown().optional().transform((v): PaletteRecents => cleanPaletteRecents(v)),
+  /** Active focus workbench pins (up to 6 items with app-relative links). */
+  pinnedWork: z.unknown().optional().transform((v): PinnedWorkItem[] => cleanPinnedWork(v)),
 })
 
 export type Prefs = z.infer<typeof prefsSchema>

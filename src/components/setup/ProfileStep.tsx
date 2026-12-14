@@ -3,15 +3,21 @@
 import { Group, Radio, Stack, Text, TextInput } from '@mantine/core'
 import React from 'react'
 
-import { DENSITIES, THEMES, type Prefs } from '@/prefs/schema'
+import { DENSITIES, THEMES, UI_STYLES, type Prefs } from '@/prefs/schema'
 
 type ThemeChoice = Prefs['appearance']['theme']
+type StyleChoice = Prefs['appearance']['style']
 type DensityChoice = Prefs['density']
 
 const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: 'system', label: 'Match system' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+]
+
+const STYLE_OPTIONS: { value: StyleChoice; label: string }[] = [
+  { value: 'classic', label: 'Classic (Default)' },
+  { value: 'modern', label: 'Modern' },
 ]
 
 const DENSITY_OPTIONS: { value: DensityChoice; label: string }[] = [
@@ -29,6 +35,8 @@ export function ProfileStep({
   onProfileNameChange,
   theme,
   onThemeChange,
+  style,
+  onStyleChange,
   density,
   onDensityChange,
   error,
@@ -41,6 +49,8 @@ export function ProfileStep({
   onProfileNameChange: (name: string) => void
   theme: ThemeChoice
   onThemeChange: (theme: ThemeChoice) => void
+  style: StyleChoice
+  onStyleChange: (style: StyleChoice) => void
   density: DensityChoice
   onDensityChange: (density: DensityChoice) => void
   error: string | null
@@ -89,6 +99,21 @@ export function ProfileStep({
             <Group gap="md" mt={4}>
               {THEME_OPTIONS.map((opt) => (
                 <Radio key={opt.value} value={opt.value} label={opt.label} data-testid={`setup-theme-${opt.value}`} />
+              ))}
+            </Group>
+          </Radio.Group>
+
+          <Radio.Group
+            value={style}
+            onChange={(v) => {
+              if ((UI_STYLES as readonly string[]).includes(v)) onStyleChange(v as StyleChoice)
+            }}
+            name="setup-style"
+            label="Style"
+          >
+            <Group gap="md" mt={4}>
+              {STYLE_OPTIONS.map((opt) => (
+                <Radio key={opt.value} value={opt.value} label={opt.label} data-testid={`setup-style-${opt.value}`} />
               ))}
             </Group>
           </Radio.Group>

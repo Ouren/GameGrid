@@ -155,6 +155,11 @@ const DEPENDENCY_PACK_KINDS = [
   'tileset',
   'package-import',
   'soft-package',
+  'prefab',
+  'mesh',
+  'audio',
+  'animation',
+  'uses',
 ] as const
 
 /** Transitive present non-code referenced dependencies (textures, materials, shaders, buffers) not already in `fileIds`. */

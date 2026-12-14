@@ -22,6 +22,39 @@ export const MAX_COLUMN_KEYS = 100
 export const MAX_COLUMN_KEY_LENGTH = 200
 export const MAX_COLUMNS_PER_KEY = 20
 
+/** Active workbench pins (`prefs.pinnedWork`): up to 6 items with app-relative links only. */
+export const MAX_PINNED_WORK = 6
+export const PIN_WORK_KINDS = ['file', 'asset', 'version', 'task'] as const
+export type PinWorkKind = (typeof PIN_WORK_KINDS)[number]
+export interface PinnedWorkItem {
+  kind: PinWorkKind
+  id: number
+  label: string
+  href: string
+}
+
+/** Validates and deduplicates `pinnedWork` entries, never throwing and never keeping unsafe URLs. */
+export function cleanPinnedWork(raw: unknown): PinnedWorkItem[] {
+  if (!Array.isArray(raw)) return []
+  const out: PinnedWorkItem[] = []
+  const seen = new Set<string>()
+  for (const v of raw) {
+    if (!v || typeof v !== 'object') continue
+    const item = v as Record<string, unknown>
+    if (!(PIN_WORK_KINDS as readonly unknown[]).includes(item.kind)) continue
+    if (typeof item.id !== 'number' || !Number.isInteger(item.id) || item.id <= 0) continue
+    if (typeof item.label !== 'string') continue
+    const label = item.label.trim().slice(0, 80)
+    if (!label || !isSafePaletteHref(item.href)) continue
+    const key = `${item.kind}:${item.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ kind: item.kind as PinWorkKind, id: item.id, label, href: item.href })
+    if (out.length >= MAX_PINNED_WORK) break
+  }
+  return out
+}
+
 /** Command palette Recent (`prefs.paletteRecents`): at most 5 entries for each of at most 20 projects, kept small so the profile stays well under its 64 KB limit. */
 export const PALETTE_RECENTS_PER_PROJECT = 5
 export const PALETTE_RECENTS_MAX_PROJECTS = 20
@@ -97,13 +130,13 @@ export const DEFAULT_VIEWPORT: ViewportPrefs = {
   fov: 45,
   toneMapping: 'neutral',
   exposure: 1,
-  lighting: { preset: 'neutral', rotationDeg: 0, shadows: 'contact', ground: true, showEnvironment: false },
+  lighting: { preset: 'neutral', source: 'hdri', rotationDeg: 0, envIntensity: 1, backgroundBlur: 0.15, shadows: 'contact', ground: true, showEnvironment: false },
   fly: { speed: 1, sensitivity: 1, invertY: false, fov: 70 },
 }
 
 export const DEFAULT_PREFS: Prefs = {
   version: PREFS_VERSION,
-  appearance: { theme: 'system' },
+  appearance: { theme: 'system', style: 'classic' },
   density: 'comfortable',
   motion: 'system',
   currentProject: null,
@@ -133,6 +166,7 @@ export const DEFAULT_PREFS: Prefs = {
   audio: { volume: DEFAULT_AUDIO_VOLUME },
   viewport: DEFAULT_VIEWPORT,
   paletteRecents: {},
+  pinnedWork: [],
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -156,6 +190,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   if (
     value.version === PREFS_VERSION &&
     isObj(value.appearance) &&
+    (value.appearance.style === 'classic' || value.appearance.style === 'modern') &&
     typeof value.density === 'string' &&
     typeof value.motion === 'string' &&
     'currentProject' in value &&
@@ -169,7 +204,8 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     Array.isArray(value.highlights) &&
     isObj(value.audio) &&
     isObj(value.viewport) &&
-    isObj(value.paletteRecents)
+    isObj(value.paletteRecents) &&
+    Array.isArray(value.pinnedWork)
   ) {
     return value as Prefs
   }
@@ -178,6 +214,10 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   const themeVal = isObj(r.appearance) && (r.appearance.theme === 'light' || r.appearance.theme === 'dark' || r.appearance.theme === 'system')
     ? r.appearance.theme
     : DEFAULT_PREFS.appearance.theme
+  const styleVal =
+    isObj(r.appearance) && (r.appearance.style === 'classic' || r.appearance.style === 'modern')
+      ? r.appearance.style
+      : DEFAULT_PREFS.appearance.style
   const densityVal = r.density === 'compact' || r.density === 'comfortable' || r.density === 'spacious' ? r.density : DEFAULT_PREFS.density
   const motionVal = r.motion === 'system' || r.motion === 'reduce' || r.motion === 'allow' ? r.motion : DEFAULT_PREFS.motion
   const projectVal = typeof r.currentProject === 'number' && Number.isInteger(r.currentProject) && r.currentProject > 0 ? r.currentProject : null
@@ -185,7 +225,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   const vpCand = isObj(r.viewport) ? r.viewport : {}
   return {
     version: PREFS_VERSION,
-    appearance: { theme: themeVal },
+    appearance: { theme: themeVal, style: styleVal },
     density: densityVal,
     motion: motionVal,
     currentProject: projectVal,
@@ -204,6 +244,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     highlights: Array.isArray(r.highlights) ? (r.highlights as Prefs['highlights']) : [],
     audio: mergeObj(DEFAULT_PREFS.audio, r.audio),
     paletteRecents: cleanPaletteRecents(r.paletteRecents),
+    pinnedWork: cleanPinnedWork(r.pinnedWork),
     viewport: {
       ...DEFAULT_VIEWPORT,
       ...(vpCand as Partial<ViewportPrefs>),

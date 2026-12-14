@@ -10,6 +10,7 @@ import { OverviewRefresh } from '@/components/app/OverviewRefresh'
 import { auditSignature, auditsMayChange, scanSignature } from '@/components/app/overviewSignature'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
+import { WorkingOnCard } from '@/components/app/WorkingOnCard'
 import { localDay } from '@/components/app/tasksView'
 import { getRequestProfile, getRequestProject } from '@/components/app/workspaceContext'
 import { notifyFirstPageRendered } from '@/desktop/bootSignals'
@@ -120,6 +121,7 @@ export default async function OverviewPage() {
     <>
       <OverviewRefresh seen={seen} audits={auditsMayChange(audits) ? { projectId: Number(project.id), seen: auditSignature(audits) } : undefined} />
       <PageHeader icon="home" title="Overview" hint="Your tasks, reviews, project health and indexed folders." />
+      <WorkingOnCard />
       {mine ? <MyTasksCard buckets={mine} /> : null}
       <OverviewActionPanels data={overviewActions} hasFolders={hasFolders} />
       {rows.length && (!hasFolders || audits.length) ? <HealthSummary projectName={project.name} audits={audits} hasFolders={hasFolders} /> : null}

@@ -363,4 +363,69 @@ describe('edit-both conflict, delete choices, and issue history lifecycle', () =
     const notesAfter = await all('notes', { and: [{ 'target.relationTo': { equals: 'tasks' } }, { 'target.value': { equals: s.task.id } }] })
     expect(notesAfter).toHaveLength(1)
   })
+
+  it('populates pre-existing GitHub comments immediately on linkTask, importItems, and GET /runtime/tasks/:id/tracker (throttled)', async () => {
+    C.clearIssueCommentsCooldown()
+    const n = ++seq
+    const repo = `example-owner-${n}/example-repo`
+    const repoId = 500 + n
+    const broker = new FakeGithubBroker()
+    const mockRepo = broker.addRepo(repo, repoId, [
+      { number: 1, title: 'Link target', body: 'body 1', updated_at: '2026-12-01T10:00:00Z' },
+      { number: 2, title: 'Import target', body: 'body 2', updated_at: '2026-12-01T10:01:00Z' },
+    ])
+    mockRepo.comments = [
+      { id: 501, issueNumber: 1, body: 'Old comment before cursor', author: 'octo', created_at: '2026-12-01T11:00:00Z', updated_at: '2026-12-01T11:00:00Z' },
+      { id: 502, issueNumber: 2, body: 'Imported issue comment', author: 'octo', created_at: '2026-12-01T11:05:00Z', updated_at: '2026-12-01T11:05:00Z' },
+    ]
+    const fakeWriter = new FakeGithubWriter(broker)
+    fakeWriter.granted.add(repoId)
+    const provider = P.createGithubProvider({ broker })
+    const writer = GW.createGithubTaskWriter(fakeWriter)
+    const accounts = () => broker.accounts()
+    RT.setTaskSyncRuntime({ provider, writer, accounts })
+
+    const project = await create('projects', { name: `hydrate-proj-${n}` })
+    const conn = await create('task-connections', {
+      project: project.id,
+      provider: 'github',
+      accountId: ACC,
+      mode: 'two-way',
+      repos: [{ fullName: repo, repoId }],
+      // Cursor newer than pre-existing comments to prove per-issue hydration ignores repo commentsSince gap
+      syncState: { cursors: { [repo]: { commentsSince: '2026-12-10T00:00:00Z' } } },
+    })
+    await E.syncConnection({ payload, provider, accounts }, conn.id)
+
+    // 1. linkTask hydrates existing issue comments right away
+    const t1 = await create('tasks', { project: project.id, title: 'Manual link task' })
+    await E.linkTask({ payload, provider, accounts }, { taskId: t1.id, connectionId: conn.id, ref: '#1', dryRun: false })
+    const t1Notes = await all('notes', { and: [{ 'target.relationTo': { equals: 'tasks' } }, { 'target.value': { equals: t1.id } }] })
+    expect(t1Notes).toHaveLength(1)
+
+    // 2. importItems hydrates existing issue comments right away
+    const imp = await E.importItems({ payload, provider, accounts }, conn.id, { repo }, false)
+    expect(imp.created).toBe(1)
+    const allTasks = await all('tasks', { project: { equals: project.id } })
+    const importedTask = allTasks.find((t) => t.id !== t1.id)!
+    const t2Notes = await all('notes', { and: [{ 'target.relationTo': { equals: 'tasks' } }, { 'target.value': { equals: importedTask.id } }] })
+    expect(t2Notes).toHaveLength(1)
+
+    // 3. Opening task page (handleTaskTracker) fetches new remote comments after cooldown, throttles inside cooldown
+    mockRepo.comments.push({
+      id: 503,
+      issueNumber: 1,
+      body: 'Comment added after link',
+      author: 'octo',
+      created_at: '2026-12-12T12:00:00Z',
+      updated_at: '2026-12-12T12:00:00Z',
+    })
+    const throttledView = await (await H.handleTaskTracker(payload, String(t1.id))).json()
+    expect(throttledView.sync.comments).toHaveLength(1)
+
+    C.clearIssueCommentsCooldown()
+    const freshView = await (await H.handleTaskTracker(payload, String(t1.id))).json()
+    expect(freshView.sync.comments).toHaveLength(2)
+    expect((await all('notes', { and: [{ 'target.relationTo': { equals: 'tasks' } }, { 'target.value': { equals: t1.id } }] }))).toHaveLength(2)
+  })
 })

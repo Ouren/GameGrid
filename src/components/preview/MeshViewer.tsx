@@ -17,6 +17,7 @@ import { loadClipFile } from './loadClipFiles'
 import type { ClipMatchesResult } from '@/preview/clipMatches'
 import { Lighting } from './Lighting'
 import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
+import { buildHumanScaleRef, disposeDiagnosticGroup, formatBoundsDimensions, formatMeshStats, hasSkinnedMesh, inspectMeshStats } from './meshDiagnostics'
 import { ViewportControls } from './ViewportControls'
 
 type MeshSource = ModelSource
@@ -178,7 +179,13 @@ interface ModelPlayback {
   onEnded: () => void
 }
 
-function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loaded: Loaded; playback: ModelPlayback; prefs: ViewportPrefs; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
+interface ModelDiagnostics {
+  showScaleRef: boolean
+  showBones: boolean
+  turntable: boolean
+}
+
+function Model({ loaded, playback, prefs, diagnostics, resetTick, onFirstFrame, sync }: { loaded: Loaded; playback: ModelPlayback; prefs: ViewportPrefs; diagnostics: ModelDiagnostics; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
   const { clips, clip, playing, loop, speed, seek, setTime, onEnded } = playback
   const current = clips[clip]
   const { camera, gl, scene, clock, invalidate } = useThree()
@@ -188,6 +195,7 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
   const mixer = useRef<THREE.AnimationMixer | null>(null)
   const action = useRef<THREE.AnimationAction | null>(null)
   const drawn = useRef(false)
+  const turntableGroup = useRef<THREE.Group | null>(null)
   const lift = loaded.radius * 0.002
 
   useEffect(() => {
@@ -292,9 +300,53 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
   // Textures that arrive after the loader stopped waiting for them.
   useEffect(() => loaded.onLateTextures?.(() => redraw()), [loaded, redraw])
 
+  useEffect(() => {
+    if (!diagnostics.showScaleRef) return
+    loaded.scene.updateMatrixWorld(true)
+    const box = new THREE.Box3().setFromObject(loaded.scene)
+    if (box.isEmpty()) return
+    const refGroup = buildHumanScaleRef(box)
+    const boxHelper = new THREE.Box3Helper(box, new THREE.Color('#74c0fc'))
+    scene.add(refGroup)
+    scene.add(boxHelper)
+    redraw()
+    return () => {
+      scene.remove(refGroup)
+      scene.remove(boxHelper)
+      disposeDiagnosticGroup(refGroup)
+      boxHelper.dispose()
+      redraw()
+    }
+  }, [diagnostics.showScaleRef, loaded, scene, redraw])
+
+  useEffect(() => {
+    if (!diagnostics.showBones || !hasSkinnedMesh(loaded.scene)) return
+    const helper = new THREE.SkeletonHelper(loaded.scene)
+    scene.add(helper)
+    redraw()
+    return () => {
+      scene.remove(helper)
+      helper.dispose()
+      redraw()
+    }
+  }, [diagnostics.showBones, loaded, scene, redraw])
+
+  useEffect(() => {
+    if (diagnostics.turntable) return
+    if (turntableGroup.current) turntableGroup.current.rotation.y = 0
+    redraw()
+  }, [diagnostics.turntable, loaded, redraw])
+
+  useEffect(() => {
+    if (resetTick > 0 && turntableGroup.current) turntableGroup.current.rotation.y = 0
+  }, [loaded, resetTick])
+
   useFrame((_, dt) => {
     stampCanvas(gl, null)
     stampCamera(gl, camera, loaded.radius)
+    if (diagnostics.turntable && visible.current && turntableGroup.current) {
+      turntableGroup.current.rotation.y += Math.min(dt, 0.1) * 0.6
+    }
     if (playing) mixer.current?.update(dt)
     const a = action.current
     if (a) {
@@ -305,15 +357,17 @@ function Model({ loaded, playback, prefs, resetTick, onFirstFrame, sync }: { loa
       drawn.current = true
       onFirstFrame()
     }
-    // The only places that ask for a further frame: a change still settling, or a clip playing in view.
-    const animating = playing && visible.current && mixer.current !== null
+    // The only places that ask for a further frame: a change still settling, or turntable/clip active in view.
+    const animating = visible.current && (diagnostics.turntable || (playing && mixer.current !== null))
     if (settle.current > 0) settle.current--
     if (settle.current > 0 || animating) invalidate()
   })
 
   return (
     <>
-      <primitive object={loaded.scene} />
+      <group ref={turntableGroup}>
+        <primitive object={loaded.scene} />
+      </group>
       <Lighting prefs={prefs} radius={loaded.radius} />
       {prefs.grid && <gridHelper args={[loaded.radius * 8, 16, '#777777', '#444444']} position-y={lift} />}
       {prefs.axes && <axesHelper args={[loaded.radius * 1.2]} position-y={lift * 2} />}
@@ -356,7 +410,20 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
+  const [showScaleRef, setShowScaleRef] = useState(false)
+  const [showBones, setShowBones] = useState(false)
+  const [turntable, setTurntable] = useState(false)
+  const [showStats, setShowStats] = useState(false)
   const unmountingRef = useRef(false)
+  const hasSkinned = useMemo(() => (loaded ? hasSkinnedMesh(loaded.content) : false), [loaded])
+  const boundsLabel = useMemo(
+    () => (loaded && showScaleRef ? formatBoundsDimensions(new THREE.Box3().setFromObject(loaded.scene)) : ''),
+    [loaded, showScaleRef],
+  )
+  const statsLabel = useMemo(
+    () => (loaded && showStats ? formatMeshStats(inspectMeshStats(loaded.content)) : ''),
+    [loaded, showStats],
+  )
   const rendererCleanupRef = useRef<(() => void) | null>(null)
 
   const [base, setBase] = useState(() => viewport ?? defaultViewport())
@@ -564,7 +631,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
               }
             }}
           >
-            {loaded && <Model loaded={loaded} playback={playback} prefs={prefs} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
+            {loaded && <Model loaded={loaded} playback={playback} prefs={prefs} diagnostics={{ showScaleRef, showBones, turntable }} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
           </Canvas>
         )}
         <ViewportControls
@@ -590,6 +657,108 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
               : undefined
           }
         />
+        {loaded && !loaded.empty && !error && !contextLost && (
+          <div
+            data-vp-overlay=""
+            data-testid="mesh-diagnostics-bar"
+            style={{
+              position: 'absolute',
+              left: 10,
+              bottom: 10,
+              zIndex: 5,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              background: 'rgba(18, 20, 24, 0.78)',
+              color: '#f1f3f5',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              borderRadius: 6,
+              padding: '4px 8px',
+              fontSize: 12,
+            }}
+          >
+            <button
+              type="button"
+              aria-pressed={showScaleRef}
+              data-testid="toggle-scale-ref"
+              onClick={() => setShowScaleRef((v) => !v)}
+              style={{
+                background: showScaleRef ? '#228be6' : 'transparent',
+                color: '#f1f3f5',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: 4,
+                padding: '2px 8px',
+                cursor: 'pointer',
+                fontSize: 12,
+              }}
+            >
+              Scale 1.8m
+            </button>
+            <button
+              type="button"
+              aria-pressed={turntable}
+              data-testid="toggle-turntable"
+              onClick={() => setTurntable((v) => !v)}
+              style={{
+                background: turntable ? '#228be6' : 'transparent',
+                color: '#f1f3f5',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: 4,
+                padding: '2px 8px',
+                cursor: 'pointer',
+                fontSize: 12,
+              }}
+            >
+              Turntable
+            </button>
+            <button
+              type="button"
+              aria-pressed={showStats}
+              data-testid="toggle-mesh-stats"
+              onClick={() => setShowStats((v) => !v)}
+              style={{
+                background: showStats ? '#228be6' : 'transparent',
+                color: '#f1f3f5',
+                border: '1px solid rgba(255, 255, 255, 0.2)',
+                borderRadius: 4,
+                padding: '2px 8px',
+                cursor: 'pointer',
+                fontSize: 12,
+              }}
+            >
+              Stats
+            </button>
+            {hasSkinned && (
+              <button
+                type="button"
+                aria-pressed={showBones}
+                data-testid="toggle-bones"
+                onClick={() => setShowBones((v) => !v)}
+                style={{
+                  background: showBones ? '#228be6' : 'transparent',
+                  color: '#f1f3f5',
+                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                  borderRadius: 4,
+                  padding: '2px 8px',
+                  cursor: 'pointer',
+                  fontSize: 12,
+                }}
+              >
+                Bones
+              </button>
+            )}
+            {boundsLabel && (
+              <span data-testid="mesh-bounds-label" style={{ opacity: 0.9 }}>
+                {boundsLabel}
+              </span>
+            )}
+            {statsLabel && (
+              <span data-testid="mesh-stats-label" style={{ opacity: 0.9 }}>
+                {statsLabel}
+              </span>
+            )}
+          </div>
+        )}
         {loaded && loaded.skippedInFit.length > 0 && (
           <p className="gg-vp-hint gg-vp-note" role="status" data-testid="fit-note">
             {`${loaded.skippedInFit.join(', ')} ${loaded.skippedInFit.length === 1 ? 'is' : 'are'} far larger than the rest of the model, so the view is fitted without ${loaded.skippedInFit.length === 1 ? 'it' : 'them'}.`}

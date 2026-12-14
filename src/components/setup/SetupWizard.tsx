@@ -291,6 +291,7 @@ export function SetupWizard(props: SetupWizardProps) {
   const summary: WizardSummary = {
     profileName: activeProfile.name,
     theme: prefs.appearance.theme,
+    style: prefs.appearance.style ?? 'classic',
     density: prefs.density,
     projectName: projectDraft.trim() || activeProject.name,
     projectDescription: projectDesc.trim(),
@@ -325,6 +326,8 @@ export function SetupWizard(props: SetupWizardProps) {
           onProfileNameChange={setProfileDraft}
           theme={prefs.appearance.theme}
           onThemeChange={(next: Prefs['appearance']['theme']) => set('appearance', { theme: next })}
+          style={prefs.appearance.style ?? 'classic'}
+          onStyleChange={(next: Prefs['appearance']['style']) => set('appearance', { style: next })}
           density={prefs.density}
           onDensityChange={(next: Prefs['density']) => set('density', next)}
           error={profileError}

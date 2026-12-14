@@ -8,6 +8,7 @@ import React from 'react'
 
 const CommandPalette = dynamic(() => import('./CommandPalette').then((m) => m.CommandPalette), { ssr: false })
 
+import { ClassicStatusBar } from './ClassicStatusBar'
 import { type GameIconName } from './GameIcon'
 import { Mark, Wordmark } from './Logo'
 import { NavItemLink } from './NavItemLink'
@@ -74,6 +75,8 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   const debugOn = debugForced || prefs.diagnostics.debugLogging
   const currentTheme = prefs.appearance.theme
   const nextTheme = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme) + 1) % THEME_CYCLE.length]!
+  const currentStyle = prefs.appearance.style ?? 'classic'
+  const nextStyle = currentStyle === 'classic' ? 'modern' : 'classic'
   const [paletteLoaded, setPaletteLoaded] = React.useState(false)
   const [paletteOpen, setPaletteOpen] = React.useState(false)
   const openPalette = React.useCallback(() => {
@@ -152,6 +155,21 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
           <span>Theme</span>
           <span>{THEME_LABELS[currentTheme]}</span>
         </Button>
+        <Button
+          type="button"
+          variant="subtle"
+          color="gray"
+          size="xs"
+          fullWidth
+          justify="space-between"
+          data-testid="shell-style-toggle"
+          aria-label={`Style: ${currentStyle === 'modern' ? 'Modern' : 'Classic'}. Switch to ${nextStyle === 'modern' ? 'Modern' : 'Classic'}.`}
+          title={`Switch style to ${nextStyle === 'modern' ? 'Modern' : 'Classic'}`}
+          onClick={() => set('appearance', { style: nextStyle })}
+        >
+          <span>Style</span>
+          <span>{currentStyle === 'modern' ? 'Modern' : 'Classic'}</span>
+        </Button>
         {saveError ? (
           <Text size="xs" c="orange" role="status" mt={4} px={6} data-testid="prefs-save-error">
             Settings couldn&rsquo;t save — will retry on next change.
@@ -162,8 +180,10 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
     </nav>
   )
 
+  const chromePx = (debugOn ? 72 : 32) + (currentStyle === 'classic' ? 24 : 0)
+
   return (
-    <div style={{ height: '100vh' }}>
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
       <a href="#main" className="gg-skip">
         Skip to main content
       </a>
@@ -172,11 +192,14 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
           <span aria-hidden="true">{'●'}</span> Debug logging on{debugForced ? ' (forced)' : ''}
         </Link>
       ) : null}
-      <SplitPane region="sidebar" side="left" label="Sidebar" sideChildren={nav} railMark={<Mark />}>
-        <main id="main" tabIndex={-1} style={{ padding: 16, paddingBottom: debugOn ? 56 : 16, outline: 'none', '--gg-chrome': debugOn ? '72px' : '32px' } as React.CSSProperties}>
-          <ProfileGate>{children}</ProfileGate>
-        </main>
-      </SplitPane>
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <SplitPane region="sidebar" side="left" label="Sidebar" sideChildren={nav} railMark={<Mark />}>
+          <main id="main" tabIndex={-1} style={{ padding: 16, paddingBottom: debugOn ? 56 : 16, outline: 'none', '--gg-chrome': `${chromePx}px` } as React.CSSProperties}>
+            <ProfileGate>{children}</ProfileGate>
+          </main>
+        </SplitPane>
+      </div>
+      <ClassicStatusBar />
       {paletteLoaded ? <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /> : null}
     </div>
   )

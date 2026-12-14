@@ -103,7 +103,19 @@ const CUSTOM_FIELD_KEYS = new Set<FieldKey>(['priority', 'startDate', 'dueDate',
 
 const EMPTY_PROFILES: readonly { id: number; name: string }[] = []
 
-export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES, children }: { taskId: number; projectId: number; profiles?: readonly { id: number; name: string }[]; children?: React.ReactNode }) {
+export function TaskSyncProvider({
+  taskId,
+  projectId,
+  profiles = EMPTY_PROFILES,
+  knownNoteIds,
+  children,
+}: {
+  taskId: number
+  projectId: number
+  profiles?: readonly { id: number; name: string }[]
+  knownNoteIds?: readonly number[]
+  children?: React.ReactNode
+}) {
   const router = useRouter()
   const [data, setData] = useState<TaskGithubData | null | undefined>(undefined)
   const [connections, setConnections] = useState<TaskConnection[]>([])
@@ -131,6 +143,19 @@ export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES,
   const [repo, setRepo] = useState('')
   const running = useRef(false)
   const beforeSend = useRef<(() => Promise<boolean>) | null>(null)
+  const knownSet = useMemo(() => new Set(knownNoteIds ?? []), [knownNoteIds])
+  const knownSetRef = useRef<Set<number>>(knownSet)
+  const hasKnownNotesRef = useRef(knownNoteIds !== undefined)
+  const lastCommentsSigRef = useRef<string | null>(null)
+  const refreshedSigRef = useRef<string | null>(null)
+  useEffect(() => {
+    knownSetRef.current = knownSet
+    hasKnownNotesRef.current = knownNoteIds !== undefined
+  }, [knownSet, knownNoteIds])
+  useEffect(() => {
+    lastCommentsSigRef.current = null
+    refreshedSigRef.current = null
+  }, [taskId])
   const registerBeforeSend = useCallback((step: () => Promise<boolean>) => {
     beforeSend.current = step
     return () => {
@@ -143,7 +168,22 @@ export function TaskSyncProvider({ taskId, projectId, profiles = EMPTY_PROFILES,
     setData(d)
     setSendMilestoneHint(d?.sync?.localOnlyMilestone ?? null)
     setConnections((c?.connections ?? []).filter((x) => x.repos.length))
-  }, [taskId, projectId])
+    const comments = d?.sync?.comments ?? []
+    const sig = comments
+      .map((item) => `${item.noteId}:${item.state}:${item.remoteUpdatedAt ?? ''}`)
+      .sort()
+      .join('|')
+    const prevSig = lastCommentsSigRef.current
+    lastCommentsSigRef.current = sig
+    const hasNewServerNote =
+      hasKnownNotesRef.current &&
+      comments.some((item) => typeof item.noteId === 'number' && item.noteId > 0 && !knownSetRef.current.has(item.noteId))
+    const commentSetChanged = prevSig !== null && prevSig !== sig
+    if ((hasNewServerNote || commentSetChanged) && refreshedSigRef.current !== sig) {
+      refreshedSigRef.current = sig
+      router.refresh()
+    }
+  }, [taskId, projectId, router])
 
   useEffect(() => {
     const first = setTimeout(() => void reload(), 0)

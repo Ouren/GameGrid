@@ -429,6 +429,16 @@ describe('gltfAnalyzer.analyze: malformed input throws a normal Error', () => {
     }
     await expect(glbFile(joinGlb(json, bin))).rejects.toThrow(/256 MiB cap/)
   })
+
+  it('flags KHR_draco_mesh_compression in metadata.draco and adds the draco tag', async () => {
+    const doc = new Document()
+    cube(doc)
+    const { json, bin } = splitGlb(await glb(doc))
+    json.extensionsUsed = ['KHR_draco_mesh_compression']
+    const result = await glbFile(joinGlb(json, bin))
+    expect(result.metadata.draco).toBe(true)
+    expect(result.tags).toContain('draco')
+  })
 })
 
 // --- tiny GLB helpers for crafting malformed files ---

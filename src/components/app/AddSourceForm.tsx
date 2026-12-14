@@ -6,6 +6,15 @@ import React, { useState, useSyncExternalStore } from 'react'
 
 import { GameIcon } from './GameIcon'
 
+export interface ExternalToolInfo {
+  id: string
+  name: string
+  execPath: string
+  argsTemplate: string[]
+  extensions: string[]
+  enabled: boolean
+}
+
 declare global {
   interface Window {
     /** Set by the Electron preload. Absent in a plain browser and in tests. */
@@ -14,6 +23,11 @@ declare global {
       /** Open with the OS default app / show in the file manager. The page never sees the path. */
       openFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
       revealFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
+      listTools?(): Promise<ExternalToolInfo[]>
+      saveTools?(tools: ExternalToolInfo[]): Promise<{ ok: boolean; reason?: string; tools: ExternalToolInfo[] }>
+      detectTools?(): Promise<Omit<ExternalToolInfo, 'id'>[]>
+      pickExecutable?(): Promise<{ path: string } | null>
+      openFileWithTool?(fileId: number, toolId: string): Promise<{ ok: boolean; reason?: string }>
       openLogFolder?(): Promise<{ ok: boolean; reason?: string }>
       /** The app confirms in its own dialog. 'busy': a change is already in progress. */
       githubSetClientId?(clientId: string): Promise<{ ok: boolean; reason?: string }>

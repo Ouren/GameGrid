@@ -130,6 +130,19 @@ export function deriveEngineSubtype(metaByAnalyzer: ReadonlyMap<string, Record<s
     const isPlugin = ueProj.kind === 'plugin'
     return { subtypeLabel: isPlugin ? 'UE plugin' : 'UE project', kindHint: 'engine' }
   }
+  const unity = metaByAnalyzer.get('unity')
+  if (unity && typeof unity.assetKind === 'string' && unity.assetKind) {
+    const kind = unity.assetKind
+    if (kind === 'scene') return { subtypeLabel: 'Unity scene', kindHint: 'scene' }
+    if (kind === 'prefab') return { subtypeLabel: 'Unity prefab', kindHint: 'scene' }
+    if (kind === 'material') return { subtypeLabel: 'Unity material', kindHint: 'material' }
+    if (kind === 'animation' || kind === 'animator-controller' || kind === 'playable') {
+      return { subtypeLabel: `Unity ${kind.replace(/-/g, ' ')}`, kindHint: 'animation' }
+    }
+    return { subtypeLabel: `Unity ${kind.replace(/-/g, ' ')}`, kindHint: 'engine' }
+  }
+  const unityProj = metaByAnalyzer.get('unity-project')
+  if (unityProj) return { subtypeLabel: 'Unity project', kindHint: 'engine' }
   return {}
 }
 
@@ -471,6 +484,26 @@ export function extractFileSpecs(
       out.category = 'scene'
       out.sourceScope = 'composed'
       out.nodeCount = num(godot.nodeCount)
+      return out
+    }
+    out.category = 'engine'
+    return out
+  }
+
+  // 7b. Unity .unity / .prefab / .mat / .anim / ...
+  const unity = byAnalyzer.get('unity')
+  if (unity) {
+    const kind = str(unity.assetKind)
+    if (kind === 'scene' || kind === 'prefab') {
+      out.category = 'scene'
+      out.sourceScope = 'composed'
+      out.entityCount = num(unity.gameObjects)
+      return out
+    }
+    if (kind === 'animation') {
+      out.category = 'engine'
+      out.durationS = num(unity.durationS)
+      out.fps = num(unity.sampleRate)
       return out
     }
     out.category = 'engine'

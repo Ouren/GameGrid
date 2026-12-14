@@ -41,6 +41,9 @@ vi.mock('@/components/tasks/github/TaskGithubSettings', () => ({
   TaskGithubSettings: () => createElement('div', { 'data-testid': 'task-github-settings' }),
 }))
 vi.mock('@/components/app/ThirdPartyNotices', () => ({ ThirdPartyNotices: () => createElement('div', { 'data-testid': 'third-party-notices' }) }))
+vi.mock('@/components/app/ToolsSettings', () => ({
+  ToolsSettings: () => createElement('section', { 'aria-labelledby': 'h-tools', 'data-testid': 'settings-tools' }, createElement('h3', { id: 'h-tools' }, 'My tools')),
+}))
 vi.mock('@/components/app/GithubClientId', () => ({ GithubClientId: () => createElement('div', { 'data-testid': 'github-client-id' }) }))
 
 const ghStatus = vi.hoisted(() => ({
@@ -62,6 +65,7 @@ const ALL_SECTION_IDS = [
   'h-density',
   'h-motion',
   'h-units',
+  'h-tools',
   'h-fileBrowser',
   'h-viewport',
   'h-projects',
@@ -201,7 +205,7 @@ describe('SettingsForm IA: category filter, live search, hash routing & copy', (
     expect(byTestId('settings-search-clear')).not.toBeNull()
     expect(document.getElementById('h-quake-palette')).not.toBeNull()
     expect(document.getElementById('h-appearance')).toBeNull()
-    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 19 settings.')
+    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 20 settings.')
 
     // Clear button restores all sections.
     await click(byTestId('settings-search-clear'))
