@@ -243,5 +243,15 @@ describe('Unity analyzers, fileSpecs, and open allowlist', () => {
     for (const ext of ['unity', 'prefab', 'mat', 'asset', 'anim', 'controller', 'psb', 'ase', 'ttf']) {
       expect(isOpenable(`sample.${ext}`)).toBe(true)
     }
+
+    expect(
+      unityProjectAnalyzer.accepts({ id: 1, relPath: 'ProjectSettings/ProjectVersion.txt', name: 'ProjectVersion.txt', ext: 'txt' } as unknown as FileDoc),
+    ).toBe(true)
+    expect(
+      unityProjectAnalyzer.accepts({ id: 2, relPath: 'Sub/ProjectSettings/ProjectVersion.txt', name: 'ProjectVersion.txt', ext: 'txt' } as unknown as FileDoc),
+    ).toBe(true)
+    expect(
+      unityProjectAnalyzer.accepts({ id: 3, relPath: 'MyProjectSettings/ProjectVersion.txt', name: 'ProjectVersion.txt', ext: 'txt' } as unknown as FileDoc),
+    ).toBe(false)
   })
 })

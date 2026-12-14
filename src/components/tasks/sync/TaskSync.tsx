@@ -179,7 +179,7 @@ export function TaskSyncProvider({
       hasKnownNotesRef.current &&
       comments.some((item) => typeof item.noteId === 'number' && item.noteId > 0 && !knownSetRef.current.has(item.noteId))
     const commentSetChanged = prevSig !== null && prevSig !== sig
-    if (comments.length > 0 && (hasNewServerNote || commentSetChanged) && refreshedSigRef.current !== sig) {
+    if ((hasNewServerNote || commentSetChanged) && refreshedSigRef.current !== sig) {
       refreshedSigRef.current = sig
       router.refresh()
     }

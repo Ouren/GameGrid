@@ -38,7 +38,10 @@ export const unityProjectAnalyzer: Analyzer = {
   version: 1,
   exts: ['txt'],
   projectScoped: 'unity',
-  accepts: (file) => file.relPath.replace(/\\/g, '/').toLowerCase().endsWith('projectsettings/projectversion.txt'),
+  accepts: (file) => {
+    const lower = file.relPath.replace(/\\/g, '/').toLowerCase()
+    return lower === 'projectsettings/projectversion.txt' || lower.endsWith('/projectsettings/projectversion.txt')
+  },
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
     const bytes = await access.readBytes(file.id, UNITY_PROJECT_MAX_BYTES)

@@ -112,4 +112,25 @@ describe('loadDependencyGraph & layoutDependencyGraph', () => {
     expect(capped?.nodes.length).toBeLessThanOrEqual(3)
     expect(capped?.truncated).toBe(true)
   })
+
+  it('drops non-present upstream referrers and marks non-present downstream targets missing', async () => {
+    const filesWithMissing: FakeFile[] = [
+      { id: 1, name: 'DeletedScene.unity', relPath: 'Assets/Scenes/Deleted.unity', assetType: 'scene', status: 'missing' },
+      { id: 2, name: 'Hero.prefab', relPath: 'Assets/Prefabs/Hero.prefab', assetType: 'prefab', status: 'present' },
+      { id: 3, name: 'GoneTex.png', relPath: 'Assets/Textures/GoneTex.png', assetType: 'image', status: 'missing' },
+    ]
+    const refsWithMissing: FakeRef[] = [
+      { id: '1', sourceFileId: '1', targetFileId: '2', targetPath: 'Assets/Prefabs/Hero.prefab', kind: 'prefab', via: 'key', ambiguous: false },
+      { id: '2', sourceFileId: '2', targetFileId: '3', targetPath: 'Assets/Textures/GoneTex.png', kind: 'texture', via: 'key', ambiguous: false },
+    ]
+    const payload = makeFakePayload(filesWithMissing, refsWithMissing)
+    const graph = await loadDependencyGraph(payload, '2', { direction: 'both', maxDepth: 2 })
+    expect(graph?.upstreamCount).toBe(0)
+    expect(graph?.downstreamCount).toBe(1)
+    expect(graph?.missingCount).toBe(1)
+    const gone = graph?.nodes.find((n) => n.id === '3')
+    expect(gone?.missing).toBe(true)
+    expect(gone?.fileId).toBeNull()
+    expect(graph?.edges.map((e) => `${e.from}->${e.to}`)).toEqual(['2->3'])
+  })
 })

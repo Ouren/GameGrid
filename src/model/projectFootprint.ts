@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
 import { rowReader } from '@/lib/pagedRows'
+import { loadEngineClassifier } from '@/model/engineFiles'
 
 export type FootprintBucket = 'images' | 'models' | 'audio' | 'video' | 'engine' | 'other'
 
@@ -91,6 +92,7 @@ export async function loadProjectFootprint(payload: Payload, projectId: number |
   const sourceIds = sourcesRes.docs.map((d) => String(d.id))
   if (!sourceIds.length) return EMPTY_FOOTPRINT
 
+  const classifier = await loadEngineClassifier(payload).catch(() => null)
   const dbObj = payload.db as unknown as { drizzle?: unknown }
   const bucketMap = new Map<FootprintBucket, { files: number; bytes: number }>()
 
@@ -126,12 +128,12 @@ export async function loadProjectFootprint(payload: Payload, projectId: number |
           HAVING COUNT(*) > 1
         )
       `),
-      db.all<{ id: number; name: string; rel_path: string; asset_type: string | null; size: number }>(sql`
-        SELECT id, name, rel_path, asset_type, size
+      db.all<{ id: number; source_id: string; name: string; rel_path: string; asset_type: string | null; size: number }>(sql`
+        SELECT id, source_id, name, rel_path, asset_type, size
         FROM files
         WHERE source_id IN (${idSql}) AND status = 'present' AND class != 'code'
         ORDER BY size DESC, id ASC
-        LIMIT 8
+        LIMIT 40
       `),
     ])
 
@@ -146,13 +148,16 @@ export async function loadProjectFootprint(payload: Payload, projectId: number |
     }
 
     const dupRow = dupRows[0]
+    const visibleTopRows = topRows
+      .filter((f) => !classifier?.any || !classifier.reasonFor(String(f.source_id), String(f.rel_path ?? '')))
+      .slice(0, 8)
     return {
       totalFiles,
       totalBytes,
       byCategory: finalizeCategories(bucketMap, totalBytes),
       duplicateGroups: Number(dupRow?.grp ?? 0),
       duplicateReclaimableBytes: Number(dupRow?.reclaim ?? 0),
-      largestFiles: topRows.map((f) => ({
+      largestFiles: visibleTopRows.map((f) => ({
         id: Number(f.id),
         name: String(f.name ?? ''),
         relPath: String(f.rel_path ?? ''),
@@ -172,14 +177,14 @@ export async function loadProjectFootprint(payload: Payload, projectId: number |
         { class: { not_equals: 'code' } },
       ],
     },
-    select: { name: true, relPath: true, assetType: true, size: true, checksum: true },
+    select: { sourceId: true, name: true, relPath: true, assetType: true, size: true, checksum: true },
     limit: 0,
     pagination: false,
     depth: 0,
     overrideAccess: true,
   })
 
-  type Doc = { id: number | string; name?: string | null; relPath?: string | null; assetType?: string | null; size?: number | null; checksum?: string | null }
+  type Doc = { id: number | string; sourceId?: string | null; name?: string | null; relPath?: string | null; assetType?: string | null; size?: number | null; checksum?: string | null }
   const docs = filesRes.docs as Doc[]
   let totalFiles = 0
   let totalBytes = 0
@@ -212,6 +217,7 @@ export async function loadProjectFootprint(payload: Payload, projectId: number |
   }
 
   const largestFiles = [...docs]
+    .filter((d) => !classifier?.any || !classifier.reasonFor(String(d.sourceId ?? ''), String(d.relPath ?? '')))
     .sort((a, b) => Number(b.size ?? 0) - Number(a.size ?? 0) || Number(a.id) - Number(b.id))
     .slice(0, 8)
     .map((d) => ({

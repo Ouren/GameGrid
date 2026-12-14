@@ -4,7 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { AUDIT_META } from '@/audits/meta'
 import { AUDITS } from '@/audits/registry'
 import { evaluateTextureHygiene, nextPowerOfTwo, textureHygieneAudit } from '@/audits/textureHygiene'
+import type { AuditContext } from '@/audits/types'
 import { loadProjectFootprint } from '@/model/projectFootprint'
+import { replaceReferences, resolveReferencesOf } from '@/model/references'
 import { currentOs } from '@/storage'
 import { identityKey } from '@/storage/paths'
 
@@ -114,5 +116,96 @@ describe('loadProjectFootprint (Payload SQLite)', () => {
     expect(footprint.duplicateReclaimableBytes).toBe(4000)
     expect(footprint.largestFiles[0]?.name).toBe('Boss.glb')
     expect(footprint.byCategory.map((c) => c.category)).toEqual(['models', 'images'])
+  })
+
+  it('resolves hidden Unity .meta Read/Write sidecars via meta-of and excludes engine sidecars from largestFiles', async () => {
+    const project = await payload.create({ collection: 'projects', data: { name: 'UnityHygieneProj', settings: {} } })
+    const source = await payload.create({
+      collection: 'folder-sources',
+      data: { name: 'UnityMain', project: project.id, mappings: { [currentOs()]: 'Z:/fake-unity-hygiene' }, caseSensitive: 'auto' },
+    })
+    const sourceId = String(source.id)
+
+    await mkFile(payload, {
+      sourceId,
+      relPath: 'ProjectSettings/ProjectVersion.txt',
+      name: 'ProjectVersion.txt',
+      ext: 'txt',
+      assetType: 'other',
+      identityKey: identityKey('ProjectSettings/ProjectVersion.txt', false),
+      size: 64,
+    })
+    const heroTex = await mkFile(payload, {
+      sourceId,
+      relPath: 'Assets/Textures/Hero.png',
+      name: 'Hero.png',
+      ext: 'png',
+      assetType: 'image',
+      identityKey: identityKey('Assets/Textures/Hero.png', false),
+      size: 8192,
+    })
+    const heroMeta = await mkFile(payload, {
+      sourceId,
+      relPath: 'Assets/Textures/Hero.png.meta',
+      name: 'Hero.png.meta',
+      ext: 'meta',
+      assetType: 'other',
+      identityKey: identityKey('Assets/Textures/Hero.png.meta', false),
+      size: 500_000,
+    })
+
+    await payload.create({
+      collection: 'file-metadata',
+      data: { fileRecordId: String(heroTex.id), analyzer: 'image', analyzerVersion: 1, checksum: 'sha256:0', analyzedAt: new Date().toISOString(), data: { width: 1024, height: 1024 } } as never,
+      overrideAccess: true,
+    })
+    await payload.create({
+      collection: 'file-metadata',
+      data: {
+        fileRecordId: String(heroMeta.id),
+        analyzer: 'unity-meta',
+        analyzerVersion: 1,
+        checksum: 'sha256:0',
+        analyzedAt: new Date().toISOString(),
+        data: { guid: '11111111111111111111111111111111', importer: 'TextureImporter', isReadable: true },
+      } as never,
+      overrideAccess: true,
+    })
+    await replaceReferences(payload, {
+      sourceFileId: String(heroMeta.id),
+      analyzer: 'unity-meta',
+      refs: [{ kind: 'meta-of', targetPath: 'Assets/Textures/Hero.png' }],
+    })
+    await resolveReferencesOf(payload, String(heroMeta.id))
+
+    const findings = []
+    const ctx = {
+      payload,
+      projectId: Number(project.id),
+      settings: {},
+      params: {},
+      signal: new AbortController().signal,
+      sources: async () => [],
+      files: async () => [
+        {
+          id: Number(heroTex.id),
+          sourceId,
+          relPath: 'Assets/Textures/Hero.png',
+          class: 'asset',
+          assetType: 'image',
+          size: 8192,
+          mtimeMs: 0,
+          checksum: null,
+        },
+      ],
+    } as unknown as AuditContext<Record<string, never>>
+
+    for await (const f of textureHygieneAudit.run(ctx)) findings.push(f)
+    expect(findings.some((f) => f.code === 'unity-readable-texture' && f.fileId === Number(heroTex.id))).toBe(true)
+
+    // Hidden `.meta` sidecar is excluded from largestFiles even though it was largest in raw bytes
+    const footprint = await loadProjectFootprint(payload, project.id)
+    expect(footprint.largestFiles.some((f) => f.relPath === 'Assets/Textures/Hero.png.meta')).toBe(false)
+    expect(footprint.largestFiles[0]?.relPath).toBe('Assets/Textures/Hero.png')
   })
 })

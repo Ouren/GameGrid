@@ -57,9 +57,10 @@ interface FileRecord {
   name?: string | null
   relPath?: string | null
   assetType?: string | null
+  status?: string | null
 }
 
-const FILE_SELECT = { name: true, relPath: true, assetType: true } as const
+const FILE_SELECT = { name: true, relPath: true, assetType: true, status: true } as const
 const DEFAULT_MAX_DEPTH = 2
 const MAX_ALLOWED_DEPTH = 3
 const DEFAULT_MAX_NODES = 80
@@ -225,26 +226,37 @@ export async function loadDependencyGraph(
   fileRecords.set(rootId, rootDoc)
 
   const nodes: DependencyGraphNode[] = []
+  const droppedNodeIds = new Set<string>()
   for (const [id, depth] of nodeDepth.entries()) {
     const doc = fileRecords.get(id)
+    const absent = !doc || (typeof doc.status === 'string' && doc.status !== 'present')
+    if (absent && depth < 0) {
+      // Upstream consumers match usedBy(): non-present source files never count.
+      droppedNodeIds.add(id)
+      continue
+    }
     const relPath = doc?.relPath ?? ''
     const name = doc?.name || baseNameOf(relPath) || id
     const assetType = doc?.assetType ?? 'unknown'
     nodes.push({
       id,
-      fileId: id,
+      fileId: absent && depth > 0 ? null : id,
       name,
       relPath,
       assetType,
       kind: fileKind(assetType, name),
       depth,
-      missing: !doc,
+      missing: absent,
       ambiguous: ambiguousNodes.has(id),
     })
   }
   for (const synthetic of syntheticMissing.values()) {
     nodes.push(synthetic)
   }
+
+  const finalEdges = droppedNodeIds.size
+    ? edges.filter((e) => !droppedNodeIds.has(e.from) && !droppedNodeIds.has(e.to))
+    : edges
 
   nodes.sort((a, b) => a.depth - b.depth || a.relPath.localeCompare(b.relPath) || a.id.localeCompare(b.id))
 
@@ -253,7 +265,7 @@ export async function loadDependencyGraph(
     direction,
     maxDepth,
     nodes,
-    edges,
+    edges: finalEdges,
     upstreamCount: nodes.filter((n) => n.depth < 0).length,
     downstreamCount: nodes.filter((n) => n.depth > 0).length,
     missingCount: nodes.filter((n) => n.missing).length,

@@ -161,7 +161,8 @@ test.beforeAll(async () => {
     fs.mkdirSync(path.dirname(abs), { recursive: true })
     fs.writeFileSync(abs, bytes)
   }
-  const launched = await launchApp(path.join(tmp, 'userData'))
+  // Keep WebGL rAF/compositor rendering active on Windows DWM via secondary display `showInactive()`.
+  const launched = await launchApp(path.join(tmp, 'userData'), { GG_TEST_HEADLESS: '0' })
   app = launched.app
   page = launched.page
   base = launched.base
