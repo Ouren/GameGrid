@@ -49,7 +49,10 @@ async function savedViewport(): Promise<Record<string, unknown> & { lighting?: R
 
 async function expectDefaults(): Promise<void> {
   await expect(control('Lighting preset')).toHaveValue('neutral')
+  await expect(control('Environment source')).toHaveValue('hdri')
   await expect(control('Environment rotation')).toHaveValue('0')
+  await expect(control('Sky brightness')).toHaveValue('1')
+  await expect(control('Sky blur')).toHaveValue('0.15')
   await expect(control('Shadows')).toHaveValue('contact')
   await expect(control('Ground plane')).toBeChecked()
   await expect(control('Show environment as background')).not.toBeChecked()
@@ -126,7 +129,17 @@ test('one change enables it; a click resets only the panel, saves, and leaves fo
       },
       { timeout: 30_000, message: 'the reset to be saved' },
     )
-    .toBe(JSON.stringify([1, 45, 'neutral', { preset: 'neutral', rotationDeg: 0, shadows: 'contact', ground: true, showEnvironment: false }, 'wireframe', false, true]))
+    .toBe(
+      JSON.stringify([
+        1,
+        45,
+        'neutral',
+        { preset: 'neutral', source: 'hdri', rotationDeg: 0, envIntensity: 1, backgroundBlur: 0.15, shadows: 'contact', ground: true, showEnvironment: false },
+        'wireframe',
+        false,
+        true,
+      ]),
+    )
 
   await page.reload()
   await open()
