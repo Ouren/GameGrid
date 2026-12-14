@@ -503,7 +503,23 @@ export function FileBrowserInspector({
                   </TableTbody>
                 </Table>
 
-                <OpenReveal fileId={data.id} isCode={data.isCode} ext={data.ext} />
+                <OpenReveal
+                  fileId={data.id}
+                  isCode={data.isCode}
+                  ext={data.ext}
+                  relPath={data.relPath}
+                  engineHint={
+                    data.godotFacts
+                      ? 'godot'
+                      : data.unityFacts
+                        ? 'unity'
+                        : data.unrealFacts
+                          ? 'unreal'
+                          : data.gamemakerView
+                            ? 'gamemaker'
+                            : null
+                  }
+                />
 
                 {version && effectiveReviewStatus ? (
                   <>

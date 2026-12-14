@@ -7,9 +7,19 @@
  */
 import type { Payload } from 'payload'
 
+import { AUDIT_META } from '../audits/meta'
 import { evaluateLevelReadiness, listProjectLevels, type LevelEngine } from './readiness'
 
 export type ShipVerdict = 'ready' | 'warn' | 'blocked'
+
+export interface AuditGateAlert {
+  auditId: string
+  title: string
+  errors: number
+  warnings: number
+  stale: boolean
+  finishedAt: string | null
+}
 
 export interface LevelShipSummary {
   id: number
@@ -50,6 +60,7 @@ export interface ProjectBuildGate {
   allUnapprovedVersionIds: number[]
   levels: LevelShipSummary[]
   heaviestLevels: LevelShipSummary[]
+  latestAuditAlerts: AuditGateAlert[]
 }
 
 const DEFAULT_MAX_LEVELS = 25
@@ -77,7 +88,7 @@ export async function evaluateProjectBuildGate(
   const maxLevels = opts.maxLevels ?? DEFAULT_MAX_LEVELS
   const todayIso = opts.todayIso ?? new Date().toISOString().slice(0, 10)
 
-  const [allLevels, openTaskDocs] = await Promise.all([
+  const [allLevels, openTaskDocs, auditRunDocs] = await Promise.all([
     listProjectLevels(payload, projectId),
     payload.find({
       collection: 'tasks',
@@ -86,6 +97,15 @@ export async function evaluateProjectBuildGate(
       pagination: false,
       depth: 0,
       select: { status: true, dueDate: true },
+    }),
+    payload.find({
+      collection: 'audit-runs',
+      where: { and: [{ project: { equals: String(projectId) } }, { status: { equals: 'done' } }] },
+      sort: '-finishedAt',
+      limit: 50,
+      pagination: false,
+      depth: 0,
+      select: { auditId: true, counts: true, stale: true, finishedAt: true },
     }),
   ])
 
@@ -169,6 +189,28 @@ export async function evaluateProjectBuildGate(
         ? 'warn'
         : 'ready'
 
+  const titleByAuditId = new Map(AUDIT_META.map((a) => [a.id, a.title]))
+  const latestAuditAlerts: AuditGateAlert[] = []
+  const seenAudits = new Set<string>()
+  for (const run of auditRunDocs.docs) {
+    const auditId = String(run.auditId ?? '')
+    if (!auditId || seenAudits.has(auditId)) continue
+    seenAudits.add(auditId)
+    const c = (run.counts && typeof run.counts === 'object' && !Array.isArray(run.counts) ? run.counts : {}) as Record<string, unknown>
+    const errors = typeof c.error === 'number' && Number.isFinite(c.error) ? c.error : 0
+    const warnings = typeof c.warning === 'number' && Number.isFinite(c.warning) ? c.warning : 0
+    if (errors <= 0 && warnings <= 0) continue
+    latestAuditAlerts.push({
+      auditId,
+      title: titleByAuditId.get(auditId) ?? auditId,
+      errors,
+      warnings,
+      stale: run.stale === true,
+      finishedAt: typeof run.finishedAt === 'string' ? run.finishedAt : null,
+    })
+  }
+  latestAuditAlerts.sort((a, b) => b.errors - a.errors || b.warnings - a.warnings || a.title.localeCompare(b.title))
+
   return {
     projectId,
     evaluatedLevels: levels.length,
@@ -187,6 +229,7 @@ export async function evaluateProjectBuildGate(
     allUnapprovedVersionIds: [...unapprovedSet],
     levels,
     heaviestLevels,
+    latestAuditAlerts,
   }
 }
 
@@ -244,6 +287,14 @@ export function formatBuildGateMarkdown(gate: ProjectBuildGate, projectName: str
     lines.push('## Heaviest Levels by Geometry & VRAM', '')
     for (const l of gate.heaviestLevels) {
       lines.push(`- **${l.relPath}** — ${l.totalTriangles.toLocaleString('en-US')} tris, ${mb(l.totalEstimatedVramBytes)} est. VRAM`)
+    }
+    lines.push('')
+  }
+
+  if (gate.latestAuditAlerts.length > 0) {
+    lines.push('## Latest Audit Findings', '', '| Audit | Errors | Warnings | State |', '| --- | ---: | ---: | --- |')
+    for (const a of gate.latestAuditAlerts) {
+      lines.push(`| ${a.title} | ${a.errors} | ${a.warnings} | ${a.stale ? 'Stale' : 'Current'} |`)
     }
     lines.push('')
   }

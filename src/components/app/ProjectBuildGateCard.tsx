@@ -163,6 +163,30 @@ export function ProjectBuildGateCard({ gate, projectName }: { gate: ProjectBuild
             </TableTbody>
           </Table>
         ) : null}
+
+        {gate.latestAuditAlerts.length > 0 ? (
+          <Stack gap={4} data-testid="build-gate-audits">
+            <Text size="xs" fw={600} c="dimmed">
+              Latest audit findings
+            </Text>
+            <Group gap="xs" wrap="wrap">
+              {gate.latestAuditAlerts.map((a) => (
+                <Badge
+                  key={a.auditId}
+                  component={Link}
+                  href={`/audits?audit=${encodeURIComponent(a.auditId)}`}
+                  variant="light"
+                  color={a.errors > 0 ? 'red' : 'yellow'}
+                  size="sm"
+                  style={{ cursor: 'pointer', textDecoration: 'none' }}
+                  data-testid={`build-gate-audit-${a.auditId}`}
+                >
+                  {a.title}: {a.errors} err / {a.warnings} warn{a.stale ? ' (stale)' : ''}
+                </Badge>
+              ))}
+            </Group>
+          </Stack>
+        ) : null}
       </Stack>
     </Card>
   )

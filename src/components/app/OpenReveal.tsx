@@ -3,6 +3,8 @@
 import { Button, Group, Text } from '@mantine/core'
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
+import { buildEnginePathCopies, type EnginePathHint } from '@/lib/enginePaths'
+
 import type { ExternalToolInfo } from './AddSourceForm'
 
 const has = (name: 'openFile' | 'revealFile' | 'listTools') => () => typeof window !== 'undefined' && typeof window.gamegrid?.[name] === 'function'
@@ -28,7 +30,19 @@ const REASONS: Record<string, string> = {
  * the file id; the main process finds the real path and refuses what it must (code files and executables
  * cannot be opened).
  */
-export function OpenReveal({ fileId, isCode, ext }: { fileId: number; isCode: boolean; ext?: string }) {
+export function OpenReveal({
+  fileId,
+  isCode,
+  ext,
+  relPath,
+  engineHint,
+}: {
+  fileId: number
+  isCode: boolean
+  ext?: string
+  relPath?: string
+  engineHint?: EnginePathHint | null
+}) {
   const canOpen = useSyncExternalStore(never, has('openFile'), () => false)
   const canReveal = useSyncExternalStore(never, has('revealFile'), () => false)
   const canTools = useSyncExternalStore(never, has('listTools'), () => false)
@@ -59,7 +73,17 @@ export function OpenReveal({ fileId, isCode, ext }: { fileId: number; isCode: bo
     return tools.filter((t) => t.enabled && Array.isArray(t.extensions) && t.extensions.includes(normExt))
   }, [canTools, isCode, normExt, tools])
 
-  if (!canOpen && !canReveal && matchingTools.length === 0) return null
+  const pathCopies = useMemo(
+    () => (relPath ? buildEnginePathCopies(relPath, { engineHint }) : []),
+    [relPath, engineHint],
+  )
+
+  if (!canOpen && !canReveal && matchingTools.length === 0 && pathCopies.length === 0) return null
+
+  const copyText = (value: string) => {
+    void navigator.clipboard?.writeText(value).catch(() => undefined)
+    setMsg({ text: `Copied ${value}`, bad: false })
+  }
 
   async function run(kind: 'open' | 'reveal' | { tool: ExternalToolInfo }) {
     setBusy(true)
@@ -115,6 +139,19 @@ export function OpenReveal({ fileId, isCode, ext }: { fileId: number; isCode: bo
             Show in folder
           </Button>
         ) : null}
+        {pathCopies.map((c) => (
+          <Button
+            key={c.id}
+            size="compact-md"
+            variant="default"
+            disabled={busy}
+            onClick={() => copyText(c.value)}
+            data-testid={`file-copy-path-${c.id}`}
+            title={c.value}
+          >
+            {c.label}
+          </Button>
+        ))}
       </Group>
       {isCode ? (
         <Text size="xs" id="open-code-note" data-testid="open-code-note">

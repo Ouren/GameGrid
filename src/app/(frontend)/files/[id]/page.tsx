@@ -18,6 +18,7 @@ import { loadNamingView } from '@/components/app/loadNamingView'
 import { NamingSection } from '@/components/app/NamingSection'
 import { formatSize } from '@/components/app/format'
 import { OpenReveal } from '@/components/app/OpenReveal'
+import type { EnginePathHint } from '@/lib/enginePaths'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { FocusReporter } from '@/components/app/runtimeActivity'
 import { TagEditor } from '@/components/app/TagEditor'
@@ -137,6 +138,16 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         })
       : null
   const isStale = tags.some((t) => t.name === STALE_TAG)
+  const engineHint: EnginePathHint | null =
+    importFacts || metaMap.has('godot') || metaMap.has('godot-shader') || metaMap.has('godot-sidecar')
+      ? 'godot'
+      : unityMetaFacts || metaMap.has('unity') || metaMap.has('unity-meta') || metaMap.has('unity-project')
+        ? 'unity'
+        : metaMap.has('unreal')
+          ? 'unreal'
+          : gmView
+            ? 'gamemaker'
+            : null
   const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
   const linksCount = versions.length + linked.madeFrom.length + linked.exportsTotal + uses.length + used.total
   const tasksCount = tasks.tasks.length
@@ -334,7 +345,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
         <FileTabsRight
           pinned={
             <Stack gap={4}>
-              <OpenReveal fileId={id} isCode={isCode} ext={file.ext ?? undefined} />
+              <OpenReveal fileId={id} isCode={isCode} ext={file.ext ?? undefined} relPath={file.relPath} engineHint={engineHint} />
               {isStale ? (
                 <Text size="sm">
                   <StaleBadge /> A file it was made from has changed since this export was written.
