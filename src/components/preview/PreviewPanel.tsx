@@ -16,6 +16,7 @@ import { VideoPlayer } from './VideoPlayer'
 const MeshViewer = dynamic(() => import('./MeshViewer').then((m) => m.MeshViewer), { ssr: false })
 const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.SpritePlayer), { ssr: false })
 const HdrExrViewer = dynamic(() => import('./HdrExrViewer').then((m) => m.HdrExrViewer), { ssr: false })
+const FontViewer = dynamic(() => import('./FontViewer').then((m) => m.FontViewer), { ssr: false })
 // Lazy: the map viewer and its worker load only for a .map.
 const QuakeMapViewer = dynamic(() => import('./quake/QuakeMapViewer').then((m) => m.QuakeMapViewer), { ssr: false })
 const QuakeWadViewer = dynamic(() => import('./quake/QuakeWadViewer').then((m) => m.QuakeWadViewer), { ssr: false })
@@ -139,6 +140,7 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'gm-room' && <GmRoomViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
         {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}
         {source.kind === 'hdr-image' && <HdrExrViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'font' && <FontViewer source={source} onRendered={onRendered} />}
       </PreviewErrorBoundary>
       {source.kind === 'none' && <p role="status">{source.reason === 'excluded (code)' ? 'excluded (code)' : `No preview: ${source.reason}`}</p>}
     </div>

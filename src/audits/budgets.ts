@@ -65,7 +65,10 @@ export const budgetsAudit: Audit<Record<string, never>> = {
           })
         }
 
-        const evalRes = evaluateFileBudget(specs, budgets.active, { isGameMakerSprite: isGmSprite })
+        const evalRes = evaluateFileBudget(specs, budgets.active, {
+          isGameMakerSprite: isGmSprite,
+          assetType: file.assetType,
+        })
         for (const v of evalRes.violations) {
           yield {
             fileId: file.id,

@@ -547,6 +547,7 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
             sourceId: String(f.sourceId),
             relPath: f.relPath,
             class: f.class,
+            assetType: f.assetType,
             size: f.size,
             mtimeMs: f.mtimeMs,
             checksum: f.checksum ?? null,
@@ -567,4 +568,46 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
       rmSync(tmp, { recursive: true, force: true })
     }
   }, 60_000)
+
+  it('budgetsAudit applies byAssetType overrides from AuditFile.assetType', async () => {
+    const mockCtx = {
+      payload: {
+        findByID: async () => ({
+          id: 99,
+          settings: {
+            budgets: {
+              schema: 1,
+              mesh: { maxTriangles: 1000, requireLodsAboveTriangles: 100_000 },
+              byAssetType: {
+                gltf: { mesh: { maxTriangles: 150_000 } },
+              },
+            },
+          },
+        }),
+        find: async ({ collection }: { collection: string }) => {
+          if (collection === 'folder-sources') return { docs: [] }
+          return {
+            docs: [
+              { fileRecordId: '1', analyzer: 'gltf', data: { triangles: 80_000, materials: 1, bones: 0 } },
+              { fileRecordId: '2', analyzer: 'obj', data: { triangles: 80_000, materials: 1, bones: 0 } },
+            ],
+          }
+        },
+      },
+      projectId: 99,
+      settings: {},
+      sources: [],
+      files: async () => [
+        { id: 1, sourceId: 's1', relPath: 'hero.glb', class: 'asset', assetType: 'gltf', size: 1000, mtimeMs: 1, checksum: null },
+        { id: 2, sourceId: 's1', relPath: 'rock.obj', class: 'asset', assetType: 'obj', size: 1000, mtimeMs: 1, checksum: null },
+      ],
+      params: {},
+      signal: new AbortController().signal,
+    } as unknown as Parameters<typeof budgetsAudit.run>[0]
+
+    const findings = []
+    for await (const f of budgetsAudit.run(mockCtx)) findings.push(f)
+    expect(findings.some((f) => f.fileId === 1)).toBe(false)
+    expect(findings.some((f) => f.fileId === 2 && f.code === 'budget-triangles')).toBe(true)
+  })
 })

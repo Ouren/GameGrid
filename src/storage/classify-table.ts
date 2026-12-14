@@ -19,6 +19,8 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   // Quake family. The names say nothing more: .map is also a source map or a linker map, and only
   // the analyzer's tags identify a Quake file.
   map: 'map', wad: 'wad',
+  // fonts: bounded header analysis and live specimen preview
+  ttf: 'font', otf: 'font', woff: 'font', woff2: 'font',
   // video: container headers are read and the app plays them
   mp4: 'video', m4v: 'video', webm: 'video', mov: 'video',
   // audio: headers are read; the app plays those it can (docs/areas/audio.md)
