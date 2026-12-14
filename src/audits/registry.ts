@@ -6,6 +6,7 @@ import { namingAudit } from './naming'
 import { portabilityAudit } from './portability'
 import { possiblyUnusedAudit } from './possiblyUnused'
 import { staleExportsAudit } from './staleExports'
+import { textureHygieneAudit } from './textureHygiene'
 import type { Audit } from './types'
 
 export const AUDITS: readonly Audit<never>[] = [
@@ -14,6 +15,7 @@ export const AUDITS: readonly Audit<never>[] = [
   duplicatesAudit,
   largeFilesAudit,
   budgetsAudit,
+  textureHygieneAudit,
   missingReferencesAudit,
   possiblyUnusedAudit,
   staleExportsAudit,

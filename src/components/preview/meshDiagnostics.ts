@@ -75,6 +75,81 @@ export function buildHumanScaleRef(box: THREE.Box3): THREE.Group {
   return group
 }
 
+export interface LiveMeshStats {
+  meshes: number
+  triangles: number
+  vertices: number
+  materials: number
+  bones: number
+  skinnedMeshes: number
+}
+
+const formatCompactCount = (n: number): string => {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`
+  return String(n)
+}
+
+/** Collects live triangle, vertex, sub-mesh, material, and bone counts from a loaded Three.js object. */
+export function inspectMeshStats(root: THREE.Object3D): LiveMeshStats {
+  let meshes = 0
+  let triangles = 0
+  let vertices = 0
+  let skinnedMeshes = 0
+  const materialSet = new Set<THREE.Material>()
+  const boneSet = new Set<THREE.Object3D>()
+
+  root.traverse((obj) => {
+    if ((obj as { isBone?: boolean }).isBone === true) boneSet.add(obj)
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+
+    meshes++
+    if ((obj as { isSkinnedMesh?: boolean }).isSkinnedMesh === true) {
+      skinnedMeshes++
+      const skel = (obj as THREE.SkinnedMesh).skeleton
+      if (skel?.bones) {
+        for (const bone of skel.bones) boneSet.add(bone)
+      }
+    }
+
+    const pos = mesh.geometry?.getAttribute('position')
+    const vCount = pos ? pos.count : 0
+    vertices += vCount
+    const idx = mesh.geometry?.getIndex()
+    triangles += Math.floor((idx ? idx.count : vCount) / 3)
+
+    if (mesh.material) {
+      if (Array.isArray(mesh.material)) {
+        for (const m of mesh.material) materialSet.add(m)
+      } else {
+        materialSet.add(mesh.material)
+      }
+    }
+  })
+
+  return {
+    meshes,
+    triangles,
+    vertices,
+    materials: materialSet.size,
+    bones: boneSet.size,
+    skinnedMeshes,
+  }
+}
+
+/** Formats `LiveMeshStats` into a compact single-line HUD readout. */
+export function formatMeshStats(stats: LiveMeshStats): string {
+  const parts = [
+    `${formatCompactCount(stats.triangles)} tris`,
+    `${formatCompactCount(stats.vertices)} verts`,
+    `${stats.meshes} ${stats.meshes === 1 ? 'mesh' : 'meshes'}`,
+    `${stats.materials} ${stats.materials === 1 ? 'mat' : 'mats'}`,
+  ]
+  if (stats.bones > 0) parts.push(`${stats.bones} ${stats.bones === 1 ? 'bone' : 'bones'}`)
+  return parts.join(' · ')
+}
+
 /** Disposes geometries and materials owned by `buildHumanScaleRef`. */
 export function disposeDiagnosticGroup(group: THREE.Object3D): void {
   const materials = new Set<THREE.Material>()

@@ -32,6 +32,12 @@ export const AUDIT_META: readonly AuditMeta[] = [
     question: 'Which assets exceed triangle, texture, VRAM, audio, or GameMaker texture-group budgets?',
     cheap: true,
   },
+  {
+    id: 'texture-hygiene',
+    title: 'Texture & VRAM health',
+    question: 'Which textures have non-power-of-two sizes, oversize dimensions, heavy VRAM, or Unity Read/Write enabled?',
+    cheap: true,
+  },
   { id: 'missing-references', title: 'Missing references', question: 'Which files point to something that is missing?', cheap: false },
   {
     id: 'possibly-unused',

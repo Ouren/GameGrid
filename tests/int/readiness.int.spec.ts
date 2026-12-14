@@ -336,4 +336,77 @@ describe('Level Readiness + Dependency Pack', () => {
     expect(report!.perfRollup.textureCount).toBe(2) // spriteYy (composed sprite sheet) + framePng
     expect(report!.perfRollup.totalSizeBytes).toBe(3048)
   })
+
+  it('lists Unity .unity scenes and rolls up transitive prefab -> material -> texture dependencies', async () => {
+    const { projectId, sourceId } = await makeProjectWithSource('UnityReadiness')
+
+    const sceneFile = await mkFile(payload, {
+      sourceId,
+      relPath: 'Assets/Scenes/Arena.unity',
+      name: 'Arena.unity',
+      ext: 'unity',
+      identityKey: identityKey('Assets/Scenes/Arena.unity', false),
+      size: 1200,
+    })
+    const prefabFile = await mkFile(payload, {
+      sourceId,
+      relPath: 'Assets/Prefabs/Player.prefab',
+      name: 'Player.prefab',
+      ext: 'prefab',
+      identityKey: identityKey('Assets/Prefabs/Player.prefab', false),
+      size: 800,
+    })
+    const matFile = await mkFile(payload, {
+      sourceId,
+      relPath: 'Assets/Materials/Player.mat',
+      name: 'Player.mat',
+      ext: 'mat',
+      identityKey: identityKey('Assets/Materials/Player.mat', false),
+      size: 500,
+    })
+    const texFile = await mkFile(payload, {
+      sourceId,
+      relPath: 'Assets/Textures/Player_D.png',
+      name: 'Player_D.png',
+      ext: 'png',
+      identityKey: identityKey('Assets/Textures/Player_D.png', false),
+      size: 4096,
+    })
+
+    await createMeta(String(sceneFile.id), 'unity', { assetKind: 'scene', serialized: 'text', gameObjects: 18 })
+    await createMeta(String(prefabFile.id), 'unity', { assetKind: 'prefab', serialized: 'text', gameObjects: 4 })
+    await createMeta(String(matFile.id), 'unity', { assetKind: 'material', serialized: 'text', textureSlotCount: 1 })
+    await createMeta(String(texFile.id), 'image', { width: 512, height: 512, hasAlpha: false })
+
+    await replaceReferences(payload, {
+      sourceFileId: String(sceneFile.id),
+      analyzer: 'unity',
+      refs: [{ kind: 'prefab', targetPath: 'Assets/Prefabs/Player.prefab' }],
+    })
+    await replaceReferences(payload, {
+      sourceFileId: String(prefabFile.id),
+      analyzer: 'unity',
+      refs: [{ kind: 'material', targetPath: 'Assets/Materials/Player.mat' }],
+    })
+    await replaceReferences(payload, {
+      sourceFileId: String(matFile.id),
+      analyzer: 'unity',
+      refs: [{ kind: 'texture', targetPath: 'Assets/Textures/Player_D.png' }],
+    })
+    for (const f of [sceneFile, prefabFile, matFile]) await resolveReferencesOf(payload, String(f.id))
+
+    const levels = await listProjectLevels(payload, projectId)
+    expect(levels.map((l) => ({ relPath: l.relPath, engine: l.engine }))).toEqual([
+      { relPath: 'Assets/Scenes/Arena.unity', engine: 'unity' },
+    ])
+
+    const report = await evaluateLevelReadiness(payload, projectId, sceneFile.id)
+    expect(report).not.toBeNull()
+    expect(report!.totalDependencies).toBe(4)
+    expect(report!.perfRollup.textureCount).toBe(1)
+    expect(report!.perfRollup.totalSizeBytes).toBe(6596)
+
+    const pack = await referencedDependenciesForFiles([Number(sceneFile.id)])
+    expect(pack.names.slice().sort()).toEqual(['Player.mat', 'Player.prefab', 'Player_D.png'])
+  })
 })

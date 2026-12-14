@@ -5,8 +5,10 @@ import {
   buildHumanScaleRef,
   disposeDiagnosticGroup,
   formatBoundsDimensions,
+  formatMeshStats,
   hasSkinnedMesh,
   HUMAN_REF_HEIGHT,
+  inspectMeshStats,
 } from '@/components/preview/meshDiagnostics'
 
 describe('meshDiagnostics', () => {
@@ -39,5 +41,22 @@ describe('meshDiagnostics', () => {
     const skinned = new THREE.SkinnedMesh(new THREE.BoxGeometry(1, 1, 1))
     rigged.add(skinned)
     expect(hasSkinnedMesh(rigged)).toBe(true)
+  })
+
+  it('counts live meshes, triangles, vertices, shared materials, and bones accurately', () => {
+    const mat = new THREE.MeshStandardMaterial()
+    const group = new THREE.Group()
+    const boxA = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat)
+    const boxB = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), mat)
+    const bone = new THREE.Bone()
+    group.add(boxA, boxB, bone)
+
+    const stats = inspectMeshStats(group)
+    expect(stats.meshes).toBe(2)
+    expect(stats.triangles).toBe(24) // 12 triangles per BoxGeometry
+    expect(stats.vertices).toBe(48) // 24 vertices per BoxGeometry
+    expect(stats.materials).toBe(1) // deduplicated shared material
+    expect(stats.bones).toBe(1)
+    expect(formatMeshStats(stats)).toBe('24 tris · 48 verts · 2 meshes · 1 mat · 1 bone')
   })
 })
