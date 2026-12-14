@@ -11,11 +11,11 @@ import { formatSize, relativeTime } from './format'
 
 /** What each event type looks like: shape + word + colour. */
 const KINDS: Record<string, { icon: string; word: string; color: string }> = {
-  added: { icon: '+', word: 'Added', color: 'var(--mantine-color-green-7)' },
-  changed: { icon: '●', word: 'Changed', color: 'var(--mantine-color-blue-6)' },
-  moved: { icon: '→', word: 'Moved', color: 'var(--mantine-color-grape-6)' },
-  removed: { icon: '✕', word: 'Removed', color: 'var(--mantine-color-red-7)' },
-  restored: { icon: '↺', word: 'Restored', color: 'var(--mantine-color-teal-7)' },
+  added: { icon: '+', word: 'Added', color: 'var(--mantine-color-green-text)' },
+  changed: { icon: '●', word: 'Changed', color: 'var(--mantine-color-blue-text)' },
+  moved: { icon: '→', word: 'Moved', color: 'var(--mantine-color-grape-text)' },
+  removed: { icon: '✕', word: 'Removed', color: 'var(--mantine-color-red-text)' },
+  restored: { icon: '↺', word: 'Restored', color: 'var(--mantine-color-teal-text)' },
 }
 
 type Row = Omit<RecentEvent, 'file' | 'sourceId'> & Partial<Pick<RecentEvent, 'file' | 'sourceId'>>

@@ -155,10 +155,72 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(host.querySelector('[data-testid="settings-appearance"]')).not.toBeNull()
   })
 
-  it('meets WCAG AA contrast ratios (>= 4.5:1) for Classic light, dark, and navy sidebar palettes', () => {
+  it('meets WCAG AA contrast ratios (>= 4.5:1) across Classic, Modern, Confirm and Splash palettes and prevents sidebar selector leak', () => {
     const css = read('src/app/(frontend)/styles.css')
+    expect(css).not.toMatch(/\[data-region='sidebar'\]\s*\.gg-side/)
+    expect(css).toContain(".gg-side[data-side-region='sidebar']")
+
+    const modernLight = parseTokens(extractCssBlock(css, ":root:root[data-mantine-color-scheme='light']"))
+    const modernDark = parseTokens(extractCssBlock(css, ":root:root[data-mantine-color-scheme='dark']"))
     const light = parseTokens(extractCssBlock(css, ":root:root[data-gg-theme='classic'][data-mantine-color-scheme='light']"))
     const dark = parseTokens(extractCssBlock(css, ":root:root[data-gg-theme='classic'][data-mantine-color-scheme='dark']"))
+    const taskLight = parseTokens(extractCssBlock(css, ":root[data-mantine-color-scheme='light']"))
+    const taskDark = parseTokens(extractCssBlock(css, ":root[data-mantine-color-scheme='dark']"))
+
+    const lightSemanticKeys = [
+      '--mantine-color-red-light-color',
+      '--mantine-color-orange-light-color',
+      '--mantine-color-green-light-color',
+      '--mantine-color-blue-light-color',
+      '--mantine-color-yellow-light-color',
+      '--mantine-color-gray-light-color',
+      '--mantine-color-teal-light-color',
+      '--mantine-color-cyan-light-color',
+      '--mantine-color-grape-text',
+    ]
+
+    const lightFilledKeys = [
+      '--mantine-color-red-filled',
+      '--mantine-color-orange-filled',
+      '--mantine-color-green-filled',
+      '--mantine-color-blue-filled',
+      '--mantine-color-gray-filled',
+      '--mantine-color-teal-filled',
+      '--mantine-color-cyan-filled',
+    ]
+
+    for (const key of lightFilledKeys) {
+      expect(contrastRatio('#ffffff', modernLight[key]!), `white on modern light ${key}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio('#ffffff', light[key]!), `white on classic light ${key}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio('#ffffff', modernDark[key]!), `white on modern dark ${key}`).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(contrastRatio('#ffffff', modernDark['--mantine-primary-color-filled']!), 'white on modern dark primary filled').toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', modernDark['--mantine-color-grid-filled']!), 'white on modern dark grid filled').toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', dark['--mantine-primary-color-filled']!), 'white on classic dark primary filled').toBeGreaterThanOrEqual(4.5)
+
+    for (const bg of [modernLight['--mantine-color-body']!, modernLight['--gg-card']!]) {
+      expect(contrastRatio('#1A1D23', bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(modernLight['--mantine-color-dimmed']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(taskLight['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(taskLight['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(taskLight['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+      for (const key of lightSemanticKeys) {
+        expect(contrastRatio(modernLight[key]!, bg), `modern light ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+
+    for (const bg of ['#171B25', modernDark['--gg-card']!]) {
+      expect(contrastRatio('#D5D9E2', bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(modernDark['--mantine-color-dimmed']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(modernDark['--mantine-color-anchor']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(modernDark['--mantine-color-error']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(taskDark['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(taskDark['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(taskDark['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+      for (const key of lightSemanticKeys) {
+        expect(contrastRatio(modernDark[key]!, bg), `modern dark ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
 
     for (const bg of [light['--mantine-color-body']!, light['--gg-card']!]) {
       expect(contrastRatio(light['--mantine-color-text']!, bg)).toBeGreaterThanOrEqual(4.5)
@@ -167,22 +229,33 @@ describe('Classic installer theme default & Modern switch', () => {
       expect(contrastRatio(light['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(light['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(light['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+      for (const key of lightSemanticKeys) {
+        expect(contrastRatio(light[key]!, bg), `classic light ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
     }
 
     for (const bg of [dark['--mantine-color-body']!, dark['--gg-card']!]) {
       expect(contrastRatio(dark['--mantine-color-text']!, bg)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(dark['--mantine-color-dimmed']!, bg)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(dark['--mantine-color-anchor']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(dark['--mantine-color-error']!, bg)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(dark['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(dark['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
       expect(contrastRatio(dark['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+      for (const key of lightSemanticKeys) {
+        expect(contrastRatio(dark[key]!, bg), `classic dark ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
     }
 
-    // Navy installer sidebar text/label contrast against the lightest sidebar gradient stops (#194d78 light, #143658 dark)
+    // Navy installer sidebar & wizard titlebar gradient stops contrast against white (#194d78 / #2b5d96 light, #143658 / #2a4e82 dark)
     expect(contrastRatio('#ffffff', '#194d78')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#cbe2fc', '#194d78')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#b9d8f8', '#194d78')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#2b5d96')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#ffffff', '#143658')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#cbe2fc', '#143658')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#b9d8f8', '#143658')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#2a4e82')).toBeGreaterThanOrEqual(4.5)
 
     // Classic workstation status bar, scrollbars, active explorer row, and sunken viewport bezel rules exist
     expect(css).toContain('.gg-classic-statusbar')
@@ -190,9 +263,27 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(css).toContain(":root[data-gg-theme='classic'] ::-webkit-scrollbar-thumb")
     expect(css).toContain(":root[data-gg-theme='classic'] [data-testid='preview']")
 
+    const confirmCss = read('electron/confirm/confirm.css')
+    const confirmLight = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='light']"))
+    const confirmDark = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='dark']"))
+    expect(contrastRatio(confirmLight['--fg']!, confirmLight['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmLight['--muted']!, confirmLight['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmLight['--warn']!, confirmLight['--warn-bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmDark['--fg']!, confirmDark['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmDark['--muted']!, confirmDark['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmDark['--warn']!, confirmDark['--warn-bg']!)).toBeGreaterThanOrEqual(4.5)
+
     const splashCss = read('electron/splash/splash.css')
     expect(splashCss).toContain('.splash-banner')
     expect(splashCss).toContain('.progress-track')
+    const splashLight = parseTokens(extractCssBlock(splashCss, ':root'))
+    const splashDark = parseTokens(splashCss.slice(splashCss.indexOf('@media (prefers-color-scheme: dark)')))
+    expect(contrastRatio(splashLight['--fg']!, splashLight['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(splashLight['--muted']!, splashLight['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#d9ecff', '#194d78')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(splashDark['--fg']!, splashDark['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(splashDark['--muted']!, splashDark['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#d9ecff', '#143658')).toBeGreaterThanOrEqual(4.5)
   })
 
   it('pins and unpins workbench items across PinWorkButton and WorkingOnCard', async () => {

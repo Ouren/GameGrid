@@ -187,6 +187,36 @@ body {
   --mantine-color-orange-light-color: #9a3412;
   --mantine-color-orange-outline: #9a3412;
   --mantine-color-orange-7: #b34700;
+  --mantine-color-green-text: #17663a;
+  --mantine-color-green-filled: #17663a;
+  --mantine-color-green-filled-hover: #12522e;
+  --mantine-color-green-light-color: #17663a;
+  --mantine-color-green-outline: #17663a;
+  --mantine-color-blue-text: #14499e;
+  --mantine-color-blue-filled: #14499e;
+  --mantine-color-blue-filled-hover: #0f3a7d;
+  --mantine-color-blue-light-color: #14499e;
+  --mantine-color-blue-outline: #14499e;
+  --mantine-color-yellow-text: #7c5200;
+  --mantine-color-yellow-light-color: #7c5200;
+  --mantine-color-yellow-outline: #7c5200;
+  --mantine-color-yellow-light: #fef3c7;
+  --mantine-color-gray-text: #474d59;
+  --mantine-color-gray-filled: #495057;
+  --mantine-color-gray-filled-hover: #3b4147;
+  --mantine-color-gray-light-color: #474d59;
+  --mantine-color-gray-outline: #474d59;
+  --mantine-color-teal-text: #0f6254;
+  --mantine-color-teal-filled: #0f6254;
+  --mantine-color-teal-filled-hover: #0b4f43;
+  --mantine-color-teal-light-color: #0f6254;
+  --mantine-color-teal-outline: #0f6254;
+  --mantine-color-cyan-text: #0e5a70;
+  --mantine-color-cyan-filled: #0e5a70;
+  --mantine-color-cyan-filled-hover: #0a4859;
+  --mantine-color-cyan-light-color: #0e5a70;
+  --mantine-color-cyan-outline: #0e5a70;
+  --mantine-color-grape-text: #7c2d96;
   --gg-panel: #ffffff;
   --gg-card: #ffffff;
   --gg-handle: #7c8391;
@@ -196,6 +226,55 @@ body {
   --mantine-color-body: var(--mantine-color-dark-7);
   --mantine-color-dimmed: #a6afbf;
   --mantine-color-default-border: var(--mantine-color-dark-4);
+  --mantine-color-anchor: #7c9cff;
+  --mantine-primary-color-filled: #2a55d8;
+  --mantine-primary-color-filled-hover: #2447bd;
+  --mantine-primary-color-contrast: #ffffff;
+  --mantine-color-grid-filled: #2a55d8;
+  --mantine-color-grid-filled-hover: #2447bd;
+  --mantine-color-grid-text: #9ab3ff;
+  --mantine-color-grid-light-color: #9ab3ff;
+  --mantine-color-grid-outline: #9ab3ff;
+  --mantine-color-error: #ff9b91;
+  --mantine-color-red-text: #ff9b91;
+  --mantine-color-red-filled: #c92a2a;
+  --mantine-color-red-filled-hover: #a61e1e;
+  --mantine-color-red-light-color: #ff9b91;
+  --mantine-color-red-outline: #ff9b91;
+  --mantine-color-orange-text: #fdba74;
+  --mantine-color-orange-filled: #b34700;
+  --mantine-color-orange-filled-hover: #9a3412;
+  --mantine-color-orange-light-color: #fdba74;
+  --mantine-color-orange-outline: #fdba74;
+  --mantine-color-green-text: #7ddba3;
+  --mantine-color-green-filled: #17663a;
+  --mantine-color-green-filled-hover: #12522e;
+  --mantine-color-green-light-color: #7ddba3;
+  --mantine-color-green-outline: #7ddba3;
+  --mantine-color-blue-text: #9ec5fe;
+  --mantine-color-blue-filled: #14499e;
+  --mantine-color-blue-filled-hover: #0f3a7d;
+  --mantine-color-blue-light-color: #9ec5fe;
+  --mantine-color-blue-outline: #9ec5fe;
+  --mantine-color-yellow-text: #fde047;
+  --mantine-color-yellow-light-color: #fde047;
+  --mantine-color-yellow-outline: #fde047;
+  --mantine-color-gray-text: #b7bdc9;
+  --mantine-color-gray-filled: #495057;
+  --mantine-color-gray-filled-hover: #545c6b;
+  --mantine-color-gray-light-color: #b7bdc9;
+  --mantine-color-gray-outline: #b7bdc9;
+  --mantine-color-teal-text: #5eead4;
+  --mantine-color-teal-filled: #0f6254;
+  --mantine-color-teal-filled-hover: #0b4f43;
+  --mantine-color-teal-light-color: #5eead4;
+  --mantine-color-teal-outline: #5eead4;
+  --mantine-color-cyan-text: #67e8f9;
+  --mantine-color-cyan-filled: #0e5a70;
+  --mantine-color-cyan-filled-hover: #0a4859;
+  --mantine-color-cyan-light-color: #67e8f9;
+  --mantine-color-cyan-outline: #67e8f9;
+  --mantine-color-grape-text: #d8b4fe;
   --gg-panel: var(--mantine-color-dark-8);
   --gg-card: #1e2330;
   --gg-handle: #6b7488;
@@ -1691,7 +1770,7 @@ a.gg-tile:focus-visible {
   object-fit: cover;
 }
 .gg-assign-add {
-  color: var(--mantine-primary-color-filled);
+  color: var(--mantine-color-anchor);
   font-weight: 600;
   font-size: 13px;
 }
@@ -1743,10 +1822,10 @@ a.gg-tile:focus-visible {
   --gg-wiz-mid: #d4d0c8;
   --gg-wiz-lo: #808080;
   --gg-wiz-dark: #404040;
-  --gg-wiz-title-bg: linear-gradient(90deg, #0a246a 0%, #3a6ea5 65%, #7ea9d6 100%);
+  --gg-wiz-title-bg: linear-gradient(90deg, #0a246a 0%, #1d4e89 65%, #2b5d96 100%);
   --gg-wiz-title-ink: #ffffff;
-  --gg-wiz-title-pill-bg: rgba(255, 255, 255, 0.18);
-  --gg-wiz-title-pill-border: rgba(255, 255, 255, 0.4);
+  --gg-wiz-title-pill-bg: rgba(10, 25, 58, 0.35);
+  --gg-wiz-title-pill-border: rgba(255, 255, 255, 0.45);
   --gg-wiz-btn-face: #ece9d8;
   --gg-wiz-btn-active: #dedad0;
   --gg-wiz-accent: #0a246a;
@@ -1768,10 +1847,10 @@ a.gg-tile:focus-visible {
   --gg-wiz-mid: #32394a;
   --gg-wiz-lo: #12151d;
   --gg-wiz-dark: #090b10;
-  --gg-wiz-title-bg: linear-gradient(90deg, #162b52 0%, #264779 68%, #375c8f 100%);
+  --gg-wiz-title-bg: linear-gradient(90deg, #162b52 0%, #1f3d6b 68%, #2a4e82 100%);
   --gg-wiz-title-ink: #ffffff;
-  --gg-wiz-title-pill-bg: rgba(255, 255, 255, 0.12);
-  --gg-wiz-title-pill-border: rgba(255, 255, 255, 0.28);
+  --gg-wiz-title-pill-bg: rgba(10, 20, 42, 0.4);
+  --gg-wiz-title-pill-border: rgba(255, 255, 255, 0.32);
   --gg-wiz-btn-face: #2d3343;
   --gg-wiz-btn-active: #252a38;
   --gg-wiz-accent: #7ea9d6;
@@ -2143,6 +2222,36 @@ a.gg-tile:focus-visible {
   --mantine-color-orange-light-color: #9a3412;
   --mantine-color-orange-outline: #9a3412;
   --mantine-color-orange-7: #b34700;
+  --mantine-color-green-text: #17663a;
+  --mantine-color-green-filled: #17663a;
+  --mantine-color-green-filled-hover: #12522e;
+  --mantine-color-green-light-color: #17663a;
+  --mantine-color-green-outline: #17663a;
+  --mantine-color-blue-text: #14499e;
+  --mantine-color-blue-filled: #14499e;
+  --mantine-color-blue-filled-hover: #0f3a7d;
+  --mantine-color-blue-light-color: #14499e;
+  --mantine-color-blue-outline: #14499e;
+  --mantine-color-yellow-text: #7c5200;
+  --mantine-color-yellow-light-color: #7c5200;
+  --mantine-color-yellow-outline: #7c5200;
+  --mantine-color-yellow-light: #fef3c7;
+  --mantine-color-gray-text: #4a4840;
+  --mantine-color-gray-filled: #495057;
+  --mantine-color-gray-filled-hover: #3b4147;
+  --mantine-color-gray-light-color: #4a4840;
+  --mantine-color-gray-outline: #4a4840;
+  --mantine-color-teal-text: #0f6254;
+  --mantine-color-teal-filled: #0f6254;
+  --mantine-color-teal-filled-hover: #0b4f43;
+  --mantine-color-teal-light-color: #0f6254;
+  --mantine-color-teal-outline: #0f6254;
+  --mantine-color-cyan-text: #0e5a70;
+  --mantine-color-cyan-filled: #0e5a70;
+  --mantine-color-cyan-filled-hover: #0a4859;
+  --mantine-color-cyan-light-color: #0e5a70;
+  --mantine-color-cyan-outline: #0e5a70;
+  --mantine-color-grape-text: #7c2d96;
   --gg-panel: #ece9d8;
   --gg-card: #ffffff;
   --gg-handle: #68665e;
@@ -2176,6 +2285,32 @@ a.gg-tile:focus-visible {
   --mantine-primary-color-filled: #2b5797;
   --mantine-primary-color-filled-hover: #3a6ea5;
   --mantine-primary-color-contrast: #ffffff;
+  --mantine-color-error: #ff9b91;
+  --mantine-color-red-text: #ff9b91;
+  --mantine-color-red-light-color: #ff9b91;
+  --mantine-color-red-outline: #ff9b91;
+  --mantine-color-orange-text: #fdba74;
+  --mantine-color-orange-light-color: #fdba74;
+  --mantine-color-orange-outline: #fdba74;
+  --mantine-color-green-text: #7ddba3;
+  --mantine-color-green-light-color: #7ddba3;
+  --mantine-color-green-outline: #7ddba3;
+  --mantine-color-blue-text: #9ec5fe;
+  --mantine-color-blue-light-color: #9ec5fe;
+  --mantine-color-blue-outline: #9ec5fe;
+  --mantine-color-yellow-text: #fde047;
+  --mantine-color-yellow-light-color: #fde047;
+  --mantine-color-yellow-outline: #fde047;
+  --mantine-color-gray-text: #c1c8d6;
+  --mantine-color-gray-light-color: #c1c8d6;
+  --mantine-color-gray-outline: #c1c8d6;
+  --mantine-color-teal-text: #5eead4;
+  --mantine-color-teal-light-color: #5eead4;
+  --mantine-color-teal-outline: #5eead4;
+  --mantine-color-cyan-text: #67e8f9;
+  --mantine-color-cyan-light-color: #67e8f9;
+  --mantine-color-cyan-outline: #67e8f9;
+  --mantine-color-grape-text: #d8b4fe;
   --gg-panel: #232834;
   --gg-card: #1a1f2b;
   --gg-handle: #465066;
@@ -2204,8 +2339,8 @@ a.gg-tile:focus-visible {
 }
 
 /* Signature installer deep-navy blueprint sidebar */
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side,
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-rail.gg-side,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'],
+:root[data-gg-theme='classic'] .gg-rail.gg-side[data-side-region='sidebar'],
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .mantine-Drawer-body {
   background:
     linear-gradient(rgba(125, 211, 252, 0.09) 1px, transparent 1px),
@@ -2213,50 +2348,55 @@ a.gg-tile:focus-visible {
     var(--gg-wiz-sidebar-bg);
   background-size: 24px 24px, 24px 24px, 100% 100%;
   color: var(--gg-wiz-sidebar-ink);
+  --mantine-color-text: #ffffff;
+  --mantine-color-dimmed: #cbe2fc;
+  --mantine-color-anchor: #d9ecff;
+  --mantine-color-orange-text: #fdba74;
+  --mantine-color-red-text: #ff9b91;
   border-right: 1px solid var(--gg-wiz-dark);
   box-shadow: inset -1px 0 0 rgba(185, 216, 248, 0.22);
 }
 
 /* Always render white wordmark & white-screen icons on the dark-navy sidebar in both light and dark schemes */
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-wordmark-light,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-wordmark-light,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-wordmark-light {
   display: none;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-wordmark-dark,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-wordmark-dark,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-wordmark-dark {
   display: block;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-icon,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-icon,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-icon {
   filter: none;
   mix-blend-mode: screen;
   opacity: 0.92;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-navlabel,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-navlabel,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-navlabel {
   color: #b9d8f8;
   border-top: 1px solid rgba(158, 197, 254, 0.25);
   padding-top: 8px;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-navlink,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-navlink,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-navlink {
   color: #ffffff;
   border-radius: 2px;
   border: 1px solid transparent;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-navlink:hover,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-navlink:hover,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-navlink:hover {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(185, 216, 248, 0.35);
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-navlink[aria-current='page'],
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-navlink[data-active='true'],
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-navlink[aria-current='page'],
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-navlink[data-active='true'],
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-navlink[aria-current='page'],
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-navlink[data-active='true'] {
   background: linear-gradient(90deg, rgba(110, 168, 254, 0.36) 0%, rgba(158, 197, 254, 0.2) 100%);
@@ -2266,15 +2406,17 @@ a.gg-tile:focus-visible {
   font-weight: 700;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='project-selector'] label,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='project-selector'] label,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='project-selector'] label {
   color: #d9ecff;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='project-selector'] select,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='project-selector'] select,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='project-selector'] select {
   background-color: var(--gg-wiz-field);
   color: var(--gg-wiz-ink);
+  --mantine-color-text: var(--gg-wiz-ink);
+  --mantine-color-dimmed: var(--gg-wiz-muted);
   border-radius: 2px;
   border-top: 2px solid var(--gg-wiz-lo);
   border-left: 2px solid var(--gg-wiz-lo);
@@ -2282,21 +2424,23 @@ a.gg-tile:focus-visible {
   border-bottom: 2px solid var(--gg-wiz-hi);
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-projlink,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-projlink,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-projlink {
   color: #ffffff;
   border-radius: 2px;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-projlink:hover,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-projlink:hover,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-projlink:hover {
   background: rgba(255, 255, 255, 0.14);
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='palette-trigger'],
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='palette-trigger'],
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='palette-trigger'] {
   background: var(--gg-classic-btn-bg);
   color: var(--gg-wiz-ink);
+  --mantine-color-text: var(--gg-wiz-ink);
+  --mantine-color-dimmed: var(--gg-wiz-muted);
   border-radius: 2px;
   border-top: 2px solid var(--gg-wiz-hi);
   border-left: 2px solid var(--gg-wiz-hi);
@@ -2305,10 +2449,19 @@ a.gg-tile:focus-visible {
   box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-railbtn,
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-rail.gg-side .gg-railbtn {
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='palette-trigger'] .mantine-Kbd-root,
+:root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='palette-trigger'] .mantine-Kbd-root {
+  color: var(--gg-wiz-ink);
+  background: var(--gg-wiz-pane);
+  border-color: var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-railbtn,
+:root[data-gg-theme='classic'] .gg-rail.gg-side[data-side-region='sidebar'] .gg-railbtn {
   background: var(--gg-classic-btn-bg);
   color: var(--gg-wiz-ink);
+  --mantine-color-text: var(--gg-wiz-ink);
+  --mantine-color-dimmed: var(--gg-wiz-muted);
   border-radius: 2px;
   border-top: 2px solid var(--gg-wiz-hi);
   border-left: 2px solid var(--gg-wiz-hi);
@@ -2317,40 +2470,40 @@ a.gg-tile:focus-visible {
   box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-rail.gg-side .gg-railtext {
+:root[data-gg-theme='classic'] .gg-rail.gg-side[data-side-region='sidebar'] .gg-railtext {
   color: #d9ecff;
   opacity: 0.95;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-profilefoot,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-profilefoot,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-profilefoot,
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='shell-theme-toggle'],
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='shell-theme-toggle'],
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='shell-theme-toggle'],
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='shell-style-toggle'],
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='shell-style-toggle'],
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='shell-style-toggle'] {
   color: #ffffff;
   border-radius: 2px;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side .gg-profilefoot:hover,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-profilefoot:hover,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-profilefoot:hover,
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='shell-theme-toggle']:hover,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='shell-theme-toggle']:hover,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='shell-theme-toggle']:hover,
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='shell-style-toggle']:hover,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='shell-style-toggle']:hover,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='shell-style-toggle']:hover {
   background: rgba(255, 255, 255, 0.14);
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='shell-sync-summary'],
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='shell-sync-summary'] .gg-link,
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side [data-testid='shell-sync-summary'] .mantine-Text-root,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='shell-sync-summary'],
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='shell-sync-summary'] .gg-link,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] [data-testid='shell-sync-summary'] .mantine-Text-root,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='shell-sync-summary'],
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='shell-sync-summary'] .gg-link,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] [data-testid='shell-sync-summary'] .mantine-Text-root {
   color: #d9ecff;
 }
 
-:root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side :focus-visible,
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] :focus-visible,
 :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] :focus-visible {
   outline: 2px solid #9ec5fe;
   outline-offset: 2px;
@@ -2650,11 +2803,26 @@ a.gg-tile:focus-visible {
 :root[data-gg-theme='classic'] [data-testid='file-row'][data-active] {
   background-color: var(--mantine-primary-color-filled) !important;
   color: #ffffff !important;
+  --mantine-color-text: #ffffff;
+  --mantine-color-dimmed: #dbeafe;
 }
 
 :root[data-gg-theme='classic'] [data-testid='file-row'][data-active] .gg-link,
 :root[data-gg-theme='classic'] [data-testid='file-row'][data-active] a,
 :root[data-gg-theme='classic'] [data-testid='file-row'][data-active] .mantine-Text-root {
+  color: #ffffff !important;
+}
+
+:root[data-gg-theme='classic'] [data-testid='file-row'][data-active] .mantine-Badge-root {
+  --badge-bg: rgba(9, 20, 48, 0.45);
+  --badge-color: #ffffff;
+  --badge-bd: rgba(217, 236, 255, 0.55);
+  background: rgba(9, 20, 48, 0.45) !important;
+  color: #ffffff !important;
+  border-color: rgba(217, 236, 255, 0.55) !important;
+}
+
+:root[data-gg-theme='classic'] [data-testid='file-row'][data-active] .mantine-Badge-label {
   color: #ffffff !important;
 }
 
@@ -2678,8 +2846,8 @@ a.gg-tile:focus-visible {
 }
 
 @media (forced-colors: active) {
-  :root[data-gg-theme='classic'] [data-region='sidebar'] .gg-side,
-  :root[data-gg-theme='classic'] [data-region='sidebar'] .gg-rail.gg-side,
+  :root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'],
+  :root[data-gg-theme='classic'] .gg-rail.gg-side[data-side-region='sidebar'],
   :root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .mantine-Drawer-body,
   :root[data-gg-theme='classic'] .gg-page-header,
   :root[data-gg-theme='classic'] .mantine-Modal-header,

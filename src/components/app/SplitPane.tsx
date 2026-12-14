@@ -271,13 +271,13 @@ export function SplitPane({ region, side, label, height, sideChildren, railMark,
   )
 
   const sideBody = collapsed ? (
-    <div className="gg-rail gg-side" data-testid={`rail-${region}`}>
+    <div className="gg-rail gg-side" data-testid={`rail-${region}`} data-side-region={region}>
       {toggleButton(false)}
       {railMark}
       <span className="gg-railtext">{label}</span>
     </div>
   ) : (
-    <div className="gg-side" style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+    <div className="gg-side" data-side-region={region} style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
       <div style={{ display: 'flex', justifyContent: region === 'sidebar' ? 'flex-end' : 'space-between', alignItems: 'center', padding: '2px 4px 2px 10px' }}>
         {/* The sidebar is plain to see: only its collapse button is drawn, which names it. */}
         <Text size="xs" fw={600} className={region === 'sidebar' ? 'gg-sr' : undefined}>

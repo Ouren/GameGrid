@@ -16,7 +16,7 @@
     "package.json", "package-lock.json", "tsconfig*.json", "next.config.*", "playwright.config.*", "vitest.config.*",
     "vitest.setup.ts", "src/payload.config.ts", "src/proxy.ts"
   ],
-  "twoWorkers": ["asset-matrix-palette", "audio", "back-to-files", "browse-extras", "engine-files", "git", "git-root", "github-signin", "godot-links", "godot-material-shader", "layout", "naming-audits", "overview-counts", "project-delete", "quake-analyzers", "quake-palette", "readiness-budgets", "render-idle-a", "render-idle-b", "review", "review-queue", "setup-wizard", "tasks-github", "tasks-t1", "third-party-notices", "ux", "v1-complete"],
+  "twoWorkers": ["asset-matrix-palette", "audio", "back-to-files", "browse-extras", "engine-files", "git", "git-root", "github-signin", "godot-links", "godot-material-shader", "layout", "naming-audits", "overview-counts", "project-delete", "quake-analyzers", "quake-palette", "readiness-budgets", "render-idle-a", "render-idle-b", "review", "review-queue", "setup-wizard", "tasks-github", "tasks-t1", "theme-readability", "third-party-notices", "ux", "v1-complete"],
   "ciRunAll": [".github/**", "electron/**", "src/storage/**", "tests/helpers/**", "tests/e2e/areas.json"],
   "none": ["docs/**", "assets/readme/**", "**/*.md", ".claude/**", "LICENSE", "src/components/app/icons/LICENSE*", ".gitignore", ".gitattributes", ".env.example", "eslint.config.mjs"],
   "lintAll": ["eslint.config.mjs"],
@@ -60,7 +60,7 @@
   "suites": {
     "files": { "about": "files and index: browse, overview, real samples, naming and audits", "specs": ["back-to-files", "browse-extras", "engine-files", "godot-links", "naming-audits", "overview-counts", "readiness-budgets", "samples"] },
     "viewer": { "about": "viewer and 3D, Quake included", "specs": ["audio", "godot-material-shader", "preview", "quake-analyzers", "quake-palette", "quake-viewer", "render-idle", "render-idle-a", "render-idle-b", "viewport", "viewport-reset"] },
-    "shell": { "about": "layout and shell: panels, window keys, profiles and preferences", "specs": ["layout", "setup-wizard", "shell-keys", "ux"] },
+    "shell": { "about": "layout and shell: panels, window keys, profiles and preferences", "specs": ["layout", "setup-wizard", "shell-keys", "theme-readability", "ux"] },
     "tasks": { "about": "tasks and GitHub: tasks, review flows, repositories, sign-in and issue sync", "specs": ["asset-matrix-palette", "git", "git-root", "github-signin", "github-write", "github-hybrid", "review", "review-queue", "tasks-github", "tasks-t1"] },
     "settings": { "about": "settings and notices", "specs": ["project-delete", "quake-palette", "third-party-notices"] },
     "smoke": { "about": "end-to-end flows across the product, for wide changes", "specs": ["top5", "v1-complete"] }
