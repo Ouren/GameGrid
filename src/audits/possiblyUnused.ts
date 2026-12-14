@@ -3,10 +3,12 @@
  * (same SIDECAR_KINDS exclusion as src/preview/usedBy.ts). Strictly never applies to any file
  * whose engine reads scripts (Godot, Unity, GameMaker, Unreal).
  */
+import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { engineMarker, type EngineName } from '../lib/engineFiles'
-import { SIDECAR_KINDS, usedBy } from '../model/references'
+import { rowReader } from '../lib/pagedRows'
+import { SIDECAR_KINDS } from '../model/references'
 import type { Audit, AuditFile } from './types'
 import { yieldNow } from './util'
 
@@ -35,6 +37,9 @@ export function underScriptEngine(files: readonly Pick<AuditFile, 'sourceId' | '
   }
 }
 
+/** Files per query. */
+const BATCH = 200
+
 export const possiblyUnusedAudit: Audit<Record<string, never>> = {
   id: 'possibly-unused',
   title: 'Possibly unused',
@@ -44,20 +49,33 @@ export const possiblyUnusedAudit: Audit<Record<string, never>> = {
   async *run(ctx) {
     const allFiles = await ctx.files()
     const isScriptEngineFile = underScriptEngine(allFiles)
-    let seen = 0
-    for (const file of allFiles) {
-      if (++seen % 200 === 0) await yieldNow(ctx.signal)
-      if (isScriptEngineFile(file)) continue
-      const used = await usedBy(ctx.payload, String(file.id), { excludeKinds: SIDECAR_KINDS, limit: 1 })
-      if (used.total > 0) continue
-      yield {
-        fileId: file.id,
-        sourceId: file.sourceId,
-        path: file.relPath,
-        severity: 'info',
-        code: 'possibly-unused',
-        message: 'not referenced by any indexed file',
-        suggestion: 'Check whether it is still needed, or waive if loaded at runtime.',
+    const db = rowReader(ctx.payload)
+    const sidecars = sql.join(SIDECAR_KINDS.map((k) => sql`${k}`), sql`, `)
+    const candidates = allFiles.filter((f) => !isScriptEngineFile(f))
+    for (let i = 0; i < candidates.length; i += BATCH) {
+      await yieldNow(ctx.signal)
+      const batch = candidates.slice(i, i + BATCH)
+      const wanted = sql.join(batch.map((f) => sql`${String(f.id)}`), sql`, `)
+      // Used = some reference row, other than a sidecar kind, points at the file from a source record that
+      // is present (the same rule as `usedBy`).
+      const rows = await db.all<{ target_file_id: string }>(sql`
+        SELECT DISTINCT r.target_file_id AS target_file_id
+        FROM file_references r
+        JOIN files s ON s.id = CAST(r.source_file_id AS INTEGER) AND r.source_file_id NOT GLOB '*[^0-9]*' AND r.source_file_id != ''
+        WHERE r.target_file_id IN (${wanted}) AND r.kind NOT IN (${sidecars}) AND s.status = 'present'
+      `)
+      const used = new Set(rows.map((r) => String(r.target_file_id)))
+      for (const file of batch) {
+        if (used.has(String(file.id))) continue
+        yield {
+          fileId: file.id,
+          sourceId: file.sourceId,
+          path: file.relPath,
+          severity: 'info',
+          code: 'possibly-unused',
+          message: 'not referenced by any indexed file',
+          suggestion: 'Check whether it is still needed, or waive if loaded at runtime.',
+        }
       }
     }
   },

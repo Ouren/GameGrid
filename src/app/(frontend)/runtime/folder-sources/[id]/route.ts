@@ -4,10 +4,8 @@
  *  - DELETE /runtime/folder-sources/:id?dryRun=1 -> same-origin dry-run preview counts (no mutation)
  *  - DELETE /runtime/folder-sources/:id        -> same-origin confirmed safe removal (DB only; never touches disk)
  */
-import { getPayload } from 'payload'
-
+import { getAppPayload } from '@/lib/getAppPayload'
 import { previewFolderSourceRemoval, removeFolderSource } from '@/model/folderSourceDelete'
-import config from '@/payload.config'
 import { assertSameOrigin } from '@/runtime/http'
 
 export const dynamic = 'force-dynamic'
@@ -21,7 +19,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   const id = parseId((await ctx.params).id)
   if (id === null) return json({ error: 'no such folder source' }, 404)
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const preview = await previewFolderSourceRemoval(payload, id)
     return preview ? json(preview) : json({ error: 'no such folder source' }, 404)
   } catch {
@@ -37,7 +35,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
   if (id === null) return json({ error: 'no such folder source' }, 404)
   const dryRun = new URL(req.url).searchParams.get('dryRun')
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     if (dryRun === '1' || dryRun === 'true') {
       const preview = await previewFolderSourceRemoval(payload, id)
       return preview ? json(preview) : json({ error: 'no such folder source' }, 404)

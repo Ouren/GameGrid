@@ -2,6 +2,7 @@
  * Server-side pipeline helpers: reading `projects.settings.pipeline`, checking `tasks.blockedBy`
  * dependency cycles, and transactionally applying pipeline step task chains onto an asset.
  */
+import { sql } from 'drizzle-orm'
 import type { Payload, PayloadRequest } from 'payload'
 
 import {
@@ -11,7 +12,7 @@ import {
   stepsForAssetType,
   type ProjectPipelineConfig,
 } from './pipelineSchema'
-import { inTransaction } from './tx'
+import { inTransaction, txDb } from './tx'
 
 export * from './pipelineSchema'
 
@@ -19,16 +20,6 @@ const idOf = (v: unknown): number | null => {
   const raw = v && typeof v === 'object' ? (v as { id?: unknown }).id : v
   const n = Number(raw)
   return Number.isInteger(n) && n > 0 ? n : null
-}
-
-const idsOf = (v: unknown): number[] => {
-  if (!Array.isArray(v)) return []
-  const out: number[] = []
-  for (const item of v) {
-    const n = idOf(item)
-    if (n !== null && !out.includes(n)) out.push(n)
-  }
-  return out
 }
 
 export async function getProjectPipeline(payload: Payload, projectId: number): Promise<ProjectPipelineConfig> {
@@ -41,6 +32,8 @@ export async function getProjectPipeline(payload: Payload, projectId: number): P
 
 /**
  * Checks if setting `blockedBy` on `taskId` within `projectId` creates a cycle in the project's task graph.
+ * Only the part of the graph reachable from `blockedBy` is read (a recursive query, so there is no cap on
+ * the number of tasks in the project), inside the caller's transaction when there is one.
  */
 export async function checkTaskBlockedByCycle(
   payload: Payload,
@@ -52,19 +45,28 @@ export async function checkTaskBlockedByCycle(
   if (taskId === null || blockedBy.length === 0) return null
   if (blockedBy.includes(taskId)) return [taskId, taskId]
 
-  const res = await payload.find({
-    collection: 'tasks',
-    where: { project: { equals: projectId } },
-    select: { blockedBy: true },
-    limit: 2000,
-    pagination: false,
-    depth: 0,
-    req,
-  })
+  const db = await txDb(payload, req as { transactionID?: string | number | Promise<string | number> } | undefined)
+  const seeds = sql.join(blockedBy.map((id) => sql`${id}`), sql`, `)
+  // `UNION` (not `UNION ALL`) drops rows already reached, so an existing cycle cannot loop for ever.
+  const edges = await db.all<{ parent_id: number; tasks_id: number }>(sql`
+    WITH RECURSIVE reach(id) AS (
+      SELECT t.id FROM tasks t WHERE t.id IN (${seeds}) AND t.project_id = ${projectId}
+      UNION
+      SELECT r.tasks_id FROM reach
+        JOIN tasks_rels r ON r.parent_id = reach.id AND r.path = 'blockedBy' AND r.tasks_id IS NOT NULL
+        JOIN tasks t ON t.id = r.tasks_id AND t.project_id = ${projectId}
+    )
+    SELECT r.parent_id AS parent_id, r.tasks_id AS tasks_id
+    FROM tasks_rels r
+    WHERE r.path = 'blockedBy' AND r.tasks_id IS NOT NULL AND r.parent_id IN (SELECT id FROM reach)
+    ORDER BY r.parent_id, r."order", r.id
+  `)
   const graph = new Map<number, number[]>()
-  for (const t of res.docs as { id: number | string; blockedBy?: unknown }[]) {
-    const deps = idsOf(t.blockedBy)
-    if (deps.length) graph.set(Number(t.id), deps)
+  for (const e of edges) {
+    const parent = Number(e.parent_id)
+    const list = graph.get(parent)
+    if (list) list.push(Number(e.tasks_id))
+    else graph.set(parent, [Number(e.tasks_id)])
   }
   return detectDependencyCycle(taskId, blockedBy, graph)
 }
