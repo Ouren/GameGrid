@@ -51,6 +51,8 @@ export {
 }
 
 export const THEMES = ['light', 'dark', 'system'] as const
+export const UI_STYLES = ['classic', 'modern'] as const
+export type UiStyle = (typeof UI_STYLES)[number]
 export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const
 export const MOTIONS = ['system', 'reduce', 'allow'] as const
 export const SORT_KEYS = ['name', 'relPath', 'size', 'assetType', 'mtimeMs'] as const
@@ -62,7 +64,12 @@ const clampInt = (min: number, max: number, def: number) =>
     .transform((n) => Math.min(max, Math.max(min, Math.round(n))))
     .catch(def)
 
-const appearance = z.object({ theme: z.enum(THEMES).catch('system') }).catch({ theme: 'system' })
+const appearance = z
+  .object({
+    theme: z.enum(THEMES).catch('system'),
+    style: z.enum(UI_STYLES).catch('classic'),
+  })
+  .catch({ theme: 'system', style: 'classic' })
 
 const units = z
   .object({

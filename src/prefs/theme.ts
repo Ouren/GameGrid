@@ -37,3 +37,47 @@ export const theme = createTheme({
     Switch: { defaultProps: { withThumbIndicator: false } },
   },
 })
+
+const installer: MantineColorsTuple = ['#eef5fc', '#d9ecff', '#b9d8f8', '#9ec5fe', '#7ea9d6', '#3a6ea5', '#0a246a', '#081d56', '#0b2242', '#061530']
+
+const classicDark: MantineColorsTuple = ['#eef1f6', '#d5dce8', '#b0b8c9', '#7d879c', '#465066', '#32394a', '#2d3343', '#232834', '#1a1f2b', '#12151d']
+
+/** Default 2000s-installer Classic Mantine theme (paired with `[data-gg-theme='classic']` in styles.css). */
+export const classicTheme = createTheme({
+  primaryColor: 'installer',
+  primaryShade: { light: 6, dark: 4 },
+  autoContrast: true,
+  luminanceThreshold: 0.4,
+  colors: { installer, dark: classicDark },
+  fontFamily: 'Tahoma, "Segoe UI", system-ui, -apple-system, Arial, sans-serif',
+  fontFamilyMonospace: 'ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace',
+  headings: {
+    fontWeight: '700',
+    sizes: {
+      h1: { fontSize: '20px', lineHeight: '1.25' },
+      h2: { fontSize: '16px', lineHeight: '1.3' },
+      h3: { fontSize: '14px', lineHeight: '1.35' },
+      h4: { fontSize: '13px', lineHeight: '1.4' },
+    },
+  },
+  radius: { xs: '0px', sm: '2px', md: '2px', lg: '2px', xl: '2px' },
+  fontSizes: { xs: '12px', sm: '13px', md: '14px', lg: '16px', xl: '18px' },
+  defaultRadius: 'sm',
+  focusRing: 'always',
+  cursorType: 'pointer',
+  respectReducedMotion: true,
+  black: '#111111',
+  white: '#ffffff',
+  components: {
+    Anchor: { defaultProps: { underline: 'always' } },
+    Badge: { defaultProps: { radius: 'sm', tt: 'none' } },
+    Tooltip: { defaultProps: { withArrow: true, openDelay: 300 } },
+    Table: { defaultProps: { highlightOnHover: true } },
+    Switch: { defaultProps: { withThumbIndicator: false } },
+  },
+})
+
+/** Selects the Mantine theme object for the profile's chosen UI style (`classic` is the default). */
+export function themeForStyle(style?: 'classic' | 'modern') {
+  return style === 'modern' ? theme : classicTheme
+}

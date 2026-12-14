@@ -27,7 +27,7 @@ import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { DEFAULT_PREFS, type Prefs } from '@/prefs/schema'
 
 const saved: Prefs[] = []
-const mine = { ...DEFAULT_PREFS, density: 'compact', appearance: { theme: 'dark' } }
+const mine = { ...DEFAULT_PREFS, density: 'compact', appearance: { ...DEFAULT_PREFS.appearance, theme: 'dark' } }
 
 beforeAll(() => {
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true

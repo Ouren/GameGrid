@@ -25,6 +25,7 @@ const RECENT_MAX = PALETTE_RECENTS_PER_PROJECT
 const RECENT_GROUPS: ReadonlySet<PaletteGroup> = new Set(['Files', 'Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones'])
 // Kept here rather than imported from the prefs schema, so the palette chunk does not pull in zod.
 const THEMES = ['light', 'dark', 'system'] as const satisfies readonly Prefs['appearance']['theme'][]
+const STYLES = ['classic', 'modern'] as const satisfies readonly Prefs['appearance']['style'][]
 const DENSITIES = ['compact', 'comfortable', 'spacious'] as const satisfies readonly Prefs['density'][]
 const recentKey = (projectId: number) => `gg-palette-recent:${projectId}`
 
@@ -215,6 +216,7 @@ export function CommandPalette({
     }
     const toItem = (hit: PaletteHit, idPrefix = ''): PaletteItem => ({ id: idPrefix + hit.id, label: hit.label, description: hit.description, keywords: hit.keywords, run: () => openHit(hit) })
 
+    const currentStyle = prefs.appearance.style ?? 'classic'
     const commands: PaletteItem[] = [
       ...THEMES.map((theme) => ({
         id: `cmd-theme-${theme}`,
@@ -223,6 +225,16 @@ export function CommandPalette({
         keywords: ['appearance', 'colour', 'color', 'mode'],
         run: () => {
           set('appearance', { theme })
+          close()
+        },
+      })),
+      ...STYLES.map((style) => ({
+        id: `cmd-style-${style}`,
+        label: `Style: ${capitalize(style)}`,
+        description: currentStyle === style ? 'Current' : undefined,
+        keywords: ['appearance', 'theme', 'classic', '2000s', 'installer', 'modern'],
+        run: () => {
+          set('appearance', { style })
           close()
         },
       })),
@@ -277,7 +289,7 @@ export function CommandPalette({
       STATIC_PALETTE_ROUTES.filter((r) => matches(r.label, r.description, r.keywords)).map((r) => ({ ...toItem(r), run: () => go(r.href) })),
     )
     return PALETTE_GROUP_ORDER.filter((g) => byGroup.has(g)).map((g) => ({ group: g, items: byGroup.get(g)! }))
-  }, [hits, query, recent, projects, prefs.appearance.theme, prefs.density, prefs.paletteRecents, switching, set, syncCurrentProject, router, onOpenChange])
+  }, [hits, query, recent, projects, prefs.appearance.theme, prefs.appearance.style, prefs.density, prefs.paletteRecents, switching, set, syncCurrentProject, router, onOpenChange])
 
   return (
     <Spotlight.Root

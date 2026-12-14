@@ -119,7 +119,7 @@ const CATEGORIES: readonly { id: CategoryFilter; label: string }[] = [
 /** Searchable descriptions and keywords for each of the 19 settings sections. */
 const SECTION_KEYWORDS: Record<SectionId, string> = {
   'h-prof': 'profiles people users switch launch picker who is using',
-  'h-appearance': 'theme light dark system panel layout sidebar reset',
+  'h-appearance': 'theme light dark system classic modern style panel layout sidebar reset',
   'h-density': 'compact comfortable spacious row height spacing files list',
   'h-motion': 'reduce animation sprite hover play loading',
   'h-units': 'model length meters centimeters millimeters inches feet file size kib mib kb mb iec si',
@@ -447,6 +447,24 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
             onChange={(x) => set('appearance', { theme: x as 'light' | 'dark' | 'system' })}
             data={seg(['system', 'light', 'dark'])}
           />
+        </div>
+        <div>
+          <Text id="lbl-style" size="sm" fw={500} mb={4}>
+            Style
+          </Text>
+          <SegmentedControl
+            aria-labelledby="lbl-style"
+            data-testid="pref-style"
+            value={prefs.appearance.style ?? 'classic'}
+            onChange={(x) => set('appearance', { style: x as 'classic' | 'modern' })}
+            data={[
+              { value: 'classic', label: 'Classic' },
+              { value: 'modern', label: 'Modern' },
+            ]}
+          />
+          <Text size="xs" c="dimmed" mt={4}>
+            Classic uses the beveled 2000s desktop look. Modern uses the flat layout.
+          </Text>
         </div>
         <div>
           <Text size="sm" fw={500} mb={4}>

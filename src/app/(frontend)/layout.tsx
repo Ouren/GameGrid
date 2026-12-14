@@ -38,10 +38,11 @@ export default async function RootLayout(props: { children: React.ReactNode }) {
   setDebugLogging(prefs.diagnostics.debugLogging)
   const debug = debugState()
   const theme = prefs.appearance.theme
+  const style = prefs.appearance.style ?? 'classic'
   const force = theme === 'system' ? undefined : theme
 
   return (
-    <html lang="en" {...mantineHtmlProps} data-mantine-color-scheme={force} data-density={prefs.density} data-motion={prefs.motion === 'reduce' ? 'reduce' : undefined}>
+    <html lang="en" {...mantineHtmlProps} data-gg-theme={style} data-mantine-color-scheme={force} data-density={prefs.density} data-motion={prefs.motion === 'reduce' ? 'reduce' : undefined}>
       <head>
         <ColorSchemeScript defaultColorScheme="auto" forceColorScheme={force} />
       </head>

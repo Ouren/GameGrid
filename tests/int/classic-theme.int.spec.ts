@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+/**
+ * Classic (2000s installer) default theme & Modern non-default opt-in checks:
+ * - PrefsProvider sets `data-gg-theme="classic"` on `document.documentElement` by default and updates live to `"modern"`
+ * - SettingsForm exposes `pref-style` defaulting to `classic`, toggles to `modern`, and matches `classic`/`modern` search keywords
+ * - `themeForStyle('classic')` and `themeForStyle('modern')` return distinct Mantine themes (`installer` vs `grid`)
+ * - Classic light and dark surface/text/link/status tokens in styles.css satisfy WCAG AA (>= 4.5:1)
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
+  useSearchParams: () => new URLSearchParams(),
+}))
+vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
+vi.mock('@/components/app/AppVersion', () => ({ AppVersion: () => null }))
+vi.mock('@/components/app/DiagnosticsSettings', () => ({ DiagnosticsSettings: () => null }))
+vi.mock('@/components/app/FieldDefinitionsSettings', () => ({ FieldDefinitionsSettings: () => null }))
+vi.mock('@/components/app/GithubClientId', () => ({ GithubClientId: () => null }))
+vi.mock('@/components/app/GithubConnect', () => ({ GithubConnect: () => null }))
+vi.mock('@/components/app/HighlightsSettings', () => ({ HighlightsSettings: () => null }))
+vi.mock('@/components/app/LocalProfiles', () => ({ LocalProfiles: () => null }))
+vi.mock('@/components/app/LocalProjects', () => ({ LocalProjects: () => null }))
+vi.mock('@/components/app/NamingSettings', () => ({ NamingSettings: () => null }))
+vi.mock('@/components/app/QuakePaletteSettings', () => ({ QuakePaletteSettings: () => null }))
+vi.mock('@/components/app/TaskSettings', () => ({ TaskSettings: () => null }))
+vi.mock('@/components/app/ThirdPartyNotices', () => ({ ThirdPartyNotices: () => null }))
+
+import { SettingsForm } from '@/components/app/SettingsForm'
+import { PrefsProvider } from '@/prefs/PrefsProvider'
+import { DEFAULT_PREFS } from '@/prefs/schema'
+import { classicTheme, theme, themeForStyle } from '@/prefs/theme'
+
+const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
+
+function hexToRgb(hex: string): [number, number, number] {
+  const h = hex.trim().replace('#', '')
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+}
+
+function relLuminance([r, g, b]: [number, number, number]): number {
+  const f = (v: number) => {
+    const s = v / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relLuminance(hexToRgb(a)), relLuminance(hexToRgb(b))].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+function extractCssBlock(css: string, header: string): string {
+  const escaped = header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = new RegExp(`(?:^|\\n)${escaped}\\s*\\{`).exec(css)
+  if (!m) return ''
+  const open = css.indexOf('{', m.index)
+  const close = css.indexOf('}', open)
+  return css.slice(open + 1, close)
+}
+
+function parseTokens(block: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const line of block.split('\n')) {
+    const m = /^\s*(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/.exec(line)
+    if (m) out[m[1]!] = m[2]!
+  }
+  return out
+}
+
+beforeAll(() => {
+  ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  window.matchMedia = ((media: string) => ({
+    matches: false,
+    media,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+  Object.defineProperty(document, 'fonts', { configurable: true, value: { addEventListener: () => undefined, removeEventListener: () => undefined } })
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+})
+
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  delete document.documentElement.dataset.ggTheme
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  delete document.documentElement.dataset.ggTheme
+  vi.unstubAllGlobals()
+})
+
+describe('Classic installer theme default & Modern switch', () => {
+  it('selects classicTheme by default and modern theme when requested', () => {
+    expect(themeForStyle(undefined)).toBe(classicTheme)
+    expect(themeForStyle('classic')).toBe(classicTheme)
+    expect(themeForStyle('modern')).toBe(theme)
+    expect(classicTheme.primaryColor).toBe('installer')
+    expect(theme.primaryColor).toBe('grid')
+  })
+
+  it('sets data-gg-theme="classic" by default on root and switches live to "modern" via SettingsForm', async () => {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          PrefsProvider,
+          { initialPrefs: DEFAULT_PREFS, profileId: '1' } as React.ComponentProps<typeof PrefsProvider>,
+          React.createElement(SettingsForm),
+        ),
+      )
+    })
+
+    expect(document.documentElement.dataset.ggTheme).toBe('classic')
+    const styleSeg = host.querySelector('[data-testid="pref-style"]')
+    expect(styleSeg).not.toBeNull()
+    const classicInput = styleSeg!.querySelector<HTMLInputElement>('input[value="classic"]')
+    const modernInput = styleSeg!.querySelector<HTMLInputElement>('input[value="modern"]')
+    expect(classicInput?.checked).toBe(true)
+    expect(modernInput?.checked).toBe(false)
+
+    await act(async () => {
+      modernInput!.click()
+    })
+    expect(document.documentElement.dataset.ggTheme).toBe('modern')
+
+    const searchInput = host.querySelector<HTMLInputElement>('[data-testid="settings-search"]')
+    expect(searchInput).not.toBeNull()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'modern')
+      searchInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="settings-appearance"]')).not.toBeNull()
+  })
+
+  it('meets WCAG AA contrast ratios (>= 4.5:1) for Classic light, dark, and navy sidebar palettes', () => {
+    const css = read('src/app/(frontend)/styles.css')
+    const light = parseTokens(extractCssBlock(css, ":root:root[data-gg-theme='classic'][data-mantine-color-scheme='light']"))
+    const dark = parseTokens(extractCssBlock(css, ":root:root[data-gg-theme='classic'][data-mantine-color-scheme='dark']"))
+
+    for (const bg of [light['--mantine-color-body']!, light['--gg-card']!]) {
+      expect(contrastRatio(light['--mantine-color-text']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(light['--mantine-color-dimmed']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(light['--mantine-color-anchor']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(light['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(light['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(light['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+    }
+
+    for (const bg of [dark['--mantine-color-body']!, dark['--gg-card']!]) {
+      expect(contrastRatio(dark['--mantine-color-text']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(dark['--mantine-color-dimmed']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(dark['--mantine-color-anchor']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(dark['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(dark['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(dark['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+    }
+
+    // Navy installer sidebar text/label contrast against the lightest sidebar gradient stops (#194d78 light, #143658 dark)
+    expect(contrastRatio('#ffffff', '#194d78')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#b9d8f8', '#194d78')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#143658')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#b9d8f8', '#143658')).toBeGreaterThanOrEqual(4.5)
+  })
+})

@@ -8,7 +8,7 @@ import { DEFAULT_PREFS, mergeInitialPrefs } from './constants'
 import { createSaveQueue, type SaveQueue } from './saveQueue'
 import type { Prefs, PrefsSection } from './schema'
 import { savePrefs } from './storage'
-import { theme } from './theme'
+import { themeForStyle } from './theme'
 
 type SchemaMod = typeof import('./schema')
 let schemaPromise: Promise<SchemaMod> | undefined
@@ -100,10 +100,11 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
 
   useEffect(() => {
     const el = document.documentElement
+    el.dataset.ggTheme = prefs.appearance.style ?? 'classic'
     el.dataset.density = prefs.density
     const reduce = prefs.motion === 'reduce' || (prefs.motion === 'system' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     el.dataset.motion = reduce ? 'reduce' : 'full'
-  }, [prefs.density, prefs.motion])
+  }, [prefs.appearance.style, prefs.density, prefs.motion])
 
   const api = useMemo<PrefsApi>(
     () => ({
@@ -169,7 +170,7 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
 
   const t = prefs.appearance.theme
   return (
-    <MantineProvider theme={theme} defaultColorScheme="auto" forceColorScheme={t === 'system' ? undefined : t}>
+    <MantineProvider theme={themeForStyle(prefs.appearance.style)} defaultColorScheme="auto" forceColorScheme={t === 'system' ? undefined : t}>
       <Ctx.Provider value={api}>{children}</Ctx.Provider>
     </MantineProvider>
   )

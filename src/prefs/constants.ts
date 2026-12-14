@@ -103,7 +103,7 @@ export const DEFAULT_VIEWPORT: ViewportPrefs = {
 
 export const DEFAULT_PREFS: Prefs = {
   version: PREFS_VERSION,
-  appearance: { theme: 'system' },
+  appearance: { theme: 'system', style: 'classic' },
   density: 'comfortable',
   motion: 'system',
   currentProject: null,
@@ -156,6 +156,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   if (
     value.version === PREFS_VERSION &&
     isObj(value.appearance) &&
+    (value.appearance.style === 'classic' || value.appearance.style === 'modern') &&
     typeof value.density === 'string' &&
     typeof value.motion === 'string' &&
     'currentProject' in value &&
@@ -178,6 +179,10 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   const themeVal = isObj(r.appearance) && (r.appearance.theme === 'light' || r.appearance.theme === 'dark' || r.appearance.theme === 'system')
     ? r.appearance.theme
     : DEFAULT_PREFS.appearance.theme
+  const styleVal =
+    isObj(r.appearance) && (r.appearance.style === 'classic' || r.appearance.style === 'modern')
+      ? r.appearance.style
+      : DEFAULT_PREFS.appearance.style
   const densityVal = r.density === 'compact' || r.density === 'comfortable' || r.density === 'spacious' ? r.density : DEFAULT_PREFS.density
   const motionVal = r.motion === 'system' || r.motion === 'reduce' || r.motion === 'allow' ? r.motion : DEFAULT_PREFS.motion
   const projectVal = typeof r.currentProject === 'number' && Number.isInteger(r.currentProject) && r.currentProject > 0 ? r.currentProject : null
@@ -185,7 +190,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   const vpCand = isObj(r.viewport) ? r.viewport : {}
   return {
     version: PREFS_VERSION,
-    appearance: { theme: themeVal },
+    appearance: { theme: themeVal, style: styleVal },
     density: densityVal,
     motion: motionVal,
     currentProject: projectVal,
