@@ -50,8 +50,10 @@ import { describeGameMakerView } from '@/model/gamemakerView'
 import { evaluateSceneBreakdown } from '@/model/breakdown'
 import { SIDECAR_KINDS, USES_LIMIT, usedBy, usesOf } from '@/model/references'
 import { PinWorkButton } from '@/components/app/PinWorkButton'
+import { PbrSetCard } from '@/components/app/PbrSetCard'
 import { SceneBreakdownCard } from '@/components/app/SceneBreakdownCard'
 import { SplitPane } from '@/components/app/SplitPane'
+import { detectPbrTextureSet } from '@/model/pbrSets'
 import { EXPORT_LINKS_ANALYZER, STALE_TAG } from '@/indexer/exportLinks'
 import { getFilePageWithLinks } from '@/preview/filePage'
 
@@ -107,6 +109,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const unityMetaFacts = unityMetaRow && !unityMetaRow.error ? unityFacts('unity-meta', unityMetaRow.data) : null
   // Used by is shown when something refers to the file, or when the file is itself an engine file that emits references (so "nothing refers to it" can be said).
   const breakdown = !isCode && uses.length > 0 ? await evaluateSceneBreakdown(payload, id) : null
+  const pbrSet = !isCode ? await detectPbrTextureSet(payload, { id, sourceId: String(file.sourceId), relPath: String(file.relPath), name: String(file.name) }).catch(() => null) : null
   const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker' || m.analyzer === 'unreal' || m.analyzer === 'unity' || m.analyzer === 'unity-meta' || m.analyzer === 'unity-project')
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
@@ -142,6 +145,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     <>
       {budgetEval ? <BudgetStrip evaluation={budgetEval} scopeLabel="Budget" /> : null}
       <SpecCard specs={specs} subtype={subtypeLabel} />
+      {pbrSet ? <PbrSetCard pbrSet={pbrSet} currentFileId={id} /> : null}
 
       <section aria-labelledby="info-h">
         <Title order={2} size="h3" id="info-h" mb="xs">

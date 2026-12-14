@@ -38,6 +38,12 @@ export const AUDIT_META: readonly AuditMeta[] = [
     question: 'Which textures have non-power-of-two sizes, oversize dimensions, heavy VRAM, or Unity Read/Write enabled?',
     cheap: true,
   },
+  {
+    id: 'audio-hygiene',
+    title: 'Audio hygiene',
+    question: 'Which audio files are uncompressed long tracks, oversampled (> 48 kHz), high bit-depth (> 16-bit), clipping, or stereo short SFX?',
+    cheap: true,
+  },
   { id: 'missing-references', title: 'Missing references', question: 'Which files point to something that is missing?', cheap: false },
   {
     id: 'possibly-unused',

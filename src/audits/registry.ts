@@ -1,3 +1,4 @@
+import { audioHygieneAudit } from './audioHygiene'
 import { budgetsAudit } from './budgets'
 import { duplicatesAudit } from './duplicates'
 import { largeFilesAudit } from './largeFiles'
@@ -17,6 +18,7 @@ export const AUDITS: readonly Audit<never>[] = [
   largeFilesAudit,
   budgetsAudit,
   textureHygieneAudit,
+  audioHygieneAudit,
   missingReferencesAudit,
   possiblyUnusedAudit,
   staleExportsAudit,

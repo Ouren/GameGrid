@@ -24,6 +24,8 @@ import { useFocusFile } from './runtimeActivity'
 import { SpecCard } from './SpecCard'
 import { TagEditor, type EditableTag } from './TagEditor'
 import { TypeIcon } from './TypeIcon'
+import { UnityFactsCard } from './UnityFactsCard'
+import type { UnityFacts } from './unityFactsView'
 import { UnrealFactsCard } from './UnrealFactsCard'
 import type { UnrealFacts } from './unrealFactsView'
 
@@ -65,6 +67,7 @@ export interface FileInspectorData {
   godotFacts: GodotFacts | null
   gamemakerView: GmView | null
   unrealFacts: UnrealFacts | null
+  unityFacts?: UnityFacts | null
   quakeFacts: QuakeFacts | null
 }
 
@@ -465,6 +468,18 @@ export function FileBrowserInspector({
                   kindHint={data.kindHint}
                 />
 
+                {!data.isCode && data.assetType === 'audio' ? (
+                  <audio
+                    key={`audio-${data.id}`}
+                    controls
+                    preload="none"
+                    src={`/files/${data.id}/raw`}
+                    data-testid="inspector-audio-player"
+                    aria-label={`Audition ${data.name}`}
+                    style={{ width: '100%', height: 32 }}
+                  />
+                ) : null}
+
                 <Table aria-label="File summary" withRowBorders>
                   <TableTbody>
                     <TableTr>
@@ -560,6 +575,12 @@ export function FileBrowserInspector({
                   <>
                     <Divider />
                     <UnrealFactsCard facts={data.unrealFacts} />
+                  </>
+                ) : null}
+                {data.unityFacts ? (
+                  <>
+                    <Divider />
+                    <UnityFactsCard facts={data.unityFacts} />
                   </>
                 ) : null}
                 {data.gamemakerView ? (

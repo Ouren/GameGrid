@@ -18,6 +18,14 @@ export interface TexturePixelSample {
   hex: string
 }
 
+export interface DominantColorSwatch {
+  hex: string
+  r: number
+  g: number
+  b: number
+  share: number
+}
+
 export interface TextureChannelStats {
   width: number
   height: number
@@ -129,4 +137,102 @@ export function samplePixel(
     a,
     hex: `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`,
   }
+}
+
+const MAX_SAMPLE_PIXELS = 65_536
+const MIN_CLUSTER_DISTANCE_SQ = 36 * 36
+
+/**
+ * Extracts up to `maxColors` dominant opaque colors from an RGBA raster using 5-bit quantization
+ * and greedy perceptual merging. Subsamples large images so extraction stays under a few ms.
+ */
+export function extractDominantColors(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  maxColors = 6,
+): DominantColorSwatch[] {
+  const pixelCount = Math.min(width * height, Math.floor(rgba.length / 4))
+  if (pixelCount <= 0 || maxColors <= 0) return []
+
+  const stride = Math.max(1, Math.floor(pixelCount / MAX_SAMPLE_PIXELS))
+  const buckets = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>()
+  let opaqueCount = 0
+
+  for (let p = 0; p < pixelCount; p += stride) {
+    const i = p * 4
+    const a = rgba[i + 3] ?? 255
+    if (a < 32) continue
+    const r = rgba[i] ?? 0
+    const g = rgba[i + 1] ?? 0
+    const b = rgba[i + 2] ?? 0
+    opaqueCount++
+
+    const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+    const bucket = buckets.get(key)
+    if (bucket) {
+      bucket.count++
+      bucket.sumR += r
+      bucket.sumG += g
+      bucket.sumB += b
+    } else {
+      buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b })
+    }
+  }
+
+  if (opaqueCount === 0) return []
+
+  const sorted = [...buckets.values()].sort((a, b) => b.count - a.count)
+  const clusters: { count: number; sumR: number; sumG: number; sumB: number; r: number; g: number; b: number }[] = []
+
+  for (const bucket of sorted) {
+    const br = bucket.sumR / bucket.count
+    const bg = bucket.sumG / bucket.count
+    const bb = bucket.sumB / bucket.count
+
+    let merged = false
+    for (const c of clusters) {
+      const dr = br - c.r
+      const dg = bg - c.g
+      const db = bb - c.b
+      if (dr * dr + dg * dg + db * db < MIN_CLUSTER_DISTANCE_SQ) {
+        c.count += bucket.count
+        c.sumR += bucket.sumR
+        c.sumG += bucket.sumG
+        c.sumB += bucket.sumB
+        c.r = c.sumR / c.count
+        c.g = c.sumG / c.count
+        c.b = c.sumB / c.count
+        merged = true
+        break
+      }
+    }
+
+    if (!merged && clusters.length < maxColors) {
+      clusters.push({
+        count: bucket.count,
+        sumR: bucket.sumR,
+        sumG: bucket.sumG,
+        sumB: bucket.sumB,
+        r: br,
+        g: bg,
+        b: bb,
+      })
+    }
+  }
+
+  return clusters
+    .sort((a, b) => b.count - a.count)
+    .map((c) => {
+      const r = Math.round(c.r)
+      const g = Math.round(c.g)
+      const b = Math.round(c.b)
+      return {
+        hex: `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`,
+        r,
+        g,
+        b,
+        share: c.count / opaqueCount,
+      }
+    })
 }

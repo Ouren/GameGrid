@@ -9,7 +9,7 @@ import { revalidatePath } from 'next/cache'
 import { cookies } from 'next/headers'
 
 import { getAppPayload } from '@/lib/getAppPayload'
-import { ExportLimitError, MAX_EXPORT_VERSIONS, PublishError, ReviewError, buildReviewSummary, isReviewStatus, publishFile, setReviewStatus } from '@/model'
+import { ExportLimitError, MAX_EXPORT_VERSIONS, PublishError, ReviewError, buildReviewSummary, isReviewStatus, publishFile, reviewStatusForFiles, setReviewStatus } from '@/model'
 import { buildVersionsWhere } from '@/model/versionQuery'
 
 import { currentProjectId } from './serverHelpers'
@@ -84,5 +84,52 @@ export async function exportSummary(opts: { review?: string; q?: string; include
     return { ok: true, markdown, filename: `review-summary-${day}.md`, count: found.docs.length }
   } catch (e) {
     return { ok: false, error: e instanceof ExportLimitError ? e.message : 'Could not build the summary.' }
+  }
+}
+
+const MAX_BULK_REVIEW_FILES = 500
+
+export type BulkReviewResult =
+  | { ok: true; updated: number; skippedUnversioned: number; status: string }
+  | { ok: false; error: string }
+
+/** Apply a review decision to the latest version of every selected file (up to 500 files). */
+export async function bulkReviewFiles(fileIds: number[], status: string, note: string): Promise<BulkReviewResult> {
+  const uniqueIds = [...new Set(fileIds.filter((id) => Number.isInteger(id) && id > 0))]
+  if (uniqueIds.length === 0) return { ok: false, error: 'Select at least one file.' }
+  if (uniqueIds.length > MAX_BULK_REVIEW_FILES) {
+    return { ok: false, error: `Select at most ${MAX_BULK_REVIEW_FILES} files at once.` }
+  }
+  if (!isReviewStatus(status)) return { ok: false, error: 'Choose pending, needs changes or approved.' }
+
+  try {
+    const payload = await getAppPayload()
+    const profileId = await currentProfileId(payload)
+    const reviews = await reviewStatusForFiles(payload, uniqueIds)
+    const versionIds = new Set<number>()
+    let skippedUnversioned = 0
+    for (const fid of uniqueIds) {
+      const hit = reviews.get(String(fid))
+      if (!hit) {
+        skippedUnversioned++
+        continue
+      }
+      const vId = Number(hit.versionId)
+      if (Number.isSafeInteger(vId) && vId > 0) versionIds.add(vId)
+    }
+    if (versionIds.size === 0) {
+      return { ok: false, error: 'None of the selected files belong to an asset version yet.' }
+    }
+    let updated = 0
+    for (const vId of versionIds) {
+      await setReviewStatus(payload, vId, status, { note: String(note ?? ''), profileId, createTask: false })
+      revalidatePath(`/versions/${vId}`)
+      updated++
+    }
+    revalidatePath('/versions')
+    revalidatePath('/files')
+    return { ok: true, updated, skippedUnversioned, status }
+  } catch (e) {
+    return { ok: false, error: e instanceof ReviewError ? e.message : 'Could not save bulk review.' }
   }
 }

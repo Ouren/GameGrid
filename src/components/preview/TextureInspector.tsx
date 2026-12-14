@@ -5,9 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import {
   analyzeTextureStats,
   extractChannelPixels,
+  extractDominantColors,
   isPixelArtSize,
   isPowerOfTwo,
   samplePixel,
+  type DominantColorSwatch,
   type PreviewBg,
   type TextureChannel,
   type TexturePixelSample,
@@ -35,6 +37,7 @@ interface DecodedRaster {
   canvasHeight: number
   rgba: Uint8ClampedArray
   hasVaryingAlpha: boolean
+  palette: DominantColorSwatch[]
 }
 
 function decodeRasterFromImage(img: HTMLImageElement, url: string): DecodedRaster | null {
@@ -53,6 +56,7 @@ function decodeRasterFromImage(img: HTMLImageElement, url: string): DecodedRaste
     ctx.drawImage(img, 0, 0, cw, ch)
     const rgba = ctx.getImageData(0, 0, cw, ch).data
     const stats = analyzeTextureStats(rgba, cw, ch)
+    const palette = extractDominantColors(rgba, cw, ch, 6)
     return {
       url,
       naturalWidth: nw,
@@ -61,6 +65,7 @@ function decodeRasterFromImage(img: HTMLImageElement, url: string): DecodedRaste
       canvasHeight: ch,
       rgba,
       hasVaryingAlpha: stats.hasVaryingAlpha,
+      palette,
     }
   } catch {
     return null
@@ -99,7 +104,16 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
   const [tiled, setTiled] = useState(false)
   const [bg, setBg] = useState<PreviewBg>('checker')
   const [sample, setSample] = useState<TexturePixelSample | null>(null)
+  const [showPalette, setShowPalette] = useState(false)
+  const [copiedHex, setCopiedHex] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [decodedRaster, setDecodedRaster] = useState<DecodedRaster | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const ensureRaster = useCallback((): DecodedRaster | null => {
     if (decodedRaster && decodedRaster.url === url) return decodedRaster
@@ -183,6 +197,14 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
 
   const bgProps = bgStyleFor(bg)
   const tileSrc = channel === 'rgba' ? url : (channelDataUrl ?? url)
+  const activePalette = showPalette && decodedRaster?.url === url ? decodedRaster.palette : []
+
+  const copySwatch = (hex: string) => {
+    void navigator.clipboard?.writeText(hex).catch(() => undefined)
+    setCopiedHex(hex)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedHex(null), 1800)
+  }
 
   return (
     <div data-testid="texture-inspector" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -223,6 +245,18 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           >
             Tile 2x2
           </button>
+          <button
+            type="button"
+            aria-pressed={showPalette}
+            data-testid="toggle-palette"
+            style={btnStyle(showPalette)}
+            onClick={() => {
+              if (!showPalette) ensureRaster()
+              setShowPalette((v) => !v)
+            }}
+          >
+            Palette
+          </button>
           <span style={{ opacity: 0.7, marginLeft: 6, marginRight: 2 }}>Bg</span>
           {BACKGROUNDS.map((b) => (
             <button
@@ -248,6 +282,59 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           {sample ? ` · ${sample.x},${sample.y} rgba(${sample.r},${sample.g},${sample.b},${sample.a}) ${sample.hex}` : null}
         </div>
       </div>
+
+      {showPalette && (
+        <div
+          data-testid="texture-palette"
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 12 }}
+        >
+          <span style={{ opacity: 0.7 }}>Palette</span>
+          {activePalette.length === 0 ? (
+            <span style={{ opacity: 0.7 }}>No opaque colors detected.</span>
+          ) : (
+            activePalette.map((sw) => (
+              <button
+                key={sw.hex}
+                type="button"
+                data-testid="palette-swatch"
+                title={`Copy ${sw.hex} (${Math.round(sw.share * 100)}%)`}
+                onClick={() => copySwatch(sw.hex)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '2px 7px',
+                  fontSize: 11,
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  borderRadius: 4,
+                  border: '1px solid var(--mantine-color-default-border, #444)',
+                  background: 'transparent',
+                  color: 'inherit',
+                  cursor: 'pointer',
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 14,
+                    height: 14,
+                    borderRadius: 2,
+                    border: '1px solid rgba(128, 128, 128, 0.5)',
+                    background: sw.hex,
+                  }}
+                />
+                <span>{sw.hex}</span>
+                <span style={{ opacity: 0.65 }}>{Math.round(sw.share * 100)}%</span>
+              </button>
+            ))
+          )}
+          {copiedHex ? (
+            <span role="status" data-testid="palette-copied" style={{ opacity: 0.85 }}>
+              Copied {copiedHex}
+            </span>
+          ) : null}
+        </div>
+      )}
 
       <div
         className={bgProps.className}

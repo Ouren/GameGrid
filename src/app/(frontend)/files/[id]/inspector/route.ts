@@ -2,12 +2,15 @@ import { godotFacts, type GodotFacts } from '@/components/app/godotFactsView'
 import { quakeFacts, type QuakeFacts } from '@/components/app/quakeFactsView'
 import type { ReviewStatusUi } from '@/components/app/ReviewBadge'
 import type { EditableTag } from '@/components/app/TagEditor'
+import '@/analysis/unityKinds'
+import { unityFacts, type UnityFacts } from '@/components/app/unityFactsView'
 import { unrealFacts, type UnrealFacts } from '@/components/app/unrealFactsView'
 import { EXPORT_LINKS_ANALYZER } from '@/indexer/exportLinks'
 import type { FileKind } from '@/lib/fileKind'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { DatabaseBusyError, DatabaseClosingError } from '@/lib/singleWriter'
 import { effectiveTags, versionsForFile } from '@/model'
+import { usedBy } from '@/model/references'
 import { DEFAULT_BUDGETS, evaluateFileBudget, type BudgetEvaluation } from '@/model/budgets'
 import { getActiveBudgets } from '@/model/budgetsActive'
 import { deriveEngineSubtype, extractFileSpecs, type FileSpecs } from '@/model/fileSpecs'
@@ -47,6 +50,7 @@ interface InspectorPayload {
   godotFacts: GodotFacts | null
   gamemakerView: GmView | null
   unrealFacts: UnrealFacts | null
+  unityFacts: UnityFacts | null
   quakeFacts: QuakeFacts | null
 }
 
@@ -76,7 +80,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
     const isCode = file.class === 'code'
 
-    const [versions, tags, hiddenOverrides, metadata] = await Promise.all([
+    const [versions, tags, hiddenOverrides, metadata, unityMetaOf] = await Promise.all([
       versionsForFile(payload, id),
       effectiveTags(payload, { relationTo: 'files', value: id }),
       payload.find({
@@ -95,6 +99,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
             pagination: false,
             depth: 0,
           }),
+      isCode ? Promise.resolve({ rows: [], total: 0 }) : usedBy(payload, String(id), { kinds: ['meta-of'], limit: 1 }),
     ])
 
     let latestVersion: InspectorVersionPayload | null = null
@@ -135,6 +140,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     let godot: GodotFacts | null = null
     let gamemakerView: GmView | null = null
     let unreal: UnrealFacts | null = null
+    let unity: UnityFacts | null = null
     let quake: QuakeFacts | null = null
 
     if (!isCode) {
@@ -143,9 +149,25 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         if (!quake) quake = quakeFacts(m.analyzer, m.data)
         if (!godot) godot = godotFacts(m.analyzer, m.data)
         if (!unreal) unreal = unrealFacts(m.analyzer, m.data)
+        if (!unity) unity = unityFacts(m.analyzer, m.data)
         if (!gamemakerView && m.analyzer === 'gamemaker') {
           gamemakerView = describeGameMakerView(String(file.relPath), m.data)
         }
+      }
+      if (!unity) {
+        const unitySidecarId = unityMetaOf.rows[0]?.source.id
+        const unityMetaRow = unitySidecarId
+          ? (
+              await payload.find({
+                collection: 'file-metadata',
+                where: { and: [{ fileRecordId: { equals: unitySidecarId } }, { analyzer: { equals: 'unity-meta' } }] },
+                limit: 1,
+                pagination: false,
+                depth: 0,
+              })
+            ).docs[0]
+          : undefined
+        if (unityMetaRow && !unityMetaRow.error) unity = unityFacts('unity-meta', unityMetaRow.data)
       }
     }
 
@@ -200,6 +222,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       godotFacts: godot,
       gamemakerView,
       unrealFacts: unreal,
+      unityFacts: unity,
       quakeFacts: quake,
     }
 
