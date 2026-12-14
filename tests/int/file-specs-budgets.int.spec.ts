@@ -15,9 +15,10 @@ import { runAnalysis } from '@/analysis/runner'
 import { unrealAnalyzer } from '@/analysis/unreal'
 import { createIndexer } from '@/indexer'
 import { parseAssetRegistryData, resolveUnrealSourceImports } from '@/engine/unreal/assetRegistry'
+import { readUassetSummary } from '@/engine/unreal/summary'
 import { evaluateFileBudget, evaluateGmTextureGroups, mergeBudgets, DEFAULT_BUDGETS } from '@/model/budgets'
 import { getActiveBudgets } from '@/model/budgetsActive'
-import { deriveEngineSubtype, diffFileSpecs, extractFileSpecs } from '@/model/fileSpecs'
+import { deriveEngineSubtype, diffFileSpecs, estimateVramBytes, extractFileSpecs } from '@/model/fileSpecs'
 import { toStorageSource } from '@/model/folderSources'
 import { createCacheStore, createFileAccess, currentOs, localAdapter } from '@/storage'
 
@@ -81,27 +82,41 @@ function buildArBlock(tags: [string, string][], objectClass = 'StaticMesh'): Uin
   return w.toUint8Array()
 }
 
-function buildSyntheticUassetWithAr(opts: { assetClass: string; assetName: string; arBlock: Uint8Array }): Uint8Array {
+interface SyntheticUasset {
+  assetClass: string
+  assetName: string
+  arBlock: Uint8Array
+  /** PKG_FilterEditorOnly: no LocalizationId, PersistentGuid or import PackageName. Default false (editor data kept). */
+  filterEditorOnly?: boolean
+  /** FileVersionUE4 (default 522). 518 and 519 also carry an OwnerPersistentGuid. */
+  ue4?: number
+  /** Writes the summary as it was read before PersistentGuid was skipped: for the regression check only. */
+  omitPersistentGuid?: boolean
+}
+
+function buildSyntheticUasset(opts: SyntheticUasset): { bytes: Uint8Array; arOffset: number } {
+  const filter = opts.filterEditorOnly ?? false
+  const ue4 = opts.ue4 ?? 522
   const names = [opts.assetClass, opts.assetName, 'Package', '/Game/Test/Asset']
   const w = new BinWriter()
   w.u32(0x9e2a83c1) // magic
   w.i32(-8) // legacy
   w.i32(0) // legacyUE3
-  w.i32(522) // UE4
+  w.i32(ue4) // UE4
   w.i32(1013) // UE5.4
   w.i32(0) // licensee
   w.i32(0) // custom versions
   const totalHeaderPos = w.length
   w.i32(0) // TotalHeaderSize placeholder
   w.fstring('/Game/Test/Asset')
-  w.u32(0) // PackageFlags
+  w.u32(filter ? 0x80000000 : 0) // PackageFlags: PKG_FilterEditorOnly or none
   const nameCount = names.length
   const nameOffsetPos = w.length
   w.i32(nameCount)
   w.i32(0) // NameOffset placeholder
   w.i32(0) // SoftObjectPathsCount
   w.i32(0) // SoftObjectPathsOffset
-  w.fstring('') // LocalizationId
+  if (!filter && ue4 >= 516) w.fstring('') // LocalizationId
   w.i32(0) // GatherableTextDataCount
   w.i32(0) // GatherableTextDataOffset
   const exportOffsetPos = w.length
@@ -118,6 +133,10 @@ function buildSyntheticUassetWithAr(opts: { assetClass: string; assetName: strin
 
   // Post-ThumbnailTableOffset summary fields leading to AssetRegistryDataOffset:
   w.zeros(16) // Guid
+  if (!filter && ue4 >= 518 && !opts.omitPersistentGuid) {
+    w.zeros(16) // PersistentGuid
+    if (ue4 < 520) w.zeros(16) // OwnerPersistentGuid
+  }
   w.i32(0) // Generations
   w.u16(5)
   w.u16(4)
@@ -153,8 +172,10 @@ function buildSyntheticUassetWithAr(opts: { assetClass: string; assetName: strin
   w.i32(0) // Outer
   w.i32(0)
   w.i32(0) // ObjectName (names[0] = assetClass)
-  w.i32(0)
-  w.i32(0) // PackageName
+  if (!filter && ue4 >= 520) {
+    w.i32(0)
+    w.i32(0) // PackageName
+  }
   w.i32(0) // bImportOptional
 
   // One export for UE5 1013 (stride 112 B, isAssetAt 68 B)
@@ -177,8 +198,10 @@ function buildSyntheticUassetWithAr(opts: { assetClass: string; assetName: strin
   w.bytes(opts.arBlock)
   w.patchI32(totalHeaderPos, Math.max(w.length, afterExports))
 
-  return w.toUint8Array()
+  return { bytes: w.toUint8Array(), arOffset: arOff }
 }
+
+const buildSyntheticUassetWithAr = (opts: SyntheticUasset): Uint8Array => buildSyntheticUasset(opts).bytes
 
 let payload: Payload
 let close: () => Promise<void>
@@ -217,8 +240,9 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
       naniteEnabled: true,
       width: 2048,
       height: 1024,
-      compression: 'TC_Default',
+      compressionSettings: 'TC_Default',
     })
+    expect(parsed!.specs).not.toHaveProperty('compression')
     const resolved = resolveUnrealSourceImports('MyGame/Content/Meshes/SM_Crate.uasset', parsed!.rawImportPaths)
     expect(resolved).toEqual(['MyGame/Content/SourceArt/SM_Crate.fbx'])
 
@@ -227,6 +251,41 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
     prefixed.set(arBytes, 8)
     expect(parseAssetRegistryData(prefixed)!.specs.triangles).toBe(75_000)
     expect(parseAssetRegistryData(new Uint8Array([255, 255, 255, 127]))).toBeNull()
+  })
+
+  it('keeps the pixel format (Format, PF_*) apart from the compression setting (CompressionSettings, TC_*)', () => {
+    const both = parseAssetRegistryData(buildArBlock([['Format', 'PF_DXT5'], ['CompressionSettings', 'TC_Normalmap'], ['Format', 'PF_Other']], 'Texture2D'))
+    expect(both!.specs).toEqual({ pixelFormat: 'PF_DXT5', compressionSettings: 'TC_Normalmap' })
+    expect(parseAssetRegistryData(buildArBlock([['CompressionSettings', 'TC_Default']], 'Texture2D'))!.specs).toEqual({ compressionSettings: 'TC_Default' })
+    expect(parseAssetRegistryData(buildArBlock([['Format', 'PF_FloatRGBA']], 'Texture2D'))!.specs).toEqual({ pixelFormat: 'PF_FloatRGBA' })
+  })
+
+  it.each([
+    ['editor data kept (PersistentGuid after Guid)', { filterEditorOnly: false }],
+    ['editor data filtered (no PersistentGuid, no LocalizationId)', { filterEditorOnly: true }],
+    ['UE4 519 (PersistentGuid and OwnerPersistentGuid)', { ue4: 519 }],
+    ['UE4 518 (PersistentGuid and OwnerPersistentGuid)', { ue4: 518 }],
+  ])('finds the AssetRegistryData of a UE5 package: %s', (_what, over) => {
+    const arBlock = buildArBlock([['Triangles', '1234'], ['Dimensions', '512x256']])
+    const { bytes, arOffset } = buildSyntheticUasset({ assetClass: 'StaticMesh', assetName: 'SM_Test', arBlock, ...over })
+    const s = readUassetSummary(bytes)
+    expect(s).toMatchObject({ supported: true, assetClass: 'StaticMesh', fileVersionUE5: 1013 })
+    expect(s.supported && s.assetRegistryDataOffset).toBe(arOffset)
+    expect(parseAssetRegistryData(bytes.subarray(arOffset))!.specs).toMatchObject({ triangles: 1234, width: 512, height: 256 })
+  })
+
+  it('does not take a summary without its PersistentGuid for one that has it, and does not guess an offset', () => {
+    const arBlock = buildArBlock([['Triangles', '1234']])
+    const good = buildSyntheticUasset({ assetClass: 'StaticMesh', assetName: 'SM_Test', arBlock })
+    const old = buildSyntheticUasset({ assetClass: 'StaticMesh', assetName: 'SM_Test', arBlock, omitPersistentGuid: true })
+    const goodSummary = readUassetSummary(good.bytes)
+    expect(goodSummary.supported && goodSummary.assetRegistryDataOffset).toBe(good.arOffset)
+    const oldSummary = readUassetSummary(old.bytes)
+    expect(oldSummary.supported && oldSummary.assetRegistryDataOffset).not.toBe(old.arOffset)
+    // An editor-data-filtered package has no PersistentGuid to skip, so its Generations follow Guid at once.
+    const filtered = buildSyntheticUasset({ assetClass: 'StaticMesh', assetName: 'SM_Test', arBlock, filterEditorOnly: true })
+    const filteredSummary = readUassetSummary(filtered.bytes)
+    expect(filteredSummary.supported && filteredSummary.assetRegistryDataOffset).toBe(filtered.arOffset)
   })
 
   it('normalizes specs across formats, estimates VRAM, derives subtypes, and computes Perf Deltas', () => {
@@ -251,6 +310,108 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
 
     const texSpecs = extractFileSpecs({ ext: 'png', size: 500_000 }, [{ analyzer: 'image', data: { width: 2048, height: 2048, format: 'png' } }])
     expect(texSpecs.estimatedVramBytes).toBeGreaterThan(20_000_000)
+  })
+
+  describe('texture VRAM estimate', () => {
+    const PIXELS = 1024 * 1024
+    const withMips = (bytes: number) => Math.round((bytes * 4) / 3)
+    const ue = (specs: Record<string, unknown>, assetClass = 'Texture2D') =>
+      extractFileSpecs({ ext: 'uasset' }, [{ analyzer: 'unreal', data: { supported: true, assetClass, specs: { width: 1024, height: 1024, ...specs } } }])
+
+    it('counts a UE texture by its stored pixel format, not by its TC_* compression setting', () => {
+      // The old estimate read "TC_Default" as uncompressed RGBA8: 4 B/px for a DXT1 texture is 8x too much.
+      expect(ue({ pixelFormat: 'PF_DXT1', compressionSettings: 'TC_Default' }).estimatedVramBytes).toBe(withMips(PIXELS / 2))
+      expect(ue({ pixelFormat: 'PF_DXT5', compressionSettings: 'TC_Default' }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ pixelFormat: 'PF_BC7' }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ pixelFormat: 'PF_B8G8R8A8', compressionSettings: 'TC_Normalmap' }).estimatedVramBytes).toBe(withMips(PIXELS * 4)) // the format wins
+      expect(ue({ pixelFormat: 'PF_G8' }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ pixelFormat: 'PF_ASTC_6x6' }).estimatedVramBytes).toBe(withMips(Math.ceil(1024 / 6) ** 2 * 16))
+      const spec = ue({ pixelFormat: 'PF_DXT1', compressionSettings: 'TC_Default' })
+      expect(spec).toMatchObject({ category: 'texture', pixelFormat: 'PF_DXT1', compressionSettings: 'TC_Default', compression: 'PF_DXT1' })
+    })
+
+    it('reads a TC_* setting on its own: BC1 or BC3 for the default, BC5 for normals, plain formats where UE keeps them uncompressed', () => {
+      expect(ue({ compressionSettings: 'TC_Default' }).estimatedVramBytes).toBe(withMips(PIXELS / 2))
+      expect(ue({ compressionSettings: 'TC_Default', hasAlpha: false }).estimatedVramBytes).toBe(withMips(PIXELS / 2))
+      expect(ue({ compressionSettings: 'TC_Default', hasAlpha: true }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ compressionSettings: 'TC_Masks' }).estimatedVramBytes).toBe(withMips(PIXELS / 2))
+      expect(ue({ compressionSettings: 'TC_Normalmap' }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ compressionSettings: 'TC_Grayscale' }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ compressionSettings: 'TC_Alpha' }).estimatedVramBytes).toBe(withMips(PIXELS / 2))
+      expect(ue({ compressionSettings: 'TC_HDR_Compressed' }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ compressionSettings: 'TC_EditorIcon' }).estimatedVramBytes).toBe(withMips(PIXELS * 4))
+      expect(ue({ compressionSettings: 'TC_VectorDisplacementmap' }).estimatedVramBytes).toBe(withMips(PIXELS * 4))
+      // An unknown setting leaves the RGBA8 default.
+      expect(ue({ compressionSettings: 'TC_FromTheFuture' }).estimatedVramBytes).toBe(withMips(PIXELS * 4))
+      // A stored row from before the two were split holds one label, whichever kind it is.
+      expect(ue({ compression: 'TC_Default' }).estimatedVramBytes).toBe(withMips(PIXELS / 2))
+      expect(ue({ compression: 'PF_DXT5' }).estimatedVramBytes).toBe(withMips(PIXELS))
+      expect(ue({ compression: 'TC_Default' }).compression).toBe('TC_Default')
+    })
+
+    it('counts float and HDR textures at their real width, 8 B/px for RGBA16F where the old estimate said 4', () => {
+      expect(ue({ pixelFormat: 'PF_FloatRGBA' }).estimatedVramBytes).toBe(withMips(PIXELS * 8))
+      expect(ue({ compressionSettings: 'TC_HDR' }).estimatedVramBytes).toBe(withMips(PIXELS * 8))
+      expect(ue({ pixelFormat: 'PF_A32B32G32R32F' }).estimatedVramBytes).toBe(withMips(PIXELS * 16))
+      expect(ue({ pixelFormat: 'PF_FloatR11G11B10' }).estimatedVramBytes).toBe(withMips(PIXELS * 4))
+      expect(ue({ pixelFormat: 'PF_R16F' }).estimatedVramBytes).toBe(withMips(PIXELS * 2))
+      expect(ue({ pixelFormat: 'PF_R32_FLOAT' }).estimatedVramBytes).toBe(withMips(PIXELS * 4))
+      expect(ue({ compressionSettings: 'TC_HalfFloat' }).estimatedVramBytes).toBe(withMips(PIXELS * 2))
+      expect(ue({ compressionSettings: 'TC_SingleFloat' }).estimatedVramBytes).toBe(withMips(PIXELS * 4))
+      expect(estimateVramBytes(1024, 1024, { compression: 'RGBA16F' })).toBe(withMips(PIXELS * 8))
+      expect(estimateVramBytes(1024, 1024, { compression: 'R16G16B16A16_FLOAT' })).toBe(withMips(PIXELS * 8))
+      expect(estimateVramBytes(1024, 1024, { compression: 'RGBA32F' })).toBe(withMips(PIXELS * 16))
+    })
+
+    it('counts cube maps as six faces and volumes with their depth halving per mip', () => {
+      const dxt1 = { pixelFormat: 'PF_DXT1' }
+      expect(ue({ ...dxt1, width: 512, height: 512 }, 'TextureCube').estimatedVramBytes).toBe(withMips((512 * 512 * 0.5) * 6))
+      expect(ue({ ...dxt1, width: 64, height: 64, depth: 64 }, 'VolumeTexture').estimatedVramBytes).toBe(Math.round(((64 * 64 * 64) / 2) * (8 / 7)))
+      // A layer count multiplies, with a plain chain per layer.
+      expect(ue({ ...dxt1, width: 64, height: 64, depth: 4 }, 'Texture2DArray').estimatedVramBytes).toBe(withMips((64 * 64 * 0.5) * 4))
+    })
+
+    it('handles mip counts, block rounding and the other format names an image analyzer reports', () => {
+      expect(estimateVramBytes(8, 8, { compression: 'RGBA8', mipmaps: false })).toBe(256)
+      expect(estimateVramBytes(8, 8, { mipmaps: 1 })).toBe(256)
+      expect(estimateVramBytes(8, 8, { mipmaps: 3 })).toBe(256 + 64 + 16) // the chain is summed, not approximated
+      expect(estimateVramBytes(8, 8, { mipmaps: 99 })).toBe(256 + 64 + 16 + 4) // at most the whole chain
+      // A block-compressed level is never smaller than one block.
+      expect(estimateVramBytes(2, 2, { pixelFormat: 'PF_DXT1', mipmaps: false })).toBe(8)
+      expect(estimateVramBytes(4, 4, { pixelFormat: 'PF_DXT5', mipmaps: 3 })).toBe(16 * 3)
+      expect(estimateVramBytes(12, 12, { pixelFormat: 'PF_ASTC_6x6', mipmaps: false })).toBe(4 * 16)
+      // DXGI names. "B8G8R8A8" is 4 B/px; the old substring match took it for a one-byte format.
+      expect(estimateVramBytes(16, 16, { compression: 'B8G8R8A8_UNORM', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'DXGI_FORMAT_R8G8B8A8_UNORM_SRGB', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'BGRA8', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'BGRX8', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'RGB10A2', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'BGR10A2', mipmaps: false })).toBe(1024)
+      expect(estimateVramBytes(16, 16, { compression: 'B5G6R5', mipmaps: false })).toBe(512)
+      expect(estimateVramBytes(16, 16, { compression: 'B5G5R5A1', mipmaps: false })).toBe(512)
+      expect(estimateVramBytes(16, 16, { compression: 'A8', mipmaps: false })).toBe(256)
+      expect(estimateVramBytes(16, 16, { compression: 'R8_UNORM', mipmaps: false })).toBe(256)
+      expect(estimateVramBytes(16, 16, { compression: 'R5G6B5_UNORM', mipmaps: false })).toBe(512)
+      expect(estimateVramBytes(16, 16, { compression: 'BC1 (DXT1)', mipmaps: false })).toBe(128)
+      expect(estimateVramBytes(16, 16, { compression: 'BC4_UNORM', mipmaps: false })).toBe(128)
+      expect(estimateVramBytes(16, 16, { compression: 'BC6H_UF16', mipmaps: false })).toBe(256)
+      // Malformed zero-dimension ASTC and container/unknown labels fall back to RGBA8 (never Infinity or partial-suffix matches).
+      for (const label of ['png', 'jpeg', 'KTX2', 'none', 'rle', 'PF_Unknown', 'TC_Nothing', 'ASTC_0x0', 'PF_ASTC_4x0']) {
+        expect(estimateVramBytes(16, 16, { compression: label, mipmaps: false }), label).toBe(1024)
+      }
+      expect(estimateVramBytes(0, 16)).toBeUndefined()
+      expect(estimateVramBytes(undefined, 16)).toBeUndefined()
+    })
+
+    it('reads the mip count and cube faces of a DDS from the image analysis, and the DXGI format before a bare "none"', () => {
+      const dds = (data: Record<string, unknown>) => extractFileSpecs({ ext: 'dds' }, [{ analyzer: 'image', data: { width: 256, height: 256, ...data } }])
+      expect(dds({ compression: 'BC1 (DXT1)', mipmaps: 1 }).estimatedVramBytes).toBe((256 * 256) / 2)
+      expect(dds({ compression: 'BC1 (DXT1)', mipmaps: 1, cubemap: true }).estimatedVramBytes).toBe(((256 * 256) / 2) * 6)
+      // Nine levels of BC1 from 256 px down to 1 px: the last three still take a whole 8 B block each.
+      expect(dds({ compression: 'BC1 (DXT1)', mipmaps: 9 }).estimatedVramBytes).toBe(32768 + 8192 + 2048 + 512 + 128 + 32 + 8 + 8 + 8)
+      expect(dds({ compression: 'none', dxgiFormat: 'R16G16B16A16_FLOAT', mipmaps: 1 }).estimatedVramBytes).toBe(256 * 256 * 8)
+      expect(dds({ format: 'png' }).estimatedVramBytes).toBe(withMips(256 * 256 * 4))
+    })
   })
 
   it('evaluates soft-warn budgets, Nanite exemptions, and GameMaker 2048px Texture Group spill', () => {
@@ -278,7 +439,8 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
     expect(spills[0]!.estimatedPages).toBeGreaterThanOrEqual(2)
   })
 
-  it('wires Unreal v4 analyzer, .gamegrid/budgets.json, budgetsAudit, and staleExportsAudit end-to-end', async () => {
+  it('wires Unreal v5 analyzer, .gamegrid/budgets.json, budgetsAudit, and staleExportsAudit end-to-end', async () => {
+    expect(unrealAnalyzer.version).toBe(5)
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'gg-wave2a-'))
     const env = makeEnv()
     try {

@@ -73,7 +73,7 @@ const SCENE = `[gd_scene load_steps=5 format=3 uid="uid://sceneown1"]
 describe('godot analyzer version 3: references and keys', () => {
   it('maps res:// into a nested project and gives each ext resource a kind', async () => {
     const r = await run({ 'game/project.godot': '', 'game/scenes/level.tscn': SCENE }, 'game/scenes/level.tscn')
-    expect(godotAnalyzer.version).toBe(7)
+    expect(godotAnalyzer.version).toBe(8)
     // A uid is unique in its Godot project: the key and the references to keys carry the project folder.
     expect(r.keys).toEqual([{ key: 'uid://sceneown1', scope: 'game' }])
     expect(r.references).toEqual([
@@ -180,6 +180,17 @@ describe('godot analyzer version 3: references and keys', () => {
     const r = await run({ 'project.godot': '', 'f.tres': tres }, 'f.tres')
     expect(r.keys).toEqual([{ key: 'uid://frames1' }])
     expect(r.references).toEqual([{ kind: 'texture', targetPath: 'art/h.png', targetKey: 'uid://tex9' }])
+  })
+
+  it('tags has-mesh for every model format Godot imports, not only glTF', async () => {
+    for (const model of ['hero.glb', 'hero.gltf', 'hero.fbx', 'hero.obj', 'hero.dae', 'hero.blend', 'HERO.FBX', 'hero.mesh', 'hero.res']) {
+      const scene = `[gd_scene format=3]\n[ext_resource type="PackedScene" path="res://models/${model}" id="1"]\n[node name="Root" type="Node"]\n`
+      expect((await run({ 'project.godot': '', 'l.tscn': scene }, 'l.tscn')).tags, model).toContain('has-mesh')
+    }
+    for (const other of ['other.tscn', 'hero.fbx.import', 'hero.png', 'hero.fbxx']) {
+      const scene = `[gd_scene format=3]\n[ext_resource type="PackedScene" path="res://models/${other}" id="1"]\n[node name="Root" type="Node"]\n`
+      expect((await run({ 'project.godot': '', 'l.tscn': scene }, 'l.tscn')).tags, other).not.toContain('has-mesh')
+    }
   })
 })
 
@@ -482,7 +493,7 @@ describe('godot references end to end', () => {
     expect(report.ran).toContain('godot')
     expect(await uses(scene)).toEqual([{ kind: 'texture', state: 'ok', via: 'path', target: 'art/a.png' }])
     const row = (await payload.find({ collection: 'file-metadata', where: { and: [{ fileRecordId: { equals: scene } }, { analyzer: { equals: 'godot' } }] }, limit: 1, depth: 0, overrideAccess: true })).docs[0]!
-    expect(row.analyzerVersion).toBe(7)
+    expect(row.analyzerVersion).toBe(8)
     expect((await effectiveTags(payload, target)).map((t) => t.name).sort()).toEqual(before)
   })
 })

@@ -134,7 +134,7 @@ describe('extractGodotScene3d & parser allowlist', () => {
       'textures/wood.png': 'png',
     })
     const res = await godotAnalyzer.analyze({ file: docOf('levels/rich.tscn'), access })
-    expect(godotAnalyzer.version).toBe(7)
+    expect(godotAnalyzer.version).toBe(8)
     expect(res.metadata.scene3d).toEqual(scene)
     expect(JSON.stringify(res.metadata)).not.toContain(SECRET)
   })

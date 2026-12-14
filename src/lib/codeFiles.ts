@@ -12,6 +12,8 @@ export const CODE_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl',
   // shader source (Godot 4 .gdshader/.gdshaderinc are visual shader assets; see docs/decisions.md 2026-12-04)
   '.glsl', '.vert', '.frag', '.vsh', '.fsh', '.hlsl', '.hlsli', '.usf', '.ush', '.shader', '.cginc', '.wgsl', '.metal', '.comp', '.fx', '.shadergraph', '.shadersubgraph',
+  // Unity: compute shaders, VFX Graph (shader/effect source) and assembly definition files (build config for code)
+  '.compute', '.vfx', '.asmdef', '.asmref',
 ])
 
 export function isCodeFile(fileName: string): boolean {
