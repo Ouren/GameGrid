@@ -1,10 +1,9 @@
-import { Table, TableTbody, TableTd, TableTh, TableThead, TableTr } from '@mantine/core'
-import Link from 'next/link'
 import React from 'react'
 
 import { AssetMatrix, AssetsViewToggle, type MatrixAssetRow, type MatrixTaskCell, type MatrixVersionCell } from '@/components/app/AssetMatrix'
+import { AssetsTable, type AssetCatalogRow } from '@/components/app/AssetsTable'
 import { EmptyState } from '@/components/app/EmptyState'
-import { FileThumb, firstFileId } from '@/components/app/FileThumb'
+import { firstFileId } from '@/components/app/FileThumb'
 import { PageHeader } from '@/components/app/PageHeader'
 import { getRequestProject } from '@/components/app/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
@@ -110,6 +109,15 @@ export default async function AssetsPage({
     }
   }
 
+  const catalogRows: AssetCatalogRow[] = res.docs.map((a) => ({
+    id: Number(a.id),
+    name: String(a.name ?? ''),
+    assetType: String(a.assetType ?? 'other'),
+    status: String(a.status ?? 'todo'),
+    fileCount: (a.files ?? []).length,
+    thumbFileId: firstFileId(a.files),
+  }))
+
   return (
     <>
       <PageHeader icon="asset" title="Assets" hint="The assets of the current project. An asset collects files into numbered versions that can be reviewed." />
@@ -126,36 +134,7 @@ export default async function AssetsPage({
           initialTypeFilter={sp.type ?? ''}
         />
       ) : (
-        <Table aria-label="Assets" data-testid="assets-table">
-          <TableThead>
-            <TableTr>
-              <TableTh scope="col" w={52}>
-                Preview
-              </TableTh>
-              <TableTh scope="col">Name</TableTh>
-              <TableTh scope="col">Type</TableTh>
-              <TableTh scope="col">Status</TableTh>
-              <TableTh scope="col">Files</TableTh>
-            </TableTr>
-          </TableThead>
-          <TableTbody>
-            {res.docs.map((a) => (
-              <TableTr key={a.id} data-testid="asset-row" data-asset-id={a.id}>
-                <TableTd>
-                  <FileThumb id={firstFileId(a.files)} />
-                </TableTd>
-                <TableTd>
-                  <Link className="gg-link" href={`/assets/${a.id}`} data-testid="asset-link">
-                    {a.name}
-                  </Link>
-                </TableTd>
-                <TableTd>{a.assetType}</TableTd>
-                <TableTd>{a.status}</TableTd>
-                <TableTd className="gg-num">{(a.files ?? []).length}</TableTd>
-              </TableTr>
-            ))}
-          </TableTbody>
-        </Table>
+        <AssetsTable rows={catalogRows} initialTypeFilter={sp.type ?? ''} />
       )}
     </>
   )
