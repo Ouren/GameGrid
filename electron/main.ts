@@ -535,6 +535,14 @@ function testDisplayArea(): Rectangle | null {
   return found?.workArea ?? null
 }
 
+/**
+ * Test runs only (GG_TEST_HEADLESS = "1"): keep the splash and main window completely hidden
+ * (off the taskbar, never shown or focused) so automated runs never interrupt the user's PC.
+ */
+function testHeadless(): boolean {
+  return testHooksAllowed() && process.env.GG_TEST_HEADLESS === '1'
+}
+
 // The brand icon (not MIT, see assets/brand/LICENSE). dist-electron/ sits beside assets/, packaged or not.
 const APP_ICON = path.join(__dirname, '..', 'assets', 'brand', 'icon.ico')
 
@@ -825,13 +833,15 @@ async function recoverFromServerExit(code: number): Promise<void> {
 }
 
 function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void } {
-  const testArea = testDisplayArea()
+  const headless = testHeadless()
+  const testArea = headless ? null : testDisplayArea()
   const placement = testArea ? placeWindow(null, []) : loadWindowPlacement()
   const win = new BrowserWindow({
     width: placement.width,
     height: placement.height,
     ...(testArea ? { x: testArea.x, y: testArea.y } : placement.x !== undefined && placement.y !== undefined ? { x: placement.x, y: placement.y } : {}),
     show: false,
+    skipTaskbar: headless,
     backgroundColor: splashBg(),
     minWidth: MIN_WIDTH,
     minHeight: MIN_HEIGHT,
@@ -877,13 +887,15 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
     if (revealed || win.isDestroyed()) return
     revealed = true
     appWindowRevealed = true
-    win.webContents.setBackgroundThrottling(true)
     cancelSplashShow()
-    if (testArea) win.showInactive()
-    else {
-      // maximize() shows the window too, so it waits for the reveal: a blank maximized window must not appear early.
-      if (placement.maximized) win.maximize()
-      win.show()
+    if (!headless) {
+      win.webContents.setBackgroundThrottling(true)
+      if (testArea) win.showInactive()
+      else {
+        // maximize() shows the window too, so it waits for the reveal: a blank maximized window must not appear early.
+        if (placement.maximized) win.maximize()
+        win.show()
+      }
     }
     if (splashWindow && !splashWindow.isDestroyed()) {
       splashWindow.close()
@@ -1053,7 +1065,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     let splashClosedByUser = false
-    if (!smokeOut) {
+    if (!smokeOut && !testHeadless()) {
       splashShowTimer = setTimeout(() => {
         splashShowTimer = undefined
         if (appWindowRevealed || splashClosedByUser || quitRequested) return

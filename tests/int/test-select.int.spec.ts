@@ -5,7 +5,7 @@ import path from 'path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  buildMaySkipTypecheck, countsAsPass, DEFAULT_E2E_WORKERS, describesPackage, dirtyReason, e2eRuns, e2eWorkersFrom, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
+  buildMaySkipTypecheck, countsAsPass, DEFAULT_E2E_WORKERS, describesPackage, dirtyReason, e2eHeadlessEnv, e2eRuns, e2eWorkersFrom, environmentHash, inputsHash, mayRecord, nearestPass, parseArgs, passesFor, refusesFull, reuseVerdict, SOURCES, timingReport, withPass, withSuites,
 } from '../../scripts/gate.mjs'
 import { builderCommand, packageDir, runBuilder } from '../../scripts/package-dir.mjs'
 import { describeStatus, parseCounts } from '../../scripts/post-local-status.mjs'
@@ -882,6 +882,15 @@ describe('two e2e workers', () => {
     expect(e2eWorkersFrom({ GG_E2E_WORKERS: '1' })).toBe(1)
     expect(e2eWorkersFrom({ GG_E2E_WORKERS: '8' })).toBe(8)
     for (const bad of ['abc', '0', '9', '-1', '2.5', '3x', 'NaN']) expect(() => e2eWorkersFrom({ GG_E2E_WORKERS: bad }), bad).toThrow(/GG_E2E_WORKERS/)
+  })
+
+  it('enables headless E2E for local runs of twoWorkers specs unless opted out or in CI', () => {
+    expect(e2eHeadlessEnv({ workers: 4, specs: ['git', 'review'] }, map.twoWorkers, {})).toEqual({ GG_E2E_HEADLESS: '1' })
+    expect(e2eHeadlessEnv({ workers: 1, specs: ['git'] }, map.twoWorkers, {})).toEqual({ GG_E2E_HEADLESS: '1' })
+    expect(e2eHeadlessEnv({ workers: 1, specs: ['shell-keys'] }, map.twoWorkers, {})).toEqual({})
+    expect(e2eHeadlessEnv({ workers: 1, specs: ['git', 'viewport'] }, map.twoWorkers, {})).toEqual({})
+    expect(e2eHeadlessEnv({ workers: 4, specs: ['git', 'review'] }, map.twoWorkers, { GG_E2E_HEADLESS: '0' })).toEqual({})
+    expect(e2eHeadlessEnv({ workers: 4, specs: ['git', 'review'] }, map.twoWorkers, { CI: 'true' })).toEqual({})
   })
 })
 

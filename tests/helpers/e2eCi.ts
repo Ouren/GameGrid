@@ -36,10 +36,12 @@ export const STALE_SOCKET_RETRY = { maxRetries: 2 }
 const E2E_DISPLAY = E2E_CI_RUNNER ? 'primary' : process.env.GG_E2E_DISPLAY || 'secondary'
 const MOVED = E2E_DISPLAY !== 'primary'
 
+export const E2E_HEADLESS = !E2E_CI_RUNNER && process.env.GG_E2E_HEADLESS === '1'
+
 /** Environment for a packaged-app launch. Existing E2E specs opt out of the first-run setup wizard unless testing it explicitly. */
 export const displayEnv = (): Record<string, string> => ({
   GG_SKIP_SETUP_WIZARD: '1',
-  ...(MOVED ? { GG_TEST_DISPLAY: E2E_DISPLAY } : {}),
+  ...(E2E_HEADLESS ? { GG_TEST_HEADLESS: '1' } : MOVED ? { GG_TEST_DISPLAY: E2E_DISPLAY } : {}),
 })
 
 /**
