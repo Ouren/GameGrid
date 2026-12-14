@@ -25,6 +25,16 @@ const hdlr = (type: string) => box('hdlr', zeros(8), str(type), zeros(13))
 const stsd = (fourcc: string, w: number, h: number) =>
   box('stsd', zeros(4), be(1, 4), be(86, 4), str(fourcc), zeros(24), be(w, 2), be(h, 2), zeros(50))
 const stts = (count: number, delta: number) => box('stts', zeros(4), be(1, 4), be(count, 4), be(delta, 4))
+const i32be = (n: number) => {
+  const b = Buffer.alloc(4)
+  b.writeInt32BE(n, 0)
+  return new Uint8Array(b)
+}
+const tkhd = (w: number, h: number, matrix: [number, number, number, number] = [1, 0, 0, 1]) => {
+  const [a, b, c, d] = matrix
+  const mat = cat(i32be(a * 65536), i32be(b * 65536), i32be(0), i32be(c * 65536), i32be(d * 65536), i32be(0), i32be(0), i32be(0), i32be(0x40000000))
+  return box('tkhd', zeros(40), mat, be(w * 65536, 4), be(h * 65536, 4))
+}
 const videoTrak = () => box('trak', box('mdia', mdhd(30000), hdlr('vide'), box('minf', box('stbl', stsd('avc1', 1280, 720), stts(60, 1001)))))
 const audioTrak = () => box('trak', box('mdia', mdhd(48000), hdlr('soun')))
 const ftyp = (brand = 'isom') => box('ftyp', str(brand), zeros(4))
@@ -143,6 +153,32 @@ describe('videoAnalyzer', () => {
     expect(r.metadata).toEqual({ container: 'mp4', width: 640, height: 480, codec: 'avc1', hasAudio: false })
     expect(r.metadata.durationS).toBeUndefined()
     expect(r.metadata.fps).toBeUndefined()
+  })
+
+  it('swaps portrait dimensions and records rotation for rotated MP4/MOV tracks', async () => {
+    const makeRotated = (matrix: [number, number, number, number]) =>
+      cat(
+        ftyp(),
+        box(
+          'moov',
+          mvhd(1000, 1000),
+          box('trak', tkhd(1920, 1080, matrix), box('mdia', mdhd(30000), hdlr('vide'), box('minf', box('stbl', stsd('avc1', 1920, 1080), stts(30, 1000))))),
+        ),
+        box('mdat', zeros(16)),
+      )
+
+    const upright = await analyze(makeRotated([1, 0, 0, 1]))
+    expect(upright.metadata).toMatchObject({ width: 1920, height: 1080 })
+    expect(upright.metadata.rotation).toBeUndefined()
+
+    const cw90 = await analyze(makeRotated([0, 1, -1, 0]))
+    expect(cw90.metadata).toMatchObject({ width: 1080, height: 1920, rotation: 90 })
+
+    const deg180 = await analyze(makeRotated([-1, 0, 0, -1]))
+    expect(deg180.metadata).toMatchObject({ width: 1920, height: 1080, rotation: 180 })
+
+    const ccw90 = await analyze(makeRotated([0, -1, 1, 0]))
+    expect(ccw90.metadata).toMatchObject({ width: 1080, height: 1920, rotation: 270 })
   })
 
   it.each([

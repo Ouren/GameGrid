@@ -1,6 +1,10 @@
 import exifr from 'exifr'
 
+import { HDR_IMAGE_EXTS } from '@/engine/image/exts'
+import { HDR_HEADER_MAX_BYTES, readHdrExrInfo } from '@/engine/image/hdrExr'
+
 import { IMAGE_ANALYSIS_EXTS, openImage } from './imageDecode'
+import { readRange } from './readRange'
 import type { Analyzer, FileDoc } from './types'
 
 const MAX_READ_BYTES = 256 * 1024 * 1024
@@ -77,9 +81,36 @@ export const imageAnalyzer: Analyzer = {
   accepts: (file) => IMAGE_ANALYSIS_EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()
+    const ext = extOf(file)
+    if (HDR_IMAGE_EXTS.has(ext)) {
+      const cap = typeof file.size === 'number' && file.size > 0 ? Math.min(file.size, HDR_HEADER_MAX_BYTES) : HDR_HEADER_MAX_BYTES
+      const headerBytes =
+        typeof access.openRead === 'function'
+          ? await readRange(access, file.id, 0, cap, signal)
+          : (await access.readBytes(file.id, MAX_READ_BYTES)).subarray(0, HDR_HEADER_MAX_BYTES)
+      const info = readHdrExrInfo(headerBytes, ext)
+      const metadata: Record<string, unknown> = {
+        width: info.width,
+        height: info.height,
+        format: info.format,
+        channels: info.channels,
+        hasAlpha: info.hasAlpha,
+        frames: 1,
+        bitsPerPixel: info.bitsPerPixel,
+        compression: info.compression,
+        pixelFormat: info.pixelFormat,
+        hdr: true,
+      }
+      if (info.channelNames) metadata.channelNames = info.channelNames
+      if (info.exposure !== undefined) metadata.exposure = info.exposure
+      if (info.tiled) metadata.tiled = true
+      if (info.multipart) metadata.multipart = true
+      if (info.deep) metadata.deep = true
+      return { tags: [...sizeTags(info.width, info.height, info.hasAlpha), 'hdr'], metadata }
+    }
     const bytes = await access.readBytes(file.id, MAX_READ_BYTES)
     const input = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    const opened = openImage(bytes, extOf(file))
+    const opened = openImage(bytes, ext)
     if (opened.legacy) return analyzeLegacy(opened, signal)
     const meta = await opened.pipeline!().metadata()
     const width = meta.width

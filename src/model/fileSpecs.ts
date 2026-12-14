@@ -340,10 +340,12 @@ export function extractFileSpecs(
     out.frames = num(img.frames)
     out.hasAlpha = bool(img.hasAlpha)
     out.compression = str(img.compression) ?? str(img.dxgiFormat) ?? str(img.format)
+    const pixelFormat = str(img.dxgiFormat) ?? str(img.pixelFormat)
+    if (pixelFormat) out.pixelFormat = pixelFormat
     const mips = num(img.mipmaps)
     out.estimatedVramBytes = estimateVramBytes(out.width, out.height, {
-      // The DXGI format (when the header names one) is the stored layout; `compression` may only say "none".
-      pixelFormat: str(img.dxgiFormat),
+      // The DXGI or HDR float format (when present) is the stored layout; `compression` may only say "none".
+      pixelFormat,
       compression: out.compression,
       frames: out.frames,
       depth: out.depth,

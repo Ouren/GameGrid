@@ -25,6 +25,7 @@ interface VideoInfo {
   durationS?: number
   width?: number
   height?: number
+  rotation?: 90 | 180 | 270
   fps?: number
   codec?: string
   hasAudio: boolean
@@ -35,6 +36,23 @@ const { spend, need, u16, u32, ascii, children, find, timing, findMoov } = isoBm
 const dimension = (n: number) => (Number.isInteger(n) && n > 0 && n <= 65535 ? n : undefined)
 const frameRate = (n: number) => (Number.isFinite(n) && n > 0 && n <= 1000 ? Math.round(n * 1000) / 1000 : undefined)
 const seconds = (n: number) => (Number.isFinite(n) && n > 0 && n < 1e8 ? Math.round(n * 1000) / 1000 : undefined)
+
+/** Clockwise rotation angle encoded in a `tkhd` 3x3 fixed-point matrix (last 44 bytes = matrix[36] + size[8]). */
+function tkhdRotation(tkhd: Uint8Array): 0 | 90 | 180 | 270 {
+  if (tkhd.length < 44) return 0
+  const m = tkhd.length - 44
+  const dv = view(tkhd)
+  const a = dv.getInt32(m) / 65536
+  const b = dv.getInt32(m + 4) / 65536
+  const c = dv.getInt32(m + 12) / 65536
+  const d = dv.getInt32(m + 16) / 65536
+  if (Math.hypot(a, b) < 0.01 || Math.hypot(c, d) < 0.01) return 0
+  const deg = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
+  for (const snap of [90, 180, 270] as const) {
+    if (Math.abs(deg - snap) <= 2) return snap
+  }
+  return 0
+}
 
 // ---------- MP4 / MOV ----------
 
@@ -90,10 +108,21 @@ function parseMoov(moov: Uint8Array, container: 'mp4' | 'mov', signal?: AbortSig
       }
     }
     const tkhd = find(parts, 'tkhd')
-    if (tkhd && (!info.width || !info.height)) {
+    if (tkhd && tkhd.length >= 8 && (!info.width || !info.height)) {
       // Display size, 16.16 fixed point, is the last 8 bytes.
       info.width = dimension(Math.round(u32(tkhd, tkhd.length - 8) / 65536))
       info.height = dimension(Math.round(u32(tkhd, tkhd.length - 4) / 65536))
+    }
+    if (tkhd) {
+      const rotation = tkhdRotation(tkhd)
+      if (rotation !== 0) {
+        info.rotation = rotation
+        if ((rotation === 90 || rotation === 270) && info.width && info.height) {
+          const prevWidth = info.width
+          info.width = info.height
+          info.height = prevWidth
+        }
+      }
     }
     const mdhd = find(mdia, 'mdhd')
     const stts = find(stbl, 'stts')
@@ -257,7 +286,7 @@ const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop()
 
 export const videoAnalyzer: Analyzer = {
   id: 'video',
-  version: 1,
+  version: 2,
   accepts: (file) => EXTS.has(extOf(file)),
   async analyze({ file, access, signal }) {
     signal?.throwIfAborted()

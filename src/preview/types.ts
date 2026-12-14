@@ -210,6 +210,7 @@ export type PreviewSource =
       tracks: { name: string; trackType: string; keyframes: number }[]
     }
   | { kind: 'image'; url: string }
+  | { kind: 'hdr-image'; url: string; format: 'hdr' | 'exr' }
   | { kind: 'video'; url: string; fps?: number; width?: number; height?: number; durationS?: number }
   /**
    * Audio, played by the browser's own <audio> from /raw (docs/areas/audio.md §5). `loop`: the loop the
