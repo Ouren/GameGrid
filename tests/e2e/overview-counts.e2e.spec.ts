@@ -8,7 +8,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { ensureProfile, launchApp } from '../helpers/e2eApp'
+import { ensureProfile, launchApp, setWindowWidth } from '../helpers/e2eApp'
 import { POLL_MS, scanSignature, type ScanStatus } from '../../src/components/app/overviewSignature'
 import { pngBytes } from '../helpers/fixtures2d'
 import { postJson } from '../helpers/reviewApi'
@@ -84,7 +84,7 @@ test('the count columns lie inside the window, at the default and the smallest w
   await page.getByTestId('rescan').click()
   await expect(page.getByText('Rescan started.')).toBeVisible()
   for (const width of [1280, 1024]) {
-    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows().find((x) => x.isVisible())!.setSize(w, 800), width)
+    await setWindowWidth(app, page, width, 800)
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThanOrEqual(width)
     const outside = await page.getByTestId('overview-table').evaluate((table) =>
       [...table.querySelectorAll('thead th, tbody tr:first-child td')]

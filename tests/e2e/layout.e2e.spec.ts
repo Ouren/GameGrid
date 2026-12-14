@@ -281,7 +281,8 @@ test.describe('2. resize with the keyboard', () => {
 // ------------------------------------------------------------------ collapse
 
 test.describe('3. collapse', () => {
-  const expanded = (region: string) => page.getByTestId(`collapse-${region}`).getAttribute('aria-expanded')
+  const collapseBtn = (region: string) => (region === 'sidebar' ? page : main()).getByTestId(`collapse-${region}`)
+  const expanded = (region: string) => collapseBtn(region).getAttribute('aria-expanded')
 
   test('the button collapses the sidebar to a rail and expands it again', async () => {
     await openFiles()
@@ -298,7 +299,7 @@ test.describe('3. collapse', () => {
 
   test("[ toggles the sidebar and ] toggles the page's right panel (the folder tree on /files)", async () => {
     await openFiles()
-    await expect(page.getByTestId('collapse-tree')).toBeVisible({ timeout: 30_000 })
+    await expect(collapseBtn('tree')).toBeVisible({ timeout: 30_000 })
     await page.locator('h1').first().click() // focus is on the page, not in a field
     // The key handler attaches when the page hydrates, and an earlier key press is dropped, not queued. So only
     // this first press is repeated, and never once the sidebar is collapsed; every later press must work alone.
@@ -312,16 +313,16 @@ test.describe('3. collapse', () => {
     await savedCollapsed('sidebar', false)
     const treeBefore = (await expanded('tree')) ?? 'true'
     await page.keyboard.press(']')
-    await expect(page.getByTestId('collapse-tree')).not.toHaveAttribute('aria-expanded', treeBefore)
+    await expect(collapseBtn('tree')).not.toHaveAttribute('aria-expanded', treeBefore)
     await savedCollapsed('tree', treeBefore === 'true')
     await page.keyboard.press(']')
-    await expect(page.getByTestId('collapse-tree')).toHaveAttribute('aria-expanded', treeBefore)
+    await expect(collapseBtn('tree')).toHaveAttribute('aria-expanded', treeBefore)
     await savedCollapsed('tree', treeBefore !== 'true')
   })
 
   test('typing [ or ] in a text field collapses nothing', async () => {
     await openFiles()
-    const q = page.getByTestId('files-filter-q')
+    const q = main().getByTestId('files-filter-q')
     await q.click()
     await page.keyboard.type('[a]')
     await expect(q).toHaveValue('[a]')
@@ -333,22 +334,22 @@ test.describe('3. collapse', () => {
   test('typing [ and ] in the note editor collapses nothing', async () => {
     await page.goto(`${base}/assets/${assetId}`)
     await expect(page.getByTestId('note-editor').first()).toBeVisible({ timeout: 60_000 })
-    await expect(page.getByTestId('collapse-aside')).toBeVisible({ timeout: 30_000 })
-    const editor = page.getByTestId('note-new').getByTestId('note-editor')
+    await expect(collapseBtn('aside')).toBeVisible({ timeout: 30_000 })
+    const editor = main().getByTestId('note-new').getByTestId('note-editor')
     await expect(async () => {
       await editor.click()
       await page.keyboard.type('[x] and ]')
       await expect(editor).toContainText('[x] and ]', { timeout: 2000 })
     }).toPass({ timeout: 30_000 })
     await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.getByTestId('collapse-aside')).toHaveAttribute('aria-expanded', 'true')
+    await expect(collapseBtn('aside')).toHaveAttribute('aria-expanded', 'true')
     // And with focus outside the editor the right panel does collapse.
     await page.locator('h1').first().click()
     await page.keyboard.press(']')
-    await expect(page.getByTestId('collapse-aside')).toHaveAttribute('aria-expanded', 'false')
+    await expect(collapseBtn('aside')).toHaveAttribute('aria-expanded', 'false')
     await savedCollapsed('aside', true)
     await page.keyboard.press(']')
-    await expect(page.getByTestId('collapse-aside')).toHaveAttribute('aria-expanded', 'true')
+    await expect(collapseBtn('aside')).toHaveAttribute('aria-expanded', 'true')
     await savedCollapsed('aside', false)
   })
 
@@ -373,8 +374,8 @@ test.describe('4. reset layout', () => {
     await sep('sidebar').focus()
     await page.keyboard.press('End')
     await expect.poll(() => size('sidebar')).toBeGreaterThan(SIDEBAR.max - TOL)
-    await page.getByTestId('collapse-tree').click()
-    await expect(page.getByTestId('collapse-tree')).toHaveAttribute('aria-expanded', 'false')
+    await main().getByTestId('collapse-tree').click()
+    await expect(main().getByTestId('collapse-tree')).toHaveAttribute('aria-expanded', 'false')
     await expect.poll(async () => (await stored('Default'))?.sidebar?.size ?? 0, { timeout: 15_000 }).toBeGreaterThan(SIDEBAR.max - TOL)
 
     await page.goto(`${base}/settings`)
@@ -387,7 +388,7 @@ test.describe('4. reset layout', () => {
     await openFiles()
     expect(await size('sidebar')).toBeLessThan(SIDEBAR.def + TOL)
     expect(await size('sidebar')).toBeGreaterThan(SIDEBAR.def - TOL)
-    await expect(page.getByTestId('collapse-tree')).toHaveAttribute('aria-expanded', 'true')
+    await expect(main().getByTestId('collapse-tree')).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByTestId('collapse-sidebar')).toHaveAttribute('aria-expanded', 'true')
   })
 })
@@ -478,7 +479,7 @@ test.describe('6. drawers in a narrow window', () => {
 
   test('the right panel of an asset page is a drawer too, and ] opens it from the keyboard', async () => {
     await page.goto(`${base}/assets/${assetId}`)
-    await expect(page.getByTestId('asset-title')).toBeVisible({ timeout: 60_000 })
+    await expect(main().getByTestId('asset-title')).toBeVisible({ timeout: 60_000 })
     await expect(sep('aside')).toHaveCount(0)
     const opener = page.getByTestId('drawer-open-aside')
     await expect(opener).toBeVisible({ timeout: 30_000 })
@@ -501,7 +502,7 @@ test.describe('6. drawers in a narrow window', () => {
 
   test('the file page right panel is a drawer as well', async () => {
     await page.goto(`${base}/files/${fileId}`)
-    await expect(page.getByTestId('preview')).toBeVisible({ timeout: 60_000 })
+    await expect(main().getByTestId('preview')).toBeVisible({ timeout: 60_000 })
     await expect(sep('meta')).toHaveCount(0)
     await expect(page.getByTestId('drawer-open-meta')).toBeVisible({ timeout: 30_000 })
   })
