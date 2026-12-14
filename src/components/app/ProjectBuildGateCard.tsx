@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useState, useTransition } from 'react'
 
-import { formatBuildGateMarkdown, type ProjectBuildGate, type ShipVerdict } from '@/model/buildGate'
+import { formatBuildGateMarkdown, type ProjectBuildGate, type ShipVerdict } from '@/model/buildGateView'
 import { formatCountCompact } from '@/model/fileSpecs'
 import { usePrefs } from '@/prefs/PrefsProvider'
 

@@ -12,10 +12,12 @@ import { Hint } from '@/components/app/PageHeader'
 import { PinWorkButton } from '@/components/app/PinWorkButton'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { TaskList } from '@/components/app/TaskList'
+import { VersionProgressionCard } from '@/components/app/VersionProgressionCard'
 import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
 import { SplitPane } from '@/components/app/SplitPane'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadAssetActivity } from '@/model/assetActivity'
+import { loadAssetVersionProgression } from '@/model/versionProgression'
 import React from 'react'
 
 export const dynamic = 'force-dynamic'
@@ -33,11 +35,12 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
   if (!asset) notFound()
 
   const notes = await loadNotes(payload, 'assets', id)
-  const [versions, defs, tasks, activity] = await Promise.all([
+  const [versions, defs, tasks, activity, progression] = await Promise.all([
     payload.find({ collection: 'versions', where: { asset: { equals: id } }, sort: '-number', limit: 200, depth: 0 }),
     fieldDefsFor(payload, 'assets'),
     loadTaskData(payload, { assetId: id }),
     loadAssetActivity(payload, id),
+    loadAssetVersionProgression(payload, id),
   ])
   const latest = versions.docs[0] ?? null
   const latestFileIds = (latest?.files ?? []).map(idOf)
@@ -143,6 +146,15 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
         )}
         <NewVersionForm assetId={id} nextVersionNumber={nextVersionNumber} latestVersion={latestVersionQuick} assetFiles={assetFilesQuick} />
       </section>
+
+      {progression.length >= 2 || progression.some((p) => p.totalBytes > 0 || p.totalTriangles > 0 || p.totalVramBytes > 0) ? (
+        <section aria-labelledby="aprog-h">
+          <Title order={2} size="h3" id="aprog-h" mb="xs">
+            Spec Progression
+          </Title>
+          <VersionProgressionCard points={progression} />
+        </section>
+      ) : null}
 
       <section aria-labelledby="aa-h">
         <Title order={2} size="h3" id="aa-h" mb="xs">

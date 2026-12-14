@@ -26,6 +26,54 @@ export interface DominantColorSwatch {
   share: number
 }
 
+export interface SpriteFrameRect {
+  sx: number
+  sy: number
+  sw: number
+  sh: number
+  frameIndex: number
+  frameCount: number
+  col: number
+  row: number
+}
+
+/**
+ * Computes source crop rectangle `(sx, sy, sw, sh)` for a uniform `cols x rows` sprite sheet grid.
+ * Wraps `frameIndex` cleanly modulo `cols * rows`. Returns `null` for invalid or sub-1px cells.
+ */
+export function computeSpriteFrameRect(
+  width: number,
+  height: number,
+  cols: number,
+  rows: number,
+  frameIndex: number,
+): SpriteFrameRect | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
+  const c = Math.floor(cols)
+  const r = Math.floor(rows)
+  if (!Number.isInteger(c) || !Number.isInteger(r) || c < 1 || r < 1) return null
+
+  const frameCount = c * r
+  const safeIndex = Number.isFinite(frameIndex) ? Math.floor(frameIndex) : 0
+  const idx = ((safeIndex % frameCount) + frameCount) % frameCount
+  const col = idx % c
+  const row = Math.floor(idx / c)
+  const sw = Math.floor(width / c)
+  const sh = Math.floor(height / r)
+  if (sw < 1 || sh < 1) return null
+
+  return {
+    sx: col * sw,
+    sy: row * sh,
+    sw,
+    sh,
+    frameIndex: idx,
+    frameCount,
+    col,
+    row,
+  }
+}
+
 export interface TextureChannelStats {
   width: number
   height: number

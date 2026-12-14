@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 
 import {
   analyzeTextureStats,
+  computeSpriteFrameRect,
   extractChannelPixels,
   extractDominantColors,
   isPixelArtSize,
@@ -97,6 +98,7 @@ function bgStyleFor(bg: PreviewBg): { className?: string; style: CSSProperties }
 export function TextureInspector({ url, onRendered }: { url: string; onRendered: () => void }) {
   const imgRef = useRef<HTMLImageElement>(null)
   const channelCanvasRef = useRef<HTMLCanvasElement>(null)
+  const spriteCanvasRef = useRef<HTMLCanvasElement>(null)
 
   const [failed, setFailed] = useState(false)
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null)
@@ -107,6 +109,12 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
   const [showPalette, setShowPalette] = useState(false)
   const [copiedHex, setCopiedHex] = useState<string | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [showSpriteSheet, setShowSpriteSheet] = useState(false)
+  const [spriteCols, setSpriteCols] = useState(4)
+  const [spriteRows, setSpriteRows] = useState(1)
+  const [spriteFps, setSpriteFps] = useState(8)
+  const [spriteFrame, setSpriteFrame] = useState(0)
+  const [spritePlaying, setSpritePlaying] = useState(false)
   const [decodedRaster, setDecodedRaster] = useState<DecodedRaster | null>(null)
 
   useEffect(() => {
@@ -114,6 +122,35 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    if (!showSpriteSheet || !spritePlaying) return
+    const fps = Math.max(1, Math.min(30, spriteFps))
+    const total = Math.max(1, spriteCols * spriteRows)
+    const timer = window.setInterval(() => {
+      setSpriteFrame((prev) => (prev + 1) % total)
+    }, Math.round(1000 / fps))
+    return () => window.clearInterval(timer)
+  }, [showSpriteSheet, spritePlaying, spriteFps, spriteCols, spriteRows])
+
+  const spriteRect = useMemo(
+    () => (showSpriteSheet && dims ? computeSpriteFrameRect(dims.width, dims.height, spriteCols, spriteRows, spriteFrame) : null),
+    [showSpriteSheet, dims, spriteCols, spriteRows, spriteFrame],
+  )
+
+  useEffect(() => {
+    if (!showSpriteSheet || !spriteRect) return
+    const img = imgRef.current
+    const canvas = spriteCanvasRef.current
+    if (!img || !canvas || !img.complete || img.naturalWidth <= 0) return
+    canvas.width = spriteRect.sw
+    canvas.height = spriteRect.sh
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.imageSmoothingEnabled = !(spriteRect.sw <= 256 && spriteRect.sh <= 256)
+    ctx.clearRect(0, 0, spriteRect.sw, spriteRect.sh)
+    ctx.drawImage(img, spriteRect.sx, spriteRect.sy, spriteRect.sw, spriteRect.sh, 0, 0, spriteRect.sw, spriteRect.sh)
+  }, [showSpriteSheet, spriteRect])
 
   const ensureRaster = useCallback((): DecodedRaster | null => {
     if (decodedRaster && decodedRaster.url === url) return decodedRaster
@@ -257,6 +294,20 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           >
             Palette
           </button>
+          <button
+            type="button"
+            aria-pressed={showSpriteSheet}
+            data-testid="toggle-spritesheet"
+            style={btnStyle(showSpriteSheet)}
+            onClick={() => {
+              setShowSpriteSheet((v) => {
+                if (v) setSpritePlaying(false)
+                return !v
+              })
+            }}
+          >
+            Sprite Sheet
+          </button>
           <span style={{ opacity: 0.7, marginLeft: 6, marginRight: 2 }}>Bg</span>
           {BACKGROUNDS.map((b) => (
             <button
@@ -336,6 +387,93 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
         </div>
       )}
 
+      {showSpriteSheet && (
+        <div
+          data-testid="spritesheet-controls"
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12 }}
+        >
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <span>Cols</span>
+            <input
+              type="number"
+              aria-label="Sprite sheet columns"
+              min={1}
+              max={32}
+              value={spriteCols}
+              onChange={(e) => {
+                setSpriteCols(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
+                setSpriteFrame(0)
+              }}
+              style={{ width: 52 }}
+            />
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <span>Rows</span>
+            <input
+              type="number"
+              aria-label="Sprite sheet rows"
+              min={1}
+              max={32}
+              value={spriteRows}
+              onChange={(e) => {
+                setSpriteRows(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
+                setSpriteFrame(0)
+              }}
+              style={{ width: 52 }}
+            />
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <span>FPS</span>
+            <input
+              type="number"
+              aria-label="Sprite sheet FPS"
+              min={1}
+              max={30}
+              value={spriteFps}
+              onChange={(e) => setSpriteFps(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+              style={{ width: 52 }}
+            />
+          </label>
+          <button
+            type="button"
+            data-testid="spritesheet-play"
+            style={btnStyle(spritePlaying)}
+            onClick={() => setSpritePlaying((p) => !p)}
+          >
+            {spritePlaying ? 'Pause' : 'Play'}
+          </button>
+          <button
+            type="button"
+            data-testid="spritesheet-prev"
+            style={btnStyle(false)}
+            onClick={() => {
+              setSpritePlaying(false)
+              const total = Math.max(1, spriteCols * spriteRows)
+              setSpriteFrame((f) => (f - 1 + total) % total)
+            }}
+          >
+            Prev
+          </button>
+          <button
+            type="button"
+            data-testid="spritesheet-next"
+            style={btnStyle(false)}
+            onClick={() => {
+              setSpritePlaying(false)
+              const total = Math.max(1, spriteCols * spriteRows)
+              setSpriteFrame((f) => (f + 1) % total)
+            }}
+          >
+            Next
+          </button>
+          {spriteRect ? (
+            <span data-testid="spritesheet-readout" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11, opacity: 0.85 }}>
+              Frame {spriteRect.frameIndex + 1}/{spriteRect.frameCount} · {spriteRect.sw}x{spriteRect.sh}px
+            </span>
+          ) : null}
+        </div>
+      )}
+
       <div
         className={bgProps.className}
         style={{
@@ -359,7 +497,7 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           onError={() => setFailed(true)}
           onMouseMove={(e) => handlePointerMove(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())}
           style={
-            channel === 'rgba' && !tiled
+            channel === 'rgba' && !tiled && !showSpriteSheet
               ? {
                   maxWidth: '100%',
                   maxHeight: 'min(72vh, 900px)',
@@ -372,7 +510,23 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           }
         />
 
-        {channel !== 'rgba' && !tiled && (
+        {showSpriteSheet && (
+          <canvas
+            ref={spriteCanvasRef}
+            data-testid="spritesheet-canvas"
+            aria-label="Sprite sheet animated frame preview"
+            style={{
+              maxWidth: '100%',
+              maxHeight: 'min(72vh, 900px)',
+              minWidth: 192,
+              minHeight: 192,
+              objectFit: 'contain',
+              imageRendering: spriteRect && spriteRect.sw <= 256 && spriteRect.sh <= 256 ? 'pixelated' : 'auto',
+            }}
+          />
+        )}
+
+        {channel !== 'rgba' && !tiled && !showSpriteSheet && (
           <canvas
             ref={channelCanvasRef}
             data-testid="texture-channel-canvas"
@@ -389,7 +543,7 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           />
         )}
 
-        {tiled && (
+        {tiled && !showSpriteSheet && (
           <div
             data-testid="texture-tile-grid"
             onMouseMove={(e) => handlePointerMove(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())}

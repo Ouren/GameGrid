@@ -44,6 +44,12 @@ export const AUDIT_META: readonly AuditMeta[] = [
     question: 'Which audio files are uncompressed long tracks, oversampled (> 48 kHz), high bit-depth (> 16-bit), clipping, or stereo short SFX?',
     cheap: true,
   },
+  {
+    id: 'mesh-hygiene',
+    title: '3D mesh & rig health',
+    question: 'Which 3D models have very high triangle counts, excessive material draw calls, heavy bone rigs, missing glTF textures, or uncompressed geometry?',
+    cheap: true,
+  },
   { id: 'missing-references', title: 'Missing references', question: 'Which files point to something that is missing?', cheap: false },
   {
     id: 'possibly-unused',
