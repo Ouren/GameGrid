@@ -21,7 +21,7 @@ import { descriptorFor } from '../providers/registry'
 import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
 import type { BrokerAccount, GetResult, ItemError, RemoteItemData, ProviderErrorKind, RepoCursor, TaskProvider } from '../providers/types'
 import { reconcile as reconcileFields, type SyncField } from './hybrid'
-import { reconcileCommentsForConnection, syncIssueHistoryForConnection, syncRepoComments } from './comments'
+import { reconcileCommentsForConnection, syncIssueComments, syncIssueHistoryForConnection, syncRepoComments } from './comments'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -819,6 +819,9 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
       writeTaskEvents(payload, req, task, [{ field: 'link', from: null, to: { repo: summary.repo, number: summary.number } }]),
     )
   })
+  if (summary.kind === 'issue' && provider.issueComments) {
+    await syncIssueComments({ payload, provider }, conn, summary.repo, summary.number, 'user').catch(() => undefined)
+  }
   announce(conn)
   return { linked: true, changes, item: summary }
 }
@@ -935,6 +938,7 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
   // and never undoes or stops the others (review 12).
   const known = await knownProfiles(payload, loginMapOf(conn))
   let created = 0
+  const importedIssues: { repo: string; number: number }[] = []
   const failures: { number: number; error: string }[] = []
   for (const part of chunked(chosen, 50)) {
     for (const item of part) {
@@ -949,11 +953,19 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
           await settleNewLink(payload, req, conn, link, task.id, item)
         })
         created++
+        if (item.kind === 'issue') {
+          importedIssues.push({ repo: String(item.repo), number: Number(item.number) })
+        }
       } catch (e) {
         failures.push({ number: Number(item.number), error: errorText(e) })
       }
     }
     await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  if (deps.provider.issueComments) {
+    for (const target of importedIssues.slice(0, 50)) {
+      await syncIssueComments({ payload, provider: deps.provider }, conn, target.repo, target.number, 'background').catch(() => undefined)
+    }
   }
   if (created) announce(conn)
   return { ...result, created, failed: failures.length, ...(failures.length ? { failures: failures.slice(0, 20) } : {}) }

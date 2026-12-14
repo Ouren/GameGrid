@@ -12,6 +12,7 @@ All notable changes to GameGrid. Dates are release dates.
 - **Visual Diff Heatmap & Onion-Skin Compare**: added `Onion skin` opacity blending and per-pixel `Diff heatmap` (`1x / 4x / 16x` gain, changed pixel count/percentage, max channel delta) for same-size images on `/compare`.
 - **Texture & VRAM Health Audit + Storage Footprint Breakdown**: added the `Texture & VRAM health` (`texture-hygiene`) audit flagging non-power-of-two textures, oversize textures (`> 4096 px`), heavy single-texture VRAM (`>= 16 MB`), and Unity `TextureImporter` Read/Write enabled; added the read-only `Storage footprint` breakdown card on `/audits` showing tracked size by asset category, reclaimable checksum duplicate savings, and heaviest files.
 - **Headless local E2E testing**: added `GG_TEST_HEADLESS=1` in Electron (`electron/main.ts`) and automatic `GG_E2E_HEADLESS=1` selection in `scripts/gate.mjs` + `scripts/smoke-packaged.mjs` so 27 of 35 non-focus/non-GPU-exclusive E2E specs run in hidden off-taskbar windows by default locally (`GG_E2E_HEADLESS=0` opts back into visible windows).
+- **GitHub comments hydration & readable change log**: `linkTask`, `importItems`, and `GET /runtime/tasks/:id/tracker` (throttled by `ISSUE_COMMENTS_COOLDOWN_MS`) now populate pre-existing and newly opened issue comments immediately, `<TaskSyncProvider />` auto-refreshes `<NoteThread />` when remote comments land, and `changeText` formats object arrays (such as `{ id, name }` label entries) cleanly without raw JSON.
 
 ## 1.3.1 (2026-12-07)
 

@@ -388,8 +388,19 @@ export async function syncRepoComments(
   return { cursor: page.cursor, changed: applied.created + applied.updated }
 }
 
+export const ISSUE_COMMENTS_COOLDOWN_MS = 60_000
+const issueCommentsFetchedAt = new Map<string, number>()
+
+const issueCommentFetchKey = (connId: unknown, repo: string, number: number) =>
+  `${String(connId)}\0${repo.toLowerCase()}\0${number}`
+
+/** Clears process-local per-issue comment refresh timestamps (used in tests). */
+export function clearIssueCommentsCooldown(): void {
+  issueCommentsFetchedAt.clear()
+}
+
 /**
- * Syncs comments for one specific linked issue (e.g. just before Send or after link).
+ * Syncs comments for one specific linked issue (e.g. just before Send, after link/import, or on view).
  */
 export async function syncIssueComments(
   deps: { payload: Payload; provider: TaskProvider },
@@ -400,7 +411,33 @@ export async function syncIssueComments(
 ): Promise<{ created: number; updated: number; conflicts: number }> {
   if (!deps.provider.issueComments) return { created: 0, updated: 0, conflicts: 0 }
   const list = await deps.provider.issueComments(String(conn.accountId), repo, number)
-  return applyIncomingComments(deps.payload, conn, repo, list, { priority })
+  const applied = await applyIncomingComments(deps.payload, conn, repo, list, { priority })
+  issueCommentsFetchedAt.set(issueCommentFetchKey(conn.id, repo, number), Date.now())
+  return applied
+}
+
+/**
+ * Refreshes an issue's comments on demand when opening a linked task, throttled by `cooldownMs` so
+ * fast reloads/polls don't hammer GitHub. Failures leave the cooldown unset so the next load retries.
+ */
+export async function ensureIssueCommentsFresh(
+  deps: { payload: Payload; provider: TaskProvider },
+  conn: Doc,
+  repo: string,
+  number: number,
+  opts: { now?: () => number; cooldownMs?: number } = {},
+): Promise<{ created: number; updated: number; conflicts: number }> {
+  if (!deps.provider.issueComments) return { created: 0, updated: 0, conflicts: 0 }
+  const nowMs = (opts.now ?? (() => Date.now()))()
+  const cooldownMs = opts.cooldownMs ?? ISSUE_COMMENTS_COOLDOWN_MS
+  const key = issueCommentFetchKey(conn.id, repo, number)
+  const last = issueCommentsFetchedAt.get(key)
+  if (last !== undefined && nowMs - last < cooldownMs) {
+    return { created: 0, updated: 0, conflicts: 0 }
+  }
+  const res = await syncIssueComments(deps, conn, repo, number, 'user')
+  issueCommentsFetchedAt.set(key, nowMs)
+  return res
 }
 
 /**

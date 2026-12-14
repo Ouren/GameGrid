@@ -27,7 +27,7 @@ import { resolveMilestone } from './sync/milestones'
 import { SYNC_FIELDS, issueFieldsStatus } from './sync/hybrid'
 import { versionTasks } from './sync/versionTasks'
 import { createSyncView, grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
-import { deleteLinkedComment, resolveCommentChoice, setCommentOptIn } from './sync/comments'
+import { deleteLinkedComment, ensureIssueCommentsFresh, resolveCommentChoice, setCommentOptIn } from './sync/comments'
 import { deleteMilestoneSync, resolveUnsureMilestone, sendMilestone } from './sync/milestoneWrites'
 import type { AssignableAnswer } from './sync/screenTypes'
 
@@ -516,6 +516,9 @@ export function handleTaskTracker(payload: Payload, rawId: string, req?: Request
         : null
     const actingProfileId = req ? await profileId(payload, req).catch(() => null) : null
     const { pulls, waitingUntil } = await pullsWithStatusForTask(payload, taskId, provider ? { provider } : undefined)
+    if (item && conn && provider?.issueComments && item.kind === 'issue' && !item.missing) {
+      await ensureIssueCommentsFresh({ payload, provider }, conn, String(item.repo), Number(item.number)).catch(() => undefined)
+    }
     const sync = item ? await syncView(payload, writer, link, item, { signedInLogin, actingProfileId }) : null
     if (sync && waitingUntil) sync.waitingUntil = waitingUntil
     const list = (v: unknown, max: number) => (Array.isArray(v) ? v.map((x) => cleanOneLine(String(x), max)).filter(Boolean) : [])
