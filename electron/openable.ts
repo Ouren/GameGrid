@@ -7,9 +7,10 @@ import path from 'node:path'
  * trimming the trailing dots and spaces Windows ignores; alternate data streams ("a.png:x.exe") and
  * names without an extension are refused.
  */
+// SVG is not listed: the default app is usually a browser, which would run its <script> from file://.
 const OPENABLE = new Set([
   // images and textures
-  'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tga', 'tif', 'tiff', 'psd', 'exr', 'hdr', 'dds', 'ktx2', 'kra', 'aseprite', 'svg',
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tga', 'tif', 'tiff', 'psd', 'exr', 'hdr', 'dds', 'ktx2', 'kra', 'aseprite',
   // 3D and DCC files (opened by the user's modelling tools)
   'glb', 'gltf', 'fbx', 'obj', 'mtl', 'stl', 'ply', 'dae', '3ds', 'blend', 'ma', 'mb', 'max', 'c4d', 'ztl', 'spp', 'usd', 'usda', 'usdc', 'usdz', 'abc',
   // audio and video
@@ -28,4 +29,17 @@ export function isOpenable(p: string): boolean {
   const dot = name.lastIndexOf('.')
   if (dot <= 0) return false
   return OPENABLE.has(name.slice(dot + 1).toLowerCase())
+}
+
+/**
+ * DCC scene files that can carry embedded scripts (Blender auto-run Python, Maya MEL/Python scriptNodes,
+ * 3ds Max MAXScript). They stay openable, but the first open from each source asks first.
+ */
+const SCRIPT_CAPABLE = new Set(['blend', 'ma', 'mb', 'max'])
+
+export function isScriptCapable(p: string): boolean {
+  const name = path.basename(p).replace(/[. ]+$/, '')
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return false
+  return SCRIPT_CAPABLE.has(name.slice(dot + 1).toLowerCase())
 }

@@ -12,9 +12,11 @@ const png = (w: number, h: number, channels: 3 | 4) =>
   sharp({ create: { width: w, height: h, channels, background: { r: 10, g: 20, b: 30, alpha: channels === 4 ? 0.5 : 1 } } }).png().toBuffer()
 
 describe('imageAnalyzer', () => {
-  it('accepts browser images, TIFF and the older formats our decoders read', () => {
-    for (const n of ['a.png', 'a.JPG', 'a.jpeg', 'a.webp', 'a.gif', 'a.tga', 'a.bmp', 'a.dds', 'a.pcx', 'a.tif', 'a.TIFF']) expect(imageAnalyzer.accepts(doc(n))).toBe(true)
-    for (const n of ['a.psd', 'a.glb', 'a.gd', 'a.exr']) expect(imageAnalyzer.accepts(doc(n))).toBe(false)
+  it('accepts browser images, TIFF, HDR/EXR and header-analyzed production formats', () => {
+    for (const n of ['a.png', 'a.JPG', 'a.jpeg', 'a.webp', 'a.gif', 'a.tga', 'a.bmp', 'a.dds', 'a.pcx', 'a.tif', 'a.TIFF', 'a.hdr', 'a.EXR', 'a.ktx2', 'a.psd', 'a.psb', 'a.ase', 'a.aseprite']) {
+      expect(imageAnalyzer.accepts(doc(n))).toBe(true)
+    }
+    for (const n of ['a.kra', 'a.glb', 'a.gd']) expect(imageAnalyzer.accepts(doc(n))).toBe(false)
   })
 
   it('derives size, alpha, power-of-two and a webp thumbnail', async () => {

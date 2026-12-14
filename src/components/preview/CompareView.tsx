@@ -123,7 +123,7 @@ function Pane({
   changedFacts?: Set<string>
 }) {
   const panel = <PreviewPanel source={item.source} viewport={viewport} onViewportChange={onViewportChange} sync={sync} audible={audible} changedFacts={changedFacts} />
-  const flat = item.source.kind === 'image' || item.source.kind === 'sprite'
+  const flat = item.source.kind === 'image' || item.source.kind === 'hdr-image' || item.source.kind === 'sprite'
   return (
     <section data-testid="compare-pane" data-pane={pane} aria-label={item.label} style={{ flex: '1 1 320px', minWidth: 0 }}>
       <h3 style={{ fontSize: '1rem', margin: '0 0 8px', overflowWrap: 'anywhere' }}>{item.label}</h3>
@@ -265,7 +265,7 @@ export function CompareView({ a, b, viewport, onViewportChange }: CompareViewPro
         <Hint>Drag across the picture, or use the slider below it, to move the divider.</Hint>
       ) : (
         <>
-          {[a, b].some((x) => x.source.kind === 'image' || x.source.kind === 'sprite') ? <Hint>Scroll over a picture or sprite to zoom, and drag it to pan.</Hint> : null}
+          {[a, b].some((x) => x.source.kind === 'image' || x.source.kind === 'hdr-image' || x.source.kind === 'sprite') ? <Hint>Scroll over a picture or sprite to zoom, and drag it to pan.</Hint> : null}
           {!sameSize && a.source.kind === 'image' && b.source.kind === 'image' ? <Hint>A split slider is offered when both images have the same pixel size.</Hint> : null}
         </>
       )}

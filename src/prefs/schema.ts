@@ -24,8 +24,13 @@ import {
   MAX_COLUMN_KEYS,
   MAX_COLUMN_KEY_LENGTH,
   MAX_COLUMNS_PER_KEY,
+  PALETTE_RECENTS_MAX_PROJECTS,
+  PALETTE_RECENTS_PER_PROJECT,
   PREFS_VERSION,
+  cleanPaletteRecents,
   type LayoutRegion,
+  type PaletteRecentEntry,
+  type PaletteRecents,
 } from './constants'
 
 export type { ViewportPrefs } from '@/preview/viewport'
@@ -37,8 +42,12 @@ export {
   MAX_COLUMN_KEYS,
   MAX_COLUMN_KEY_LENGTH,
   MAX_COLUMNS_PER_KEY,
+  PALETTE_RECENTS_MAX_PROJECTS,
+  PALETTE_RECENTS_PER_PROJECT,
   PREFS_VERSION,
   type LayoutRegion,
+  type PaletteRecentEntry,
+  type PaletteRecents,
 }
 
 export const THEMES = ['light', 'dark', 'system'] as const
@@ -193,6 +202,8 @@ export const prefsSchema = z.object({
   highlights: z.unknown().optional().transform((v) => cleanHighlights(v)),
   audio,
   viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),
+  /** Command palette Recent, per project id: at most 5 entries for 20 projects, app-relative links only. Missing in older profiles (then none). */
+  paletteRecents: z.unknown().optional().transform((v): PaletteRecents => cleanPaletteRecents(v)),
 })
 
 export type Prefs = z.infer<typeof prefsSchema>

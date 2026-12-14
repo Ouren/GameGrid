@@ -10,6 +10,7 @@ import { mapDaeUri, mapFbxUri, mapGltfUri } from '@/preview/uri'
 import { fitBounds, isStaticClip } from './animationFit'
 import { addLegacyTextureHandler } from './legacyTextureLoader'
 import { loadObj, loadPly, loadStl, trackLoading, type LateTextures } from './loadSimpleModels'
+import { attachMeshoptIfNeeded } from './meshoptGuard'
 
 export type MeshSource = ModelSource
 export interface Loaded {
@@ -108,6 +109,7 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
   if (source.kind === 'stl') return stage(loadStl(data), [])
   if (source.kind === 'ply') return stage(loadPly(data), [])
   const loader = new GLTFLoader(manager)
+  await attachMeshoptIfNeeded(loader, data)
   const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
   return stage(gltf.scene, gltf.animations)
 }

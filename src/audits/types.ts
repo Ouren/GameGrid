@@ -63,6 +63,8 @@ export interface AuditFile {
   sourceId: string
   relPath: string
   class: string
+  /** The file's `assetType` (the key of `budgets.byAssetType` overrides). `run.ts` always fills it in. */
+  assetType?: string
   size: number
   mtimeMs: number
   checksum: string | null

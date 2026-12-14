@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { analyzePending, unrealAnalyzer } from '@/analysis'
 import { createIndexer } from '@/indexer'
+import { extractFileSpecs } from '@/model/fileSpecs'
 import { toStorageSource } from '@/model'
 import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
 
@@ -156,6 +157,8 @@ describe.skipIf(!REAL)('real Unreal project (read-only)', () => {
       const classes = new Map<string, number>()
       const failures = new Map<string, number>()
       const maxCounts = { names: 0, imports: 0, exports: 0 }
+      // AssetRegistryData: the specs of UE5 packages (a wrong summary layout reads the offset as null, silently).
+      const specsTotals = { withSpecs: 0, textures: 0, texturesSized: 0, texturesVramSane: 0 }
       for (const f of uassets) {
         const r = rowByFile.get(String(f.id))
         if (!r) {
@@ -173,6 +176,19 @@ describe.skipIf(!REAL)('real Unreal project (read-only)', () => {
           if (typeof d.assetClass === 'string') bump(classes, d.assetClass)
           else nullClass++
           for (const k of ['names', 'imports', 'exports'] as const) maxCounts[k] = Math.max(maxCounts[k], Number(d[k] ?? 0))
+          const specs = d.specs !== null && typeof d.specs === 'object' && !Array.isArray(d.specs) ? (d.specs as Record<string, unknown>) : null
+          if (specs) specsTotals.withSpecs++
+          if (typeof d.assetClass === 'string' && d.assetClass.startsWith('Texture')) {
+            specsTotals.textures++
+            const px = Number(specs?.width) * Number(specs?.height)
+            if (px > 0) {
+              specsTotals.texturesSized++
+              const vram = extractFileSpecs({ ext: 'uasset' }, [{ analyzer: 'unreal', data: d }]).estimatedVramBytes
+              // Between a 12x12 ASTC level and six layers of a 16 B/px float cube chain: only a wrong format reads outside it.
+              const layers = Math.max(1, Number(specs?.depth) || 1) * 6
+              if (vram !== undefined && vram >= px * 0.1 && vram <= px * 16 * layers * 1.5) specsTotals.texturesVramSane++
+            }
+          }
         } else unsupported++
       }
 
@@ -191,6 +207,7 @@ describe.skipIf(!REAL)('real Unreal project (read-only)', () => {
         classes: table(classes),
         supportedWithNullAssetClass: nullClass,
         maxCounts,
+        specs: specsTotals,
         seconds: { index: Math.round((tIndexed - t0) / 1000), analyse: Math.round((tAnalyzed - tIndexed) / 1000), total: Math.round((tAnalyzed - t0) / 1000) },
       }
       // Saved under the OS temp folder (never in this repo or the project); read it after the run.
@@ -201,6 +218,11 @@ describe.skipIf(!REAL)('real Unreal project (read-only)', () => {
       // Gate: every .uasset and .umap ends as a row (a result or a recorded error).
       expect(umapRows.length).toBe(umaps.length)
       expect(noRow).toBe(0)
+
+      // UE5 packages must yield their AssetRegistryData specs, and every real texture a physically possible VRAM estimate.
+      if (supported > 0) expect(specsTotals.withSpecs, 'supported packages with AssetRegistryData specs').toBeGreaterThan(0)
+      if (specsTotals.textures > 0) expect(specsTotals.texturesSized, 'textures with dimensions').toBeGreaterThan(0)
+      expect(specsTotals.texturesVramSane, 'textures with a plausible VRAM estimate').toBe(specsTotals.texturesSized)
     },
     TIMEOUT,
   )

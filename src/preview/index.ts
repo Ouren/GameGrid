@@ -6,7 +6,8 @@
  */
 import type { Payload } from 'payload'
 
-import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '../engine/image/exts'
+import { FONT_EXTS } from '../engine/font/header'
+import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '../engine/image/exts'
 import { audioSource } from './audio'
 import { gamemakerPreviewSource } from './gamemaker'
 import { godotMaterialSource } from './godotMaterial'
@@ -39,6 +40,10 @@ const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply', 'dae'])
 const IMAGE_EXTS = BROWSER_IMAGE_EXTS
 /** Largest TGA, DDS, PCX, BMP or TIFF decoded for the preview (the /files/:id/image cap). */
 const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
+/** Largest .hdr / .exr loaded into the browser's tone-mapped HDR preview. */
+export const HDR_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
+/** Largest font file loaded into the browser's FontFace specimen preview. */
+export const FONT_PREVIEW_MAX_BYTES = 32 * 1024 * 1024
 const MESH_EXTS = new Set(['glb', 'gltf'])
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov'])
 const AUDIO_EXTS = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a'])
@@ -281,6 +286,27 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
   const ext = extOf(file)
   if (MESH_EXTS.has(ext)) return meshSource(file)
   if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
+  if (HDR_IMAGE_EXTS.has(ext)) {
+    if (typeof file.size === 'number' && file.size > HDR_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
+    return { kind: 'hdr-image', url: rawUrl(file.id), format: ext as 'hdr' | 'exr' }
+  }
+  if (FONT_EXTS.has(ext)) {
+    if (typeof file.size === 'number' && file.size > FONT_PREVIEW_MAX_BYTES) return none('too large to preview (over 32 MB)')
+    const meta = await getMetadata(payload, file.id, 'font').catch(() => null)
+    const out: Extract<PreviewSource, { kind: 'font' }> = {
+      kind: 'font',
+      url: rawUrl(file.id),
+      format: ext as 'ttf' | 'otf' | 'woff' | 'woff2',
+    }
+    if (meta) {
+      if (typeof meta.family === 'string' && meta.family) out.family = meta.family
+      if (typeof meta.subfamily === 'string' && meta.subfamily) out.subfamily = meta.subfamily
+      if (typeof meta.glyphs === 'number' && Number.isFinite(meta.glyphs)) out.glyphs = meta.glyphs
+      if (typeof meta.weightClass === 'number' && Number.isFinite(meta.weightClass)) out.weightClass = meta.weightClass
+      if (meta.variable === true) out.variable = true
+    }
+    return out
+  }
   try {
     if (DECODED_IMAGE_EXTS.has(ext)) return await decodedImage(payload, file)
     if (VIDEO_EXTS.has(ext)) return await video(payload, file)

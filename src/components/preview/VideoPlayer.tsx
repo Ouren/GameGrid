@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
 import { Tip } from '@/components/app/Tip'
@@ -14,10 +14,13 @@ type VideoSource = Extract<PreviewSource, { kind: 'video' }>
 
 export const UNPLAYABLE = "this video format can't be played here"
 const VIDEO_SHORTCUTS: readonly ViewerShortcut[] = [
-  { keys: 'Click video', action: 'Play or pause' },
-  { keys: '◀ Frame / Frame ▶', action: 'Pause and step one frame' },
+  { keys: 'Click video / Space / K', action: 'Play or pause' },
+  { keys: ', / .', action: 'Pause and step backward / forward one frame' },
+  { keys: 'J / L', action: 'Seek -5s / +5s' },
+  { keys: 'M', action: 'Mute or unmute sound' },
   { keys: '← / →', action: 'Scrub timeline (on position slider)' },
 ]
+const VIDEO_RATES = [0.25, 0.5, 1, 1.5, 2] as const
 const VIDEO_NOTES: readonly string[] = ['Video starts muted; tick Sound to turn audio on.']
 /** While playing, positions closer than this are left alone, so two synced videos do not keep seeking. */
 const SYNC_TOLERANCE_S = 0.08
@@ -47,10 +50,15 @@ export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: Vid
   const [playing, setPlaying] = useState(false)
   const [loop, setLoop] = useState(false)
   const [muted, setMuted] = useState(true)
+  const [playbackRate, setPlaybackRate] = useState(1)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(source.durationS ?? 0)
   const fps = usableFps(source.fps)
   const frame = frameAt(time, fps)
+
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = playbackRate
+  }, [playbackRate, failed])
 
   useEffect(() => {
     onFrame?.(frame)
@@ -135,10 +143,37 @@ export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: Vid
     setTime(to)
     publish({ playing: false, time: to })
   }
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const t = e.target as HTMLElement
+    if (t.tagName === 'BUTTON' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') return
+    if (t.closest('[role="dialog"]')) return
+    const k = e.key.toLowerCase()
+    if (e.key === ' ' || k === 'k') {
+      e.preventDefault()
+      toggle()
+    } else if (e.key === ',') {
+      e.preventDefault()
+      step(-1)
+    } else if (e.key === '.') {
+      e.preventDefault()
+      step(1)
+    } else if (k === 'j') {
+      e.preventDefault()
+      seek(Math.max(0, time - 5))
+    } else if (k === 'l') {
+      e.preventDefault()
+      const maxTime = duration > 0 ? duration : time + 5
+      seek(Math.min(maxTime, time + 5))
+    } else if (k === 'm') {
+      e.preventDefault()
+      setMuted((v) => !v)
+    }
+  }
 
   if (failed) return <p role="alert">Sorry, {UNPLAYABLE}.</p>
   return (
-    <div data-testid="video-player">
+    <div data-testid="video-player" tabIndex={0} onKeyDown={onKeyDown} style={{ outline: 'none' }}>
       <video
         ref={ref}
         src={source.url}
@@ -206,6 +241,21 @@ export function VideoPlayer({ source, onRendered, onFrame, sync }: { source: Vid
         </label>
         <label>
           <input type="checkbox" checked={!muted} onChange={(e) => setMuted(!e.target.checked)} aria-label="Sound" /> Sound
+        </label>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          Speed
+          <select
+            value={playbackRate}
+            onChange={(e) => setPlaybackRate(Number(e.target.value))}
+            aria-label="Playback speed"
+            data-testid="video-speed"
+          >
+            {VIDEO_RATES.map((r) => (
+              <option key={r} value={r}>
+                {r}×
+              </option>
+            ))}
+          </select>
         </label>
       </ViewerBar>
       {!source.fps ? (

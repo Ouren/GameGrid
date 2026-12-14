@@ -64,7 +64,7 @@ export async function publishFile(payload: Payload, input: PublishInput): Promis
     if (file.status !== 'present') throw new PublishError('that file is not present on disk')
     if (!file.checksum) throw new PublishError('that file has not been hashed yet')
 
-    // Current publishes of this version, to find the one this replaces (same file name).
+    // Current publishes of this version, to find the one this replaces (the same file: the same record, or the same place in the same folder source).
     const current = (
       await payload.find({
         collection: 'publishes',

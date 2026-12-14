@@ -4,8 +4,8 @@
  */
 import type { ScopeClass } from './schema'
 
-const TEXTURE = ['png', 'jpg', 'jpeg', 'tga', 'dds', 'exr', 'hdr', 'webp', 'bmp', 'tif', 'tiff', 'pcx']
-const IMAGE = [...TEXTURE, 'gif', 'svg', 'psd', 'kra', 'aseprite', 'xcf']
+const TEXTURE = ['png', 'jpg', 'jpeg', 'tga', 'dds', 'ktx2', 'exr', 'hdr', 'webp', 'bmp', 'tif', 'tiff', 'pcx']
+const IMAGE = [...TEXTURE, 'gif', 'svg', 'psd', 'psb', 'kra', 'ase', 'aseprite', 'xcf']
 const MESH = ['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae', 'blend']
 const VIDEO = ['mp4', 'm4v', 'webm', 'mov']
 const AUDIO = ['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a']

@@ -11,6 +11,15 @@ import { onProfileChange } from './profileApi'
 import { listProjects, selectProject } from './projectSelectActions'
 import { announceProjectsChange, onProjectsChange } from './projectView'
 
+/** An entity page (`/files/12`, `/versions/3/...`) belongs to one project: after a switch it would be another project's record. */
+const DETAIL_ROUTE = /^\/(files|assets|versions|tasks|milestones|review)\/\d+(?:[/?#]|$)/
+
+/** Where to go after a switch: the list the open entity page belongs to, or null when the page is a list or overview that just refreshes. */
+export function collectionRootAfterSwitch(pathname: string): string | null {
+  const m = DETAIL_ROUTE.exec(pathname)
+  return m ? `/${m[1]}` : null
+}
+
 /**
  * The current project, in the sidebar. With one project it is just its name; with several it is a select.
  * Projects are made, renamed and deleted in Settings > Local projects. The choice is saved in the profile's preferences, and every page that
@@ -69,6 +78,8 @@ export function ProjectSelector() {
       const fresh = await listProjects()
       if (seq === reqRef.current) setData(fresh)
       announceProjectsChange('sidebar')
+      const root = collectionRootAfterSwitch(window.location.pathname)
+      if (root) router.replace(root)
       router.refresh()
     })
 
@@ -78,7 +89,7 @@ export function ProjectSelector() {
       {data.projects.length > 1 ? (
         <NativeSelect label="Project" size="xs" data-testid="project-select" value={String(data.current)} disabled={pending} onChange={(e) => switchTo(Number(e.currentTarget.value))} data={data.projects.map((p) => ({ value: String(p.id), label: p.name }))} />
       ) : (
-        <Link href="/settings#h-proj" className="gg-projlink" data-testid="project-current">
+        <Link href="/settings#h-projects" className="gg-projlink" data-testid="project-current">
           Project: {current?.name ?? 'My project'}
         </Link>
       )}

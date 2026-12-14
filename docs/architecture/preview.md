@@ -60,6 +60,8 @@ Client side, `src/components/preview/` (`'use client'`):
 |---|---|---|
 | glb, gltf | `mesh` | `glbUrl` is `/files/<id>/raw`; `resolveBase` is `/files/<id>/sibling?ref=` for `.gltf`, empty for `.glb`. |
 | png, jpg, jpeg, webp, gif | `image` | The raw URL. |
+| hdr, exr | `hdr-image` | Raw URL decoded client-side via three.js `HDRLoader` / `EXRLoader` into `HdrExrViewer` with exposure EV slider and ACES / Reinhard / Linear / Alpha views; `none` over 128 MiB. |
+| ttf, otf, woff, woff2 | `font` | Raw URL loaded via browser `FontFace` into `FontViewer` with size/tracking controls, editable sample text, and HUD size waterfall; `none` over 32 MiB. |
 | tga, dds, pcx, bmp, tif, tiff (and dib, targa) | `image` | `/files/<id>/image`, a PNG decoded on request ([http-routes.md](./http-routes.md)). `none` over 256 MiB, or when the `image` row says `decodable: false` (DDS BC7 and others). |
 | mp4, m4v, webm, mov | `video` | Raw URL (Range requests, no size cap). `fps`, `width`, `height`, `durationS` from the `video` row when present. |
 | wav, wave, ogg, opus, mp3, flac, aif, aiff, aifc, m4a | `audio` | Raw URL (Range requests), with `peaks`, `loop`, `durationS`, `facts` and `playable` from the `audio` row when present. |

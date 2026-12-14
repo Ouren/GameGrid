@@ -42,6 +42,7 @@ export function BudgetSettings({ projectId, projectName }: { projectId: number; 
   const save = () =>
     start(async () => {
       setMsg(null)
+      const localByAssetType = state?.localOverrides?.byAssetType
       const override: PartialBudgets = {
         schema: 1,
         mesh: {
@@ -65,6 +66,8 @@ export function BudgetSettings({ projectId, projectName }: { projectId: number; 
         video: {
           maxFileBytes: draft.video.maxFileBytes,
         },
+        // The form has no per-asset-type controls: keep the ones already saved locally.
+        ...(localByAssetType && Object.keys(localByAssetType).length ? { byAssetType: localByAssetType } : {}),
       }
       const r = await saveProjectBudgets(projectId, override)
       if (!r.ok) return setMsg({ text: r.error, bad: true })

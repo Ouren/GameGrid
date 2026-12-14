@@ -79,8 +79,10 @@ vi.mock('@/components/app/runtimeActivity', () => ({ useModalPause: () => undefi
 
 const setPref = vi.fn()
 const syncCurrentProject = vi.fn()
+// What the profile's preferences hold for the palette (they outlive a restart; session storage does not).
+let savedRecents: Record<string, unknown> | undefined
 vi.mock('@/prefs/PrefsProvider', () => ({
-  usePrefs: () => ({ prefs: { appearance: { theme: 'system' }, density: 'comfortable' }, set: setPref, syncCurrentProject }),
+  usePrefs: () => ({ prefs: { appearance: { theme: 'system' }, density: 'comfortable', paletteRecents: savedRecents }, set: setPref, syncCurrentProject }),
 }))
 
 const listProjects = vi.fn()
@@ -241,6 +243,7 @@ describe('CommandPalette v2', () => {
     listProjects.mockReset()
     listProjects.mockResolvedValue({ projects: [{ id: 1, name: 'Alpha' }], current: 1 })
     window.sessionStorage.clear()
+    savedRecents = undefined
     pending = []
     fetchMock = vi.fn((url: string, init: { signal: AbortSignal }) => {
       return new Promise<Response>((resolve, reject) => {
@@ -333,6 +336,50 @@ describe('CommandPalette v2', () => {
     // Typing hides Recent.
     await type('zzz')
     expect(document.body.textContent).not.toContain('Recent')
+  })
+
+  it('saves opened entries in the profile preferences, so Recent survives a restart', async () => {
+    await renderPalette(true)
+    await act(async () => pending[0].resolve([{ ...asset(1, 'Hero Character'), description: 'character · todo' }, { id: 'file-9', group: 'Files', label: 'hero.png', href: '/files/9', description: 'art · texture' }]))
+    await wait()
+    await act(async () => button('hero.png')!.click())
+    expect(setPref).toHaveBeenLastCalledWith('paletteRecents', { '1': [{ id: 'file-9', group: 'Files', label: 'hero.png', href: '/files/9' }] })
+    await act(async () => button('Hero Character')!.click())
+    const saved = setPref.mock.lastCall as [string, Record<string, unknown[]>]
+    expect(saved[0]).toBe('paletteRecents')
+    expect((saved[1]['1'] as { id: string }[]).map((h) => h.id)).toEqual(['asset-1', 'file-9'])
+    // No descriptions (a file's names its folder) and nothing but app-relative links reach the profile.
+    expect(JSON.stringify(saved[1])).not.toContain('description')
+    expect(JSON.stringify(saved[1])).not.toContain('texture')
+
+    // A new launch: another port, so empty session storage; the profile brings the entries back.
+    await renderPalette(false)
+    window.sessionStorage.clear()
+    savedRecents = saved[1]
+    await renderPalette(true)
+    expect(document.body.textContent).toContain('Recent')
+    expect(button('Hero Character')).toBeTruthy()
+    expect(button('hero.png')).toBeTruthy()
+  })
+
+  it('shows only the current project’s saved entries, and ignores unsafe or malformed ones', async () => {
+    listProjects.mockResolvedValue({ projects: [{ id: 1, name: 'Alpha' }, { id: 2, name: 'Beta' }], current: 2 })
+    savedRecents = {
+      '1': [{ id: 'asset-1', group: 'Assets', label: 'Alpha Only', href: '/assets/1' }],
+      '2': [
+        { id: 'asset-2', group: 'Assets', label: 'Beta Hero', href: '/assets/2' },
+        { id: 'x', group: 'Assets', label: 'Evil Link', href: '//evil.example' },
+        { id: 'y', group: 'Commands', label: 'Not Recent', href: '/x' },
+        'junk',
+      ],
+    }
+    await renderPalette(true)
+    expect(button('Beta Hero')).toBeTruthy()
+    expect(button('Alpha Only')).toBeUndefined()
+    expect(button('Evil Link')).toBeUndefined()
+    expect(button('Not Recent')).toBeUndefined()
+    await act(async () => button('Beta Hero')!.click())
+    expect(push).toHaveBeenCalledWith('/assets/2')
   })
 
   it('keeps recent entries apart per project and ignores unreadable storage', async () => {

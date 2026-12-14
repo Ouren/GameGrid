@@ -11,6 +11,32 @@ import {
 
 export type AnnotationTool = 'freehand' | 'arrow' | 'rect' | 'ellipse'
 
+/** A video/sprite position an annotation was pinned to (seconds and/or frame index). */
+export interface MediaPin {
+  timeS?: number | undefined
+  frame?: number | undefined
+}
+
+/** Video/audio: marks show within this many seconds of the pinned time. */
+export const PIN_TIME_TOLERANCE_S = 0.1
+/** Sprites (and video without a usable time): marks show within this many frames of the pinned frame. */
+export const PIN_FRAME_TOLERANCE = 1
+
+/**
+ * Whether draw-over marks pinned at `pin` should be visible while the media is at `live`.
+ * Time wins when both sides know it (video); otherwise the frame index decides (sprites).
+ * When the pin or the live position cannot be compared, the marks stay visible rather than vanish.
+ */
+export function mediaPinMatches(pin: MediaPin, live: MediaPin): boolean {
+  if (pin.timeS !== undefined && live.timeS !== undefined) {
+    return Math.abs(live.timeS - pin.timeS) <= PIN_TIME_TOLERANCE_S
+  }
+  if (pin.frame !== undefined && live.frame !== undefined) {
+    return Math.abs(live.frame - pin.frame) <= PIN_FRAME_TOLERANCE
+  }
+  return true
+}
+
 const VIEWBOX = 1000
 const DEFAULT_STROKE_SIZE = 0.008
 
@@ -85,6 +111,8 @@ function renderStroke(stroke: AnnotationStroke, key: number | string) {
 /**
  * Pure SVG 2D vector draw-over layer. Renders saved or in-progress strokes over any viewport,
  * capturing normalized `[0..1]` strokes when `drawing` is active and smoothly fading opacity when hidden.
+ * It fills its nearest positioned ancestor, so mount it only inside the rendered media stage (see
+ * `VersionPreview`), never around the player controls: it takes pointer events while `drawing`.
  */
 export function AnnotationOverlay({
   strokes,

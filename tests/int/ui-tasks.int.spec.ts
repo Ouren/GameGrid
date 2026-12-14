@@ -130,6 +130,25 @@ describe('board', () => {
     expect(stale).toHaveBeenCalledTimes(1)
     expect(q('[data-testid="board-message"]')!.textContent).toContain('changed elsewhere')
   })
+
+  it('shows assignee people on board cards and omits redundant single-person rows in assignee columns', async () => {
+    const peopleOne = [{ key: 'u:1', name: 'Ada', login: null, avatar: null, me: false }]
+    const peopleTwo = [
+      { key: 'u:1', name: 'Ada', login: null, avatar: null, me: false },
+      { key: 'u:2', name: 'Bo', login: null, avatar: null, me: false },
+    ]
+    const statusRows = [row(1, { people: peopleOne })]
+    await mount(React.createElement(TaskBoard, { by: 'status', rows: statusRows, counts: [{ key: 'todo', count: 1 }], options, onMoved: () => {}, onStale: () => {} }))
+    expect(q('[data-testid="board-card-people"] [data-testid="task-person"]')!.textContent).toContain('Ada')
+
+    const assigneeRows = [
+      row(1, { assignees: [1], people: peopleOne }),
+      row(2, { assignees: [1, 2], people: peopleTwo }),
+    ]
+    await mount(React.createElement(TaskBoard, { by: 'assignee', rows: assigneeRows, counts: [{ key: 1, count: 2 }, { key: 2, count: 1 }], options, onMoved: () => {}, onStale: () => {} }))
+    expect(q('[data-card="1"] [data-testid="board-card-people"]')).toBeNull()
+    expect(q('[data-card="2"] [data-testid="board-card-people"]')).not.toBeNull()
+  })
 })
 
 describe('list counts', () => {

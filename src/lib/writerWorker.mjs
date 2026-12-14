@@ -76,6 +76,11 @@ const open = () => {
   db = new Database(file, {})
   client = new Sqlite3Client(file, {}, db, 'number')
   db.exec(`PRAGMA busy_timeout = ${Math.floor(busyTimeoutMs)}`)
+  // Tuning only, never safety (journal_mode, synchronous and foreign_keys are checked by settings()).
+  // Per connection, so they are set here and are set again whenever the connection is replaced.
+  db.exec('PRAGMA cache_size = -16384') // a 16 MiB page cache for the writer (the default is about 2 MiB)
+  db.exec('PRAGMA temp_store = MEMORY') // sorts and indexes built inside a transaction stay off the disk
+  db.exec('PRAGMA wal_autocheckpoint = 2000') // checkpoint at about 8 MiB of WAL: fewer, larger checkpoints (default 1000 pages)
 }
 
 const settings = async () => {

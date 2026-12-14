@@ -1,6 +1,6 @@
 /**
  * Wave 2F checks:
- * - Electron BrowserWindow minWidth lowered from 1024 to 768 without adding window-bounds persistence
+ * - Electron BrowserWindow minWidth lowered from 1024 to 768 (window bounds are remembered later, display-clamped)
  * - Fluid 768px minimum width and narrow table/settings overflow containment in styles.css
  * - App-wide Mantine and plain table cell vertical padding driven by --gg-row-h (data-density)
  * - docs/decisions.md and docs/areas/ux-ui.md updated to reflect the 768px window minimum
@@ -13,17 +13,30 @@ import { describe, expect, it } from 'vitest'
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
 
 describe('Wave 2F: Half-screen snapping (768px) & app-wide table density', () => {
-  it('sets Electron BrowserWindow minWidth to 768 while keeping default dimensions and no bounds persistence', () => {
+  it('keeps the 768px minimum width and the 1280x800 default, and remembers the window only through the clamped helpers', () => {
     const main = read('electron/main.ts')
     const start = main.indexOf('function prepareWindow(')
     expect(start).toBeGreaterThan(-1)
-    const block = main.slice(start, start + 1200)
+    const block = main.slice(start, start + 1400)
 
-    expect(block).toContain('width: 1280,')
-    expect(block).toContain('height: 800,')
-    expect(block).toContain('minWidth: 768,')
+    // The size comes from the saved place, checked against the displays (src/desktop/windowBounds.ts).
+    expect(block).toContain('placeWindow(')
+    expect(block).toContain('minWidth: MIN_WIDTH,')
+    expect(block).toContain('minHeight: MIN_HEIGHT,')
     expect(block).not.toContain('minWidth: 1024')
-    expect(block).not.toMatch(/\b(?:getBounds|setBounds)\b/)
+    expect(main).toContain('win.getNormalBounds()')
+    // maximize() shows a hidden window: it happens in reveal(), before win.show(), never while the window is still hidden.
+    const revealAt = main.indexOf('const reveal = () => {', start)
+    expect(revealAt).toBeGreaterThan(-1)
+    expect(main.slice(start, revealAt)).not.toContain('.maximize()')
+    const reveal = main.slice(revealAt, main.indexOf("win.once('ready-to-show'", revealAt))
+    expect(reveal).toContain('if (placement.maximized) win.maximize()')
+    expect(reveal.indexOf('win.maximize()')).toBeLessThan(reveal.indexOf('win.show()'))
+    const bounds = read('src/desktop/windowBounds.ts')
+    expect(bounds).toContain('export const DEFAULT_WIDTH = 1280')
+    expect(bounds).toContain('export const DEFAULT_HEIGHT = 800')
+    expect(bounds).toContain('export const MIN_WIDTH = 768')
+    expect(bounds).toContain('export const MIN_HEIGHT = 600')
   })
 
   it('lowers styles.css root min-width to 768px and preserves narrow drawer, settings, and task-page breakpoints', () => {

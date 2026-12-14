@@ -1,6 +1,7 @@
 import { Document, NodeIO, WebIO } from '@gltf-transform/core'
 import { describe, expect, it } from 'vitest'
 
+import { companionDependentAnalyzers } from '@/analysis'
 import { gltfAnalyzer, MAX_DATA_URI_BYTES, type GltfFileAccess, type GltfFileDoc } from '@/analysis/gltf'
 
 // Fixtures are built in code with glTF-Transform's Document API; no real assets.
@@ -48,6 +49,14 @@ const io = new NodeIO()
 const glb = (doc: Document) => io.writeBinary(doc)
 
 describe('gltfAnalyzer.accepts', () => {
+  it('re-analyzes a model when the Godot .import file beside it changes', () => {
+    expect(gltfAnalyzer.companionExts).toEqual(['import'])
+    expect(companionDependentAnalyzers('import').map((t) => t.analyzer)).toContain('gltf')
+    expect(companionDependentAnalyzers('.IMPORT')).toContainEqual({ analyzer: 'gltf', exts: ['glb', 'gltf'] })
+    // Only the file that holds the clip names counts: a glTF does not depend on its .bin or texture.
+    expect(companionDependentAnalyzers('bin').map((t) => t.analyzer)).not.toContain('gltf')
+  })
+
   it('takes glb and gltf only, in any case', () => {
     expect(gltfAnalyzer.accepts({ id: 1, ext: 'glb' })).toBe(true)
     expect(gltfAnalyzer.accepts({ id: 1, ext: 'GLTF' })).toBe(true)
@@ -394,6 +403,31 @@ describe('gltfAnalyzer.analyze: malformed input throws a normal Error', () => {
         expect(e).toBeInstanceOf(Error)
       }
     }
+  })
+
+  it('analyzes EXT_meshopt_compression GLBs with fallback buffers and blocks oversized decoded buffers', async () => {
+    const base = await good()
+    const { json, bin } = splitGlb(base)
+    const bvs = json.bufferViews as Record<string, unknown>[]
+    const buffers = json.buffers as Record<string, unknown>[]
+    buffers.push({ byteLength: 256, extensions: { EXT_meshopt_compression: { fallback: true } } })
+    bvs[0] = {
+      ...bvs[0],
+      buffer: 1,
+      extensions: { EXT_meshopt_compression: { buffer: 0, byteOffset: 0, byteLength: bvs[0]!.byteLength, byteStride: 12, count: 8, mode: 'ATTRIBUTES' } },
+    }
+    json.extensionsUsed = ['EXT_meshopt_compression']
+    const okResult = await glbFile(joinGlb(json, bin))
+    expect(okResult.metadata.meshopt).toBe(true)
+    expect(okResult.metadata.vertices).toBe(8)
+    expect(okResult.metadata.triangles).toBe(6)
+
+    // Oversized decoded size (> 256 MiB) must fail cleanly.
+    bvs[0] = {
+      ...bvs[0],
+      extensions: { EXT_meshopt_compression: { buffer: 0, byteOffset: 0, byteLength: 16, byteStride: 16, count: 20_000_000, mode: 'ATTRIBUTES' } },
+    }
+    await expect(glbFile(joinGlb(json, bin))).rejects.toThrow(/256 MiB cap/)
   })
 })
 

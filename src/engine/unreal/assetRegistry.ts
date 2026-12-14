@@ -27,7 +27,10 @@ export interface UnrealAssetSpecs {
   width?: number
   height?: number
   depth?: number
-  compression?: string
+  /** UE `Format` tag: the stored GPU pixel format (`PF_DXT1`, `PF_FloatRGBA`, ...). */
+  pixelFormat?: string
+  /** UE `CompressionSettings` tag: the author's compression choice (`TC_Default`, `TC_Normalmap`, ...), not a pixel format. */
+  compressionSettings?: string
   lodGroup?: string
   srgb?: boolean
   hasAlpha?: boolean
@@ -244,10 +247,14 @@ function tryParseAt(bytes: Uint8Array, startOffset: number): ParsedAssetRegistry
           }
           break
         }
-        case 'CompressionSettings':
+        case 'CompressionSettings': {
+          const c = cleanStr(val, 128)
+          if (c && specs.compressionSettings === undefined) specs.compressionSettings = c
+          break
+        }
         case 'Format': {
           const c = cleanStr(val, 128)
-          if (c && specs.compression === undefined) specs.compression = c
+          if (c && specs.pixelFormat === undefined) specs.pixelFormat = c
           break
         }
         case 'LODGroup': {

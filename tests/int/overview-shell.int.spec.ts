@@ -237,7 +237,7 @@ describe('Global Shell & ProjectSelector', () => {
     // Single project links to Settings > Local projects while keeping exact text.
     const current = byId('project-current') as HTMLAnchorElement
     expect(current.tagName).toBe('A')
-    expect(current.getAttribute('href')).toBe('/settings#h-proj')
+    expect(current.getAttribute('href')).toBe('/settings#h-projects')
     expect(current.textContent).toBe('Project: My project')
 
     // Theme toggle cycles Light -> Dark -> System -> Light.

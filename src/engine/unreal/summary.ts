@@ -37,6 +37,7 @@ export const SUPPORTED_UE5_MAX = 1018
 const UE4_ADDED_SEARCHABLE_NAMES = 510
 const UE4_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID = 516
 const UE4_ADDED_SOFT_OBJECT_PATH_FNAME = 518 // SoftPackageReferences stored as FName[] (8 B each)
+const UE4_ADDED_PACKAGE_OWNER = 518 // summary gains PersistentGuid (and OwnerPersistentGuid until 520) after Guid
 const UE4_NON_OUTER_PACKAGE_IMPORT = 520
 const UE5_OPTIONAL_RESOURCES = 1003 // import bImportOptional; export bGeneratePublicHash
 const UE5_REMOVE_OBJECT_EXPORT_PACKAGE_GUID = 1005
@@ -318,7 +319,7 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
 
   // Best-effort read of AssetRegistryDataOffset immediately after ThumbnailTableOffset. Minimal/older
   // test fixtures that stop after ThumbnailTableOffset cleanly yield null without failing parsing.
-  const assetRegistryDataOffset = tryReadAssetRegistryOffset(bytes, postThumbPos, ue5)
+  const assetRegistryDataOffset = tryReadAssetRegistryOffset(bytes, postThumbPos, ue4, ue5, filterEditorOnly)
 
   // Tables must lie after the summary and inside the declared header.
   const summaryEnd = r.pos
@@ -578,11 +579,21 @@ export function readUassetSummary(input: Uint8Array): UassetSummary {
   }
 }
 
-function tryReadAssetRegistryOffset(bytes: Uint8Array, startPos: number, ue5: number): number | null {
+/**
+ * Reads AssetRegistryDataOffset from the summary fields that follow ThumbnailTableOffset (layout per UAssetAPI, MIT):
+ * Guid or SavedHash, [PersistentGuid when editor data is kept and UE4 >= 518, plus OwnerPersistentGuid below 520],
+ * Generations[], SavedByEngineVersion, CompatibleWithEngineVersion, CompressionFlags, CompressedChunks,
+ * PackageSource, AdditionalPackagesToCook, AssetRegistryDataOffset. Null when any of it is unreadable.
+ */
+function tryReadAssetRegistryOffset(bytes: Uint8Array, startPos: number, ue4: number, ue5: number, filterEditorOnly: boolean): number | null {
   try {
     const r = new Reader(bytes)
     r.seek(startPos)
     r.skip(ue5 >= UE5_PACKAGE_SAVED_HASH ? 20 : 16) // SavedHash (20 B) or Guid (16 B)
+    if (!filterEditorOnly && ue4 >= UE4_ADDED_PACKAGE_OWNER) {
+      r.skip(16) // PersistentGuid, written only when editor-only data is kept
+      if (ue4 < UE4_NON_OUTER_PACKAGE_IMPORT) r.skip(16) // OwnerPersistentGuid, dropped again at 520
+    }
     const genCount = r.i32()
     if (genCount < 0 || genCount > 64) return null
     r.skip(genCount * 8) // ExportCount (i32) + NameCount (i32)
@@ -602,7 +613,6 @@ function tryReadAssetRegistryOffset(bytes: Uint8Array, startPos: number, ue5: nu
     const additionalCount = r.i32()
     if (additionalCount < 0 || additionalCount > 1024) return null
     for (let i = 0; i < additionalCount; i++) r.fstring()
-    if (ue5 >= UE5_METADATA_SERIALIZATION_OFFSET && r.remaining() < 4) return null
     const arOffset = r.i32()
     return arOffset > startPos && arOffset <= MAX_DECLARED_HEADER_BYTES ? arOffset : null
   } catch {

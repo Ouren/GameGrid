@@ -15,7 +15,12 @@ import {
 import Link from 'next/link'
 import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 
-import { AnnotationOverlay, type AnnotationTool } from '@/components/preview/AnnotationOverlay'
+import {
+  AnnotationOverlay,
+  mediaPinMatches,
+  type AnnotationTool,
+  type MediaPin,
+} from '@/components/preview/AnnotationOverlay'
 import {
   cameraPoseClose,
   formatTimecode,
@@ -45,6 +50,28 @@ const COLORS = [
 
 const is3DPreviewKind = (kind?: string) =>
   kind === 'model' || kind === 'godot-material' || kind === 'godot-scene' || kind === 'godot-shader' || kind === 'quake-map'
+
+/** Two-column screening layout only when the player itself is wide enough; stacks below 960px (768px half-screen). */
+const LAYOUT_CSS = `
+.gg-review-split-host { container: gg-review-split / inline-size; min-width: 0; }
+.gg-review-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
+.gg-review-split > * { min-width: 0; }
+@container gg-review-split (min-width: 960px) {
+  .gg-review-split { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
+}
+`
+
+/** Live playback position of the media inside the stage: video/audio time and/or the viewer's frame index. */
+const readLiveMediaPin = (root: HTMLElement | null): MediaPin => {
+  if (!root) return {}
+  const media = root.querySelector('video, audio') as HTMLMediaElement | null
+  const timeS = media && Number.isFinite(media.currentTime) ? Number(media.currentTime.toFixed(3)) : undefined
+  const frameAttr = root.querySelector('[data-frame]')?.getAttribute('data-frame')
+  const frame = frameAttr !== null && frameAttr !== undefined && /^\d+$/.test(frameAttr) ? Number(frameAttr) : undefined
+  return { ...(timeS !== undefined ? { timeS } : {}), ...(frame !== undefined ? { frame } : {}) }
+}
+
+const MEDIA_POSITION_EVENTS = ['timeupdate', 'seeked', 'seeking', 'play', 'pause', 'loadeddata', 'durationchange'] as const
 
 const isEditableTarget = (el: EventTarget | null): boolean => {
   if (!el || !(el instanceof HTMLElement)) return false
@@ -140,23 +167,13 @@ export function ReviewQueuePlayer({
     })
   }, [item])
 
-  const readLiveMediaPin = (): { timeS?: number; frame?: number } => {
-    const root = stageRef.current
-    if (!root) return {}
-    const media = root.querySelector('video, audio') as HTMLMediaElement | null
-    const timeS = media && Number.isFinite(media.currentTime) ? Number(media.currentTime.toFixed(3)) : undefined
-    const frameAttr = root.querySelector('[data-frame]')?.getAttribute('data-frame')
-    const frame = frameAttr !== null && frameAttr !== undefined && /^\d+$/.test(frameAttr) ? Number(frameAttr) : undefined
-    return { ...(timeS !== undefined ? { timeS } : {}), ...(frame !== undefined ? { frame } : {}) }
-  }
-
   const startDrawing = () => {
     if (!drawing) {
       setActiveNote(null)
       if (is3DPreviewKind(activeFile?.source?.kind) && liveCameraRef.current) {
         setDraftCamera3d(liveCameraRef.current)
       }
-      const pin = readLiveMediaPin()
+      const pin = readLiveMediaPin(stageRef.current)
       if (pin.timeS !== undefined) setDraftTimeS(pin.timeS)
       if (pin.frame !== undefined) setDraftFrame(pin.frame)
     }
@@ -168,7 +185,7 @@ export function ReviewQueuePlayer({
     if (is3DPreviewKind(activeFile?.source?.kind) && liveCameraRef.current) {
       setDraftCamera3d(liveCameraRef.current)
     }
-    const pin = readLiveMediaPin()
+    const pin = readLiveMediaPin(stageRef.current)
     if (pin.timeS !== undefined) setDraftTimeS(pin.timeS)
     if (pin.frame !== undefined) setDraftFrame(pin.frame)
   }
@@ -218,6 +235,9 @@ export function ReviewQueuePlayer({
       sync.play.publish(PLAYER_SYNC_ID, { playing: false, time: ann.timeS })
       const media = stageRef.current?.querySelector('video, audio') as HTMLMediaElement | null
       if (media) media.currentTime = ann.timeS
+    } else if (ann.frame !== undefined && activeFile?.source?.kind === 'sprite') {
+      // Sprite viewers take the frame index as the shared play time.
+      sync.play.publish(PLAYER_SYNC_ID, { playing: false, time: ann.frame })
     }
   }
 
@@ -300,9 +320,33 @@ export function ReviewQueuePlayer({
   const shownStrokes = activeNote ? (activeNote.ann.strokes ?? []) : draftStrokes
   const targetPose = activeNote ? activeNote.ann.camera3d : draftCamera3d
   const is3D = is3DPreviewKind(activeFile?.source?.kind)
-  const overlayVisible =
-    drawing ||
-    (shownStrokes.length > 0 && (!is3D || !targetPose || !liveCamera || cameraPoseClose(liveCamera, targetPose, 0.04)))
+
+  // Video / sprite marks belong to the pinned time or frame: show them only on or near it.
+  const pinTimeS = activeNote ? activeNote.ann.timeS : draftTimeS
+  const pinFrame = activeNote ? activeNote.ann.frame : draftFrame
+  const [pinInRange, setPinInRange] = useState(true)
+  const stageItemId = item?.versionId ?? null
+  const stageFileId = activeFile?.id ?? null
+  useEffect(() => {
+    const root = stageRef.current
+    const pin: MediaPin = { timeS: pinTimeS, frame: pinFrame }
+    const refresh = () => setPinInRange(mediaPinMatches(pin, readLiveMediaPin(root)))
+    refresh()
+    if (!root || (pinTimeS === undefined && pinFrame === undefined)) return
+    for (const name of MEDIA_POSITION_EVENTS) root.addEventListener(name, refresh, true)
+    // Sprite/video viewers publish their frame index as `data-frame`; viewers also mount lazily.
+    const observer = new MutationObserver(refresh)
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-frame'] })
+    return () => {
+      for (const name of MEDIA_POSITION_EVENTS) root.removeEventListener(name, refresh, true)
+      observer.disconnect()
+    }
+  }, [pinTimeS, pinFrame, stageItemId, stageFileId])
+
+  const spatialOk = is3D
+    ? !targetPose || !liveCamera || cameraPoseClose(liveCamera, targetPose, 0.04)
+    : pinInRange
+  const overlayVisible = drawing || (shownStrokes.length > 0 && spatialOk)
 
   if (queueIds.length === 0 || !item) {
     return (
@@ -381,204 +425,200 @@ export function ReviewQueuePlayer({
         </Group>
       </Group>
 
-      {/* Main screening stage + triage/notes side panel */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) minmax(300px, 380px)',
-          gap: 12,
-          alignItems: 'start',
-        }}
-      >
-        <Paper withBorder radius="md" p="sm">
-          <Stack gap="xs">
-            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-              <Group gap="xs" wrap="wrap" align="center">
-                <Text fw={700} data-testid="review-item-title">
-                  {item.assetName} v{item.versionNumber}
-                </Text>
-                <ReviewBadge status={item.reviewStatus} testId="review-item-badge" />
-                <Link className="gg-link" href={`/versions/${item.versionId}`} style={{ fontSize: 12 }}>
-                  Open version page
-                </Link>
+      {/* Main screening stage + triage/notes side panel: two columns only when the player is >= 960px wide. */}
+      <style>{LAYOUT_CSS}</style>
+      <div className="gg-review-split-host">
+      <div className="gg-review-split" data-testid="review-queue-layout">
+          <Paper withBorder radius="md" p="sm" style={{ minWidth: 0 }}>
+            <Stack gap="xs">
+              <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                <Group gap="xs" wrap="wrap" align="center">
+                  <Text fw={700} data-testid="review-item-title">
+                    {item.assetName} v{item.versionNumber}
+                  </Text>
+                  <ReviewBadge status={item.reviewStatus} testId="review-item-badge" />
+                  <Link className="gg-link" href={`/versions/${item.versionId}`} style={{ fontSize: 12 }}>
+                    Open version page
+                  </Link>
+                </Group>
               </Group>
-            </Group>
 
-            {/* Draw-over & spatial pin toolbar */}
-            <Group gap="xs" wrap="wrap" align="center">
-              <Button
-                type="button"
-                size="compact-sm"
-                variant={drawing ? 'filled' : 'default'}
-                color={drawing ? 'orange' : undefined}
-                onClick={startDrawing}
-                data-testid="review-draw-toggle"
-              >
-                {drawing ? 'Done drawing' : 'Draw over'}
-              </Button>
-              {drawing ? (
-                <>
-                  <SegmentedControl
-                    size="xs"
-                    value={tool}
-                    onChange={(v) => setTool(v as AnnotationTool)}
-                    data={[
-                      { value: 'freehand', label: 'Pen' },
-                      { value: 'arrow', label: 'Arrow' },
-                      { value: 'rect', label: 'Rect' },
-                      { value: 'ellipse', label: 'Circle' },
-                    ]}
-                    data-testid="review-draw-tool"
-                  />
-                  <Group gap={4}>
-                    {COLORS.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        aria-label={`Color ${c.label}`}
-                        onClick={() => setColor(c.hex)}
-                        style={{
-                          width: 18,
-                          height: 18,
-                          borderRadius: '50%',
-                          background: c.hex,
-                          border: color === c.hex ? '2px solid var(--mantine-primary-color-filled)' : '1px solid #888',
-                          cursor: 'pointer',
-                        }}
-                      />
-                    ))}
-                  </Group>
-                </>
-              ) : null}
-              <Button
-                type="button"
-                size="compact-sm"
-                variant="subtle"
-                onClick={capturePinNow}
-                data-testid="review-pin-capture"
-              >
-                Pin {is3D ? '3D pose' : 'frame/time'}
-              </Button>
-              {draftStrokes.length > 0 ? (
+              {/* Draw-over & spatial pin toolbar */}
+              <Group gap="xs" wrap="wrap" align="center">
+                <Button
+                  type="button"
+                  size="compact-sm"
+                  variant={drawing ? 'filled' : 'default'}
+                  color={drawing ? 'orange' : undefined}
+                  onClick={startDrawing}
+                  data-testid="review-draw-toggle"
+                >
+                  {drawing ? 'Done drawing' : 'Draw over'}
+                </Button>
+                {drawing ? (
+                  <>
+                    <SegmentedControl
+                      size="xs"
+                      value={tool}
+                      onChange={(v) => setTool(v as AnnotationTool)}
+                      data={[
+                        { value: 'freehand', label: 'Pen' },
+                        { value: 'arrow', label: 'Arrow' },
+                        { value: 'rect', label: 'Rect' },
+                        { value: 'ellipse', label: 'Circle' },
+                      ]}
+                      data-testid="review-draw-tool"
+                    />
+                    <Group gap={4}>
+                      {COLORS.map((c) => (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          aria-label={`Color ${c.label}`}
+                          onClick={() => setColor(c.hex)}
+                          style={{
+                            width: 18,
+                            height: 18,
+                            borderRadius: '50%',
+                            background: c.hex,
+                            border: color === c.hex ? '2px solid var(--mantine-primary-color-filled)' : '1px solid #888',
+                            cursor: 'pointer',
+                          }}
+                        />
+                      ))}
+                    </Group>
+                  </>
+                ) : null}
                 <Button
                   type="button"
                   size="compact-sm"
                   variant="subtle"
-                  onClick={() => setDraftStrokes((s) => s.slice(0, -1))}
+                  onClick={capturePinNow}
+                  data-testid="review-pin-capture"
                 >
-                  Undo mark
+                  Pin {is3D ? '3D pose' : 'frame/time'}
                 </Button>
-              ) : null}
-              {pendingAnnotation ? (
-                <Button type="button" size="compact-sm" variant="subtle" color="red" onClick={clearDraft}>
-                  Clear pin
-                </Button>
-              ) : null}
-              {activeNote ? (
-                <Button type="button" size="compact-xs" variant="light" onClick={() => setActiveNote(null)}>
-                  Showing note #{activeNote.noteId} (Clear)
-                </Button>
-              ) : null}
-              {pendingAnnotation ? (
-                <Badge size="xs" variant="light" color="blue">
-                  {[
-                    pendingAnnotation.timeS !== undefined
-                      ? `@ ${formatTimecode(pendingAnnotation.timeS, pendingAnnotation.frame)}`
-                      : null,
-                    pendingAnnotation.camera3d ? '3D pose captured' : null,
-                    pendingAnnotation.strokes?.length ? `${pendingAnnotation.strokes.length} marks` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Badge>
-              ) : null}
-            </Group>
-
-            <div ref={stageRef}>
-              <VersionPreview
-                key={item.versionId}
-                versionId={item.versionId}
-                versionNumber={item.versionNumber}
-                items={item.previewItems}
-                truncatedCount={item.truncatedCount}
-                sync={sync}
-                onActiveFileChange={(nextFile) => {
-                  setActiveFile(nextFile)
-                  setActiveNote(null)
-                }}
-                overlay={
-                  <AnnotationOverlay
-                    strokes={shownStrokes}
-                    drawing={drawing}
-                    visible={overlayVisible}
-                    tool={tool}
-                    color={color}
-                    onStrokeAdd={handleStrokeAdd}
-                  />
-                }
-              />
-            </div>
-          </Stack>
-        </Paper>
-
-        <Paper withBorder radius="md" p="sm">
-          <Stack gap="sm">
-            <Stack gap="xs">
-              <Text fw={600} size="sm">
-                Triage
-              </Text>
-              <Group gap="xs" wrap="wrap">
-                <Button
-                  size="sm"
-                  color="green"
-                  variant={item.reviewStatus === 'approved' ? 'filled' : 'light'}
-                  loading={triagePending}
-                  onClick={() => triage('approved')}
-                  data-testid="review-action-approve"
-                >
-                  <span aria-hidden="true">{REVIEW_UI.approved.glyph}</span>&nbsp;Approve (A)
-                </Button>
-                <Button
-                  size="sm"
-                  color="orange"
-                  variant={item.reviewStatus === 'needs-changes' ? 'filled' : 'light'}
-                  loading={triagePending}
-                  onClick={() => triage('needs-changes')}
-                  data-testid="review-action-needs-changes"
-                >
-                  <span aria-hidden="true">{REVIEW_UI['needs-changes'].glyph}</span>&nbsp;Needs changes (N)
-                </Button>
-                <Button size="sm" variant="default" onClick={focusComposer} data-testid="review-action-comment">
-                  Note (C)
-                </Button>
+                {draftStrokes.length > 0 ? (
+                  <Button
+                    type="button"
+                    size="compact-sm"
+                    variant="subtle"
+                    onClick={() => setDraftStrokes((s) => s.slice(0, -1))}
+                  >
+                    Undo mark
+                  </Button>
+                ) : null}
+                {pendingAnnotation ? (
+                  <Button type="button" size="compact-sm" variant="subtle" color="red" onClick={clearDraft}>
+                    Clear pin
+                  </Button>
+                ) : null}
+                {activeNote ? (
+                  <Button type="button" size="compact-xs" variant="light" onClick={() => setActiveNote(null)}>
+                    Showing note #{activeNote.noteId} (Clear)
+                  </Button>
+                ) : null}
+                {pendingAnnotation ? (
+                  <Badge size="xs" variant="light" color="blue">
+                    {[
+                      pendingAnnotation.timeS !== undefined
+                        ? `@ ${formatTimecode(pendingAnnotation.timeS, pendingAnnotation.frame)}`
+                        : null,
+                      pendingAnnotation.camera3d ? '3D pose captured' : null,
+                      pendingAnnotation.strokes?.length ? `${pendingAnnotation.strokes.length} marks` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Badge>
+                ) : null}
               </Group>
-              <Checkbox
-                size="xs"
-                label="Create task when marking Needs changes"
-                checked={createTask}
-                onChange={(e) => setCreateTask(e.currentTarget.checked)}
-              />
-              {msg ? (
-                <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid="review-triage-msg">
-                  {msg.text}
-                </Alert>
-              ) : null}
-            </Stack>
 
-            <NoteThread
-              key={item.versionId}
-              targetType="versions"
-              targetId={item.versionId}
-              notes={item.notes}
-              me={item.me}
-              onSelectAnnotation={handleSelectAnnotation}
-              activeAnnotationNoteId={activeNote?.noteId ?? null}
-              pendingAnnotation={pendingAnnotation}
-              onClearPendingAnnotation={clearDraft}
-              composerRef={composerRef}
-            />
-          </Stack>
-        </Paper>
+              <div ref={stageRef}>
+                <VersionPreview
+                  key={item.versionId}
+                  versionId={item.versionId}
+                  versionNumber={item.versionNumber}
+                  items={item.previewItems}
+                  truncatedCount={item.truncatedCount}
+                  sync={sync}
+                  onActiveFileChange={(nextFile) => {
+                    setActiveFile(nextFile)
+                    setActiveNote(null)
+                  }}
+                  overlay={
+                    <AnnotationOverlay
+                      strokes={shownStrokes}
+                      drawing={drawing}
+                      visible={overlayVisible}
+                      tool={tool}
+                      color={color}
+                      onStrokeAdd={handleStrokeAdd}
+                    />
+                  }
+                />
+              </div>
+            </Stack>
+          </Paper>
+
+          <Paper withBorder radius="md" p="sm" style={{ minWidth: 0 }}>
+            <Stack gap="sm">
+              <Stack gap="xs">
+                <Text fw={600} size="sm">
+                  Triage
+                </Text>
+                <Group gap="xs" wrap="wrap">
+                  <Button
+                    size="sm"
+                    color="green"
+                    variant={item.reviewStatus === 'approved' ? 'filled' : 'light'}
+                    loading={triagePending}
+                    onClick={() => triage('approved')}
+                    data-testid="review-action-approve"
+                  >
+                    <span aria-hidden="true">{REVIEW_UI.approved.glyph}</span>&nbsp;Approve (A)
+                  </Button>
+                  <Button
+                    size="sm"
+                    color="orange"
+                    variant={item.reviewStatus === 'needs-changes' ? 'filled' : 'light'}
+                    loading={triagePending}
+                    onClick={() => triage('needs-changes')}
+                    data-testid="review-action-needs-changes"
+                  >
+                    <span aria-hidden="true">{REVIEW_UI['needs-changes'].glyph}</span>&nbsp;Needs changes (N)
+                  </Button>
+                  <Button size="sm" variant="default" onClick={focusComposer} data-testid="review-action-comment">
+                    Note (C)
+                  </Button>
+                </Group>
+                <Checkbox
+                  size="xs"
+                  label="Create task when marking Needs changes"
+                  checked={createTask}
+                  onChange={(e) => setCreateTask(e.currentTarget.checked)}
+                />
+                {msg ? (
+                  <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid="review-triage-msg">
+                    {msg.text}
+                  </Alert>
+                ) : null}
+              </Stack>
+
+              <NoteThread
+                key={item.versionId}
+                targetType="versions"
+                targetId={item.versionId}
+                notes={item.notes}
+                me={item.me}
+                onSelectAnnotation={handleSelectAnnotation}
+                activeAnnotationNoteId={activeNote?.noteId ?? null}
+                pendingAnnotation={pendingAnnotation}
+                onClearPendingAnnotation={clearDraft}
+                composerRef={composerRef}
+              />
+            </Stack>
+          </Paper>
+      </div>
       </div>
     </Stack>
   )

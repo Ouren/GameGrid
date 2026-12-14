@@ -68,17 +68,47 @@ export function AudioFactsList({ source, changed }: { source: AudioSource; chang
   )
 }
 
-/** The analyzer's peaks as bars, the played part and the loop region marked. Decoration only. */
-function Waveform({ peaks, progress, loop }: { peaks: number[]; progress: number; loop?: { from: number; to: number } }) {
+const AUDIO_RATES = [0.5, 1, 1.5, 2] as const
+
+/** The analyzer's peaks as bars, the played part and the loop region marked. Click to seek when duration is known. */
+function Waveform({
+  peaks,
+  progress,
+  loop,
+  onSeek,
+}: {
+  peaks: number[]
+  progress: number
+  loop?: { from: number; to: number }
+  onSeek?: (fraction: number) => void
+}) {
   const n = peaks.length
   return (
-    <svg aria-hidden="true" data-testid="audio-waveform" viewBox={`0 0 ${n} 64`} preserveAspectRatio="none" style={{ display: 'block', width: '100%', height: 64 }}>
+    <svg
+      aria-hidden="true"
+      data-testid="audio-waveform"
+      viewBox={`0 0 ${n} 64`}
+      preserveAspectRatio="none"
+      onPointerDown={
+        onSeek
+          ? (e) => {
+              if (e.button !== 0) return
+              const rect = e.currentTarget.getBoundingClientRect()
+              if (rect.width <= 0) return
+              const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+              onSeek(frac)
+            }
+          : undefined
+      }
+      style={{ display: 'block', width: '100%', height: 64, cursor: onSeek ? 'pointer' : undefined }}
+    >
       {loop ? <rect x={loop.from * n} y={0} width={(loop.to - loop.from) * n} height={64} fill="currentColor" opacity={0.1} /> : null}
       {peaks.map((p, i) => {
         const h = Math.max(1, (p / 255) * 30)
         const played = i / n < progress
         return <rect key={i} x={i + 0.1} y={32 - h} width={0.8} height={h * 2} fill={played ? 'var(--mantine-primary-color-filled, #3b6fd6)' : 'currentColor'} opacity={played ? 1 : 0.45} />
       })}
+      <line x1={progress * n} y1={0} x2={progress * n} y2={64} stroke="var(--mantine-primary-color-filled, #3b6fd6)" strokeWidth={0.8} opacity={0.85} />
     </svg>
   )
 }
@@ -113,13 +143,17 @@ export function AudioPlayer({
   const [loopRegion, setLoopRegion] = useState(false)
   const [sound, setSound] = useState(true)
   const [volume, setVolume] = useState(volumePref.saved)
+  const [playbackRate, setPlaybackRate] = useState(1)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(source.durationS ?? 0)
 
-  // The element's volume is set before anything can play, and follows the slider.
+  // The element's volume and speed are set before anything can play, and follow the controls.
   useEffect(() => {
     if (ref.current) ref.current.volume = volume
   }, [volume, failed])
+  useEffect(() => {
+    if (ref.current) ref.current.playbackRate = playbackRate
+  }, [playbackRate, failed])
   useEffect(() => {
     if (ref.current) ref.current.muted = !sound || !audible
   }, [sound, audible, failed])
@@ -209,7 +243,7 @@ export function AudioPlayer({
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== ' ') return
     const t = e.target as HTMLElement
-    if (t.tagName === 'BUTTON' || (t instanceof HTMLInputElement && t.type === 'checkbox')) return
+    if (t.tagName === 'BUTTON' || t.tagName === 'SELECT' || (t instanceof HTMLInputElement && t.type === 'checkbox')) return
     if (t.closest('[role="dialog"]')) return
     e.preventDefault()
     toggle()
@@ -251,7 +285,14 @@ export function AudioPlayer({
         onSeeked={(e) => setTime(e.currentTarget.currentTime)}
         onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
       />
-      {source.peaks ? <Waveform peaks={source.peaks} progress={progress} loop={loopMark} /> : null}
+      {source.peaks ? (
+        <Waveform
+          peaks={source.peaks}
+          progress={progress}
+          loop={loopMark}
+          onSeek={duration > 0 ? (frac) => seek(frac * duration) : undefined}
+        />
+      ) : null}
       <input
         type="range"
         min={0}
@@ -299,6 +340,21 @@ export function AudioPlayer({
         <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           Volume
           <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => changeVolume(Number(e.target.value))} aria-valuetext={`${Math.round(volume * 100)}%`} data-testid="audio-volume" />
+        </label>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          Speed
+          <select
+            value={playbackRate}
+            onChange={(e) => setPlaybackRate(Number(e.target.value))}
+            aria-label="Playback speed"
+            data-testid="audio-speed"
+          >
+            {AUDIO_RATES.map((r) => (
+              <option key={r} value={r}>
+                {r}×
+              </option>
+            ))}
+          </select>
         </label>
       </ViewerBar>
       {source.facts?.durationEstimated ? (
