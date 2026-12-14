@@ -4,6 +4,7 @@ import { Button, Menu, Text } from '@mantine/core'
 import Link from 'next/link'
 import React, { useEffect, useRef, useState } from 'react'
 
+import { AssigneePeople } from './AssigneePeople'
 import { moveTask } from './taskApi'
 import type { TaskOptions } from './taskDetailView'
 import { applyMove, boardKeys, countText, loadedText, groupLabel, groupRows, moveBody } from './taskQueryView'
@@ -134,6 +135,11 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                     {row.dueDate ? ` · ${dueText(row.dueDate, row.status)}` : ''}
                     {showProject && row.projectName ? ` · ${row.projectName}` : ''}
                   </Text>
+                  {row.people && row.people.length > 0 && (by !== 'assignee' || row.people.length > 1) ? (
+                    <div style={{ marginTop: 4 }} data-testid="board-card-people">
+                      <AssigneePeople people={row.people} />
+                    </div>
+                  ) : null}
                   {row.sync ? (
                     <div style={{ marginTop: 4 }}>
                       <SyncBadge sync={row.sync} showLocal={false} />

@@ -35,6 +35,7 @@ export interface GltfAnalysisResult {
 export const MAX_FILE_BYTES = 512 * 1024 * 1024
 const MAX_JSON_BYTES = 64 * 1024 * 1024
 export const MAX_DATA_URI_BYTES = 32 * 1024 * 1024
+export const MAX_MESHOPT_DECODED_BYTES = 256 * 1024 * 1024
 const MAX_NAMES = 100
 const MAX_NAME_LENGTH = 200
 export const HIGH_POLY_TRIANGLES = 100_000
@@ -202,7 +203,9 @@ export const gltfAnalyzer = {
       if (!isObj(b)) fail(`buffers[${i}] is not an object`)
       const byteLength = count(b.byteLength)
       if (byteLength === 0) fail(`buffers[${i}].byteLength is missing or invalid`)
-      let data: Uint8Array
+      const meshoptFallback =
+        isObj(b.extensions) && isObj(b.extensions.EXT_meshopt_compression) && b.extensions.EXT_meshopt_compression.fallback === true
+      let data: Uint8Array | null = null
       if (typeof b.uri === 'string') {
         if (b.uri.startsWith('data:')) {
           take(dataUriBytes(b.uri))
@@ -215,12 +218,14 @@ export const gltfAnalyzer = {
           data = await access.readBytes(doc.id, Math.min(MAX_FILE_BYTES, Math.max(budget, 0)))
           take(data.byteLength)
         }
+      } else if (meshoptFallback) {
+        if (byteLength > MAX_MESHOPT_DECODED_BYTES) fail('EXT_meshopt_compression fallback buffer exceeds the 256 MiB cap')
       } else if (isGlb && i === 0 && bin) {
         data = bin
       } else {
         fail(`buffers[${i}] has no data`)
       }
-      if (data.byteLength < byteLength) fail(`buffers[${i}] is truncated (${data.byteLength} of ${byteLength} bytes)`)
+      if (data && data.byteLength < byteLength) fail(`buffers[${i}] is truncated (${data.byteLength} of ${byteLength} bytes)`)
       bufferData.push(data)
     }
 
@@ -241,6 +246,25 @@ export const gltfAnalyzer = {
 
     const accessors = arr(json.accessors)
     const bufferViews = arr(json.bufferViews)
+    let usesMeshopt = arr(json.extensionsUsed).includes('EXT_meshopt_compression')
+    let meshoptDecodedBytes = 0
+    for (let i = 0; i < bufferViews.length; i++) {
+      const bv = bufferViews[i]
+      if (!isObj(bv) || !isObj(bv.extensions) || !isObj(bv.extensions.EXT_meshopt_compression)) continue
+      usesMeshopt = true
+      const ext = bv.extensions.EXT_meshopt_compression
+      const elemCount = ext.count
+      const byteStride = ext.byteStride
+      if (typeof elemCount !== 'number' || !Number.isInteger(elemCount) || elemCount < 0) fail(`bufferViews[${i}] has invalid EXT_meshopt_compression.count`)
+      if (typeof byteStride !== 'number' || !Number.isInteger(byteStride) || (elemCount > 0 && byteStride <= 0) || byteStride < 0) {
+        fail(`bufferViews[${i}] has invalid EXT_meshopt_compression.byteStride`)
+      }
+      const decoded = elemCount * byteStride
+      if (!Number.isSafeInteger(decoded) || meshoptDecodedBytes + decoded > MAX_MESHOPT_DECODED_BYTES) {
+        fail('EXT_meshopt_compression decoded size exceeds the 256 MiB cap')
+      }
+      meshoptDecodedBytes += decoded
+    }
 
     const accessorCount = (idx: unknown): number => {
       if (!isIndex(idx)) return 0
@@ -339,6 +363,7 @@ export const gltfAnalyzer = {
       bounds: bMin && bMax ? { min: bMin, max: bMax } : null,
     }
     if (missingImages.length) metadata.missingImages = missingImages
+    if (usesMeshopt) metadata.meshopt = true
     const rig = rigIndex(json)
     if (rig) {
       // Godot's names for the clips, from the .import file beside the model (best effort: a missing or odd file says nothing).

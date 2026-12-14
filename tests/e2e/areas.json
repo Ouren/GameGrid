@@ -84,7 +84,7 @@
     { "paths": ["electron/openable.ts"], "specs": ["browse-extras"], "why": "which files may be opened" },
     { "paths": ["electron/githubWriting.ts", "electron/writeWindows.ts", "electron/confirm-preload.ts", "electron/confirm", "electron/confirm/**"], "specs": ["github-write", "github-hybrid"], "why": "main's GitHub write path: real input in the app window, the confirmation and grant windows, and their page" },
     { "paths": ["electron/origin.ts"], "specs": ["browse-extras", "github-signin", "github-write", "github-hybrid", "tasks-github", "top5", "v1-complete"], "why": "which pages the main process trusts, and navigation" },
-    { "paths": ["src/storage/appLog.ts"], "specs": ["top5"], "why": "the log view" },
+    { "paths": ["src/storage/appLog.ts", "src/storage/logRotate.ts"], "specs": ["top5"], "why": "the log view and server.log rotation" },
     { "paths": ["src/storage/appNotices.ts"], "specs": ["third-party-notices"], "why": "reads the notices file" },
     { "paths": ["src/storage/gitFs.ts"], "specs": ["git", "git-root"],"why": "how git repositories are read" },
     { "paths": ["src/analysis/index.ts", "src/analysis/runner.ts", "src/analysis/types.ts"], "suites": ["files", "viewer", "smoke"], "why": "the analysis pipeline: every spec waits for it, so a stall shows in any; what it stores shows in the file list, previews and the smoke flows" },

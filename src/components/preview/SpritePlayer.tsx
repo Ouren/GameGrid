@@ -188,6 +188,8 @@ export function SpritePlayer({
   const [stripThumbs, setStripThumbs] = useState<(string | null)[]>([])
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [contextLost, setContextLost] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
 
   const playbackMode: 'loop' | 'once' | 'pingpong' = !loopEnabled
     ? 'once'
@@ -427,7 +429,8 @@ export function SpritePlayer({
         const onContextLost = (e: Event) => {
           if (disposed) return
           e.preventDefault()
-          setError('Preview paused: the graphics context was lost.')
+          setPlaying(false)
+          setContextLost(true)
         }
         canvas.addEventListener('webglcontextlost', onContextLost)
         contextLostCleanup = () => canvas.removeEventListener('webglcontextlost', onContextLost)
@@ -475,7 +478,7 @@ export function SpritePlayer({
       abort.abort()
       destroy()
     }
-  }, [source, activeAnim, onRendered])
+  }, [source, activeAnim, onRendered, reloadKey])
 
   // Apply explicit CSS width/height for zoom so zoomed sprites scroll cleanly without top/left clipping.
   useEffect(() => {
@@ -571,6 +574,26 @@ export function SpritePlayer({
     }
   }
 
+  if (contextLost) {
+    return (
+      <div role="alert" data-testid="sprite-context-lost" style={{ padding: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span>Preview paused: the graphics context was lost.</span>
+        <button
+          type="button"
+          data-testid="sprite-reload-preview"
+          onClick={() => {
+            setContextLost(false)
+            setError(null)
+            setReady(false)
+            setReloadKey((k) => k + 1)
+          }}
+        >
+          Reload preview
+        </button>
+      </div>
+    )
+  }
+
   if (error) return <p role="alert">{error}</p>
 
   const bgStyle: React.CSSProperties =
@@ -615,6 +638,7 @@ export function SpritePlayer({
                 setAnimIdx(nextIdx)
                 setReady(false)
                 setError(null)
+                setContextLost(false)
                 setFrame(0)
                 if (nextAnim) {
                   setFps(nextAnim.fps)

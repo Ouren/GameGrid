@@ -17,6 +17,7 @@ import { mapDaeUri, mapFbxUri, mapGltfUri } from '@/preview/uri'
 import { fitBounds } from '../animationFit'
 import { addLegacyTextureHandler } from '../legacyTextureLoader'
 import { loadObj, loadPly, loadStl, trackLoading } from '../loadSimpleModels'
+import { attachMeshoptIfNeeded } from '../meshoptGuard'
 import { buildGodotPbrMaterial } from './buildGodotMaterial'
 
 export interface BuiltGodotScene {
@@ -180,6 +181,7 @@ async function loadAssetTemplate(asset: GodotSceneModelAsset, signal: AbortSigna
   if (asset.kind === 'ply') return loadPly(data)
 
   const loader = new GLTFLoader(manager)
+  await attachMeshoptIfNeeded(loader, data)
   const gltf = await new Promise<{ scene: THREE.Object3D }>((resolve, reject) => loader.parse(data, '', resolve, reject))
   return gltf.scene
 }
