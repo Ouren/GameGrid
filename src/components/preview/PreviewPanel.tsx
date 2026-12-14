@@ -61,23 +61,38 @@ class PreviewErrorBoundary extends Component<{ children: ReactNode }, { failed: 
   }
 }
 
+/** Textures up to this size (either side) are treated as pixel art and shown with nearest-neighbour scaling. */
+export const PIXEL_ART_MAX_SIDE = 256
+
+/** True for small images, where crisp pixels matter; large textures and photos scale smoothly. */
+export const isPixelArtSize = (naturalWidth: number, naturalHeight: number) =>
+  naturalWidth > 0 && naturalHeight > 0 && naturalWidth <= PIXEL_ART_MAX_SIDE && naturalHeight <= PIXEL_ART_MAX_SIDE
+
 /** The <img> is server-rendered and may finish loading before hydration, so onLoad can be missed: check `complete` too. */
 function ImagePreview({ url, onRendered }: { url: string; onRendered: () => void }) {
   const ref = useRef<HTMLImageElement>(null)
   const [failed, setFailed] = useState(false)
+  const [pixelArt, setPixelArt] = useState(false)
+  const loaded = useCallback(
+    (el: HTMLImageElement) => {
+      setPixelArt(isPixelArtSize(el.naturalWidth, el.naturalHeight))
+      onRendered()
+    },
+    [onRendered],
+  )
   useEffect(() => {
     const el = ref.current
     if (el?.complete) {
-      if (el.naturalWidth > 0) onRendered()
+      if (el.naturalWidth > 0) loaded(el)
       else setFailed(true)
     }
-  }, [onRendered])
+  }, [loaded])
   if (failed) return <p role="alert">This image could not be loaded.</p>
   return (
     <div className="gg-checker" style={{ display: 'flex', justifyContent: 'center', padding: 8 }}>
       {/* Raw bytes route; never an inline SVG. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img ref={ref} src={url} alt="Image preview" style={{ maxWidth: '100%', maxHeight: 'min(72vh, 900px)', minWidth: 192, minHeight: 192, objectFit: 'contain', imageRendering: 'pixelated' }} onLoad={onRendered} onError={() => setFailed(true)} />
+      <img ref={ref} src={url} alt="Image preview" style={{ maxWidth: '100%', maxHeight: 'min(72vh, 900px)', minWidth: 192, minHeight: 192, objectFit: 'contain', imageRendering: pixelArt ? 'pixelated' : 'auto' }} data-pixel-art={pixelArt ? 'true' : 'false'} onLoad={(e) => loaded(e.currentTarget)} onError={() => setFailed(true)} />
     </div>
   )
 }
@@ -121,8 +136,8 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'gm-curve' && <GmCurveViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-sequence' && <GmSequenceViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-room' && <GmRoomViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
+        {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}
       </PreviewErrorBoundary>
-      {source.kind === 'image' && <ImagePreview url={source.url} onRendered={onRendered} />}
       {source.kind === 'none' && <p role="status">{source.reason === 'excluded (code)' ? 'excluded (code)' : `No preview: ${source.reason}`}</p>}
     </div>
   )
