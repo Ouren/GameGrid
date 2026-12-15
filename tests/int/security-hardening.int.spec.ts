@@ -77,6 +77,7 @@ describe('Wave 1A security hardening', () => {
       expect(cspRule).toBeDefined()
       const csp = cspRule!.headers.find((h) => h.key === 'Content-Security-Policy')!.value
       expect(csp).toContain("default-src 'self'")
+      expect(csp).toContain("connect-src 'self' blob: data:")
       expect(csp).toContain("object-src 'none'")
       expect(csp).toContain("frame-ancestors 'none'")
       expect(cspRule!.headers).toContainEqual({ key: 'X-Frame-Options', value: 'DENY' })

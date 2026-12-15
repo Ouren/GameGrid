@@ -208,6 +208,8 @@ function normalizeSubNodeName(name: string): string {
   return name.trim().toLowerCase().replace(/[:.\s]+/g, '_')
 }
 
+const isOverridePlaceholder = (o: THREE.Object3D): boolean => o.userData?.ggSubNodeOverride === true
+
 export function findGodotSubMeshTargets(root: THREE.Object3D, subNodePath: string): THREE.Object3D[] {
   const segs = subNodePath.split('/').filter(Boolean)
   if (segs.length === 0) return [root]
@@ -218,9 +220,10 @@ export function findGodotSubMeshTargets(root: THREE.Object3D, subNodePath: strin
     const segNorm = normalizeSubNodeName(seg)
     const next: THREE.Object3D[] = []
     for (const parent of current) {
-      const exact = parent.children.filter((c) => c.name === seg)
+      const candidates = parent.children.filter((c) => !isOverridePlaceholder(c))
+      const exact = candidates.filter((c) => c.name === seg)
       if (exact.length > 0) next.push(...exact)
-      else next.push(...parent.children.filter((c) => c.name && normalizeSubNodeName(c.name) === segNorm))
+      else next.push(...candidates.filter((c) => c.name && normalizeSubNodeName(c.name) === segNorm))
     }
     if (next.length === 0) {
       current = []
@@ -236,7 +239,7 @@ export function findGodotSubMeshTargets(root: THREE.Object3D, subNodePath: strin
   const exactMatches: THREE.Object3D[] = []
   const normMatches: THREE.Object3D[] = []
   root.traverse((o) => {
-    if (o === root || !o.name) return
+    if (o === root || !o.name || isOverridePlaceholder(o)) return
     if (o.name === leaf) exactMatches.push(o)
     else if (normalizeSubNodeName(o.name) === leafNorm) normMatches.push(o)
   })
@@ -434,12 +437,15 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
     // 3. Assemble hierarchy.
     const content = new THREE.Group()
     const objects: THREE.Object3D[] = []
+    const nodeModels = new Map<number, THREE.Object3D>()
     const sceneLights: THREE.Light[] = []
 
     for (let i = 0; i < source.nodes.length; i++) {
       const node = source.nodes[i]!
+      const isSubOverrideOnly = Boolean(node.subNodePath && !node.primitive && !node.model && !node.light)
       const group = new THREE.Group()
       group.name = node.name
+      if (isSubOverrideOnly) group.userData.ggSubNodeOverride = true
       if (node.visible === false) group.visible = false
       applyGodotNodeTransform(group, node.transform)
 
@@ -457,6 +463,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
         const tpl = templates.get(`${node.model.kind}:${node.model.url}`)
         if (tpl) {
           const clone = SkeletonUtils.clone(tpl)
+          nodeModels.set(i, clone)
           const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
           clone.traverse((o) => {
             const m = o as THREE.Mesh
@@ -492,9 +499,12 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       }
 
       objects.push(group)
-      const parentObj = node.parent >= 0 && node.parent < i ? objects[node.parent] : undefined
-      if (parentObj) parentObj.add(group)
-      else content.add(group)
+      const hasAttachedChild = isSubOverrideOnly && source.nodes.some((c, idx) => idx > i && c.parent === i)
+      if (!isSubOverrideOnly || hasAttachedChild) {
+        const parentObj = node.parent >= 0 && node.parent < i ? objects[node.parent] : undefined
+        if (parentObj) parentObj.add(group)
+        else content.add(group)
+      }
     }
 
     // Apply inherited-scene child material & visibility overrides after full hierarchy assembly.
@@ -504,7 +514,8 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       if (!node.subNodePath || node.parent < 0 || node.parent >= i) continue
       const parentObj = objects[node.parent]
       if (!parentObj) continue
-      const targets = findGodotSubMeshTargets(parentObj, node.subNodePath)
+      const searchRoot = nodeModels.get(node.parent) ?? parentObj
+      const targets = findGodotSubMeshTargets(searchRoot, node.subNodePath)
       if (targets.length > 0) {
         overrideTargets.set(i, targets)
         if (node.visible === false) {
@@ -515,7 +526,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       const preferGltf = parentModelKind === 'mesh' || (parentModelKind === undefined && gltfKeys.size > 0 && primKeys.size === 0)
       const overrideMat = node.materialKey ? resolveBuiltMat(node.materialKey, preferGltf) : undefined
       const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
-      applyGodotSubMeshOverrides(parentObj, node.subNodePath, overrideMat, surfaceMats)
+      applyGodotSubMeshOverrides(searchRoot, node.subNodePath, overrideMat, surfaceMats)
     }
 
     // 4. Stage once: center X/Z and place bottom at y = 0.

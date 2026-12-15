@@ -601,5 +601,133 @@ shader_parameter/intensity = 2.0
       expect(skinned[0]!.visible).toBe(false)
       built.dispose()
     })
+
+    it('applies single-segment subNodePath surface material overrides without placeholder group shadowing', async () => {
+      const json = JSON.stringify({
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ name: 'Enemy_Grunt_Geo', mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 } }] }],
+        buffers: [{ byteLength: 60 }],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 36 },
+          { buffer: 0, byteOffset: 36, byteLength: 24 },
+        ],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+          { bufferView: 1, componentType: 5126, count: 3, type: 'VEC2', min: [0, 0], max: [1, 1] },
+        ],
+      })
+      const pad = (4 - (json.length % 4)) % 4
+      const jsonBytes = Buffer.from(json + ' '.repeat(pad), 'utf8')
+      const binBytes = Buffer.alloc(60)
+      new Float32Array(binBytes.buffer, 0, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0])
+      new Float32Array(binBytes.buffer, 36, 6).set([0, 0, 1, 0, 0, 1])
+      const total = 12 + 8 + jsonBytes.length + 8 + binBytes.length
+      const glb = Buffer.alloc(total)
+      glb.writeUInt32LE(0x46546c67, 0)
+      glb.writeUInt32LE(2, 4)
+      glb.writeUInt32LE(total, 8)
+      glb.writeUInt32LE(jsonBytes.length, 12)
+      glb.writeUInt32LE(0x4e4f534a, 16)
+      jsonBytes.copy(glb, 20)
+      const binHdr = 20 + jsonBytes.length
+      glb.writeUInt32LE(binBytes.length, binHdr)
+      glb.writeUInt32LE(0x004e4942, binHdr + 4)
+      binBytes.copy(glb, binHdr + 8)
+
+      vi.stubGlobal('fetch', async (url: string) => {
+        if (url === '/files/1/raw') return new Response(glb, { status: 200 })
+        return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 })
+      })
+      vi.stubGlobal('createImageBitmap', async () => ({ width: 4, height: 4, close() {} }))
+
+      const built = await buildGodotSceneMod.buildGodotScene(
+        {
+          kind: 'godot-scene',
+          fileRecordId: 910,
+          nodes: [
+            {
+              name: 'pre_enemy_grunt_geo',
+              parent: -1,
+              model: { kind: 'mesh', url: '/files/1/raw', resolveBase: '', fileRecordId: 1 },
+            },
+            {
+              name: 'Enemy_Grunt_Geo',
+              parent: 0,
+              subNodePath: 'Enemy_Grunt_Geo',
+              surfaceMaterialKeys: { 0: 'extfile:2' },
+            },
+          ],
+          materials: {
+            'extfile:2': {
+              material: {
+                materialType: 'StandardMaterial3D',
+                previewSupport: 'partial',
+                albedoColor: [1, 1, 1, 1],
+                albedoTexture: { kind: 'ext', id: '2_n7j5n', path: 'res://steamshark_atlas_colors.png' },
+                metallic: 0,
+                metallicSpecular: 0.5,
+                metallicTextureChannel: 0,
+                roughness: 0.7,
+                roughnessTextureChannel: 0,
+                normalEnabled: false,
+                normalScale: 1,
+                emissionEnabled: false,
+                emissionColor: [1, 1, 1],
+                emissionEnergy: 1,
+                emissionOperator: 'add',
+                aoEnabled: false,
+                aoLightAffect: 0,
+                aoTextureChannel: 0,
+                clearcoatEnabled: false,
+                clearcoat: 1,
+                clearcoatRoughness: 0.5,
+                rimEnabled: false,
+                rim: 1,
+                rimTint: 0.5,
+                transparency: 'disabled',
+                alphaScissorThreshold: 0.5,
+                cullMode: 'back',
+                shadingMode: 'per-pixel',
+                blendMode: 'mix',
+                uv1Scale: [1, 1, 1],
+                uv1Offset: [0, 0, 0],
+                uv1Triplanar: false,
+                textureFilter: 'linear-mipmap',
+                vertexColorUseAsAlbedo: false,
+                unsupportedFeatures: [],
+              },
+              textures: {
+                albedo: { url: '/files/3/raw', rawPath: 'res://steamshark_atlas_colors.png' },
+              },
+              missingSlots: [],
+            },
+          },
+          missingAssets: [],
+          stats: { nodeCount: 2, meshCount: 1, lightCount: 0, subSceneCount: 0 },
+        },
+        new AbortController().signal,
+      )
+
+      const rootObj = built.nodeObjects[0]!
+      const placeholderChild = rootObj.children.find((c) => c.name === 'Enemy_Grunt_Geo')
+      expect(placeholderChild).toBeUndefined()
+
+      const gruntMeshes: THREE.Mesh[] = []
+      built.content.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh && o.name === 'Enemy_Grunt_Geo') gruntMeshes.push(o as THREE.Mesh)
+      })
+      expect(gruntMeshes).toHaveLength(1)
+      const appliedMat = gruntMeshes[0]!.material as THREE.MeshStandardMaterial
+      expect(appliedMat).toBeInstanceOf(THREE.MeshStandardMaterial)
+      expect(appliedMat.map).toBeDefined()
+      expect(appliedMat.map?.flipY).toBe(false)
+
+      built.setNodeVisible(1, false)
+      expect(gruntMeshes[0]!.visible).toBe(false)
+      built.dispose()
+    })
   })
 })
