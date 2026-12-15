@@ -23,8 +23,9 @@ let app: ElectronApplication
 let page: Page
 let base: string
 
-const rows = () => page.getByTestId('file-row')
-const filesCount = () => page.getByTestId('sidebar-main').getByTestId('files-count')
+const main = () => page.getByTestId('sidebar-main')
+const rows = () => main().getByTestId('file-row')
+const filesCount = () => main().getByTestId('files-count')
 const count = async () => Number(/(\d+)/.exec(await filesCount().innerText())![1])
 const currentProfile = () => currentProfileName(page)
 
@@ -47,7 +48,7 @@ async function openFiles() {
   await expect(rows().first()).toBeVisible({ timeout: 60_000 })
 }
 async function setSegment(testId: string, label: RegExp) {
-  await page.getByTestId(testId).getByText(label).first().click()
+  await main().getByTestId(testId).getByText(label).first().click()
 }
 
 test.beforeAll(async () => {
@@ -179,10 +180,10 @@ test.describe('B4 file browser', () => {
   test('lists indexed files, with a count, and never lists code files', async () => {
     await openFiles()
     await expect(filesCount()).toHaveText(/\d+ files?/)
-    await expect(page.getByTestId('files-table')).toHaveAttribute('role', 'grid')
-    await page.getByTestId('files-filter-q').fill('player')
+    await expect(main().getByTestId('files-table')).toHaveAttribute('role', 'grid')
+    await main().getByTestId('files-filter-q').fill('player')
     await expect.poll(async () => filesCount().innerText(), { timeout: 15_000 }).toMatch(/^0 files?/)
-    await page.getByTestId('files-filter-q').fill('')
+    await main().getByTestId('files-filter-q').fill('')
     await expect(rows().first()).toBeVisible()
   })
 
@@ -190,10 +191,10 @@ test.describe('B4 file browser', () => {
     await openFiles()
     const all = await count()
     expect(all).toBeGreaterThan(3)
-    await page.getByTestId('files-filter-q').fill('spr_new.yy')
+    await main().getByTestId('files-filter-q').fill('spr_new.yy')
     await expect.poll(count, { timeout: 15_000 }).toBe(1)
     await expect(rows().first()).toContainText('spr_new')
-    await page.getByTestId('files-filter-q').fill('')
+    await main().getByTestId('files-filter-q').fill('')
     await expect.poll(count, { timeout: 15_000 }).toBe(all)
   })
 
@@ -201,17 +202,17 @@ test.describe('B4 file browser', () => {
     await openFiles()
     const all = await count()
     const addChip = async (field: string, op: 'is' | 'contains', value: string) => {
-      await page.getByTestId('filter-add').click()
-      await page.getByTestId('filter-field').selectOption(field)
-      const opSel = page.getByTestId('filter-op')
+      await main().getByTestId('filter-add').click()
+      await main().getByTestId('filter-field').selectOption(field)
+      const opSel = main().getByTestId('filter-op')
       if (await opSel.isEnabled()) await opSel.selectOption(op)
-      const val = page.getByTestId('filter-value')
+      const val = main().getByTestId('filter-value')
       if ((await val.evaluate((e) => e.tagName)) === 'SELECT') await val.selectOption(value)
       else await val.fill(value)
-      await page.getByTestId('filter-apply').click()
+      await main().getByTestId('filter-apply').click()
     }
     const removeAll = async () => {
-      while ((await page.getByTestId('filter-chip').count()) > 0) await page.getByTestId('filter-chip-remove').first().click({ timeout: 3000 }).catch(() => undefined)
+      while ((await main().getByTestId('filter-chip').count()) > 0) await main().getByTestId('filter-chip-remove').first().click({ timeout: 3000 }).catch(() => undefined)
     }
     await addChip('tag', 'is', 'no-such-tag-anywhere')
     await expect.poll(count, { timeout: 15_000 }).toBe(0)
@@ -256,9 +257,9 @@ test.describe('B4 file browser', () => {
   test('keyboard: arrows move the active row, Enter opens it', async () => {
     await openFiles()
     await setSegment('files-layout', /list/i)
-    await page.getByTestId('files-table').focus()
+    await main().getByTestId('files-table').focus()
     await page.keyboard.press('Home')
-    const active = () => page.locator('[data-testid="file-row"][data-active]').first()
+    const active = () => main().locator('[data-testid="file-row"][data-active]').first()
     await expect(active()).toBeVisible()
     const first = await active().getAttribute('data-file-id')
     await page.keyboard.press('ArrowDown')
@@ -270,13 +271,13 @@ test.describe('B4 file browser', () => {
     await expect.poll(async () => active().getAttribute('data-file-id'), { timeout: 10_000 }).toBe(second)
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(new RegExp(`/files/${second}$`), { timeout: 30_000 })
-    await expect(page.getByTestId('file-title')).toBeVisible()
+    await expect(main().getByTestId('file-title')).toBeVisible()
   })
 
   test('a thumbnail shows for an image', async () => {
     await openFiles()
     await setSegment('files-layout', /grid/i)
-    await page.getByTestId('files-filter-q').fill('photo.png')
+    await main().getByTestId('files-filter-q').fill('photo.png')
     await expect(rows().first()).toContainText('photo.png', { timeout: 15_000 })
     const id = await rows().first().getAttribute('data-file-id')
     const img = rows().first().locator(`img[src*="/files/${id}/thumbnail"]`)
@@ -289,18 +290,18 @@ test.describe('B4 file browser', () => {
     const res = await page.request.get(`${base}/files/${id}/thumbnail`)
     expect(res.status()).toBe(200)
     expect(res.headers()['content-type']).toMatch(/image\/(webp|png)/)
-    await page.getByTestId('files-filter-q').fill('')
+    await main().getByTestId('files-filter-q').fill('')
   })
 
   test('refresh picks up a file written into the watched folder', async () => {
     await openFiles()
-    await page.getByTestId('files-filter-q').fill('fresh_drop')
+    await main().getByTestId('files-filter-q').fill('fresh_drop')
     await expect.poll(async () => filesCount().innerText(), { timeout: 15_000 }).toMatch(/^0 files?/)
     fs.writeFileSync(path.join(projectRoot, 'art', 'fresh_drop.png'), fs.readFileSync(path.join(projectRoot, REL.png)))
     await expect
       .poll(
         async () => {
-          await page.getByTestId('view-menu').click()
+          await main().getByTestId('view-menu').click()
           await page.getByTestId('view-refresh').click()
           return /^1 file/.test(await filesCount().innerText())
         },
@@ -315,7 +316,7 @@ test.describe('B1 preferences', () => {
   test('theme: dark applies at once, survives a restart, and the profile gate does not return', async () => {
     test.setTimeout(300_000)
     await page.goto(`${base}/settings`)
-    await expect(page.getByTestId('pref-theme')).toBeVisible()
+    await expect(main().getByTestId('pref-theme')).toBeVisible()
     await setSegment('pref-theme', /^light$/i)
     await expect.poll(() => colorScheme(page), { timeout: 15_000 }).toBe('light')
     await setSegment('pref-theme', /^dark$/i)
@@ -328,14 +329,14 @@ test.describe('B1 preferences', () => {
     ;({ app, page, base } = await launchApp(userData))
     await page.goto(`${base}/settings`)
     await expect(page.getByTestId('profile-gate'), 'the current profile is remembered on this machine').toBeHidden()
-    await expect(page.getByTestId('pref-theme')).toBeVisible()
+    await expect(main().getByTestId('pref-theme')).toBeVisible()
     await expect.poll(() => colorScheme(page), { timeout: 15_000, message: 'dark theme to survive the restart' }).toBe('dark')
   })
 
   test('a theme changed just before quitting is not lost, even while an earlier save is still going', async () => {
     test.setTimeout(300_000)
     await page.goto(`${base}/settings`)
-    await expect(page.getByTestId('pref-theme')).toBeVisible()
+    await expect(main().getByTestId('pref-theme')).toBeVisible()
     // Every save is slow, so the second change is still waiting its turn when the app is told to quit.
     // Delayed inside the page: Playwright stalls routed requests for good once close() is called.
     await page.evaluate(() => {
@@ -354,7 +355,7 @@ test.describe('B1 preferences', () => {
     await app.close() // at once: no wait for either save
     ;({ app, page, base } = await launchApp(userData))
     await page.goto(`${base}/settings`)
-    await expect(page.getByTestId('pref-theme')).toBeVisible()
+    await expect(main().getByTestId('pref-theme')).toBeVisible()
     await expect.poll(storedTheme, { timeout: 15_000, message: 'the last change to have been saved before the app quit' }).toBe('light')
     await expect.poll(() => colorScheme(page), { timeout: 15_000 }).toBe('light')
 
@@ -407,10 +408,10 @@ test.describe('B1 preferences', () => {
   test('density and motion controls exist and a density change applies without a reload', async () => {
     await page.goto(`${base}/settings`)
     for (const id of ['pref-density', 'pref-motion', 'settings-appearance']) {
-      await expect(page.getByTestId(id).first(), id).toBeVisible()
+      await expect(main().getByTestId(id).first(), id).toBeVisible()
     }
     const before = await page.evaluate(() => document.documentElement.outerHTML.length)
-    const options = page.getByTestId('pref-density').locator('label')
+    const options = main().getByTestId('pref-density').locator('label')
     expect(await options.count()).toBeGreaterThanOrEqual(2)
     await options.last().click()
     await expect.poll(async () => page.evaluate(() => document.documentElement.outerHTML.length), { timeout: 10_000 }).not.toBe(before)
