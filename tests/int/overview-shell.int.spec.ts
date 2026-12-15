@@ -300,4 +300,44 @@ describe('CSS upgrades & Milestones quiet copy', () => {
     expect(detail).toContain('Only in GameGrid: there is no GitHub connection in this project.')
     expect(detail).not.toContain('Connect GitHub')
   })
+
+  it('keeps overview SSR free of zod/filterState, isolates setup.css, coalesces EXISTS probes, and configures compile cache + deferred throttling', async () => {
+    const { mineHref } = await import('@/prefs/mineHref')
+    expect(mineHref()).toBe('/tasks/mine?v=1&c=assignee%3Ais%3Ame&c=status%3Ais-not%3Adone&c=status%3Ais-not%3Acancelled&group=when')
+    expect(mineHref([{ field: 'status', op: 'is', value: 'blocked' }])).toBe(
+      '/tasks/mine?v=1&c=assignee%3Ais%3Ame&c=status%3Ais%3Ablocked&group=when',
+    )
+
+    const mineSrc = read('src/prefs/mineHref.ts')
+    expect(mineSrc).not.toMatch(/from\s+['"](zod|@\/prefs\/filterState|@\/model\/filterSchema|@\/tasks\/taskFilter)['"]/)
+    const myTasksCardSrc = read('src/components/app/MyTasksCard.tsx')
+    expect(myTasksCardSrc).toContain("from '@/prefs/mineHref'")
+    expect(myTasksCardSrc).not.toContain('@/prefs/filterState')
+    const healthSrc = read('src/components/app/HealthSummary.tsx')
+    expect(healthSrc).not.toContain('./auditView')
+    expect(healthSrc).not.toContain('filterState')
+
+    const globalCss = read('src/app/(frontend)/styles.css')
+    expect(globalCss).not.toContain('.gg-wiz-desktop')
+    expect(globalCss).not.toContain('.gg-wiz-window')
+    const setupCss = read('src/app/(frontend)/setup/setup.css')
+    expect(setupCss).toContain('.gg-wiz-desktop')
+    expect(setupCss).toContain('.gg-wiz-window')
+    expect(read('src/app/(frontend)/setup/page.tsx')).toContain("import './setup.css'")
+
+    const overviewSrc = read('src/app/(frontend)/page.tsx')
+    expect(overviewSrc).toContain('EXISTS(SELECT 1 FROM tasks)')
+    expect(overviewSrc).toContain('EXISTS(SELECT 1 FROM versions)')
+    expect(overviewSrc).toContain('EXISTS(SELECT 1 FROM playlists)')
+
+    const mainSrc = read('electron/main.ts')
+    expect(mainSrc).toContain('NODE_COMPILE_CACHE')
+    const revealIdx = mainSrc.indexOf('const reveal = () =>')
+    expect(revealIdx).toBeGreaterThan(-1)
+    const afterReveal = mainSrc.slice(revealIdx, revealIdx + 900)
+    const showIdx = afterReveal.indexOf('win.show()')
+    const throttleIdx = afterReveal.indexOf('setBackgroundThrottling(true)')
+    expect(showIdx).toBeGreaterThan(-1)
+    expect(throttleIdx).toBeGreaterThan(showIdx)
+  })
 })

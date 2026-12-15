@@ -1,3 +1,5 @@
+import './setup.css'
+
 import React from 'react'
 
 import { getRequestProfile, getRequestProject } from '@/components/app/workspaceContext'

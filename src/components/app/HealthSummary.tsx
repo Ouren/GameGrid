@@ -5,10 +5,14 @@ import React from 'react'
 
 import type { AuditListEntry } from '@/audits/types'
 
-import { countsText } from './auditView'
 import { GameIcon } from './GameIcon'
 import { NamingBadge } from './NamingBadge'
 import { NoProjectFolders } from './NoProjectFolders'
+
+function countsText(c: { error: number; warning: number; info: number }): string {
+  const part = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : null)
+  return [part(c.error, 'error', 'errors'), part(c.warning, 'warning', 'warnings'), part(c.info, 'note', 'notes')].filter(Boolean).join(', ') || 'nothing found'
+}
 
 export function HealthSummary({ projectName, audits, hasFolders }: { projectName: string; audits: AuditListEntry[]; hasFolders: boolean }) {
   return (

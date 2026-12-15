@@ -2,7 +2,7 @@ import { Group, Paper, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import React from 'react'
 
-import { mineHref } from '@/prefs/filterState'
+import { mineHref } from '@/prefs/mineHref'
 
 import { GameIcon } from './GameIcon'
 import type { MiniTask } from './TaskMiniList'

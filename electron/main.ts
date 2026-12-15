@@ -225,6 +225,7 @@ async function startServer(): Promise<string> {
       PAYLOAD_SECRET: payloadSecret(userData),
       // Thumbnails and other derived files live here, never inside a user's folders.
       GG_CACHE_DIR: path.join(userData, 'cache'),
+      NODE_COMPILE_CACHE: path.join(userData, 'cache', 'v8-compile-cache'),
       // The indexer never watches the app's own data (DB, cache, logs), even inside a watched folder.
       GG_USER_DATA_DIR: userData,
       GG_MAIN_TOKEN: MAIN_TOKEN,
@@ -890,13 +891,16 @@ function prepareWindow(base: string): { win: BrowserWindow; reveal: () => void }
     appWindowRevealed = true
     cancelSplashShow()
     if (!headless) {
-      win.webContents.setBackgroundThrottling(true)
       if (testArea) win.showInactive()
       else {
         // maximize() shows the window too, so it waits for the reveal: a blank maximized window must not appear early.
         if (placement.maximized) win.maximize()
         win.show()
       }
+      // Re-enable background throttling after first paint and initial hydration settle so an unfocused window never delays FCP.
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.webContents.setBackgroundThrottling(true)
+      }, 1000).unref()
     }
     if (splashWindow && !splashWindow.isDestroyed()) {
       splashWindow.close()

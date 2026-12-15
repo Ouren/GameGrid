@@ -16,9 +16,9 @@ export function Wordmark() {
   return (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element -- a small bundled static image */}
-      <img src={wordmarkLight.src} alt="GameGrid" className="gg-wordmark gg-wordmark-light" />
+      <img src={wordmarkLight.src} alt="GameGrid" decoding="async" className="gg-wordmark gg-wordmark-light" />
       {/* eslint-disable-next-line @next/next/no-img-element -- a small bundled static image */}
-      <img src={wordmarkDark.src} alt="GameGrid" className="gg-wordmark gg-wordmark-dark" />
+      <img src={wordmarkDark.src} alt="GameGrid" decoding="async" className="gg-wordmark gg-wordmark-dark" />
     </>
   )
 }

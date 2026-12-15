@@ -44,10 +44,26 @@ export default async function OverviewPage() {
   const payload = await getAppPayload()
   // Taken before the counting: a scan that finishes while it runs then makes the page count again.
   const seen = scanSignature(getRuntimeStatus().sources)
-  const [sources, profileCtx, project] = await Promise.all([
+  const client = (payload.db as unknown as { client?: { execute?: (sql: string) => Promise<{ rows: Record<string, unknown>[] }> } }).client
+  const [sources, profileCtx, project, exists] = await Promise.all([
     payload.find({ collection: 'folder-sources', limit: 0, pagination: false, depth: 0 }),
     getRequestProfile(payload).catch(() => null),
     getRequestProject(payload),
+    client?.execute
+      ? client
+          .execute(
+            'SELECT EXISTS(SELECT 1 FROM tasks) AS has_tasks, EXISTS(SELECT 1 FROM versions) AS has_versions, EXISTS(SELECT 1 FROM playlists) AS has_playlists',
+          )
+          .then((r) => {
+            const row = r.rows[0] as Record<string, unknown> | undefined
+            return {
+              hasTasks: Boolean(Number(row?.has_tasks ?? 1)),
+              hasVersions: Boolean(Number(row?.has_versions ?? 1)),
+              hasPlaylists: Boolean(Number(row?.has_playlists ?? 1)),
+            }
+          })
+          .catch(() => null)
+      : Promise.resolve(null),
   ])
   // Files an engine writes by itself (.import, .uid, Unity .meta ...) are left out of the counts unless
   // the profile shows them; they stay indexed.
@@ -57,28 +73,21 @@ export default async function OverviewPage() {
     const pid = typeof p === 'object' && p !== null ? p.id : p
     return Number(pid) === Number(project.id)
   })
-  const client = (payload.db as unknown as { client?: { execute?: (sql: string) => Promise<{ rows: Record<string, unknown>[] }> } }).client
   const engineFilesPromise = !showEngine && sources.docs.length > 0 ? import('@/model/engineFiles') : null
-  const [classifier, fileCountRes, mine, engineFilesMod, hasAnyVersions, hasAnyPlaylists] = await Promise.all([
+  const hasAnyVersions = exists ? exists.hasVersions : true
+  const hasAnyPlaylists = exists ? exists.hasPlaylists : true
+  const [classifier, fileCountRes, mine, engineFilesMod] = await Promise.all([
     engineFilesPromise ? engineFilesPromise.then((m) => m.loadEngineClassifier(payload)) : Promise.resolve(null),
     client?.execute && sources.docs.length > 0
       ? client.execute(`SELECT source_id, class, COUNT(*) AS n FROM files WHERE status = 'present' GROUP BY source_id, class`)
       : Promise.resolve(null),
     profileCtx
-      ? (client?.execute
-          ? client
-              .execute('SELECT 1 FROM tasks LIMIT 1')
-              .then((res) =>
-                res.rows.length === 0
-                  ? EMPTY_MY_TASKS
-                  : import('@/tasks/query').then((m) => m.myTasks(payload, Number(profileCtx.profile.id), localDay())),
-              )
+      ? (exists && !exists.hasTasks
+          ? Promise.resolve(EMPTY_MY_TASKS)
           : import('@/tasks/query').then((m) => m.myTasks(payload, Number(profileCtx.profile.id), localDay()))
         ).catch(() => null)
       : Promise.resolve(null),
     engineFilesPromise ?? Promise.resolve(null),
-    client?.execute ? client.execute('SELECT 1 FROM versions LIMIT 1').then((r) => r.rows.length > 0).catch(() => true) : Promise.resolve(true),
-    client?.execute ? client.execute('SELECT 1 FROM playlists LIMIT 1').then((r) => r.rows.length > 0).catch(() => true) : Promise.resolve(true),
   ])
   // Single grouped query for present file counts per (source_id, class) instead of 3*N count queries.
   const countMap = new Map<string, number>()

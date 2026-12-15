@@ -17,9 +17,10 @@ import {
   versionFilterSchema,
 } from '@/model/filterSchema'
 import type { FilterClause, FilterField, FilterGroup, FilterOp, VersionFilter, VersionReviewValue } from '@/model/filterSchema'
-import { MINE_DEFAULT_FILTER, TASK_FILTER_FIELDS, taskFilterGroupSchema } from '@/tasks/taskFilter'
+import { TASK_FILTER_FIELDS, taskFilterGroupSchema } from '@/tasks/taskFilter'
 import type { TaskFilterClause, TaskFilterField, TaskFilterGroup } from '@/tasks/taskFilter'
 import { TASK_GROUPS, TASK_SORTS } from '@/tasks/constants'
+import { mineHref as formatMineHref } from './mineHref'
 
 export { FILTER_FIELDS, FILTER_OPS, NAMING_FILTER_VALUES, PUBLISHED_FILTER_VALUES, REVIEW_FILTER_VALUES, VERSION_REVIEW_VALUES, filterGroupSchema, versionFilterSchema }
 export type { FilterClause, FilterField, FilterGroup, FilterOp, VersionFilter, VersionReviewValue }
@@ -209,15 +210,7 @@ export function writeTaskFilter(params: URLSearchParams, group: TaskFilterGroup)
  * not-done / not-cancelled clauses (they would add nothing). Grouped by when, as the page's default.
  */
 export function mineHref(extra: readonly TaskFilterClause[] = []): string {
-  const ownStatus = extra.some((c) => c.field === 'status' && c.op === 'is')
-  const clauses: TaskFilterClause[] = []
-  for (const c of [...MINE_DEFAULT_FILTER.clauses.filter((d) => !(ownStatus && d.field === 'status')), ...extra]) {
-    if (!clauses.some((k) => k.field === c.field && k.op === c.op && k.value === c.value)) clauses.push(c)
-  }
-  const p = new URLSearchParams({ v: '1' })
-  writeTaskFilter(p, { mode: 'all', clauses })
-  p.set('group', 'when')
-  return `/tasks/mine?${p}`
+  return formatMineHref(extra)
 }
 
 /** Keeps the valid views, drops duplicate names within a kind (case-insensitive, first wins) and caps the list at 50. */
