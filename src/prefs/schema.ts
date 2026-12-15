@@ -60,7 +60,7 @@ export {
 }
 
 export const THEMES = ['light', 'dark', 'system'] as const
-export const UI_STYLES = ['classic', 'modern'] as const
+export const UI_STYLES = ['classic', 'tournament', 'modern'] as const
 export type UiStyle = (typeof UI_STYLES)[number]
 export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const
 export const MOTIONS = ['system', 'reduce', 'allow'] as const

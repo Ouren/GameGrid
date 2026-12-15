@@ -17,6 +17,7 @@ const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
 
 const STYLE_OPTIONS: { value: StyleChoice; label: string }[] = [
   { value: 'classic', label: 'Classic (Default)' },
+  { value: 'tournament', label: 'Tournament' },
   { value: 'modern', label: 'Modern' },
 ]
 

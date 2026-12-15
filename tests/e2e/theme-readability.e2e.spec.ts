@@ -33,13 +33,15 @@ interface ContrastViolation {
 }
 
 interface ThemeCombo {
-  style: 'classic' | 'modern'
+  style: 'classic' | 'tournament' | 'modern'
   theme: 'light' | 'dark'
 }
 
 const THEMES: ThemeCombo[] = [
   { style: 'classic', theme: 'light' },
   { style: 'classic', theme: 'dark' },
+  { style: 'tournament', theme: 'light' },
+  { style: 'tournament', theme: 'dark' },
   { style: 'modern', theme: 'light' },
   { style: 'modern', theme: 'dark' },
 ]

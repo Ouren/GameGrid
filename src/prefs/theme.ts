@@ -77,7 +77,50 @@ export const classicTheme = createTheme({
   },
 })
 
+import type { UiStyle } from './schema'
+
+const tournament: MantineColorsTuple = ['#fbf4de', '#f3e0ad', '#e7c268', '#d49b1a', '#2b63a3', '#855805', '#6c4700', '#553800', '#3d2800', '#261800']
+
+const tournamentDark: MantineColorsTuple = ['#eef3fa', '#d3ddec', '#b0bccf', '#7c8ba3', '#4b5a70', '#2f3948', '#29323f', '#1b212a', '#141921', '#0d1117']
+
+/** Unreal Tournament '99 inspired metallic variant of Classic with Gold (Light) and Metal (Dark) sets. */
+export const tournamentTheme = createTheme({
+  primaryColor: 'tournament',
+  primaryShade: { light: 6, dark: 4 },
+  autoContrast: true,
+  luminanceThreshold: 0.4,
+  colors: { tournament, dark: tournamentDark },
+  fontFamily: 'Tahoma, "Segoe UI", system-ui, -apple-system, Arial, sans-serif',
+  fontFamilyMonospace: 'ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace',
+  headings: {
+    fontWeight: '700',
+    sizes: {
+      h1: { fontSize: '20px', lineHeight: '1.25' },
+      h2: { fontSize: '16px', lineHeight: '1.3' },
+      h3: { fontSize: '14px', lineHeight: '1.35' },
+      h4: { fontSize: '13px', lineHeight: '1.4' },
+    },
+  },
+  radius: { xs: '0px', sm: '1px', md: '1px', lg: '2px', xl: '2px' },
+  fontSizes: { xs: '12px', sm: '13px', md: '14px', lg: '16px', xl: '18px' },
+  defaultRadius: 'sm',
+  focusRing: 'always',
+  cursorType: 'pointer',
+  respectReducedMotion: true,
+  black: '#111111',
+  white: '#ffffff',
+  components: {
+    Anchor: { defaultProps: { underline: 'always' } },
+    Badge: { defaultProps: { radius: 'sm', tt: 'none' } },
+    Tooltip: { defaultProps: { withArrow: true, openDelay: 300 } },
+    Table: { defaultProps: { highlightOnHover: true } },
+    Switch: { defaultProps: { withThumbIndicator: false } },
+  },
+})
+
 /** Selects the Mantine theme object for the profile's chosen UI style (`classic` is the default). */
-export function themeForStyle(style?: 'classic' | 'modern') {
-  return style === 'modern' ? theme : classicTheme
+export function themeForStyle(style?: UiStyle) {
+  if (style === 'modern') return theme
+  if (style === 'tournament') return tournamentTheme
+  return classicTheme
 }

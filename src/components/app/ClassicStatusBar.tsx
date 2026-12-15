@@ -48,7 +48,9 @@ function summarizeSources(sources: readonly SourceStatus[], reached: boolean): s
 export function ClassicStatusBar() {
   const { prefs, set } = usePrefs()
   const statusStore = useOptionalRuntimeStatus()
-  if ((prefs.appearance.style ?? 'classic') !== 'classic') return null
+  const style = prefs.appearance.style ?? 'classic'
+  if (style === 'modern') return null
+  const styleLabel = style === 'tournament' ? 'Tournament' : 'Classic'
 
   const currentTheme = prefs.appearance.theme
   const nextTheme = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme) + 1) % THEME_CYCLE.length]!
@@ -66,9 +68,9 @@ export function ClassicStatusBar() {
           className="gg-classic-status-btn"
           onClick={() => set('appearance', { theme: nextTheme })}
           title={`Switch theme to ${THEME_LABELS[nextTheme]}`}
-          aria-label={`Classic style, ${THEME_LABELS[currentTheme]} theme. Click to switch to ${THEME_LABELS[nextTheme]}.`}
+          aria-label={`${styleLabel} style, ${THEME_LABELS[currentTheme]} theme. Click to switch to ${THEME_LABELS[nextTheme]}.`}
         >
-          Classic · {THEME_LABELS[currentTheme]}
+          {styleLabel} · {THEME_LABELS[currentTheme]}
         </button>
       </div>
       <div className="gg-classic-status-pane gg-classic-status-links">

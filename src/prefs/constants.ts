@@ -173,6 +173,10 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 }
 
+function isUiStyle(v: unknown): v is Prefs['appearance']['style'] {
+  return v === 'classic' || v === 'tournament' || v === 'modern'
+}
+
 /**
  * Synchronously produces a complete `Prefs` object without loading Zod.
  * Returns normalized SSR prefs verbatim and shallow-merges partial objects onto `DEFAULT_PREFS`.
@@ -190,7 +194,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   if (
     value.version === PREFS_VERSION &&
     isObj(value.appearance) &&
-    (value.appearance.style === 'classic' || value.appearance.style === 'modern') &&
+    isUiStyle(value.appearance.style) &&
     typeof value.density === 'string' &&
     typeof value.motion === 'string' &&
     'currentProject' in value &&
@@ -215,7 +219,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     ? r.appearance.theme
     : DEFAULT_PREFS.appearance.theme
   const styleVal =
-    isObj(r.appearance) && (r.appearance.style === 'classic' || r.appearance.style === 'modern')
+    isObj(r.appearance) && isUiStyle(r.appearance.style)
       ? r.appearance.style
       : DEFAULT_PREFS.appearance.style
   const densityVal = r.density === 'compact' || r.density === 'comfortable' || r.density === 'spacious' ? r.density : DEFAULT_PREFS.density

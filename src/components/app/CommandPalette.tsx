@@ -25,7 +25,7 @@ const RECENT_MAX = PALETTE_RECENTS_PER_PROJECT
 const RECENT_GROUPS: ReadonlySet<PaletteGroup> = new Set(['Files', 'Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones'])
 // Kept here rather than imported from the prefs schema, so the palette chunk does not pull in zod.
 const THEMES = ['light', 'dark', 'system'] as const satisfies readonly Prefs['appearance']['theme'][]
-const STYLES = ['classic', 'modern'] as const satisfies readonly Prefs['appearance']['style'][]
+const STYLES = ['classic', 'tournament', 'modern'] as const satisfies readonly Prefs['appearance']['style'][]
 const DENSITIES = ['compact', 'comfortable', 'spacious'] as const satisfies readonly Prefs['density'][]
 const recentKey = (projectId: number) => `gg-palette-recent:${projectId}`
 
@@ -232,7 +232,7 @@ export function CommandPalette({
         id: `cmd-style-${style}`,
         label: `Style: ${capitalize(style)}`,
         description: currentStyle === style ? 'Current' : undefined,
-        keywords: ['appearance', 'theme', 'classic', '2000s', 'installer', 'modern'],
+        keywords: ['appearance', 'theme', 'classic', 'tournament', 'unreal', 'ut99', 'metal', 'gold', '2000s', 'installer', 'modern'],
         run: () => {
           set('appearance', { style })
           close()

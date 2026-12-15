@@ -75,8 +75,10 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
   const debugOn = debugForced || prefs.diagnostics.debugLogging
   const currentTheme = prefs.appearance.theme
   const nextTheme = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme) + 1) % THEME_CYCLE.length]!
+  const STYLE_CYCLE = ['classic', 'tournament', 'modern'] as const
+  const STYLE_LABELS = { classic: 'Classic', tournament: 'Tournament', modern: 'Modern' } as const
   const currentStyle = prefs.appearance.style ?? 'classic'
-  const nextStyle = currentStyle === 'classic' ? 'modern' : 'classic'
+  const nextStyle = STYLE_CYCLE[(STYLE_CYCLE.indexOf(currentStyle) + 1) % STYLE_CYCLE.length]!
   const [paletteLoaded, setPaletteLoaded] = React.useState(false)
   const [paletteOpen, setPaletteOpen] = React.useState(false)
   const openPalette = React.useCallback(() => {
@@ -163,12 +165,12 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
           fullWidth
           justify="space-between"
           data-testid="shell-style-toggle"
-          aria-label={`Style: ${currentStyle === 'modern' ? 'Modern' : 'Classic'}. Switch to ${nextStyle === 'modern' ? 'Modern' : 'Classic'}.`}
-          title={`Switch style to ${nextStyle === 'modern' ? 'Modern' : 'Classic'}`}
+          aria-label={`Style: ${STYLE_LABELS[currentStyle]}. Switch to ${STYLE_LABELS[nextStyle]}.`}
+          title={`Switch style to ${STYLE_LABELS[nextStyle]}`}
           onClick={() => set('appearance', { style: nextStyle })}
         >
           <span>Style</span>
-          <span>{currentStyle === 'modern' ? 'Modern' : 'Classic'}</span>
+          <span>{STYLE_LABELS[currentStyle]}</span>
         </Button>
         {saveError ? (
           <Text size="xs" c="orange" role="status" mt={4} px={6} data-testid="prefs-save-error">
@@ -180,7 +182,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
     </nav>
   )
 
-  const chromePx = (debugOn ? 72 : 32) + (currentStyle === 'classic' ? 24 : 0)
+  const chromePx = (debugOn ? 72 : 32) + (currentStyle !== 'modern' ? 24 : 0)
 
   return (
     <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>

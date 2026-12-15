@@ -225,7 +225,7 @@ describe('the shell sync lines', () => {
     expect(idx).toBeGreaterThan(-1)
     const block = css.slice(idx, css.indexOf('}', idx) + 1)
     expect(css).toContain(":root[data-mantine-color-scheme] .gg-icon[data-icon='warning']")
-    expect(css).toContain(":root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-icon[data-icon='warning']")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-side[data-side-region='sidebar'] .gg-icon[data-icon='warning']")
     expect(block).toContain('filter: none;')
     expect(block).toContain('mix-blend-mode: normal;')
     expect(block).toContain('opacity: 1;')

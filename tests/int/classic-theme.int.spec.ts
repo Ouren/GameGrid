@@ -36,7 +36,7 @@ import { SettingsForm } from '@/components/app/SettingsForm'
 import { WorkingOnCard } from '@/components/app/WorkingOnCard'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { DEFAULT_PREFS } from '@/prefs/schema'
-import { classicTheme, theme, themeForStyle } from '@/prefs/theme'
+import { classicTheme, theme, themeForStyle, tournamentTheme } from '@/prefs/theme'
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
 
@@ -114,15 +114,17 @@ afterEach(async () => {
 })
 
 describe('Classic installer theme default & Modern switch', () => {
-  it('selects classicTheme by default and modern theme when requested', () => {
+  it('selects classicTheme by default, tournamentTheme for tournament, and modern theme when requested', () => {
     expect(themeForStyle(undefined)).toBe(classicTheme)
     expect(themeForStyle('classic')).toBe(classicTheme)
+    expect(themeForStyle('tournament')).toBe(tournamentTheme)
     expect(themeForStyle('modern')).toBe(theme)
     expect(classicTheme.primaryColor).toBe('installer')
+    expect(tournamentTheme.primaryColor).toBe('tournament')
     expect(theme.primaryColor).toBe('grid')
   })
 
-  it('sets data-gg-theme="classic" by default on root and switches live to "modern" via SettingsForm', async () => {
+  it('sets data-gg-theme="classic" by default on root and switches live to "tournament" and "modern" via SettingsForm', async () => {
     await act(async () => {
       root.render(
         React.createElement(
@@ -137,9 +139,16 @@ describe('Classic installer theme default & Modern switch', () => {
     const styleSeg = host.querySelector('[data-testid="pref-style"]')
     expect(styleSeg).not.toBeNull()
     const classicInput = styleSeg!.querySelector<HTMLInputElement>('input[value="classic"]')
+    const tournamentInput = styleSeg!.querySelector<HTMLInputElement>('input[value="tournament"]')
     const modernInput = styleSeg!.querySelector<HTMLInputElement>('input[value="modern"]')
     expect(classicInput?.checked).toBe(true)
+    expect(tournamentInput?.checked).toBe(false)
     expect(modernInput?.checked).toBe(false)
+
+    await act(async () => {
+      tournamentInput!.click()
+    })
+    expect(document.documentElement.dataset.ggTheme).toBe('tournament')
 
     await act(async () => {
       modernInput!.click()
@@ -148,11 +157,13 @@ describe('Classic installer theme default & Modern switch', () => {
 
     const searchInput = host.querySelector<HTMLInputElement>('[data-testid="settings-search"]')
     expect(searchInput).not.toBeNull()
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, 'modern')
-      searchInput!.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(host.querySelector('[data-testid="settings-appearance"]')).not.toBeNull()
+    for (const kw of ['modern', 'tournament', 'ut99']) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(searchInput, kw)
+        searchInput!.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(host.querySelector('[data-testid="settings-appearance"]'), `search "${kw}"`).not.toBeNull()
+    }
   })
 
   it('meets WCAG AA contrast ratios (>= 4.5:1) across Classic, Modern, Confirm and Splash palettes and prevents sidebar selector leak', () => {
@@ -257,17 +268,69 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(contrastRatio('#b9d8f8', '#143658')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#ffffff', '#2a4e82')).toBeGreaterThanOrEqual(4.5)
 
-    // Classic workstation status bar, modal/drawer padding, scrollbars, active explorer row, and sunken viewport bezel rules exist
+    // Classic workstation status bar, modal/drawer padding, scrollbars, active explorer row, and sunken viewport bezel rules exist (shared with Tournament)
     expect(css).toContain('.gg-classic-statusbar')
     expect(css).toContain('.gg-classic-status-pane')
     expect(css).toContain('.gg-classic-status-text')
-    expect(css).toContain(":root[data-gg-theme='classic'] .mantine-Drawer-body")
-    expect(css).toContain(":root[data-gg-theme='classic'] ::-webkit-scrollbar-thumb")
-    expect(css).toContain(":root[data-gg-theme='classic'] [data-testid='preview']")
-    expect(css).toContain(":root[data-gg-theme='classic'] .gg-quake-tab")
-    expect(css).toContain(":root[data-gg-theme='classic'] .gg-viewer-bar")
-    expect(css).toContain(":root[data-gg-theme='classic'] :is(.gg-viewer-toggle")
-    expect(css).toContain(":root[data-gg-theme='classic'] :where(main) button:is(:not([class]), [class='']):not([data-vp-overlay])")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Drawer-body")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) ::-webkit-scrollbar-thumb")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) [data-testid='preview']")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-quake-tab")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-viewer-bar")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) :is(.gg-viewer-toggle")
+    expect(css).toContain(":root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) :where(main) button:is(:not([class]), [class='']):not([data-vp-overlay])")
+
+    // Tournament Gold (Light) & Metal (Dark) WCAG AA contrast + metallic texture tokens
+    const utLight = parseTokens(extractCssBlock(css, ":root:root[data-gg-theme='tournament'][data-mantine-color-scheme='light']"))
+    const utDark = parseTokens(extractCssBlock(css, ":root:root[data-gg-theme='tournament'][data-mantine-color-scheme='dark']"))
+    for (const key of lightFilledKeys) {
+      expect(contrastRatio('#ffffff', utLight[key]!), `white on tournament light ${key}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio('#ffffff', utDark[key]!), `white on tournament dark ${key}`).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(contrastRatio('#ffffff', utLight['--mantine-primary-color-filled']!), 'white on tournament light primary').toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', utDark['--mantine-primary-color-filled']!), 'white on tournament dark primary').toBeGreaterThanOrEqual(4.5)
+    for (const bg of [utLight['--mantine-color-body']!, utLight['--gg-card']!]) {
+      expect(contrastRatio(utLight['--mantine-color-text']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utLight['--mantine-color-dimmed']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utLight['--mantine-color-anchor']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utLight['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utLight['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utLight['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+      for (const key of lightSemanticKeys) {
+        expect(contrastRatio(utLight[key]!, bg), `tournament light ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    for (const bg of [utDark['--mantine-color-body']!, utDark['--gg-card']!]) {
+      expect(contrastRatio(utDark['--mantine-color-text']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utDark['--mantine-color-dimmed']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utDark['--mantine-color-anchor']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utDark['--mantine-color-error']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utDark['--gg-warn']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utDark['--gg-bad']!, bg)).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(utDark['--gg-ok']!, bg)).toBeGreaterThanOrEqual(4.5)
+      for (const key of lightSemanticKeys) {
+        expect(contrastRatio(utDark[key]!, bg), `tournament dark ${key} on ${bg}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    // Tournament Gold & Metal metallic button, sidebar, and titlebar stops
+    expect(contrastRatio('#ffffff', '#855805')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#946308')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(utLight['--mantine-color-text']!, '#cec3ab')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#2c2314')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#f2dfab', '#2c2314')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ebd084', '#2c2314')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#5c4314')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#2b63a3')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#3470b5')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(utDark['--mantine-color-text']!, '#374252')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#172333')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#bdd4ee', '#172333')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#f2c94c', '#172333')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#1f4875')).toBeGreaterThanOrEqual(4.5)
+    expect(css).toContain('--gg-ut-btn-tex:')
+    expect(css).toContain('--gg-ut-primary-tex:')
+    expect(css).toContain('--gg-ut-sidebar-tex:')
+    expect(css).toContain('--gg-ut-title-tex:')
 
     const confirmCss = read('electron/confirm/confirm.css')
     const confirmLight = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='light']"))

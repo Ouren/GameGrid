@@ -30,6 +30,7 @@ const THEME_LABELS: Record<ThemeChoice, string> = {
 
 const STYLE_LABELS: Record<StyleChoice, string> = {
   classic: 'Classic',
+  tournament: 'Tournament',
   modern: 'Modern',
 }
 
