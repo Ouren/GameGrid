@@ -78,6 +78,12 @@ function loadHdriTarget(gl: THREE.WebGLRenderer, url: string): Promise<THREE.Web
 }
 
 /** Plain functions so the three.js scene objects from hooks are mutated outside React render. */
+function setEnvPending(gl: THREE.WebGLRenderer, pending: boolean): void {
+  if (!gl.domElement) return
+  if (pending) gl.domElement.dataset.envPending = '1'
+  else delete gl.domElement.dataset.envPending
+}
+
 function setSceneEnvironment(
   scene: THREE.Scene,
   tex: THREE.Texture | null,
@@ -117,18 +123,24 @@ function HdriEnv({
   useEffect(() => {
     let cancelled = false
     let ownedTex: THREE.Texture | null = null
+    setEnvPending(gl, true)
     loadHdriTarget(gl, url)
       .then((target) => {
         if (cancelled) return
         ownedTex = target.texture
         setSceneEnvironment(scene, target.texture, showBackground, rotationRad, intensity, backgroundBlur)
+        setEnvPending(gl, false)
         invalidate()
       })
       .catch(() => {
-        if (!cancelled) onError(url)
+        if (!cancelled) {
+          setEnvPending(gl, false)
+          onError(url)
+        }
       })
     return () => {
       cancelled = true
+      setEnvPending(gl, false)
       if (ownedTex && scene.environment === ownedTex) {
         setSceneEnvironment(scene, null, false, 0, 1, 0)
         invalidate()

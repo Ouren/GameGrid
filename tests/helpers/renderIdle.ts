@@ -52,9 +52,20 @@ export function idleApp() {
   /** For a failure message: input, size and scroll events, and the camera and canvas size at each frame, in the last seconds. */
   const trace = (): Promise<string> => page.evaluate(() => (window as unknown as { ggTrace?: () => string }).ggTrace?.() ?? 'no trace')
 
-  /** Waits for drawing to stop (half a second without a frame), then requires two seconds with none at all. */
+  /** Waits for async HDRI environment setup and drawing to stop (half a second without a frame), then requires two seconds with none at all. */
   async function expectIdle(label: string): Promise<void> {
-    await expect.poll(async () => (await drawnDuring(500)).draws, { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` }).toBe(0)
+    await expect
+      .poll(
+        async () => {
+          const envPending = await page.evaluate(
+            () => Boolean(document.querySelector<HTMLElement>('[data-testid="preview"] canvas')?.dataset.envPending),
+          )
+          if (envPending) return -1
+          return (await drawnDuring(500)).draws
+        },
+        { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` },
+      )
+      .toBe(0)
     const drawn = await drawnDuring(IDLE_MS)
     const why = drawn.frames || drawn.draws ? `
   ${await trace()}` : ''
