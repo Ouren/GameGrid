@@ -152,10 +152,10 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
           data-testid="shell-theme-toggle"
           aria-label={`Theme: ${THEME_LABELS[currentTheme]}. Switch to ${THEME_LABELS[nextTheme]}.`}
           title={`Switch theme to ${THEME_LABELS[nextTheme]}`}
+          rightSection={<span>{THEME_LABELS[currentTheme]}</span>}
           onClick={() => set('appearance', { theme: nextTheme })}
         >
-          <span>Theme</span>
-          <span>{THEME_LABELS[currentTheme]}</span>
+          Theme
         </Button>
         <Button
           type="button"
@@ -167,10 +167,10 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
           data-testid="shell-style-toggle"
           aria-label={`Style: ${STYLE_LABELS[currentStyle]}. Switch to ${STYLE_LABELS[nextStyle]}.`}
           title={`Switch style to ${STYLE_LABELS[nextStyle]}`}
+          rightSection={<span>{STYLE_LABELS[currentStyle]}</span>}
           onClick={() => set('appearance', { style: nextStyle })}
         >
-          <span>Style</span>
-          <span>{STYLE_LABELS[currentStyle]}</span>
+          Style
         </Button>
         {saveError ? (
           <Text size="xs" c="orange" role="status" mt={4} px={6} data-testid="prefs-save-error">

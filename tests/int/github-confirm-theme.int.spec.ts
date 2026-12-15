@@ -8,7 +8,7 @@ import fs from 'node:fs'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { themeFrom } from '@/desktop/confirmTheme'
+import { styleFrom, themeFrom } from '@/desktop/confirmTheme'
 import { writeModel } from '@/desktop/confirmModel'
 
 const read = (name: string) => fs.readFileSync(`electron/confirm/${name}`, 'utf8')
@@ -21,12 +21,21 @@ describe('what main accepts from the app page', () => {
   it.each([undefined, null, '', 'auto', 'Dark', ' dark', 'dark;color:red', 1, true, ['dark'], { toString: () => 'dark' }])('nothing for %j: the system theme stays', (value) => {
     expect(themeFrom(value)).toBeNull()
   })
+
+  it.each(['classic', 'tournament', 'modern'])('accepts style %s', (value) => {
+    expect(styleFrom(value)).toBe(value)
+  })
+
+  it.each([undefined, null, '', 'ut99', 'Tournament', 1, true])('ignores invalid style %j', (value) => {
+    expect(styleFrom(value)).toBeNull()
+  })
 })
 
 describe('the page', () => {
   afterEach(() => {
     vi.useRealTimers()
     document.documentElement.removeAttribute('data-theme')
+    document.documentElement.removeAttribute('data-style')
   })
 
   const model = writeModel({
@@ -42,16 +51,18 @@ describe('the page', () => {
     envelope: '{}',
   })
 
-  async function show(theme: () => Promise<unknown>) {
+  async function show(theme: () => Promise<unknown>, style?: () => Promise<unknown>) {
     vi.useFakeTimers()
     document.documentElement.removeAttribute('data-theme')
+    document.documentElement.removeAttribute('data-style')
     const html = read('confirm.html')
     document.documentElement.innerHTML = html.slice(html.indexOf('<head>'), html.lastIndexOf('</html>'))
-    ;(window as unknown as { confirmApi: unknown }).confirmApi = { model: async () => model, answer: async () => true, theme }
+    ;(window as unknown as { confirmApi: unknown }).confirmApi = { model: async () => model, answer: async () => true, theme, ...(style ? { style } : {}) }
     new Function(read('confirm.js'))()
     await vi.advanceTimersByTimeAsync(0)
     return {
       theme: document.documentElement.getAttribute('data-theme'),
+      style: document.documentElement.getAttribute('data-style'),
       body: document.body.innerHTML,
       focused: document.activeElement?.textContent,
     }
@@ -70,19 +81,33 @@ describe('the page', () => {
     expect((await show(async () => value)).theme).toBeNull()
   })
 
+  it('applies data-style="tournament" only for tournament while keeping body and focus identical', async () => {
+    const plain = await system()
+    const ut = await show(async () => 'dark', async () => 'tournament')
+    expect(ut.theme).toBe('dark')
+    expect(ut.style).toBe('tournament')
+    expect(ut.body).toBe(plain.body)
+    expect(ut.focused).toBe('Cancel')
+
+    for (const bad of ['classic', 'modern', null, 'ut99']) {
+      expect((await show(async () => 'light', async () => bad)).style).toBeNull()
+    }
+    expect((await show(async () => 'light', () => Promise.reject(new Error('no')))).style).toBeNull()
+  })
+
   it.each([
     ['never answers', () => new Promise<never>(() => undefined)],
     ['fails', () => Promise.reject(new Error('no'))],
   ])('shows everything at once when the theme %s', async (_name, theme) => {
     const plain = await system()
     const out = await show(theme)
-    expect(out).toEqual({ ...plain, theme: null })
+    expect(out).toEqual({ ...plain, theme: null, style: null })
   })
 
   it('has themes that set colours and nothing else', () => {
     const css = read('confirm.css')
-    const rules = [...css.matchAll(/([^{}]*\[data-theme[^{}]*)\{([^{}]*)\}/g)]
-    expect(rules).toHaveLength(2)
+    const rules = [...css.matchAll(/([^{}]*\[data-(?:theme|style)[^{}]*)\{([^{}]*)\}/g)]
+    expect(rules.length).toBeGreaterThanOrEqual(6)
     for (const [, , body] of rules) {
       const names = body!.split(';').map((d) => d.split(':')[0]!.trim()).filter(Boolean)
       expect(names.length).toBeGreaterThan(5)

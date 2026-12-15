@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 
 import { SEND_DELAY_MS, createConfirmGate } from '../src/desktop/confirmGate'
 import { MIN_WINDOW_HEIGHT, grantModel, windowHeight, writeModel, type ConfirmModel } from '../src/desktop/confirmModel'
-import { themeFrom, type ConfirmTheme } from '../src/desktop/confirmTheme'
+import { styleFrom, themeFrom, type ConfirmStyle, type ConfirmTheme } from '../src/desktop/confirmTheme'
 import type { WriteWindows } from '../src/desktop/githubWrites'
 
 export interface ConfirmWindowDeps {
@@ -30,6 +30,13 @@ function appTheme(parent: BrowserWindow | undefined): Promise<ConfirmTheme> {
   return parent.webContents
     .executeJavaScript('document.documentElement.getAttribute("data-mantine-color-scheme")')
     .then(themeFrom, () => null)
+}
+
+function appStyle(parent: BrowserWindow | undefined): Promise<ConfirmStyle> {
+  if (!parent || parent.isDestroyed()) return Promise.resolve(null)
+  return parent.webContents
+    .executeJavaScript('document.documentElement.getAttribute("data-gg-theme")')
+    .then(styleFrom, () => null)
 }
 
 /** true: the person clicked Send or Allow. Anything else, an abort included, is false. */
@@ -64,6 +71,7 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
     win.removeMenu()
     const gate = createConfirmGate()
     const theme = appTheme(parent)
+    const style = appStyle(parent)
     let settled = false
     const finish = (confirmed: boolean) => {
       if (settled) return
@@ -79,6 +87,7 @@ function show(deps: ConfirmWindowDeps, model: ConfirmModel, signal: AbortSignal)
     const ownFrame = (frame: Electron.WebFrameMain | null) => frame !== null && !win.isDestroyed() && frame === win.webContents.mainFrame && frame.url === page
     win.webContents.ipc.handle('confirm:model', (event) => (ownFrame(event.senderFrame) ? model : null))
     win.webContents.ipc.handle('confirm:theme', (event) => (ownFrame(event.senderFrame) ? theme : null))
+    win.webContents.ipc.handle('confirm:style', (event) => (ownFrame(event.senderFrame) ? style : null))
     win.webContents.ipc.handle('confirm:answer', (event, what: unknown) => {
       const own = ownFrame(event.senderFrame)
       if (own && what === 'cancel') {

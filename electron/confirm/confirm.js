@@ -122,6 +122,14 @@
       if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme)
     })
     .catch(() => undefined)
+  if (typeof api.style === 'function') {
+    Promise.resolve()
+      .then(() => api.style())
+      .then((style) => {
+        if (style === 'tournament') document.documentElement.setAttribute('data-style', style)
+      })
+      .catch(() => undefined)
+  }
 
   api.model().then((model) => {
     document.title = model.title

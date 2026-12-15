@@ -342,6 +342,15 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(contrastRatio(confirmDark['--muted']!, confirmDark['--bg']!)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio(confirmDark['--warn']!, confirmDark['--warn-bg']!)).toBeGreaterThanOrEqual(4.5)
 
+    const confirmUtLight = parseTokens(extractCssBlock(confirmCss, ":root[data-style='tournament'][data-theme='light']"))
+    const confirmUtDark = parseTokens(extractCssBlock(confirmCss, ":root[data-style='tournament'][data-theme='dark']"))
+    expect(contrastRatio(confirmUtLight['--fg']!, confirmUtLight['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmUtLight['--muted']!, confirmUtLight['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmUtLight['--warn']!, confirmUtLight['--warn-bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmUtDark['--fg']!, confirmUtDark['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmUtDark['--muted']!, confirmUtDark['--bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmUtDark['--warn']!, confirmUtDark['--warn-bg']!)).toBeGreaterThanOrEqual(4.5)
+
     const splashCss = read('electron/splash/splash.css')
     expect(splashCss).toContain('.splash-banner')
     expect(splashCss).toContain('.progress-track')
