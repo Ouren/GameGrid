@@ -132,15 +132,14 @@ function FontSpecimen({ source, onRendered }: { source: FontSource; onRendered: 
         aria-label="Sample text"
         placeholder={DEFAULT_SAMPLE}
         data-testid="font-sample-input"
-        style={{ width: '100%', padding: '6px 10px', fontSize: 14, borderRadius: 4, border: '1px solid var(--mantine-color-default-border, #555)', background: 'transparent', color: 'inherit' }}
+        style={{ width: '100%', padding: '6px 10px', fontSize: 14 }}
       />
 
       <div
+        className="gg-viewer-surface"
         data-testid="font-specimen"
         style={{
           padding: 16,
-          borderRadius: 6,
-          border: '1px solid var(--mantine-color-default-border, #555)',
           fontFamily: activeFamily,
           fontSize,
           letterSpacing: `${trackingEm}em`,
@@ -163,10 +162,9 @@ function FontSpecimen({ source, onRendered }: { source: FontSource; onRendered: 
       </div>
 
       <div
+        className="gg-viewer-surface"
         style={{
           padding: 12,
-          borderRadius: 6,
-          border: '1px solid var(--mantine-color-default-border, #555)',
           fontFamily: activeFamily,
           fontSize: 18,
           letterSpacing: '0.04em',

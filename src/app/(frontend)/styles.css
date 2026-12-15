@@ -1718,6 +1718,175 @@ a.gg-tile:focus-visible {
   font-size: 0.85em;
 }
 
+/* Shared asset-viewer chrome (overridden for Classic under [data-gg-theme='classic']) */
+.gg-quake-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid #8886;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+}
+
+.gg-quake-tab {
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid #8886;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 400;
+}
+
+.gg-quake-tab[aria-selected='true'] {
+  border-color: #1c7ed6;
+  background: rgba(28, 126, 214, 0.16);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.gg-quake-tile {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 6px;
+  border-radius: 6px;
+  border: 1px solid #8886;
+  background: transparent;
+  color: inherit;
+}
+
+button.gg-quake-tile {
+  cursor: pointer;
+}
+
+.gg-quake-tile[data-chosen='true'],
+.gg-quake-tile[aria-pressed='true'] {
+  border: 3px solid #1c7ed6;
+}
+
+.gg-quake-tile-frame,
+.gg-quake-tile-error {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.gg-quake-tile-frame {
+  border: 1px solid #8888;
+}
+
+.gg-quake-tile-error {
+  border: 2px dashed #c92a2a;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.gg-viewer-bar {
+  background: var(--gg-card, transparent);
+  border: 1px solid var(--mantine-color-default-border, #5c6370);
+  border-radius: 6px;
+}
+
+.gg-viewer-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 1px 7px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--mantine-color-text, inherit);
+  background: transparent;
+  border: 1px solid var(--mantine-color-default-border, #5c6370);
+}
+
+.gg-viewer-help-btn[aria-expanded='true'] {
+  background: var(--gg-tint, var(--mantine-primary-color-light, transparent));
+  border: 2px solid var(--mantine-primary-color-filled, #3b6fd6);
+}
+
+.gg-viewer-popover {
+  color: var(--mantine-color-text, inherit);
+  background: var(--gg-card, var(--mantine-color-body, #1a1b1e));
+  border: 1px solid var(--mantine-color-default-border, #5c6370);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+
+.gg-viewer-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--mantine-color-default-hover, rgba(128, 128, 128, 0.16));
+  border: 1px solid var(--mantine-color-default-border, #5c6370);
+}
+
+.gg-viewer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--mantine-color-default-border, #5c6370);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.gg-viewer-toggle {
+  padding: 2px 8px;
+  font-size: 12px;
+  border-radius: 4px;
+  border: 1px solid var(--mantine-color-default-border, #444);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.gg-viewer-toggle[aria-pressed='true'] {
+  background: var(--mantine-primary-color-filled, #228be6);
+  color: #ffffff;
+}
+
+.gg-viewer-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  border-radius: 4px;
+  border: 1px solid var(--mantine-color-default-border, #444);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.gg-viewer-surface {
+  border-radius: 6px;
+  border: 1px solid var(--mantine-color-default-border, #555);
+  background: var(--gg-card);
+}
+
 /* Assign to: the chosen people as round initials and a "+ add". */
 .gg-assign {
   display: inline-flex;
@@ -2534,12 +2703,209 @@ a.gg-tile:focus-visible {
   box-shadow: 0 1px 0 var(--gg-wiz-hi);
 }
 
-/* Sunken 2px classic viewport bezel without altering viewport overlay controls */
+/* Classic workstation frame for asset viewers & sunken 3D canvas viewport */
 :root[data-gg-theme='classic'] [data-testid='preview'] {
+  background: var(--gg-wiz-face);
+  padding: 8px;
+  border-radius: 0;
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] [data-testid='preview'] .gg-vp {
   border-top: 2px solid var(--gg-wiz-dark);
   border-left: 2px solid var(--gg-wiz-dark);
   border-right: 2px solid var(--gg-wiz-hi);
   border-bottom: 2px solid var(--gg-wiz-hi);
+}
+
+/* Plain HTML controls inside main (keeping .gg-vp* 3D HUD overlays untouched) */
+:root[data-gg-theme='classic'] :where(main) button:is(:not([class]), [class='']):not([data-vp-overlay]) {
+  background: var(--gg-classic-btn-bg);
+  color: var(--gg-wiz-ink);
+  border-radius: 2px;
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] :where(main) button:is(:not([class]), [class='']):not([data-vp-overlay]):hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--gg-classic-btn-hover);
+  border-top-color: var(--gg-wiz-hi);
+  border-left-color: var(--gg-wiz-hi);
+  border-right-color: var(--gg-wiz-dark);
+  border-bottom-color: var(--gg-wiz-dark);
+}
+
+:root[data-gg-theme='classic'] :where(main) button:is(:not([class]), [class='']):not([data-vp-overlay]):is(:active, [aria-pressed='true'], [aria-expanded='true']):not(:disabled):not([aria-disabled='true']) {
+  background: var(--gg-classic-btn-active);
+  border-top: 2px solid var(--gg-wiz-dark);
+  border-left: 2px solid var(--gg-wiz-dark);
+  border-right: 2px solid var(--gg-wiz-hi);
+  border-bottom: 2px solid var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] :where(main) :is(select:is(:not([class]), [class='']), input:is(:not([class]), [class='']):not([type='checkbox'], [type='radio'], [type='range'], [type='color']), textarea:is(:not([class]), [class=''])):not([data-vp-overlay]) {
+  background-color: var(--gg-wiz-field);
+  color: var(--gg-wiz-ink);
+  border-radius: 2px;
+  border-top: 2px solid var(--gg-wiz-lo);
+  border-left: 2px solid var(--gg-wiz-lo);
+  border-right: 2px solid var(--gg-wiz-hi);
+  border-bottom: 2px solid var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.12);
+}
+
+:root[data-gg-theme='classic'] :where(main) fieldset:not(.gg-vp *) {
+  border-radius: 2px;
+  border: 1px solid var(--gg-wiz-lo);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-hi);
+}
+
+:root[data-gg-theme='classic'] :where(main) code:is(:not([class]), [class='']) {
+  border-radius: 2px;
+  background: var(--gg-wiz-field);
+  border: 1px solid var(--gg-wiz-mid);
+}
+
+/* Classic Win2K inspector folder tabs & texture tiles */
+:root[data-gg-theme='classic'] .gg-quake-tablist {
+  gap: 3px;
+  padding-bottom: 0;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--gg-wiz-lo);
+  box-shadow: 0 1px 0 var(--gg-wiz-hi);
+}
+
+:root[data-gg-theme='classic'] .gg-quake-tab {
+  padding: 4px 12px;
+  border-radius: 2px 2px 0 0;
+  background: var(--gg-classic-btn-bg);
+  color: var(--gg-wiz-ink);
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 0;
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid);
+  text-decoration: none;
+}
+
+:root[data-gg-theme='classic'] .gg-quake-tab:hover:not([aria-selected='true']) {
+  background: var(--gg-classic-btn-hover);
+}
+
+:root[data-gg-theme='classic'] .gg-quake-tab[aria-selected='true'] {
+  position: relative;
+  top: 1px;
+  padding-bottom: 6px;
+  background: var(--gg-wiz-face);
+  color: var(--gg-wiz-ink);
+  border-top-color: var(--gg-wiz-hi);
+  border-left-color: var(--gg-wiz-hi);
+  border-right-color: var(--gg-wiz-dark);
+  border-bottom: 0;
+  box-shadow: inset 0 2px 0 var(--gg-classic-header-rule), inset 1px 0 0 var(--gg-wiz-mid);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+:root[data-gg-theme='classic'] .gg-quake-tile {
+  background: var(--gg-card);
+  color: var(--gg-wiz-ink);
+  border-radius: 2px;
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] .gg-quake-tile[data-chosen='true'],
+:root[data-gg-theme='classic'] .gg-quake-tile[aria-pressed='true'] {
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow: inset 0 0 0 1px var(--mantine-primary-color-filled);
+}
+
+:root[data-gg-theme='classic'] .gg-quake-tile-frame {
+  border-radius: 0;
+  border-top: 2px solid var(--gg-wiz-lo);
+  border-left: 2px solid var(--gg-wiz-lo);
+  border-right: 2px solid var(--gg-wiz-hi);
+  border-bottom: 2px solid var(--gg-wiz-hi);
+}
+
+:root[data-gg-theme='classic'] .gg-quake-tile-error {
+  border-radius: 0;
+}
+
+/* Classic viewer bars, toggles, swatches, help popovers & specimen panes */
+:root[data-gg-theme='classic'] .gg-viewer-bar {
+  background: var(--gg-wiz-face);
+  border-radius: 2px;
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] :is(.gg-viewer-toggle, .gg-viewer-help-btn, .gg-viewer-close, .gg-viewer-swatch) {
+  background: var(--gg-classic-btn-bg);
+  color: var(--gg-wiz-ink);
+  border-radius: 2px;
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] :is(.gg-viewer-toggle, .gg-viewer-help-btn, .gg-viewer-close, .gg-viewer-swatch):hover {
+  background: var(--gg-classic-btn-hover);
+}
+
+:root[data-gg-theme='classic'] :is(.gg-viewer-toggle[aria-pressed='true'], .gg-viewer-help-btn[aria-expanded='true']) {
+  background: var(--gg-classic-primary-bg);
+  color: var(--gg-classic-primary-ink);
+  border-top: 2px solid rgba(185, 216, 248, 0.72);
+  border-left: 2px solid rgba(185, 216, 248, 0.72);
+  border-right: 2px solid #061530;
+  border-bottom: 2px solid #061530;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.16), inset -1px -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+:root[data-gg-theme='classic'] .gg-viewer-popover {
+  border-radius: 0;
+  background: var(--gg-wiz-face);
+  color: var(--gg-wiz-ink);
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo), 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-gg-theme='classic'] .gg-viewer-kbd {
+  border-radius: 2px;
+  color: var(--gg-wiz-ink);
+  background: var(--gg-wiz-pane);
+  border: 1px solid var(--gg-wiz-lo);
+}
+
+:root[data-gg-theme='classic'] .gg-viewer-surface {
+  border-radius: 2px;
+  background: var(--gg-wiz-field);
+  border-top: 2px solid var(--gg-wiz-lo);
+  border-left: 2px solid var(--gg-wiz-lo);
+  border-right: 2px solid var(--gg-wiz-hi);
+  border-bottom: 2px solid var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.08);
 }
 
 @media (forced-colors: active) {
@@ -2556,7 +2922,11 @@ a.gg-tile:focus-visible {
   :root[data-gg-theme='classic'] .gg-empty,
   :root[data-gg-theme='classic'] .gg-tile,
   :root[data-gg-theme='classic'] .gg-classic-statusbar,
-  :root[data-gg-theme='classic'] .gg-classic-status-pane {
+  :root[data-gg-theme='classic'] .gg-classic-status-pane,
+  :root[data-gg-theme='classic'] .gg-quake-tile,
+  :root[data-gg-theme='classic'] .gg-viewer-bar,
+  :root[data-gg-theme='classic'] .gg-viewer-popover,
+  :root[data-gg-theme='classic'] .gg-viewer-surface {
     background: Canvas !important;
     background-image: none !important;
     color: CanvasText !important;
@@ -2566,7 +2936,13 @@ a.gg-tile:focus-visible {
   :root[data-gg-theme='classic'] .mantine-Button-root,
   :root[data-gg-theme='classic'] .gg-minibtn,
   :root[data-gg-theme='classic'] [data-testid='palette-trigger'],
-  :root[data-gg-theme='classic'] .gg-railbtn {
+  :root[data-gg-theme='classic'] .gg-railbtn,
+  :root[data-gg-theme='classic'] :where(main) button:is(:not([class]), [class='']):not([data-vp-overlay]),
+  :root[data-gg-theme='classic'] .gg-quake-tab,
+  :root[data-gg-theme='classic'] .gg-viewer-toggle,
+  :root[data-gg-theme='classic'] .gg-viewer-help-btn,
+  :root[data-gg-theme='classic'] .gg-viewer-close,
+  :root[data-gg-theme='classic'] .gg-viewer-swatch {
     background: ButtonFace !important;
     background-image: none !important;
     color: ButtonText !important;

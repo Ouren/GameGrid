@@ -264,6 +264,10 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(css).toContain(":root[data-gg-theme='classic'] .mantine-Drawer-body")
     expect(css).toContain(":root[data-gg-theme='classic'] ::-webkit-scrollbar-thumb")
     expect(css).toContain(":root[data-gg-theme='classic'] [data-testid='preview']")
+    expect(css).toContain(":root[data-gg-theme='classic'] .gg-quake-tab")
+    expect(css).toContain(":root[data-gg-theme='classic'] .gg-viewer-bar")
+    expect(css).toContain(":root[data-gg-theme='classic'] :is(.gg-viewer-toggle")
+    expect(css).toContain(":root[data-gg-theme='classic'] :where(main) button:is(:not([class]), [class='']):not([data-vp-overlay])")
 
     const confirmCss = read('electron/confirm/confirm.css')
     const confirmLight = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='light']"))

@@ -563,13 +563,11 @@ export function ShaderViewer({
 
       {built && !fallbackReason && showUniforms && editableUniforms.length > 0 && (
         <div
+          className="gg-viewer-surface"
           data-testid="shader-uniform-controls"
           style={{
             marginTop: 8,
             padding: '8px 12px',
-            borderRadius: 6,
-            border: '1px solid var(--mantine-color-default-border)',
-            background: 'var(--gg-card)',
             fontSize: 12,
           }}
         >

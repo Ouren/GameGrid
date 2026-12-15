@@ -68,9 +68,6 @@ const INLINE_BAR_STYLE: CSSProperties = {
   flexWrap: 'wrap',
   gap: 8,
   padding: '6px 8px',
-  background: 'var(--gg-card, transparent)',
-  border: '1px solid var(--mantine-color-default-border, #5c6370)',
-  borderRadius: 6,
   fontSize: 13,
 }
 
@@ -193,26 +190,9 @@ export function ViewerShortcutsPopover({
     }
   }
 
-  const triggerStyle: CSSProperties = isOverlay
+  const triggerStyle: CSSProperties | undefined = isOverlay
     ? { minWidth: 30, justifyContent: 'center', fontWeight: 700 }
-    : {
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minWidth: 26,
-        minHeight: 26,
-        padding: '1px 7px',
-        fontSize: 12,
-        fontWeight: 700,
-        lineHeight: 1,
-        borderRadius: 4,
-        cursor: 'pointer',
-        color: 'var(--mantine-color-text, inherit)',
-        background: open ? 'var(--gg-tint, var(--mantine-primary-color-light, transparent))' : 'transparent',
-        border: open
-          ? '2px solid var(--mantine-primary-color-filled, #3b6fd6)'
-          : '1px solid var(--mantine-color-default-border, #5c6370)',
-      }
+    : undefined
 
   const popoverStyle: CSSProperties = isOverlay
     ? {
@@ -242,16 +222,11 @@ export function ViewerShortcutsPopover({
         width: 'max-content',
         maxWidth: 'min(320px, 100%)',
         padding: '10px 12px',
-        color: 'var(--mantine-color-text, inherit)',
-        background: 'var(--gg-card, var(--mantine-color-body, #1a1b1e))',
-        border: '1px solid var(--mantine-color-default-border, #5c6370)',
-        borderRadius: 8,
-        boxShadow: '0 6px 20px rgba(0, 0, 0, 0.25)',
         fontSize: 12,
         textAlign: 'left',
       }
 
-  const kbdStyle: CSSProperties = isOverlay
+  const kbdStyle: CSSProperties | undefined = isOverlay
     ? {
         display: 'inline-block',
         padding: '1px 5px',
@@ -264,33 +239,25 @@ export function ViewerShortcutsPopover({
         background: '#252932',
         border: '1px solid #5c6370',
       }
-    : {
-        display: 'inline-block',
-        padding: '1px 5px',
-        borderRadius: 4,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: 11,
-        fontWeight: 600,
-        whiteSpace: 'nowrap',
-        background: 'var(--mantine-color-default-hover, rgba(128, 128, 128, 0.16))',
-        border: '1px solid var(--mantine-color-default-border, #5c6370)',
-      }
+    : undefined
 
-  const closeBtnStyle: CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 22,
-    minHeight: 22,
-    padding: '0 4px',
-    fontSize: 14,
-    lineHeight: 1,
-    color: 'inherit',
-    background: 'transparent',
-    border: isOverlay ? '1px solid #5c6370' : '1px solid var(--mantine-color-default-border, #5c6370)',
-    borderRadius: 4,
-    cursor: 'pointer',
-  }
+  const closeBtnStyle: CSSProperties | undefined = isOverlay
+    ? {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minWidth: 22,
+        minHeight: 22,
+        padding: '0 4px',
+        fontSize: 14,
+        lineHeight: 1,
+        color: 'inherit',
+        background: 'transparent',
+        border: '1px solid #5c6370',
+        borderRadius: 4,
+        cursor: 'pointer',
+      }
+    : undefined
 
   return (
     <span
@@ -305,7 +272,7 @@ export function ViewerShortcutsPopover({
       <button
         ref={triggerRef}
         type="button"
-        className={isOverlay ? 'gg-vp-btn' : undefined}
+        className={isOverlay ? 'gg-vp-btn' : 'gg-viewer-help-btn'}
         data-testid={triggerTestId}
         data-vp-overlay={isOverlay ? '' : undefined}
         aria-label={label}
@@ -326,6 +293,7 @@ export function ViewerShortcutsPopover({
           role="dialog"
           aria-label={title}
           tabIndex={-1}
+          className={isOverlay ? undefined : 'gg-viewer-popover'}
           data-testid={popoverTestId}
           data-vp-overlay={isOverlay ? '' : undefined}
           onKeyDown={onPopoverKeyDown}
@@ -335,6 +303,7 @@ export function ViewerShortcutsPopover({
             <strong style={{ fontSize: 12 }}>{title}</strong>
             <button
               type="button"
+              className={isOverlay ? undefined : 'gg-viewer-close'}
               aria-label="Close keyboard shortcuts"
               onClick={() => close(true)}
               style={closeBtnStyle}
@@ -346,7 +315,7 @@ export function ViewerShortcutsPopover({
             {shortcuts.map((s) => (
               <div key={`${s.keys}-${s.action}`} style={{ display: 'contents' }}>
                 <dt style={{ margin: 0 }}>
-                  <kbd style={kbdStyle}>{s.keys}</kbd>
+                  <kbd className={isOverlay ? undefined : 'gg-viewer-kbd'} style={kbdStyle}>{s.keys}</kbd>
                 </dt>
                 <dd style={{ margin: 0 }}>{s.action}</dd>
               </div>
@@ -397,7 +366,9 @@ export function ViewerBar({
   children,
 }: ViewerBarProps) {
   const isOverlay = variant === 'overlay'
-  const mergedClassName = isOverlay ? ['gg-vp-bar', className].filter(Boolean).join(' ') : className
+  const mergedClassName = isOverlay
+    ? ['gg-vp-bar', className].filter(Boolean).join(' ')
+    : ['gg-viewer-bar', className].filter(Boolean).join(' ')
   const mergedStyle = isOverlay ? style : style ? { ...INLINE_BAR_STYLE, ...style } : INLINE_BAR_STYLE
 
   return (

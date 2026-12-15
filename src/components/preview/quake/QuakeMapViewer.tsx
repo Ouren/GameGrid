@@ -308,36 +308,6 @@ const INSPECTOR_TABS: readonly { id: QuakeInspectorTab; label: string; testId: s
   { id: 'facts', label: 'About this level', testId: 'quake-tab-facts' },
 ]
 
-const tabListStyle: CSSProperties = {
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: 6,
-  borderBottom: '1px solid #8886',
-  paddingBottom: 6,
-  marginBottom: 8,
-}
-const tabBaseStyle: CSSProperties = {
-  padding: '4px 10px',
-  borderRadius: 4,
-  borderWidth: 1,
-  borderStyle: 'solid',
-  borderColor: '#8886',
-  background: 'transparent',
-  color: 'inherit',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  fontSize: 'inherit',
-  fontWeight: 400,
-}
-const tabActiveStyle: CSSProperties = {
-  ...tabBaseStyle,
-  borderColor: '#1c7ed6',
-  background: 'rgba(28, 126, 214, 0.16)',
-  fontWeight: 700,
-  textDecoration: 'underline',
-  textUnderlineOffset: 4,
-}
-
 export interface QuakeInspectorTabsProps {
   scene: ViewerScene
   images: ReadonlyMap<string, DecodedImage>
@@ -394,7 +364,7 @@ export function QuakeInspectorTabs({
 
   return (
     <div data-testid="quake-inspector-tabs" style={{ marginTop: 8 }}>
-      <div role="tablist" aria-label="Map inspector" style={tabListStyle}>
+      <div role="tablist" aria-label="Map inspector" className="gg-quake-tablist">
         {INSPECTOR_TABS.map((tab, index) => {
           const selected = activeTab === tab.id
           return (
@@ -408,10 +378,10 @@ export function QuakeInspectorTabs({
               role="tab"
               id={`${tabsId}-tab-${tab.id}`}
               data-testid={tab.testId}
+              className="gg-quake-tab"
               aria-selected={selected}
               aria-controls={`${tabsId}-panel-${tab.id}`}
               tabIndex={selected ? 0 : -1}
-              style={selected ? tabActiveStyle : tabBaseStyle}
               onClick={() => setActiveTab(tab.id)}
               onKeyDown={(e) => onTabKeyDown(e, index)}
             >

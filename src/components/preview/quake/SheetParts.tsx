@@ -15,8 +15,6 @@ import { isPixelImage, shrinkRgba } from './wadImages'
 const TILE = 64
 /** Shows through the see-through texels of a cut-out; an opaque picture covers it. */
 const CHECKER: CSSProperties = { backgroundImage: 'repeating-conic-gradient(#8887 0% 25%, transparent 0% 50%)', backgroundSize: '8px 8px' }
-const frame: CSSProperties = { width: TILE, height: TILE, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #8888', borderRadius: 4 }
-const errorTile: CSSProperties = { ...frame, border: '2px dashed #c92a2a', fontSize: '0.7rem', textAlign: 'center', lineHeight: 1.2 }
 
 const WITHOUT: Record<Exclude<SheetTexture['state'], 'picture'>, string> = {
   failed: 'No picture: not found or unreadable',
@@ -64,11 +62,11 @@ function Tile({ texture, image, mark, onChoose }: TileProps) {
   const body = (
     <>
       {texture.state === 'picture' && image ? (
-        <span style={frame}>
+        <span className="gg-quake-tile-frame" style={{ width: TILE, height: TILE }}>
           <Picture image={image} />
         </span>
       ) : (
-        <span style={texture.state === 'failed' ? errorTile : { ...frame, fontSize: '0.7rem' }} aria-hidden="true">
+        <span className={texture.state === 'failed' ? 'gg-quake-tile-error' : 'gg-quake-tile-frame'} style={{ width: TILE, height: TILE, fontSize: '0.7rem' }} aria-hidden="true">
           {texture.state === 'failed' ? '✕ no picture' : '–'}
         </span>
       )}
@@ -90,15 +88,23 @@ function Tile({ texture, image, mark, onChoose }: TileProps) {
       </span>
     </>
   )
-  const box: CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', width: '100%', textAlign: 'left', padding: 6, borderRadius: 6, border: chosen ? '3px solid #1c7ed6' : '1px solid #8886' }
   return (
     <li style={{ display: 'flex' }}>
       {onChoose ? (
-        <button type="button" data-testid="quake-texture" data-state={texture.state} aria-pressed={chosen} onClick={onChoose} title="Show its faces in the 3D view; choose it again to stop" style={{ ...box, background: 'transparent', color: 'inherit', cursor: 'pointer' }}>
+        <button
+          type="button"
+          className="gg-quake-tile"
+          data-testid="quake-texture"
+          data-state={texture.state}
+          data-chosen={chosen ? 'true' : undefined}
+          aria-pressed={chosen}
+          onClick={onChoose}
+          title="Show its faces in the 3D view; choose it again to stop"
+        >
           {body}
         </button>
       ) : (
-        <div data-testid="quake-texture" data-state={texture.state} style={box}>
+        <div className="gg-quake-tile" data-testid="quake-texture" data-state={texture.state} data-chosen={chosen ? 'true' : undefined}>
           {body}
         </div>
       )}

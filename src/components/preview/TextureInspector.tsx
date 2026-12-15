@@ -73,18 +73,6 @@ function decodeRasterFromImage(img: HTMLImageElement, url: string): DecodedRaste
   }
 }
 
-function btnStyle(active: boolean): CSSProperties {
-  return {
-    padding: '2px 8px',
-    fontSize: 12,
-    borderRadius: 4,
-    border: '1px solid var(--mantine-color-default-border, #444)',
-    background: active ? 'var(--mantine-primary-color-filled, #228be6)' : 'transparent',
-    color: active ? '#fff' : 'inherit',
-    cursor: 'pointer',
-  }
-}
-
 function bgStyleFor(bg: PreviewBg): { className?: string; style: CSSProperties } {
   if (bg === 'dark') return { style: { background: '#14161a' } }
   if (bg === 'light') return { style: { background: '#e9ecef' } }
@@ -246,6 +234,7 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
   return (
     <div data-testid="texture-inspector" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div
+        className="gg-viewer-bar"
         data-testid="texture-inspector-bar"
         style={{
           display: 'flex',
@@ -253,6 +242,7 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 8,
+          padding: '6px 8px',
           fontSize: 12,
         }}
       >
@@ -262,9 +252,9 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
             <button
               key={c.id}
               type="button"
+              className="gg-viewer-toggle"
               aria-pressed={channel === c.id}
               data-testid={`channel-${c.id}`}
-              style={btnStyle(channel === c.id)}
               onClick={() => selectChannel(c.id)}
             >
               {c.label}
@@ -272,9 +262,10 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           ))}
           <button
             type="button"
+            className="gg-viewer-toggle"
             aria-pressed={tiled}
             data-testid="toggle-tile-2x2"
-            style={{ ...btnStyle(tiled), marginLeft: 6 }}
+            style={{ marginLeft: 6 }}
             onClick={() => {
               if (!tiled && channel !== 'rgba') ensureRaster()
               setTiled((v) => !v)
@@ -284,9 +275,9 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           </button>
           <button
             type="button"
+            className="gg-viewer-toggle"
             aria-pressed={showPalette}
             data-testid="toggle-palette"
-            style={btnStyle(showPalette)}
             onClick={() => {
               if (!showPalette) ensureRaster()
               setShowPalette((v) => !v)
@@ -296,9 +287,9 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           </button>
           <button
             type="button"
+            className="gg-viewer-toggle"
             aria-pressed={showSpriteSheet}
             data-testid="toggle-spritesheet"
-            style={btnStyle(showSpriteSheet)}
             onClick={() => {
               setShowSpriteSheet((v) => {
                 if (v) setSpritePlaying(false)
@@ -313,9 +304,9 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
             <button
               key={b.id}
               type="button"
+              className="gg-viewer-toggle"
               aria-pressed={bg === b.id}
               data-testid={`texture-bg-${b.id}`}
-              style={btnStyle(bg === b.id)}
               onClick={() => setBg(b.id)}
             >
               {b.label}
@@ -347,22 +338,10 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
               <button
                 key={sw.hex}
                 type="button"
+                className="gg-viewer-swatch"
                 data-testid="palette-swatch"
                 title={`Copy ${sw.hex} (${Math.round(sw.share * 100)}%)`}
                 onClick={() => copySwatch(sw.hex)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '2px 7px',
-                  fontSize: 11,
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                  borderRadius: 4,
-                  border: '1px solid var(--mantine-color-default-border, #444)',
-                  background: 'transparent',
-                  color: 'inherit',
-                  cursor: 'pointer',
-                }}
               >
                 <span
                   aria-hidden="true"
@@ -436,16 +415,17 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           </label>
           <button
             type="button"
+            className="gg-viewer-toggle"
             data-testid="spritesheet-play"
-            style={btnStyle(spritePlaying)}
+            aria-pressed={spritePlaying}
             onClick={() => setSpritePlaying((p) => !p)}
           >
             {spritePlaying ? 'Pause' : 'Play'}
           </button>
           <button
             type="button"
+            className="gg-viewer-toggle"
             data-testid="spritesheet-prev"
-            style={btnStyle(false)}
             onClick={() => {
               setSpritePlaying(false)
               const total = Math.max(1, spriteCols * spriteRows)
@@ -456,8 +436,8 @@ export function TextureInspector({ url, onRendered }: { url: string; onRendered:
           </button>
           <button
             type="button"
+            className="gg-viewer-toggle"
             data-testid="spritesheet-next"
-            style={btnStyle(false)}
             onClick={() => {
               setSpritePlaying(false)
               const total = Math.max(1, spriteCols * spriteRows)
