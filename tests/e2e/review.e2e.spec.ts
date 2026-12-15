@@ -32,10 +32,11 @@ let photoOriginal: Buffer
 const PHOTO = 'art/photo.png'
 const CUBE = 'godot/models/cube.glb'
 
-const rows = () => page.getByTestId('file-row')
+const main = () => page.getByTestId('sidebar-main')
+const rows = () => main().getByTestId('file-row')
 const rowFor = (name: string) => rows().filter({ hasText: name })
 const currentProfile = () => currentProfileName(page)
-const filesCount = () => page.getByTestId('sidebar-main').getByTestId('files-count')
+const filesCount = () => main().getByTestId('files-count')
 /** The number in the files count; -1 while the label has no number yet (still loading), so polls simply retry. */
 const count = async () => Number(/(\d+)/.exec(await filesCount().innerText())?.[1] ?? -1)
 
@@ -52,28 +53,28 @@ async function listedFiles() {
 // ------------------------------------------------------------------ filter helpers
 
 async function chips(): Promise<{ field: string; op: string; value: string }[]> {
-  return page.getByTestId('filter-chip').evaluateAll((els) =>
+  return main().getByTestId('filter-chip').evaluateAll((els) =>
     els.map((e) => ({ field: e.getAttribute('data-field') ?? '', op: e.getAttribute('data-op') ?? '', value: e.getAttribute('data-value') ?? '' })),
   )
 }
 
 async function addChip(field: string, op: 'is' | 'contains', value: string, negate = false) {
-  await page.getByTestId('filter-add').click()
-  await page.getByTestId('filter-field').selectOption(field)
-  const opSel = page.getByTestId('filter-op')
+  await main().getByTestId('filter-add').click()
+  await main().getByTestId('filter-field').selectOption(field)
+  const opSel = main().getByTestId('filter-op')
   if (await opSel.isEnabled()) await opSel.selectOption(op)
-  const not = page.getByTestId('filter-not')
+  const not = main().getByTestId('filter-not')
   if (negate) await not.check()
   else if (await not.isChecked()) await not.uncheck()
-  const val = page.getByTestId('filter-value')
+  const val = main().getByTestId('filter-value')
   if ((await val.evaluate((e) => e.tagName)) === 'SELECT') await val.selectOption(value)
   else await val.fill(value)
-  await page.getByTestId('filter-apply').click()
+  await main().getByTestId('filter-apply').click()
 }
 
 /** Saved views live in a popover behind `view-menu`: open it before looking at any view-* element (a closed menu holds none). */
 async function openViews() {
-  const menu = page.getByTestId('view-menu')
+  const menu = main().getByTestId('view-menu')
   await expect(async () => {
     if ((await menu.getAttribute('aria-expanded')) !== 'true') await menu.click()
     await expect(page.getByTestId('saved-views')).toBeVisible({ timeout: 2000 })
@@ -81,7 +82,7 @@ async function openViews() {
 }
 
 async function setMode(mode: 'all' | 'any') {
-  const sw = page.getByTestId('filter-mode')
+  const sw = main().getByTestId('filter-mode')
   // A segmented control with the labels "Match all" and "Match any".
   if ((await sw.getAttribute('data-mode')) !== mode) await sw.getByText(new RegExp(`match ${mode}`, 'i')).first().click()
   await expect(sw).toHaveAttribute('data-mode', mode)
@@ -104,9 +105,9 @@ async function buildFilter() {
 }
 
 async function expectFilterShown() {
-  await expect(page.getByTestId('filter-chip')).toHaveCount(3)
+  await expect(main().getByTestId('filter-chip')).toHaveCount(3)
   expect(await chips()).toEqual(FILTER.clauses.map((c) => ({ field: c.field, op: c.op, value: c.value })))
-  await expect(page.getByTestId('filter-mode')).toHaveAttribute('data-mode', 'any')
+  await expect(main().getByTestId('filter-mode')).toHaveAttribute('data-mode', 'any')
   const all = await listedFiles()
   const expected = all.filter((f) => matches(f, 'any', FILTER.clauses)).length
   expect(expected, 'the independent evaluator finds a non-trivial subset').toBeGreaterThan(0)
@@ -222,15 +223,15 @@ test.describe('2. stacked filters', () => {
     await expect.poll(count, { timeout: 30_000 }).toBeLessThanOrEqual(before)
     await setMode('any')
     await expectFilterShown()
-    await page.getByTestId('filter-chip').nth(2).getByTestId('filter-chip-not').click() // is-not png -> is png
-    await expect(page.getByTestId('filter-chip').nth(2)).toHaveAttribute('data-op', 'is')
+    await main().getByTestId('filter-chip').nth(2).getByTestId('filter-chip-not').click() // is-not png -> is png
+    await expect(main().getByTestId('filter-chip').nth(2)).toHaveAttribute('data-op', 'is')
     const flipped: Clause[] = [FILTER.clauses[0]!, FILTER.clauses[1]!, { field: 'type', op: 'is', value: 'png' }]
     const expected = (await listedFiles()).filter((f) => matches(f, 'any', flipped)).length
     await expect.poll(count, { timeout: 30_000 }).toBe(expected)
-    await page.getByTestId('filter-chip').nth(2).getByTestId('filter-chip-not').click() // back
-    await expect(page.getByTestId('filter-chip').nth(2)).toHaveAttribute('data-op', 'is-not')
-    await page.getByTestId('filter-chip').nth(0).getByTestId('filter-chip-remove').click()
-    await expect(page.getByTestId('filter-chip')).toHaveCount(2)
+    await main().getByTestId('filter-chip').nth(2).getByTestId('filter-chip-not').click() // back
+    await expect(main().getByTestId('filter-chip').nth(2)).toHaveAttribute('data-op', 'is-not')
+    await main().getByTestId('filter-chip').nth(0).getByTestId('filter-chip-remove').click()
+    await expect(main().getByTestId('filter-chip')).toHaveCount(2)
   })
 })
 
@@ -240,7 +241,7 @@ test.describe('3. saved views', () => {
   const view = (name: string) => page.locator(`[data-testid="view-item"][data-name="${name}"]`)
 
   async function clearChips() {
-    while ((await page.getByTestId('filter-chip').count()) > 0) await page.getByTestId('filter-chip-remove').first().click({ timeout: 3000 }).catch(() => undefined)
+    while ((await main().getByTestId('filter-chip').count()) > 0) await main().getByTestId('filter-chip-remove').first().click({ timeout: 3000 }).catch(() => undefined)
   }
 
   test('save the three-chip filter as a view', async () => {
@@ -265,14 +266,14 @@ test.describe('3. saved views', () => {
     await openFiles()
     await openViews() // a closed menu would make the count 0 whatever Sam could see
     await expect(view('Mixed'), "Sam must not see Default's view").toHaveCount(0)
-    await expect(page.getByTestId('filter-chip')).toHaveCount(0)
+    await expect(main().getByTestId('filter-chip')).toHaveCount(0)
 
     await switchProfile(page, 'Default')
     await expect.poll(currentProfile, { timeout: 30_000 }).toBe('Default')
     await openFiles()
     await openViews()
     await expect(view('Mixed')).toHaveCount(1)
-    await expect(page.getByTestId('filter-chip'), 'a fresh page without the filter in the URL').toHaveCount(0)
+    await expect(main().getByTestId('filter-chip'), 'a fresh page without the filter in the URL').toHaveCount(0)
     await view('Mixed').getByTestId('view-apply').click()
     await expectFilterShown()
     await openViews() // applying closes the menu
@@ -310,11 +311,11 @@ test.describe('4. published outputs', () => {
 
   async function openPhotoRow() {
     await openFiles()
-    await page.getByTestId('files-filter-q').fill('photo.png')
+    await main().getByTestId('files-filter-q').fill('photo.png')
     await expect(rowFor('photo.png').first()).toBeVisible({ timeout: 30_000 })
   }
   async function refreshFiles() {
-    await page.getByTestId('view-menu').click()
+    await main().getByTestId('view-menu').click()
     await page.getByTestId('view-refresh').click()
   }
   /** Re-queries until the badge reaches the state (the watcher must index the new bytes first). */

@@ -31,8 +31,9 @@ let versionId: number | string
 const EXE = 'tools/setup.exe'
 const NOTE = '# ZZHEAD <script>alert(1)</script> a|b `tick` ZZNOTE'
 
-const rows = () => page.getByTestId('file-row')
-const headers = () => page.getByTestId('group-header')
+const main = () => page.getByTestId('sidebar-main')
+const rows = () => main().getByTestId('file-row')
+const headers = () => main().getByTestId('group-header')
 
 /** What the browser should list: present, non-code files. */
 async function listedFiles() {
@@ -119,7 +120,7 @@ test.afterAll(async () => {
 test.describe('5. group by type', () => {
   test('headers carry the label and the count, and match an independent grouping', async () => {
     await openFiles('?group=type')
-    await expect(page.getByTestId('group-by')).toHaveValue('type')
+    await expect(main().getByTestId('group-by')).toHaveValue('type')
     await expect(headers().first()).toBeVisible({ timeout: 30_000 })
     const expected = new Map<string, number>()
     for (const f of await listedFiles()) expected.set(f.assetType, (expected.get(f.assetType) ?? 0) + 1)
@@ -134,7 +135,7 @@ test.describe('5. group by type', () => {
 
   test('collapsing a group hides its rows, keeps its count and expands again; the button works', async () => {
     await openFiles('?group=type')
-    const png = page.locator('[data-testid="group-header"][data-group="png"]')
+    const png = main().locator('[data-testid="group-header"][data-group="png"]')
     await expect(png).toBeVisible({ timeout: 30_000 })
     const pngCount = (await listedFiles()).filter((f) => f.assetType === 'png').length
     await expect(png.getByTestId('group-count')).toHaveText(`(${pngCount})`)
@@ -155,16 +156,16 @@ test.describe('5. group by type', () => {
   test('collapse all and expand all; the grouping stays in the URL across a reload; none ungroups', async () => {
     await openFiles('?group=type')
     await expect(async () => {
-      await page.getByTestId('group-collapse-all').click()
+      await main().getByTestId('group-collapse-all').click()
       await expect(rows()).toHaveCount(0, { timeout: 1500 })
     }).toPass({ timeout: 30_000 })
     await expect(headers().first()).toHaveAttribute('data-collapsed', 'true')
-    await page.getByTestId('group-expand-all').click()
+    await main().getByTestId('group-expand-all').click()
     await expect(rows().first()).toBeVisible()
     await page.reload()
-    await expect(page.getByTestId('group-by')).toHaveValue('type')
+    await expect(main().getByTestId('group-by')).toHaveValue('type')
     await expect(headers().first()).toBeVisible({ timeout: 30_000 })
-    await page.getByTestId('group-by').selectOption('none')
+    await main().getByTestId('group-by').selectOption('none')
     await expect(headers()).toHaveCount(0)
     await expect(rows().first()).toBeVisible()
   })
