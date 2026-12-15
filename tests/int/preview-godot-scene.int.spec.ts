@@ -1,6 +1,10 @@
+import * as THREE from 'three'
 import type { Payload } from 'payload'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { buildGodotPbrMaterial } from '@/components/preview/godot/buildGodotMaterial'
+import * as buildGodotSceneMod from '@/components/preview/godot/buildGodotScene'
+import { extractGodotMaterial } from '@/engine/godot/material'
 import { parseGodotText } from '@/engine/godot/parse'
 import { extractGodotScene3d } from '@/engine/godot/scene3d'
 import { getPreviewSource } from '@/preview'
@@ -245,5 +249,241 @@ mesh = SubResource("b")
     const src = await getPreviewSource(p, 20)
     expect(src.kind).toBe('none')
     if (src.kind === 'none') expect(src.reason).toContain('composition')
+  })
+
+  it('resolves ShaderMaterial textures and inherited-scene child overrides in godotSceneSource', async () => {
+    const tscn = `[gd_scene format=3]
+[ext_resource type="PackedScene" path="res://models/hero.glb" id="1_glb"]
+[ext_resource type="Material" path="res://mats/body.tres" id="2_mat"]
+[ext_resource type="Material" path="res://mats/eyes.tres" id="3_mat"]
+[ext_resource type="Material" path="res://mats/util.tres" id="4_util"]
+
+[node name="Hero" instance=ExtResource("1_glb")]
+
+[node name="BodyMesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("2_mat")
+surface_material_override/2 = ExtResource("3_mat")
+
+[node name="Hands" parent="Armature/Skeleton3D" index="0"]
+material_override = ExtResource("2_mat")
+
+[node name="Utility" parent="." index="1"]
+material_override = ExtResource("4_util")
+`
+    const bodyMat = extractGodotMaterial(
+      parseGodotText(`[gd_resource type="ShaderMaterial" format=3]
+[ext_resource type="Shader" path="res://shaders/toon.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://tex/body.png" id="2"]
+[resource]
+shader = ExtResource("1")
+shader_parameter/albedo = Color(1, 0.9, 0.8, 1)
+shader_parameter/albedo_texture = ExtResource("2")
+`),
+    )
+    const eyesMat = extractGodotMaterial(
+      parseGodotText(`[gd_resource type="ShaderMaterial" format=3]
+[ext_resource type="Shader" path="res://shaders/toon.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://tex/eyes.png" id="2"]
+[resource]
+shader = ExtResource("1")
+shader_parameter/TEX_albedo = ExtResource("2")
+`),
+    )
+    const utilMat = extractGodotMaterial(
+      parseGodotText(`[gd_resource type="ShaderMaterial" format=3]
+[ext_resource type="Shader" path="res://shaders/util.gdshader" id="1"]
+[resource]
+shader = ExtResource("1")
+shader_parameter/intensity = 2.0
+`),
+    )
+
+    const p = fake(
+      [
+        f(100, 'hero.tscn'),
+        f(101, 'hero.glb'),
+        f(102, 'body.tres'),
+        f(103, 'eyes.tres'),
+        f(104, 'util.tres'),
+        f(105, 'body.png'),
+        f(106, 'eyes.png'),
+      ],
+      [
+        {
+          fileRecordId: '100',
+          analyzer: 'godot',
+          data: {
+            kind: 'scene',
+            extResources: [
+              { type: 'PackedScene', path: 'res://models/hero.glb', fileRecordId: 101 },
+              { type: 'Material', path: 'res://mats/body.tres', fileRecordId: 102 },
+              { type: 'Material', path: 'res://mats/eyes.tres', fileRecordId: 103 },
+              { type: 'Material', path: 'res://mats/util.tres', fileRecordId: 104 },
+            ],
+            scene3d: extractGodotScene3d(parseGodotText(tscn, { keepScene3d: true })),
+          },
+        },
+        {
+          fileRecordId: '102',
+          analyzer: 'godot',
+          data: {
+            kind: 'resource',
+            resourceType: 'ShaderMaterial',
+            extResources: [{ type: 'Texture2D', path: 'res://tex/body.png', fileRecordId: 105 }],
+            material: bodyMat,
+          },
+        },
+        {
+          fileRecordId: '103',
+          analyzer: 'godot',
+          data: {
+            kind: 'resource',
+            resourceType: 'ShaderMaterial',
+            extResources: [{ type: 'Texture2D', path: 'res://tex/eyes.png', fileRecordId: 106 }],
+            material: eyesMat,
+          },
+        },
+        {
+          fileRecordId: '104',
+          analyzer: 'godot',
+          data: {
+            kind: 'resource',
+            resourceType: 'ShaderMaterial',
+            extResources: [],
+            material: utilMat,
+          },
+        },
+      ],
+    )
+
+    const src = await getPreviewSource(p, 100)
+    expect(src.kind).toBe('godot-scene')
+    if (src.kind !== 'godot-scene') return
+    expect(src.materials['extfile:102']?.textures.albedo?.url).toBe('/files/105/raw')
+    expect(src.materials['extfile:103']?.textures.albedo?.url).toBe('/files/106/raw')
+    expect(src.materials['extfile:104']).toBeUndefined()
+
+    const bodyNode = src.nodes.find((n) => n.name === 'BodyMesh') as
+      | (typeof src.nodes[number] & { subNodePath?: string; surfaceMaterialKeys?: Record<number, string> })
+      | undefined
+    expect(bodyNode?.subNodePath).toBe('BodyMesh')
+    expect(bodyNode?.surfaceMaterialKeys).toEqual({ 0: 'extfile:102', 2: 'extfile:103' })
+
+    const handsNode = src.nodes.find((n) => n.name === 'Hands') as
+      | (typeof src.nodes[number] & { subNodePath?: string })
+      | undefined
+    expect(handsNode?.subNodePath).toBe('Armature/Skeleton3D/Hands')
+    expect(handsNode?.materialKey).toBe('extfile:102')
+  })
+
+  describe('Three.js sub-mesh overrides and glTF flipY', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('applies material_override through omitted Skeleton3D path and replaces exact surface slots on multi-primitive Groups', () => {
+      const applyOverrides = (
+        buildGodotSceneMod as unknown as {
+          applyGodotSubMeshOverrides?: (
+            root: THREE.Object3D,
+            subNodePath: string,
+            overrideMat: THREE.Material | undefined,
+            surfaceMats: Record<number, THREE.Material> | undefined,
+          ) => number
+        }
+      ).applyGodotSubMeshOverrides
+      expect(typeof applyOverrides).toBe('function')
+
+      const orig0 = new THREE.MeshStandardMaterial({ color: 'gray' })
+      const orig1 = new THREE.MeshStandardMaterial({ color: 'gray' })
+      const orig2 = new THREE.MeshStandardMaterial({ color: 'gray' })
+      const origHands = new THREE.MeshStandardMaterial({ color: 'gray' })
+      const mat0 = new THREE.MeshStandardMaterial({ color: 'red' })
+      const mat2 = new THREE.MeshStandardMaterial({ color: 'blue' })
+      const matHands = new THREE.MeshStandardMaterial({ color: 'green' })
+
+      const root = new THREE.Group()
+      const armature = new THREE.Group()
+      armature.name = 'Armature'
+      const bodyGroup = new THREE.Group()
+      bodyGroup.name = 'BodyMesh'
+      const prim0 = new THREE.Mesh(new THREE.BoxGeometry(), orig0)
+      const prim1 = new THREE.Mesh(new THREE.BoxGeometry(), orig1)
+      const prim2 = new THREE.Mesh(new THREE.BoxGeometry(), orig2)
+      bodyGroup.add(prim0, prim1, prim2)
+      const hands = new THREE.Mesh(new THREE.BoxGeometry(), origHands)
+      hands.name = 'Hands'
+      armature.add(hands)
+      root.add(bodyGroup, armature)
+
+      const updatedBody = applyOverrides!(root, 'BodyMesh', undefined, { 0: mat0, 2: mat2 })
+      expect(updatedBody).toBe(2)
+      expect(prim0.material).toBe(mat0)
+      expect(prim1.material).toBe(orig1)
+      expect(prim2.material).toBe(mat2)
+
+      // GLTFLoader omits Godot's Skeleton3D wrapper node under Armature.
+      const updatedHands = applyOverrides!(root, 'Armature/Skeleton3D/Hands', matHands, undefined)
+      expect(updatedHands).toBe(1)
+      expect(hands.material).toBe(matHands)
+    })
+
+    it('creates flipY=false textures for glTF material overrides and flipY=true by default for primitives', async () => {
+      vi.stubGlobal('fetch', async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }))
+      vi.stubGlobal('createImageBitmap', async () => ({ width: 2, height: 2, close() {} }))
+
+      const pbr = {
+        materialType: 'StandardMaterial3D' as const,
+        previewSupport: 'full' as const,
+        albedoColor: [1, 1, 1, 1] as [number, number, number, number],
+        albedoTexture: { kind: 'ext' as const, id: '1', path: 'res://t.png' },
+        metallic: 0,
+        metallicSpecular: 0.5,
+        metallicTextureChannel: 0,
+        roughness: 1,
+        roughnessTextureChannel: 0,
+        normalEnabled: false,
+        normalScale: 1,
+        emissionEnabled: false,
+        emissionColor: [0, 0, 0] as [number, number, number],
+        emissionEnergy: 1,
+        emissionOperator: 'add' as const,
+        aoEnabled: false,
+        aoLightAffect: 0,
+        aoTextureChannel: 0,
+        clearcoatEnabled: false,
+        clearcoat: 1,
+        clearcoatRoughness: 0.5,
+        rimEnabled: false,
+        rim: 1,
+        rimTint: 0.5,
+        transparency: 'disabled' as const,
+        alphaScissorThreshold: 0.5,
+        cullMode: 'back' as const,
+        shadingMode: 'per-pixel' as const,
+        blendMode: 'mix' as const,
+        uv1Scale: [1, 1, 1] as [number, number, number],
+        uv1Offset: [0, 0, 0] as [number, number, number],
+        uv1Triplanar: false,
+        textureFilter: 'linear-mipmap' as const,
+        vertexColorUseAsAlbedo: false,
+        unsupportedFeatures: [],
+      }
+
+      const primBuilt = await buildGodotPbrMaterial(pbr, { albedo: { url: '/files/1/raw', rawPath: 'res://t.png' } }, new AbortController().signal)
+      expect((primBuilt.material as THREE.MeshStandardMaterial).map?.flipY).toBe(true)
+      primBuilt.ownedTextures.forEach((t) => t.dispose())
+      primBuilt.material.dispose()
+
+      const gltfBuilt = await (buildGodotPbrMaterial as unknown as (
+        m: typeof pbr,
+        t: Record<string, { url: string; rawPath: string }>,
+        s: AbortSignal,
+        o?: { flipY?: boolean },
+      ) => Promise<typeof primBuilt>)(pbr, { albedo: { url: '/files/1/raw', rawPath: 'res://t.png' } }, new AbortController().signal, { flipY: false })
+      expect((gltfBuilt.material as THREE.MeshStandardMaterial).map?.flipY).toBe(false)
+      gltfBuilt.ownedTextures.forEach((t) => t.dispose())
+      gltfBuilt.material.dispose()
+    })
   })
 })

@@ -134,7 +134,7 @@ describe('extractGodotScene3d & parser allowlist', () => {
       'textures/wood.png': 'png',
     })
     const res = await godotAnalyzer.analyze({ file: docOf('levels/rich.tscn'), access })
-    expect(godotAnalyzer.version).toBe(8)
+    expect(godotAnalyzer.version).toBe(9)
     expect(res.metadata.scene3d).toEqual(scene)
     expect(JSON.stringify(res.metadata)).not.toContain(SECRET)
   })
@@ -206,6 +206,57 @@ spot_angle = 35
     const s = extractGodotScene3d(parseGodotText(lines.join('\n'), { keepScene3d: true }))!
     expect(s.nodes).toHaveLength(MAX_SCENE_NODES)
     expect(s.truncated).toBe(true)
+  })
+
+  it('preserves inherited-scene child material overrides, multi-surface indices, and inline ShaderMaterial textures', () => {
+    const src = `[gd_scene format=3]
+[ext_resource type="PackedScene" path="res://models/hero.glb" id="1_glb"]
+[ext_resource type="Material" path="res://mats/body.tres" id="2_mat"]
+[ext_resource type="Material" path="res://mats/eyes.tres" id="3_mat"]
+[ext_resource type="Texture2D" path="res://tex/inline_albedo.png" id="4_tex"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_inline"]
+shader_parameter/albedo_texture = ExtResource("4_tex")
+shader_parameter/albedo = Color(0.8, 0.4, 0.2, 1)
+
+[node name="Hero" instance=ExtResource("1_glb")]
+
+[node name="BodyMesh" parent="." index="0"]
+surface_material_override/0 = ExtResource("2_mat")
+surface_material_override/2 = ExtResource("3_mat")
+
+[node name="Hands" parent="Armature/Skeleton3D" index="0"]
+material_override = SubResource("ShaderMaterial_inline")
+`
+    const doc = parseGodotText(src, { keepScene3d: true })
+    const bodyNode = doc.nodes.find((n) => n.name === 'BodyMesh')
+    expect(bodyNode?.props?.['surface_material_override/2']).toEqual({ ref: 'ext', id: '3_mat' })
+    expect(doc.subResources.find((s) => s.id === 'ShaderMaterial_inline')?.props).toBeDefined()
+
+    const s = extractGodotScene3d(doc)!
+    expect(s).not.toBeNull()
+    const bodyOut = s.nodes.find((n) => n.name === 'BodyMesh') as
+      | (typeof s.nodes[number] & { subNodePath?: string; surfaceMaterials?: Record<number, unknown> })
+      | undefined
+    expect(bodyOut).toBeDefined()
+    expect(bodyOut?.subNodePath).toBe('BodyMesh')
+    expect(bodyOut?.material).toBeUndefined()
+    expect(bodyOut?.surfaceMaterials).toEqual({
+      0: { kind: 'ext', id: '2_mat', path: 'res://mats/body.tres' },
+      2: { kind: 'ext', id: '3_mat', path: 'res://mats/eyes.tres' },
+    })
+
+    const handsOut = s.nodes.find((n) => n.name === 'Hands') as
+      | (typeof s.nodes[number] & { subNodePath?: string })
+      | undefined
+    expect(handsOut).toBeDefined()
+    expect(handsOut?.subNodePath).toBe('Armature/Skeleton3D/Hands')
+    expect(handsOut?.material).toEqual({ kind: 'sub', id: 'ShaderMaterial_inline' })
+    expect(s.subMaterials?.ShaderMaterial_inline?.albedoTexture).toEqual({
+      kind: 'ext',
+      id: '4_tex',
+      path: 'res://tex/inline_albedo.png',
+    })
   })
 })
 

@@ -151,7 +151,7 @@ const MAX_SUB_PROPS = 64
 const MAX_KEPT_SUBS = 32
 const MAX_ATLAS_SUBS = 256
 const MAX_SCENE_SUBS = 64
-const MAX_SCENE_NODE_PROPS = 16
+const MAX_SCENE_NODE_PROPS = 32
 const MAX_SCENE_PARSE_NODES = 1024
 
 const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
@@ -165,6 +165,7 @@ const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
   'PrismMesh',
   'StandardMaterial3D',
   'ORMMaterial3D',
+  'ShaderMaterial',
   'Gradient',
   'GradientTexture1D',
   'GradientTexture2D',
@@ -172,6 +173,8 @@ const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
   'NoiseTexture2D',
   'Environment',
 ])
+
+const SURFACE_MAT_PROP = /^(?:surface_material_override|material)\/([0-9]|[12][0-9]|3[01])$/
 
 const SCENE_NODE_PROPS: ReadonlySet<string> = new Set([
   'transform',
@@ -508,7 +511,7 @@ class Parser {
       if (key === 'local_map_file') return void ((target.node.mapFile ??= {}).localMap = this.mapString())
       if (key === 'global_map_file') return void ((target.node.mapFile ??= {}).globalMap = this.mapString())
       if (key === 'map_settings') return void ((target.node.mapFile ??= {}).settings = this.mapSettingsRef())
-      if (target.sceneProps && !CODE_KEYS.has(key) && SCENE_NODE_PROPS.has(key) && target.propCount < MAX_SCENE_NODE_PROPS) {
+      if (target.sceneProps && !CODE_KEYS.has(key) && (SCENE_NODE_PROPS.has(key) || SURFACE_MAT_PROP.test(key)) && target.propCount < MAX_SCENE_NODE_PROPS) {
         if (!target.node.props) {
           if (this.keptSceneNodes >= MAX_SCENE_PARSE_NODES) {
             this.value(0, false)

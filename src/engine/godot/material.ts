@@ -374,6 +374,178 @@ export function extractGodotPbrProps(
   }
 }
 
+/** Extracts normalized ShaderMaterial data (referenced shader and `shader_parameter/*` overrides). */
+export function extractGodotShaderProps(
+  props: Record<string, GodotValue>,
+  extById: Map<string, GodotExtResource>,
+  subById: Map<string, GodotSubResource>,
+): GodotShaderMaterialData {
+  const shaderRef = refOf(props.shader)
+  let shaderExt: { id: string; path: string; uid?: string } | undefined
+  let shaderSubId: string | undefined
+  let hasEmbeddedShader = false
+  let embeddedShaderType: string | undefined
+  let unsupportedReason: string | undefined
+
+  if (shaderRef?.ref === 'ext') {
+    const ext = extById.get(shaderRef.id)
+    if (ext) {
+      shaderExt = { id: capText(ext.id), path: capText(ext.path), ...(ext.uid ? { uid: capText(ext.uid) } : {}) }
+      if (ext.type === 'VisualShader') unsupportedReason = 'VisualShader graphs are not rendered in the browser.'
+    }
+  } else if (shaderRef?.ref === 'sub') {
+    const sub = subById.get(shaderRef.id)
+    shaderSubId = capText(shaderRef.id)
+    if (sub?.type === 'VisualShader') {
+      unsupportedReason = 'Embedded VisualShader graphs are not rendered in the browser.'
+    } else if (sub?.type === 'Shader') {
+      hasEmbeddedShader = true
+      embeddedShaderType = 'Shader'
+    }
+  } else {
+    unsupportedReason = 'ShaderMaterial has no shader assigned.'
+  }
+
+  const params: GodotShaderParam[] = []
+  for (const [k, v] of Object.entries(props)) {
+    if (!k.startsWith('shader_parameter/') || params.length >= MAX_SHADER_PARAMS) continue
+    const name = capText(k.slice('shader_parameter/'.length))
+    if (!name) continue
+    if (typeof v === 'boolean') params.push({ name, kind: 'bool', value: v })
+    else if (typeof v === 'number' && Number.isFinite(v)) params.push({ name, kind: 'number', value: v })
+    else {
+      const col = ctorArgs(v, 'Color')
+      if (col && col.length >= 3) {
+        params.push({ name, kind: 'color', value: [col[0]!, col[1]!, col[2]!, col[3] ?? 1] })
+        continue
+      }
+      const v2 = ctorArgs(v, 'Vector2') ?? ctorArgs(v, 'Vector2i')
+      if (v2 && v2.length >= 2) {
+        params.push({ name, kind: 'vec2', value: v2.slice(0, 2) })
+        continue
+      }
+      const v3 = ctorArgs(v, 'Vector3') ?? ctorArgs(v, 'Vector3i')
+      if (v3 && v3.length >= 3) {
+        params.push({ name, kind: 'vec3', value: v3.slice(0, 3) })
+        continue
+      }
+      const v4 = ctorArgs(v, 'Vector4') ?? ctorArgs(v, 'Vector4i')
+      if (v4 && v4.length >= 4) {
+        params.push({ name, kind: 'vec4', value: v4.slice(0, 4) })
+        continue
+      }
+      const tex = resolveTexRef(v, extById, subById)
+      if (tex) {
+        params.push({ name, kind: tex.kind === 'ext' ? 'texture' : 'procedural-texture', tex })
+      }
+    }
+  }
+
+  const nextPass = refOf(props.next_pass)
+  return {
+    materialType: 'ShaderMaterial',
+    previewSupport: unsupportedReason ? 'unsupported' : 'shader',
+    ...(shaderExt ? { shaderExt } : {}),
+    ...(shaderSubId ? { shaderSubId } : {}),
+    ...(hasEmbeddedShader ? { hasEmbeddedShader } : {}),
+    ...(embeddedShaderType ? { embeddedShaderType } : {}),
+    ...(typeof props.render_priority === 'number' && Number.isFinite(props.render_priority) ? { renderPriority: Math.trunc(props.render_priority) } : {}),
+    ...(nextPass?.ref === 'ext' ? { nextPassExtId: capText(nextPass.id) } : {}),
+    params,
+    ...(unsupportedReason ? { unsupportedReason } : {}),
+  }
+}
+
+const EXACT_ALBEDO_PARAM = /^(?:albedo|base_?color|diffuse|main|tex_?albedo|texture_?albedo|base)(?:_?(?:tex(?:ture)?|map))?$/i
+const SUB_ALBEDO_PARAM = /albedo|diffuse|base_?color|main_?tex/i
+const NON_ALBEDO_TEX_PARAM = /(?:normal|roughness|metallic|orm|ao|ambient|noise|offset|gradient|vertex_?anim|emission|emissive|depth|height|bump|flow|lut)/i
+const ALBEDO_COLOR_PARAM = /^(?:albedo|albedo_?color|base_?color|diffuse|diffuse_?color|color|primary_?color|tint|modulate)$/i
+
+/**
+ * Approximates a `ShaderMaterial` as a `StandardMaterial3D` preview from its `shader_parameter/*`
+ * textures and color/scalar parameters. Returns `null` for utility shaders with neither texture
+ * nor albedo/primary color overrides so existing model textures stay intact.
+ */
+export function shaderMaterialToPbrPreview(mat: GodotShaderMaterialData): GodotPbrMaterialData | null {
+  const params = Array.isArray(mat.params) ? mat.params : []
+  const texParams = params.filter((p): p is GodotShaderParam & { tex: MaterialTexRef } => Boolean(p.tex))
+
+  const pickTex = (re: RegExp) => texParams.find((p) => re.test(p.name))?.tex
+  const albedoTexture =
+    pickTex(EXACT_ALBEDO_PARAM) ??
+    pickTex(SUB_ALBEDO_PARAM) ??
+    texParams.find((p) => !NON_ALBEDO_TEX_PARAM.test(p.name))?.tex
+  const normalTexture = pickTex(/normal/i)
+  const ormTexture = pickTex(/^orm$|orm_?tex|orm_?map/i)
+  const metallicTexture = pickTex(/metallic/i)
+  const roughnessTexture = pickTex(/roughness/i)
+  const emissionTexture = pickTex(/emission|emissive/i)
+  const aoTexture = pickTex(/^(?:ao|ambient_?occlusion)(?:_?(?:tex(?:ture)?|map))?$/i)
+
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+  const colorParam = params.find(
+    (p) => (p.kind === 'color' || p.kind === 'vec4' || p.kind === 'vec3') && ALBEDO_COLOR_PARAM.test(p.name) && Array.isArray(p.value) && p.value.length >= 3,
+  )
+  const rawColor = Array.isArray(colorParam?.value) ? colorParam.value : null
+  const albedoColor: [number, number, number, number] = rawColor
+    ? [clamp01(rawColor[0] ?? 1), clamp01(rawColor[1] ?? 1), clamp01(rawColor[2] ?? 1), clamp01(rawColor[3] ?? 1)]
+    : [1, 1, 1, 1]
+
+  const hasAnyTexture = Boolean(
+    albedoTexture || normalTexture || ormTexture || metallicTexture || roughnessTexture || emissionTexture || aoTexture,
+  )
+  if (!hasAnyTexture && !colorParam) return null
+
+  const numParam = (re: RegExp, fallback: number) => {
+    const p = params.find((x) => x.kind === 'number' && typeof x.value === 'number' && re.test(x.name))
+    return typeof p?.value === 'number' && Number.isFinite(p.value) ? clamp01(p.value) : fallback
+  }
+
+  return {
+    materialType: 'StandardMaterial3D',
+    previewSupport: 'partial',
+    albedoColor,
+    ...(albedoTexture ? { albedoTexture } : {}),
+    metallic: numParam(/^metallic$/i, 0),
+    metallicSpecular: 0.5,
+    ...(metallicTexture ? { metallicTexture } : {}),
+    metallicTextureChannel: 0,
+    roughness: numParam(/^roughness$/i, 0.7),
+    ...(roughnessTexture ? { roughnessTexture } : {}),
+    roughnessTextureChannel: 0,
+    ...(ormTexture ? { ormTexture } : {}),
+    normalEnabled: Boolean(normalTexture),
+    normalScale: 1,
+    ...(normalTexture ? { normalTexture } : {}),
+    emissionEnabled: Boolean(emissionTexture),
+    emissionColor: [1, 1, 1],
+    emissionEnergy: 1,
+    emissionOperator: 'add',
+    ...(emissionTexture ? { emissionTexture } : {}),
+    aoEnabled: Boolean(aoTexture),
+    aoLightAffect: 0,
+    ...(aoTexture ? { aoTexture } : {}),
+    aoTextureChannel: 0,
+    clearcoatEnabled: false,
+    clearcoat: 1,
+    clearcoatRoughness: 0.5,
+    rimEnabled: false,
+    rim: 1,
+    rimTint: 0.5,
+    transparency: 'disabled',
+    alphaScissorThreshold: 0.5,
+    cullMode: 'back',
+    shadingMode: 'per-pixel',
+    blendMode: 'mix',
+    uv1Scale: [1, 1, 1],
+    uv1Offset: [0, 0, 0],
+    uv1Triplanar: false,
+    textureFilter: 'linear-mipmap',
+    vertexColorUseAsAlbedo: false,
+    unsupportedFeatures: ['shader-material-approximation'],
+  }
+}
+
 /** Extracts normalized material data from a parsed Godot resource document, or null if not a material. */
 export function extractGodotMaterial(doc: GodotDoc): GodotMaterialData | null {
   if (doc.kind !== 'resource' || !doc.resourceType) return null
@@ -418,80 +590,7 @@ export function extractGodotMaterial(doc: GodotDoc): GodotMaterialData | null {
   }
 
   if (rt === 'ShaderMaterial') {
-    const shaderRef = refOf(props.shader)
-    let shaderExt: { id: string; path: string; uid?: string } | undefined
-    let shaderSubId: string | undefined
-    let hasEmbeddedShader = false
-    let embeddedShaderType: string | undefined
-    let unsupportedReason: string | undefined
-
-    if (shaderRef?.ref === 'ext') {
-      const ext = extById.get(shaderRef.id)
-      if (ext) {
-        shaderExt = { id: capText(ext.id), path: capText(ext.path), ...(ext.uid ? { uid: capText(ext.uid) } : {}) }
-        if (ext.type === 'VisualShader') unsupportedReason = 'VisualShader graphs are not rendered in the browser.'
-      }
-    } else if (shaderRef?.ref === 'sub') {
-      const sub = subById.get(shaderRef.id)
-      shaderSubId = capText(shaderRef.id)
-      if (sub?.type === 'VisualShader') {
-        unsupportedReason = 'Embedded VisualShader graphs are not rendered in the browser.'
-      } else if (sub?.type === 'Shader') {
-        hasEmbeddedShader = true
-        embeddedShaderType = 'Shader'
-      }
-    } else {
-      unsupportedReason = 'ShaderMaterial has no shader assigned.'
-    }
-
-    const params: GodotShaderParam[] = []
-    for (const [k, v] of Object.entries(props)) {
-      if (!k.startsWith('shader_parameter/') || params.length >= MAX_SHADER_PARAMS) continue
-      const name = capText(k.slice('shader_parameter/'.length))
-      if (!name) continue
-      if (typeof v === 'boolean') params.push({ name, kind: 'bool', value: v })
-      else if (typeof v === 'number' && Number.isFinite(v)) params.push({ name, kind: 'number', value: v })
-      else {
-        const col = ctorArgs(v, 'Color')
-        if (col && col.length >= 3) {
-          params.push({ name, kind: 'color', value: [col[0]!, col[1]!, col[2]!, col[3] ?? 1] })
-          continue
-        }
-        const v2 = ctorArgs(v, 'Vector2') ?? ctorArgs(v, 'Vector2i')
-        if (v2 && v2.length >= 2) {
-          params.push({ name, kind: 'vec2', value: v2.slice(0, 2) })
-          continue
-        }
-        const v3 = ctorArgs(v, 'Vector3') ?? ctorArgs(v, 'Vector3i')
-        if (v3 && v3.length >= 3) {
-          params.push({ name, kind: 'vec3', value: v3.slice(0, 3) })
-          continue
-        }
-        const v4 = ctorArgs(v, 'Vector4') ?? ctorArgs(v, 'Vector4i')
-        if (v4 && v4.length >= 4) {
-          params.push({ name, kind: 'vec4', value: v4.slice(0, 4) })
-          continue
-        }
-        const tex = resolveTexRef(v, extById, subById)
-        if (tex) {
-          params.push({ name, kind: tex.kind === 'ext' ? 'texture' : 'procedural-texture', tex })
-        }
-      }
-    }
-
-    const nextPass = refOf(props.next_pass)
-    return {
-      materialType: 'ShaderMaterial',
-      previewSupport: unsupportedReason ? 'unsupported' : 'shader',
-      ...(shaderExt ? { shaderExt } : {}),
-      ...(shaderSubId ? { shaderSubId } : {}),
-      ...(hasEmbeddedShader ? { hasEmbeddedShader } : {}),
-      ...(embeddedShaderType ? { embeddedShaderType } : {}),
-      ...(typeof props.render_priority === 'number' && Number.isFinite(props.render_priority) ? { renderPriority: Math.trunc(props.render_priority) } : {}),
-      ...(nextPass?.ref === 'ext' ? { nextPassExtId: capText(nextPass.id) } : {}),
-      params,
-      ...(unsupportedReason ? { unsupportedReason } : {}),
-    }
+    return extractGodotShaderProps(props, extById, subById)
   }
 
   if (rt === 'VisualShader' || rt === 'FogMaterial' || rt === 'ParticleProcessMaterial') {

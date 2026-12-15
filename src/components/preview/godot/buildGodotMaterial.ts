@@ -94,7 +94,7 @@ function toThreeBlending(blend: GodotBlendMode): THREE.Blending {
   return THREE.NormalBlending
 }
 
-async function loadImageTexture(url: string, srgb: boolean, signal: AbortSignal): Promise<THREE.Texture | null> {
+async function loadImageTexture(url: string, srgb: boolean, signal: AbortSignal, flipY = true): Promise<THREE.Texture | null> {
   const res = await fetch(url, { signal })
   if (!res.ok) return null
   const blob = await res.blob()
@@ -112,7 +112,7 @@ async function loadImageTexture(url: string, srgb: boolean, signal: AbortSignal)
   const tex = new THREE.Texture(bmp)
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.flipY = true
+  tex.flipY = flipY
   tex.needsUpdate = true
   return tex
 }
@@ -174,7 +174,9 @@ export async function buildGodotPbrMaterial(
   pbr: GodotPbrMaterialData,
   textures: GodotMaterialSource['textures'],
   signal: AbortSignal,
+  options?: { flipY?: boolean },
 ): Promise<{ material: THREE.Material; ownedTextures: THREE.Texture[]; uvScaledTextures: THREE.Texture[] }> {
+  const flipY = options?.flipY ?? true
   const ownedTextures: THREE.Texture[] = []
   const uvScaledTextures: THREE.Texture[] = []
   const track = <T extends THREE.Texture>(t: T, scaleUv = true): T => {
@@ -193,7 +195,7 @@ export async function buildGodotPbrMaterial(
     const entry = textures[slot]
     if (!entry) return null
     let tex: THREE.Texture | null = null
-    if (entry.url) tex = await loadImageTexture(entry.url, srgb, signal)
+    if (entry.url) tex = await loadImageTexture(entry.url, srgb, signal, flipY)
     else if (entry.procedural) tex = buildProceduralTexture(entry.procedural, srgb)
     if (!tex) return null
     if (filter) applyFilter(tex, filter)

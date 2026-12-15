@@ -90,6 +90,8 @@ export interface GodotSceneResolvedNode {
   model?: GodotSceneModelAsset
   primitive?: GodotPrimitiveMesh
   materialKey?: string
+  surfaceMaterialKeys?: Record<number, string>
+  subNodePath?: string
   light?: GodotSceneLight
 }
 

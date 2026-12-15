@@ -204,6 +204,113 @@ function disposeObjectTree(root: THREE.Object3D): void {
   })
 }
 
+function normalizeSubNodeName(name: string): string {
+  return name.trim().toLowerCase().replace(/[:.\s]+/g, '_')
+}
+
+function findMatchingSubNodes(root: THREE.Object3D, subNodePath: string): THREE.Object3D[] {
+  const segs = subNodePath.split('/').filter(Boolean)
+  if (segs.length === 0) return [root]
+
+  // Try exact/normalized segment walk from root first.
+  let current: THREE.Object3D[] = [root]
+  for (const seg of segs) {
+    const segNorm = normalizeSubNodeName(seg)
+    const next: THREE.Object3D[] = []
+    for (const parent of current) {
+      const exact = parent.children.filter((c) => c.name === seg)
+      if (exact.length > 0) next.push(...exact)
+      else next.push(...parent.children.filter((c) => c.name && normalizeSubNodeName(c.name) === segNorm))
+    }
+    if (next.length === 0) {
+      current = []
+      break
+    }
+    current = next
+  }
+  if (current.length > 0) return current
+
+  // Fallback by leaf name across subtree (GLTFLoader omits wrapper nodes such as Skeleton3D).
+  const leaf = segs[segs.length - 1]!
+  const leafNorm = normalizeSubNodeName(leaf)
+  const exactMatches: THREE.Object3D[] = []
+  const normMatches: THREE.Object3D[] = []
+  root.traverse((o) => {
+    if (o === root || !o.name) return
+    if (o.name === leaf) exactMatches.push(o)
+    else if (normalizeSubNodeName(o.name) === leafNorm) normMatches.push(o)
+  })
+  return exactMatches.length > 0 ? exactMatches : normMatches
+}
+
+/**
+ * Applies `material_override` or `surface_material_override/<N>` from a Godot inherited-scene
+ * child node onto matching meshes inside a cloned Three.js model subtree.
+ */
+export function applyGodotSubMeshOverrides(
+  root: THREE.Object3D,
+  subNodePath: string,
+  overrideMat: THREE.Material | undefined,
+  surfaceMats: Record<number, THREE.Material> | undefined,
+): number {
+  if (!overrideMat && (!surfaceMats || Object.keys(surfaceMats).length === 0)) return 0
+  const targets = findMatchingSubNodes(root, subNodePath)
+  let updated = 0
+
+  for (const target of targets) {
+    if (overrideMat) {
+      target.traverse((o) => {
+        const m = o as THREE.Mesh
+        if (m.isMesh) {
+          m.material = overrideMat
+          updated++
+        }
+      })
+      continue
+    }
+    if (!surfaceMats) continue
+    const targetMesh = target as THREE.Mesh
+    if (targetMesh.isMesh) {
+      if (Array.isArray(targetMesh.material)) {
+        const nextMats = [...targetMesh.material]
+        let touched = false
+        for (const [idxStr, mat] of Object.entries(surfaceMats)) {
+          const idx = Number(idxStr)
+          if (idx >= 0 && idx < nextMats.length) {
+            nextMats[idx] = mat
+            touched = true
+          }
+        }
+        if (touched) {
+          targetMesh.material = nextMats
+          updated++
+        }
+      } else if (surfaceMats[0]) {
+        targetMesh.material = surfaceMats[0]
+        updated++
+      }
+    } else {
+      // GLTFLoader represents multi-primitive Godot meshes as a Group with one child Mesh per surface.
+      let meshes = target.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh)
+      if (meshes.length === 0) {
+        const all: THREE.Mesh[] = []
+        target.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) all.push(o as THREE.Mesh)
+        })
+        meshes = all
+      }
+      for (const [idxStr, mat] of Object.entries(surfaceMats)) {
+        const idx = Number(idxStr)
+        if (idx >= 0 && idx < meshes.length) {
+          meshes[idx]!.material = mat
+          updated++
+        }
+      }
+    }
+  }
+  return updated
+}
+
 export async function buildGodotScene(source: GodotSceneSource, signal: AbortSignal): Promise<BuiltGodotScene> {
   const ownedGeometries: THREE.BufferGeometry[] = []
   const ownedMaterials: THREE.Material[] = []
@@ -221,19 +328,80 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
   }
 
   try {
-    // 1. Build unique resolved PBR materials upfront.
+    // Track which material keys target glTF (.glb/.gltf, flipY=false) vs Three.js primitives / non-glTF (flipY=true).
+    const primKeys = new Set<string>()
+    const gltfKeys = new Set<string>()
+    const collectKeys = (n: GodotSceneSource['nodes'][number], set: Set<string>) => {
+      if (n.materialKey) set.add(n.materialKey)
+      if (n.surfaceMaterialKeys) {
+        for (const k of Object.values(n.surfaceMaterialKeys)) set.add(k)
+      }
+    }
+    for (let i = 0; i < source.nodes.length; i++) {
+      const n = source.nodes[i]!
+      if (!n.materialKey && !n.surfaceMaterialKeys) continue
+      if (n.subNodePath) {
+        // Walk ancestors to see if this overrides a glTF (.glb/.gltf) model subtree.
+        let isGltf = false
+        let cur = n.parent
+        const seen = new Set<number>()
+        while (cur >= 0 && cur < source.nodes.length && !seen.has(cur)) {
+          seen.add(cur)
+          const anc = source.nodes[cur]!
+          if (anc.model) {
+            isGltf = anc.model.kind === 'mesh'
+            break
+          }
+          cur = anc.parent
+        }
+        collectKeys(n, isGltf ? gltfKeys : primKeys)
+      } else if (n.model?.kind === 'mesh') {
+        collectKeys(n, gltfKeys)
+      } else {
+        collectKeys(n, primKeys)
+      }
+    }
+
+    // 1. Build unique resolved PBR materials upfront (separate flipY=false variant for glTF UVs).
     const matMap = new Map<string, THREE.Material>()
+    const gltfMatMap = new Map<string, THREE.Material>()
     const matEntries = Object.entries(source.materials)
-    const builtMats = await Promise.all(
-      matEntries.map(async ([key, resolved]) => {
-        const res = await buildGodotPbrMaterial(resolved.material, resolved.textures, signal)
-        return [key, res] as const
-      }),
-    )
-    for (const [key, res] of builtMats) {
-      matMap.set(key, res.material)
-      ownedMaterials.push(res.material)
-      ownedTextures.push(...res.ownedTextures)
+    const buildTasks: Promise<void>[] = []
+    for (const [key, resolved] of matEntries) {
+      const needFlip = primKeys.has(key) || !gltfKeys.has(key)
+      const needGltf = gltfKeys.has(key)
+      if (needFlip) {
+        buildTasks.push(
+          buildGodotPbrMaterial(resolved.material, resolved.textures, signal, { flipY: true }).then((res) => {
+            matMap.set(key, res.material)
+            ownedMaterials.push(res.material)
+            ownedTextures.push(...res.ownedTextures)
+          }),
+        )
+      }
+      if (needGltf) {
+        buildTasks.push(
+          buildGodotPbrMaterial(resolved.material, resolved.textures, signal, { flipY: false }).then((res) => {
+            gltfMatMap.set(key, res.material)
+            ownedMaterials.push(res.material)
+            ownedTextures.push(...res.ownedTextures)
+          }),
+        )
+      }
+    }
+    await Promise.all(buildTasks)
+
+    const resolveBuiltMat = (key: string, preferGltf: boolean): THREE.Material | undefined =>
+      (preferGltf ? gltfMatMap.get(key) : undefined) ?? matMap.get(key) ?? gltfMatMap.get(key)
+
+    const resolveSurfaceBuiltMats = (keys: Record<number, string> | undefined, preferGltf: boolean): Record<number, THREE.Material> | undefined => {
+      if (!keys) return undefined
+      const out: Record<number, THREE.Material> = {}
+      for (const [idxStr, k] of Object.entries(keys)) {
+        const mat = resolveBuiltMat(k, preferGltf)
+        if (mat) out[Number(idxStr)] = mat
+      }
+      return Object.keys(out).length > 0 ? out : undefined
     }
 
     const defaultMat = new THREE.MeshStandardMaterial({ color: '#b8bcc4', roughness: 0.65, metalness: 0.05 })
@@ -275,7 +443,8 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       if (node.visible === false) group.visible = false
       applyGodotNodeTransform(group, node.transform)
 
-      const overrideMat = node.materialKey ? matMap.get(node.materialKey) : undefined
+      const preferGltf = node.model?.kind === 'mesh'
+      const overrideMat = node.materialKey ? resolveBuiltMat(node.materialKey, preferGltf) : undefined
 
       if (node.primitive) {
         const geo = makeGodotPrimitiveGeometry(node.primitive)
@@ -288,6 +457,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
         const tpl = templates.get(`${node.model.kind}:${node.model.url}`)
         if (tpl) {
           const clone = SkeletonUtils.clone(tpl)
+          const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
           clone.traverse((o) => {
             const m = o as THREE.Mesh
             if (m.isMesh) {
@@ -296,6 +466,20 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
               if (overrideMat) m.material = overrideMat
             }
           })
+          if (!overrideMat && surfaceMats) {
+            let meshes = clone.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh)
+            if (meshes.length === 0) {
+              const all: THREE.Mesh[] = []
+              clone.traverse((o) => {
+                if ((o as THREE.Mesh).isMesh) all.push(o as THREE.Mesh)
+              })
+              meshes = all
+            }
+            for (const [idxStr, mat] of Object.entries(surfaceMats)) {
+              const idx = Number(idxStr)
+              if (idx >= 0 && idx < meshes.length) meshes[idx]!.material = mat
+            }
+          }
           group.add(clone)
         }
       }
@@ -310,6 +494,19 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       const parentObj = node.parent >= 0 && node.parent < i ? objects[node.parent] : undefined
       if (parentObj) parentObj.add(group)
       else content.add(group)
+    }
+
+    // Apply inherited-scene child material overrides after full hierarchy assembly.
+    for (let i = 0; i < source.nodes.length; i++) {
+      const node = source.nodes[i]!
+      if (!node.subNodePath || node.parent < 0 || node.parent >= i) continue
+      const parentObj = objects[node.parent]
+      if (!parentObj) continue
+      const parentModelKind = source.nodes[node.parent]?.model?.kind
+      const preferGltf = parentModelKind === 'mesh' || (parentModelKind === undefined && gltfKeys.size > 0 && primKeys.size === 0)
+      const overrideMat = node.materialKey ? resolveBuiltMat(node.materialKey, preferGltf) : undefined
+      const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
+      applyGodotSubMeshOverrides(parentObj, node.subNodePath, overrideMat, surfaceMats)
     }
 
     // 4. Stage once: center X/Z and place bottom at y = 0.

@@ -5,7 +5,7 @@
  * transforms. Never touches `fs`, never parses scripts or shaders, and never imports Three.js.
  */
 import { capText } from '../limits'
-import { extractGodotPbrProps, type GodotPbrMaterialData } from './material'
+import { extractGodotPbrProps, extractGodotShaderProps, shaderMaterialToPbrPreview, type GodotPbrMaterialData } from './material'
 import type { GodotDoc, GodotExtResource, GodotSubResource, GodotValue } from './parse'
 
 export const MAX_SCENE_NODES = 256
@@ -65,6 +65,9 @@ export interface GodotSceneNode {
   primitive?: GodotPrimitiveMesh
   meshExt?: { extId: string; path: string; uid?: string }
   material?: GodotSceneMaterialRef
+  surfaceMaterials?: Record<number, GodotSceneMaterialRef>
+  /** Path relative to the owning instanced model/sub-scene when overriding a child mesh inside it. */
+  subNodePath?: string
   light?: GodotSceneLight
 }
 
@@ -266,40 +269,72 @@ function extractLight(type: string | undefined, props: Record<string, GodotValue
   }
 }
 
-function resolveMaterialRef(
-  nodeProps: Record<string, GodotValue> | undefined,
-  meshSub: GodotSubResource | undefined,
+const SURFACE_MAT_KEY = /^(?:surface_material_override|material)\/([0-9]|[12][0-9]|3[01])$/
+
+function toSceneMaterialRef(
+  cand: GodotValue | undefined,
   extById: Map<string, GodotExtResource>,
   subById: Map<string, GodotSubResource>,
 ): GodotSceneMaterialRef | undefined {
-  const candidates = [
-    nodeProps?.material_override,
-    nodeProps?.['surface_material_override/0'],
-    nodeProps?.['material/0'],
-    nodeProps?.material,
-    meshSub?.props?.material,
-  ]
-  for (const cand of candidates) {
-    const ref = refOf(cand)
-    if (!ref) continue
-    if (ref.ref === 'sub') {
-      const sub = subById.get(ref.id)
-      if (sub && (sub.type === 'StandardMaterial3D' || sub.type === 'ORMMaterial3D')) {
-        return { kind: 'sub', id: capText(sub.id) }
-      }
-    } else {
-      const ext = extById.get(ref.id)
-      if (ext && MATERIAL_EXT.test(ext.path)) {
-        return {
-          kind: 'ext',
-          id: capText(ext.id),
-          path: capText(ext.path),
-          ...(ext.uid ? { uid: capText(ext.uid) } : {}),
-        }
+  const ref = refOf(cand)
+  if (!ref) return undefined
+  if (ref.ref === 'sub') {
+    const sub = subById.get(ref.id)
+    if (sub && (sub.type === 'StandardMaterial3D' || sub.type === 'ORMMaterial3D' || sub.type === 'ShaderMaterial')) {
+      return { kind: 'sub', id: capText(sub.id) }
+    }
+  } else {
+    const ext = extById.get(ref.id)
+    if (ext && MATERIAL_EXT.test(ext.path)) {
+      return {
+        kind: 'ext',
+        id: capText(ext.id),
+        path: capText(ext.path),
+        ...(ext.uid ? { uid: capText(ext.uid) } : {}),
       }
     }
   }
   return undefined
+}
+
+function resolveNodeMaterials(
+  nodeProps: Record<string, GodotValue> | undefined,
+  meshSub: GodotSubResource | undefined,
+  extById: Map<string, GodotExtResource>,
+  subById: Map<string, GodotSubResource>,
+  preferSingleSlot0AsMaterial: boolean,
+): { material?: GodotSceneMaterialRef; surfaceMaterials?: Record<number, GodotSceneMaterialRef> } {
+  const overrideMat = toSceneMaterialRef(nodeProps?.material_override, extById, subById)
+  if (overrideMat) return { material: overrideMat }
+
+  const surfaceMaterials: Record<number, GodotSceneMaterialRef> = {}
+  if (nodeProps) {
+    // Prefer surface_material_override/<N> over material/<N> at the same surface index.
+    for (const prefix of ['surface_material_override/', 'material/'] as const) {
+      for (const [k, v] of Object.entries(nodeProps)) {
+        if (!k.startsWith(prefix)) continue
+        const m = SURFACE_MAT_KEY.exec(k)
+        if (!m) continue
+        const idx = Number(m[1])
+        if (idx in surfaceMaterials) continue
+        const ref = toSceneMaterialRef(v, extById, subById)
+        if (ref) surfaceMaterials[idx] = ref
+      }
+    }
+  }
+
+  const surfKeys = Object.keys(surfaceMaterials)
+  if (surfKeys.length > 0) {
+    if (preferSingleSlot0AsMaterial && surfKeys.length === 1 && surfaceMaterials[0]) {
+      return { material: surfaceMaterials[0] }
+    }
+    return { surfaceMaterials }
+  }
+
+  const fallbackMat =
+    toSceneMaterialRef(nodeProps?.material, extById, subById) ??
+    toSceneMaterialRef(meshSub?.props?.material, extById, subById)
+  return fallbackMat ? { material: fallbackMat } : {}
 }
 
 /**
@@ -327,6 +362,7 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
   }
 
   const rawParents: number[] = []
+  const rawUnmatchedSuffix: string[] = []
   const pathToRawIdx = new Map<string, number>()
   const extracted: (GodotSceneNode & { renderable: boolean; hasGeometry: boolean })[] = []
   let environment: GodotSceneEnvironment | undefined
@@ -335,6 +371,7 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
     const n = doc.nodes[i]!
     let parentIdx = -1
     let fullPath = ''
+    let unmatchedSuffix = ''
     if (i === 0) {
       parentIdx = -1
       fullPath = ''
@@ -342,10 +379,29 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
       parentIdx = 0
       fullPath = n.name
     } else {
-      parentIdx = pathToRawIdx.get(n.parent) ?? 0
+      const exact = pathToRawIdx.get(n.parent)
+      if (exact !== undefined) {
+        parentIdx = exact
+      } else {
+        const segs = n.parent.split('/')
+        let foundIdx = 0
+        let cutAt = 0
+        for (let k = segs.length - 1; k >= 1; k--) {
+          const prefix = segs.slice(0, k).join('/')
+          const hit = pathToRawIdx.get(prefix)
+          if (hit !== undefined) {
+            foundIdx = hit
+            cutAt = k
+            break
+          }
+        }
+        parentIdx = foundIdx
+        unmatchedSuffix = segs.slice(cutAt).join('/')
+      }
       fullPath = `${n.parent}/${n.name}`
     }
     rawParents.push(parentIdx)
+    rawUnmatchedSuffix.push(unmatchedSuffix)
     if (i > 0 && !pathToRawIdx.has(fullPath)) pathToRawIdx.set(fullPath, i)
 
     const nodeOut: GodotSceneNode & { renderable: boolean; hasGeometry: boolean } = {
@@ -408,8 +464,10 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
       if (envRef?.ref === 'sub') environment = extractEnvironment(subById.get(envRef.id))
     }
 
-    const matRef = resolveMaterialRef(n.props, meshSub, extById, subById)
+    const preferSlot0AsMat = Boolean(nodeOut.primitive)
+    const { material: matRef, surfaceMaterials } = resolveNodeMaterials(n.props, meshSub, extById, subById, preferSlot0AsMat)
     if (matRef) nodeOut.material = matRef
+    if (surfaceMaterials) nodeOut.surfaceMaterials = surfaceMaterials
 
     const light = extractLight(n.type, n.props)
     if (light) {
@@ -422,6 +480,35 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
 
   // Must contain at least one 3D mesh or instanced scene (pure Light/Node3D scenes with zero geometry stay unpreviewable).
   if (!extracted.some((n) => n.hasGeometry)) return null
+
+  // Preserve inherited-scene child material overrides (`[node name="SubMesh" parent="." index="0"]`).
+  for (let i = 1; i < extracted.length; i++) {
+    const item = extracted[i]!
+    if (item.hasGeometry || item.light || (!item.material && !item.surfaceMaterials)) continue
+    const parts: string[] = []
+    let cur = i
+    let foundInstIdx = -1
+    const guard = new Set<number>()
+    while (cur > 0 && cur < extracted.length && !guard.has(cur)) {
+      guard.add(cur)
+      parts.unshift(extracted[cur]!.name)
+      const suf = rawUnmatchedSuffix[cur]
+      if (suf) parts.unshift(suf)
+      const p = rawParents[cur] ?? -1
+      if (p < 0 || p >= extracted.length) break
+      const parentItem = extracted[p]!
+      if (parentItem.instance || parentItem.meshExt) {
+        foundInstIdx = p
+        break
+      }
+      cur = p
+    }
+    if (foundInstIdx >= 0 && parts.length > 0) {
+      item.renderable = true
+      item.subNodePath = capText(parts.join('/'))
+      rawParents[i] = foundInstIdx
+    }
+  }
 
   const keep = new Set<number>()
   for (let i = 0; i < extracted.length; i++) {
@@ -445,26 +532,38 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
   const subMaterials: Record<string, GodotPbrMaterialData> = Object.create(null) as Record<string, GodotPbrMaterialData>
   let matCount = 0
 
+  const ensureSubMat = (ref: GodotSceneMaterialRef | undefined): GodotSceneMaterialRef | undefined => {
+    if (!ref || ref.kind !== 'sub') return ref
+    if (ref.id in subMaterials) return ref
+    if (matCount >= MAX_SCENE_MATERIALS) {
+      truncated = true
+      return undefined
+    }
+    const sub = subById.get(ref.id)
+    if (!sub) return undefined
+    let pbr: GodotPbrMaterialData | null = null
+    if (sub.type === 'StandardMaterial3D' || sub.type === 'ORMMaterial3D') {
+      pbr = extractGodotPbrProps(sub.type, sub.props ?? {}, extById, subById)
+    } else if (sub.type === 'ShaderMaterial') {
+      pbr = shaderMaterialToPbrPreview(extractGodotShaderProps(sub.props ?? {}, extById, subById))
+    }
+    if (!pbr) return undefined
+    subMaterials[ref.id] = pbr
+    matCount++
+    return ref
+  }
+
   const nodes: GodotSceneNode[] = limitedRaw.map((rawIdx, myIdx) => {
     const item = extracted[rawIdx]!
     const mappedParent = rawParents[rawIdx] !== undefined && rawParents[rawIdx]! >= 0 ? compactIdx.get(rawParents[rawIdx]!) ?? -1 : -1
     const parent = mappedParent < myIdx ? mappedParent : -1
 
-    let matRef = item.material
-    if (matRef?.kind === 'sub') {
-      if (!(matRef.id in subMaterials)) {
-        if (matCount < MAX_SCENE_MATERIALS) {
-          const sub = subById.get(matRef.id)
-          if (sub && (sub.type === 'StandardMaterial3D' || sub.type === 'ORMMaterial3D')) {
-            subMaterials[matRef.id] = extractGodotPbrProps(sub.type, sub.props ?? {}, extById, subById)
-            matCount++
-          } else {
-            matRef = undefined
-          }
-        } else {
-          truncated = true
-          matRef = undefined
-        }
+    const matRef = ensureSubMat(item.material)
+    let surfaceMaterials: Record<number, GodotSceneMaterialRef> | undefined
+    if (item.surfaceMaterials) {
+      for (const [k, ref] of Object.entries(item.surfaceMaterials)) {
+        const resolvedRef = ensureSubMat(ref)
+        if (resolvedRef) (surfaceMaterials ??= {})[Number(k)] = resolvedRef
       }
     }
 
@@ -478,6 +577,8 @@ export function extractGodotScene3d(doc: GodotDoc): GodotScene3dData | null {
       ...(item.primitive ? { primitive: item.primitive } : {}),
       ...(item.meshExt ? { meshExt: item.meshExt } : {}),
       ...(matRef ? { material: matRef } : {}),
+      ...(surfaceMaterials ? { surfaceMaterials } : {}),
+      ...(item.subNodePath ? { subNodePath: item.subNodePath } : {}),
       ...(item.light ? { light: item.light } : {}),
     }
     return out

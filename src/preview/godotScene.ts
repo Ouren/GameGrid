@@ -6,7 +6,7 @@
  */
 import type { Payload } from 'payload'
 
-import type { GodotPbrMaterialData, MaterialTexRef } from '@/engine/godot/material'
+import { shaderMaterialToPbrPreview, type GodotPbrMaterialData, type GodotShaderMaterialData, type MaterialTexRef } from '@/engine/godot/material'
 import {
   MAX_SCENE_NESTING_DEPTH,
   MAX_SCENE_TOTAL_NODES,
@@ -199,8 +199,14 @@ export async function godotSceneSource(
       return undefined
     }
     const targetMeta = await getMeta(target.id, 'godot')
-    const pbr = targetMeta && isObj(targetMeta.material) ? (targetMeta.material as unknown as GodotPbrMaterialData) : null
-    if (!pbr || (pbr.materialType !== 'StandardMaterial3D' && pbr.materialType !== 'ORMMaterial3D')) {
+    const rawMat = targetMeta && isObj(targetMeta.material) ? targetMeta.material : null
+    let pbr: GodotPbrMaterialData | null = null
+    if (rawMat && (rawMat.materialType === 'StandardMaterial3D' || rawMat.materialType === 'ORMMaterial3D')) {
+      pbr = rawMat as unknown as GodotPbrMaterialData
+    } else if (rawMat && rawMat.materialType === 'ShaderMaterial') {
+      pbr = shaderMaterialToPbrPreview(rawMat as unknown as GodotShaderMaterialData)
+    }
+    if (!pbr) {
       extMatKeyByFile.set(tid, null)
       return undefined
     }
@@ -291,15 +297,29 @@ export async function godotSceneSource(
         ...(n.visible === false ? { visible: false as const } : {}),
         ...(n.transform ? { transform: n.transform } : {}),
         ...(n.primitive ? { primitive: n.primitive } : {}),
+        ...(n.subNodePath ? { subNodePath: n.subNodePath } : {}),
         ...(n.light ? { light: n.light } : {}),
       }
 
+      const resolveMatRef = async (ref: GodotSceneMaterialRef) =>
+        ref.kind === 'sub'
+          ? await ensureSubMaterial(sceneFileId, extResources, raw3d.subMaterials, ref.id)
+          : await ensureExtMaterial(sceneFileId, extResources, ref)
+
       if (n.material) {
-        const key =
-          n.material.kind === 'sub'
-            ? await ensureSubMaterial(sceneFileId, extResources, raw3d.subMaterials, n.material.id)
-            : await ensureExtMaterial(sceneFileId, extResources, n.material)
+        const key = await resolveMatRef(n.material)
         if (key) resolved.materialKey = key
+      }
+      if (isObj(n.surfaceMaterials)) {
+        const surfKeys: Record<number, string> = {}
+        for (const [rawIdx, ref] of Object.entries(n.surfaceMaterials)) {
+          if (!isObj(ref)) continue
+          const idx = Number(rawIdx)
+          if (!Number.isInteger(idx) || idx < 0) continue
+          const key = await resolveMatRef(ref as GodotSceneMaterialRef)
+          if (key) surfKeys[idx] = key
+        }
+        if (Object.keys(surfKeys).length > 0) resolved.surfaceMaterialKeys = surfKeys
       }
 
       let subSceneTarget: { file: FileRow; meta: Record<string, unknown> } | null = null

@@ -242,8 +242,8 @@ const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprit
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. 8: `has-mesh` also for FBX, OBJ, DAE and Blender model paths. */
-  version: 8,
+  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. 8: `has-mesh` also for FBX, OBJ, DAE and Blender model paths. 9: inherited-scene child material overrides, multi-surface overrides, and ShaderMaterial PBR preview extraction. */
+  version: 9,
   exts: [...EXTS],
   projectScoped: 'godot',
   accepts: (file) => EXTS.has(extOf(file)),
