@@ -24,6 +24,7 @@ const put = (rel: string, content: string | Buffer) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, content)
 }
+const main = () => page.getByTestId('sidebar-main')
 const rows = () => page.getByTestId('file-row')
 const rowFor = (name: string) => rows().filter({ hasText: name })
 
@@ -54,8 +55,8 @@ test.afterAll(async () => {
 
 test('Files leaves the engine files out and says how many, then shows them with one switch', async () => {
   await page.goto(`${base}/files`)
-  await expect(page.getByTestId('files-engine-hidden')).toHaveAttribute('data-count', '7', { timeout: 60_000 })
-  await expect(page.getByTestId('files-engine-hidden')).toContainText('7 engine files hidden')
+  await expect(main().getByTestId('files-engine-hidden')).toHaveAttribute('data-count', '7', { timeout: 60_000 })
+  await expect(main().getByTestId('files-engine-hidden')).toContainText('7 engine files hidden')
   await expect(rowFor('hero.tscn')).toHaveCount(1)
   await expect(rowFor('icon.png.import')).toHaveCount(0)
   await expect(rowFor('hero.gd.uid')).toHaveCount(0)
@@ -67,8 +68,8 @@ test('Files leaves the engine files out and says how many, then shows them with 
 
   // Saved to the profile in the background; the next test reloads, and a reloaded page renders the saved value once.
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && (r.request().postData() ?? '').includes('"showEngineFiles":true') && r.ok(), { timeout: 60_000 })
-  await page.getByTestId('files-engine-show').click()
-  await expect(page.getByTestId('files-show-engine')).toBeChecked()
+  await main().getByTestId('files-engine-show').click()
+  await expect(main().getByTestId('files-show-engine')).toBeChecked()
   await saved
   await expect(rowFor('icon.png.import')).toHaveCount(1)
   await expect(rowFor('hero.gd.uid')).toHaveCount(1)
@@ -77,12 +78,12 @@ test('Files leaves the engine files out and says how many, then shows them with 
   await expect(rowFor('.gitattributes')).toHaveCount(1)
   await expect(rowFor('.gitignore')).toHaveCount(1)
   await expect(rowFor('.PLACEHOLDER_REMOVE')).toHaveCount(1)
-  await expect(page.getByTestId('files-engine-hidden')).toHaveCount(0)
+  await expect(main().getByTestId('files-engine-hidden')).toHaveCount(0)
 })
 
 test('the switch is kept on the profile across a reload, and the Overview counts follow it', async () => {
   await page.reload()
-  await expect(page.getByTestId('files-show-engine')).toBeChecked({ timeout: 60_000 })
+  await expect(main().getByTestId('files-show-engine')).toBeChecked({ timeout: 60_000 })
   await page.goto(base)
   await expect(page.getByTestId('overview-table')).toBeVisible({ timeout: 60_000 })
   await expect(page.getByTestId('overview-engine-hidden')).toHaveCount(0)
@@ -91,7 +92,7 @@ test('the switch is kept on the profile across a reload, and the Overview counts
   // The switch is saved to the profile in the background; the Overview is rendered on the server from the saved
   // value, so wait for that save before opening it (otherwise a busy server can render the old value).
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && (r.request().postData() ?? '').includes('"showEngineFiles":false') && r.ok(), { timeout: 60_000 })
-  await page.getByTestId('files-show-engine').uncheck()
+  await main().getByTestId('files-show-engine').uncheck()
   await expect(rowFor('icon.png.import')).toHaveCount(0, { timeout: 30_000 })
   await saved
   await page.goto(base)
