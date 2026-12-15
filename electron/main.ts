@@ -631,7 +631,7 @@ function createSplashWindow(): BrowserWindow {
     maximizable: false,
     minimizable: false,
     show: false,
-    backgroundColor: splashBg(),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#08162a' : '#091d36',
     title: 'GameGrid',
     icon: APP_ICON,
     webPreferences: {

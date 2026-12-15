@@ -9,8 +9,11 @@
   --dark: #404040;
   --field: #ffffff;
   --accent: #0a246a;
+  --accent-hi: #214e9e;
   --accent-mid: #3a6ea5;
-  --banner-bg: linear-gradient(180deg, #0b2242 0%, #194d78 52%, #0e2c4a 100%);
+  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #194d78 0%, #103255 58%, #091d36 100%);
+  --body-edge-hi: rgba(255, 255, 255, 0.55);
+  --body-edge-lo: rgba(64, 64, 64, 0.22);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -24,8 +27,11 @@
     --dark: #090b10;
     --field: #141822;
     --accent: #3a6ea5;
+    --accent-hi: #5b8fc7;
     --accent-mid: #7ea9d6;
-    --banner-bg: linear-gradient(180deg, #0a1b36 0%, #143658 55%, #0c2138 100%);
+    --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #143658 0%, #0d243f 58%, #08162a 100%);
+    --body-edge-hi: rgba(255, 255, 255, 0.07);
+    --body-edge-lo: rgba(0, 0, 0, 0.35);
   }
 }
 
@@ -46,11 +52,6 @@ body {
   background: var(--face);
   color: var(--fg);
   font: 12.5px/1.4 Tahoma, 'Segoe UI', system-ui, sans-serif;
-  border-top: 2px solid var(--hi);
-  border-left: 2px solid var(--hi);
-  border-right: 2px solid var(--dark);
-  border-bottom: 2px solid var(--dark);
-  box-shadow: inset 1px 1px 0 var(--mid), inset -1px -1px 0 var(--lo);
 }
 
 .splash {
@@ -60,43 +61,84 @@ body {
 }
 
 .splash-banner {
+  position: relative;
   flex: 1 1 auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
   padding: 20px 28px;
-  background:
-    linear-gradient(rgba(125, 211, 252, 0.09) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(125, 211, 252, 0.09) 1px, transparent 1px),
-    var(--banner-bg);
-  background-size: 24px 24px, 24px 24px, 100% 100%;
+  background: var(--banner-bg);
+  box-shadow:
+    inset 0 1px 0 rgba(205, 232, 255, 0.14),
+    inset 1px 0 0 rgba(205, 232, 255, 0.08),
+    inset -1px 0 0 rgba(4, 12, 26, 0.35);
+}
+
+.splash-banner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(135, 206, 250, 0.11) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(135, 206, 250, 0.11) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 12px 12px;
+  -webkit-mask-image: radial-gradient(ellipse 90% 88% at 50% 48%, #000 35%, rgba(0, 0, 0, 0.45) 75%, transparent 100%);
+  mask-image: radial-gradient(ellipse 90% 88% at 50% 48%, #000 35%, rgba(0, 0, 0, 0.45) 75%, transparent 100%);
+}
+
+.splash-banner::after {
+  content: '';
+  position: absolute;
+  inset: 12px;
+  pointer-events: none;
+  border: 1px solid rgba(165, 215, 255, 0.18);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.wordmark,
+.splash-sub {
+  position: relative;
+  z-index: 1;
 }
 
 .wordmark {
   display: block;
   width: 260px;
   height: auto;
+  filter: drop-shadow(0 2px 6px rgba(4, 14, 28, 0.45));
 }
 
 .splash-sub {
   font-size: 11px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   color: #d9ecff;
+  text-shadow: 0 1px 2px rgba(4, 14, 28, 0.5);
 }
 
 .splash-rule {
+  flex: 0 0 2px;
   height: 2px;
-  background: linear-gradient(90deg, #6ea8fe 0%, #9ec5fe 50%, #3a6ea5 100%);
+  background: linear-gradient(90deg, #0d2b4f 0%, #3a6ea5 16%, #7cb2e8 50%, #3a6ea5 84%, #0d2b4f 100%);
 }
 
 .splash-body {
+  flex: 0 0 82px;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 8px;
-  padding: 14px 20px 18px;
+  padding: 13px 20px 15px;
   background: var(--face);
+  box-shadow:
+    inset 0 1px 0 var(--body-edge-hi),
+    inset 1px 0 0 var(--body-edge-hi),
+    inset -1px -1px 0 var(--body-edge-lo);
 }
 
 .status {
@@ -114,6 +156,7 @@ body {
   border-left: 1px solid var(--lo);
   border-right: 1px solid var(--hi);
   border-bottom: 1px solid var(--hi);
+  border-radius: 2px;
   overflow: hidden;
   position: relative;
 }
@@ -124,11 +167,9 @@ body {
   bottom: 2px;
   left: 2px;
   width: 38%;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--accent) 0 10px,
-    transparent 10px 13px
-  );
+  background: linear-gradient(180deg, var(--accent-hi) 0%, var(--accent) 100%);
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 10px, transparent 10px 13px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 10px, transparent 10px 13px);
   animation: splash-slide 1.4s linear infinite;
   will-change: transform;
 }
@@ -161,6 +202,19 @@ body {
     border-color: CanvasText !important;
   }
 
+  .splash-banner::before,
+  .splash-banner::after {
+    display: none;
+  }
+
+  .wordmark {
+    filter: none;
+  }
+
+  .splash-sub {
+    text-shadow: none;
+  }
+
   .progress-track {
     background: Canvas !important;
     border-color: CanvasText !important;
@@ -169,5 +223,7 @@ body {
   .progress-bar {
     forced-color-adjust: none;
     background: Highlight !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
   }
 }
