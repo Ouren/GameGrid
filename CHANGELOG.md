@@ -2,6 +2,13 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.4.1 (2026-12-15)
+
+- **Tournament (UT99) Classic theme variant:** Added the `Tournament` style (selectable in Settings, Setup Wizard, sidebar footer, and `Ctrl+K`) with two WCAG 2.2 AA color sets inspired by Unreal Tournament ’99 brushed metallic controls: **UT99 Gold** in Light mode (warm brushed pewter and forged bronze-gold) and **UT99 Metal** in Dark mode (brushed gunmetal steel, cobalt-steel primary buttons, and amber-gold dividers), including matching Tournament skins for the GitHub confirmation dialog.
+- **Classic theme polish & visual consistency:** Applied the Classic 2000s workstation theme across asset viewer tabs, toolbars, and plain HTML controls, GitHub confirmation dialogs, the NSIS setup wizard, and the harmonized blueprint boot splash screen; added a yellow-and-black warning triangle beside sidebar task sync notices and aligned the sidebar `Theme` / `Style` footer toggles.
+- **Godot 3D preview & WebGL fixes:** Allowed `blob:` and `data:` in CSP `connect-src` so embedded glTF/GLB textures load reliably in Electron, prevented placeholder `subNodePath` overrides from shadowing inherited scene textures, added Godot inherited-scene child material overrides, `ShaderMaterial` texture extraction, glTF UV fixes, `Sky` `.tres`/HDR/EXR panorama support, and 1 MiB `.import` sidecars, plus server-side `.svg` PNG previews and font MIME types on `/files/:id/raw`.
+- **Faster startup:** Reduced Overview SSR payload weight, enabled the V8 compile cache, and isolated Setup Wizard CSS from app routes.
+
 ## 1.4.0 (2026-12-14)
 
 ### Features & Improvements
