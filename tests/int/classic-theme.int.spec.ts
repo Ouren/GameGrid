@@ -333,6 +333,7 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(css).toContain('--gg-ut-title-tex:')
 
     const confirmCss = read('electron/confirm/confirm.css')
+    expect(confirmCss).toContain('::-webkit-scrollbar-thumb')
     const confirmLight = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='light']"))
     const confirmDark = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='dark']"))
     expect(contrastRatio(confirmLight['--fg']!, confirmLight['--bg']!)).toBeGreaterThanOrEqual(4.5)

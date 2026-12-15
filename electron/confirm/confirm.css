@@ -680,6 +680,39 @@ button[aria-disabled='true'] {
   outline-offset: 2px;
 }
 
+::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: var(--bg);
+  box-shadow: inset 1px 1px 0 var(--lo);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--soft);
+  border-top: 2px solid var(--hi);
+  border-left: 2px solid var(--hi);
+  border-right: 2px solid var(--dark);
+  border-bottom: 2px solid var(--dark);
+  box-shadow: inset 1px 1px 0 var(--mid), inset -1px -1px 0 var(--lo);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--soft-hover);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: var(--soft-active);
+  border-top-color: var(--dark);
+  border-left-color: var(--dark);
+  border-right-color: var(--hi);
+  border-bottom-color: var(--hi);
+  box-shadow: inset 1px 1px 0 var(--lo);
+}
+
 @media (forced-colors: active) {
   body,
   footer,
@@ -689,7 +722,10 @@ button[aria-disabled='true'] {
   .visibility,
   .warnings,
   .note,
-  button {
+  button,
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner,
+  ::-webkit-scrollbar-thumb {
     background: Canvas !important;
     background-image: none !important;
     color: CanvasText !important;
