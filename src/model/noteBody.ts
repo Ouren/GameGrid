@@ -124,7 +124,6 @@ function checkAttrs(type: string, attrs: unknown): Record<string, unknown> | nul
 /** An absolute http:, https: or mailto: URL with no whitespace or control characters. */
 export function isSafeHref(href: unknown): href is string {
   if (typeof href !== 'string' || href.length === 0 || href.length > NOTE_LIMITS.maxHrefChars) return false
-  // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f\u007f-\u009f]/.test(href)) return false
   if (!/^(https?|mailto):/i.test(href)) return false
   let u: URL

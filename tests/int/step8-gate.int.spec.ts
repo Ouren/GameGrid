@@ -196,7 +196,6 @@ function listing(dir: string): string[] {
 describe('local git: scan, link and rescan (against src/git)', () => {
   let payload: Payload
   let L: Loose
-  let closePayload: () => Promise<void>
   let g: GitFixture
   let source: FolderSource
   let sourceId: string
@@ -212,7 +211,6 @@ describe('local git: scan, link and rescan (against src/git)', () => {
     const booted = await sharedBoot()
     payload = booted.payload
     L = payload as unknown as Loose
-    closePayload = booted.close
     g = await buildGitFixture()
     await git.addRemote({ fs, dir: g.dir, remote: 'origin', url: `https://github.com/${FAKE_OWNER}/${FAKE_REPO}.git` })
     // The source root is the folder holding both the repo and its linked worktree.
@@ -525,7 +523,6 @@ describe('GitHub adapter against a mocked API', () => {
 describe('GitHub poller (back-off and pause, driven by a fake clock)', () => {
   let payload: Payload
   let L: Loose
-  let closePayload: () => Promise<void>
   let g: GitFixture
   let repoId: string
   const REPO = `${FAKE_OWNER}/${FAKE_REPO}`
@@ -534,7 +531,6 @@ describe('GitHub poller (back-off and pause, driven by a fake clock)', () => {
     const booted = await sharedBoot()
     payload = booted.payload
     L = payload as unknown as Loose
-    closePayload = booted.close
     g = await buildGitFixture()
     const doc = await L.create({ collection: 'folder-sources', data: { name: 'poller-src', mappings: { [process.platform]: g.dir }, caseSensitive: 'auto' } })
     const source = toStorageSource(doc as never)

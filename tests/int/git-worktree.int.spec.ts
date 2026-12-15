@@ -94,9 +94,9 @@ async function sync(dir: string, worker: boolean) {
   else delete process.env.GG_WORKER_DIR
   try {
     const results = await syncSource(payload, gitHandle(sourceFor(dir)), sourceId)
-    const repos = (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs as unknown as Record<string, any>[]
+    const repos = (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs as unknown as (Record<string, unknown> & { id: number | string })[]
     const commits = repos.length
-      ? ((await payload.find({ collection: 'git-commits', where: { repo: { in: repos.map((r) => r.id) } }, depth: 0 })).docs as unknown as Record<string, any>[])
+      ? ((await payload.find({ collection: 'git-commits', where: { repo: { in: repos.map((r) => r.id) } }, depth: 0 })).docs as unknown as Record<string, unknown>[])
       : []
     return { results, repos, commits }
   } finally {
@@ -193,7 +193,7 @@ describe('a link that is not this folder’s own worktree', () => {
     fs.rmSync(path.join(p.admin, 'gitdir'))
     const [r] = await syncSource(payload, h(), sourceId)
     expect(r).toMatchObject({ error: 'link-refused' })
-    const row = (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } } })).docs[0] as unknown as Record<string, any>
+    const row = (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } } })).docs[0] as unknown as Record<string, unknown>
     expect(row).toMatchObject({ branches: [], tags: [] })
     expect(row.refsHash ?? null).toBeNull()
     write(path.join(p.admin, 'gitdir'), slashes(path.join(p.wt, '.git')) + '\n')
@@ -398,7 +398,7 @@ describe('a pointer that moves to another repository', () => {
     const sourceId = legacy ? '904' : '905'
     const h = () => gitHandle(sourceFor(b.added))
     await syncSource(payload, h(), sourceId)
-    const find = async () => (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs[0] as unknown as Record<string, any>
+    const find = async () => (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs[0] as unknown as Record<string, unknown> & { id: number | string }
     const id = (await find()).id
     await payload.update({ collection: 'git-repos', id, data: { githubRepo: 'owner/a', githubLastSha: 'x', ...(legacy ? { linkedRepoKey: null } : {}) } as never })
     // First a pointer to nothing, which is refused as missing; then B.
@@ -422,7 +422,7 @@ describe('a pointer that moves to another repository', () => {
     const sourceId = '903'
     const h = () => gitHandle(sourceFor(a.added))
     await syncSource(payload, h(), sourceId)
-    const find = async () => (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs[0] as unknown as Record<string, any>
+    const find = async () => (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } }, depth: 0 })).docs[0] as unknown as Record<string, unknown> & { id: number | string }
     const id = (await find()).id
     await payload.update({ collection: 'git-repos', id, data: { githubRepo: 'owner/a', githubEtag: 'e', githubLastSha: a.oid } as never })
     a.pointAt(slashes(b.admin))

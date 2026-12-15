@@ -66,7 +66,7 @@ interface RepoRow {
 }
 
 interface Loose {
-  find(a: Record<string, unknown>): Promise<{ docs: Record<string, any>[] }>
+  find(a: Record<string, unknown>): Promise<{ docs: Record<string, unknown>[] }>
   update(a: Record<string, unknown>): Promise<unknown>
 }
 
@@ -99,8 +99,8 @@ export function createGithubPoller(deps: PollerDeps) {
         sourceId: String(d.sourceId),
         rootRelPath: String(d.rootRelPath ?? ''),
         linkedRepoKey: typeof d.linkedRepoKey === 'string' && d.linkedRepoKey ? d.linkedRepoKey : null,
-        etag: d.githubEtag ?? undefined,
-        lastSha: d.githubLastSha ?? undefined,
+        etag: typeof d.githubEtag === 'string' ? d.githubEtag : undefined,
+        lastSha: typeof d.githubLastSha === 'string' ? d.githubLastSha : undefined,
       }))
   }
 

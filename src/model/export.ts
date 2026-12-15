@@ -29,7 +29,6 @@ export class ExportLimitError extends Error {
  */
 export function escapeMarkdown(input: unknown): string {
   let s = String(input ?? '')
-    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
     .replace(/\s+/g, ' ')
     .trim()

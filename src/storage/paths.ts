@@ -113,7 +113,6 @@ export function windowsNameIssues(name: string): WindowsNameIssue[] {
   const stem = name.split('.')[0]
   if (RESERVED.test(stem)) issues.push('reserved')
   if (/[. ]$/.test(name)) issues.push('trailing-dot-or-space')
-  // eslint-disable-next-line no-control-regex
   if (/[<>:"|?*\u0000-\u001f]/.test(name)) issues.push('invalid-char')
   return issues
 }

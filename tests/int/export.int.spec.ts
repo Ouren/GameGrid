@@ -2,7 +2,7 @@ import type { Client } from '@libsql/client'
 import { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { boot, countFinds, mkAsset, mkFile, mkFiles, mkVersion, tempDb } from '../helpers/reviewFixtures'
+import { boot, countFinds, mkAsset, mkFile, mkVersion, tempDb } from '../helpers/reviewFixtures'
 
 tempDb('gg-export-')
 let payload: Payload

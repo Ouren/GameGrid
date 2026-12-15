@@ -169,7 +169,10 @@ function writeLoose(dir: string, type: string, content: Buffer): string {
 }
 const person = { name: 'Test Author', email: 'author@example.invalid', timestamp: 1_700_000_000, timezoneOffset: 0 }
 
-const row = async (sourceId: string) => (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } } })).docs[0] as unknown as Record<string, any>
+const row = async (sourceId: string) =>
+  (await payload.find({ collection: 'git-repos', where: { sourceId: { equals: sourceId } } })).docs[0] as unknown as {
+    scanFailure?: { reason?: string; failures?: number } | null
+  } & Record<string, unknown>
 const sync = (dir: string, sourceId: string, extra: Parameters<typeof syncSource>[3] = {}) => syncSource(payload, gitHandle(sourceFor(dir)), sourceId, extra)
 /** Small limits, so a hostile repo is stopped in seconds. */
 const QUICK = { timeoutMs: 1500, worker: { refsTimeoutMs: 1500, graceMs: 500 } }
@@ -213,13 +216,13 @@ describe('a pack whose delta names itself', () => {
 
     await sync(dir, '102', QUICK)
     const second = (await row('102')).scanFailure
-    expect(second.failures).toBe(2)
+    expect(second?.failures).toBe(2)
 
     // Given up on: no worker task is started, so this returns at once.
     const started = performance.now()
     const skipped = await sync(dir, '102', QUICK)
     expect(performance.now() - started).toBeLessThan(1000)
-    expect(skipped[0]).toMatchObject({ scanned: false, error: second.reason })
+    expect(skipped[0]).toMatchObject({ scanned: false, error: second?.reason })
     expect(snapshot(dir)).toEqual(before)
 
     // The refs move: it is tried again, and a good history clears the mark.
