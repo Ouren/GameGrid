@@ -173,76 +173,78 @@ async function benchGui(label, exe, ud) {
   const app = await electron.launch({
     executablePath: exe,
     args: ['--disable-gpu-shader-disk-cache'],
-    env: { ...process.env, GG_USER_DATA: ud, GG_TEST_DISPLAY: 'secondary' },
+    env: { ...process.env, GG_USER_DATA: ud, GG_TEST_DISPLAY: 'secondary', GG_SKIP_SETUP_WIZARD: '1' },
     timeout: 60_000,
   })
-  const tLaunched = dt()
-  let tSplash = null
-  let tMainCreated = null
-  let mainPage = null
+  try {
+    const tLaunched = dt()
+    let tSplash = null
+    let tMainCreated = null
+    let mainPage = null
 
-  const inspect = (p) => {
-    const url = p.url()
-    if (url.includes('splash.html') && tSplash === null) tSplash = dt()
-    if (url.startsWith('http://127.0.0.1:') && !url.includes('/posters/')) {
-      if (tMainCreated === null) tMainCreated = dt()
-      mainPage = p
+    const inspect = (p) => {
+      const url = p.url()
+      if (url.includes('splash.html') && tSplash === null) tSplash = dt()
+      if (url.startsWith('http://127.0.0.1:') && !url.includes('/posters/')) {
+        if (tMainCreated === null) tMainCreated = dt()
+        mainPage = p
+      }
     }
-  }
-  for (const p of app.windows()) inspect(p)
-  app.on('window', (p) => {
-    inspect(p)
-    p.on('framenavigated', () => inspect(p))
-  })
-
-  while (!mainPage && performance.now() - t0 < 45_000) {
     for (const p of app.windows()) inspect(p)
-    if (!mainPage) await new Promise((r) => setTimeout(r, 20))
-  }
-  if (!mainPage) {
-    await app.close()
-    throw new Error(`${label}: main window did not appear within 45s`)
-  }
-  await mainPage.waitForLoadState('domcontentloaded')
-  const tMainDcl = dt()
-  await mainPage.getByRole('heading', { name: 'Overview' }).waitFor({ state: 'visible', timeout: 30_000 })
-  const tMainOverview = dt()
-  const nav = await mainPage.evaluate(async () => {
-    const n = performance.getEntriesByType('navigation')[0]
-    let fcp = performance.getEntriesByType('paint').find((x) => x.name === 'first-contentful-paint')
-    if (!fcp) {
-      fcp = await new Promise((resolve) => {
-        let done = false
-        let obs
-        const finish = (entry) => {
-          if (done) return
-          done = true
-          clearTimeout(timer)
-          obs?.disconnect()
-          resolve(entry)
-        }
-        const timer = setTimeout(() => finish(performance.getEntriesByType('paint').find((x) => x.name === 'first-contentful-paint')), 1500)
-        try {
-          obs = new PerformanceObserver((list) => {
-            const hit = list.getEntries().find((x) => x.name === 'first-contentful-paint')
-            if (hit) finish(hit)
-          })
-          obs.observe({ type: 'paint', buffered: true })
-        } catch {
-          finish(undefined)
-        }
-      })
+    app.on('window', (p) => {
+      inspect(p)
+      p.on('framenavigated', () => inspect(p))
+    })
+
+    while (!mainPage && performance.now() - t0 < 45_000) {
+      for (const p of app.windows()) inspect(p)
+      if (!mainPage) await new Promise((r) => setTimeout(r, 20))
     }
-    return {
-      ttfb: n ? Math.round(n.responseStart - n.startTime) : null,
-      fcpFromNav: fcp ? Math.round(fcp.startTime) : null,
-      fcpEpochMs: fcp ? Math.round(performance.timeOrigin + fcp.startTime) : null,
-      loadFromNav: n ? Math.round(n.loadEventEnd - n.startTime) : null,
+    if (!mainPage) {
+      throw new Error(`${label}: main window did not appear within 45s`)
     }
-  })
-  const totalFcp = nav.fcpEpochMs !== null ? Math.max(0, nav.fcpEpochMs - launchWallEpochMs) : null
-  await app.close()
-  return { label, tLaunched, tSplash, tMainCreated, tMainDcl, tMainOverview, nav, totalFcp }
+    await mainPage.waitForLoadState('domcontentloaded')
+    const tMainDcl = dt()
+    await mainPage.getByRole('heading', { name: 'Overview' }).waitFor({ state: 'visible', timeout: 30_000 })
+    const tMainOverview = dt()
+    const nav = await mainPage.evaluate(async () => {
+      const n = performance.getEntriesByType('navigation')[0]
+      let fcp = performance.getEntriesByType('paint').find((x) => x.name === 'first-contentful-paint')
+      if (!fcp) {
+        fcp = await new Promise((resolve) => {
+          let done = false
+          let obs
+          const finish = (entry) => {
+            if (done) return
+            done = true
+            clearTimeout(timer)
+            obs?.disconnect()
+            resolve(entry)
+          }
+          const timer = setTimeout(() => finish(performance.getEntriesByType('paint').find((x) => x.name === 'first-contentful-paint')), 1500)
+          try {
+            obs = new PerformanceObserver((list) => {
+              const hit = list.getEntries().find((x) => x.name === 'first-contentful-paint')
+              if (hit) finish(hit)
+            })
+            obs.observe({ type: 'paint', buffered: true })
+          } catch {
+            finish(undefined)
+          }
+        })
+      }
+      return {
+        ttfb: n ? Math.round(n.responseStart - n.startTime) : null,
+        fcpFromNav: fcp ? Math.round(fcp.startTime) : null,
+        fcpEpochMs: fcp ? Math.round(performance.timeOrigin + fcp.startTime) : null,
+        loadFromNav: n ? Math.round(n.loadEventEnd - n.startTime) : null,
+      }
+    })
+    const totalFcp = nav.fcpEpochMs !== null ? Math.max(0, nav.fcpEpochMs - launchWallEpochMs) : null
+    return { label, tLaunched, tSplash, tMainCreated, tMainDcl, tMainOverview, nav, totalFcp }
+  } finally {
+    await app.close().catch(() => undefined)
+  }
 }
 
 const pct = (now, base) => `${Math.round(((base - now) / base) * 100)}%`
@@ -290,7 +292,11 @@ async function main() {
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1
     }
   } finally {
-    fs.rmSync(rootTmp, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 })
+    try {
+      fs.rmSync(rootTmp, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 })
+    } catch {
+      // Best-effort temp cleanup; never mask benchmark errors on Windows file locks.
+    }
   }
 }
 
