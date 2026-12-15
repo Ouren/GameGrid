@@ -23,6 +23,7 @@ import playButton from './icons/play-button.svg'
 import priceTag from './icons/price-tag.svg'
 import scales from './icons/scales.svg'
 import stack from './icons/stack.svg'
+import warning from './icons/warning.svg'
 import wireframeGlobe from './icons/wireframe-globe.svg'
 
 const ICONS = {
@@ -49,6 +50,7 @@ const ICONS = {
   naming: priceTag,
   compare: scales,
   version: stack,
+  warning,
   wireframe: wireframeGlobe,
 }
 

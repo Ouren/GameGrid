@@ -1666,6 +1666,17 @@ a.gg-tile:focus-visible {
   color: inherit;
 }
 
+.gg-sync-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.gg-sync-line > .gg-icon {
+  margin-top: 1px;
+}
+
 /* "Back to <list>": a quiet real link with an arrow, a focus ring and room to hit. */
 .gg-back {
   display: inline-flex;
@@ -2204,6 +2215,15 @@ button.gg-quake-tile {
   filter: none;
   mix-blend-mode: screen;
   opacity: 0.92;
+}
+
+/* Full-color icons render as authored without monochrome invert/blend tricks. */
+:root[data-mantine-color-scheme] .gg-icon[data-icon='warning'],
+:root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-icon[data-icon='warning'],
+:root[data-gg-theme='classic'] [data-testid='drawer-sidebar'] .gg-icon[data-icon='warning'] {
+  filter: none;
+  mix-blend-mode: normal;
+  opacity: 1;
 }
 
 :root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-navlabel,

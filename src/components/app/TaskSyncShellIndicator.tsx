@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
 
+import { GameIcon } from './GameIcon'
 import { onProjectsChange } from './projectView'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
@@ -106,7 +107,8 @@ export function TaskSyncShellIndicator() {
   return (
     <ul data-testid="shell-sync-summary" aria-label="Tracker sync" style={{ listStyle: 'none', margin: '0 0 6px', padding: '0 6px' }}>
       {lines.map((l) => (
-        <li key={l.key} data-testid={`shell-sync-${l.key}`}>
+        <li key={l.key} data-testid={`shell-sync-${l.key}`} className="gg-sync-line">
+          <GameIcon name="warning" size={16} />
           {l.href ? (
             <Link className="gg-link" href={l.href} style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
               {l.text}

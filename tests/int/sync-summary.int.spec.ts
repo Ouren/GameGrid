@@ -4,6 +4,9 @@
  * engine's link writes announce `taskSync` with the project id only. Also: the stream's source status payload
  * (counts, never unreadable folders) and the status store applying it in place.
  */
+import fs from 'node:fs'
+import path from 'node:path'
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Payload } from 'payload'
 
@@ -206,6 +209,26 @@ describe('the shell sync lines', () => {
       ['queued-resend', undefined],
     ])
     expect(lines[1]!.text).toBe('2 tasks with unsent changes')
+  })
+
+  it('wires the yellow-and-black warning icon into TaskSyncShellIndicator and protects its authored colors in CSS', () => {
+    const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    const svg = read('src/components/app/icons/warning.svg')
+    expect(svg).toContain('#f5c518')
+    expect(svg).toContain('#111111')
+
+    const indicator = read('src/components/app/TaskSyncShellIndicator.tsx')
+    expect(indicator).toContain('<GameIcon name="warning"')
+
+    const css = read('src/app/(frontend)/styles.css')
+    const idx = css.indexOf("[data-icon='warning']")
+    expect(idx).toBeGreaterThan(-1)
+    const block = css.slice(idx, css.indexOf('}', idx) + 1)
+    expect(css).toContain(":root[data-mantine-color-scheme] .gg-icon[data-icon='warning']")
+    expect(css).toContain(":root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-icon[data-icon='warning']")
+    expect(block).toContain('filter: none;')
+    expect(block).toContain('mix-blend-mode: normal;')
+    expect(block).toContain('opacity: 1;')
   })
 })
 
