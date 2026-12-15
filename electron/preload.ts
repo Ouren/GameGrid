@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('gamegrid', {
   openFileWithTool: (fileId: string | number, toolId: string): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-file-with-tool', fileId, toolId),
   /** Opens GameGrid's own log folder (userData/logs) in Explorer/Finder. Takes no arguments. */
   openLogFolder: (): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:open-log-folder'),
+  /** Persists the current UI style/theme words so the boot splash matches on the next launch. */
+  rememberAppearance: (appearance: { style?: string; theme?: string }): Promise<void> =>
+    ipcRenderer.invoke('gamegrid:remember-appearance', appearance),
   /** Asks to use another GitHub App. The main process shows the id, and the user confirms or not. */
   githubSetClientId: (clientId: string): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:github-set-client-id', clientId),
   /**

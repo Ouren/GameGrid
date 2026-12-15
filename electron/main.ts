@@ -31,6 +31,7 @@ import { buildServerEnv } from './serverEnv'
 import { stopServer, type StoppableServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { resolveInitialRoute } from './setupTrigger'
+import { DEFAULT_SPLASH_APPEARANCE, parseSplashAppearance, splashInitScript, splashWindowBg, type SplashAppearance } from '../src/desktop/splashAppearance'
 import { MIN_HEIGHT, MIN_WIDTH, parseSavedBounds, placeWindow, type WindowPlacement } from '../src/desktop/windowBounds'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
@@ -615,8 +616,32 @@ function splashBg(): string {
   return nativeTheme.shouldUseDarkColors ? '#171B25' : '#ffffff'
 }
 
+const splashAppearanceFile = () => path.join(app.getPath('userData'), 'splash-appearance.json')
+
+function loadSplashAppearance(): SplashAppearance {
+  try {
+    return parseSplashAppearance(JSON.parse(fs.readFileSync(splashAppearanceFile(), 'utf8')))
+  } catch {
+    return DEFAULT_SPLASH_APPEARANCE
+  }
+}
+
+function saveSplashAppearance(raw: unknown): void {
+  try {
+    const file = splashAppearanceFile()
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(parseSplashAppearance(raw)))
+    fs.renameSync(tmp, file)
+  } catch {
+    // non-fatal: splash just uses Classic on the next launch
+  }
+}
+
 function createSplashWindow(): BrowserWindow {
   const testArea = testDisplayArea()
+  const appearance = loadSplashAppearance()
+  const initJs = splashInitScript(appearance)
   const win = new BrowserWindow({
     width: SPLASH_WIDTH,
     height: SPLASH_HEIGHT,
@@ -631,7 +656,7 @@ function createSplashWindow(): BrowserWindow {
     maximizable: false,
     minimizable: false,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#08162a' : '#091d36',
+    backgroundColor: splashWindowBg(appearance, nativeTheme.shouldUseDarkColors),
     title: 'GameGrid',
     icon: APP_ICON,
     webPreferences: {
@@ -643,10 +668,27 @@ function createSplashWindow(): BrowserWindow {
   })
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.once('ready-to-show', () => {
-    if (win.isDestroyed() || appWindowRevealed) return
+  let readyToShow = false
+  let styled = initJs === null
+  const maybeShow = () => {
+    if (!readyToShow || !styled || win.isDestroyed() || appWindowRevealed) return
     if (testArea) win.showInactive()
     else win.show()
+  }
+  if (initJs) {
+    win.webContents.once('dom-ready', () => {
+      void win.webContents
+        .executeJavaScript(initJs)
+        .catch(() => undefined)
+        .finally(() => {
+          styled = true
+          maybeShow()
+        })
+    })
+  }
+  win.once('ready-to-show', () => {
+    readyToShow = true
+    maybeShow()
   })
   void win.loadFile(path.join(__dirname, 'splash', 'splash.html'))
   return win
@@ -1069,6 +1111,11 @@ if (!app.requestSingleInstanceLock()) {
     }
     const err = await shell.openPath(dir)
     return err ? { ok: false, reason: 'no-app' } : { ok: true }
+  })
+
+  ipcMain.handle('gamegrid:remember-appearance', (event, raw) => {
+    if (!isAppMainFrame(event)) return
+    saveSplashAppearance(raw)
   })
 
   // The Send / Create click arms the next GitHub write before its own save and the server's reads, which can outlast

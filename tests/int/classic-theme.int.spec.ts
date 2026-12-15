@@ -356,13 +356,22 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(splashCss).toContain('.splash-banner')
     expect(splashCss).toContain('.progress-track')
     const splashLight = parseTokens(extractCssBlock(splashCss, ':root'))
-    const splashDark = parseTokens(splashCss.slice(splashCss.indexOf('@media (prefers-color-scheme: dark)')))
+    const splashDark = parseTokens(extractCssBlock(splashCss, ":root[data-theme='dark']"))
     expect(contrastRatio(splashLight['--fg']!, splashLight['--face']!)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio(splashLight['--muted']!, splashLight['--face']!)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#d9ecff', '#194d78')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio(splashDark['--fg']!, splashDark['--face']!)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio(splashDark['--muted']!, splashDark['--face']!)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#d9ecff', '#143658')).toBeGreaterThanOrEqual(4.5)
+
+    const splashUtLight = parseTokens(extractCssBlock(splashCss, ":root[data-style='tournament'][data-theme='light']"))
+    const splashUtDark = parseTokens(extractCssBlock(splashCss, ":root[data-style='tournament'][data-theme='dark']"))
+    expect(contrastRatio(splashUtLight['--fg']!, splashUtLight['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(splashUtLight['--muted']!, splashUtLight['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#f2dfab', '#3a2d18')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(splashUtDark['--fg']!, splashUtDark['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(splashUtDark['--muted']!, splashUtDark['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#bdd4ee', '#19293d')).toBeGreaterThanOrEqual(4.5)
   })
 
   it('pins and unpins workbench items across PinWorkButton and WorkingOnCard', async () => {

@@ -100,11 +100,14 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
 
   useEffect(() => {
     const el = document.documentElement
-    el.dataset.ggTheme = prefs.appearance.style ?? 'classic'
+    const style = prefs.appearance.style ?? 'classic'
+    el.dataset.ggTheme = style
     el.dataset.density = prefs.density
     const reduce = prefs.motion === 'reduce' || (prefs.motion === 'system' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     el.dataset.motion = reduce ? 'reduce' : 'full'
-  }, [prefs.appearance.style, prefs.density, prefs.motion])
+    const gg = (window as Window & { gamegrid?: { rememberAppearance?: (a: { style: string; theme: string }) => Promise<void> } }).gamegrid
+    void gg?.rememberAppearance?.({ style, theme: prefs.appearance.theme })?.catch?.(() => undefined)
+  }, [prefs.appearance.style, prefs.appearance.theme, prefs.density, prefs.motion])
 
   const api = useMemo<PrefsApi>(
     () => ({

@@ -2226,11 +2226,17 @@ button.gg-quake-tile {
   opacity: 1;
 }
 
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-side[data-side-region='sidebar'] .gg-navgroup,
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) [data-testid='drawer-sidebar'] .gg-navgroup {
+  margin-top: 6px;
+}
+
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-side[data-side-region='sidebar'] .gg-navlabel,
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) [data-testid='drawer-sidebar'] .gg-navlabel {
   color: #b9d8f8;
   border-top: 1px solid rgba(158, 197, 254, 0.25);
-  padding-top: 8px;
+  padding-top: 6px;
+  padding-bottom: 2px;
 }
 
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-side[data-side-region='sidebar'] .gg-navlink,
@@ -2238,6 +2244,8 @@ button.gg-quake-tile {
   color: #ffffff;
   border-radius: 2px;
   border: 1px solid transparent;
+  min-height: 30px;
+  padding-block: 4px;
 }
 
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-side[data-side-region='sidebar'] .gg-navlink:hover,

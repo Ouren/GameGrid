@@ -661,9 +661,8 @@ async function auditClassicSpacing(routeLabel: string, viewportLabel: string): P
   )
 }
 
-test('classic theme has no margin, padding, bevel clipping, overlap, or overflow issues across screens and viewports', async () => {
-  test.setTimeout(300_000)
-  await setProfileTheme({ style: 'classic', theme: 'light' })
+async function runStyleSpacingAudit(combo: { style: 'classic' | 'tournament'; theme: 'light' | 'dark' }, fullViewports: boolean) {
+  await setProfileTheme(combo)
 
   const routes: { path: string; readySelector: string }[] = [
     { path: '/', readySelector: '[data-testid="sidebar-main"] h1' },
@@ -693,12 +692,17 @@ test('classic theme has no margin, padding, bevel clipping, overlap, or overflow
     allViolations.push(...(await auditClassicSpacing(r.path, '1600x900')))
   }
 
-  // Expanded Publish form + Command Palette check on /versions/[id]
-  await page.goto(`${base}/versions/${versionId}`)
-  await expect(page.getByTestId('publish-open')).toBeVisible({ timeout: 30_000 })
-  await page.getByTestId('publish-open').click()
-  await expect(page.getByTestId('publish-confirm')).toBeVisible({ timeout: 15_000 })
-  allViolations.push(...(await auditClassicSpacing(`/versions/${versionId}#publish-form`, '1600x900')))
+  if (fullViewports) {
+    // Expanded Publish form + Command Palette check on /versions/[id]
+    await page.goto(`${base}/versions/${versionId}`)
+    await expect(page.getByTestId('publish-open')).toBeVisible({ timeout: 30_000 })
+    await page.getByTestId('publish-open').click()
+    await expect(page.getByTestId('publish-confirm')).toBeVisible({ timeout: 15_000 })
+    allViolations.push(...(await auditClassicSpacing(`/versions/${versionId}#publish-form`, '1600x900')))
+  } else {
+    await page.goto(`${base}/`)
+    await expect(page.locator(routes[0]!.readySelector).first()).toBeVisible({ timeout: 30_000 })
+  }
 
   await page.getByTestId('palette-trigger').click()
   await expect(page.getByLabel('Command palette search')).toBeVisible({ timeout: 30_000 })
@@ -714,7 +718,7 @@ test('classic theme has no margin, padding, bevel clipping, overlap, or overflow
     allViolations.push(...(await auditClassicSpacing(r.path, '1280x800')))
   }
 
-  // Narrow-window drawers (960x800) and half-screen (768x800)
+  // Narrow-window drawers (960x800)
   await setWindowWidth(app, page, 960, 800)
   await page.goto(`${base}/files/${photoFileId}`)
   await expect(page.getByTestId('sidebar-main').getByTestId('file-title')).toBeVisible({ timeout: 30_000 })
@@ -724,18 +728,58 @@ test('classic theme has no margin, padding, bevel clipping, overlap, or overflow
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog', { name: 'Sidebar' })).toBeHidden({ timeout: 10_000 })
 
-  await page.getByTestId('drawer-open-meta').click()
-  await expect(page.getByRole('dialog', { name: 'Details' })).toBeVisible({ timeout: 15_000 })
-  allViolations.push(...(await auditClassicSpacing('drawer-meta', '960x800')))
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog', { name: 'Details' })).toBeHidden({ timeout: 10_000 })
+  if (fullViewports) {
+    await page.getByTestId('drawer-open-meta').click()
+    await expect(page.getByRole('dialog', { name: 'Details' })).toBeVisible({ timeout: 15_000 })
+    allViolations.push(...(await auditClassicSpacing('drawer-meta', '960x800')))
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Details' })).toBeHidden({ timeout: 10_000 })
 
-  await setWindowWidth(app, page, 768, 800)
-  await page.goto(`${base}/settings`)
-  await expect(page.getByTestId('sidebar-main').getByTestId('pref-theme')).toBeVisible({ timeout: 30_000 })
-  allViolations.push(...(await auditClassicSpacing('/settings', '768x800')))
+    await setWindowWidth(app, page, 768, 800)
+    await page.goto(`${base}/settings`)
+    await expect(page.getByTestId('sidebar-main').getByTestId('pref-theme')).toBeVisible({ timeout: 30_000 })
+    allViolations.push(...(await auditClassicSpacing('/settings', '768x800')))
+  }
 
   await setWindowWidth(app, page, 1600, 900)
 
-  expect(allViolations, `Classic theme spacing/padding/bevel violations:\n${JSON.stringify(allViolations, null, 2)}`).toEqual([])
+  expect(allViolations, `${combo.style}/${combo.theme} spacing/padding/bevel violations:\n${JSON.stringify(allViolations, null, 2)}`).toEqual([])
+}
+
+test('classic theme has no margin, padding, bevel clipping, overlap, or overflow issues across screens and viewports', async () => {
+  test.setTimeout(300_000)
+  await runStyleSpacingAudit({ style: 'classic', theme: 'light' }, true)
+})
+
+test('tournament theme has no margin, padding, bevel clipping, overlap, or overflow issues and keeps sidebar footer visible at 1440x900', async () => {
+  test.setTimeout(480_000)
+  await runStyleSpacingAudit({ style: 'tournament', theme: 'light' }, false)
+  await runStyleSpacingAudit({ style: 'tournament', theme: 'dark' }, false)
+
+  await setProfileTheme({ style: 'tournament', theme: 'light' })
+  await setWindowWidth(app, page, 1440, 900)
+  await page.route('**/runtime/tasks/sync-summary*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ unsent: 1, conflict: 0, remoteMissing: 0, pendingCreate: 0, queuedResend: 0 }),
+    })
+  })
+  try {
+    await page.goto(`${base}/`)
+    await expect(page.getByTestId('shell-sync-summary')).toBeVisible({ timeout: 20_000 })
+    const fit = await page.evaluate(() => {
+      const sb = document.querySelector(".gg-side[data-side-region='sidebar']")
+      const settings = document.querySelector(".gg-side[data-side-region='sidebar'] a[href='/settings']")
+      if (!sb || !settings) return null
+      const sRect = sb.getBoundingClientRect()
+      const lRect = settings.getBoundingClientRect()
+      return { settingsBottom: lRect.bottom, sidebarBottom: sRect.bottom }
+    })
+    expect(fit).not.toBeNull()
+    expect(fit!.settingsBottom).toBeLessThanOrEqual(fit!.sidebarBottom + 1)
+  } finally {
+    await page.unroute('**/runtime/tasks/sync-summary*')
+    await setWindowWidth(app, page, 1600, 900)
+  }
 })
