@@ -24,7 +24,7 @@ const ownerOf = (relPath: string, ext: string): string | null => {
 
 export const godotSidecarAnalyzer: Analyzer = {
   id: 'godot-sidecar',
-  version: 2,
+  version: 3,
   exts: [...EXTS],
   projectScoped: 'godot',
   accepts: (file) => EXTS.has(extOf(file)),

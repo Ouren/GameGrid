@@ -270,7 +270,7 @@ describe('godot sidecar analyzer', () => {
     const { docOf } = fakeAccess({ 'a.png.import': '', 'a.gd.uid': '', 'a.png': '', 'a.gd': '', 'a.tscn': '' })
     expect(['a.png.import', 'a.gd.uid', 'a.png', 'a.gd', 'a.tscn'].map((n) => godotSidecarAnalyzer.accepts(docOf(n)))).toEqual([true, true, false, false, false])
     expect(godotSidecarAnalyzer.id).toBe('godot-sidecar')
-    expect(godotSidecarAnalyzer.version).toBe(2)
+    expect(godotSidecarAnalyzer.version).toBe(3)
   })
 
   it('an .import file names its owner by uid and path, with no tags', async () => {
@@ -337,8 +337,14 @@ describe('godot sidecar analyzer', () => {
     expect(r).toMatchObject({ metadata: { kind: 'import', importer: 'keep' }, keys: [], references: [{ kind: 'import-of', targetPath: 'a.png' }] })
   })
 
-  it('reads at most 64 KiB, and a bigger file is an error row', async () => {
-    const big = '[remap]\nimporter="x"\n' + '; filler\n'.repeat(10000)
+  it('reads up to 1 MiB (including ~75 KiB rigged .glb.import sidecars), and a bigger file is an error row', async () => {
+    const rigged = importOf('uid://riggedglb1', 'res://models/rigged.glb') + '; bone_pad\n'.repeat(7500)
+    expect(rigged.length).toBeGreaterThan(70 * 1024)
+    expect(rigged.length).toBeLessThan(SIDECAR_MAX_BYTES)
+    const ok = await analyze({ 'models/rigged.glb.import': rigged }, 'models/rigged.glb.import')
+    expect(ok.keys).toEqual([{ key: 'uid://riggedglb1', ownerPath: 'models/rigged.glb' }])
+
+    const big = '[remap]\nimporter="x"\n' + '; filler\n'.repeat(Math.ceil((SIDECAR_MAX_BYTES + 128) / 9))
     expect(big.length).toBeGreaterThan(SIDECAR_MAX_BYTES)
     await expect(analyze({ 'a.png.import': big }, 'a.png.import')).rejects.toBeInstanceOf(EngineParseError)
     const w = fakeAccess({ 'a.png.import': big })

@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { buildGodotPbrMaterial } from '@/components/preview/godot/buildGodotMaterial'
 import * as buildGodotSceneMod from '@/components/preview/godot/buildGodotScene'
+import { fitCamera } from '@/components/preview/loadModel'
+import { applySubjectViewMode } from '@/components/preview/viewModeOverride'
 import { extractGodotMaterial } from '@/engine/godot/material'
 import { parseGodotText } from '@/engine/godot/parse'
 import { extractGodotScene3d } from '@/engine/godot/scene3d'
@@ -484,6 +486,120 @@ shader_parameter/intensity = 2.0
       expect((gltfBuilt.material as THREE.MeshStandardMaterial).map?.flipY).toBe(false)
       gltfBuilt.ownedTextures.forEach((t) => t.dispose())
       gltfBuilt.material.dispose()
+    })
+
+    it('isolates view-mode overrides to subject meshes, calls cam.lookAt(center) with null controls, disables SkinnedMesh frustum culling, and toggles subNodePath visibility', async () => {
+      // 1. Subject-only viewModeOverride leaves scene.overrideMaterial null and shadow catcher untouched
+      const scene = new THREE.Scene()
+      const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.ShadowMaterial({ opacity: 0.35 }))
+      scene.add(shadowCatcher)
+      const subject = new THREE.Group()
+      const origMat = new THREE.MeshStandardMaterial({ color: 'white' })
+      const subjectMesh = new THREE.Mesh(new THREE.BoxGeometry(), origMat)
+      subject.add(subjectMesh)
+      scene.add(subject)
+
+      const cleanupNormals = applySubjectViewMode(subject, 'normals', () => new THREE.Texture())
+      expect(scene.overrideMaterial).toBeNull()
+      expect(subjectMesh.material).toBeInstanceOf(THREE.MeshNormalMaterial)
+      expect(shadowCatcher.material).toBeInstanceOf(THREE.ShadowMaterial)
+      cleanupNormals()
+      expect(subjectMesh.material).toBe(origMat)
+
+      const cleanupWire = applySubjectViewMode(subject, 'wireframe', () => new THREE.Texture())
+      expect(origMat.wireframe).toBe(true)
+      cleanupWire()
+      expect(origMat.wireframe).toBe(false)
+
+      // 2. fitCamera calls cam.lookAt(center) even when controls is null
+      const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 100)
+      const offCenter = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2))
+      offCenter.position.set(10, 5, -3)
+      fitCamera(cam, offCenter, null)
+      const lookDir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion)
+      const toCenter = new THREE.Vector3(10, 5, -3).sub(cam.position).normalize()
+      expect(lookDir.distanceTo(toCenter)).toBeLessThan(1e-4)
+
+      // 3. Minimal GLB with SkinnedMesh verifies frustumCulled=false and subNodePath visibility toggling
+      const json = JSON.stringify({
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [
+          { name: 'Armature', children: [1, 2] },
+          { name: 'Body', mesh: 0, skin: 0 },
+          { name: 'Bone', translation: [0, 0, 0] },
+        ],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0, JOINTS_0: 1, WEIGHTS_0: 2 } }] }],
+        skins: [{ joints: [2] }],
+        buffers: [{ byteLength: 108 }],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 36 },
+          { buffer: 0, byteOffset: 36, byteLength: 24 },
+          { buffer: 0, byteOffset: 60, byteLength: 48 },
+        ],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+          { bufferView: 1, componentType: 5123, count: 3, type: 'VEC4' },
+          { bufferView: 2, componentType: 5126, count: 3, type: 'VEC4' },
+        ],
+      })
+      const pad = (4 - (json.length % 4)) % 4
+      const jsonBytes = Buffer.from(json + ' '.repeat(pad), 'utf8')
+      const binBytes = Buffer.alloc(108)
+      new Float32Array(binBytes.buffer, 0, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0])
+      new Uint16Array(binBytes.buffer, 36, 12).set([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+      new Float32Array(binBytes.buffer, 60, 12).set([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+      const total = 12 + 8 + jsonBytes.length + 8 + binBytes.length
+      const glb = Buffer.alloc(total)
+      glb.writeUInt32LE(0x46546c67, 0)
+      glb.writeUInt32LE(2, 4)
+      glb.writeUInt32LE(total, 8)
+      glb.writeUInt32LE(jsonBytes.length, 12)
+      glb.writeUInt32LE(0x4e4f534a, 16)
+      jsonBytes.copy(glb, 20)
+      const binHdr = 20 + jsonBytes.length
+      glb.writeUInt32LE(binBytes.length, binHdr)
+      glb.writeUInt32LE(0x004e4942, binHdr + 4)
+      binBytes.copy(glb, binHdr + 8)
+
+      vi.stubGlobal('fetch', async () => new Response(glb, { status: 200 }))
+      const built = await buildGodotSceneMod.buildGodotScene(
+        {
+          kind: 'godot-scene',
+          fileRecordId: 900,
+          nodes: [
+            {
+              name: 'Hero',
+              parent: -1,
+              model: { kind: 'mesh', url: '/files/901/raw', resolveBase: '/files/901/sibling?ref=', fileRecordId: 901 },
+            },
+            {
+              name: 'Body',
+              parent: 0,
+              subNodePath: 'Armature/Skeleton3D/Body',
+              visible: false,
+            },
+          ],
+          materials: {},
+          missingAssets: [],
+          stats: { nodeCount: 2, meshCount: 1, lightCount: 0, subSceneCount: 0 },
+        },
+        new AbortController().signal,
+      )
+      const skinned: THREE.SkinnedMesh[] = []
+      built.content.traverse((o) => {
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned.push(o as THREE.SkinnedMesh)
+      })
+      expect(skinned).toHaveLength(1)
+      expect(skinned[0]!.frustumCulled).toBe(false)
+      expect(skinned[0]!.visible).toBe(false)
+
+      built.setNodeVisible(1, true)
+      expect(skinned[0]!.visible).toBe(true)
+      built.setNodeVisible(1, false)
+      expect(skinned[0]!.visible).toBe(false)
+      built.dispose()
     })
   })
 })

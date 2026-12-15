@@ -7,8 +7,8 @@
 import { capText } from '../limits'
 import { isGodotUid, isResPath } from '../quake/funcgodot'
 
-/** A sidecar is a few lines; a longer one is not read. */
-export const SIDECAR_MAX_BYTES = 64 * 1024
+/** A sidecar is normally a few lines, though rigged 3D `.glb.import` files can reach ~100+ KiB; larger ones are not read. */
+export const SIDECAR_MAX_BYTES = 1024 * 1024
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
 

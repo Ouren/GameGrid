@@ -8,7 +8,7 @@ export const HDR_IMAGE_EXTS: ReadonlySet<string> = new Set(['hdr', 'exr'])
 export const HEADER_ONLY_IMAGE_EXTS: ReadonlySet<string> = new Set(['ktx2', 'psd', 'psb', 'ase', 'aseprite'])
 /** Images the browser shows straight from /files/:id/raw. */
 export const BROWSER_IMAGE_EXTS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
-/** Images the browser cannot show: the preview asks /files/:id/image for a PNG made on the server. */
-export const DECODED_IMAGE_EXTS: ReadonlySet<string> = new Set(['tif', 'tiff', ...LEGACY_IMAGE_EXTS])
+/** Images the browser cannot show directly: the preview asks /files/:id/image for a PNG made on the server. */
+export const DECODED_IMAGE_EXTS: ReadonlySet<string> = new Set(['tif', 'tiff', 'svg', ...LEGACY_IMAGE_EXTS])
 /** Every image extension the image analyzer accepts. */
 export const IMAGE_ANALYSIS_EXTS: ReadonlySet<string> = new Set([...BROWSER_IMAGE_EXTS, ...DECODED_IMAGE_EXTS, ...HDR_IMAGE_EXTS, ...HEADER_ONLY_IMAGE_EXTS])

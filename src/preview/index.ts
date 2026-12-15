@@ -38,8 +38,11 @@ const TOO_LARGE = 'too large to preview (over 128 MB)'
 const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply', 'dae'])
 
 const IMAGE_EXTS = BROWSER_IMAGE_EXTS
+const GODOT_SPRITE_EXTS = new Set([...IMAGE_EXTS, ...DECODED_IMAGE_EXTS])
 /** Largest TGA, DDS, PCX, BMP or TIFF decoded for the preview (the /files/:id/image cap). */
 const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
+/** Tighter cap for SVG rasterization via /files/:id/image. */
+const SVG_DECODE_MAX_BYTES = 16 * 1024 * 1024
 /** Largest .hdr / .exr loaded into the browser's tone-mapped HDR preview. */
 export const HDR_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
 /** Largest font file loaded into the browser's FontFace specimen preview. */
@@ -51,6 +54,7 @@ const DEFAULT_GODOT_FPS = 5
 const MAX_FRAMES = 1024
 
 const rawUrl = (id: Id) => `/files/${id}/raw`
+const spriteTextureUrl = (f: FileRow) => (DECODED_IMAGE_EXTS.has(extOf(f)) ? `/files/${f.id}/image` : rawUrl(f.id))
 const none = (reason: string): PreviewSource => ({ kind: 'none', reason })
 const extOf = (f: FileRow) => (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -147,9 +151,9 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
       const regions: ({ x: number; y: number; w: number; h: number } | null)[] = []
       for (const rawFrame of rawAnim.frames.slice(0, MAX_FRAMES)) {
         if (!isObj(rawFrame)) continue
-        const f = await usableRef(payload, rawFrame.fileRecordId, IMAGE_EXTS)
+        const f = await usableRef(payload, rawFrame.fileRecordId, GODOT_SPRITE_EXTS)
         if (!f) continue
-        urls.push(rawUrl(f.id))
+        urls.push(spriteTextureUrl(f))
         const dur = typeof rawFrame.duration === 'number' && Number.isFinite(rawFrame.duration) && rawFrame.duration > 0 ? rawFrame.duration : 1
         durations.push(dur)
         const reg = isObj(rawFrame.region) && typeof rawFrame.region.x === 'number' && typeof rawFrame.region.y === 'number' && typeof rawFrame.region.w === 'number' && typeof rawFrame.region.h === 'number'
@@ -187,8 +191,8 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
     const urls: string[] = []
     for (const e of ext) {
       if (e.type !== 'Texture2D' || urls.length >= MAX_FRAMES) continue
-      const f = await usableRef(payload, e.fileRecordId, IMAGE_EXTS)
-      if (f) urls.push(rawUrl(f.id))
+      const f = await usableRef(payload, e.fileRecordId, GODOT_SPRITE_EXTS)
+      if (f) urls.push(spriteTextureUrl(f))
     }
     if (urls.length > 1 && (isSpriteFrames || nodeTypes.some((t) => t.startsWith('AnimatedSprite')))) return { kind: 'sprite', frames: urls, fps: DEFAULT_GODOT_FPS }
     if (urls.length >= 1) return { kind: 'image', url: urls[0]! }
@@ -250,6 +254,9 @@ function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply' | 'dae'): Previe
  * /files/:id/image. A DDS the analyzer found in a format not decoded here (BC7, ...) says so instead.
  */
 async function decodedImage(payload: Payload, file: FileRow): Promise<PreviewSource> {
+  if (extOf(file) === 'svg' && typeof file.size === 'number' && file.size > SVG_DECODE_MAX_BYTES) {
+    return none('too large to preview (over 16 MB)')
+  }
   if (typeof file.size === 'number' && file.size > DECODED_IMAGE_MAX_BYTES) return none('too large to preview (over 256 MB)')
   const meta = await getMetadata(payload, file.id, 'image').catch(() => null)
   if (meta?.decodable === false) {

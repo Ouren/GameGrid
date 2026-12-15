@@ -45,6 +45,9 @@ export function disposeObject(root: THREE.Object3D): void {
 
 /** Puts the model on the ground at the origin so ground, grid, lights and shadows can be fixed in place. */
 function stage(content: THREE.Object3D, clips: THREE.AnimationClip[]): Loaded {
+  content.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
+  })
   content.updateMatrixWorld(true)
   const { box, skipped } = fitBounds(content)
   const root = new THREE.Group()
@@ -131,4 +134,5 @@ export function fitCamera(cam: THREE.PerspectiveCamera, scene: THREE.Object3D, c
     controls.target.copy(center)
     controls.update()
   }
+  cam.lookAt(center)
 }

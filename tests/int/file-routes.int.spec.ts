@@ -16,6 +16,7 @@ type Handler = (req: Request, ctx: { params: Promise<{ id: string }> }) => Promi
 let payload: Payload
 let raw: Handler
 let sibling: Handler
+let decodedImg: Handler
 let root: string
 const ids: Record<string, number> = {}
 const content: Record<string, Buffer> = {}
@@ -28,6 +29,8 @@ const write = (rel: string, b: Buffer) => {
 }
 const getRaw = (id: string | number, headers: Record<string, string> = {}) =>
   raw(new Request(`http://localhost/files/${id}/raw`, { headers }), { params: Promise.resolve({ id: String(id) }) })
+const getDecodedImage = (id: string | number, headers: Record<string, string> = {}) =>
+  decodedImg(new Request(`http://localhost/files/${id}/image`, { headers }), { params: Promise.resolve({ id: String(id) }) })
 const getSibling = (id: string | number, ref?: string, headers: Record<string, string> = {}) =>
   sibling(new Request(`http://localhost/files/${id}/sibling${ref === undefined ? '' : `?ref=${encodeURIComponent(ref)}`}`, { headers }), {
     params: Promise.resolve({ id: String(id) }),
@@ -49,7 +52,9 @@ beforeAll(async () => {
   write('models/cube.glb', bytes(300, 2))
   write('models/hero.gltf', Buffer.from('{"asset":{"version":"2.0"}}'))
   write('models/hero.bin', bytes(64, 3))
-  write('models/vector.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'))
+  write('models/vector.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#228be6"/><script>alert(1)</script></svg>'))
+  write('fonts/body.ttf', bytes(32, 9))
+  write('fonts/ui.woff2', bytes(32, 10))
   write('models/script.hlsl', Buffer.from('float4 main() : SV_Target { return 0; }'))
   write('player.gd', Buffer.from('extends Node'))
   write('later-gone.png', bytes(50, 4))
@@ -60,6 +65,7 @@ beforeAll(async () => {
   payload = await getPayload({ config: await config })
   raw = (await import('@/app/(frontend)/files/[id]/raw/route')).GET as Handler
   sibling = (await import('@/app/(frontend)/files/[id]/sibling/route')).GET as Handler
+  decodedImg = (await import('@/app/(frontend)/files/[id]/image/route')).GET as Handler
 
   const mappings = { [currentOs()]: root }
   const src = await payload.create({ collection: 'folder-sources', data: { name: 'routes', mappings, caseSensitive: 'auto' } })
@@ -123,12 +129,21 @@ describe('GET /files/:id/raw', () => {
     expect((await getRaw(ids['models/hero.bin'])).headers.get('content-type')).toBe('application/octet-stream')
   })
 
-  it('never serves svg as image/svg+xml', async () => {
+  it('never serves svg as image/svg+xml on /raw, rasterizes svg as PNG on /image, and serves font MIME types', async () => {
     const r = await getRaw(ids['models/vector.svg'])
     expect(r.status).toBe(200)
     expect(r.headers.get('content-type')).toBe('application/octet-stream')
     expect(r.headers.get('content-type')).not.toMatch(/svg/)
     expect(r.headers.get('content-security-policy')).toMatch(/sandbox/)
+
+    const img = await getDecodedImage(ids['models/vector.svg'])
+    expect(img.status).toBe(200)
+    expect(img.headers.get('content-type')).toBe('image/png')
+    const pngBytes = await body(img)
+    expect(pngBytes.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+
+    expect((await getRaw(ids['fonts/body.ttf'])).headers.get('content-type')).toBe('font/ttf')
+    expect((await getRaw(ids['fonts/ui.woff2'])).headers.get('content-type')).toBe('font/woff2')
   })
 
   it('refuses code files with 403 and says nothing about them', async () => {

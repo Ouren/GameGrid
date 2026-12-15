@@ -15,9 +15,10 @@ import { isStaticClip } from './animationFit'
 import type { ClipInfo } from './ClipControls'
 import { loadClipFile } from './loadClipFiles'
 import type { ClipMatchesResult } from '@/preview/clipMatches'
-import { Lighting } from './Lighting'
+import { Lighting, disposeHdriCache } from './Lighting'
 import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
 import { buildHumanScaleRef, disposeDiagnosticGroup, formatBoundsDimensions, formatMeshStats, hasSkinnedMesh, inspectMeshStats } from './meshDiagnostics'
+import { applySubjectViewMode } from './viewModeOverride'
 import { ViewportControls } from './ViewportControls'
 
 type MeshSource = ModelSource
@@ -63,13 +64,6 @@ function makeChecker(): THREE.CanvasTexture {
   return t
 }
 
-function setWireframe(root: THREE.Object3D, on: boolean): void {
-  root.traverse((o) => {
-    const mats = (o as THREE.Mesh).material
-    for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) (m as THREE.MeshBasicMaterial).wireframe = on
-  })
-}
-
 function setShadowCasting(root: THREE.Object3D, on: boolean): void {
   root.traverse((o) => {
     if ((o as THREE.Mesh).isMesh) o.castShadow = on
@@ -111,16 +105,6 @@ function linkCamera(bus: SyncBus<CameraState>, cam: THREE.Camera, controls: Orbi
     controls.removeEventListener('change', onChange)
     unsubscribe()
   }
-}
-
-/** Shaded and wireframe use the model's own materials; normals and the UV checker override them. */
-function applyViewMode(scene: THREE.Scene, root: THREE.Object3D, mode: ViewportPrefs['viewMode']): THREE.Material | null {
-  setWireframe(root, mode === 'wireframe')
-  let override: THREE.Material | null = null
-  if (mode === 'normals') override = new THREE.MeshNormalMaterial()
-  else if (mode === 'uv') override = new THREE.MeshBasicMaterial({ map: makeChecker() })
-  scene.overrideMaterial = override
-  return override
 }
 
 /**
@@ -214,15 +198,10 @@ function Model({ loaded, playback, prefs, diagnostics, resetTick, onFirstFrame, 
   }, [gl, camera, prefs, invalidate])
 
   useEffect(() => {
-    const override = applyViewMode(scene, loaded.scene, prefs.viewMode)
+    const cleanup = applySubjectViewMode(loaded.scene, prefs.viewMode, makeChecker)
     invalidate()
-    return () => {
-      scene.overrideMaterial = null
-      const m = override as THREE.MeshBasicMaterial | null
-      m?.map?.dispose()
-      override?.dispose()
-    }
-  }, [scene, loaded, prefs.viewMode, invalidate])
+    return cleanup
+  }, [loaded, prefs.viewMode, invalidate])
 
   useEffect(() => {
     setShadowCasting(loaded.scene, prefs.lighting.shadows === 'soft')
@@ -623,6 +602,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
                   else mat.dispose()
                 }
                 try {
+                  disposeHdriCache(gl)
                   gl.dispose()
                   if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
                 } catch {

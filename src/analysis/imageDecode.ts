@@ -28,6 +28,10 @@ export function openImage(bytes: Uint8Array, ext: string): OpenedImage {
   const legacyFormat = sniffLegacyFormat(bytes, ext)
   if (!legacyFormat) {
     // limitInputPixels stays at sharp's default (268,402,689); failOn 'error' rejects damaged files.
+    const normalizedExt = ext.replace(/^\./, '').toLowerCase()
+    if (normalizedExt === 'svg') {
+      return { pipeline: () => sharp(input, { failOn: 'error', density: 144 }) }
+    }
     return { pipeline: () => sharp(input, { failOn: 'error' }) }
   }
   const info = readLegacyImageInfo(legacyFormat, bytes)

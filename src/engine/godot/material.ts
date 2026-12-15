@@ -546,6 +546,28 @@ export function shaderMaterialToPbrPreview(mat: GodotShaderMaterialData): GodotP
   }
 }
 
+/** Extracts normalized Sky material properties (shared by direct sky materials and `Sky` wrapper resources). */
+function extractGodotSkyProps(
+  rt: 'ProceduralSkyMaterial' | 'PanoramaSkyMaterial' | 'PhysicalSkyMaterial',
+  props: Record<string, GodotValue>,
+  extById: Map<string, GodotExtResource>,
+  subById: Map<string, GodotSubResource>,
+): GodotSkyMaterialData {
+  const panoramaTexture = rt === 'PanoramaSkyMaterial' ? resolveTexRef(props.panorama, extById, subById) : undefined
+  return {
+    materialType: rt,
+    previewSupport: rt === 'PhysicalSkyMaterial' ? 'partial' : 'full',
+    skyTopColor: color3(props.sky_top_color, [0.385, 0.454, 0.55]),
+    skyHorizonColor: color3(props.sky_horizon_color, [0.646, 0.656, 0.67]),
+    skyCurve: num(props.sky_curve, 0.15, 0.001, 4),
+    groundBottomColor: color3(props.ground_bottom_color, [0.2, 0.169, 0.133]),
+    groundHorizonColor: color3(props.ground_horizon_color, [0.646, 0.656, 0.67]),
+    groundCurve: num(props.ground_curve, 0.02, 0.001, 4),
+    energyMultiplier: num(props.energy_multiplier ?? props.sky_energy_multiplier, 1, 0, 8),
+    ...(panoramaTexture ? { panoramaTexture } : {}),
+  }
+}
+
 /** Extracts normalized material data from a parsed Godot resource document, or null if not a material. */
 export function extractGodotMaterial(doc: GodotDoc): GodotMaterialData | null {
   if (doc.kind !== 'resource' || !doc.resourceType) return null
@@ -574,19 +596,18 @@ export function extractGodotMaterial(doc: GodotDoc): GodotMaterialData | null {
   }
 
   if (rt === 'ProceduralSkyMaterial' || rt === 'PanoramaSkyMaterial' || rt === 'PhysicalSkyMaterial') {
-    const panoramaTexture = rt === 'PanoramaSkyMaterial' ? resolveTexRef(props.panorama, extById, subById) : undefined
-    return {
-      materialType: rt,
-      previewSupport: rt === 'PhysicalSkyMaterial' ? 'partial' : 'full',
-      skyTopColor: color3(props.sky_top_color, [0.385, 0.454, 0.55]),
-      skyHorizonColor: color3(props.sky_horizon_color, [0.646, 0.656, 0.67]),
-      skyCurve: num(props.sky_curve, 0.15, 0.001, 4),
-      groundBottomColor: color3(props.ground_bottom_color, [0.2, 0.169, 0.133]),
-      groundHorizonColor: color3(props.ground_horizon_color, [0.646, 0.656, 0.67]),
-      groundCurve: num(props.ground_curve, 0.02, 0.001, 4),
-      energyMultiplier: num(props.energy_multiplier ?? props.sky_energy_multiplier, 1, 0, 8),
-      ...(panoramaTexture ? { panoramaTexture } : {}),
+    return extractGodotSkyProps(rt, props, extById, subById)
+  }
+
+  if (rt === 'Sky') {
+    const skyRef = refOf(props.sky_material)
+    if (skyRef?.ref === 'sub') {
+      const sub = subById.get(skyRef.id)
+      if (sub?.type === 'ProceduralSkyMaterial' || sub?.type === 'PanoramaSkyMaterial' || sub?.type === 'PhysicalSkyMaterial') {
+        return extractGodotSkyProps(sub.type, sub.props ?? {}, extById, subById)
+      }
     }
+    return null
   }
 
   if (rt === 'ShaderMaterial') {

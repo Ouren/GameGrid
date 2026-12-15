@@ -6,7 +6,9 @@ import * as THREE from 'three'
 
 import type { GodotMaterialSource } from '@/preview/types'
 import type { GodotBlendMode, GodotCullMode, GodotPbrMaterialData, GodotSkyMaterialData, GodotTextureFilter } from '@/engine/godot/material'
+import { HDR_HEADER_MAX_BYTES, readHdrExrInfo } from '@/engine/image/hdrExr'
 
+import { HDR_VIEWER_MAX_PIXELS } from '../hdrTonemap'
 import { buildProceduralTexture, extractChannelTexture, makeMissingTexture, makeTestTexture } from './proceduralTextures'
 
 export type PreviewShape = 'sphere' | 'cube' | 'cylinder' | 'plane' | 'torus-knot'
@@ -115,6 +117,57 @@ async function loadImageTexture(url: string, srgb: boolean, signal: AbortSignal,
   tex.flipY = flipY
   tex.needsUpdate = true
   return tex
+}
+
+async function loadHdrPanoramaTexture(url: string, format: 'hdr' | 'exr', signal: AbortSignal): Promise<THREE.Texture | null> {
+  const res = await fetch(url, { signal })
+  if (!res.ok) return null
+  const buffer = await res.arrayBuffer()
+  if (signal.aborted) return null
+
+  const headerSlice = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, HDR_HEADER_MAX_BYTES))
+  const header = readHdrExrInfo(headerSlice, format)
+  if (header.width * header.height > HDR_VIEWER_MAX_PIXELS) return null
+
+  try {
+    let parsed: {
+      width: number
+      height: number
+      data: Float32Array | Uint16Array
+      format?: THREE.PixelFormat
+      colorSpace?: THREE.ColorSpace
+      flipY?: boolean
+    }
+    if (format === 'exr') {
+      const { EXRLoader } = await import('three/examples/jsm/loaders/EXRLoader.js')
+      const loader = new EXRLoader()
+      loader.setDataType(THREE.FloatType)
+      parsed = loader.parse(buffer) as unknown as typeof parsed
+    } else {
+      const { HDRLoader } = await import('three/examples/jsm/loaders/HDRLoader.js')
+      const loader = new HDRLoader()
+      loader.setDataType(THREE.FloatType)
+      parsed = loader.parse(buffer) as unknown as typeof parsed
+    }
+    if (signal.aborted) return null
+    const tex = new THREE.DataTexture(
+      parsed.data,
+      parsed.width,
+      parsed.height,
+      parsed.format ?? THREE.RGBAFormat,
+      THREE.FloatType,
+    )
+    tex.mapping = THREE.EquirectangularReflectionMapping
+    tex.colorSpace = parsed.colorSpace ?? THREE.LinearSRGBColorSpace
+    tex.flipY = parsed.flipY ?? (format === 'hdr')
+    tex.minFilter = THREE.LinearFilter
+    tex.magFilter = THREE.LinearFilter
+    tex.generateMipmaps = false
+    tex.needsUpdate = true
+    return tex
+  } catch {
+    return null
+  }
 }
 
 function buildSkyMaterial(sky: GodotSkyMaterialData, panoTex: THREE.Texture | null): THREE.Material {
@@ -320,7 +373,17 @@ export async function buildGodotMaterialScene(
 
   if (matData.materialType === 'ProceduralSkyMaterial' || matData.materialType === 'PanoramaSkyMaterial' || matData.materialType === 'PhysicalSkyMaterial') {
     isSky = true
-    const pano = matData.materialType === 'PanoramaSkyMaterial' ? await loadSlot('panorama', true) : null
+    let pano: THREE.Texture | null = null
+    if (matData.materialType === 'PanoramaSkyMaterial') {
+      const panoEntry = source.textures.panorama
+      const hdrMatch = panoEntry?.rawPath?.match(/\.(hdr|exr)$/i)
+      if (panoEntry?.url && hdrMatch) {
+        pano = await loadHdrPanoramaTexture(panoEntry.url, hdrMatch[1]!.toLowerCase() as 'hdr' | 'exr', signal)
+        if (pano) track(pano, false)
+      } else {
+        pano = await loadSlot('panorama', true)
+      }
+    }
     threeMat = buildSkyMaterial(matData, pano)
     const geo = new THREE.SphereGeometry(6, 48, 32)
     const mesh = new THREE.Mesh(geo, threeMat)

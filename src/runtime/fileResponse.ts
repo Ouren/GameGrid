@@ -42,6 +42,11 @@ const TYPES: Record<string, string> = {
   aif: 'audio/aiff',
   aiff: 'audio/aiff',
   aifc: 'audio/aiff',
+  // Fonts for FontFace preview specimens.
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
 }
 
 /** Anything not listed (SVG, HTML, scripts, ...) is served as opaque bytes so a browser never runs it. */
@@ -259,6 +264,8 @@ export async function handleThumbnail(payload: Payload, rawId: string, req: Requ
 
 /** Largest file /files/:id/image decodes (same cap as the image analyzer). */
 export const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
+/** Tighter cap for SVG rasterization so complex XML documents cannot stall sharp/librsvg. */
+export const SVG_DECODE_MAX_BYTES = 16 * 1024 * 1024
 /** Caps simultaneous large image decodes so concurrent requests cannot spike RSS unboundedly. */
 export const MAX_CONCURRENT_IMAGE_DECODES = 4
 
@@ -294,7 +301,8 @@ export async function handleDecodedImage(payload: Payload, rawId: string, req: R
     if (!doc) return fail(404, 'not found')
     const ext = (doc.ext ?? '').replace(/^\./, '').toLowerCase()
     if (!DECODED_IMAGE_EXTS.has(ext)) return fail(415, 'not an image this route decodes')
-    if (doc.size > DECODED_IMAGE_MAX_BYTES) return fail(413, 'too large to decode')
+    const maxBytes = ext === 'svg' ? SVG_DECODE_MAX_BYTES : DECODED_IMAGE_MAX_BYTES
+    if (doc.size > maxBytes) return fail(413, 'too large to decode')
     const etag = doc.checksum ? `"${doc.checksum}-png"` : null
     const headers: Record<string, string> = {
       'Content-Type': 'image/png',
@@ -308,13 +316,13 @@ export async function handleDecodedImage(payload: Payload, rawId: string, req: R
     if (etag && req.headers.get('if-none-match')?.split(',').some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers })
 
     const decoded = await withDecodeSlot(async (): Promise<{ png?: Buffer; unsupported?: boolean }> => {
-      const bytes = await access.readBytes(doc.id, DECODED_IMAGE_MAX_BYTES)
+      const bytes = await access.readBytes(doc.id, maxBytes)
       try {
         const opened = openImage(bytes, ext)
         if (!opened.pipeline) return { unsupported: true }
         let pipeline = opened.pipeline()
-        if (!opened.legacy) pipeline = pipeline.rotate() // TIFF orientation
-        else if (!opened.transparent) pipeline = pipeline.removeAlpha()
+        if (!opened.legacy && ext !== 'svg') pipeline = pipeline.rotate() // TIFF orientation
+        else if (opened.legacy && !opened.transparent) pipeline = pipeline.removeAlpha()
         return { png: await pipeline.png({ compressionLevel: 2 }).toBuffer() }
       } catch {
         return {}

@@ -107,6 +107,7 @@ export const MATERIAL_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   'ORMMaterial3D',
   'CanvasItemMaterial',
   'ShaderMaterial',
+  'Sky',
   'ProceduralSkyMaterial',
   'PanoramaSkyMaterial',
   'PhysicalSkyMaterial',
@@ -125,6 +126,9 @@ const PROCEDURAL_SUB_TYPES: ReadonlySet<string> = new Set([
   'ORMMaterial3D',
   'CanvasItemMaterial',
   'ShaderMaterial',
+  'ProceduralSkyMaterial',
+  'PanoramaSkyMaterial',
+  'PhysicalSkyMaterial',
 ])
 
 const NUMERIC_CTORS: ReadonlySet<string> = new Set([

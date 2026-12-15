@@ -208,7 +208,7 @@ function normalizeSubNodeName(name: string): string {
   return name.trim().toLowerCase().replace(/[:.\s]+/g, '_')
 }
 
-function findMatchingSubNodes(root: THREE.Object3D, subNodePath: string): THREE.Object3D[] {
+export function findGodotSubMeshTargets(root: THREE.Object3D, subNodePath: string): THREE.Object3D[] {
   const segs = subNodePath.split('/').filter(Boolean)
   if (segs.length === 0) return [root]
 
@@ -254,7 +254,7 @@ export function applyGodotSubMeshOverrides(
   surfaceMats: Record<number, THREE.Material> | undefined,
 ): number {
   if (!overrideMat && (!surfaceMats || Object.keys(surfaceMats).length === 0)) return 0
-  const targets = findMatchingSubNodes(root, subNodePath)
+  const targets = findGodotSubMeshTargets(root, subNodePath)
   let updated = 0
 
   for (const target of targets) {
@@ -460,6 +460,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
           const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
           clone.traverse((o) => {
             const m = o as THREE.Mesh
+            if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
             if (m.isMesh) {
               m.castShadow = true
               m.receiveShadow = true
@@ -496,12 +497,20 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       else content.add(group)
     }
 
-    // Apply inherited-scene child material overrides after full hierarchy assembly.
+    // Apply inherited-scene child material & visibility overrides after full hierarchy assembly.
+    const overrideTargets = new Map<number, THREE.Object3D[]>()
     for (let i = 0; i < source.nodes.length; i++) {
       const node = source.nodes[i]!
       if (!node.subNodePath || node.parent < 0 || node.parent >= i) continue
       const parentObj = objects[node.parent]
       if (!parentObj) continue
+      const targets = findGodotSubMeshTargets(parentObj, node.subNodePath)
+      if (targets.length > 0) {
+        overrideTargets.set(i, targets)
+        if (node.visible === false) {
+          for (const t of targets) t.visible = false
+        }
+      }
       const parentModelKind = source.nodes[node.parent]?.model?.kind
       const preferGltf = parentModelKind === 'mesh' || (parentModelKind === undefined && gltfKeys.size > 0 && primKeys.size === 0)
       const overrideMat = node.materialKey ? resolveBuiltMat(node.materialKey, preferGltf) : undefined
@@ -535,6 +544,10 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       setNodeVisible: (index: number, visible: boolean) => {
         const obj = objects[index]
         if (obj) obj.visible = visible
+        const targets = overrideTargets.get(index)
+        if (targets) {
+          for (const t of targets) t.visible = visible
+        }
       },
       setWireframe: (on: boolean) => {
         content.traverse((o) => {

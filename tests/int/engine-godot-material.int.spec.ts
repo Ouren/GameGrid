@@ -167,6 +167,18 @@ script/source = "extends Node\\n# ${SECRET}\\n"
     const sky = extractGodotMaterial(parseGodotText('[gd_resource type="ProceduralSkyMaterial" format=3]\n[resource]\nsky_top_color = Color(0.1, 0.2, 0.6, 1)\n'))
     expect(sky).toMatchObject({ materialType: 'ProceduralSkyMaterial', skyTopColor: [0.1, 0.2, 0.6], previewSupport: 'full' })
 
+    const skyWrap = extractGodotMaterial(
+      parseGodotText(
+        '[gd_resource type="Sky" format=3]\n[ext_resource type="Texture2D" path="./sky.exr" id="1_exr"]\n[sub_resource type="PanoramaSkyMaterial" id="1_pano"]\npanorama = ExtResource("1_exr")\nenergy_multiplier = 1.25\n[resource]\nsky_material = SubResource("1_pano")\n',
+      ),
+    )
+    expect(skyWrap).toMatchObject({
+      materialType: 'PanoramaSkyMaterial',
+      previewSupport: 'full',
+      energyMultiplier: 1.25,
+      panoramaTexture: { kind: 'ext', id: '1_exr', path: './sky.exr' },
+    })
+
     const vs = extractGodotMaterial(parseGodotText('[gd_resource type="VisualShader" format=3]\n[resource]\n'))
     expect(vs).toMatchObject({ materialType: 'VisualShader', previewSupport: 'unsupported' })
   })

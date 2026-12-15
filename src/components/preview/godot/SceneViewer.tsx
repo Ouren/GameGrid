@@ -11,7 +11,9 @@ import { fromRelativeCamera, toRelativeCamera, type CameraState, type SyncBus } 
 import type { GodotSceneSource } from '@/preview/types'
 import { defaultViewport, type ToneMappingName, type ViewportPrefs } from '@/preview/viewport'
 
-import { Lighting } from '../Lighting'
+import { fitBounds } from '../animationFit'
+import { Lighting, RoomEnv, disposeHdriCache } from '../Lighting'
+import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildGodotScene, type BuiltGodotScene } from './buildGodotScene'
 
@@ -65,36 +67,24 @@ function applyRenderSettings(gl: THREE.WebGLRenderer, cam: THREE.PerspectiveCame
 }
 
 function fitSceneCamera(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltGodotScene, fov: number): void {
-  const box = new THREE.Box3().setFromObject(built.scene)
+  const { box } = fitBounds(built.scene)
   const r = built.radius || 1
   if (box.isEmpty()) {
     cam.position.set(1.8, 1.5, 2.2)
-    controls?.target.set(0, 0.5, 0)
+    if (controls) controls.target.set(0, 0.5, 0)
+    else cam.lookAt(0, 0.5, 0)
   } else {
     const center = box.getCenter(new THREE.Vector3())
     const d = (r / Math.sin(((fov || 45) * Math.PI) / 360)) * 1.15
     cam.position.set(center.x + d * 0.65, center.y + d * 0.45, center.z + d * 0.72)
-    controls?.target.copy(center)
+    if (controls) controls.target.copy(center)
+    else cam.lookAt(center)
   }
   cam.near = Math.max(r / 1000, 0.01)
   cam.far = Math.max(r * 200, 100)
   cam.fov = fov
   cam.updateProjectionMatrix()
   controls?.update()
-}
-
-function applySceneViewMode(scene: THREE.Scene, built: BuiltGodotScene, mode: ViewportPrefs['viewMode']): () => void {
-  built.setWireframe(mode === 'wireframe')
-  let override: THREE.Material | null = null
-  if (mode === 'normals') override = new THREE.MeshNormalMaterial()
-  else if (mode === 'uv') override = new THREE.MeshBasicMaterial({ map: makeUvChecker() })
-  scene.overrideMaterial = override
-  return () => {
-    scene.overrideMaterial = null
-    const bm = override as THREE.MeshBasicMaterial | null
-    bm?.map?.dispose()
-    override?.dispose()
-  }
 }
 
 function SceneStage({
@@ -116,7 +106,7 @@ function SceneStage({
   onFirstFrame: () => void
   sync?: SyncBus<CameraState>
 }) {
-  const { camera, gl, scene, invalidate } = useThree()
+  const { camera, gl, invalidate } = useThree()
   const controls = useRef<Orbit | null>(null)
   const settle = useRef(0)
   const drawn = useRef(false)
@@ -149,10 +139,10 @@ function SceneStage({
   }, [gl, camera, prefs, redraw])
 
   useEffect(() => {
-    const cleanup = applySceneViewMode(scene, built, prefs.viewMode)
+    const cleanup = applySubjectViewMode(built.content, prefs.viewMode, makeUvChecker)
     redraw()
     return cleanup
-  }, [scene, built, prefs.viewMode, redraw])
+  }, [built, prefs.viewMode, redraw])
 
   useEffect(() => {
     if (!sync || !controls.current) return
@@ -201,7 +191,14 @@ function SceneStage({
   return (
     <>
       <primitive object={built.scene} />
-      {sceneLightsOn ? <ambientLight color={envAmbientHex} intensity={envAmbientEnergy} /> : <Lighting prefs={prefs} radius={built.radius} />}
+      {sceneLightsOn ? (
+        <>
+          <RoomEnv rotationRad={0} showBackground={false} intensity={0.35} backgroundBlur={0} />
+          <ambientLight color={envAmbientHex} intensity={envAmbientEnergy} />
+        </>
+      ) : (
+        <Lighting prefs={prefs} radius={built.radius} />
+      )}
       {prefs.grid && <gridHelper args={[built.radius * 8, 16, '#777777', '#444444']} position-y={lift} />}
       {prefs.axes && <axesHelper args={[built.radius * 1.2]} position-y={lift * 2} />}
       <OrbitControls
@@ -397,6 +394,7 @@ export function SceneViewer({
                     else mat.dispose()
                   }
                   try {
+                    disposeHdriCache(gl)
                     gl.dispose()
                     if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
                   } catch {

@@ -5,42 +5,76 @@ import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useState } from 'react'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
 
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import type { ViewportPrefs } from '@/preview/viewport'
 
 const DEG = Math.PI / 180
 
+interface CachedHdriEntry {
+  promise: Promise<THREE.WebGLRenderTarget>
+  target?: THREE.WebGLRenderTarget
+}
+
 /** Per-renderer PMREM cache so switching presets or rotating the sky never reloads the .hdr file. */
-const hdriCache = new WeakMap<THREE.WebGLRenderer, Map<string, Promise<THREE.WebGLRenderTarget>>>()
+const hdriCache = new WeakMap<THREE.WebGLRenderer, Map<string, CachedHdriEntry>>()
+const contextLostHooked = new WeakSet<HTMLCanvasElement>()
+
+/** Disposes all cached HDRI PMREM render targets for `gl` and clears its cache entries. */
+export function disposeHdriCache(gl: THREE.WebGLRenderer): void {
+  const byUrl = hdriCache.get(gl)
+  if (!byUrl) return
+  hdriCache.delete(gl)
+  for (const entry of byUrl.values()) {
+    if (entry.target) {
+      entry.target.dispose()
+      entry.target = undefined
+    } else {
+      entry.promise.then((target) => target.dispose()).catch(() => undefined)
+    }
+  }
+}
 
 function loadHdriTarget(gl: THREE.WebGLRenderer, url: string): Promise<THREE.WebGLRenderTarget> {
+  if (gl.domElement && !contextLostHooked.has(gl.domElement)) {
+    contextLostHooked.add(gl.domElement)
+    gl.domElement.addEventListener('webglcontextlost', () => disposeHdriCache(gl), { once: true })
+  }
   let byUrl = hdriCache.get(gl)
   if (!byUrl) {
     byUrl = new Map()
     hdriCache.set(gl, byUrl)
   }
   const existing = byUrl.get(url)
-  if (existing) return existing
-  const promise = (async () => {
-    const loader = new RGBELoader()
+  if (existing) return existing.promise
+  const entry: CachedHdriEntry = {
+    promise: undefined as unknown as Promise<THREE.WebGLRenderTarget>,
+  }
+  entry.promise = (async () => {
+    const loader = new HDRLoader()
     loader.setDataType(THREE.HalfFloatType)
     const raw = await loader.loadAsync(url)
     const pmrem = new THREE.PMREMGenerator(gl)
     pmrem.compileEquirectangularShader()
     try {
-      return pmrem.fromEquirectangular(raw)
+      const target = pmrem.fromEquirectangular(raw)
+      if (hdriCache.get(gl)?.get(url) === entry) {
+        entry.target = target
+      } else {
+        target.dispose()
+      }
+      return target
     } finally {
       raw.dispose()
       pmrem.dispose()
     }
   })().catch((err) => {
-    byUrl!.delete(url)
+    if (byUrl!.get(url) === entry) byUrl!.delete(url)
     throw err
   })
-  byUrl.set(url, promise)
-  return promise
+  byUrl.set(url, entry)
+  return entry.promise
 }
 
 /** Plain functions so the three.js scene objects from hooks are mutated outside React render. */
@@ -106,7 +140,7 @@ function HdriEnv({
 }
 
 /** Procedural fallback for the neutral look: three.js RoomEnvironment, generated in the browser. */
-function RoomEnv({
+export function RoomEnv({
   rotationRad,
   showBackground,
   intensity,

@@ -10,7 +10,8 @@ import { fromRelativeCamera, toRelativeCamera, type CameraState, type SyncBus } 
 import type { GodotMaterialSource } from '@/preview/types'
 import { defaultViewport, type ToneMappingName, type ViewportPrefs } from '@/preview/viewport'
 
-import { Lighting } from '../Lighting'
+import { Lighting, disposeHdriCache } from '../Lighting'
+import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildGodotMaterialScene, PREVIEW_SHAPES, type BuiltGodotMaterial, type PreviewShape } from './buildGodotMaterial'
 
@@ -79,23 +80,6 @@ function applyMaterialCameraPose(cam: THREE.PerspectiveCamera, controls: Orbit |
   controls?.update()
 }
 
-function applyMaterialViewMode(scene: THREE.Scene, built: BuiltGodotMaterial, mode: ViewportPrefs['viewMode']): () => void {
-  const m = built.material as THREE.MeshStandardMaterial
-  if ('wireframe' in m) m.wireframe = mode === 'wireframe'
-  let override: THREE.Material | null = null
-  if (!built.isSky && !built.is2d) {
-    if (mode === 'normals') override = new THREE.MeshNormalMaterial()
-    else if (mode === 'uv') override = new THREE.MeshBasicMaterial({ map: makeUvChecker() })
-  }
-  scene.overrideMaterial = override
-  return () => {
-    scene.overrideMaterial = null
-    const bm = override as THREE.MeshBasicMaterial | null
-    bm?.map?.dispose()
-    override?.dispose()
-  }
-}
-
 function MaterialStage({
   built,
   shape,
@@ -113,7 +97,7 @@ function MaterialStage({
   onFirstFrame: () => void
   sync?: SyncBus<CameraState>
 }) {
-  const { camera, gl, scene, invalidate } = useThree()
+  const { camera, gl, invalidate } = useThree()
   const controls = useRef<Orbit | null>(null)
   const settle = useRef(0)
   const drawn = useRef(false)
@@ -169,10 +153,11 @@ function MaterialStage({
   }, [gl, camera, prefs, redraw])
 
   useEffect(() => {
-    const cleanup = applyMaterialViewMode(scene, built, prefs.viewMode)
+    const mode = (built.isSky || built.is2d) && (prefs.viewMode === 'normals' || prefs.viewMode === 'uv') ? 'shaded' : prefs.viewMode
+    const cleanup = applySubjectViewMode(built.scene, mode, makeUvChecker)
     redraw()
     return cleanup
-  }, [scene, built, prefs.viewMode, redraw])
+  }, [built, prefs.viewMode, redraw])
 
   useFrame(() => {
     stampFrame(gl)
@@ -332,6 +317,7 @@ export function MaterialViewer({
                   else mat.dispose()
                 }
                 try {
+                  disposeHdriCache(gl)
                   gl.dispose()
                   if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
                 } catch {

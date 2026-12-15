@@ -1,13 +1,36 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
+import { godotAnalyzer } from '@/analysis/godot'
+import type { FileDoc } from '@/analysis/types'
 import { extractGodotMaterial } from '@/engine/godot/material'
 import { parseGodotText } from '@/engine/godot/parse'
 import { parseGodotShader } from '@/engine/godot/shaderParse'
 import { fileKind } from '@/lib/fileKind'
+import { getPreviewSource } from '@/preview'
 import { godotMaterialSource } from '@/preview/godotMaterial'
 import { godotShaderFileSource, godotShaderMaterialSource } from '@/preview/godotShader'
 import { isModelSource, isPosterable } from '@/preview/poster'
+import { resolveRef, type FileAccess } from '@/storage/fileAccess'
 import type { Payload } from 'payload'
+
+function fakeAccess(files: Record<string, string>) {
+  const ids = new Map(Object.keys(files).map((p, i) => [p, i + 1]))
+  const docOf = (p: string) => ({ id: ids.get(p)!, relPath: p, name: p.split('/').pop()!, ext: p.split('.').pop()! }) as unknown as FileDoc
+  const readBytes = vi.fn(async (id: string | number) => {
+    const p = [...ids].find(([, v]) => v === id)![0]
+    return new TextEncoder().encode(files[p])
+  })
+  const access = {
+    readBytes,
+    openRead: vi.fn(),
+    resolveSibling: async (id: string | number, ref: string) => {
+      const base = [...ids].find(([, v]) => v === id)![0]
+      const rel = resolveRef(base, ref)
+      return ids.has(rel) ? docOf(rel) : null
+    },
+  } as unknown as FileAccess
+  return { access, docOf, ids }
+}
 
 /** Minimal in-memory Payload mock for preview source unit tests (no SQLite needed). */
 function mockPayload(opts: {
@@ -197,5 +220,73 @@ shader_parameter/mask = ExtResource("2")
       'dither.gdshaderinc': '/files/22/raw',
     })
     expect(src.missingIncludes).toEqual(['missing.gdshaderinc'])
+  })
+
+  it('resolves Sky wrapper .tres with relative ./sky.exr panorama and Godot decoded SVG/TGA sprites', async () => {
+    const skyTres = `[gd_resource type="Sky" format=3]
+[ext_resource type="Texture2D" path="./sky.exr" id="1_sky"]
+[sub_resource type="PanoramaSkyMaterial" id="1_pano"]
+panorama = ExtResource("1_sky")
+[resource]
+sky_material = SubResource("1_pano")
+`
+    const { access, docOf, ids } = fakeAccess({
+      'skies/night.tres': skyTres,
+      'skies/sky.exr': 'EXR',
+    })
+    const analyzed = await godotAnalyzer.analyze({ file: docOf('skies/night.tres'), access })
+    const exrId = ids.get('skies/sky.exr')!
+    expect(analyzed.metadata.extResources).toEqual([
+      { type: 'Texture2D', path: './sky.exr', fileRecordId: exrId },
+    ])
+
+    const skyPayload = mockPayload({
+      files: {
+        sky: { id: 30, name: 'night.tres', relPath: 'skies/night.tres', ext: 'tres', class: 'asset', status: 'present' },
+        exr: { id: exrId, name: 'sky.exr', relPath: 'skies/sky.exr', ext: 'exr', class: 'asset', status: 'present' },
+      },
+      metadata: {},
+    })
+    const skySrc = await godotMaterialSource(
+      skyPayload,
+      { id: 30, name: 'night.tres', ext: 'tres', class: 'asset', status: 'present' },
+      analyzed.metadata,
+    )
+    expect(skySrc?.kind).toBe('godot-material')
+    if (skySrc?.kind === 'godot-material') {
+      expect(skySrc.textures.panorama).toEqual({ url: `/files/${exrId}/raw`, rawPath: './sky.exr' })
+      expect(skySrc.missingSlots).toEqual([])
+    }
+
+    const spritePayload = mockPayload({
+      files: {
+        sc: { id: 40, name: 'icon.tscn', relPath: 'ui/icon.tscn', ext: 'tscn', class: 'asset', status: 'present' },
+        svg: { id: 41, name: 'logo.svg', relPath: 'ui/logo.svg', ext: 'svg', class: 'asset', status: 'present' },
+        sf: { id: 42, name: 'walk.tres', relPath: 'ui/walk.tres', ext: 'tres', class: 'asset', status: 'present' },
+        tga: { id: 43, name: 'step.tga', relPath: 'ui/step.tga', ext: 'tga', class: 'asset', status: 'present' },
+      },
+      metadata: {
+        '40': {
+          godot: {
+            kind: 'scene',
+            nodeTypes: { Sprite2D: 1 },
+            extResources: [{ type: 'Texture2D', path: 'res://ui/logo.svg', fileRecordId: 41 }],
+          },
+        },
+        '42': {
+          godot: {
+            kind: 'resource',
+            resourceType: 'SpriteFrames',
+            extResources: [],
+            spriteFrames: [{ name: 'walk', speed: 8, loop: true, frames: [{ fileRecordId: 43 }] }],
+          },
+        },
+      },
+    })
+    const svgSprite = await getPreviewSource(spritePayload, 40)
+    expect(svgSprite).toEqual({ kind: 'image', url: '/files/41/image' })
+
+    const tgaFrames = await getPreviewSource(spritePayload, 42)
+    expect(tgaFrames).toEqual({ kind: 'sprite', frames: ['/files/43/image'], fps: 8, playback: 'loop' })
   })
 })

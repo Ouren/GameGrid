@@ -85,7 +85,6 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
           key.position.set(4 * loaded.radius, 3.5 * loaded.radius, 4 * loaded.radius)
           scene.add(key, new THREE.AmbientLight('#ffffff', 0.15), loaded.scene)
           fitCamera(camera, loaded.scene, null)
-          camera.lookAt(0, loaded.radius * 0.5, 0)
         } else if (source.kind === 'godot-material') {
           builtMat = await buildGodotMaterialScene(source, abort.signal, 'sphere')
           if (abort.signal.aborted) throw new Error('timeout')
@@ -120,7 +119,6 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
           key.position.set(4 * r, 3.5 * r, 4 * r)
           scene.add(key, new THREE.AmbientLight('#ffffff', 0.2), builtScene.scene)
           fitCamera(camera, builtScene.scene, null)
-          camera.lookAt(0, r * 0.5, 0)
         } else {
           const res = await buildGodotShaderScene(source, abort.signal, 'sphere')
           if (abort.signal.aborted) throw new Error('timeout')

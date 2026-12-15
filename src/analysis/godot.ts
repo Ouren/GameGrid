@@ -49,6 +49,26 @@ function resRemainder(path: string): string | null {
   return out.length ? out.join('/') : null
 }
 
+/**
+ * Bounded relative path helper for `./...` and `../...` ext_resource paths (still resolved strictly
+ * through `FileAccess.resolveSibling`, which keeps reads inside the source root and blocks code).
+ */
+function relativeResourceRef(path: string): string | null {
+  if (!path || path.startsWith('/') || path.includes('%') || BAD_IN_PATH.test(path) || /[?#]/.test(path)) return null
+  const out: string[] = []
+  for (const seg of path.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      if (out.length > 0 && out[out.length - 1] !== '..') out.pop()
+      else out.push('..')
+    } else {
+      out.push(seg)
+    }
+  }
+  if (out.length === 0 || out[out.length - 1] === '..') return null
+  return out.join('/')
+}
+
 // ------------------------------------------------------------------ references (docs/architecture/references.md)
 
 const SCRIPT_PATH = /\.(gd|cs)$/i
@@ -242,7 +262,7 @@ const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprit
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. 8: `has-mesh` also for FBX, OBJ, DAE and Blender model paths. 9: inherited-scene child material overrides, multi-surface overrides, and ShaderMaterial PBR preview extraction. */
+  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. 8: `has-mesh` also for FBX, OBJ, DAE and Blender model paths. 9: inherited-scene child material overrides, multi-surface overrides, ShaderMaterial PBR preview extraction, `Sky` wrapper materials, and relative `./` resource paths. */
   version: 9,
   exts: [...EXTS],
   projectScoped: 'godot',
@@ -270,8 +290,8 @@ export const godotAnalyzer: Analyzer = {
     for (const e of doc.extResources.slice(0, MAX_LISTED)) {
       let id: string | number | null = null
       const rest = up === null ? null : resRemainder(e.path)
-      if (up !== null && rest !== null) {
-        const ref = '../'.repeat(up) + rest
+      const ref = up !== null && rest !== null ? '../'.repeat(up) + rest : relativeResourceRef(e.path)
+      if (ref !== null) {
         if (resolved.has(ref)) id = resolved.get(ref) ?? null
         else if (resolved.size < MAX_RESOLVED) {
           id = await lookup(ref)

@@ -13,7 +13,7 @@ import type {
   MaterialTexRef,
 } from '@/engine/godot/material'
 import { usesOf } from '@/model/references'
-import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '@/engine/image/exts'
+import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '@/engine/image/exts'
 
 import type { GodotMaterialSource, PreviewSource } from './types'
 
@@ -100,6 +100,10 @@ export async function resolveGodotTextureMap(
       continue
     }
     const ext = extOf(doc)
+    if (slot === 'panorama' && HDR_IMAGE_EXTS.has(ext)) {
+      textures[slot] = { url: rawUrl(doc.id), rawPath: ref.path }
+      continue
+    }
     if (!BROWSER_IMAGE_EXTS.has(ext) && !DECODED_IMAGE_EXTS.has(ext)) {
       missingSlots.push({ slot, rawPath: ref.path, reason: `.${ext || 'unknown'} textures cannot be decoded in the browser` })
       continue
