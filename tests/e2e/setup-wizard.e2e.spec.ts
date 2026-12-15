@@ -220,8 +220,11 @@ test('supports Skip setup and re-running from Settings (?rerun=1)', async () => 
     await page.getByTestId('setup-skip').click()
     await page.waitForURL(`${base}/`, { timeout: 60_000 })
 
-    await page.goto(`${base}/settings`)
-    await page.getByTestId('settings-rerun-setup').click()
+    await page.goto(`${base}/settings`, { waitUntil: 'networkidle' })
+    const rerun = page.getByTestId('settings-rerun-setup')
+    await expect(rerun).toBeVisible()
+    await rerun.scrollIntoViewIfNeeded()
+    await rerun.click()
     await page.waitForURL(`${base}/setup?rerun=1`, { timeout: 60_000 })
     await expect(page.getByTestId('setup-wizard')).toHaveAttribute('data-hydrated', 'true')
   } finally {
