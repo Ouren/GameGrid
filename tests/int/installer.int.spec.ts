@@ -45,6 +45,38 @@ describe('the Windows installer config', () => {
     expect(releaseArtifacts('1.3.0')).toEqual(['GameGrid-Setup-1.3.0.exe', 'GameGrid-1.3.0-win.zip'])
   })
 
+  it('themes the NSIS installer and header bitmap with the classic workstation palette', () => {
+    const nsh = fs.readFileSync('build/installer.nsh', 'utf8')
+    for (const token of [
+      'XPStyle off',
+      'MUI_BGCOLOR "ECE9D8"',
+      '0xECE9D8',
+      '0x0B2242',
+      '0x006A240A',
+      'MUI_CUSTOMFUNCTION_GUIINIT',
+      'MUI_CUSTOMFUNCTION_UNGUIINIT',
+      '!ifndef BUILD_UNINSTALLER',
+      '!ifndef HIDE_RUN_AFTER_FINISH',
+    ]) {
+      expect(nsh).toContain(token)
+    }
+
+    const header = fs.readFileSync('assets/brand/installer-header.bmp')
+    const width = header.readInt32LE(18)
+    const height = header.readInt32LE(22)
+    const stride = (width * 3 + 3) & ~3
+    const pixelRgbHex = (x: number, y: number) => {
+      const offset = 54 + (height - 1 - y) * stride + x * 3
+      const r = header[offset + 2]
+      const g = header[offset + 1]
+      const b = header[offset]
+      return ((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')
+    }
+    expect(pixelRgbHex(0, 0)).toBe('0b2242')
+    expect(pixelRgbHex(0, 28)).toBe('0b2242')
+    expect(pixelRgbHex(0, 56)).toBe('0b2242')
+  })
+
   it('prunes blockmaps, metadata and unpacked intermediates so release/installer holds only the Setup .exe and Windows .zip', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-inst-prune-'))
     try {

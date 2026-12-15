@@ -101,18 +101,33 @@ function sidebarSvg() {
 
 function headerSvg() {
   const { width: w, height: h } = HEADER_SIZE
+  const gridLines = []
+  for (let x = 36; x <= w; x += 20) {
+    const opacity = x < 56 ? '0.08' : '0.16'
+    gridLines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${h}" stroke="#7dd3fc" stroke-opacity="${opacity}" stroke-width="1"/>`)
+  }
+  for (const y of [14, 28, 42]) {
+    gridLines.push(`<line x1="32" y1="${y}" x2="${w}" y2="${y}" stroke="#7dd3fc" stroke-opacity="0.14" stroke-width="1"/>`)
+  }
   return Buffer.from(`
 <svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <defs>
     <linearGradient id="hdr" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="55%" stop-color="#f2f6fc"/>
-      <stop offset="100%" stop-color="#dce8f8"/>
+      <stop offset="0%" stop-color="#0b2242"/>
+      <stop offset="22%" stop-color="#0b2242"/>
+      <stop offset="65%" stop-color="#194d78"/>
+      <stop offset="100%" stop-color="#0e2c4a"/>
     </linearGradient>
+    <radialGradient id="hdr-glow" cx="78%" cy="50%" r="36%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
   </defs>
   <rect width="${w}" height="${h}" fill="url(#hdr)"/>
-  <rect x="96" y="7" width="43" height="43" rx="2" fill="#ffffff" stroke="#7ea9d6" stroke-width="1"/>
-  <rect x="0" y="${h - 2}" width="${w}" height="2" fill="#3a6ea5"/>
+  <rect width="${w}" height="${h}" fill="url(#hdr-glow)"/>
+  <g>${gridLines.join('')}</g>
+  <rect x="93" y="4" width="49" height="49" rx="3" fill="#ffffff" fill-opacity="0.12" stroke="#b9d8f8" stroke-opacity="0.55" stroke-width="1"/>
+  <rect x="96" y="7" width="43" height="43" rx="2" fill="#ffffff"/>
 </svg>`)
 }
 
@@ -134,7 +149,7 @@ export async function generateInstallerArt() {
       .toBuffer(),
     sharp(headerSvg())
       .composite([{ input: headerMark, left: 99, top: 10 }])
-      .flatten({ background: '#ffffff' })
+      .flatten({ background: '#0b2242' })
       .removeAlpha()
       .raw()
       .toBuffer(),
