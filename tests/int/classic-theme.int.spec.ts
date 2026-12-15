@@ -257,9 +257,11 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(contrastRatio('#b9d8f8', '#143658')).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#ffffff', '#2a4e82')).toBeGreaterThanOrEqual(4.5)
 
-    // Classic workstation status bar, scrollbars, active explorer row, and sunken viewport bezel rules exist
+    // Classic workstation status bar, modal/drawer padding, scrollbars, active explorer row, and sunken viewport bezel rules exist
     expect(css).toContain('.gg-classic-statusbar')
     expect(css).toContain('.gg-classic-status-pane')
+    expect(css).toContain('.gg-classic-status-text')
+    expect(css).toContain(":root[data-gg-theme='classic'] .mantine-Drawer-body")
     expect(css).toContain(":root[data-gg-theme='classic'] ::-webkit-scrollbar-thumb")
     expect(css).toContain(":root[data-gg-theme='classic'] [data-testid='preview']")
 

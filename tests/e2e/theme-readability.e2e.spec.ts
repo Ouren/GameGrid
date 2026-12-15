@@ -443,3 +443,297 @@ for (const combo of THEMES) {
     expect(allViolations, `WCAG AA contrast violations in ${themeLabel}:\n${JSON.stringify(allViolations, null, 2)}`).toEqual([])
   })
 }
+
+interface SpacingViolation {
+  route: string
+  viewport: string
+  kind: string
+  tag: string
+  testId: string | null
+  className: string
+  detail: string
+}
+
+async function auditClassicSpacing(routeLabel: string, viewportLabel: string): Promise<SpacingViolation[]> {
+  return page.evaluate(
+    ({ route, viewport }) => {
+      const violations: SpacingViolation[] = []
+      const push = (kind: string, el: Element | null, detail: string) => {
+        violations.push({
+          route,
+          viewport,
+          kind,
+          tag: el ? el.tagName.toLowerCase() : 'document',
+          testId: el ? (el.getAttribute('data-testid') ?? el.closest('[data-testid]')?.getAttribute('data-testid') ?? null) : null,
+          className: el && typeof el.className === 'string' ? el.className : '',
+          detail,
+        })
+      }
+
+      const isVisible = (el: Element): boolean => {
+        if (el.closest('.gg-sr, .sr-only, noscript, script, style, template')) return false
+        let cur: Element | null = el
+        while (cur) {
+          const cs = getComputedStyle(cur)
+          if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity || '1') <= 0.05) return false
+          cur = cur.parentElement
+        }
+        const rect = el.getBoundingClientRect()
+        return rect.width >= 1 && rect.height >= 1
+      }
+
+      // 1. Document horizontal overflow
+      const docEl = document.documentElement
+      if (docEl.scrollWidth > window.innerWidth + 1) {
+        push('doc-overflow', docEl, `scrollWidth=${docEl.scrollWidth} > innerWidth=${window.innerWidth}`)
+      }
+
+      // 2. Classic Modal & Drawer body padding under headers
+      for (const selector of ['.mantine-Modal-body', '.mantine-Drawer-body']) {
+        for (const body of Array.from(document.querySelectorAll(selector))) {
+          if (!isVisible(body)) continue
+          if (body.closest("[data-testid='command-palette']")) continue
+          const hasHeader = Boolean(body.closest('.mantine-Modal-content, .mantine-Drawer-content')?.querySelector('.mantine-Modal-header, .mantine-Drawer-header'))
+          if (!hasHeader) continue
+          const cs = getComputedStyle(body)
+          const pt = parseFloat(cs.paddingTop)
+          const pr = parseFloat(cs.paddingRight)
+          const pb = parseFloat(cs.paddingBottom)
+          const pl = parseFloat(cs.paddingLeft)
+          if (pt < 10 || pr < 10 || pb < 10 || pl < 10) {
+            push('modal-drawer-padding', body, `padding=${pt}/${pr}/${pb}/${pl}px (< 10px)`)
+          }
+        }
+      }
+
+      // 3. Classic Page Header padding & containment
+      for (const hdr of Array.from(document.querySelectorAll('.gg-page-header'))) {
+        if (!isVisible(hdr)) continue
+        const cs = getComputedStyle(hdr)
+        const pt = parseFloat(cs.paddingTop)
+        const pr = parseFloat(cs.paddingRight)
+        const pb = parseFloat(cs.paddingBottom)
+        const pl = parseFloat(cs.paddingLeft)
+        const mb = parseFloat(cs.marginBottom)
+        if (pt < 10 || pb < 10 || pl < 12 || pr < 12 || mb < 12) {
+          push('page-header-padding', hdr, `pad=${pt}/${pr}/${pb}/${pl}px mb=${mb}px`)
+        }
+        if (hdr.scrollWidth > hdr.clientWidth + 1) {
+          push('page-header-overflow', hdr, `scrollWidth=${hdr.scrollWidth} > clientWidth=${hdr.clientWidth}`)
+        }
+      }
+
+      // 4. Classic Sidebar & Command Palette trigger geometry
+      const sidebar = document.querySelector("[data-side-region='sidebar']")
+      if (sidebar && isVisible(sidebar)) {
+        const slot = sidebar.children[1]
+        if (slot && isVisible(slot) && slot.scrollWidth > slot.clientWidth + 1) {
+          push('sidebar-overflow', slot, `slot scrollWidth=${slot.scrollWidth} > clientWidth=${slot.clientWidth}`)
+        }
+        const trigger = sidebar.querySelector("[data-testid='palette-trigger']")
+        if (trigger && isVisible(trigger)) {
+          const cs = getComputedStyle(trigger)
+          const tRect = trigger.getBoundingClientRect()
+          const bL = parseFloat(cs.borderLeftWidth) || 0
+          const bR = parseFloat(cs.borderRightWidth) || 0
+          const bT = parseFloat(cs.borderTopWidth) || 0
+          const bB = parseFloat(cs.borderBottomWidth) || 0
+          const label = trigger.querySelector('.mantine-Button-label')
+          const kbd = trigger.querySelector('.mantine-Kbd-root')
+          if (label && kbd) {
+            const lR = label.getBoundingClientRect()
+            const kR = kbd.getBoundingClientRect()
+            if (lR.right > kR.left + 1) {
+              push('palette-trigger-overlap', trigger, `label right=${lR.right.toFixed(1)} > kbd left=${kR.left.toFixed(1)}`)
+            }
+            if (kR.right > tRect.right - bR + 0.5 || kR.top < tRect.top + bT - 0.5 || kR.bottom > tRect.bottom - bB + 0.5 || lR.left < tRect.left + bL - 0.5) {
+              push('palette-trigger-clip', trigger, `inner child outside beveled border box`)
+            }
+          }
+        }
+      }
+
+      // 5. Classic Status Bar geometry
+      const statusBar = document.querySelector('.gg-classic-statusbar')
+      if (statusBar && isVisible(statusBar)) {
+        if (statusBar.scrollHeight > statusBar.clientHeight + 1 || statusBar.scrollWidth > statusBar.clientWidth + 1) {
+          push('statusbar-overflow', statusBar, `scroll=${statusBar.scrollWidth}x${statusBar.scrollHeight} client=${statusBar.clientWidth}x${statusBar.clientHeight}`)
+        }
+        const grow = statusBar.querySelector('.gg-classic-status-grow')
+        if (grow && isVisible(grow)) {
+          const cs = getComputedStyle(grow)
+          if (grow.children.length === 0 && cs.display === 'flex' && cs.textOverflow === 'ellipsis') {
+            push('statusbar-ellipsis', grow, `display:flex on direct text container ignores text-overflow:ellipsis`)
+          }
+          if (grow.scrollHeight > grow.clientHeight + 1) {
+            push('statusbar-pane-clip', grow, `scrollHeight=${grow.scrollHeight} > clientHeight=${grow.clientHeight}`)
+          }
+        }
+      }
+
+      // 6. Beveled control clipping & border clearance
+      const controlSel = [
+        '.mantine-Button-root',
+        '.gg-minibtn',
+        '.gg-railbtn',
+        '.mantine-CloseButton-root',
+        '.mantine-Input-input',
+        '.mantine-Textarea-input',
+        '.mantine-NativeSelect-input',
+        '.mantine-Select-input',
+        '.mantine-SegmentedControl-label',
+        '.mantine-Tabs-tab',
+      ].join(',')
+
+      for (const el of Array.from(document.querySelectorAll(controlSel))) {
+        if (!isVisible(el)) continue
+        if (el.matches(':disabled') || el.closest(':disabled, [data-disabled="true"]')) continue
+        const cs = getComputedStyle(el)
+        if (el.tagName !== 'TEXTAREA' && el.scrollHeight > el.clientHeight + 2) {
+          push('control-v-clip', el, `scrollHeight=${el.scrollHeight} > clientHeight=${el.clientHeight}`)
+        }
+        const isInputOrEllipsis = el.tagName === 'INPUT' || el.tagName === 'SELECT' || cs.textOverflow === 'ellipsis'
+        if (!isInputOrEllipsis && el.scrollWidth > el.clientWidth + 2) {
+          push('control-h-clip', el, `scrollWidth=${el.scrollWidth} > clientWidth=${el.clientWidth}`)
+        }
+        if (el.matches('.mantine-Button-root, .gg-minibtn, .mantine-CloseButton-root')) {
+          const eRect = el.getBoundingClientRect()
+          const bT = parseFloat(cs.borderTopWidth) || 0
+          const bR = parseFloat(cs.borderRightWidth) || 0
+          const bB = parseFloat(cs.borderBottomWidth) || 0
+          const bL = parseFloat(cs.borderLeftWidth) || 0
+          const inner = el.querySelector('.mantine-Button-label, svg, span')
+          if (inner && isVisible(inner)) {
+            const iRect = inner.getBoundingClientRect()
+            if (iRect.top < eRect.top + bT - 0.5 || iRect.bottom > eRect.bottom - bB + 0.5 || iRect.left < eRect.left + bL - 0.5 || iRect.right > eRect.right - bR + 0.5) {
+              push('button-bevel-clip', el, `child box clipped against beveled border`)
+            }
+          }
+        }
+      }
+
+      // 7. Beveled card & panel padding clearance
+      const cardSel = '.gg-card, .gg-set-cards > section, .gg-note-card, .gg-empty, .gg-tile, main .mantine-Paper-root'
+      for (const card of Array.from(document.querySelectorAll(cardSel))) {
+        if (!isVisible(card)) continue
+        const cs = getComputedStyle(card)
+        const pt = parseFloat(cs.paddingTop)
+        const pr = parseFloat(cs.paddingRight)
+        const pb = parseFloat(cs.paddingBottom)
+        const pl = parseFloat(cs.paddingLeft)
+        if (pt < 8 || pr < 8 || pb < 8 || pl < 8) {
+          push('card-bevel-padding', card, `padding=${pt}/${pr}/${pb}/${pl}px (< 8px inside 3px bevel)`)
+        }
+        if (cs.overflowX !== 'auto' && cs.overflowX !== 'scroll' && card.scrollWidth > card.clientWidth + 2) {
+          push('card-overflow', card, `scrollWidth=${card.scrollWidth} > clientWidth=${card.clientWidth}`)
+        }
+      }
+
+      // 8. Nested SplitPane side panel slot padding & header clearance
+      for (const region of ['tree', 'meta', 'aside']) {
+        const panel = document.querySelector(`[data-side-region='${region}']`)
+        if (!panel || !isVisible(panel)) continue
+        const header = panel.children[0]
+        const slot = panel.children[1]
+        if (header && isVisible(header)) {
+          const hcs = getComputedStyle(header)
+          if (parseFloat(hcs.paddingBottom) < 4) {
+            push('nested-panel-header', header, `region=${region} header paddingBottom=${hcs.paddingBottom}`)
+          }
+        }
+        if (slot && isVisible(slot)) {
+          const scs = getComputedStyle(slot)
+          const pt = parseFloat(scs.paddingTop)
+          const pr = parseFloat(scs.paddingRight)
+          const pb = parseFloat(scs.paddingBottom)
+          const pl = parseFloat(scs.paddingLeft)
+          if (pt < 4 || pr < 8 || pb < 8 || pl < 8) {
+            push('nested-panel-slot-padding', slot, `region=${region} pad=${pt}/${pr}/${pb}/${pl}px`)
+          }
+        }
+      }
+
+      return violations
+    },
+    { route: routeLabel, viewport: viewportLabel },
+  )
+}
+
+test('classic theme has no margin, padding, bevel clipping, overlap, or overflow issues across screens and viewports', async () => {
+  test.setTimeout(300_000)
+  await setProfileTheme({ style: 'classic', theme: 'light' })
+
+  const routes: { path: string; readySelector: string }[] = [
+    { path: '/', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: '/sources', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: '/files', readySelector: '[data-testid="sidebar-main"] [data-testid="files-count"]' },
+    { path: `/files/${photoFileId}`, readySelector: '[data-testid="sidebar-main"] [data-testid="budget-strip"]' },
+    { path: '/assets', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: `/assets/${assetId}`, readySelector: '[data-testid="sidebar-main"] [data-testid="asset-title"]' },
+    { path: '/versions', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: `/versions/${versionId}`, readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: '/review', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: '/tasks', readySelector: '[data-testid="sidebar-main"] [data-testid="task-form"]' },
+    { path: '/tasks/mine', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: `/tasks/${taskId}`, readySelector: '[data-testid="sidebar-main"] [data-testid="task-priority"]' },
+    { path: '/milestones', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: '/audits', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: '/readiness', readySelector: '[data-testid="sidebar-main"] h1' },
+    { path: '/history', readySelector: '[data-testid="sidebar-main"] :is([data-testid="history-row"], [data-testid="history-empty"])' },
+    { path: '/settings', readySelector: '[data-testid="sidebar-main"] [data-testid="pref-theme"]' },
+    { path: '/setup', readySelector: '.gg-wiz-window' },
+  ]
+
+  const allViolations: SpacingViolation[] = []
+  for (const r of routes) {
+    await page.goto(`${base}${r.path}`)
+    await expect(page.locator(r.readySelector).first()).toBeVisible({ timeout: 30_000 })
+    allViolations.push(...(await auditClassicSpacing(r.path, '1600x900')))
+  }
+
+  // Expanded Publish form + Command Palette check on /versions/[id]
+  await page.goto(`${base}/versions/${versionId}`)
+  await expect(page.getByTestId('publish-open')).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('publish-open').click()
+  await expect(page.getByTestId('publish-confirm')).toBeVisible({ timeout: 15_000 })
+  allViolations.push(...(await auditClassicSpacing(`/versions/${versionId}#publish-form`, '1600x900')))
+
+  await page.getByTestId('palette-trigger').click()
+  await expect(page.getByLabel('Command palette search')).toBeVisible({ timeout: 30_000 })
+  allViolations.push(...(await auditClassicSpacing('command-palette', '1600x900')))
+  await page.keyboard.press('Escape')
+  await expect(page.getByLabel('Command palette search')).toBeHidden({ timeout: 10_000 })
+
+  // Desktop-edge width (1280x800) on key split screens
+  await setWindowWidth(app, page, 1280, 800)
+  for (const r of [routes[0]!, routes[2]!, routes[3]!, routes[16]!]) {
+    await page.goto(`${base}${r.path}`)
+    await expect(page.locator(r.readySelector).first()).toBeVisible({ timeout: 30_000 })
+    allViolations.push(...(await auditClassicSpacing(r.path, '1280x800')))
+  }
+
+  // Narrow-window drawers (960x800) and half-screen (768x800)
+  await setWindowWidth(app, page, 960, 800)
+  await page.goto(`${base}/files/${photoFileId}`)
+  await expect(page.getByTestId('sidebar-main').getByTestId('file-title')).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('drawer-open-sidebar').click()
+  await expect(page.getByRole('dialog', { name: 'Sidebar' })).toBeVisible({ timeout: 15_000 })
+  allViolations.push(...(await auditClassicSpacing('drawer-sidebar', '960x800')))
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Sidebar' })).toBeHidden({ timeout: 10_000 })
+
+  await page.getByTestId('drawer-open-meta').click()
+  await expect(page.getByRole('dialog', { name: 'Details' })).toBeVisible({ timeout: 15_000 })
+  allViolations.push(...(await auditClassicSpacing('drawer-meta', '960x800')))
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Details' })).toBeHidden({ timeout: 10_000 })
+
+  await setWindowWidth(app, page, 768, 800)
+  await page.goto(`${base}/settings`)
+  await expect(page.getByTestId('sidebar-main').getByTestId('pref-theme')).toBeVisible({ timeout: 30_000 })
+  allViolations.push(...(await auditClassicSpacing('/settings', '768x800')))
+
+  await setWindowWidth(app, page, 1600, 900)
+
+  expect(allViolations, `Classic theme spacing/padding/bevel violations:\n${JSON.stringify(allViolations, null, 2)}`).toEqual([])
+})

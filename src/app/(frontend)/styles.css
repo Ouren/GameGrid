@@ -2456,6 +2456,7 @@ a.gg-tile:focus-visible {
   border-color: var(--gg-wiz-lo);
 }
 
+:root[data-gg-theme='classic'] .gg-railbtn,
 :root[data-gg-theme='classic'] .gg-side[data-side-region='sidebar'] .gg-railbtn,
 :root[data-gg-theme='classic'] .gg-rail.gg-side[data-side-region='sidebar'] .gg-railbtn {
   background: var(--gg-classic-btn-bg);
@@ -2468,6 +2469,18 @@ a.gg-tile:focus-visible {
   border-right: 2px solid var(--gg-wiz-dark);
   border-bottom: 2px solid var(--gg-wiz-dark);
   box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+/* Nested SplitPane panels (/files tree, /files/[id] details, /assets & /versions aside) */
+:root[data-gg-theme='classic'] .gg-side:not(.gg-rail)[data-side-region]:not([data-side-region='sidebar']) > div:first-child {
+  padding: 6px 8px 6px 12px !important;
+  background: var(--gg-wiz-face);
+  border-bottom: 1px solid var(--gg-wiz-lo);
+  box-shadow: 0 1px 0 var(--gg-wiz-hi);
+}
+
+:root[data-gg-theme='classic'] .gg-side:not(.gg-rail)[data-side-region]:not([data-side-region='sidebar']) > div:last-child {
+  padding: 10px 12px 12px !important;
 }
 
 :root[data-gg-theme='classic'] .gg-rail.gg-side[data-side-region='sidebar'] .gg-railtext {
@@ -2545,6 +2558,15 @@ a.gg-tile:focus-visible {
   border-bottom: 1px solid var(--gg-wiz-lo);
 }
 
+:root[data-gg-theme='classic'] .mantine-Modal-body,
+:root[data-gg-theme='classic'] .mantine-Drawer-body {
+  padding: 12px 14px 14px;
+}
+
+:root[data-gg-theme='classic'] [data-testid='command-palette'] .mantine-Modal-body {
+  padding: 0;
+}
+
 :root[data-gg-theme='classic'] .mantine-Modal-title,
 :root[data-gg-theme='classic'] .mantine-Drawer-title {
   font-size: 13px;
@@ -2565,6 +2587,11 @@ a.gg-tile:focus-visible {
 }
 
 /* Raised 3D beveled buttons (leaving wizard buttons and 3D viewport overlays untouched) */
+:root[data-gg-theme='classic'] .mantine-Button-root:not([data-testid='palette-trigger']):not(.gg-wiz-btn) {
+  box-sizing: border-box;
+  min-height: 24px;
+}
+
 :root[data-gg-theme='classic'] .mantine-Button-root[data-variant='default']:not([data-testid='palette-trigger']):not(.gg-wiz-btn),
 :root[data-gg-theme='classic'] .gg-minibtn:not(.gg-minibtn-primary) {
   background: var(--gg-classic-btn-bg);
@@ -2609,7 +2636,7 @@ a.gg-tile:focus-visible {
 }
 
 /* Sunken classic inputs, selects and textareas */
-:root[data-gg-theme='classic'] main :is(.mantine-Input-input, .mantine-Textarea-input, .mantine-NativeSelect-input, .mantine-Select-input) {
+:root[data-gg-theme='classic'] :is(main, .mantine-Modal-content, .mantine-Drawer-content) :is(.mantine-Input-input, .mantine-Textarea-input, .mantine-NativeSelect-input, .mantine-Select-input):not([data-variant='unstyled']) {
   background-color: var(--gg-wiz-field);
   color: var(--gg-wiz-ink);
   border-radius: 2px;
@@ -2738,7 +2765,7 @@ a.gg-tile:focus-visible {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 18px;
+  height: 20px;
   padding: 0 8px;
   background: var(--gg-wiz-face);
   border-top: 1px solid var(--gg-wiz-lo);
@@ -2752,7 +2779,15 @@ a.gg-tile:focus-visible {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+}
+
+:root[data-gg-theme='classic'] .gg-classic-status-text {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 :root[data-gg-theme='classic'] .gg-classic-status-btn {

@@ -305,7 +305,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
               value={r.status}
               onChange={(e) => void updateRow(r.id, { status: e.currentTarget.value })}
               data={TASK_STATUSES.map((s) => ({ value: s, label: `${STATUS_GLYPH[s]} ${statusWord(s)}` }))}
-              styles={{ input: { paddingInline: 6, minHeight: 24, height: 24, fontSize: 12, fontWeight: 600 } }}
+              styles={{ input: { paddingInline: 6, minHeight: 24, height: 24, lineHeight: '22px', fontSize: 12, fontWeight: 600 } }}
             />
           </span>
         </TableTd>
@@ -339,7 +339,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
                   ...(r.assignees.length > 1 ? [{ value: 'multi', label: r.assignees.map((a) => name(options.profiles, a)).join(', ') }] : []),
                   ...options.profiles.map((p) => ({ value: String(p.id), label: p.name })),
                 ]}
-                styles={{ input: { minHeight: 24, height: 24, fontSize: 12 } }}
+                styles={{ input: { minHeight: 28, height: 28, lineHeight: '22px', fontSize: 12 } }}
               />
             ) : r.people ? (
               <AssigneePeople people={r.people} />

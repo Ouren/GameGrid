@@ -58,7 +58,7 @@ export function ClassicStatusBar() {
   return (
     <footer className="gg-classic-statusbar" data-testid="classic-statusbar" aria-label="Workspace status">
       <div className="gg-classic-status-pane gg-classic-status-grow" data-testid="classic-status-watcher">
-        {watcherText}
+        <span className="gg-classic-status-text">{watcherText}</span>
       </div>
       <div className="gg-classic-status-pane">
         <button
