@@ -498,6 +498,12 @@ export function extractFileSpecs(
       out.category = 'scene'
       out.sourceScope = 'composed'
       out.entityCount = num(unity.gameObjects)
+      if (isObj(unity.scene3d) && Array.isArray(unity.scene3d.nodes)) out.nodeCount = unity.scene3d.nodes.length
+      return out
+    }
+    if (kind === 'material') {
+      out.category = 'engine'
+      out.materials = 1
       return out
     }
     if (kind === 'animation') {
@@ -507,6 +513,46 @@ export function extractFileSpecs(
       return out
     }
     out.category = 'engine'
+    return out
+  }
+
+  // 7c. Blender .blend
+  const blender = byAnalyzer.get('blender')
+  if (blender) {
+    out.category = 'mesh'
+    const c = isObj(blender.counts) ? blender.counts : null
+    if (c) {
+      out.meshes = num(c.meshes)
+      out.materials = num(c.materials)
+      out.bones = num(c.armatures)
+      out.animations = num(c.actions)
+      out.nodeCount = num(c.objects)
+    }
+    if (Array.isArray(blender.externalImages)) {
+      out.missingTextureCount = blender.externalImages.length > 0 ? undefined : 0
+    }
+    return out
+  }
+
+  // 7d. OpenUSD .usd / .usda / .usdc / .usdz
+  const usd = byAnalyzer.get('usd')
+  if (usd) {
+    out.category = 'scene'
+    out.sourceScope = 'composed'
+    const c = isObj(usd.primCounts) ? usd.primCounts : null
+    out.nodeCount = num(usd.primCount)
+    if (c) {
+      out.meshes = num(c.mesh)
+      out.materials = num(c.material)
+      out.bones = num(c.skeleton)
+    }
+    return out
+  }
+
+  // 7e. Audio middleware (Wwise / FMOD)
+  const audioMw = byAnalyzer.get('audio-middleware')
+  if (audioMw) {
+    out.category = 'audio'
     return out
   }
 

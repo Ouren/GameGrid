@@ -15,6 +15,7 @@ import { godotSceneSource } from './godotScene'
 import { godotShaderFileSource, godotShaderMaterialSource } from './godotShader'
 import { quakeMapSource, quakeWadSource, type QuakePreviewDeps } from './quake'
 import type { PreviewSource } from './types'
+import { unityMaterialSource, unitySceneSource } from './unityScene'
 
 export type { PreviewSource, QuakePaletteFields, QuakePaletteProblem } from './types'
 export type { QuakePreviewDeps as PreviewDeps } from './quake'
@@ -284,6 +285,15 @@ async function unreal(payload: Payload, file: FileRow): Promise<PreviewSource> {
   return none('no embedded thumbnail in this Unreal package')
 }
 
+async function unity(payload: Payload, file: FileRow, ext: string): Promise<PreviewSource> {
+  const meta = await getMetadata(payload, file.id, 'unity').catch(() => null)
+  if (!meta) return none('not analyzed yet')
+  if (ext === 'mat') {
+    return (await unityMaterialSource(payload, file, meta)) ?? none('no PBR properties found in this Unity material')
+  }
+  return (await unitySceneSource(payload, file, meta)) ?? none('Unity scene or prefab has no 3D meshes or lights')
+}
+
 /** `deps` matter only to a .map and a .wad: without `access` they have no preview. */
 export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps: QuakePreviewDeps = {}): Promise<PreviewSource> {
   const file = await getFile(payload, fileRecordId)
@@ -322,6 +332,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply' | 'dae')
     if (ext === 'yy') return await gamemakerPreviewSource(payload, file, { inCompare: deps.inCompare })
     if (ext === 'tscn' || ext === 'tres' || ext === 'material') return await godot(payload, file, deps)
+    if (ext === 'mat' || ext === 'unity' || ext === 'prefab') return await unity(payload, file, ext)
     if (ext === 'gdshader' || ext === 'gdshaderinc') return await godotShaderFileSource(payload, file)
     if (ext === 'uasset' || ext === 'umap') return await unreal(payload, file)
     if (ext === 'map') return await quakeMapSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)

@@ -1,3 +1,4 @@
+import { parseUnityMaterialYaml, parseUnityScene3dYaml } from '@/engine/unity/scene3d'
 import { isUnityYamlText, parseUnityYaml, UNITY_YAML_EXTS, UNITY_YAML_MAX_BYTES, unityAssetKindForExt } from '@/engine/unity/yaml'
 
 import { notApplicable } from './quakeRead'
@@ -14,7 +15,7 @@ const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop()
  */
 export const unityAnalyzer: Analyzer = {
   id: 'unity',
-  version: 1,
+  version: 2,
   exts: [...UNITY_YAML_EXTS],
   projectScoped: 'unity',
   accepts: (file) => UNITY_YAML_EXTS.has(extOf(file)),
@@ -49,7 +50,8 @@ export const unityAnalyzer: Analyzer = {
     }
 
     const bytes = await access.readBytes(file.id, UNITY_YAML_MAX_BYTES)
-    const info = parseUnityYaml(new TextDecoder('utf-8').decode(bytes), ext)
+    const yamlText = new TextDecoder('utf-8').decode(bytes)
+    const info = parseUnityYaml(yamlText, ext)
 
     const metadata: Record<string, unknown> = {
       assetKind: info.assetKind,
@@ -71,6 +73,14 @@ export const unityAnalyzer: Analyzer = {
     if (info.durationS !== undefined) metadata.durationS = info.durationS
     if (info.textureSlotCount !== undefined) metadata.textureSlotCount = info.textureSlotCount
     if (info.truncated) metadata.truncated = true
+
+    if (ext === 'unity' || ext === 'prefab') {
+      const scene3d = parseUnityScene3dYaml(yamlText)
+      if (scene3d) metadata.scene3d = scene3d
+    } else if (ext === 'mat') {
+      const pbrMaterial = parseUnityMaterialYaml(yamlText)
+      if (pbrMaterial) metadata.pbrMaterial = pbrMaterial
+    }
 
     const references: ReferenceOut[] = info.references.map((r) => ({
       kind: r.kind,

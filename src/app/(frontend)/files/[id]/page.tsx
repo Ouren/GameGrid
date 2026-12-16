@@ -40,8 +40,17 @@ import { quakeFacts } from '@/components/app/quakeFactsView'
 import { UnrealFactsCard } from '@/components/app/UnrealFactsCard'
 import { unrealFacts } from '@/components/app/unrealFactsView'
 import '@/analysis/unityKinds'
+import '@/analysis/blenderKinds'
+import '@/analysis/usdKinds'
+import '@/analysis/audioMiddlewareKinds'
+import { AudioMiddlewareCard } from '@/components/app/AudioMiddlewareCard'
+import { audioMiddlewareFacts } from '@/components/app/audioMiddlewareView'
+import { BlenderFactsCard } from '@/components/app/BlenderFactsCard'
+import { blenderFacts } from '@/components/app/blenderFactsView'
 import { UnityFactsCard } from '@/components/app/UnityFactsCard'
 import { unityFacts } from '@/components/app/unityFactsView'
+import { UsdFactsCard } from '@/components/app/UsdFactsCard'
+import { usdFacts } from '@/components/app/usdFactsView'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { effectiveTags, versionsForFile } from '@/model'
 import { evaluateFileBudget } from '@/model/budgets'
@@ -111,7 +120,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   // Used by is shown when something refers to the file, or when the file is itself an engine file that emits references (so "nothing refers to it" can be said).
   const breakdown = !isCode && uses.length > 0 ? await evaluateSceneBreakdown(payload, id) : null
   const pbrSet = !isCode ? await detectPbrTextureSet(payload, { id, sourceId: String(file.sourceId), relPath: String(file.relPath), name: String(file.name) }).catch(() => null) : null
-  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker' || m.analyzer === 'unreal' || m.analyzer === 'unity' || m.analyzer === 'unity-meta' || m.analyzer === 'unity-project')
+  const showUsedBy = used.rows.length > 0 || uses.length > 0 || metadata.docs.some((m) => m.analyzer === 'godot' || m.analyzer === 'godot-shader' || m.analyzer === 'godot-sidecar' || m.analyzer === 'gamemaker' || m.analyzer === 'unreal' || m.analyzer === 'unity' || m.analyzer === 'unity-meta' || m.analyzer === 'unity-project' || m.analyzer === 'blender' || m.analyzer === 'usd' || m.analyzer === 'audio-middleware')
   const linksRow = metadata.docs.find((m) => m.analyzer === EXPORT_LINKS_ANALYZER)
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
   const namingRow = metadata.docs.find((m) => m.analyzer === 'naming')
@@ -227,7 +236,10 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
               const gFacts = m.error || qFacts ? null : godotFacts(m.analyzer, m.data)
               const uFacts = m.error || qFacts || gFacts ? null : unrealFacts(m.analyzer, m.data)
               const unFacts = m.error || qFacts || gFacts || uFacts ? null : unityFacts(m.analyzer, m.data)
-              const facts = qFacts ?? gFacts ?? uFacts ?? unFacts
+              const bFacts = m.error || qFacts || gFacts || uFacts || unFacts ? null : blenderFacts(m.analyzer, m.data)
+              const usdF = m.error || qFacts || gFacts || uFacts || unFacts || bFacts ? null : usdFacts(m.analyzer, m.data)
+              const mwFacts = m.error || qFacts || gFacts || uFacts || unFacts || bFacts || usdF ? null : audioMiddlewareFacts(m.analyzer, m.data)
+              const facts = qFacts ?? gFacts ?? uFacts ?? unFacts ?? bFacts ?? usdF ?? mwFacts
               const stored = (
                 <Code block aria-label={`${m.analyzer} metadata`}>
                   {JSON.stringify(m.data ?? {}, null, 2)}
@@ -237,7 +249,21 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                 <div key={m.id} data-testid="metadata-block">
                   {facts ? (
                     <>
-                      {qFacts ? <QuakeFactsCard facts={qFacts} /> : gFacts ? <GodotFactsCard facts={gFacts} /> : uFacts ? <UnrealFactsCard facts={uFacts} /> : <UnityFactsCard facts={unFacts!} />}
+                      {qFacts ? (
+                        <QuakeFactsCard facts={qFacts} />
+                      ) : gFacts ? (
+                        <GodotFactsCard facts={gFacts} />
+                      ) : uFacts ? (
+                        <UnrealFactsCard facts={uFacts} />
+                      ) : unFacts ? (
+                        <UnityFactsCard facts={unFacts} />
+                      ) : bFacts ? (
+                        <BlenderFactsCard facts={bFacts} />
+                      ) : usdF ? (
+                        <UsdFactsCard facts={usdF} />
+                      ) : (
+                        <AudioMiddlewareCard facts={mwFacts!} />
+                      )}
                       <details data-testid="technical-details">
                         <summary>Technical details</summary>
                         {stored}

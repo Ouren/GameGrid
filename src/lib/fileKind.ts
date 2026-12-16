@@ -11,8 +11,8 @@ const set = (words: string) => new Set(words.split(' '))
 
 // Extensions are lowercase, without the dot.
 const IMAGE = set('png jpg jpeg webp gif tga targa bmp dib pcx psd kra aseprite exr hdr svg dds ktx ktx2 tif tiff ico avif')
-const MODEL_3D = set('gltf glb fbx obj stl ply blend bin dae 3ds usd usdz abc')
-const AUDIO = set('wav wave ogg opus mp3 flac aif aiff aifc m4a mid midi')
+const MODEL_3D = set('gltf glb fbx obj stl ply blend bin dae 3ds usd usda usdc usdz abc')
+const AUDIO = set('wav wave ogg opus mp3 flac aif aiff aifc m4a mid midi wem')
 const VIDEO = set('mp4 m4v webm mov avi mkv')
 const FONT = set('ttf otf woff woff2 ttc fnt')
 const SCENE = set('tscn scn unity umap bsp lvl level tmx ldtk')
@@ -22,7 +22,7 @@ const ANIMATION = set('anim bvh mocap animset')
 const ARCHIVE = set('zip 7z rar tar gz tgz bz2 xz pk3 pak')
 const DOCUMENT = set('txt md markdown pdf doc docx rtf odt')
 const DATA = set('json yaml yml xml toml ini cfg conf csv tsv plist')
-const ENGINE = set('yy yyp yyz uasset uproject uplugin tres godot import meta prefab asset wad')
+const ENGINE = set('yy yyp yyz uasset uproject uplugin tres godot import meta prefab asset wad wwu bnk fspro bank')
 
 /** The assetType values the index stores for kinds that are not told by the extension alone. */
 const BY_TYPE: Record<string, FileKind> = { gltf: 'model3d', audio: 'audio', video: 'video', code: 'code', gdshader: 'shader', gdshaderinc: 'shader', material: 'material' }
